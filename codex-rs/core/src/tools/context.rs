@@ -425,6 +425,16 @@ impl ToolOutput for FunctionToolOutput {
 pub(crate) fn tool_change_notice_from_record(
     record: &codex_change_history::ChangeRecord,
 ) -> Option<ToolChangeNotice> {
+    enum GroupedFiles<'a> {
+        One(&'a str),
+        Two(&'a str, &'a str),
+        Many {
+            first: &'a str,
+            second: &'a str,
+            count: usize,
+        },
+    }
+
     if !record.metadata.source_kind.is_authored() || record.is_retained_vcs_diagnostic() {
         return None;
     }
@@ -437,7 +447,7 @@ pub(crate) fn tool_change_notice_from_record(
         return None;
     }
     let mut grouped_indices: HashMap<&str, usize> = HashMap::new();
-    let mut grouped_reasons: Vec<(&str, Vec<&str>, usize)> = Vec::new();
+    let mut grouped_reasons: Vec<(&str, GroupedFiles<'_>)> = Vec::new();
     for file in files {
         let reason = match &file.coverage {
             codex_change_history::CoverageStatus::Complete => continue,
@@ -445,28 +455,43 @@ pub(crate) fn tool_change_notice_from_record(
             | codex_change_history::CoverageStatus::MissingBaseline { reason } => reason.as_str(),
         };
         if let Some(&idx) = grouped_indices.get(reason) {
-            if grouped_reasons[idx].1.len() < 2 {
-                grouped_reasons[idx].1.push(file.rel_path.as_str());
-            }
-            grouped_reasons[idx].2 += 1;
+            let entry = &mut grouped_reasons[idx].1;
+            *entry = match *entry {
+                GroupedFiles::One(first) => GroupedFiles::Two(first, file.rel_path.as_str()),
+                GroupedFiles::Two(first, second) => GroupedFiles::Many {
+                    first,
+                    second,
+                    count: 3,
+                },
+                GroupedFiles::Many {
+                    first,
+                    second,
+                    count,
+                } => GroupedFiles::Many {
+                    first,
+                    second,
+                    count: count + 1,
+                },
+            };
         } else {
             let idx = grouped_reasons.len();
             grouped_indices.insert(reason, idx);
-            grouped_reasons.push((reason, vec![file.rel_path.as_str()], 1));
+            grouped_reasons.push((reason, GroupedFiles::One(file.rel_path.as_str())));
         }
     }
     let incomplete_notes = grouped_reasons
         .into_iter()
-        .map(
-            |(reason, sample_paths, count)| match (count, sample_paths.as_slice()) {
-                (1, [only_path]) => format!("{only_path:?}: {reason}"),
-                (2, [first, second]) => format!("{reason} (2 files: {first:?}, {second:?})"),
-                (_, [first, second]) => {
-                    format!("{reason} ({count} files, e.g. {first:?}, {second:?})")
-                }
-                _ => format!("{reason} ({count} files)"),
-            },
-        )
+        .map(|(reason, group)| match group {
+            GroupedFiles::One(only_path) => format!("{only_path:?}: {reason}"),
+            GroupedFiles::Two(first, second) => {
+                format!("{reason} (2 files: {first:?}, {second:?})")
+            }
+            GroupedFiles::Many {
+                first,
+                second,
+                count,
+            } => format!("{reason} ({count} files, e.g. {first:?}, {second:?})"),
+        })
         .collect();
     Some(ToolChangeNotice {
         change_id: record.id.to_string(),
