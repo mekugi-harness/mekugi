@@ -775,12 +775,15 @@ fn tool_change_notice_groups_500_files_sharing_one_partial_reason() {
     let notice = tool_change_notice_from_record(&record).expect("authored record produces notice");
     assert_eq!(
         notice.incomplete_notes,
-        vec!["SIP-protected binary executed (500 files)".to_string()]
+        vec![
+            "SIP-protected binary executed (500 files, e.g. \"src/file_000.rs\", \"src/file_001.rs\")"
+                .to_string()
+        ]
     );
     assert_eq!(
         notice.format_notice(),
         format!(
-            "{}\nCapture incomplete: SIP-protected binary executed (500 files)",
+            "{}\nCapture incomplete: SIP-protected binary executed (500 files, e.g. \"src/file_000.rs\", \"src/file_001.rs\")",
             record.id
         )
     );
@@ -821,14 +824,14 @@ fn tool_change_notice_keeps_distinct_per_file_reasons_and_groups_shared_ones() {
         notice.incomplete_notes,
         vec![
             "\"huge.bin\": exceeded snapshot size limit".to_string(),
-            "concurrent write to same file (2 files)".to_string(),
+            "concurrent write to same file (2 files: \"a.rs\", \"b.rs\")".to_string(),
             "\"missing.rs\": baseline unreadable".to_string(),
         ]
     );
     assert_eq!(
         notice.format_notice(),
         format!(
-            "{}\nCapture incomplete: \"huge.bin\": exceeded snapshot size limit; concurrent write to same file (2 files); \"missing.rs\": baseline unreadable",
+            "{}\nCapture incomplete: \"huge.bin\": exceeded snapshot size limit; concurrent write to same file (2 files: \"a.rs\", \"b.rs\"); \"missing.rs\": baseline unreadable",
             record.id
         )
     );

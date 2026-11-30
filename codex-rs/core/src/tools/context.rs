@@ -437,7 +437,7 @@ pub(crate) fn tool_change_notice_from_record(
         return None;
     }
     let mut grouped_indices: HashMap<&str, usize> = HashMap::new();
-    let mut grouped_reasons: Vec<(&str, &str, usize)> = Vec::new();
+    let mut grouped_reasons: Vec<(&str, Vec<&str>, usize)> = Vec::new();
     for file in files {
         let reason = match &file.coverage {
             codex_change_history::CoverageStatus::Complete => continue,
@@ -445,22 +445,28 @@ pub(crate) fn tool_change_notice_from_record(
             | codex_change_history::CoverageStatus::MissingBaseline { reason } => reason.as_str(),
         };
         if let Some(&idx) = grouped_indices.get(reason) {
+            if grouped_reasons[idx].1.len() < 2 {
+                grouped_reasons[idx].1.push(file.rel_path.as_str());
+            }
             grouped_reasons[idx].2 += 1;
         } else {
             let idx = grouped_reasons.len();
             grouped_indices.insert(reason, idx);
-            grouped_reasons.push((reason, file.rel_path.as_str(), 1));
+            grouped_reasons.push((reason, vec![file.rel_path.as_str()], 1));
         }
     }
     let incomplete_notes = grouped_reasons
         .into_iter()
-        .map(|(reason, first_path, count)| {
-            if count == 1 {
-                format!("{first_path:?}: {reason}")
-            } else {
-                format!("{reason} ({count} files)")
-            }
-        })
+        .map(
+            |(reason, sample_paths, count)| match (count, sample_paths.as_slice()) {
+                (1, [only_path]) => format!("{only_path:?}: {reason}"),
+                (2, [first, second]) => format!("{reason} (2 files: {first:?}, {second:?})"),
+                (_, [first, second]) => {
+                    format!("{reason} ({count} files, e.g. {first:?}, {second:?})")
+                }
+                _ => format!("{reason} ({count} files)"),
+            },
+        )
         .collect();
     Some(ToolChangeNotice {
         change_id: record.id.to_string(),
