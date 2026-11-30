@@ -42,6 +42,7 @@ use crate::loader::load_and_merge_host_skill_roots;
 use crate::loader::load_and_merge_host_skill_roots_with_request_snapshots;
 
 const CONFIG_SKILLS_CACHE_CAPACITY: usize = 32;
+const CWD_SKILLS_CACHE_CAPACITY: usize = 64;
 
 struct ConfigSkillsCacheEntry {
     key: ConfigSkillsCacheKey,
@@ -103,7 +104,7 @@ pub struct HostSkillsService {
     codex_home: AbsolutePathBuf,
     restriction_product: Option<Product>,
     extra_roots: RwLock<Vec<AbsolutePathBuf>>,
-    cache_by_cwd: RwLock<HashMap<AbsolutePathBuf, HostSkillsSnapshot>>,
+    cache_by_cwd: RwLock<VecDeque<(AbsolutePathBuf, HostSkillsSnapshot)>>,
     cache_by_config: RwLock<VecDeque<ConfigSkillsCacheEntry>>,
     empty_remote_roots: Mutex<EmptyRemoteRootsCache>,
     // Shared across cwds so root scheduling cannot multiply per-root I/O fanout.
@@ -154,7 +155,7 @@ impl HostSkillsService {
             codex_home,
             restriction_product,
             extra_roots: RwLock::new(Vec::new()),
-            cache_by_cwd: RwLock::new(HashMap::new()),
+            cache_by_cwd: RwLock::new(VecDeque::new()),
             cache_by_config: RwLock::new(VecDeque::new()),
             empty_remote_roots: Mutex::default(),
             root_scan_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_ROOT_SCANS)),
@@ -374,7 +375,11 @@ impl HostSkillsService {
                 .cache_by_cwd
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cache.insert(input.cwd.clone(), snapshot.clone());
+            if let Some(index) = cache.iter().position(|(cwd, _)| cwd == &input.cwd) {
+                cache.remove(index);
+            }
+            cache.push_front((input.cwd.clone(), snapshot.clone()));
+            cache.truncate(CWD_SKILLS_CACHE_CAPACITY);
         }
         snapshot
     }
@@ -487,8 +492,15 @@ impl HostSkillsService {
 
     fn cached_snapshot_for_cwd(&self, cwd: &AbsolutePathBuf) -> Option<HostSkillsSnapshot> {
         match self.cache_by_cwd.read() {
-            Ok(cache) => cache.get(cwd).cloned(),
-            Err(err) => err.into_inner().get(cwd).cloned(),
+            Ok(cache) => cache
+                .iter()
+                .find(|(cached_cwd, _)| cached_cwd == cwd)
+                .map(|(_, snapshot)| snapshot.clone()),
+            Err(err) => err
+                .into_inner()
+                .iter()
+                .find(|(cached_cwd, _)| cached_cwd == cwd)
+                .map(|(_, snapshot)| snapshot.clone()),
         }
     }
 

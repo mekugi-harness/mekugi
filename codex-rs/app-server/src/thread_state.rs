@@ -518,6 +518,16 @@ pub(crate) enum ListenerStateCandidate {
     Unpublished(Arc<Mutex<ThreadState>>),
 }
 
+/// Controls whether `subscribe_and_install_listener` subscribes `connection_ids`
+/// when a matching listener is already installed on the thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ListenerSubscriptionPolicy {
+    /// Always subscribe the requested connections (explicit attach/resume/subscribe).
+    Always,
+    /// Subscribe only when installing the thread's initial listener; skip if already attached.
+    OnlyWhenInstalling,
+}
+
 impl ListenerStateCandidate {
     pub(crate) fn state(&self) -> &Arc<Mutex<ThreadState>> {
         match self {
@@ -804,8 +814,9 @@ impl ThreadStateManager {
         thread_id: ThreadId,
         candidate: &ListenerStateCandidate,
         connection_ids: &[ConnectionId],
-        install: impl FnOnce(bool) -> Result<T, E>,
-    ) -> Result<Option<(T, watch::Receiver<bool>, bool)>, E> {
+        subscription_policy: ListenerSubscriptionPolicy,
+        install: impl FnOnce(bool) -> Result<Option<T>, E>,
+    ) -> Result<Option<(Option<T>, watch::Receiver<bool>, bool)>, E> {
         let mut state = self.state.lock().await;
         let ThreadStateManagerInner {
             live_connections,
@@ -822,21 +833,27 @@ impl ThreadStateManager {
             .iter()
             .any(|connection_id| live_connections.contains_key(connection_id));
         let installed = install(attached)?;
+        let should_subscribe = match subscription_policy {
+            ListenerSubscriptionPolicy::Always => true,
+            ListenerSubscriptionPolicy::OnlyWhenInstalling => installed.is_some(),
+        };
         let entry = slot.or_insert_with(|| ThreadEntry::new(Arc::clone(candidate.state())));
-        for &connection_id in connection_ids {
-            if live_connections.contains_key(&connection_id) {
-                thread_ids_by_connection
-                    .entry(connection_id)
-                    .or_default()
-                    .insert(thread_id);
-                entry.connection_ids.insert(connection_id);
+        if should_subscribe {
+            for &connection_id in connection_ids {
+                if live_connections.contains_key(&connection_id) {
+                    thread_ids_by_connection
+                        .entry(connection_id)
+                        .or_default()
+                        .insert(thread_id);
+                    entry.connection_ids.insert(connection_id);
+                }
             }
+            entry.update_has_connections();
         }
-        entry.update_has_connections();
         Ok(Some((
             installed,
             entry.has_connections_watcher.subscribe(),
-            attached,
+            attached && should_subscribe,
         )))
     }
 

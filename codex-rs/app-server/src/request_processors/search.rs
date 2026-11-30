@@ -19,13 +19,19 @@ use codex_app_server_protocol::FuzzyFileSearchSessionStopResponse;
 use codex_app_server_protocol::FuzzyFileSearchSessionUpdateParams;
 use codex_app_server_protocol::FuzzyFileSearchSessionUpdateResponse;
 use codex_app_server_protocol::JSONRPCErrorError;
+use codex_app_server_transport::ConnectionId;
 use tokio::sync::Mutex;
+
+struct FuzzySearchSessionEntry {
+    connection_id: ConnectionId,
+    session: FuzzyFileSearchSession,
+}
 
 #[derive(Clone)]
 pub(crate) struct SearchRequestProcessor {
     outgoing: Arc<OutgoingMessageSender>,
     pending_fuzzy_searches: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
-    fuzzy_search_sessions: Arc<Mutex<HashMap<String, FuzzyFileSearchSession>>>,
+    fuzzy_search_sessions: Arc<Mutex<HashMap<String, FuzzySearchSessionEntry>>>,
 }
 
 impl SearchRequestProcessor {
@@ -85,6 +91,7 @@ impl SearchRequestProcessor {
 
     pub(crate) async fn fuzzy_file_search_session_start_response(
         &self,
+        connection_id: ConnectionId,
         params: FuzzyFileSearchSessionStartParams,
     ) -> Result<FuzzyFileSearchSessionStartResponse, JSONRPCErrorError> {
         let FuzzyFileSearchSessionStartParams { session_id, roots } = params;
@@ -97,10 +104,15 @@ impl SearchRequestProcessor {
                 .map_err(|err| {
                     internal_error(format!("failed to start fuzzy file search session: {err}"))
                 })?;
-        self.fuzzy_search_sessions
-            .lock()
-            .await
-            .insert(session_id, session);
+        let replaced = self.fuzzy_search_sessions.lock().await.insert(
+            session_id,
+            FuzzySearchSessionEntry {
+                connection_id,
+                session,
+            },
+        );
+        // Drop any replaced session outside the lock so worker teardown does not stall other callers.
+        drop(replaced);
         Ok(FuzzyFileSearchSessionStartResponse {})
     }
 
@@ -111,8 +123,8 @@ impl SearchRequestProcessor {
         let FuzzyFileSearchSessionUpdateParams { session_id, query } = params;
         let found = {
             let sessions = self.fuzzy_search_sessions.lock().await;
-            if let Some(session) = sessions.get(&session_id) {
-                session.update_query(query);
+            if let Some(entry) = sessions.get(&session_id) {
+                entry.session.update_query(query);
                 true
             } else {
                 false
@@ -132,8 +144,31 @@ impl SearchRequestProcessor {
         params: FuzzyFileSearchSessionStopParams,
     ) -> Result<FuzzyFileSearchSessionStopResponse, JSONRPCErrorError> {
         let FuzzyFileSearchSessionStopParams { session_id } = params;
-        self.fuzzy_search_sessions.lock().await.remove(&session_id);
+        let removed = self.fuzzy_search_sessions.lock().await.remove(&session_id);
+        drop(removed);
 
         Ok(FuzzyFileSearchSessionStopResponse {})
     }
+
+    #[tracing::instrument(level = "debug", skip(self))]
+    pub(crate) async fn connection_closed(&self, connection_id: ConnectionId) {
+        let removed: Vec<FuzzySearchSessionEntry> = {
+            let mut sessions = self.fuzzy_search_sessions.lock().await;
+            let session_ids: Vec<String> = sessions
+                .iter()
+                .filter_map(|(session_id, entry)| {
+                    (entry.connection_id == connection_id).then(|| session_id.clone())
+                })
+                .collect();
+            session_ids
+                .into_iter()
+                .filter_map(|session_id| sessions.remove(&session_id))
+                .collect()
+        };
+        drop(removed);
+    }
 }
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

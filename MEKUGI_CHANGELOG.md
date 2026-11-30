@@ -46,6 +46,12 @@ git diff rust-v0.172.0 HEAD
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Its path-scoped revert and apply preserve unrelated edits and
   fail on drift or invalid evidence without inserting conflict markers.
+- `mekugi-app-server` enables `tikv-jemallocator` with background arena decay on
+  Linux glibc (matching musl), tears down `fuzzyFileSearch` sessions on client
+  disconnect, skips over-subscribing unrelated connections on already-attached
+  threads, streams only usage-relevant rollout lines during detached
+  `thread/read(includeTurns=false)`, and bounds `HostSkillsService::cache_by_cwd`
+  to 64 entries.
 
 ## Execution and model guidance
 

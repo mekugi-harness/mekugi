@@ -1225,6 +1225,71 @@ impl RolloutRecorder {
         .await
     }
 
+    /// Streams a rollout file and deserializes only the lightweight items required
+    /// to reconstruct usage metrics, token counts, settings snapshots, and used skills.
+    ///
+    /// Large payload lines such as `response_item` (`function_call_output`, messages,
+    /// reasoning) are skipped with a borrowed probe before allocating a `serde_json::Value`.
+    #[tracing::instrument(level = "debug", skip(path))]
+    pub async fn load_usage_rollout_items(path: &Path) -> std::io::Result<Vec<RolloutItem>> {
+        #[derive(serde::Deserialize)]
+        struct UsageRolloutLineProbe<'a> {
+            #[serde(rename = "type", borrow)]
+            item_type: std::borrow::Cow<'a, str>,
+            #[serde(default)]
+            payload: Option<UsageRolloutPayloadProbe<'a>>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct UsageRolloutPayloadProbe<'a> {
+            #[serde(rename = "type", borrow)]
+            event_type: Option<std::borrow::Cow<'a, str>>,
+        }
+
+        fn is_usage_relevant_line(line: &str) -> bool {
+            let Ok(probe) = serde_json::from_str::<UsageRolloutLineProbe<'_>>(line) else {
+                return false;
+            };
+            match probe.item_type.as_ref() {
+                "session_meta" | "token_usage_record" => true,
+                "event_msg" => probe
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.event_type.as_deref())
+                    .is_some_and(|event_type| {
+                        matches!(
+                            event_type,
+                            "thread_settings_applied"
+                                | "task_started"
+                                | "turn_started"
+                                | "task_complete"
+                                | "turn_complete"
+                                | "turn_aborted"
+                                | "raw_response_completed"
+                                | "token_count"
+                                | "skills_used"
+                        )
+                    }),
+                _ => false,
+            }
+        }
+
+        compression::read_rollout_lines(path, |reader| {
+            let mut items = Vec::new();
+            for line in reader {
+                let line = line?;
+                if line.trim().is_empty() || !is_usage_relevant_line(&line) {
+                    continue;
+                }
+                if let Ok(rollout_line) = crate::parse_rollout_line(&line) {
+                    items.push(rollout_line.item);
+                }
+            }
+            Ok(items)
+        })
+        .await
+    }
+
     pub async fn get_rollout_history(path: &Path) -> std::io::Result<InitialHistory> {
         let (items, thread_id, _parse_errors) = Self::load_rollout_items(path).await?;
         let conversation_id = thread_id
