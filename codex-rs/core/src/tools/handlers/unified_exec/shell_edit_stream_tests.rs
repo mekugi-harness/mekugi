@@ -742,3 +742,194 @@ fn code_mode_handles_regex_literals_containing_slash_star() {
         })
     );
 }
+
+#[test]
+fn python_replace_parses_optional_count_arguments_and_rejects_dynamic_counts() {
+    use crate::tools::handlers::live_diff::{EditKind, ReplaceCount, ReplaceOp};
+
+    let parse_ops = |expr: &str| -> Vec<ReplaceOp> {
+        let script = format!(
+            "python3 - <<'PY'\nfrom pathlib import Path\np = Path('app.py')\ntext = p.read_text()\ntext = {expr}\np.write_text(text)\nPY\n"
+        );
+        let mut proj = ShellEditProjector::new(Path::new("/repo"));
+        for ch in script.chars() {
+            let mut buf = [0u8; 4];
+            proj.push(ch.encode_utf8(&mut buf));
+        }
+        proj.finish();
+        let entry = proj
+            .snapshot_entries()
+            .remove(Path::new("/repo/app.py"))
+            .expect("projected edit for app.py");
+        match entry.kind {
+            EditKind::Replace(ops) => ops,
+            _ => panic!("expected EditKind::Replace"),
+        }
+    };
+
+    let expected_cases = [
+        ("text.replace('a', 'b')", ReplaceCount::All),
+        ("text.replace('a', 'b',)", ReplaceCount::All),
+        ("text.replace('a', 'b', 1)", ReplaceCount::Limit(1)),
+        ("text.replace('a', 'b', 0)", ReplaceCount::Limit(0)),
+        ("text.replace('a', 'b', -0)", ReplaceCount::Limit(0)),
+        ("text.replace('a', 'b', -1)", ReplaceCount::All),
+        ("text.replace('a', 'b', - 2)", ReplaceCount::All),
+        ("text.replace('a', 'b', +2)", ReplaceCount::Limit(2)),
+        ("text.replace('a', 'b', 1_000)", ReplaceCount::Limit(1000)),
+        (
+            "text.replace(\n    'a',\n    'b',  # only first\n    count = 1,\n)",
+            ReplaceCount::Limit(1),
+        ),
+        ("text.replace('a', 'b', count=-1)", ReplaceCount::All),
+        ("text.replace('a', 'b', n)", ReplaceCount::Unresolved),
+        ("text.replace('a', 'b', 1 + 1)", ReplaceCount::Unresolved),
+        ("text.replace('a', 'b', int(1))", ReplaceCount::Unresolved),
+        ("text.replace('a', 'b', count=n)", ReplaceCount::Unresolved),
+        ("text.replace('a', 'b', 1, 2)", ReplaceCount::Unresolved),
+        ("text.replace('a', 'b' + 'c')", ReplaceCount::Unresolved),
+    ];
+
+    for (expr, expected_count) in expected_cases {
+        assert_eq!(
+            parse_ops(expr),
+            vec![ReplaceOp {
+                old: "a".to_string(),
+                new: "b".to_string(),
+                count: expected_count,
+            }],
+            "unexpected ReplaceCount for {expr}"
+        );
+    }
+
+    assert_eq!(
+        parse_ops("text.replace('a', 'b', 1).replace('c', 'd')"),
+        vec![
+            ReplaceOp {
+                old: "a".to_string(),
+                new: "b".to_string(),
+                count: ReplaceCount::Limit(1),
+            },
+            ReplaceOp {
+                old: "c".to_string(),
+                new: "d".to_string(),
+                count: ReplaceCount::All,
+            },
+        ]
+    );
+
+    assert_eq!(
+        parse_ops("text.replace('a', '')"),
+        vec![ReplaceOp {
+            old: "a".to_string(),
+            new: String::new(),
+            count: ReplaceCount::All,
+        }]
+    );
+}
+
+#[test]
+fn unclosed_python_replace_call_stays_unresolved_on_finish() {
+    use crate::tools::handlers::live_diff::{EditKind, ReplaceCount, ReplaceOp};
+
+    let mut proj = ShellEditProjector::new(Path::new("/repo"));
+    proj.push(
+        "python3 - <<'PY'\nfrom pathlib import Path\np = Path('app.py')\np.write_text(p.read_text().replace('a', 'b'\n",
+    );
+    proj.finish();
+    let entry = proj
+        .snapshot_entries()
+        .remove(Path::new("/repo/app.py"))
+        .expect("projected edit for app.py");
+    let EditKind::Replace(ops) = entry.kind else {
+        panic!("expected EditKind::Replace");
+    };
+    assert_eq!(
+        ops,
+        vec![ReplaceOp {
+            old: "a".to_string(),
+            new: "b".to_string(),
+            count: ReplaceCount::Unresolved,
+        }]
+    );
+}
+
+#[tokio::test]
+async fn exec_command_python_replace_renders_multi_occurrence_and_counted_baseline_diffs() {
+    use crate::environment_selection::TurnEnvironmentState;
+    use crate::tools::handlers::live_diff::PreviewBaselines;
+    use codex_utils_path_uri::PathUri;
+    use tokio_util::sync::CancellationToken;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (_session, mut turn) = make_session_and_context().await;
+    let TurnEnvironmentState::Ready(environment) = &mut turn.initial_environments.environments[0]
+    else {
+        panic!("ready environment");
+    };
+    environment.selection.cwd = PathUri::from_host_native_path(tmp.path()).expect("tempdir uri");
+    let step = StepContext::for_test(Arc::new(turn));
+    let target = tmp.path().join("app.py");
+    std::fs::write(&target, "alpha = old\nbeta = old\ngamma = old\n").expect("write target");
+
+    let run_script = |script: &str| {
+        let mut consumer = ExecCommandArgumentDiffConsumer::default();
+        let args = serde_json::json!({ "cmd": script }).to_string();
+        let mut previews = consumer.consume_diff(&step, "edit".to_string(), &args);
+        previews.extend(consumer.finish().expect("finish preview"));
+        previews.pop().expect("final preview")
+    };
+
+    let mut baselines = PreviewBaselines::default();
+    let cancel = CancellationToken::new();
+
+    let replace_all = run_script(
+        "python3 - <<'PY'\nfrom pathlib import Path\np = Path('app.py')\np.write_text(p.read_text().replace('old', 'new'))\nPY\n",
+    );
+    let EventMsg::PatchApplyUpdated(all_ev) = baselines
+        .render(replace_all, &step.environments, &cancel)
+        .await
+    else {
+        panic!("expected PatchApplyUpdated");
+    };
+    assert_eq!(
+        all_ev.changes.get(&target),
+        Some(&FileChange::Update {
+            unified_diff: "\
+@@ -1,3 +1,3 @@
+-alpha = old
+-beta = old
+-gamma = old
++alpha = new
++beta = new
++gamma = new
+"
+            .to_string(),
+            move_path: None,
+        })
+    );
+
+    let replace_one = run_script(
+        "python3 - <<'PY'\nfrom pathlib import Path\np = Path('app.py')\np.write_text(p.read_text().replace('old', 'new', 1))\nPY\n",
+    );
+    let EventMsg::PatchApplyUpdated(one_ev) = baselines
+        .render(replace_one, &step.environments, &cancel)
+        .await
+    else {
+        panic!("expected PatchApplyUpdated");
+    };
+    assert_eq!(
+        one_ev.changes.get(&target),
+        Some(&FileChange::Update {
+            unified_diff: "\
+@@ -1,3 +1,3 @@
+-alpha = old
++alpha = new
+ beta = old
+ gamma = old
+"
+            .to_string(),
+            move_path: None,
+        })
+    );
+}

@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) const MAX_STREAM_FILES: usize = 32;
 pub(crate) const MAX_STREAM_FILE_BYTES: usize = 128 * 1024;
+const MAX_REPLACE_OUTPUT_BYTES: usize = MAX_STREAM_FILE_BYTES * 2;
 
 pub(crate) enum ArgumentPreview {
     Patch(PatchPreview),
@@ -47,7 +48,7 @@ impl PatchPreview {
             changes: self
                 .changes
                 .into_iter()
-                .map(|(path, edit)| (path, edit.kind.render(None)))
+                .map(|(path, edit)| (path, edit.kind.render(BaselineRef::Missing)))
                 .collect(),
         }
     }
@@ -96,6 +97,24 @@ pub(crate) struct ProjectedEdit {
     pub(crate) kind: EditKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReplaceCount {
+    /// Replace every occurrence (`str.replace(old, new)` or negative `count`).
+    All,
+    /// Replace at most the first `n` occurrences (`str.replace(old, new, n)` for `n >= 0`).
+    Limit(usize),
+    /// Replacement count is not statically known (unclosed streaming call or
+    /// dynamic/non-literal 3rd argument); fall back to an unanchored hunk.
+    Unresolved,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReplaceOp {
+    pub(crate) old: String,
+    pub(crate) new: String,
+    pub(crate) count: ReplaceCount,
+}
+
 #[derive(Clone)]
 pub(crate) enum EditKind {
     Write {
@@ -107,7 +126,40 @@ pub(crate) enum EditKind {
         chunks: Vec<UpdateFileChunk>,
         move_path: Option<PathBuf>,
     },
-    Replace(Vec<(String, String)>),
+    Replace(Vec<ReplaceOp>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Baseline {
+    Missing,
+    Text(String),
+    ExistingUnreadable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BaselineRef<'a> {
+    Missing,
+    Text(&'a str),
+    ExistingUnreadable,
+}
+
+impl Baseline {
+    fn as_ref(&self) -> BaselineRef<'_> {
+        match self {
+            Self::Missing => BaselineRef::Missing,
+            Self::Text(text) => BaselineRef::Text(text),
+            Self::ExistingUnreadable => BaselineRef::ExistingUnreadable,
+        }
+    }
+}
+
+impl<'a> BaselineRef<'a> {
+    fn as_text(self) -> Option<&'a str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Missing | Self::ExistingUnreadable => None,
+        }
+    }
 }
 
 fn authored_lines(out: &mut String, prefix: char, lines: &[String]) {
@@ -116,8 +168,71 @@ fn authored_lines(out: &mut String, prefix: char, lines: &[String]) {
     }
 }
 
+fn unlocated_add_diff(content: &str) -> String {
+    if content.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("@@\n");
+    for line in content.lines() {
+        let _ = writeln!(out, "+{line}");
+    }
+    out
+}
+
+fn apply_replace_op(text: &str, op: &ReplaceOp) -> Option<String> {
+    if op.old.is_empty() {
+        return None;
+    }
+    let limit = match op.count {
+        ReplaceCount::Unresolved => return None,
+        ReplaceCount::Limit(0) => return Some(text.to_owned()),
+        ReplaceCount::Limit(n) => Some(n),
+        ReplaceCount::All => None,
+    };
+    let mut out = String::new();
+    let mut last_end = 0;
+    let mut matched = 0usize;
+    for (start, _) in text.match_indices(op.old.as_str()) {
+        if limit.is_some_and(|max| matched >= max) {
+            break;
+        }
+        let prefix = &text[last_end..start];
+        let next_len = out
+            .len()
+            .checked_add(prefix.len())?
+            .checked_add(op.new.len())?;
+        if next_len > MAX_REPLACE_OUTPUT_BYTES {
+            return None;
+        }
+        if matched == 0 {
+            out.reserve(text.len().min(MAX_REPLACE_OUTPUT_BYTES));
+        }
+        out.push_str(prefix);
+        out.push_str(&op.new);
+        last_end = start + op.old.len();
+        matched += 1;
+    }
+    if matched == 0 {
+        return None;
+    }
+    let tail = &text[last_end..];
+    if out.len().checked_add(tail.len())? > MAX_REPLACE_OUTPUT_BYTES {
+        return None;
+    }
+    out.push_str(tail);
+    Some(out)
+}
+
+fn apply_replace_ops(before: &str, edits: &[ReplaceOp]) -> Option<String> {
+    let mut text = before.to_owned();
+    for op in edits {
+        text = apply_replace_op(&text, op)?;
+    }
+    Some(text)
+}
+
 impl EditKind {
-    pub(crate) fn render(self, original: Option<&str>) -> FileChange {
+    pub(crate) fn render(self, baseline: BaselineRef<'_>) -> FileChange {
         let diff = |before: &str, after: &str| {
             similar::TextDiff::from_lines(before, after)
                 .unified_diff()
@@ -125,8 +240,8 @@ impl EditKind {
                 .to_string()
         };
         match self {
-            Self::Write { content, append } => match original {
-                Some(before) => {
+            Self::Write { content, append } => match baseline {
+                BaselineRef::Text(before) => {
                     let after = if append {
                         format!("{before}{content}")
                     } else {
@@ -137,13 +252,18 @@ impl EditKind {
                         move_path: None,
                     }
                 }
-                None => FileChange::Add { content },
+                BaselineRef::ExistingUnreadable => FileChange::Update {
+                    unified_diff: unlocated_add_diff(&content),
+                    move_path: None,
+                },
+                BaselineRef::Missing => FileChange::Add { content },
             },
             Self::Delete => FileChange::Delete {
-                content: original.unwrap_or_default().to_owned(),
+                content: baseline.as_text().unwrap_or_default().to_owned(),
             },
             Self::Patch { chunks, move_path } => {
-                let unified_diff = original
+                let unified_diff = baseline
+                    .as_text()
                     .and_then(|before| {
                         apply_chunks_to_text("preview", before, &chunks)
                             .ok()
@@ -176,31 +296,21 @@ impl EditKind {
                 }
             }
             Self::Replace(edits) => {
-                let after = original.and_then(|before| {
-                    let mut text = before.to_owned();
-                    for (old, new) in &edits {
-                        if old.is_empty() {
-                            return None;
-                        }
-                        let mut matches = text.match_indices(old.as_str());
-                        let (start, _) = matches.next()?;
-                        if matches.next().is_some() {
-                            return None;
-                        }
-                        text.replace_range(start..start + old.len(), new);
-                    }
-                    Some(text)
-                });
+                let original = baseline.as_text();
+                let after = original.and_then(|before| apply_replace_ops(before, &edits));
                 let unified_diff = match (original, after) {
                     (Some(before), Some(after)) => diff(before, &after),
                     _ => {
                         let mut out = String::new();
-                        for (old, new) in edits {
+                        for op in edits {
+                            if op.count == ReplaceCount::Limit(0) {
+                                continue;
+                            }
                             out.push_str("@@\n");
-                            for line in old.lines() {
+                            for line in op.old.lines() {
                                 let _ = writeln!(out, "-{line}");
                             }
-                            for line in new.lines() {
+                            for line in op.new.lines() {
                                 let _ = writeln!(out, "+{line}");
                             }
                         }
@@ -218,7 +328,7 @@ impl EditKind {
 
 #[derive(Default)]
 pub(crate) struct PreviewBaselines {
-    files: HashMap<(String, PathUri), Option<String>>,
+    files: HashMap<(String, PathUri), Baseline>,
 }
 
 impl PreviewBaselines {
@@ -234,7 +344,7 @@ impl PreviewBaselines {
         };
         let mut changes = HashMap::with_capacity(patch.changes.len());
         for (path, edit) in patch.changes {
-            let mut original = None;
+            let mut original = BaselineRef::Missing;
             if let Some((env_id, raw)) = edit.source
                 && let Ok(env) = resolve_tool_environment(environments, env_id.as_deref())
                 && let Some(raw) = raw.to_str()
@@ -244,12 +354,16 @@ impl PreviewBaselines {
                 if !self.files.contains_key(&key) && self.files.len() < MAX_STREAM_FILES {
                     let baseline = tokio::select! {
                         biased;
-                        _=cancel.cancelled()=>None,
-                        result=read_baseline(env,&key.1)=>result
+                        _ = cancel.cancelled() => None,
+                        result = read_baseline(env, &key.1) => Some(result),
                     };
-                    self.files.insert(key.clone(), baseline);
+                    if let Some(baseline) = baseline {
+                        self.files.insert(key.clone(), baseline);
+                    }
                 }
-                original = self.files.get(&key).and_then(Option::as_deref);
+                if let Some(baseline) = self.files.get(&key) {
+                    original = baseline.as_ref();
+                }
             }
             changes.insert(path, edit.kind.render(original));
         }
@@ -260,24 +374,40 @@ impl PreviewBaselines {
     }
 }
 
-async fn read_baseline(env: &TurnEnvironment, path: &PathUri) -> Option<String> {
+async fn read_baseline(env: &TurnEnvironment, path: &PathUri) -> Baseline {
     let fs = env.environment().get_filesystem();
     let sandbox = env.sandbox_context(None);
-    let meta = fs
+    let Ok(meta) = fs
         .get_metadata(path, Default::default(), Some(&sandbox))
         .await
-        .ok()?;
-    if !meta.is_file || meta.size > MAX_STREAM_FILE_BYTES as u64 {
-        return None;
+    else {
+        return Baseline::Missing;
+    };
+    if !meta.is_file {
+        return Baseline::Missing;
     }
-    let mut stream = fs.read_file_stream(path, Some(&sandbox)).await.ok()?;
+    if meta.size > MAX_STREAM_FILE_BYTES as u64 {
+        return Baseline::ExistingUnreadable;
+    }
+    let Ok(mut stream) = fs.read_file_stream(path, Some(&sandbox)).await else {
+        return Baseline::ExistingUnreadable;
+    };
     let mut bytes = Vec::with_capacity(meta.size as usize);
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.ok()?;
+        let Ok(chunk) = chunk else {
+            return Baseline::ExistingUnreadable;
+        };
         if bytes.len() + chunk.len() > MAX_STREAM_FILE_BYTES || chunk.contains(&0) {
-            return None;
+            return Baseline::ExistingUnreadable;
         }
         bytes.extend_from_slice(&chunk);
     }
-    String::from_utf8(bytes).ok()
+    match String::from_utf8(bytes) {
+        Ok(text) => Baseline::Text(text),
+        Err(_) => Baseline::ExistingUnreadable,
+    }
 }
+
+#[cfg(test)]
+#[path = "live_diff_tests.rs"]
+mod tests;
