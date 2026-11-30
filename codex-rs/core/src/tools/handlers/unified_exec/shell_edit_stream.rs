@@ -16,9 +16,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
+#[cfg(test)]
+use crate::tools::handlers::live_diff::BaselineRef;
 use crate::tools::handlers::live_diff::{
     ArgumentPreview, EditKind, MAX_STREAM_FILE_BYTES, MAX_STREAM_FILES, PatchPreview,
-    ProjectedEdit, patch_edits,
+    ProjectedEdit, ReplaceCount, ReplaceOp, patch_edits,
 };
 use codex_apply_patch::StreamingPatchParser;
 
@@ -1309,10 +1311,10 @@ enum StreamedFile {
         append_only: bool,
     },
     Update {
-        committed: Vec<(String, String)>,
+        committed: Vec<ReplaceOp>,
         bytes: usize,
         allow_context: bool,
-        partial: Option<(String, String)>,
+        partial: Option<ReplaceOp>,
     },
 }
 
@@ -1477,7 +1479,7 @@ impl ShellEditProjector {
     fn snapshot(&self) -> HashMap<PathBuf, codex_protocol::protocol::FileChange> {
         self.snapshot_entries()
             .into_iter()
-            .map(|(p, e)| (p, e.kind.render(None)))
+            .map(|(p, e)| (p, e.kind.render(BaselineRef::Missing)))
             .collect()
     }
 
@@ -2174,25 +2176,143 @@ enum PyLexState {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReplaceCountParse {
+    /// Immediately after the `new` string literal; expecting `,` or `)`.
+    AwaitCommaOrClose,
+    /// Saw `,` after `new`; expecting `)`, `count`, `+`, `-`, or integer digits.
+    AwaitArg,
+    /// Saw `count` after `,`; expecting `=`.
+    AwaitKeywordEq,
+    /// Saw `count=` after `,`; expecting `+`, `-`, or integer digits.
+    AwaitValue,
+    /// Saw unary `+` or `-`; expecting integer digits.
+    AfterSign { negative: bool },
+    /// Parsed a statically known count; expecting `,` or `)`.
+    Value(ReplaceCount),
+    /// Saw a trailing `,` after a statically known count; expecting `)`.
+    AfterTrailingComma(ReplaceCount),
+    /// Saw a dynamic/non-literal/extra argument; fall back to unanchored `@@`.
+    Invalid,
+}
+
+impl ReplaceCountParse {
+    fn invalidate(&mut self) {
+        *self = Self::Invalid;
+    }
+
+    fn feed_comma(&mut self) {
+        *self = match *self {
+            Self::AwaitCommaOrClose => Self::AwaitArg,
+            Self::Value(count) => Self::AfterTrailingComma(count),
+            _ => Self::Invalid,
+        };
+    }
+
+    fn feed_eq(&mut self) {
+        *self = match *self {
+            Self::AwaitKeywordEq => Self::AwaitValue,
+            _ => Self::Invalid,
+        };
+    }
+
+    fn feed_sign(&mut self, negative: bool) {
+        *self = match *self {
+            Self::AwaitArg | Self::AwaitValue => Self::AfterSign { negative },
+            _ => Self::Invalid,
+        };
+    }
+
+    fn feed_word(&mut self, word: &str) {
+        *self = match *self {
+            Self::AwaitArg if word == "count" => Self::AwaitKeywordEq,
+            Self::AwaitArg | Self::AwaitValue => match parse_python_uint(word) {
+                Some(Ok(n)) => Self::Value(ReplaceCount::Limit(n)),
+                Some(Err(())) => Self::Value(ReplaceCount::All),
+                None => Self::Invalid,
+            },
+            Self::AfterSign { negative } => match parse_python_uint(word) {
+                Some(Ok(0)) => Self::Value(ReplaceCount::Limit(0)),
+                Some(Ok(_)) | Some(Err(())) if negative => Self::Value(ReplaceCount::All),
+                Some(Ok(n)) => Self::Value(ReplaceCount::Limit(n)),
+                Some(Err(())) => Self::Value(ReplaceCount::All),
+                None => Self::Invalid,
+            },
+            _ => Self::Invalid,
+        };
+    }
+
+    fn finish(self) -> ReplaceCount {
+        match self {
+            Self::AwaitCommaOrClose | Self::AwaitArg => ReplaceCount::All,
+            Self::Value(count) | Self::AfterTrailingComma(count) => count,
+            Self::AwaitKeywordEq | Self::AwaitValue | Self::AfterSign { .. } | Self::Invalid => {
+                ReplaceCount::Unresolved
+            }
+        }
+    }
+}
+
+/// Parse an unsigned Python decimal integer literal (supporting `_` separators).
+/// Returns `Some(Ok(n))` for values fitting in `usize`, `Some(Err(()))` on
+/// overflow (still a valid positive integer), or `None` if not a decimal literal.
+fn parse_python_uint(token: &str) -> Option<Result<usize, ()>> {
+    if token.is_empty()
+        || token.starts_with('_')
+        || token.ends_with('_')
+        || token.contains("__")
+        || !token.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+    {
+        return None;
+    }
+    if token.starts_with('0') && token.bytes().any(|b| b != b'0' && b != b'_') {
+        return None;
+    }
+    let mut value = 0usize;
+    let mut overflow = false;
+    for b in token.bytes() {
+        if b == b'_' {
+            continue;
+        }
+        let digit = (b - b'0') as usize;
+        match value.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+            Some(next) => value = next,
+            None => overflow = true,
+        }
+    }
+    Some(if overflow { Err(()) } else { Ok(value) })
+}
+
 enum PyStreamOp {
     WriteLiteral {
         path: PathBuf,
     },
     ReplaceAwaitOld {
         path: PathBuf,
+        call_depth: usize,
     },
     ReplaceOld {
         path: PathBuf,
         old: String,
+        call_depth: usize,
     },
     ReplaceAwaitNew {
         path: PathBuf,
         old: String,
+        call_depth: usize,
     },
     ReplaceNew {
         path: PathBuf,
         old: String,
         new: String,
+        call_depth: usize,
+    },
+    ReplaceAfterNew {
+        path: PathBuf,
+        old: String,
+        new: String,
+        call_depth: usize,
+        count_state: ReplaceCountParse,
     },
 }
 
@@ -2230,26 +2350,33 @@ impl PythonEditProjector {
                 PyStreamOp::WriteLiteral { path } => {
                     commit_partial(files, &path, dirty);
                 }
-                PyStreamOp::ReplaceOld { path, old }
-                | PyStreamOp::ReplaceAwaitNew { path, old } => {
+                PyStreamOp::ReplaceOld { path, old, .. }
+                | PyStreamOp::ReplaceAwaitNew { path, old, .. } => {
                     write_replace_hunk(
                         files,
                         &self.unmatched_destination,
                         &path,
-                        &old,
-                        "",
-                        true,
+                        ReplaceDraft {
+                            old: std::borrow::Cow::Owned(old),
+                            new: std::borrow::Cow::Borrowed(""),
+                            count: ReplaceCount::Unresolved,
+                        },
+                        /*commit*/ true,
                         dirty,
                     );
                 }
-                PyStreamOp::ReplaceNew { path, old, new } => {
+                PyStreamOp::ReplaceNew { path, old, new, .. }
+                | PyStreamOp::ReplaceAfterNew { path, old, new, .. } => {
                     write_replace_hunk(
                         files,
                         &self.unmatched_destination,
                         &path,
-                        &old,
-                        &new,
-                        true,
+                        ReplaceDraft {
+                            old: std::borrow::Cow::Owned(old),
+                            new: std::borrow::Cow::Owned(new),
+                            count: ReplaceCount::Unresolved,
+                        },
+                        /*commit*/ true,
                         dirty,
                     );
                 }
@@ -2439,6 +2566,9 @@ impl PythonEditProjector {
             let lower = prefix.to_ascii_lowercase();
             let is_valid_prefix =
                 lower.is_empty() || matches!(lower.as_str(), "r" | "u" | "b" | "rb" | "br");
+            if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                count_state.invalidate();
+            }
             if !is_valid_prefix && !prefix.is_empty() {
                 self.stmt.push(PyTok::Ident(prefix));
                 self.cancel_pending_op();
@@ -2467,7 +2597,12 @@ impl PythonEditProjector {
             '(' => {
                 self.paren_depth += 1;
                 self.stmt.push(PyTok::LParen);
-                self.check_call_open(files, dirty);
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.invalidate();
+                    self.call_stack.push(PyCallContext::Neutral);
+                } else {
+                    self.check_call_open(files, dirty);
+                }
             }
             ')' => {
                 self.paren_depth = self.paren_depth.saturating_sub(1);
@@ -2475,28 +2610,96 @@ impl PythonEditProjector {
                 self.stmt.push(PyTok::RParen);
                 if matches!(
                     self.active_op,
+                    Some(PyStreamOp::ReplaceAfterNew { call_depth, .. })
+                        if self.paren_depth < call_depth
+                ) {
+                    if let Some(PyStreamOp::ReplaceAfterNew {
+                        path,
+                        old,
+                        new,
+                        count_state,
+                        ..
+                    }) = self.active_op.take()
+                    {
+                        write_replace_hunk(
+                            files,
+                            &self.unmatched_destination,
+                            &path,
+                            ReplaceDraft {
+                                old: std::borrow::Cow::Owned(old),
+                                new: std::borrow::Cow::Owned(new),
+                                count: count_state.finish(),
+                            },
+                            /*commit*/ true,
+                            dirty,
+                        );
+                    }
+                } else if matches!(
+                    self.active_op,
                     Some(PyStreamOp::WriteLiteral { .. } | PyStreamOp::ReplaceAwaitOld { .. })
+                ) || matches!(
+                    self.active_op,
+                    Some(PyStreamOp::ReplaceAwaitNew { call_depth, .. })
+                        if self.paren_depth < call_depth
                 ) {
                     self.active_op = None;
                 }
             }
-            '.' => self.stmt.push(PyTok::Dot),
-            ',' => self.stmt.push(PyTok::Comma),
-            '=' => self.stmt.push(PyTok::Eq),
+            '.' => {
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.invalidate();
+                }
+                self.stmt.push(PyTok::Dot);
+            }
+            ',' => {
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.feed_comma();
+                }
+                self.stmt.push(PyTok::Comma);
+            }
+            '=' => {
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.feed_eq();
+                }
+                self.stmt.push(PyTok::Eq);
+            }
             ':' => {
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.invalidate();
+                }
                 self.stmt.push(PyTok::Colon);
                 if self.paren_depth == 0 {
                     self.eval_statement();
                 }
             }
-            '\n' | ';' => {
+            '\n' => {
                 if self.paren_depth == 0 {
                     self.eval_statement();
                 }
             }
+            ';' => {
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.invalidate();
+                }
+                if self.paren_depth == 0 {
+                    self.eval_statement();
+                }
+            }
+            '+' | '-' => {
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.feed_sign(/*negative*/ ch == '-');
+                } else {
+                    self.cancel_pending_op();
+                }
+                self.stmt.push(PyTok::Other);
+            }
             c if c.is_whitespace() => {}
             _ => {
-                self.cancel_pending_op();
+                if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                    count_state.invalidate();
+                } else {
+                    self.cancel_pending_op();
+                }
                 self.stmt.push(PyTok::Other);
             }
         }
@@ -2507,7 +2710,11 @@ impl PythonEditProjector {
             && !ident.is_empty()
         {
             let name = std::mem::take(ident);
-            self.cancel_pending_op();
+            if let Some(PyStreamOp::ReplaceAfterNew { count_state, .. }) = &mut self.active_op {
+                count_state.feed_word(&name);
+            } else {
+                self.cancel_pending_op();
+            }
             self.stmt.push(PyTok::Ident(name));
         }
     }
@@ -2571,7 +2778,10 @@ impl PythonEditProjector {
                         }
                         if let Some(path) = target {
                             self.replace_touched.insert(path.clone());
-                            self.active_op = Some(PyStreamOp::ReplaceAwaitOld { path });
+                            self.active_op = Some(PyStreamOp::ReplaceAwaitOld {
+                                path,
+                                call_depth: self.paren_depth,
+                            });
                         }
                     }
                 }
@@ -2587,18 +2797,24 @@ impl PythonEditProjector {
                 self.active_op = Some(PyStreamOp::WriteLiteral { path });
                 true
             }
-            Some(PyStreamOp::ReplaceAwaitOld { path }) => {
+            Some(PyStreamOp::ReplaceAwaitOld { path, call_depth }) => {
                 self.active_op = Some(PyStreamOp::ReplaceOld {
                     path,
                     old: String::new(),
+                    call_depth,
                 });
                 true
             }
-            Some(PyStreamOp::ReplaceAwaitNew { path, old }) => {
+            Some(PyStreamOp::ReplaceAwaitNew {
+                path,
+                old,
+                call_depth,
+            }) => {
                 self.active_op = Some(PyStreamOp::ReplaceNew {
                     path,
                     old,
                     new: String::new(),
+                    call_depth,
                 });
                 true
             }
@@ -2621,19 +2837,42 @@ impl PythonEditProjector {
                 Some(PyStreamOp::WriteLiteral { path }) => {
                     commit_partial(files, &path, dirty);
                 }
-                Some(PyStreamOp::ReplaceOld { path, old }) => {
-                    self.active_op = Some(PyStreamOp::ReplaceAwaitNew { path, old });
+                Some(PyStreamOp::ReplaceOld {
+                    path,
+                    old,
+                    call_depth,
+                }) => {
+                    self.active_op = Some(PyStreamOp::ReplaceAwaitNew {
+                        path,
+                        old,
+                        call_depth,
+                    });
                 }
-                Some(PyStreamOp::ReplaceNew { path, old, new }) => {
+                Some(PyStreamOp::ReplaceNew {
+                    path,
+                    old,
+                    new,
+                    call_depth,
+                }) => {
                     write_replace_hunk(
                         files,
                         &self.unmatched_destination,
                         &path,
-                        &old,
-                        &new,
-                        true,
+                        ReplaceDraft {
+                            old: std::borrow::Cow::Borrowed(&old),
+                            new: std::borrow::Cow::Borrowed(&new),
+                            count: ReplaceCount::Unresolved,
+                        },
+                        /*commit*/ false,
                         dirty,
                     );
+                    self.active_op = Some(PyStreamOp::ReplaceAfterNew {
+                        path,
+                        old,
+                        new,
+                        call_depth,
+                        count_state: ReplaceCountParse::AwaitCommaOrClose,
+                    });
                 }
                 other => {
                     self.active_op = other;
@@ -2827,28 +3066,55 @@ fn push_py_str_slice(
                 *dirty = true;
             }
         }
-        Some(PyStreamOp::ReplaceOld { path, old }) => {
+        Some(PyStreamOp::ReplaceOld { path, old, .. }) => {
             if old.len() + slice.len() <= MAX_STREAM_FILE_BYTES {
                 old.push_str(slice);
-                write_replace_hunk(files, unmatched_destination, path, old, "", false, dirty);
+                write_replace_hunk(
+                    files,
+                    unmatched_destination,
+                    path,
+                    ReplaceDraft {
+                        old: std::borrow::Cow::Borrowed(old),
+                        new: std::borrow::Cow::Borrowed(""),
+                        count: ReplaceCount::Unresolved,
+                    },
+                    /*commit*/ false,
+                    dirty,
+                );
             }
         }
-        Some(PyStreamOp::ReplaceNew { path, old, new }) => {
-            if new.len() + slice.len() <= MAX_STREAM_FILE_BYTES {
-                new.push_str(slice);
-                write_replace_hunk(files, unmatched_destination, path, old, new, false, dirty);
-            }
+        Some(PyStreamOp::ReplaceNew { path, old, new, .. })
+            if new.len() + slice.len() <= MAX_STREAM_FILE_BYTES =>
+        {
+            new.push_str(slice);
+            write_replace_hunk(
+                files,
+                unmatched_destination,
+                path,
+                ReplaceDraft {
+                    old: std::borrow::Cow::Borrowed(old),
+                    new: std::borrow::Cow::Borrowed(new),
+                    count: ReplaceCount::Unresolved,
+                },
+                /*commit*/ false,
+                dirty,
+            );
         }
         _ => {}
     }
+}
+
+struct ReplaceDraft<'a> {
+    old: std::borrow::Cow<'a, str>,
+    new: std::borrow::Cow<'a, str>,
+    count: ReplaceCount,
 }
 
 fn write_replace_hunk(
     files: &mut HashMap<PathBuf, StreamedFile>,
     unmatched_destination: &HashSet<PathBuf>,
     path: &Path,
-    old: &str,
-    new: &str,
+    draft: ReplaceDraft<'_>,
     commit: bool,
     dirty: &mut bool,
 ) {
@@ -2870,16 +3136,21 @@ fn write_replace_hunk(
         ..
     } = entry
     {
-        let size = old.len() + new.len() + 1;
+        let size = draft.old.len() + draft.new.len() + 1;
         if *bytes + size > MAX_STREAM_FILE_BYTES {
             return;
         }
+        let op = ReplaceOp {
+            old: draft.old.into_owned(),
+            new: draft.new.into_owned(),
+            count: draft.count,
+        };
         if commit {
             partial.take();
-            committed.push((old.to_owned(), new.to_owned()));
+            committed.push(op);
             *bytes += size;
         } else {
-            *partial = Some((old.to_owned(), new.to_owned()));
+            *partial = Some(op);
         }
         *dirty = true;
     }
