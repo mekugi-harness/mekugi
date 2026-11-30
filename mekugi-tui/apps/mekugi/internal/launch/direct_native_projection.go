@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,8 +16,11 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandanalysis/shellsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
+	"mvdan.cc/sh/v3/syntax"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
@@ -497,11 +501,43 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			}
 		}
 
-	case "item/fileChange/patchUpdated":
+	case "item/plan/delta":
+		var p struct {
+			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
+			ItemID   string `json:"itemId"`
+			Delta    string `json:"delta"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
+			c.mu.Lock()
+			threadID := cmp.Or(p.ThreadID, c.mainThread)
+			rec := c.ensureItemLocked(threadID, p.TurnID, p.ItemID, "plan", "tool")
+			if !rec.entry.ItemComplete {
+				rec.entry.Text += p.Delta
+				rec.entry.Live = true
+				rec.entry.Running = true
+				rec.entry.Values = []activity.Value{{
+					Running: true,
+					Live:    true,
+					Content: activityfeed.Content{
+						Kind: "message",
+						Verb: "Plan",
+						Body: rec.entry.Text,
+					},
+				}}
+				activity.Identify(rec.entry.Values, rec.entry.Seq)
+				rec.entry.Revision++
+				c.publishLocked()
+			}
+			c.mu.Unlock()
+		}
+
+	case "item/commandExecution/changesUpdated":
 		var p struct {
 			ThreadID string             `json:"threadId"`
 			TurnID   string             `json:"turnId"`
 			ItemID   string             `json:"itemId"`
+			Source   string             `json:"source"`
 			Changes  []nativeFileChange `json:"changes"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
@@ -511,7 +547,42 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			item := c.itemsByID[directItemKey{threadID, p.ItemID}]
 			if (!trackedTurn || c.activeTurnForLocked(threadID) == p.TurnID) &&
 				(item == nil || item.entry.Completed.IsZero()) {
-				c.setNativeFilePreviewLocked(threadID, p.TurnID, p.ItemID, p.Changes, true)
+				c.setNativeShellPreviewLocked(threadID, p.TurnID, p.ItemID, p.Source, p.Changes, false)
+				c.publishLocked()
+			}
+			c.mu.Unlock()
+		}
+
+	case "hook/started", "hook/completed":
+		var p struct {
+			ThreadID string          `json:"threadId"`
+			TurnID   string          `json:"turnId"`
+			Run      directHookRun   `json:"run"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Run.ID != "" {
+			c.mu.Lock()
+			threadID := cmp.Or(p.ThreadID, c.mainThread)
+			c.upsertHookRunLocked(threadID, p.TurnID, p.Run, msg.Method == "hook/completed")
+			c.publishLocked()
+			c.mu.Unlock()
+		}
+
+	case "item/fileChange/patchUpdated":
+		var p struct {
+			ThreadID string             `json:"threadId"`
+			TurnID   string             `json:"turnId"`
+			ItemID   string             `json:"itemId"`
+			Changes  []nativeFileChange `json:"changes"`
+			Complete bool               `json:"complete"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			c.mu.Lock()
+			threadID := cmp.Or(p.ThreadID, c.mainThread)
+			trackedTurn := threadID == c.mainThread || threadID == c.sideThread
+			item := c.itemsByID[directItemKey{threadID, p.ItemID}]
+			if (!trackedTurn || c.activeTurnForLocked(threadID) == p.TurnID) &&
+				(item == nil || item.entry.Completed.IsZero()) {
+				c.setNativeFilePreviewLocked(threadID, p.TurnID, p.ItemID, p.Changes, true, p.Complete)
 				c.publishLocked()
 			}
 			c.mu.Unlock()
@@ -519,6 +590,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "account/updated":
 		c.mu.Lock()
+		c.cachedAccount = nil
+		c.cachedAccountReady = false
+		c.cachedAccountErr = ""
 		c.resetPredictionLocked(c.prediction.turn)
 		c.publishLocked()
 		c.mu.Unlock()
@@ -1144,11 +1218,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	case "commandExecution":
 		command := decodeJSONString(fields["command"])
 		var display *struct {
-			Script       string    `json:"script"`
-			Segments     []string  `json:"segments"`
-			StepKinds    []string  `json:"stepKinds"`
-			StepSubjects []*string `json:"stepSubjects"`
-			EffectiveCwd string    `json:"effectiveCwd"`
+			Script       string                   `json:"script"`
+			Segments     []string                 `json:"segments"`
+			StepKinds    []string                 `json:"stepKinds"`
+			StepSubjects []*string                `json:"stepSubjects"`
+			StepDetails  []*directCommandStepDetail `json:"stepDetails"`
+			EffectiveCwd string                   `json:"effectiveCwd"`
 		}
 		if raw := fields["display"]; len(raw) > 0 {
 			_ = json.Unmarshal(raw, &display)
@@ -1171,6 +1246,14 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		if raw, ok := fields["durationMs"]; ok && len(raw) > 0 {
 			_ = json.Unmarshal(raw, &durationMs)
 		}
+		effectiveDir := cwd
+		if display != nil && display.EffectiveCwd != "" {
+			effectiveDir = display.EffectiveCwd
+		}
+		displayWorkdir := effectiveDir
+		if filepath.Clean(displayWorkdir) == filepath.Clean(c.workspace) {
+			displayWorkdir = ""
+		}
 		tail, tailOmitted := directCommandTail(rec.output)
 		val := activity.Value{
 			Content: activityfeed.Content{
@@ -1180,7 +1263,8 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				Lang:   "bash",
 				Fenced: strings.Contains(command, "\n"),
 			},
-			Workdir:     cwd,
+			Workdir:     displayWorkdir,
+			ShowWorkdir: displayWorkdir != "",
 			Running:     running,
 			Exited:      exitCode != nil,
 			Requested:   status == "declined",
@@ -1210,13 +1294,6 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			}
 			rec.entry.Outputs[1]++
 		}
-		if display != nil && display.EffectiveCwd != "" {
-			val.Workdir = display.EffectiveCwd
-		}
-		if filepath.Clean(val.Workdir) == filepath.Clean(c.workspace) {
-			val.Workdir = ""
-		}
-		val.ShowWorkdir = val.Workdir != ""
 		var actions []binding.CommandAction
 		if display == nil || len(display.StepKinds) == 0 {
 			_ = json.Unmarshal(fields["commandActions"], &actions)
@@ -1230,40 +1307,74 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				kinds = append(kinds, action.Type)
 			}
 		}
-		if len(segments) < 2 {
-			if len(kinds) == 1 {
-				val.Verb = directCommandVerb(kinds[0])
-			} else if len(actions) == 1 {
-				val.Verb = directCommandVerb(actions[0].Type)
-			}
-		}
+		pathBase := cmp.Or(effectiveDir, c.workspace)
 		rec.entry.Values = nil
-		if display != nil && len(display.StepSubjects) > 0 && len(segments) < 2 && display.StepSubjects[0] != nil {
-			val.Label, val.DetailCode, val.Code = activity.SourceCode(*display.StepSubjects[0]), command, ""
-			val.Fenced = false
-		}
-		if len(segments) == 1 {
-			if val.Label == "" {
-				val.Code = segments[0]
-				if val.Code != command {
-					val.DetailCode = command
-				}
-				val.Fenced = strings.Contains(val.Code, "\n")
+		if len(segments) < 2 {
+			kind := ""
+			if len(kinds) == 1 {
+				kind = kinds[0]
+			} else if len(actions) == 1 {
+				kind = actions[0].Type
 			}
-		} else if len(segments) > 1 {
+			var subject *string
+			if display != nil && len(display.StepSubjects) > 0 {
+				subject = display.StepSubjects[0]
+			}
+			var detail *directCommandStepDetail
+			if display != nil && len(display.StepDetails) > 0 {
+				detail = display.StepDetails[0]
+			}
+			source := command
+			if len(segments) == 1 {
+				source = segments[0]
+			}
+			applyDirectCommandStep(&val, kind, source, command, pathBase, subject, detail)
+			if status != "" && !running && exitCode != nil {
+				if val.Verb == "Search" {
+					if *exitCode == 0 || directSearchExitOneIsNoMatch(source) {
+						results := directSearchResultCount(rec.output, *exitCode)
+						val.Results = &results
+						if val.NoMatch() {
+							val.Failed = false
+						}
+					}
+				}
+				if val.VCS() {
+					if tool, worktree, staged, ok := activity.VCSIdentity(source, pathBase); ok {
+						val.VCSTool, val.VCSWorktree, val.VCSStaged = tool, worktree, staged
+					}
+					if *exitCode == 0 && len(val.Changes) == 0 {
+						val.Changes = activity.ParseVCSOutput(source, rec.output)
+					}
+				}
+			}
+		} else {
 			for i, source := range segments {
-				verb := "Run"
+				kind := ""
 				if i < len(kinds) {
-					verb = directCommandVerb(kinds[i])
+					kind = kinds[i]
+				}
+				var subject *string
+				if display != nil && i < len(display.StepSubjects) {
+					subject = display.StepSubjects[i]
+				}
+				var detail *directCommandStepDetail
+				if display != nil && i < len(display.StepDetails) {
+					detail = display.StepDetails[i]
 				}
 				step := activity.Value{
-					Content: activityfeed.Content{Kind: "op", Verb: verb, Code: source, Lang: "bash", Fenced: strings.Contains(source, "\n")},
-					Workdir: val.Workdir, ShowWorkdir: i == 0 && val.ShowWorkdir, Operation: i + 2,
-					Running: running, Requested: val.Requested,
+					Content:     activityfeed.Content{Kind: "op", Verb: "Run", Code: source, Lang: "bash", Fenced: strings.Contains(source, "\n")},
+					Workdir:     val.Workdir,
+					ShowWorkdir: i == 0 && val.ShowWorkdir,
+					Operation:   i + 2,
+					Running:     running,
+					Requested:   val.Requested,
 				}
-				if display != nil && i < len(display.StepSubjects) && display.StepSubjects[i] != nil {
-					step.Label, step.DetailCode, step.Code = activity.SourceCode(*display.StepSubjects[i]), source, ""
-					step.Fenced = false
+				applyDirectCommandStep(&step, kind, source, source, pathBase, subject, detail)
+				if step.VCS() {
+					if tool, worktree, staged, ok := activity.VCSIdentity(source, pathBase); ok {
+						step.VCSTool, step.VCSWorktree, step.VCSStaged = tool, worktree, staged
+					}
 				}
 				rec.entry.Values = append(rec.entry.Values, step)
 			}
@@ -1278,6 +1389,11 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		rec.entry.OutputComplete = status != "" && !running
 		if running {
 			rec.entry.Completed = time.Time{}
+		} else if rec.entry.OutputComplete && rec.entry.Completed.IsZero() {
+			rec.entry.Completed = time.Now()
+		}
+		if rec.entry.OutputComplete {
+			c.completeNativePreviewLocked(threadID, rec.turnID, "shell:"+rec.id)
 		}
 	case "imageView":
 		path := decodeJSONString(fields["path"])
@@ -1341,38 +1457,258 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.entry.Completed = time.Now()
 		}
 		if running && len(changeList) > 0 {
-			c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, changeList, false)
+			c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, changeList, false, false)
 		} else if exited {
-			c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false)
+			if status == "declined" || len(changeList) == 0 {
+				c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false, false)
+			} else if !c.completeNativePreviewLocked(threadID, rec.turnID, "filechange:"+rec.id) {
+				c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false, false)
+			}
 		}
-	case "mcpToolCall", "dynamicToolCall":
+	case "mcpToolCall":
 		tool := decodeJSONString(fields["tool"])
 		server := decodeJSONString(fields["server"])
+		status := decodeJSONString(fields["status"])
+		running := status == "inProgress"
+		exited := status != "" && !running
+		failed := status == "failed"
 		label := tool
 		if server != "" && tool != "" {
 			label = server + "/" + tool
 		}
-		rec.entry.Values = []activity.Value{{
+		if label != "" {
+			label = activity.SourceCode(label)
+		}
+		var durationMs int64
+		if raw, ok := fields["durationMs"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &durationMs)
+		}
+		argsCode := formatDirectJSONField(fields["arguments"])
+		output := formatDirectMCPOutput(fields["result"], fields["error"])
+		if output != "" {
+			rec.output = output
+		}
+		tail, tailOmitted := directCommandTail(rec.output)
+		val := activity.Value{
 			Content: activityfeed.Content{
 				Kind:  "op",
-				Verb:  "Call",
+				Verb:  "MCP",
 				Label: label,
+				Code:  argsCode,
 			},
-		}}
+			Running:     running,
+			Exited:      exited,
+			Failed:      failed,
+			Duration:    time.Duration(durationMs) * time.Millisecond,
+			Tail:        tail,
+			TailOmitted: tailOmitted,
+		}
+		if rec.output != "" {
+			val.Output = 1
+			if rec.entry.Outputs == nil {
+				rec.entry.Outputs = map[int]int{}
+			}
+			rec.entry.Outputs[1]++
+		}
+		rec.entry.Values = []activity.Value{val}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
-		rec.entry.Outcome = decodeJSONString(fields["status"])
+		rec.entry.Outcome = status
+		rec.entry.Live = running
+		rec.entry.Running = running
+		rec.entry.OutputComplete = exited
+		if exited && rec.entry.Completed.IsZero() {
+			rec.entry.Completed = time.Now()
+		}
+	case "dynamicToolCall":
+		tool := decodeJSONString(fields["tool"])
+		namespace := decodeJSONString(fields["namespace"])
+		status := decodeJSONString(fields["status"])
+		running := status == "inProgress"
+		exited := status != "" && !running
+		var success *bool
+		if raw, ok := fields["success"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &success)
+		}
+		failed := status == "failed" || (success != nil && !*success)
+		label := tool
+		if namespace != "" && tool != "" {
+			label = namespace + "/" + tool
+		}
+		if label != "" {
+			label = activity.SourceCode(label)
+		}
+		var durationMs int64
+		if raw, ok := fields["durationMs"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &durationMs)
+		}
+		argsCode := formatDirectJSONField(fields["arguments"])
+		output := formatDirectDynamicToolOutput(fields["contentItems"])
+		if output != "" {
+			rec.output = output
+		}
+		tail, tailOmitted := directCommandTail(rec.output)
+		val := activity.Value{
+			Content: activityfeed.Content{
+				Kind:  "op",
+				Verb:  "Tool",
+				Label: label,
+				Code:  argsCode,
+			},
+			Running:     running,
+			Exited:      exited,
+			Failed:      failed,
+			Duration:    time.Duration(durationMs) * time.Millisecond,
+			Tail:        tail,
+			TailOmitted: tailOmitted,
+		}
+		if rec.output != "" {
+			val.Output = 1
+			if rec.entry.Outputs == nil {
+				rec.entry.Outputs = map[int]int{}
+			}
+			rec.entry.Outputs[1]++
+		}
+		rec.entry.Values = []activity.Value{val}
+		activity.Identify(rec.entry.Values, rec.entry.Seq)
+		rec.entry.Outcome = status
+		rec.entry.Live = running
+		rec.entry.Running = running
+		rec.entry.OutputComplete = exited
+		if exited && rec.entry.Completed.IsZero() {
+			rec.entry.Completed = time.Now()
+		}
 	case "collabAgentToolCall":
 		tool := decodeJSONString(fields["tool"])
+		status := decodeJSONString(fields["status"])
 		promptText := decodeJSONString(fields["prompt"])
-		rec.entry.Values = []activity.Value{{
+		running := status == "inProgress"
+		exited := status != "" && !running
+		failed := status == "failed"
+		label := activity.SourceCode(cmp.Or(tool, "collab"))
+		if promptText != "" {
+			first, _, _ := strings.Cut(strings.TrimSpace(promptText), "\n")
+			if first != "" {
+				label += " · " + textsanitize.Safe(first, false)
+			}
+		}
+		output := formatDirectCollabOutput(promptText, fields["agentsStates"])
+		if output != "" {
+			rec.output = output
+		}
+		tail, tailOmitted := directCommandTail(rec.output)
+		val := activity.Value{
 			Content: activityfeed.Content{
 				Kind:  "op",
-				Verb:  tool,
-				Label: promptText,
+				Verb:  "Tool",
+				Label: label,
 			},
-		}}
+			Running:     running,
+			Exited:      exited,
+			Failed:      failed,
+			Tail:        tail,
+			TailOmitted: tailOmitted,
+		}
+		if rec.output != "" {
+			val.Output = 1
+			if rec.entry.Outputs == nil {
+				rec.entry.Outputs = map[int]int{}
+			}
+			rec.entry.Outputs[1]++
+		}
+		rec.entry.Values = []activity.Value{val}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
-		rec.entry.Outcome = decodeJSONString(fields["status"])
+		rec.entry.Outcome = status
+		rec.entry.Live = running
+		rec.entry.Running = running
+		rec.entry.OutputComplete = exited
+		if exited && rec.entry.Completed.IsZero() {
+			rec.entry.Completed = time.Now()
+		}
+	case "webSearch":
+		query := decodeJSONString(fields["query"])
+		var action *struct {
+			Type    string   `json:"type"`
+			Query   string   `json:"query"`
+			Queries []string `json:"queries"`
+			URL     string   `json:"url"`
+			Pattern string   `json:"pattern"`
+		}
+		if raw := fields["action"]; len(raw) > 0 && string(raw) != "null" {
+			_ = json.Unmarshal(raw, &action)
+		}
+		label := formatDirectWebSearchLabel(query, action)
+		val := activity.Value{
+			Content: activityfeed.Content{
+				Kind:  "op",
+				Verb:  "Web Search",
+				Label: label,
+			},
+			Running: !complete,
+			Exited:  complete,
+		}
+		if complete {
+			if raw := fields["results"]; len(raw) > 0 && string(raw) != "null" {
+				var results []jsontext.Value
+				if json.Unmarshal(raw, &results) == nil {
+					count := len(results)
+					val.Results = &count
+				}
+			}
+		}
+		rec.entry.Values = []activity.Value{val}
+		activity.Identify(rec.entry.Values, rec.entry.Seq)
+		rec.entry.Live = !complete
+		rec.entry.Running = !complete
+		rec.entry.OutputComplete = complete
+		if complete && rec.entry.Completed.IsZero() {
+			rec.entry.Completed = time.Now()
+		}
+	case "imageGeneration":
+		status := decodeJSONString(fields["status"])
+		revisedPrompt := decodeJSONString(fields["revisedPrompt"])
+		savedPath := decodeJSONString(fields["savedPath"])
+		var failure *struct {
+			Message string `json:"message"`
+		}
+		if raw := fields["failure"]; len(raw) > 0 && string(raw) != "null" {
+			_ = json.Unmarshal(raw, &failure)
+		}
+		failed := failure != nil || status == "failed"
+		running := !complete && status != "completed" && !failed
+		exited := complete || !running
+		label := textsanitize.Safe(revisedPrompt, false)
+		if label == "" && savedPath == "" {
+			label = "image"
+		}
+		val := activity.Value{
+			Content: activityfeed.Content{
+				Kind:  "op",
+				Verb:  "Generate",
+				Label: label,
+			},
+			Path:    pathdisplay.ForWorkspace(c.workspace, savedPath),
+			Running: running,
+			Exited:  exited,
+			Failed:  failed,
+		}
+		if failure != nil && failure.Message != "" {
+			rec.output = failure.Message
+			val.Tail, val.TailOmitted = directCommandTail(rec.output)
+			val.Output = 1
+			if rec.entry.Outputs == nil {
+				rec.entry.Outputs = map[int]int{}
+			}
+			rec.entry.Outputs[1]++
+		}
+		rec.entry.Values = []activity.Value{val}
+		activity.Identify(rec.entry.Values, rec.entry.Seq)
+		rec.entry.Outcome = status
+		rec.entry.Live = running
+		rec.entry.Running = running
+		rec.entry.OutputComplete = exited
+		if exited && rec.entry.Completed.IsZero() {
+			rec.entry.Completed = time.Now()
+		}
 	case "subAgentActivity":
 		agentPath := decodeJSONString(fields["agentPath"])
 		assignment := decodeJSONString(fields["assignment"])
@@ -1604,7 +1940,7 @@ func (c *directNativeConnection) removeNativePreviewsLocked(match func(preview.P
 	}
 }
 
-func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, itemID string, updates []nativeFileChange, unlocatedDiff bool) {
+func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, itemID string, updates []nativeFileChange, unlocatedDiff, complete bool) {
 	id := "filechange:" + itemID
 	match := func(p preview.Preview) bool { return p.Thread == threadID && p.Turn == turnID && p.ID == id }
 	if len(updates) == 0 {
@@ -1615,9 +1951,13 @@ func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, it
 	for _, update := range updates {
 		files = append(files, update.reviewFile())
 	}
+	status := "Editing"
+	if complete {
+		status = "Edited"
+	}
 	edit := preview.Preview{
 		ID: id, Workspace: c.workspace, Caller: cmp.Or(c.threadCallers[threadID], "/root"),
-		Turn: turnID, Thread: threadID, Files: files, DiffText: true, UnlocatedDiff: unlocatedDiff, Status: "Editing",
+		Turn: turnID, Thread: threadID, Files: files, DiffText: true, UnlocatedDiff: unlocatedDiff, Status: status, Complete: complete,
 	}
 	if index := slices.IndexFunc(c.live, match); index >= 0 {
 		c.live[index] = edit
@@ -1625,6 +1965,528 @@ func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, it
 		c.live = append(c.live, edit)
 	}
 	c.liveDirty = true
+}
+
+func (c *directNativeConnection) setNativeShellPreviewLocked(threadID, turnID, itemID, source string, updates []nativeFileChange, complete bool) {
+	id := "shell:" + itemID
+	match := func(p preview.Preview) bool { return p.Thread == threadID && p.Turn == turnID && p.ID == id }
+	if len(updates) == 0 {
+		c.removeNativePreviewsLocked(match)
+		return
+	}
+	files := make([]diffmodel.ReviewFile, 0, len(updates))
+	for _, update := range updates {
+		file := diffmodel.ReviewFile{
+			BeforePath: update.Path,
+			AfterPath:  cmp.Or(update.Kind.MovePath, update.Path),
+			Diff:       update.Diff,
+		}
+		switch update.Kind.Type {
+		case "add":
+			file.BeforePath = ""
+		case "delete":
+			file.AfterPath = ""
+		}
+		files = append(files, file)
+	}
+	caller := cmp.Or(c.threadCallers[threadID], "/root")
+	if source == "userShell" {
+		caller = "User shell"
+	}
+	status := "Editing"
+	if complete {
+		status = "Edited"
+	}
+	edit := preview.Preview{
+		ID: id, Tool: "Shell", Workspace: c.workspace, Caller: caller,
+		Turn: turnID, Thread: threadID, Files: files, DiffText: true, Status: status, Complete: complete,
+	}
+	if index := slices.IndexFunc(c.live, match); index >= 0 {
+		c.live[index] = edit
+	} else {
+		c.live = append(c.live, edit)
+	}
+	c.liveDirty = true
+}
+
+func (c *directNativeConnection) completeNativePreviewLocked(threadID, turnID, id string) bool {
+	index := slices.IndexFunc(c.live, func(p preview.Preview) bool {
+		return p.Thread == threadID && p.Turn == turnID && p.ID == id
+	})
+	if index < 0 {
+		return false
+	}
+	c.live[index].Complete = true
+	c.live[index].Status = "Edited"
+	c.liveDirty = true
+	return true
+}
+
+type directCommandReadTarget struct {
+	Path   string   `json:"path"`
+	Ranges []string `json:"ranges"`
+}
+
+type directCommandStepDetail struct {
+	Type    string                    `json:"type"`
+	Targets jsontext.Value            `json:"targets"`
+	Query   string                    `json:"query"`
+}
+
+func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, workDir string, subject *string, detail *directCommandStepDetail) {
+	verb := directCommandVerb(kind)
+	val.Verb = verb
+	if detail != nil {
+		switch detail.Type {
+		case "reads":
+			var targets []directCommandReadTarget
+			if json.Unmarshal(detail.Targets, &targets) == nil && len(targets) > 0 {
+				reads := make([]activityfeed.Read, 0, len(targets))
+				for _, target := range targets {
+					path := target.Path
+					if verb != "Skill" && verb != "Inspect" {
+						path = pathdisplay.ForWorkspace(workDir, path)
+					} else if verb == "Inspect" && strings.ContainsAny(path, "/\\") {
+						path = pathdisplay.ForWorkspace(workDir, path)
+					}
+					reads = append(reads, activityfeed.Read{
+						Path:   path,
+						Ranges: slices.Clone(target.Ranges),
+					})
+				}
+				val.Kind = "reads"
+				val.Reads = reads
+				val.Label = ""
+				val.DetailCode = fullCommand
+				val.Code = ""
+				val.Fenced = false
+				return
+			}
+		case "search":
+			var targets []string
+			_ = json.Unmarshal(detail.Targets, &targets)
+			if detail.Query != "" {
+				val.Kind = "op"
+				val.Verb = "Search"
+				val.Label = directSearchLabel(detail.Query, targets, workDir)
+				val.DetailCode = fullCommand
+				val.Code = ""
+				val.Fenced = false
+				return
+			}
+		}
+	}
+	if kind == "" || kind == "run" || kind == "stage" || kind == "commit" {
+		if projected := activity.Operations(activity.ShellSource(source, workDir)); len(projected) == 1 {
+			p := projected[0]
+			if p.Kind == "reads" || p.VCS() || p.Verb != "Run" || p.Label != "" || len(p.Timeouts) > 0 || (p.Lang != "" && p.Lang != "bash") {
+				val.Content = p.Content
+				if p.Kind == "reads" || p.Label != "" {
+					val.DetailCode = fullCommand
+				}
+				return
+			}
+		}
+	}
+	if subject != nil && *subject != "" {
+		val.Label, val.DetailCode, val.Code = activity.SourceCode(*subject), fullCommand, ""
+		val.Fenced = false
+		return
+	}
+	val.Code = source
+	if val.Code != fullCommand {
+		val.DetailCode = fullCommand
+	}
+	val.Fenced = strings.Contains(val.Code, "\n")
+}
+
+func directSearchLabel(query string, targets []string, workDir string) string {
+	var out strings.Builder
+	out.WriteString(activity.SourceCode(query))
+	if len(targets) > 0 {
+		out.WriteString(" in ")
+		for i, target := range targets {
+			if i > 0 {
+				out.WriteByte(' ')
+			}
+			out.WriteString(activity.SourceCode(pathdisplay.ForWorkspace(workDir, target)))
+		}
+	}
+	return out.String()
+}
+
+func directStatementEnablesPipefail(stmt *syntax.Stmt) bool {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	cmd, ok := shellsyntax.Literal(call.Args[0])
+	if !ok || cmd != "set" {
+		return false
+	}
+	for i := 1; i < len(call.Args); i++ {
+		arg, ok := shellsyntax.Literal(call.Args[i])
+		if !ok {
+			continue
+		}
+		if arg == "-o" && i+1 < len(call.Args) {
+			if next, ok := shellsyntax.Literal(call.Args[i+1]); ok && next == "pipefail" {
+				return true
+			}
+		}
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.HasSuffix(arg, "o") && i+1 < len(call.Args) {
+			if next, ok := shellsyntax.Literal(call.Args[i+1]); ok && next == "pipefail" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func directSearchExitOneIsNoMatch(source string) bool {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
+	if err != nil || file == nil || len(file.Stmts) == 0 {
+		return false
+	}
+	stmt := file.Stmts[len(file.Stmts)-1]
+	if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
+		for _, prev := range file.Stmts[:len(file.Stmts)-1] {
+			if directStatementEnablesPipefail(prev) {
+				return false
+			}
+		}
+		for bin != nil {
+			stmt = bin.Y
+			next, ok := stmt.Cmd.(*syntax.BinaryCmd)
+			if !ok || (next.Op != syntax.Pipe && next.Op != syntax.PipeAll) {
+				break
+			}
+			bin = next
+		}
+	}
+	for stmt != nil {
+		if unwrapped := shellsyntax.UnwrapTimeout(stmt); unwrapped != stmt {
+			stmt = unwrapped
+			continue
+		}
+		if unwrapped := shellsyntax.UnwrapEnv(stmt); unwrapped != stmt {
+			stmt = unwrapped
+			continue
+		}
+		break
+	}
+	if stmt == nil {
+		return false
+	}
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	words := call.Args
+	for len(words) > 0 {
+		word, ok := shellsyntax.Literal(words[0])
+		if !ok {
+			return false
+		}
+		if word == "command" || word == "--" {
+			words = words[1:]
+			continue
+		}
+		break
+	}
+	if len(words) == 0 {
+		return false
+	}
+	first, ok := shellsyntax.Literal(words[0])
+	if !ok {
+		return false
+	}
+	switch filepath.Base(first) {
+	case "rg", "grep", "egrep", "fgrep", "ag", "ack", "pt", "rga":
+		return true
+	case "git":
+		for _, argWord := range words[1:] {
+			arg, ok := shellsyntax.Literal(argWord)
+			if !ok {
+				return false
+			}
+			if arg == "grep" {
+				return true
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return false
+			}
+		}
+	}
+	return false
+}
+
+func directSearchResultCount(output string, exitCode int) int {
+	if exitCode == 1 && strings.TrimSpace(output) == "" {
+		return 0
+	}
+	count := 0
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.TrimSpace(line) != "" {
+			count++
+		}
+	}
+	return count
+}
+
+func formatDirectJSONField(raw jsontext.Value) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" || trimmed == "[]" {
+		return ""
+	}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return trimmed
+	}
+	formatted, err := json.Marshal(parsed, jsontext.WithIndent("  "))
+	if err != nil {
+		return trimmed
+	}
+	return string(formatted)
+}
+
+func formatDirectMCPOutput(resultRaw, errRaw jsontext.Value) string {
+	var parts []string
+	if len(errRaw) > 0 && string(errRaw) != "null" {
+		var errObj struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(errRaw, &errObj) == nil && errObj.Message != "" {
+			parts = append(parts, errObj.Message)
+		} else {
+			parts = append(parts, strings.TrimSpace(string(errRaw)))
+		}
+	}
+	if len(resultRaw) > 0 && string(resultRaw) != "null" {
+		var res struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent jsontext.Value `json:"structuredContent"`
+		}
+		if json.Unmarshal(resultRaw, &res) == nil {
+			for _, item := range res.Content {
+				if item.Text != "" {
+					parts = append(parts, item.Text)
+				}
+			}
+			if len(parts) == 0 && len(res.StructuredContent) > 0 && string(res.StructuredContent) != "null" {
+				if formatted := formatDirectJSONField(res.StructuredContent); formatted != "" {
+					parts = append(parts, formatted)
+				}
+			}
+		}
+		if len(parts) == 0 {
+			if formatted := formatDirectJSONField(resultRaw); formatted != "" {
+				parts = append(parts, formatted)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func formatDirectDynamicToolOutput(itemsRaw jsontext.Value) string {
+	if len(itemsRaw) == 0 || string(itemsRaw) == "null" {
+		return ""
+	}
+	var items []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(itemsRaw, &items) != nil {
+		return formatDirectJSONField(itemsRaw)
+	}
+	var parts []string
+	for _, item := range items {
+		if item.Text != "" {
+			parts = append(parts, item.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func formatDirectCollabOutput(promptText string, statesRaw jsontext.Value) string {
+	var parts []string
+	if trimmed := strings.TrimSpace(promptText); strings.Contains(trimmed, "\n") {
+		parts = append(parts, trimmed)
+	}
+	if len(statesRaw) > 0 && string(statesRaw) != "null" {
+		var states map[string]struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(statesRaw, &states) == nil && len(states) > 0 {
+			for _, id := range slices.Sorted(maps.Keys(states)) {
+				st := states[id]
+				line := id + ": " + cmp.Or(st.Status, "unknown")
+				if st.Message != "" {
+					line += " — " + st.Message
+				}
+				parts = append(parts, line)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func formatDirectWebSearchLabel(query string, action *struct {
+	Type    string   `json:"type"`
+	Query   string   `json:"query"`
+	Queries []string `json:"queries"`
+	URL     string   `json:"url"`
+	Pattern string   `json:"pattern"`
+}) string {
+	if action != nil {
+		switch action.Type {
+		case "search":
+			var queries []string
+			for _, q := range action.Queries {
+				if trimmed := strings.TrimSpace(q); trimmed != "" {
+					queries = append(queries, trimmed)
+				}
+			}
+			if len(queries) > 0 {
+				return activity.SourceCode(strings.Join(queries, " | "))
+			}
+			if q := strings.TrimSpace(cmp.Or(action.Query, query)); q != "" {
+				return activity.SourceCode(q)
+			}
+		case "openPage":
+			if target := strings.TrimSpace(cmp.Or(action.URL, query)); target != "" {
+				return activity.SourceCode(target)
+			}
+		case "findInPage":
+			pattern := strings.TrimSpace(action.Pattern)
+			url := strings.TrimSpace(action.URL)
+			switch {
+			case pattern != "" && url != "":
+				return activity.SourceCode(pattern) + " in " + activity.SourceCode(url)
+			case pattern != "":
+				return activity.SourceCode(pattern)
+			case url != "":
+				return activity.SourceCode(url)
+			case strings.TrimSpace(query) != "":
+				return activity.SourceCode(strings.TrimSpace(query))
+			}
+		default:
+			if q := strings.TrimSpace(query); q != "" {
+				return activity.SourceCode(q)
+			}
+		}
+	} else if q := strings.TrimSpace(query); q != "" {
+		return activity.SourceCode(q)
+	}
+	return ""
+}
+
+type directHookRun struct {
+	ID            string `json:"id"`
+	EventName     string `json:"eventName"`
+	HandlerType   string `json:"handlerType"`
+	ExecutionMode string `json:"executionMode"`
+	SourcePath    string `json:"sourcePath"`
+	Status        string `json:"status"`
+	StatusMessage string `json:"statusMessage"`
+	StartedAt     int64  `json:"startedAt"`
+	CompletedAt   *int64 `json:"completedAt"`
+	DurationMs    *int64 `json:"durationMs"`
+	Entries       []struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	} `json:"entries"`
+}
+
+func (c *directNativeConnection) upsertHookRunLocked(threadID, turnID string, run directHookRun, completed bool) {
+	itemID := "hook:" + run.ID
+	rec := c.ensureItemLocked(threadID, turnID, itemID, "hook", "hook")
+	status := cmp.Or(run.Status, "running")
+	if !completed && status == "" {
+		status = "running"
+	}
+	running := !completed && status == "running"
+	hasError := status == "failed" || status == "blocked"
+	var lines []string
+	for _, entry := range run.Entries {
+		if entry.Kind == "error" {
+			hasError = true
+		}
+		text := strings.TrimSpace(entry.Text)
+		if text == "" {
+			continue
+		}
+		if entry.Kind != "" {
+			lines = append(lines, entry.Kind+": "+text)
+		} else {
+			lines = append(lines, text)
+		}
+	}
+	if msg := strings.TrimSpace(run.StatusMessage); msg != "" {
+		lines = append(lines, msg)
+	}
+	rec.output = strings.Join(lines, "\n")
+	tail, tailOmitted := directCommandTail(rec.output)
+	var labelParts []string
+	if run.EventName != "" {
+		labelParts = append(labelParts, run.EventName)
+	}
+	if run.SourcePath != "" {
+		labelParts = append(labelParts, activity.SourceCode(pathdisplay.ForWorkspace(c.workspace, run.SourcePath)))
+	}
+	if run.ExecutionMode != "" {
+		labelParts = append(labelParts, run.ExecutionMode)
+	}
+	var started time.Time
+	if run.StartedAt > 0 {
+		started = time.Unix(run.StartedAt, 0)
+	}
+	var duration time.Duration
+	if run.DurationMs != nil && *run.DurationMs > 0 {
+		duration = time.Duration(*run.DurationMs) * time.Millisecond
+	}
+	val := activity.Value{
+		Content: activityfeed.Content{
+			Kind:  "op",
+			Verb:  "Run",
+			Label: strings.Join(labelParts, " · "),
+		},
+		Hook: &activity.HookDetails{
+			HandlerType:   run.HandlerType,
+			ExecutionMode: run.ExecutionMode,
+			Status:        status,
+			HasError:      hasError,
+		},
+		Running:     running,
+		Exited:      completed || !running,
+		Failed:      status == "failed" || status == "blocked",
+		Started:     started,
+		Duration:    duration,
+		Tail:        tail,
+		TailOmitted: tailOmitted,
+	}
+	if rec.output != "" {
+		val.Output = 1
+		if rec.entry.Outputs == nil {
+			rec.entry.Outputs = map[int]int{}
+		}
+		rec.entry.Outputs[1]++
+	}
+	rec.entry.Values = []activity.Value{val}
+	activity.Identify(rec.entry.Values, rec.entry.Seq)
+	rec.entry.Outcome = status
+	rec.entry.Live = running
+	rec.entry.Running = running
+	rec.entry.ItemComplete = completed
+	rec.entry.OutputComplete = completed || !running
+	if completed && rec.entry.Completed.IsZero() {
+		rec.entry.Completed = time.Now()
+	}
+	rec.entry.Revision++
 }
 
 func (change nativeFileChange) reviewFile() diffmodel.ReviewFile {
@@ -1865,12 +2727,19 @@ func (c *directNativeConnection) refreshRateLimits(ctx context.Context) (*direct
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	cp := resp
+	c.cachedRateLimits = &cp
+	c.cachedLimitsErr = ""
 	if codex, ok := resp.ByID["codex"]; ok {
 		directObserveRateLimitSnapshot(&c.rateLimits, codex)
 	} else {
 		directObserveRateLimitSnapshot(&c.rateLimits, resp.RateLimits)
 	}
-	c.publishLocked()
+	if c.panel != nil && c.panelKind == "status" {
+		c.updateOpenStatusPanelLocked(c.panel.ID)
+	} else {
+		c.publishLocked()
+	}
 	return &resp, nil
 }
 

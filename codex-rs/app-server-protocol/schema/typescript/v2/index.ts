@@ -112,6 +112,8 @@ export type { CommandExecutionRequestApprovalResponse } from "./CommandExecution
 export type { CommandExecutionSource } from "./CommandExecutionSource";
 export type { CommandExecutionStatus } from "./CommandExecutionStatus";
 export type { CommandMigration } from "./CommandMigration";
+export type { CommandReadTarget } from "./CommandReadTarget";
+export type { CommandStepDetail } from "./CommandStepDetail";
 export type { CommandStepKind } from "./CommandStepKind";
 export type { ComposerPreset } from "./ComposerPreset";
 export type { ComputerUseConfig } from "./ComputerUseConfig";

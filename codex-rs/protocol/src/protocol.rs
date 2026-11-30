@@ -4377,6 +4377,9 @@ pub struct PatchApplyUpdatedEvent {
     pub call_id: String,
     /// Structured file changes parsed from the model-generated patch input so far.
     pub changes: HashMap<PathBuf, FileChange>,
+    /// True once edit streaming for this call has finished or transitioned to non-edit output.
+    #[serde(default)]
+    pub complete: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]

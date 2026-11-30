@@ -881,21 +881,29 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     "t1",
   );
   assert.deepEqual(
-    batch.values.map((v) => v.code),
+    batch.values.slice(0, 3).map((v) => v.code),
     ["a", "demo/references/check.md", "date"],
   );
   assert.ok(batch.values.every((v) => v.workdir === "/repo/sub"));
-  assert.ok(batch.values.every((value) => !value.tail && value.exitCode == null));
+  assert.ok(batch.values.slice(0, 3).every((value) => !value.tail && value.exitCode == null));
   assert.deepEqual(
-    batch.values.map((value) => value.verb),
+    batch.values.slice(0, 3).map((value) => value.verb),
     ["Read", "Skill", "Ran"],
   );
+  const batchResult = batch.values.at(-1);
+  assert.equal(batchResult.batchExit, true);
+  assert.equal(batchResult.exitCode, -1);
+  assert.equal(batchResult.failed, true);
+  assert.equal(batchResult.duration, 250);
+  assert.equal(batchResult.tail?.length, 5);
+  assert.equal(batchResult.tailOmitted, 1);
   const batchHtml = render(EntryView, {
     props: { entry: batch, at: "", stamp: "", owner: "/root", workspace: "/repo" },
   }).body;
   assert.match(batchHtml, />Read<[\s\S]*>Skill<[\s\S]*>Ran</);
   assert.doesNotMatch(batchHtml, /cat a|skills-mgr get/);
-  assert.doesNotMatch(batchHtml, /last 5 of 6 lines|exit -1/);
+  assert.match(batchHtml, /exit -1/);
+  assert.match(batchHtml, /last 5 of 6 lines/);
 
   // Completed fileChange renders per-file op rows and Source disclosure through EntryView.
   const fileEdit = itemToEntry(

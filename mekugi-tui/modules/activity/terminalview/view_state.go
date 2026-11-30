@@ -259,3 +259,57 @@ func (v *View) InvalidateRuns(seq uint64) {
 		}
 	}
 }
+
+// OutputDebounce is the quiet period before completed command outputs collapse.
+const OutputDebounce = 5 * time.Second
+
+// Settle shares one quiet-period deadline across Main and child terminal views.
+func Settle(now time.Time, views ...*View) bool {
+	var deadline time.Time
+	for _, v := range views {
+		if v == nil || len(v.completed) == 0 {
+			continue
+		}
+		for _, entry := range v.entries {
+			completed := v.completed[entry.Seq]
+			next := v.Events[entry.Agent]
+			if !completed.IsZero() && next.Seq > entry.Seq {
+				deadline = maxTime(deadline, maxTime(completed, next.At).Add(OutputDebounce))
+			}
+		}
+	}
+	if deadline.IsZero() || now.Before(deadline) {
+		return false
+	}
+	changed := false
+	for _, v := range views {
+		if v == nil || len(v.completed) == 0 {
+			continue
+		}
+		for index, entry := range v.entries {
+			if v.completed[entry.Seq].IsZero() || v.Events[entry.Agent].Seq <= entry.Seq {
+				continue
+			}
+			delete(v.completed, entry.Seq)
+			if v.collapsed == nil {
+				v.collapsed = make(map[uint64]bool)
+			}
+			v.collapsed[entry.Seq] = true
+			for i, block := range v.blocks(index) {
+				if block.Collapsible() {
+					v.Disclosure.Collapse(entry.Seq, i)
+					changed = true
+				}
+			}
+			v.InvalidateRuns(entry.Seq)
+		}
+	}
+	return changed
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}

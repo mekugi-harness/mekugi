@@ -259,10 +259,16 @@ git diff rust-v0.172.0 HEAD
   replacement starts before the interrupt reaches the runtime. JSON-RPC error
   data identifies a stale interrupt target or an unloaded process-list thread.
 - Command display metadata identifies the authored shell script, step subjects
-  such as skill names and read targets, and resolved effective working directory
-  for live and saved commands.
+  such as skill names and read targets, structured per-step read/search details
+  (`stepDetails`, derived from a display-only shell parser that supports globs
+  and harmless stderr redirects without affecting approval or execution), and
+  resolved effective working directory for live and saved commands.
   Batch status and output still belong to the whole invocation, not to
   individual segments.
+- `item/fileChange/patchUpdated` carries an optional `complete` boolean
+  (omitted when false) signaled when an edit argument stream or nested
+  code-mode edit call finishes so live diff panes can settle and close
+  automatically after deltas stop.
 - `thread/inputHistory/read` and `thread/inputHistory/append` access native
   input history without submitting a turn and honor its configured persistence.
 - The private Unix control socket serves a restricted remote-human WebSocket

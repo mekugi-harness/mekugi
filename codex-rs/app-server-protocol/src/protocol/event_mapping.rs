@@ -437,6 +437,7 @@ pub fn item_event_to_server_notification(
                 turn_id,
                 item_id: event.call_id,
                 changes: convert_patch_changes(&event.changes),
+                complete: event.complete,
             })
         }
         EventMsg::CodeModeInputDelta(event) => {

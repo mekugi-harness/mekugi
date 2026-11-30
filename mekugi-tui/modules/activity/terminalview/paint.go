@@ -693,7 +693,14 @@ func (p *Painter) blockRows(block Block, width int) []string {
 		}
 		return lines
 	case "message":
-		lines := []string{ansi.Truncate(p.Route(block), width, "…")}
+		head := p.Route(block)
+		if strings.TrimSpace(ansi.Strip(head)) == "" && block.Verb != "" {
+			head = VerbColor(p.Theme, block.Verb) + "\x1b[1m" + textsanitize.Safe(block.Verb, false) + terminalui.Reset
+		}
+		var lines []string
+		if strings.TrimSpace(ansi.Strip(head)) != "" {
+			lines = append(lines, ansi.Truncate(head, width, "…"))
+		}
 		return append(lines, p.Markdown(block.Body, width, false)...)
 	case "start":
 		head := p.Theme.Success() + "\x1b[1m▶ Started" + terminalui.Reset

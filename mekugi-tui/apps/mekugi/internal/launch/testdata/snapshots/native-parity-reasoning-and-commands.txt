@@ -9,7 +9,7 @@
 "\x1b[2m└ \x1b[34;22;1mView\x1b[m    \x1b[2m/tmp/ws/\x1b[22;1mthree.png\x1b[m                                                 "
 "\x1b[2m└ \x1b[34;22;1mView\x1b[m    \x1b[2m/tmp/ws/\x1b[22;1mfour.png\x1b[m                                                  "
 "\x1b[2m├ \x1b[31;22;1mRan\x1b[m     \x1b[34mgo\x1b[m \x1b[33mtest\x1b[m ./parser \x1b[2m· \x1b[31;22mexit 2\x1b[m                                         "
-"\x1b[2m└ \x1b[22;1mRan\x1b[m     \x1b[34mgit\x1b[m status --short                                                "
+"\x1b[2m└ \x1b[34;22;1mStatus\x1b[m  working tree \x1b[2m· git\x1b[m                                                "
 "                                                                            "
 "\x1b[36m●\x1b[m \x1b[36;1mmain\x1b[m                                                             \x1b[2m22:15:01\x1b[m "
 "\x1b[36m┃\x1b[m The fixture is invalid.                                                   "

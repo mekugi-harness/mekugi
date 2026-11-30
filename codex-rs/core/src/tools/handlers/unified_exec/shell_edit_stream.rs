@@ -34,6 +34,7 @@ const SHELL_EDIT_STREAM_BUFFER_INTERVAL: Duration = Duration::from_millis(100);
 struct ThrottledPatchEmitter {
     call_id: Option<String>,
     last_sent_at: Option<Instant>,
+    last_sent_complete: bool,
     dirty: bool,
 }
 
@@ -46,16 +47,24 @@ impl ThrottledPatchEmitter {
         self.dirty = true;
     }
 
+    fn has_sent(&self) -> bool {
+        self.last_sent_at.is_some()
+    }
+
     fn emit(
         &mut self,
         force: bool,
+        complete: bool,
         snapshot: impl FnOnce() -> HashMap<PathBuf, ProjectedEdit>,
     ) -> Option<PatchPreview> {
-        if !self.dirty {
+        let needs_complete_signal =
+            complete && self.last_sent_at.is_some() && !self.last_sent_complete;
+        if !self.dirty && !needs_complete_signal {
             return None;
         }
         let now = Instant::now();
         if !force
+            && !needs_complete_signal
             && let Some(last) = self.last_sent_at
             && now.duration_since(last) < SHELL_EDIT_STREAM_BUFFER_INTERVAL
         {
@@ -68,7 +77,12 @@ impl ThrottledPatchEmitter {
             return None;
         }
         self.last_sent_at = Some(now);
-        Some(PatchPreview { call_id, changes })
+        self.last_sent_complete = complete;
+        Some(PatchPreview {
+            call_id,
+            changes,
+            complete,
+        })
     }
 }
 
@@ -116,7 +130,11 @@ impl ToolArgumentDiffConsumer for ExecCommandArgumentDiffConsumer {
             return Vec::new();
         };
         self.emitter
-            .emit(false, || projector.snapshot_entries())
+            .emit(
+                /*force*/ false,
+                /*complete*/ false,
+                || projector.snapshot_entries(),
+            )
             .map(ArgumentPreview::Patch)
             .into_iter()
             .collect()
@@ -134,7 +152,11 @@ impl ToolArgumentDiffConsumer for ExecCommandArgumentDiffConsumer {
         };
         Ok(self
             .emitter
-            .emit(true, || projector.snapshot_entries())
+            .emit(
+                /*force*/ true,
+                /*complete*/ true,
+                || projector.snapshot_entries(),
+            )
             .map(ArgumentPreview::Patch)
             .into_iter()
             .collect())
@@ -185,10 +207,12 @@ impl CodeModeEditProjector {
     ) -> Option<PatchPreview> {
         self.emitter.set_call_id(call_id);
         self.base_cwd.get_or_insert_with(|| cwd.to_path_buf());
+        let mut edit_op_finished = false;
         for event in self.js.push(diff) {
             match event {
                 JsEditEvent::ExecCallStart => {
                     self.finalize_active();
+                    edit_op_finished = false;
                     let base = self.base_cwd.as_deref().unwrap_or(cwd);
                     self.active = Some(ActiveCodeModeOp::Shell {
                         projector: ShellEditProjector::new(base),
@@ -226,6 +250,7 @@ impl CodeModeEditProjector {
                         projector.resolve_location();
                     }
                     self.finalize_active();
+                    edit_op_finished = true;
                 }
                 JsEditEvent::ExecEnvironment(id) => {
                     if let Some(projector) = self.active_shell_mut() {
@@ -239,6 +264,7 @@ impl CodeModeEditProjector {
                 }
                 JsEditEvent::ApplyPatchStart => {
                     self.finalize_active();
+                    edit_op_finished = false;
                     self.active = Some(ActiveCodeModeOp::Patch {
                         parser: StreamingPatchParser::default(),
                         changes: HashMap::new(),
@@ -271,6 +297,7 @@ impl CodeModeEditProjector {
                 }
                 JsEditEvent::ApplyPatchEnd => {
                     self.finalize_active();
+                    edit_op_finished = true;
                 }
             }
         }
@@ -279,18 +306,24 @@ impl CodeModeEditProjector {
         {
             self.emitter.mark_dirty();
         }
+        let settled = edit_op_finished
+            && self.active.is_none()
+            && (!self.committed.is_empty() || self.emitter.has_sent());
         let committed = &self.committed;
         let active = &self.active;
         self.emitter
-            .emit(false, || snapshot_code_mode(committed, active))
+            .emit(settled, settled, || snapshot_code_mode(committed, active))
     }
 
     pub(crate) fn finish(&mut self) -> Option<PatchPreview> {
         self.finalize_active();
         let committed = &self.committed;
         let active = &self.active;
-        self.emitter
-            .emit(true, || snapshot_code_mode(committed, active))
+        self.emitter.emit(
+            /*force*/ true,
+            /*complete*/ true,
+            || snapshot_code_mode(committed, active),
+        )
     }
 
     fn finalize_active(&mut self) {

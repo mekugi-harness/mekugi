@@ -1,0 +1,48 @@
+• Verifying disclosure
+├ Search  pattern in .gitignore CONTEXT* (2 results)
+├ Skill   demo/SKILL.md (2 lines)
+├ Ran     echo step-one                                                                    40ms
+├ Read    .codex/{A.md,B.md}
+├ Ran     go test ./... · exit 1                                                          340ms
+│ +2      ┆ line 3
+│         ┆ line 4
+│         ┆ FAIL ./pkg
+└ MCP     github/list_prs                                                                 120ms
+
+● main                                                                                 22:15:01
+┃ Done checking disclosure.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • 1 loaded skill • ↓ roster • → diff • ctrl+e view

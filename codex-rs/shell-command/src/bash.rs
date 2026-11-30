@@ -127,32 +127,91 @@ pub fn parse_sequential_shell_commands(script: &str) -> Option<Vec<Vec<String>>>
     parse_word_only_commands_sequence(&tree, script, CommandSequence::Sequential)
 }
 
-/// Source words of one simple command, also allowing a displayed home-relative path.
-/// These are not runtime arguments and must not be used for approval decisions.
+/// Source words of one simple command for display classification, allowing
+/// home-relative paths, glob/brace patterns, and stderr-only redirections
+/// (`2>/dev/null`, `2>&1`). These are not runtime arguments and must not be
+/// used for approval decisions.
 pub fn display_command_words(script: &str) -> Option<Vec<String>> {
     let tree = try_parse_shell(script)?;
     let root = tree.root_node();
-    let command = root.named_child(0)?;
-    if root.has_error() || root.named_child_count() != 1 || command.kind() != "command" {
+    if root.has_error() || root.named_child_count() != 1 {
         return None;
     }
-    let mut pending = vec![command];
-    while let Some(node) = pending.pop() {
-        match node.kind() {
-            "word" | "number"
-                if !is_literal_word_or_number(node, script)
-                    && !is_home_relative_word(node, script) =>
-            {
-                return None;
+    let top = root.named_child(0)?;
+    let command = match top.kind() {
+        "command" => top,
+        "redirected_statement" => {
+            let mut cursor = top.walk();
+            let mut inner = None;
+            for child in top.named_children(&mut cursor) {
+                match child.kind() {
+                    "command" if inner.is_none() => inner = Some(child),
+                    "file_redirect" if is_harmless_stderr_redirect(child, script) => {}
+                    _ => return None,
+                }
             }
-            "word" | "number" | "string" | "raw_string" => {}
-            "command" | "command_name" | "concatenation" => {
-                pending.extend(node.named_children(&mut node.walk()));
-            }
-            _ => return None,
+            inner?
+        }
+        _ => return None,
+    };
+    let mut words = Vec::new();
+    let mut found_command_name = false;
+    let mut cursor = command.walk();
+    for child in command.named_children(&mut cursor) {
+        if child.kind() == "command_name" {
+            let command_name = parse_literal_shell_word(child.named_child(0)?, script)?;
+            words.push(command_name);
+            found_command_name = true;
+        } else if found_command_name {
+            words.push(parse_display_shell_word(child, script)?);
+        } else {
+            return None;
         }
     }
-    parse_plain_command_from_node(command, script)
+    found_command_name.then_some(words)
+}
+
+fn is_harmless_stderr_redirect(node: Node<'_>, src: &str) -> bool {
+    let Ok(text) = node.utf8_text(src.as_bytes()) else {
+        return false;
+    };
+    let compact: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    matches!(
+        compact.as_str(),
+        "2>/dev/null" | "2>'/dev/null'" | "2>\"/dev/null\"" | "2>&1"
+    )
+}
+
+fn parse_display_shell_word(node: Node<'_>, src: &str) -> Option<String> {
+    match node.kind() {
+        "word" | "number" => is_display_word_or_number(node, src)
+            .then(|| node.utf8_text(src.as_bytes()).ok().map(str::to_owned))
+            .flatten(),
+        "brace_expression" => {
+            let text = node.utf8_text(src.as_bytes()).ok()?;
+            (!text.contains(['$', '`', '\\', '\n'])).then(|| text.to_owned())
+        }
+        "string" => parse_double_quoted_string(node, src),
+        "raw_string" => parse_raw_string(node, src),
+        "concatenation" => {
+            let mut concatenated = String::new();
+            let mut cursor = node.walk();
+            for part in node.named_children(&mut cursor) {
+                concatenated.push_str(&parse_display_shell_word(part, src)?);
+            }
+            (!concatenated.is_empty()).then_some(concatenated)
+        }
+        _ => None,
+    }
+}
+
+fn is_display_word_or_number(node: Node<'_>, src: &str) -> bool {
+    if !matches!(node.kind(), "word" | "number") || node.named_child_count() != 0 {
+        return false;
+    }
+    node.utf8_text(src.as_bytes()).is_ok_and(|word| {
+        !word.starts_with('=') && !word.contains(['$', '`', '\\', '#', '^', '\n'])
+    })
 }
 
 pub fn extract_bash_command(command: &[String]) -> Option<(&str, &str)> {
@@ -438,14 +497,6 @@ fn is_literal_source_word(node: Node<'_>, src: &str) -> bool {
         }
     }
     true
-}
-
-fn is_home_relative_word(node: Node<'_>, src: &str) -> bool {
-    node.child_count() == 0
-        && node.utf8_text(src.as_bytes()).is_ok_and(|word| {
-            word.strip_prefix("~/")
-                .is_some_and(|path| !path.contains(SHELL_WORD_METACHARACTERS))
-        })
 }
 
 fn parse_double_quoted_string(node: Node, src: &str) -> Option<String> {
@@ -736,5 +787,33 @@ mod tests {
         // Command substitution in concatenated strings should be rejected
         assert!(parse_seq("rg -g\"$(pwd)\" pattern").is_none());
         assert!(parse_seq("rg -g\"$(echo '*.py')\" pattern").is_none());
+    }
+
+    #[test]
+    fn display_command_words_allows_globs_and_stderr_redirects_only() {
+        assert_eq!(
+            display_command_words(
+                "rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT* setup.sh .gemini .local 2>/dev/null"
+            ),
+            Some(vec![
+                "rg".to_string(),
+                "-n".to_string(),
+                "pattern".to_string(),
+                "--glob".to_string(),
+                "!*.lock".to_string(),
+                ".gitignore".to_string(),
+                "CONTEXT*".to_string(),
+                "setup.sh".to_string(),
+                ".gemini".to_string(),
+                ".local".to_string(),
+            ])
+        );
+        assert_eq!(
+            display_command_words("mcat .codex/{A,B}.md 2>&1"),
+            Some(vec!["mcat".to_string(), ".codex/{A,B}.md".to_string()])
+        );
+        assert!(display_command_words("cat a.txt > b.txt").is_none());
+        assert!(display_command_words("rg $VAR src").is_none());
+        assert!(display_command_words("rg $(pwd) src").is_none());
     }
 }

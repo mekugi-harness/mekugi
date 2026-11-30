@@ -1,0 +1,16 @@
+├ Ran     echo before
+├ Web Search CompletionHold in https://example.com/docs (4 results)
+│            https://example.com/spec
+│            mekugi | codex protocol
+└ Ran     echo after
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

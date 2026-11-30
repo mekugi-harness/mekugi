@@ -1356,6 +1356,21 @@
           },
           "type": "array"
         },
+        "stepDetails": {
+          "default": [],
+          "description": "Structured typed operands aligned with step kinds when lossless boundaries are known.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CommandStepDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "array"
+        },
         "stepKinds": {
           "default": [],
           "description": "Classification in source order; one kind for an unsplit script.",
@@ -1508,6 +1523,78 @@
         "declined"
       ],
       "type": "string"
+    },
+    "CommandReadTarget": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "ranges": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "CommandStepDetail": {
+      "oneOf": [
+        {
+          "properties": {
+            "targets": {
+              "items": {
+                "$ref": "#/definitions/CommandReadTarget"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "reads"
+              ],
+              "title": "ReadsCommandStepDetailType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "targets",
+            "type"
+          ],
+          "title": "ReadsCommandStepDetail",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "query": {
+              "type": "string"
+            },
+            "targets": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "search"
+              ],
+              "title": "SearchCommandStepDetailType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query",
+            "targets",
+            "type"
+          ],
+          "title": "SearchCommandStepDetail",
+          "type": "object"
+        }
+      ]
     },
     "CommandStepKind": {
       "enum": [
@@ -1957,6 +2044,9 @@
             "$ref": "#/definitions/FileUpdateChange"
           },
           "type": "array"
+        },
+        "complete": {
+          "type": "boolean"
         },
         "itemId": {
           "type": "string"

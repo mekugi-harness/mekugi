@@ -314,6 +314,7 @@ async fn preview_baselines_render_oversized_and_binary_writes_as_updates() {
             ArgumentPreview::Patch(PatchPreview {
                 call_id: "call-write".to_string(),
                 changes,
+                complete: false,
             }),
             &step.environments,
             &cancel,
@@ -373,6 +374,7 @@ async fn preview_baselines_cancelled_read_does_not_cache_missing() {
         ArgumentPreview::Patch(PatchPreview {
             call_id: "call-cancel".to_string(),
             changes,
+            complete: false,
         })
     };
 
@@ -406,4 +408,49 @@ async fn preview_baselines_cancelled_read_does_not_cache_missing() {
             move_path: None,
         })
     );
+}
+
+#[test]
+fn code_mode_projector_emits_complete_on_nested_edit_end_and_finish() {
+    use crate::tools::handlers::unified_exec::CodeModeEditProjector;
+
+    let cwd = PathBuf::from("/workspace");
+    let mut projector = CodeModeEditProjector::default();
+    let patch_call = r#"await tools.apply_patch("*** Begin Patch\n*** Add File: a.txt\n+hello\n*** End Patch\n");"#;
+    let settled = projector
+        .consume_diff(&cwd, "call-cm-1".to_string(), patch_call)
+        .expect("completed nested apply_patch emits settled preview");
+    assert!(settled.complete);
+    assert!(settled.changes.contains_key(&cwd.join("a.txt")));
+
+    let trailing_non_edit = "await tools.exec_command({ cmd: \"cargo test\" });\n";
+    assert!(
+        projector
+            .consume_diff(&cwd, "call-cm-1".to_string(), trailing_non_edit)
+            .is_none(),
+        "non-edit tail after settled edit should not re-emit live preview"
+    );
+    assert!(
+        projector.finish().is_none(),
+        "finish after already-complete preview should not duplicate completion"
+    );
+}
+
+#[test]
+fn code_mode_projector_finish_marks_in_flight_preview_complete() {
+    use crate::tools::handlers::unified_exec::CodeModeEditProjector;
+
+    let cwd = PathBuf::from("/workspace");
+    let mut projector = CodeModeEditProjector::default();
+    let partial = r#"await tools.apply_patch("*** Begin Patch\n*** Add File: b.txt\n+line1\n"#;
+    let first = projector
+        .consume_diff(&cwd, "call-cm-2".to_string(), partial)
+        .expect("partial edit emits live preview");
+    assert!(!first.complete);
+
+    let finished = projector
+        .finish()
+        .expect("finish emits completion even without new dirty chunks");
+    assert!(finished.complete);
+    assert!(finished.changes.contains_key(&cwd.join("b.txt")));
 }

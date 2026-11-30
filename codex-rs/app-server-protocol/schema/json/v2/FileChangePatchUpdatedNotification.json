@@ -86,6 +86,9 @@
       },
       "type": "array"
     },
+    "complete": {
+      "type": "boolean"
+    },
     "itemId": {
       "type": "string"
     },
