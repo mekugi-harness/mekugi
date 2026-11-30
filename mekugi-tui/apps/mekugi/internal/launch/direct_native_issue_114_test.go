@@ -117,6 +117,31 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 	if strings.Contains(plain, "combined output") {
 		t.Fatalf("synthetic combined output row should not appear in transcript:\n%s", plain)
 	}
+
+	// Failed `find` exiting 1 (e.g. missing dir with stderr redirected) stays Failed,
+	// and `git status -sb` skips `## branch` header lines.
+	if rows := activity.ParseVCSOutput("git status -sb", "## main...origin/main\n"); len(rows) != 0 {
+		t.Fatalf("expected git status -sb branch header ignored, got %+v", rows)
+	}
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"find-err","type":"commandExecution",
+		"command":"find missing-dir -name '*.rs' 2>/dev/null",
+		"cwd":"/tmp/ws","status":"failed","exitCode":1,"aggregatedOutput":"",
+		"display":{
+			"script":"find missing-dir -name '*.rs' 2>/dev/null",
+			"segments":[],
+			"stepKinds":["search"],
+			"stepSubjects":["*.rs missing-dir"],
+			"stepDetails":[{"type":"search","query":"*.rs","targets":["missing-dir"]}]
+		}
+	}}`)
+	evFind := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 6
+	})
+	findVal := evFind.Frame.Main.Entries[5].Values[0]
+	if !findVal.Failed || findVal.NoMatch() {
+		t.Fatalf("expected failed find exit 1 to stay Failed (not NoMatch), got %+v", findVal)
+	}
 }
 
 func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) {
@@ -226,6 +251,19 @@ func TestDirectNativeIssue114LivePreviewCompletionAndShellChanges(t *testing.T) 
 	pane.Tick(completeAt.Add(previewui.CompletionHold + 10*time.Millisecond))
 	if pane.Live() != 0 {
 		t.Fatal("expected completed live preview pane to close after CompletionHold")
+	}
+
+	// Replaying the already-expired completion while another edit for the same caller
+	// is visible must NOT bring the expired diff back.
+	expiredPreview := ev.Frame.Live[0]
+	second := expiredPreview
+	second.ID = "call-2"
+	second.Complete = false
+	pane.Observe(second, false, completeAt.Add(previewui.CompletionHold+20*time.Millisecond))
+	pane.Tick(completeAt.Add(previewui.CompletionHold + 20*time.Millisecond + previewui.RevealDelay))
+	pane.Observe(expiredPreview, false, completeAt.Add(previewui.CompletionHold+30*time.Millisecond+previewui.RevealDelay))
+	if _, reopened := pane.Views[expiredPreview.ID]; reopened {
+		t.Fatal("expired live preview was reopened when another edit for the same caller was active")
 	}
 
 	// TUI handles item/commandExecution/changesUpdated shell-write samples and settles on completion.

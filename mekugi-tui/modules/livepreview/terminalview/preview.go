@@ -40,6 +40,7 @@ type PreviewPane struct {
 	Motion   PreviewMotion
 	batches  map[string]*previewBatch
 	pending  map[string]pendingPreview
+	expired  map[string]previewmodel.Preview
 	sequence uint64
 }
 

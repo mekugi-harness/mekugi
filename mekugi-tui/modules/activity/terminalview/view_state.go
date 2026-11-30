@@ -267,7 +267,7 @@ const OutputDebounce = 5 * time.Second
 func Settle(now time.Time, views ...*View) bool {
 	var deadline time.Time
 	for _, v := range views {
-		if v == nil {
+		if v == nil || len(v.completed) == 0 {
 			continue
 		}
 		for _, entry := range v.entries {
@@ -278,12 +278,12 @@ func Settle(now time.Time, views ...*View) bool {
 			}
 		}
 	}
-	if now.Before(deadline) {
+	if deadline.IsZero() || now.Before(deadline) {
 		return false
 	}
 	changed := false
 	for _, v := range views {
-		if v == nil {
+		if v == nil || len(v.completed) == 0 {
 			continue
 		}
 		for index, entry := range v.entries {

@@ -727,6 +727,17 @@ function previewFile({ path, kind, diff }: FileUpdateChange): ReviewFile {
   };
 }
 
+function samePreviewFiles(a: ReviewFile[], b: ReviewFile[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every(
+    (file, i) =>
+      file.Path === b[i]?.Path &&
+      file.Diff === b[i]?.Diff &&
+      file.Added === b[i]?.Added &&
+      file.Removed === b[i]?.Removed,
+  );
+}
+
 function previewId(thread: string, turn: string, item: string): string {
   return JSON.stringify([thread, turn, item]);
 }
@@ -1013,6 +1024,7 @@ export class Stream {
   #turnsBackwardsCursor = $state<string>();
   #hiddenEntries = $state(0);
   #liveItemIds = new Set<string>();
+  #settledPreviews = new Set<string>();
   #hooks: HookRecord[] = [];
   #hooksByThread: HookCache;
   #hookSeq = 0;
@@ -1346,6 +1358,7 @@ export class Stream {
     this.#workspaces.set(thread.id, thread.cwd);
     this.#turns = (thread.turns ?? []).map((t) => ({ ...t, items: [...t.items] }));
     this.#liveItemIds.clear();
+    this.#settledPreviews.clear();
     if (this.#hooks.some((h) => h.run.status === "running")) {
       this.#hooks = this.#hooks.filter((h) => h.run.status !== "running");
       if (this.#machine && this.#id) {
@@ -1699,7 +1712,9 @@ export class Stream {
     };
     const previous = this.live.find((edit) => edit.ID === key);
     if (previous?.Settling) return;
-    if (previous?.Complete && !reopenComplete) return;
+    if (previous?.Complete && !reopenComplete && samePreviewFiles(previous.Files, preview.Files))
+      return;
+    this.#settledPreviews.delete(key);
     this.live = [...this.live.filter((edit) => edit.ID !== key), preview].slice(-16);
   }
 
@@ -1725,7 +1740,7 @@ export class Stream {
   ): Promise<void> {
     const key = previewId(thread, turn, item);
     const preview = this.live.find((edit) => edit.ID === key);
-    if (!preview || preview.Complete || preview.Settling) return;
+    if (!preview || preview.Settling || this.#settledPreviews.has(key)) return;
     this.live = this.live.map((edit) => (edit.ID === key ? { ...edit, Settling: true } : edit));
     const signal = this.#requests.signal;
     let savedPath: string | undefined;
@@ -1790,6 +1805,7 @@ export class Stream {
       if (preview.Tool === "Shell") status = "Saved Diff could not be read";
     }
     if (signal.aborted) return;
+    this.#settledPreviews.add(key);
     this.live = this.live.map((edit) =>
       edit.ID === key
         ? {
@@ -2078,6 +2094,7 @@ export class Stream {
           this.input = { ...this.input, stoppable: false };
           this.#upsertTurn(turn);
           this.#liveItemIds.clear();
+          this.#settledPreviews.clear();
           if (this.#hooks.some((h) => h.run.status === "running" && h.turnId === turn.id)) {
             this.#hooks = this.#hooks.filter(
               (h) => !(h.run.status === "running" && h.turnId === turn.id),
@@ -2451,6 +2468,7 @@ export class Stream {
     this.#id = undefined;
     this.#machine = undefined;
     this.#liveItemIds.clear();
+    this.#settledPreviews.clear();
     this.#hooks = [];
     this.#stopNotifications?.();
     this.#stopNotifications = undefined;

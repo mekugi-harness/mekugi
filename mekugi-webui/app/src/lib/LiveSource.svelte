@@ -27,8 +27,12 @@
   }
   let cards = $state.raw<Card[]>([]);
   // Calls already shown or passed over; the server keeps completed calls
-  // until their turn ends, and they must not settle again.
-  const seen = new Set<string>();
+  // until their turn ends, and they must not settle again unless newer files arrive.
+  const seen = new Map<string, Preview["Files"]>();
+  const sameFiles = (a: Preview["Files"] | undefined, b: Preview["Files"]) =>
+    !!a &&
+    a.length === b.length &&
+    a.every((file, i) => file.Path === b[i]?.Path && file.Diff === b[i]?.Diff);
   let primed = false;
   $effect(() => {
     const withdrawn = new Set(previews.filter((p) => p.Withdrawn).map((p) => p.ID));
@@ -42,15 +46,24 @@
         const preview = current.get(card.preview.ID);
         current.delete(card.preview.ID);
         // A withdrawn call settles from its last content; a repeated
-        // completion cannot restart its hold.
-        const until = preview && !preview.Complete ? undefined : (card.until ?? now + hold);
+        // completion cannot restart its hold unless newer nested edits arrive.
+        const changed = preview ? !sameFiles(card.preview.Files, preview.Files) : false;
+        const until =
+          preview && !preview.Complete
+            ? undefined
+            : changed && preview?.Complete
+              ? now + hold
+              : (card.until ?? now + hold);
         next.push({ preview: preview ?? card.preview, until });
       }
-      for (const preview of current.values())
-        if (!preview.Complete || (primed && !seen.has(preview.ID)))
+      for (const preview of current.values()) {
+        const previousFiles = seen.get(preview.ID);
+        const changed = !sameFiles(previousFiles, preview.Files);
+        if (!preview.Complete || (primed && (!previousFiles || changed)))
           next.push({ preview, until: preview.Complete ? now + hold : undefined });
+      }
       seen.clear();
-      for (const preview of mine) seen.add(preview.ID);
+      for (const preview of mine) seen.set(preview.ID, preview.Files);
       primed = true;
       cards = next.filter((card) => card.until === undefined || card.until > now);
     });

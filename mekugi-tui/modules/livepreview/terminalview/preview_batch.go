@@ -13,6 +13,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	terminalui "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
+	previewmodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
 )
 
 // Native batches retain calls, but give every file its own source viewport.
@@ -152,6 +153,10 @@ func (p *PreviewPane) ExpireBatches(now time.Time, hold time.Duration) bool {
 		if !view.Complete || now.Sub(view.updated) < hold {
 			return false
 		}
+		if p.expired == nil {
+			p.expired = make(map[string]previewmodel.Preview)
+		}
+		p.expired[id] = view.Current
 		delete(p.Views, id)
 		changed = true
 		return true

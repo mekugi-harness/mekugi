@@ -1329,10 +1329,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			applyDirectCommandStep(&val, kind, source, command, pathBase, subject, detail)
 			if status != "" && !running && exitCode != nil {
 				if val.Verb == "Search" {
-					results := directSearchResultCount(rec.output, *exitCode)
-					val.Results = &results
-					if val.NoMatch() {
-						val.Failed = false
+					if *exitCode == 0 || directSearchExitOneIsNoMatch(source) {
+						results := directSearchResultCount(rec.output, *exitCode)
+						val.Results = &results
+						if val.NoMatch() {
+							val.Failed = false
+						}
 					}
 				}
 				if val.VCS() {
@@ -2109,6 +2111,42 @@ func directSearchLabel(query string, targets []string, workDir string) string {
 		}
 	}
 	return out.String()
+}
+
+func directSearchExitOneIsNoMatch(source string) bool {
+	fields := strings.Fields(source)
+	i := 0
+	for i < len(fields) {
+		token := fields[i]
+		if token == "env" || token == "command" || token == "--" {
+			i++
+			continue
+		}
+		if strings.Contains(token, "=") && !strings.HasPrefix(token, "-") {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(fields) {
+		return false
+	}
+	cmd := filepath.Base(fields[i])
+	switch cmd {
+	case "rg", "grep", "egrep", "fgrep", "ag", "ack", "pt", "rga":
+		return true
+	case "git":
+		for j := i + 1; j < len(fields); j++ {
+			arg := fields[j]
+			if arg == "grep" {
+				return true
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return false
+			}
+		}
+	}
+	return false
 }
 
 func directSearchResultCount(output string, exitCode int) int {

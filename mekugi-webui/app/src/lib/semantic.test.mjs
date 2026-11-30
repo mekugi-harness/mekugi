@@ -1771,6 +1771,21 @@ test("shell preview settlement distinguishes missing from failed and empty patch
     },
   });
   assert.equal(find({ itemId: "complete-call" })?.Complete, true);
+  // A second nested edit completing in one delta with changed files must update the preview.
+  machine.emitNotification({
+    method: "item/fileChange/patchUpdated",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      itemId: "complete-call",
+      complete: true,
+      changes: [
+        { path: "/repo/done.txt", kind: { type: "add" }, diff: "done\n" },
+        { path: "/repo/second.txt", kind: { type: "add" }, diff: "two\n" },
+      ],
+    },
+  });
+  assert.equal(find({ itemId: "complete-call" })?.Files.length, 2);
   machine.emitNotification({
     method: "item/fileChange/patchUpdated",
     params: {
@@ -1782,6 +1797,34 @@ test("shell preview settlement distinguishes missing from failed and empty patch
     },
   });
   assert.equal(find({ itemId: "complete-call" })?.Complete, undefined);
+  // Completing the item after patch stream completion still settles Saved Diff metadata.
+  machine.emitNotification({
+    method: "item/fileChange/patchUpdated",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      itemId: "complete-call",
+      complete: true,
+      changes: [{ path: "/repo/done.txt", kind: { type: "add" }, diff: "done\nmore\n" }],
+    },
+  });
+  assert.equal(find({ itemId: "complete-call" })?.Complete, true);
+  machine.emitNotification({
+    method: "item/completed",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      item: {
+        id: "complete-call",
+        type: "fileChange",
+        status: "completed",
+        changes: [],
+      },
+    },
+  });
+  await new Promise(setImmediate);
+  assert.equal(find({ itemId: "complete-call" })?.Complete, true);
+  assert.equal(find({ itemId: "complete-call" })?.Settling, false);
 
   for (const { threadId, turnId, itemId } of [sample, failed]) {
     machine.emitNotification({

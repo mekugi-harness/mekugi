@@ -733,7 +733,7 @@ func ParseVCSOutput(source, output string) []ChangeRow {
 	case vcsStatus:
 		for line := range strings.SplitSeq(output, "\n") {
 			line = strings.TrimRight(line, "\r")
-			if len(line) < 4 || line[2] != ' ' {
+			if len(line) < 4 || line[2] != ' ' || strings.HasPrefix(line, "## ") {
 				continue
 			}
 			code := line[:2]

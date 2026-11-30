@@ -19,12 +19,22 @@ type pendingPreview struct {
 	order   uint64
 }
 
+func samePreviewContent(a, b previewmodel.Preview) bool {
+	return a.Input == b.Input && a.DiffText == b.DiffText && slices.Equal(a.Files, b.Files)
+}
+
 // Source: apps/mekugi/internal/router/native_shell.go:25:34,54:132@630ce384.
 // Observe receives only admitted snapshots. It grants no workspace authority.
 func (p *PreviewPane) Observe(preview previewmodel.Preview, restored bool, now time.Time) {
 	if restored && preview.Complete && p.Views[preview.ID] == nil {
 		delete(p.pending, preview.ID)
 		return
+	}
+	if expired, ok := p.expired[preview.ID]; ok {
+		if preview.Complete && samePreviewContent(expired, preview) {
+			return
+		}
+		delete(p.expired, preview.ID)
 	}
 	if preview.Caller == "" && preview.Workspace != "" {
 		preview.Caller = "/root"
@@ -84,6 +94,11 @@ func (p *PreviewPane) Resync(scope previewmodel.Scope, ids []string) {
 	for id, pending := range p.pending {
 		if !retained(pending.preview, false) {
 			delete(p.pending, id)
+		}
+	}
+	for id, expired := range p.expired {
+		if !scope.Workspaces[expired.Workspace][expired.Thread] || !slices.Contains(ids, id) {
+			delete(p.expired, id)
 		}
 	}
 }
