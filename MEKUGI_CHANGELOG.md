@@ -48,7 +48,9 @@ git diff rust-v0.172.0 HEAD
   FIFOs, sockets, and device nodes) are excluded from snapshotting, counting,
   and review, and retained binary evidence is omitted from diffs, summaries,
   listings, and Saved Diff. Older runtimes reject indexes containing the
-  `user_shell` source kind.
+  `user_shell` source kind. Model-facing incomplete-coverage notices group
+  shared reasons across files and bound the formatted suffix to 5 distinct
+  notes / 512 bytes with an explicit overflow count.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Its path-scoped revert and apply preserve unrelated edits and

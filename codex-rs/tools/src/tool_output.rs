@@ -7,8 +7,14 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ToolResultMetadata;
 use codex_utils_path_uri::PathUri;
 use serde_json::Value as JsonValue;
+use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use crate::ToolPayload;
+
+const CAPTURE_INCOMPLETE_PREFIX: &str = "Capture incomplete: ";
+const MAX_INCOMPLETE_NOTES: usize = 5;
+const MAX_INCOMPLETE_SUFFIX_BYTES: usize = 512;
 
 /// Durable change-history receipt produced by an authored edit tool call.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,14 +32,16 @@ impl ToolChangeNotice {
     /// Format one or more durable change notices (for example, collected across
     /// nested tool calls inside a code-mode cell) as a compact receipt.
     pub fn format_many(notices: &[Self]) -> String {
+        let mut seen_ids = HashSet::new();
         let mut ids: Vec<&str> = Vec::new();
+        let mut seen_notes = HashSet::new();
         let mut incomplete: Vec<&str> = Vec::new();
         for notice in notices {
-            if !notice.change_id.is_empty() && !ids.contains(&notice.change_id.as_str()) {
+            if !notice.change_id.is_empty() && seen_ids.insert(notice.change_id.as_str()) {
                 ids.push(notice.change_id.as_str());
             }
             for note in &notice.incomplete_notes {
-                if !note.is_empty() && !incomplete.contains(&note.as_str()) {
+                if !note.is_empty() && seen_notes.insert(note.as_str()) {
                     incomplete.push(note.as_str());
                 }
             }
@@ -43,11 +51,80 @@ impl ToolChangeNotice {
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str("Capture incomplete: ");
-            out.push_str(&incomplete.join("; "));
+            out.push_str(&format_incomplete_suffix(&incomplete));
         }
         out
     }
+}
+
+fn overflow_suffix_len(omitted: usize) -> usize {
+    // Byte length of "; ... (+{omitted} more)".
+    let digits = usize::try_from(omitted.checked_ilog10().unwrap_or(0)).unwrap_or(0) + 1;
+    "; ... (+".len() + digits + " more)".len()
+}
+
+fn format_incomplete_suffix(incomplete: &[&str]) -> String {
+    let total = incomplete.len();
+    if total == 0 {
+        return String::new();
+    }
+    if total <= MAX_INCOMPLETE_NOTES {
+        let full_len = CAPTURE_INCOMPLETE_PREFIX.len()
+            + incomplete.iter().map(|note| note.len()).sum::<usize>()
+            + "; ".len() * (total - 1);
+        if full_len <= MAX_INCOMPLETE_SUFFIX_BYTES {
+            let mut line = String::with_capacity(full_len);
+            line.push_str(CAPTURE_INCOMPLETE_PREFIX);
+            for (idx, note) in incomplete.iter().enumerate() {
+                if idx > 0 {
+                    line.push_str("; ");
+                }
+                line.push_str(note);
+            }
+            return line;
+        }
+    }
+
+    let mut line = String::from(CAPTURE_INCOMPLETE_PREFIX);
+    let mut included = 0;
+
+    for (idx, note) in incomplete.iter().take(MAX_INCOMPLETE_NOTES).enumerate() {
+        let sep = if included == 0 { "" } else { "; " };
+        let remaining_after = total - (idx + 1);
+        let overflow_reserve = if remaining_after > 0 {
+            overflow_suffix_len(remaining_after)
+        } else {
+            0
+        };
+        if line.len() + sep.len() + note.len() + overflow_reserve <= MAX_INCOMPLETE_SUFFIX_BYTES {
+            line.push_str(sep);
+            line.push_str(note);
+            included += 1;
+            continue;
+        }
+        if included == 0 {
+            let tail = if remaining_after > 0 {
+                format!("... (+{remaining_after} more)")
+            } else {
+                "...".to_string()
+            };
+            let max_note_bytes = MAX_INCOMPLETE_SUFFIX_BYTES
+                .saturating_sub(line.len())
+                .saturating_sub(tail.len())
+                .min(note.len().saturating_sub(1));
+            let cutoff = note.floor_char_boundary(max_note_bytes);
+            line.push_str(&note[..cutoff]);
+            line.push_str(&tail);
+            return line;
+        }
+        break;
+    }
+
+    if included < total {
+        let omitted = total - included;
+        let _ = write!(line, "; ... (+{omitted} more)");
+    }
+    line
 }
 
 /// Model-facing output contract returned by executable tool runtimes.

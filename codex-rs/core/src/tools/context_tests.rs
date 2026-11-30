@@ -716,3 +716,198 @@ fn tool_change_notice_skips_vcs_diagnostic_and_retained_worktree_records() {
     .expect("mixed command still emits change notice");
     assert_eq!(mixed.change_id, "amber1");
 }
+
+fn test_change_record(
+    files: Vec<codex_change_history::FileEvidence>,
+) -> codex_change_history::ChangeRecord {
+    codex_change_history::ChangeRecord {
+        schema_version: 1,
+        id: codex_change_history::ChangeId::new("a", 1).expect("valid change id"),
+        sequence: 1,
+        recorded_at_ms: Some(1_700_000_000_000),
+        metadata: codex_change_history::ChangeMetadata {
+            thread_id: "thread-1".to_string(),
+            session_id: "session-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            call_id: "call-1".to_string(),
+            author: None,
+            source_kind: codex_change_history::ChangeSourceKind::ShellWrite,
+            workspace_root: PathBuf::from("/workspace"),
+            created_at: 1_700_000_000,
+            exit_code: Some(0),
+            summary: None,
+            claim_key: None,
+        },
+        files,
+    }
+}
+
+fn test_file_evidence(
+    rel_path: &str,
+    coverage: codex_change_history::CoverageStatus,
+) -> codex_change_history::FileEvidence {
+    codex_change_history::FileEvidence {
+        rel_path: rel_path.to_string(),
+        abs_path: PathBuf::from("/workspace").join(rel_path),
+        moved_from: None,
+        kind: codex_change_history::FileChangeKind::Modify,
+        before: codex_change_history::FileState::Missing,
+        after: codex_change_history::FileState::Missing,
+        coverage,
+        scope: codex_change_history::ChangeScope::Workspace,
+    }
+}
+
+#[test]
+fn tool_change_notice_groups_500_files_sharing_one_partial_reason() {
+    let files = (0..500)
+        .map(|idx| {
+            test_file_evidence(
+                &format!("src/file_{idx:03}.rs"),
+                codex_change_history::CoverageStatus::Partial {
+                    reason: "SIP-protected binary executed".to_string(),
+                },
+            )
+        })
+        .collect();
+    let record = test_change_record(files);
+
+    let notice = tool_change_notice_from_record(&record).expect("authored record produces notice");
+    assert_eq!(
+        notice.incomplete_notes,
+        vec![
+            "SIP-protected binary executed (500 files, e.g. \"src/file_000.rs\", \"src/file_001.rs\")"
+                .to_string()
+        ]
+    );
+    assert_eq!(
+        notice.format_notice(),
+        format!(
+            "{}\nCapture incomplete: SIP-protected binary executed (500 files, e.g. \"src/file_000.rs\", \"src/file_001.rs\")",
+            record.id
+        )
+    );
+}
+
+#[test]
+fn tool_change_notice_keeps_distinct_per_file_reasons_and_groups_shared_ones() {
+    let record = test_change_record(vec![
+        test_file_evidence("ok.rs", codex_change_history::CoverageStatus::Complete),
+        test_file_evidence(
+            "huge.bin",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "exceeded snapshot size limit".to_string(),
+            },
+        ),
+        test_file_evidence(
+            "a.rs",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "concurrent write to same file".to_string(),
+            },
+        ),
+        test_file_evidence(
+            "missing.rs",
+            codex_change_history::CoverageStatus::MissingBaseline {
+                reason: "baseline unreadable".to_string(),
+            },
+        ),
+        test_file_evidence(
+            "b.rs",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "concurrent write to same file".to_string(),
+            },
+        ),
+    ]);
+
+    let notice = tool_change_notice_from_record(&record).expect("authored record produces notice");
+    assert_eq!(
+        notice.incomplete_notes,
+        vec![
+            "\"huge.bin\": exceeded snapshot size limit".to_string(),
+            "concurrent write to same file (2 files: \"a.rs\", \"b.rs\")".to_string(),
+            "\"missing.rs\": baseline unreadable".to_string(),
+        ]
+    );
+    assert_eq!(
+        notice.format_notice(),
+        format!(
+            "{}\nCapture incomplete: \"huge.bin\": exceeded snapshot size limit; concurrent write to same file (2 files: \"a.rs\", \"b.rs\"); \"missing.rs\": baseline unreadable",
+            record.id
+        )
+    );
+}
+
+#[test]
+fn tool_change_notice_bounds_many_distinct_per_file_reasons_when_formatted() {
+    let files = (1..=12)
+        .map(|idx| {
+            test_file_evidence(
+                &format!("f{idx}.rs"),
+                codex_change_history::CoverageStatus::MissingBaseline {
+                    reason: format!("unreadable baseline #{idx}"),
+                },
+            )
+        })
+        .collect();
+    let record = test_change_record(files);
+
+    let notice = tool_change_notice_from_record(&record).expect("authored record produces notice");
+    assert_eq!(notice.incomplete_notes.len(), 12);
+    let formatted = notice.format_notice();
+    let (_, suffix) = formatted
+        .split_once('\n')
+        .expect("expected incomplete suffix line");
+    assert!(suffix.contains("\"f1.rs\": unreadable baseline #1"));
+    assert!(suffix.contains("\"f5.rs\": unreadable baseline #5"));
+    assert!(!suffix.contains("\"f6.rs\":"));
+    assert!(suffix.ends_with("; ... (+7 more)"));
+}
+
+#[test]
+fn exec_command_code_mode_result_exposes_grouped_capture_incomplete_warnings() {
+    let record = test_change_record(vec![
+        test_file_evidence(
+            "one.txt",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "file exceeds 8388608-byte capture limit (9000000 bytes)".to_string(),
+            },
+        ),
+        test_file_evidence(
+            "two.txt",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "file exceeds 8388608-byte capture limit (9000000 bytes)".to_string(),
+            },
+        ),
+        test_file_evidence("index.txt", codex_change_history::CoverageStatus::Complete),
+    ]);
+    let notice = tool_change_notice_from_record(&record).expect("authored record produces notice");
+    let output = ExecCommandToolOutput {
+        event_call_id: "call-shell".to_string(),
+        chunk_id: "chunk1".to_string(),
+        wall_time: Duration::from_millis(50),
+        raw_output: CapturedStream {
+            text: "ok\n".to_string(),
+            omitted_bytes: 0,
+        },
+        truncation_policy: TruncationPolicy::Tokens(4000),
+        max_output_tokens: None,
+        process_id: None,
+        exit_code: Some(0),
+        original_token_count: Some(1),
+        hook_command: None,
+        tool_cwd: None,
+        truncated_output_dir: None,
+        change_notice: Some(notice),
+    };
+    let payload = ToolPayload::Function {
+        arguments: "{}".to_string(),
+    };
+    let code_mode = output.code_mode_result(&payload);
+    assert_eq!(code_mode["change_id"], serde_json::json!("amber1"));
+    assert_eq!(
+        code_mode["capture_incomplete"],
+        serde_json::json!([
+            "file exceeds 8388608-byte capture limit (9000000 bytes) (2 files: \"one.txt\", \"two.txt\")"
+        ])
+    );
+}

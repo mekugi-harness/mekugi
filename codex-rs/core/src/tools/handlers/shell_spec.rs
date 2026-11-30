@@ -214,7 +214,7 @@ fn unified_exec_output_schema() -> Value {
             "capture_incomplete": {
                 "type": "array",
                 "items": { "type": "string" },
-                "description": "Per-file incomplete capture coverage warnings, when any."
+                "description": "Incomplete capture coverage warnings (grouped when multiple files share a reason), when any."
             }
         },
         "required": ["wall_time_seconds", "output"],
