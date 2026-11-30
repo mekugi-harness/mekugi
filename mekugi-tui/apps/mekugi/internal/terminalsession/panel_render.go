@@ -86,10 +86,19 @@ func (p *StatusPanel) Render(painter *terminalui.Painter, width, height int) []s
 	}
 	for _, group := range groups {
 		started := false
+		var scalarIndices, gaugeIndices []int
 		for index, field := range p.Fields {
 			if field.Group != group {
 				continue
 			}
+			if field.Remaining != nil {
+				gaugeIndices = append(gaugeIndices, index)
+			} else {
+				scalarIndices = append(scalarIndices, index)
+			}
+		}
+		for _, index := range append(scalarIndices, gaugeIndices...) {
+			field := p.Fields[index]
 			if field.Heading {
 				if len(lines) > 0 {
 					lines = append(lines, line{})

@@ -712,6 +712,123 @@ func VCSStatement(statement *syntax.Stmt) (string, bool) {
 	return call.display, ok
 }
 
+// VCSIdentity resolves a literal git or svn command's structured tool,
+// worktree directory, and staged-diff flag from parsed shell arguments.
+func VCSIdentity(source, cwd string) (tool, worktree string, staged, ok bool) {
+	return vcsIdentity(source, cwd)
+}
+
+// ParseVCSOutput parses compact git status/diff/commit output lines into
+// ChangeRow summaries for inline VCS rows.
+func ParseVCSOutput(source, output string) []ChangeRow {
+	if strings.TrimSpace(output) == "" {
+		return nil
+	}
+	call, ok := vcsOutputCall(source)
+	if !ok {
+		return nil
+	}
+	var rows []ChangeRow
+	switch call.kind {
+	case vcsStatus:
+		for line := range strings.SplitSeq(output, "\n") {
+			line = strings.TrimRight(line, "\r")
+			if len(line) < 4 || line[2] != ' ' {
+				continue
+			}
+			code := line[:2]
+			if strings.TrimSpace(code) == "" {
+				continue
+			}
+			rows = append(rows, ChangeRow{Code: code, Label: strings.TrimSpace(line[3:])})
+		}
+	case vcsStat:
+		if call.format == "numstat" {
+			var totalAdd, totalDel, count int
+			for line := range strings.SplitSeq(output, "\n") {
+				parts := strings.Split(strings.TrimRight(line, "\r"), "\t")
+				if len(parts) != 3 {
+					continue
+				}
+				add, addErr := parseNonNegativeInt(parts[0])
+				del, delErr := parseNonNegativeInt(parts[1])
+				count++
+				if addErr != nil || delErr != nil {
+					rows = append(rows, ChangeRow{Label: parts[2], Added: -1, Removed: -1, Note: "binary"})
+					continue
+				}
+				totalAdd += add
+				totalDel += del
+				rows = append(rows, ChangeRow{Label: parts[2], Added: add, Removed: del})
+			}
+			if count > 0 {
+				unit := "files"
+				if count == 1 {
+					unit = "file"
+				}
+				rows = append(rows, ChangeRow{Footer: true, Note: fmt.Sprintf("%d %s", count, unit), Added: totalAdd, Removed: totalDel})
+			}
+		} else if footer, ok := parseGitShortstat(output); ok {
+			rows = append(rows, footer)
+		}
+	case vcsCommit:
+		if footer, ok := parseGitShortstat(output); ok {
+			rows = append(rows, footer)
+		}
+	}
+	return rows
+}
+
+func parseNonNegativeInt(s string) (int, error) {
+	if s == "" {
+		return 0, fmt.Errorf("empty")
+	}
+	n := 0
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("non-digit")
+		}
+		n = n*10 + int(s[i]-'0')
+	}
+	return n, nil
+}
+
+func parseGitShortstat(output string) (ChangeRow, bool) {
+	for line := range strings.SplitSeq(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.Contains(trimmed, "file changed") && !strings.Contains(trimmed, "files changed") {
+			continue
+		}
+		var files, added, removed int
+		for part := range strings.SplitSeq(trimmed, ",") {
+			fields := strings.Fields(part)
+			if len(fields) < 2 {
+				continue
+			}
+			n, err := parseNonNegativeInt(fields[0])
+			if err != nil {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(fields[1], "file"):
+				files = n
+			case strings.HasPrefix(fields[1], "insertion"):
+				added = n
+			case strings.HasPrefix(fields[1], "deletion"):
+				removed = n
+			}
+		}
+		if files > 0 {
+			unit := "files"
+			if files == 1 {
+				unit = "file"
+			}
+			return ChangeRow{Footer: true, Note: fmt.Sprintf("%d %s", files, unit), Added: added, Removed: removed}, true
+		}
+	}
+	return ChangeRow{}, false
+}
+
 // vcsIdentity resolves a literal git or svn command's structured tool,
 // worktree directory, and staged-diff flag from parsed shell arguments.
 func vcsIdentity(source, cwd string) (tool, worktree string, staged, ok bool) {

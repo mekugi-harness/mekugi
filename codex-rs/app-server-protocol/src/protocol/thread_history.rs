@@ -3956,6 +3956,12 @@ mod tests {
                     segments: Vec::new(),
                     step_kinds: vec![CommandStepKind::List],
                     step_subjects: vec![Some(".".into())],
+                    step_details: vec![Some(crate::protocol::v2::CommandStepDetail::Reads {
+                        targets: vec![crate::protocol::v2::CommandReadTarget {
+                            path: ".".into(),
+                            ranges: Vec::new(),
+                        }],
+                    })],
                     effective_cwd: None,
                 }),
                 command_actions: vec![CommandAction::Unknown {

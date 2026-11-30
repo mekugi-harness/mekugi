@@ -3444,11 +3444,93 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
         ("printf '%s' 'git add src.rs'", CommandStepKind::Run),
         ("git add src.rs | tee log", CommandStepKind::Run),
         ("git commit -m save | tee log", CommandStepKind::Run),
+        (
+            "rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT* setup.sh .gemini .local",
+            CommandStepKind::Search,
+        ),
+        (
+            "rg -e foo -e bar src/a.rs src/b.rs 2>/dev/null",
+            CommandStepKind::Search,
+        ),
+        ("sed -n '1,20p' src/main.rs", CommandStepKind::Read),
+        ("head -n 20 src/main.rs", CommandStepKind::Read),
+        ("tail -20 src/main.rs", CommandStepKind::Read),
+        ("nl -ba src/main.rs", CommandStepKind::Read),
+        ("ls -la src/*.rs", CommandStepKind::List),
+        ("find . -name '*.rs' 2>/dev/null", CommandStepKind::Search),
+        ("find . -name '*.tmp' -delete", CommandStepKind::Run),
+        ("cat a.txt > b.txt", CommandStepKind::Run),
     ] {
         let argv = ["bash", "-lc", script].map(str::to_owned);
         let display = command_display(&argv, None, None, "").expect("command display");
         assert_eq!(display.step_kinds, vec![kind], "{script}");
     }
+
+    let globbed_rg = command_display(
+        &[
+            "bash",
+            "-lc",
+            "rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT* setup.sh .gemini .local",
+        ]
+        .map(str::to_owned),
+        None,
+        None,
+        "",
+    )
+    .expect("globbed rg");
+    assert_eq!(
+        globbed_rg.step_details,
+        vec![Some(CommandStepDetail::Search {
+            query: "pattern".into(),
+            targets: vec![
+                ".gitignore".into(),
+                "CONTEXT*".into(),
+                "setup.sh".into(),
+                ".gemini".into(),
+                ".local".into(),
+            ],
+        })]
+    );
+
+    let ranged_mcat = command_display(
+        &["bash", "-lc", "mcat .codex/A.md 1:20 .codex/B.md"].map(str::to_owned),
+        None,
+        None,
+        "",
+    )
+    .expect("ranged mcat");
+    assert_eq!(
+        ranged_mcat.step_details,
+        vec![Some(CommandStepDetail::Reads {
+            targets: vec![
+                CommandReadTarget {
+                    path: ".codex/A.md".into(),
+                    ranges: vec!["1:20".into()],
+                },
+                CommandReadTarget {
+                    path: ".codex/B.md".into(),
+                    ranges: Vec::new(),
+                },
+            ],
+        })]
+    );
+
+    let sed_read = command_display(
+        &["bash", "-lc", "sed -n '1,20p;30p' src/main.rs"].map(str::to_owned),
+        None,
+        None,
+        "",
+    )
+    .expect("sed read");
+    assert_eq!(
+        sed_read.step_details,
+        vec![Some(CommandStepDetail::Reads {
+            targets: vec![CommandReadTarget {
+                path: "src/main.rs".into(),
+                ranges: vec!["1:20".into(), "30:30".into()],
+            }],
+        })]
+    );
 }
 
 #[test]

@@ -29,6 +29,7 @@ pub(crate) enum ArgumentPreview {
 pub(crate) struct PatchPreview {
     pub(crate) call_id: String,
     pub(crate) changes: HashMap<PathBuf, ProjectedEdit>,
+    pub(crate) complete: bool,
 }
 
 impl PatchPreview {
@@ -37,10 +38,12 @@ impl PatchPreview {
         hunks: Vec<Hunk>,
         environment_id: Option<&str>,
         base: Option<&Path>,
+        complete: bool,
     ) -> Self {
         Self {
             call_id,
             changes: patch_edits(hunks, environment_id, base),
+            complete,
         }
     }
 
@@ -53,6 +56,7 @@ impl PatchPreview {
                 .into_iter()
                 .map(|(path, edit)| (path, edit.kind.render(BaselineRef::Missing)))
                 .collect(),
+            complete: self.complete,
         }
     }
 }
@@ -379,6 +383,7 @@ impl PreviewBaselines {
         EventMsg::PatchApplyUpdated(PatchApplyUpdatedEvent {
             call_id: patch.call_id,
             changes,
+            complete: patch.complete,
         })
     }
 }

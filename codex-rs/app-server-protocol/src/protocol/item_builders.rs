@@ -15,6 +15,8 @@ use crate::protocol::v2::CommandAction;
 use crate::protocol::v2::CommandDisplay;
 use crate::protocol::v2::CommandExecutionSource;
 use crate::protocol::v2::CommandExecutionStatus;
+use crate::protocol::v2::CommandReadTarget;
+use crate::protocol::v2::CommandStepDetail;
 use crate::protocol::v2::CommandStepKind;
 use crate::protocol::v2::FileUpdateChange;
 use crate::protocol::v2::GuardianApprovalReview;
@@ -102,6 +104,7 @@ pub fn command_display(
             segments: vec![],
             step_kinds: vec![step.0],
             step_subjects: vec![step.1],
+            step_details: vec![step.2],
             effective_cwd: None,
         });
     };
@@ -111,10 +114,11 @@ pub fn command_display(
         .then(|| codex_shell_command::bash::display_steps(&script))
         .flatten();
     let Some((mut segments, target)) = steps else {
-        let (kind, subject) = shell_step(&script);
+        let (kind, subject, detail) = shell_step(&script);
         return Some(CommandDisplay {
             step_kinds: vec![kind],
             step_subjects: vec![subject],
+            step_details: vec![detail],
             script,
             segments: vec![],
             effective_cwd: None,
@@ -148,10 +152,11 @@ pub fn command_display(
     if effective_cwd.is_some() {
         segments.remove(0);
     }
-    let (step_kinds, step_subjects) = segments.iter().map(|step| shell_step(step)).unzip();
+    let (step_kinds, step_subjects, step_details) = collect_shell_steps(&segments);
     Some(CommandDisplay {
         step_kinds,
         step_subjects,
+        step_details,
         segments: segments.into_iter().map(str::to_owned).collect(),
         script,
         effective_cwd,
@@ -159,78 +164,115 @@ pub fn command_display(
 }
 
 impl CommandDisplay {
-    /// Classifies retained displays that predate semantic step subjects.
+    /// Classifies retained displays that predate semantic step subjects or structured details.
     pub fn restore_step_display(&mut self) {
-        if !self.step_subjects.is_empty() || self.script.is_empty() && self.segments.is_empty() {
+        if (!self.step_subjects.is_empty() && !self.step_details.is_empty())
+            || self.script.is_empty() && self.segments.is_empty()
+        {
             return;
         }
-        let steps = if self.segments.is_empty() {
-            std::slice::from_ref(&self.script)
+        let steps: Vec<&str> = if self.segments.is_empty() {
+            vec![self.script.as_str()]
         } else {
-            &self.segments
+            self.segments.iter().map(String::as_str).collect()
         };
-        (self.step_kinds, self.step_subjects) = steps.iter().map(|step| shell_step(step)).unzip();
+        (self.step_kinds, self.step_subjects, self.step_details) = collect_shell_steps(&steps);
     }
 }
 
+type StepClassification = (CommandStepKind, Option<String>, Option<CommandStepDetail>);
+
+fn collect_shell_steps(
+    steps: &[&str],
+) -> (
+    Vec<CommandStepKind>,
+    Vec<Option<String>>,
+    Vec<Option<CommandStepDetail>>,
+) {
+    let mut kinds = Vec::with_capacity(steps.len());
+    let mut subjects = Vec::with_capacity(steps.len());
+    let mut details = Vec::with_capacity(steps.len());
+    for step in steps {
+        let (kind, subject, detail) = shell_step(step);
+        kinds.push(kind);
+        subjects.push(subject);
+        details.push(detail);
+    }
+    (kinds, subjects, details)
+}
+
+fn plain_read_targets(paths: &[String]) -> Vec<CommandReadTarget> {
+    paths
+        .iter()
+        .map(|path| CommandReadTarget {
+            path: path.clone(),
+            ranges: Vec::new(),
+        })
+        .collect()
+}
+
+fn skill_names_from_paths(paths: &[String]) -> Option<Vec<String>> {
+    paths
+        .iter()
+        .map(|arg| {
+            let path = Path::new(arg);
+            (path.file_name()?.to_str()? == "SKILL.md")
+                .then_some(path.parent()?.file_name()?.to_str()?.to_owned())
+        })
+        .collect()
+}
+
 // Keep Mekugi presentation labels out of stock command parsing and approvals.
-fn authored_command_step(argv: &[String]) -> Option<(CommandStepKind, Option<String>)> {
+fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
     use CommandStepKind::*;
 
     let (program, args) = argv.split_first()?;
     let program = Path::new(program).file_name()?.to_str()?;
-    let (kind, subject) = match (program, args) {
-        ("skills-mgr", [verb, name, ..]) if matches!(verb.as_str(), "get" | "run") => {
-            (Skill, name.clone())
-        }
-        ("cat" | "mcat", [_, ..]) => {
-            let mut operands = Vec::new();
-            let mut args = args.iter();
-            let mut options = true;
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--" if options => options = false,
-                    "-n" if options && program == "mcat" => {
-                        args.next()?;
-                    }
-                    "--number" | "--tail" if options && program == "mcat" => {}
-                    arg if options && arg.starts_with('-') => return None,
-                    _ => operands.push(arg.clone()),
-                }
-            }
-            if operands.is_empty() {
-                return None;
-            }
-            let skills: Option<Vec<_>> = operands
-                .iter()
-                .map(|arg| {
-                    let path = Path::new(arg);
-                    (path.file_name()?.to_str()? == "SKILL.md")
-                        .then_some(path.parent()?.file_name()?.to_str()?.to_owned())
-                })
-                .collect();
-            if let Some(skills) = skills {
-                (Skill, shlex_join(&skills))
-            } else {
-                (Read, shlex_join(&operands))
-            }
-        }
-        ("mfinspect", args) => {
-            let args = match args {
-                [flag, rest @ ..] if flag == "--json" => rest,
-                _ => args,
+    match (program, args) {
+        ("skills-mgr", [verb, name, rest @ ..]) if verb == "get" && rest.len() <= 1 => {
+            let detail = match rest {
+                [range] => format!("{name} {range}"),
+                _ => name.clone(),
             };
-            let args = match args {
-                [flag, rest @ ..] if flag == "--" => rest,
-                _ => args,
-            };
-            if args.is_empty() {
-                return None;
-            }
-            (Inspect, shlex_join(args))
+            let targets = vec![CommandReadTarget {
+                path: detail.clone(),
+                ranges: Vec::new(),
+            }];
+            Some((
+                Skill,
+                (!detail.is_empty()).then_some(detail),
+                Some(CommandStepDetail::Reads { targets }),
+            ))
         }
-        ("command", [flag, name]) if flag == "-v" && !name.starts_with('-') => {
-            (Inspect, name.clone())
+        ("skills-mgr", [verb, name, ..]) if verb == "run" => {
+            Some((Skill, (!name.is_empty()).then_some(name.clone()), None))
+        }
+        ("cat", [_, ..]) => cat_command_step(args),
+        ("mcat", [_, ..]) => mcat_command_step(args),
+        ("head" | "tail", [_, ..]) => head_tail_command_step(args),
+        ("nl", [flag, path]) if flag == "-ba" && !path.is_empty() && !path.starts_with('-') => {
+            let targets = plain_read_targets(std::slice::from_ref(path));
+            Some((
+                Read,
+                Some(path.clone()),
+                Some(CommandStepDetail::Reads { targets }),
+            ))
+        }
+        ("sed", args) => sed_command_step(args),
+        ("ls", args) => ls_command_step(args),
+        ("rg" | "grep", args) => search_command_step(program, args),
+        ("find", args) => find_command_step(args),
+        ("mfinspect" | "inspect_file", args) => inspect_command_step(program, args),
+        ("command", [flag, name]) if flag == "-v" && !name.is_empty() && !name.starts_with('-') => {
+            let targets = vec![CommandReadTarget {
+                path: name.clone(),
+                ranges: Vec::new(),
+            }];
+            Some((
+                Inspect,
+                Some(name.clone()),
+                Some(CommandStepDetail::Reads { targets }),
+            ))
         }
         ("msymbol", args) => {
             let args = match args {
@@ -243,10 +285,29 @@ fn authored_command_step(argv: &[String]) -> Option<(CommandStepKind, Option<Str
             };
             match args {
                 [mode, rest @ ..] if rest.len() >= 2 && mode == "refs" => {
-                    (Search, shlex_join(rest))
+                    let subject = shlex_join(rest);
+                    Some((
+                        Search,
+                        (!subject.is_empty()).then_some(subject.clone()),
+                        Some(CommandStepDetail::Search {
+                            query: subject,
+                            targets: Vec::new(),
+                        }),
+                    ))
                 }
-                [mode, rest @ ..] if rest.len() >= 2 && mode == "def" => (Read, shlex_join(rest)),
-                _ => return None,
+                [mode, rest @ ..] if rest.len() >= 2 && mode == "def" => {
+                    let subject = shlex_join(rest);
+                    let targets = vec![CommandReadTarget {
+                        path: subject.clone(),
+                        ranges: Vec::new(),
+                    }];
+                    Some((
+                        Read,
+                        (!subject.is_empty()).then_some(subject),
+                        Some(CommandStepDetail::Reads { targets }),
+                    ))
+                }
+                _ => None,
             }
         }
         ("git", args) => {
@@ -268,14 +329,586 @@ fn authored_command_step(argv: &[String]) -> Option<(CommandStepKind, Option<Str
                 (Commit, [flag, message]) if flag == "-m" || flag == "--message" => message.clone(),
                 _ => shlex_join(args),
             };
-            (kind, subject)
+            Some((kind, (!subject.is_empty()).then_some(subject), None))
         }
-        _ => return None,
-    };
-    Some((kind, (!subject.is_empty()).then_some(subject)))
+        _ => None,
+    }
 }
 
-fn shell_step(script: &str) -> (CommandStepKind, Option<String>) {
+fn cat_command_step(args: &[String]) -> Option<StepClassification> {
+    let mut operands = Vec::new();
+    let mut options = true;
+    for arg in args {
+        match arg.as_str() {
+            "--" if options => options = false,
+            arg if options && arg.starts_with('-') => return None,
+            "" => return None,
+            _ => operands.push(arg.clone()),
+        }
+    }
+    if operands.is_empty() {
+        return None;
+    }
+    if let Some(skills) = skill_names_from_paths(&operands) {
+        let targets = plain_read_targets(&skills);
+        Some((
+            CommandStepKind::Skill,
+            Some(shlex_join(&skills)),
+            Some(CommandStepDetail::Reads { targets }),
+        ))
+    } else {
+        let targets = plain_read_targets(&operands);
+        Some((
+            CommandStepKind::Read,
+            Some(shlex_join(&operands)),
+            Some(CommandStepDetail::Reads { targets }),
+        ))
+    }
+}
+
+fn mcat_command_step(args: &[String]) -> Option<StepClassification> {
+    let mut operands = Vec::new();
+    let mut iter = args.iter();
+    let mut options = true;
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--" if options => options = false,
+            "-n" | "--max-tokens" if options => {
+                iter.next()?;
+            }
+            arg if options && arg.starts_with("--max-tokens=") => {}
+            "--number" | "--tail" if options => {}
+            arg if options && arg.starts_with('-') => return None,
+            "" => return None,
+            _ => operands.push(arg.clone()),
+        }
+    }
+    if operands.is_empty() {
+        return None;
+    }
+    let mut targets: Vec<CommandReadTarget> = Vec::new();
+    let mut subject_tokens = Vec::new();
+    for operand in &operands {
+        if let Some(range) = parse_mcat_line_range(operand) {
+            let last = targets.last_mut()?;
+            last.ranges.push(range.clone());
+            subject_tokens.push(range);
+            continue;
+        }
+        targets.push(CommandReadTarget {
+            path: operand.clone(),
+            ranges: Vec::new(),
+        });
+        subject_tokens.push(operand.clone());
+    }
+    let paths: Vec<String> = targets.iter().map(|t| t.path.clone()).collect();
+    if let Some(skills) = skill_names_from_paths(&paths) {
+        let skill_targets: Vec<CommandReadTarget> = skills
+            .iter()
+            .zip(targets)
+            .map(|(name, mut target)| {
+                target.path = name.clone();
+                target
+            })
+            .collect();
+        Some((
+            CommandStepKind::Skill,
+            Some(shlex_join(&skills)),
+            Some(CommandStepDetail::Reads {
+                targets: skill_targets,
+            }),
+        ))
+    } else {
+        Some((
+            CommandStepKind::Read,
+            Some(shlex_join(&subject_tokens)),
+            Some(CommandStepDetail::Reads { targets }),
+        ))
+    }
+}
+
+fn parse_mcat_line_range(operand: &str) -> Option<String> {
+    let (start_str, end_str) = operand
+        .split_once(':')
+        .or_else(|| operand.split_once('-'))?;
+    if start_str.is_empty()
+        || end_str.is_empty()
+        || !start_str.bytes().all(|b| b.is_ascii_digit())
+        || !end_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let start: u64 = start_str.parse().ok()?;
+    let end: u64 = end_str.parse().ok()?;
+    (start <= end).then(|| format!("{start}:{end}"))
+}
+
+fn head_tail_command_step(args: &[String]) -> Option<StepClassification> {
+    let mut idx = 0;
+    if idx >= args.len() {
+        return None;
+    }
+    if args[idx] == "-n" {
+        idx += 1;
+        let bound = args.get(idx)?;
+        if bound.is_empty() || !bound.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        bound.parse::<u64>().ok()?;
+        idx += 1;
+    } else if let Some(rest) = args[idx].strip_prefix("-n")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        rest.parse::<u64>().ok()?;
+        idx += 1;
+    } else if let Some(rest) = args[idx].strip_prefix('-')
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        rest.parse::<u64>().ok()?;
+        idx += 1;
+    } else {
+        return None;
+    }
+    let mut paths = Vec::new();
+    for arg in &args[idx..] {
+        if arg.is_empty() || arg.starts_with('-') {
+            return None;
+        }
+        paths.push(arg.clone());
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    let targets = plain_read_targets(&paths);
+    Some((
+        CommandStepKind::Read,
+        Some(shlex_join(&paths)),
+        Some(CommandStepDetail::Reads { targets }),
+    ))
+}
+
+fn sed_command_step(args: &[String]) -> Option<StepClassification> {
+    let [flag, program, path] = args else {
+        return None;
+    };
+    if flag != "-n" || path.is_empty() || path.starts_with('-') {
+        return None;
+    }
+    let ranges = parse_sed_print_spans(program)?;
+    let mut subject_tokens = vec![path.clone()];
+    subject_tokens.extend(ranges.iter().cloned());
+    Some((
+        CommandStepKind::Read,
+        Some(shlex_join(&subject_tokens)),
+        Some(CommandStepDetail::Reads {
+            targets: vec![CommandReadTarget {
+                path: path.clone(),
+                ranges,
+            }],
+        }),
+    ))
+}
+
+fn parse_sed_print_spans(program: &str) -> Option<Vec<String>> {
+    let mut ranges = Vec::new();
+    for part in program.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let body = part.strip_suffix('p')?;
+        let (start, end) = if let Some((s, e)) = body.split_once(',') {
+            (parse_positive_u64(s)?, parse_positive_u64(e)?)
+        } else {
+            let line = parse_positive_u64(body)?;
+            (line, line)
+        };
+        if start > end {
+            return None;
+        }
+        ranges.push(format!("{start}:{end}"));
+    }
+    (!ranges.is_empty()).then_some(ranges)
+}
+
+fn parse_positive_u64(text: &str) -> Option<u64> {
+    let text = text.trim();
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: u64 = text.parse().ok()?;
+    (n > 0).then_some(n)
+}
+
+fn inspect_command_step(program: &str, args: &[String]) -> Option<StepClassification> {
+    let mut options = true;
+    let mut operands = Vec::new();
+    let mut idx = 0;
+    while idx < args.len() {
+        let arg = &args[idx];
+        if options && arg == "--" {
+            options = false;
+            idx += 1;
+            continue;
+        }
+        if options && arg.starts_with('-') {
+            let (name, inline) = match arg.split_once('=') {
+                Some((n, _)) => (n, true),
+                None => (arg.as_str(), false),
+            };
+            if name == "--json" && !inline {
+                idx += 1;
+                continue;
+            }
+            if program == "inspect_file" && name == "--max-tokens" {
+                if !inline {
+                    idx += 1;
+                    if idx >= args.len() {
+                        return None;
+                    }
+                }
+                idx += 1;
+                continue;
+            }
+            return None;
+        }
+        if arg.is_empty() {
+            return None;
+        }
+        operands.push(arg.clone());
+        idx += 1;
+    }
+    if operands.is_empty() {
+        return None;
+    }
+    let targets = plain_read_targets(&operands);
+    Some((
+        CommandStepKind::Inspect,
+        Some(shlex_join(&operands)),
+        Some(CommandStepDetail::Reads { targets }),
+    ))
+}
+
+fn ls_command_step(args: &[String]) -> Option<StepClassification> {
+    const VALUED_LONG: &[&str] = &[
+        "--block-size",
+        "--format",
+        "--hide",
+        "--ignore",
+        "--indicator-style",
+        "--quoting-style",
+        "--sort",
+        "--tabsize",
+        "--time",
+        "--time-style",
+        "--width",
+    ];
+    let mut operands = Vec::new();
+    let mut idx = 0;
+    while idx < args.len() {
+        let arg = &args[idx];
+        if arg == "--" {
+            operands.extend(args[idx + 1..].iter().cloned());
+            break;
+        }
+        if arg == "-" || !arg.starts_with('-') {
+            operands.push(arg.clone());
+            idx += 1;
+            continue;
+        }
+        if arg.starts_with("--") {
+            if arg.contains('=') {
+                idx += 1;
+                continue;
+            }
+            if VALUED_LONG.contains(&arg.as_str()) {
+                idx += 2;
+                continue;
+            }
+            if VALUED_LONG.iter().any(|opt| opt.starts_with(arg.as_str())) {
+                return None;
+            }
+            idx += 1;
+            continue;
+        }
+        let cluster = &arg[1..];
+        if let Some(pos) = cluster.find(['I', 'T', 'w'])
+            && pos == cluster.len() - 1
+        {
+            idx += 2;
+            continue;
+        }
+        idx += 1;
+    }
+    if operands.is_empty() {
+        operands.push(".".to_owned());
+    }
+    let targets = plain_read_targets(&operands);
+    Some((
+        CommandStepKind::List,
+        Some(shlex_join(&operands)),
+        Some(CommandStepDetail::Reads { targets }),
+    ))
+}
+
+fn find_command_step(args: &[String]) -> Option<StepClassification> {
+    if args.is_empty() {
+        return None;
+    }
+    for arg in args {
+        if matches!(
+            arg.as_str(),
+            "-delete"
+                | "-exec"
+                | "-execdir"
+                | "-ok"
+                | "-okdir"
+                | "-fprint"
+                | "-fprint0"
+                | "-fprintf"
+                | "-fls"
+        ) {
+            return Some((CommandStepKind::Run, None, None));
+        }
+    }
+    let query = shlex_join(args);
+    Some((
+        CommandStepKind::Search,
+        Some(query.clone()),
+        Some(CommandStepDetail::Search {
+            query,
+            targets: Vec::new(),
+        }),
+    ))
+}
+
+enum SearchFlagKind {
+    Switch,
+    OptionValue,
+    PatternValue,
+    ListFiles,
+}
+
+fn search_flag_kind(program: &str, flag: &str) -> Option<SearchFlagKind> {
+    use SearchFlagKind::*;
+    match flag {
+        "--files" if program == "rg" => Some(ListFiles),
+        "-E" | "-r" | "-T" | "--color" | "--colour" => {
+            Some(if program == "rg" { OptionValue } else { Switch })
+        }
+        "-e" | "--regexp" | "-f" | "--file" => Some(PatternValue),
+        "-g"
+        | "--glob"
+        | "--iglob"
+        | "-t"
+        | "--type"
+        | "--type-not"
+        | "--type-add"
+        | "--type-clear"
+        | "-m"
+        | "--max-count"
+        | "-A"
+        | "--after-context"
+        | "-B"
+        | "--before-context"
+        | "-C"
+        | "--context"
+        | "--max-depth"
+        | "--max-filesize"
+        | "--encoding"
+        | "--engine"
+        | "--threads"
+        | "-j"
+        | "--sort"
+        | "--sortr"
+        | "--colors"
+        | "--path-separator"
+        | "--context-separator"
+        | "--include"
+        | "--exclude"
+        | "--exclude-dir"
+        | "--exclude-from"
+        | "--label"
+        | "-d"
+        | "--directories"
+        | "-D"
+        | "--devices"
+        | "--replace"
+        | "--pre"
+        | "--pre-glob"
+        | "--ignore-file"
+        | "--binary-files"
+        | "-M"
+        | "--max-columns" => Some(OptionValue),
+        "-n"
+        | "-N"
+        | "-F"
+        | "-G"
+        | "-P"
+        | "-i"
+        | "-s"
+        | "-S"
+        | "-w"
+        | "-x"
+        | "-v"
+        | "-l"
+        | "-L"
+        | "-c"
+        | "-o"
+        | "-q"
+        | "-a"
+        | "-b"
+        | "-H"
+        | "-h"
+        | "-I"
+        | "-U"
+        | "-u"
+        | "-z"
+        | "-Z"
+        | "-R"
+        | "--line-number"
+        | "--no-line-number"
+        | "--fixed-strings"
+        | "--ignore-case"
+        | "--smart-case"
+        | "--case-sensitive"
+        | "--word-regexp"
+        | "--line-regexp"
+        | "--invert-match"
+        | "--files-with-matches"
+        | "--files-without-match"
+        | "--count"
+        | "--count-matches"
+        | "--only-matching"
+        | "--quiet"
+        | "--text"
+        | "--byte-offset"
+        | "--with-filename"
+        | "--no-filename"
+        | "--hidden"
+        | "--no-ignore"
+        | "--no-ignore-vcs"
+        | "--no-ignore-parent"
+        | "--no-ignore-global"
+        | "--no-messages"
+        | "--no-heading"
+        | "--heading"
+        | "--no-config"
+        | "--follow"
+        | "--pcre2"
+        | "--multiline"
+        | "--multiline-dotall"
+        | "--null"
+        | "--null-data"
+        | "--json"
+        | "--stats"
+        | "--trim"
+        | "--vimgrep"
+        | "--column"
+        | "--recursive"
+        | "--dereference-recursive"
+        | "--extended-regexp"
+        | "--basic-regexp"
+        | "--perl-regexp" => Some(Switch),
+        _ => None,
+    }
+}
+
+fn search_command_step(program: &str, args: &[String]) -> Option<StepClassification> {
+    let mut queries = Vec::new();
+    let mut paths = Vec::new();
+    let mut files = false;
+    let mut explicit = false;
+    let mut options_ended = false;
+    let mut idx = 0;
+    while idx < args.len() {
+        let mut arg = args[idx].as_str();
+        if !options_ended && arg == "--" {
+            options_ended = true;
+            idx += 1;
+            continue;
+        }
+        if !options_ended && arg.starts_with('-') && arg != "-" {
+            let mut next_arg: String;
+            while !arg.is_empty() {
+                let (flag, attached_value, remainder) = if arg.starts_with("--") {
+                    match arg.split_once('=') {
+                        Some((f, v)) => (f, Some(v), ""),
+                        None => (arg, None, ""),
+                    }
+                } else {
+                    let mut chars = arg.chars();
+                    let dash = chars.next()?;
+                    let short = chars.next()?;
+                    let flag_len = dash.len_utf8() + short.len_utf8();
+                    let rem = &arg[flag_len..];
+                    (&arg[..flag_len], (!rem.is_empty()).then_some(rem), rem)
+                };
+                let kind = search_flag_kind(program, flag)?;
+                match kind {
+                    SearchFlagKind::Switch | SearchFlagKind::ListFiles => {
+                        files = files || matches!(kind, SearchFlagKind::ListFiles);
+                        if remainder.is_empty() {
+                            arg = "";
+                        } else {
+                            next_arg = format!("-{remainder}");
+                            arg = next_arg.as_str();
+                        }
+                    }
+                    SearchFlagKind::OptionValue | SearchFlagKind::PatternValue => {
+                        let value = if let Some(val) = attached_value {
+                            val
+                        } else {
+                            idx += 1;
+                            args.get(idx)?.as_str()
+                        };
+                        if matches!(kind, SearchFlagKind::PatternValue) {
+                            explicit = true;
+                            queries.push(value.to_owned());
+                        }
+                        arg = "";
+                    }
+                }
+            }
+            idx += 1;
+            continue;
+        }
+        paths.push(arg.to_owned());
+        idx += 1;
+    }
+    if files {
+        if paths.is_empty() {
+            paths.push(".".to_owned());
+        }
+        let targets = plain_read_targets(&paths);
+        return Some((
+            CommandStepKind::List,
+            Some(shlex_join(&paths)),
+            Some(CommandStepDetail::Reads { targets }),
+        ));
+    }
+    if !explicit && !paths.is_empty() {
+        queries.push(paths.remove(0));
+    }
+    if queries.is_empty() {
+        return None;
+    }
+    let query = queries.join(" | ");
+    let mut subject_parts = vec![query.clone()];
+    subject_parts.extend(paths.iter().cloned());
+    Some((
+        CommandStepKind::Search,
+        Some(shlex_join(&subject_parts)),
+        Some(CommandStepDetail::Search {
+            query,
+            targets: paths,
+        }),
+    ))
+}
+
+fn shell_step(script: &str) -> StepClassification {
     if let Some(argv) = display_command_words(script)
         && let Some(step) = authored_command_step(&argv)
     {
@@ -284,32 +917,75 @@ fn shell_step(script: &str) -> (CommandStepKind, Option<String>) {
     parsed_step(&parse_shell_script(script))
 }
 
-fn parsed_step(actions: &[ParsedCommand]) -> (CommandStepKind, Option<String>) {
+fn parsed_step(actions: &[ParsedCommand]) -> StepClassification {
     use CommandStepKind::*;
 
     let mut kind = None;
     let mut subjects = Vec::new();
+    let mut read_targets = Vec::new();
+    let mut search_detail: Option<(String, Vec<String>)> = None;
     for action in actions {
         let (next, subject) = match action {
-            ParsedCommand::Read { path, .. } => (Read, path.to_string_lossy().into_owned()),
-            ParsedCommand::Search { query, path, .. } => (
-                Search,
-                shlex_join(&query.iter().chain(path).cloned().collect::<Vec<_>>()),
-            ),
-            ParsedCommand::ListFiles { path, .. } => (List, path.as_deref().unwrap_or(".").into()),
-            ParsedCommand::Unknown { .. } => return (Run, None),
+            ParsedCommand::Read { path, .. } => {
+                let p = path.to_string_lossy().into_owned();
+                if !p.is_empty() && !read_targets.iter().any(|t: &CommandReadTarget| t.path == p) {
+                    read_targets.push(CommandReadTarget {
+                        path: p.clone(),
+                        ranges: Vec::new(),
+                    });
+                }
+                (Read, p)
+            }
+            ParsedCommand::Search { query, path, .. } => {
+                if let Some(q) = query {
+                    let entry = search_detail.get_or_insert_with(|| (q.clone(), Vec::new()));
+                    if let Some(p) = path
+                        && !entry.1.contains(p)
+                    {
+                        entry.1.push(p.clone());
+                    }
+                }
+                (
+                    Search,
+                    shlex_join(&query.iter().chain(path).cloned().collect::<Vec<_>>()),
+                )
+            }
+            ParsedCommand::ListFiles { path, .. } => {
+                let p: String = path.as_deref().unwrap_or(".").into();
+                if !read_targets.iter().any(|t| t.path == p) {
+                    read_targets.push(CommandReadTarget {
+                        path: p.clone(),
+                        ranges: Vec::new(),
+                    });
+                }
+                (List, p)
+            }
+            ParsedCommand::Unknown { .. } => return (Run, None, None),
         };
         if kind.is_some_and(|kind| kind != next) {
-            return (Run, None);
+            return (Run, None, None);
         }
         kind = Some(next);
         if !subject.is_empty() && !subjects.contains(&subject) {
             subjects.push(subject);
         }
     }
+    let kind = kind.unwrap_or(Run);
+    let detail = match kind {
+        Read | List | Inspect | Skill if !read_targets.is_empty() => {
+            Some(CommandStepDetail::Reads {
+                targets: read_targets,
+            })
+        }
+        Search => {
+            search_detail.map(|(query, targets)| CommandStepDetail::Search { query, targets })
+        }
+        _ => None,
+    };
     (
-        kind.unwrap_or(Run),
+        kind,
         (!subjects.is_empty()).then(|| subjects.join(", ")),
+        detail,
     )
 }
 

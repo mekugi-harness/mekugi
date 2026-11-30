@@ -1683,8 +1683,9 @@ export class Stream {
     thread: string,
     turn: string,
     item: string,
-    fields: Pick<Preview, "Files" | "Tool">,
+    fields: Pick<Preview, "Files" | "Tool" | "Complete">,
     caller?: string,
+    reopenComplete = false,
   ): void {
     const key = previewId(thread, turn, item);
     const preview: Preview = {
@@ -1697,7 +1698,8 @@ export class Stream {
       ...fields,
     };
     const previous = this.live.find((edit) => edit.ID === key);
-    if (previous?.Complete || previous?.Settling) return;
+    if (previous?.Settling) return;
+    if (previous?.Complete && !reopenComplete) return;
     this.live = [...this.live.filter((edit) => edit.ID !== key), preview].slice(-16);
   }
 
@@ -2235,7 +2237,7 @@ export class Stream {
         break;
       }
       case "item/fileChange/patchUpdated": {
-        const { threadId, turnId, itemId, changes } = notification.params;
+        const { threadId, turnId, itemId, changes, complete } = notification.params;
         if (!this.#showsEdit(threadId)) return;
         if (threadId === id && turnId !== this.activeTurnId && !this.#liveItemIds.has(itemId))
           return;
@@ -2256,13 +2258,21 @@ export class Stream {
           );
           return;
         }
-        this.#updatePreview(threadId, turnId, itemId, {
-          Tool: "Edit",
-          Files: changes.map((change) => ({
-            ...previewFile(change),
-            Diff: nativePatchDiff(change.kind.type, change.diff),
-          })),
-        });
+        this.#updatePreview(
+          threadId,
+          turnId,
+          itemId,
+          {
+            Tool: "Edit",
+            Complete: complete ? true : undefined,
+            Files: changes.map((change) => ({
+              ...previewFile(change),
+              Diff: nativePatchDiff(change.kind.type, change.diff),
+            })),
+          },
+          undefined,
+          !complete,
+        );
         break;
       }
       case "turn/diff/updated": {

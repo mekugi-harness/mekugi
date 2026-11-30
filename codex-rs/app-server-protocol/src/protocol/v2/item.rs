@@ -173,7 +173,31 @@ pub struct CommandDisplay {
     /// A step without a subject displays its source.
     #[serde(default)]
     pub step_subjects: Vec<Option<String>>,
+    /// Structured typed operands aligned with step kinds when lossless boundaries are known.
+    #[serde(default)]
+    pub step_details: Vec<Option<CommandStepDetail>>,
     pub effective_cwd: Option<LegacyAppPathString>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(tag = "type", rename_all = "camelCase", export_to = "v2/")]
+pub enum CommandStepDetail {
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
+    Reads { targets: Vec<CommandReadTarget> },
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
+    Search { query: String, targets: Vec<String> },
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct CommandReadTarget {
+    pub path: String,
+    #[serde(default)]
+    pub ranges: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
@@ -1779,6 +1803,9 @@ pub struct FileChangePatchUpdatedNotification {
     pub turn_id: String,
     pub item_id: String,
     pub changes: Vec<FileUpdateChange>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub complete: bool,
 }
 
 v2_enum_from_core! {

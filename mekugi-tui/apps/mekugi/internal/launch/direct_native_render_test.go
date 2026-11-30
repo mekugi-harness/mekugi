@@ -303,10 +303,15 @@ func TestDirectNativeProjectsIntoTerminalSessionFrame(t *testing.T) {
 	}
 	ev = drain()
 	if ev.Frame.View.Panel == nil || len(ev.Frame.View.Panel.Fields) == 0 {
-		t.Fatalf("expected /status PanelView, got nil")
+		t.Fatalf("expected /status PanelView to open immediately, got nil")
 	}
+	ev = awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Panel != nil && slices.ContainsFunc(ev.Frame.View.Panel.Fields, func(row sessionpresentation.StatusField) bool {
+			return row.Label == "Email" && row.Value == "dev@example.com"
+		})
+	})
 	statusScreen := renderText(ev.Frame)
-	for _, want := range []string{"gpt-5", "dev@example.com", "96.0 tok/s", "$0.12"} {
+	for _, want := range []string{"gpt-5", "dev@example.com", "https://chatgpt.com/codex/settings/usage", "96.0 tok/s", "$0.12"} {
 		if !strings.Contains(statusScreen, want) {
 			t.Fatalf("rendered /status panel missing %q:\n%s", want, statusScreen)
 		}
@@ -862,12 +867,23 @@ func TestUISnapshotDirectNativeProjection(t *testing.T) {
 	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/status")}); err != nil {
 		t.Fatalf("/status: %v", err)
 	}
-	ev = drain()
+	ev = awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		p := ev.Frame.View.Panel
+		return p != nil &&
+			slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
+				return row.Group == "Account" && row.Label == "Email" && row.Value == "dev@example.com"
+			}) &&
+			slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
+				return row.Group == "Usage" && row.Label == "Fast 1h limit" && row.Value == "60% left" && strings.HasPrefix(row.Detail, "resets ")
+			})
+	})
 	if p := ev.Frame.View.Panel; p == nil ||
 		!slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
-			return row.Label == "Fast 1h limit" && row.Value == "60% left" && strings.HasPrefix(row.Detail, "resets ")
+			return row.Group == "Usage" && row.Label == "Fast 1h limit" && row.Value == "60% left" && strings.HasPrefix(row.Detail, "resets ")
 		}) || !slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
-		return row.Label == "Fast credits" && row.Value == "unlimited"
+		return row.Group == "Usage" && row.Label == "Fast credits" && row.Value == "unlimited"
+	}) || !slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
+		return row.Group == "Account" && row.Label == "Usage details" && row.Value == "https://chatgpt.com/codex/settings/usage"
 	}) || !slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
 		return row.Group == "Usage limit resets" && row.Label == "Available" && row.Value == "2"
 	}) || !slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
@@ -875,7 +891,7 @@ func TestUISnapshotDirectNativeProjection(t *testing.T) {
 	}) || slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
 		return row.Label == "Used reset"
 	}) {
-		t.Fatalf("/status did not show the account buckets, credits and reset inventory: %#v", p)
+		t.Fatalf("/status did not show the usage buckets, credits, usage details, and reset inventory: %#v", p)
 	}
 	uisnapshot.Assert(t, "testdata/snapshots/direct-native-status-140.txt", renderFrame(ev.Frame))
 }

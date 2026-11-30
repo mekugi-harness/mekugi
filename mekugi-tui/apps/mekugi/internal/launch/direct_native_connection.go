@@ -238,6 +238,11 @@ type directNativeConnection struct {
 	threadSkills       map[string]activity.SkillSet
 	threadSkillReads   map[string]activity.SkillSet
 	rateLimits         [2]*sessionpresentation.CaptionLimit
+	cachedAccount      *directStatusAccount
+	cachedAccountReady bool
+	cachedAccountErr   string
+	cachedRateLimits   *directRateLimitsResponse
+	cachedLimitsErr    string
 	prediction         directPrediction
 	feedbackText       string
 	feedbackAlert      bool
@@ -925,9 +930,23 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 		entry.Images = slices.Clone(entry.Images)
 		entry.Outputs = maps.Clone(entry.Outputs)
 		if last := len(entry.Values) - 1; rec.itemType == "commandExecution" && last > 0 && entry.Values[last].BatchExit {
-			// Keep captured changes after the invocation's steps without painting its output row.
+			// Keep the invocation's outcome, timing, approval, output, and captured changes
+			// on its final step without painting a synthetic combined-output row.
+			batch := rec.entry.Values[last]
 			entry.Values = slices.Clone(entry.Values[:last])
-			entry.Values[last-1].Changes = rec.entry.Values[last].Changes
+			tail := &entry.Values[last-1]
+			tail.Changes = batch.Changes
+			tail.Output = batch.Output
+			tail.Tail = batch.Tail
+			tail.TailOmitted = batch.TailOmitted
+			tail.TailClipped = batch.TailClipped
+			tail.Exited = batch.Exited
+			tail.ExitCode = batch.ExitCode
+			tail.Failed = batch.Failed
+			tail.Approval = cmp.Or(tail.Approval, batch.Approval)
+			tail.Duration = batch.Duration
+			tail.Started = batch.Started
+			tail.Ended = batch.Ended
 		} else {
 			entry.Values = slices.Clone(entry.Values)
 		}

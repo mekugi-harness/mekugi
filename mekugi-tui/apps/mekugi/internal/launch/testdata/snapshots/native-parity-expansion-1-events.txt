@@ -1,0 +1,48 @@
+• Checking parser
+  Inspecting glob handling and compound command outcomes.
+• Verifying disclosure
+  Confirming settled commands collapse in level 1 and expand in level 2.
+├ Search  pattern in .gitignore CONTEXT* (2 results)
+├ Skill   demo/SKILL.md (2 lines)
+├ Ran     echo step-one                                                                    40ms
+│         ┆ … +4 lines
+├ Read    .codex/{A.md,B.md}
+├ Ran     go test ./... · exit 1                                                          340ms
+│ +2      ┆ line 3
+│         ┆ line 4
+│         ┆ FAIL ./pkg
+├ Hook Ran     PreToolUse · hooks/check.sh · sync                                          15ms
+│              ┆ context: allowed
+└ MCP     github/list_prs                                                                 120ms
+    │ {
+    │   "repo": "mekugi"
+    │ }
+          ┆ … +2 lines
+
+● main                                                                                 22:15:01
+┃ Done checking disclosure.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • 1 loaded skill • ↓ roster • → diff • ctrl+e view

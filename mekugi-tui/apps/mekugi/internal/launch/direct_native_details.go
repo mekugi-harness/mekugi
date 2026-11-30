@@ -515,23 +515,85 @@ func (c *directNativeConnection) handleDetailOutput(req sessionpresentation.Deta
 	}
 }
 
+type directStatusAccount struct {
+	Type  string `json:"type"`
+	Email string `json:"email"`
+	Plan  string `json:"planType"`
+}
+
 func (c *directNativeConnection) openStatusPanel(ctx context.Context) error {
+	c.mu.Lock()
+	c.panelSeq++
+	panelID := c.panelSeq
+	c.panelKind = "status"
+	c.panel = &sessionpresentation.PanelView{
+		ID:        panelID,
+		Fields:    c.buildStatusFieldsLocked(),
+		Workspace: c.workspace,
+	}
+	wire := c.wire
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if wire != nil {
+		go c.refreshStatusPanel(c.ctx, panelID)
+	}
+	return nil
+}
+
+func (c *directNativeConnection) refreshStatusPanel(ctx context.Context, panelID uint64) {
+	if c.wire == nil {
+		return
+	}
 	var accountResp struct {
-		Account *struct {
-			Type  string `json:"type"`
-			Email string `json:"email"`
-			Plan  string `json:"planType"`
-		} `json:"account"`
+		Account *directStatusAccount `json:"account"`
 	}
-	var limits *directRateLimitsResponse
-	var limitsErr error
-	if c.wire != nil {
-		_ = c.wire.Call(ctx, "account/read", map[string]any{"refreshToken": false}, &accountResp)
-		limits, limitsErr = c.refreshRateLimits(ctx)
-	}
+	accountErr := c.wire.Call(ctx, "account/read", map[string]any{"refreshToken": false}, &accountResp)
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.cachedAccountReady = true
+	if accountErr == nil {
+		if accountResp.Account != nil {
+			cp := *accountResp.Account
+			c.cachedAccount = &cp
+		} else {
+			c.cachedAccount = nil
+		}
+		c.cachedAccountErr = ""
+	} else {
+		c.cachedAccountErr = "account/read: " + accountErr.Error()
+	}
+	shouldRefreshLimits := accountErr == nil && (accountResp.Account == nil || accountResp.Account.Type == "chatgpt")
+	c.updateOpenStatusPanelLocked(panelID)
+	c.mu.Unlock()
+
+	if !shouldRefreshLimits {
+		return
+	}
+	limits, limitsErr := c.refreshRateLimits(ctx)
+	c.mu.Lock()
+	if limitsErr == nil && limits != nil {
+		cp := *limits
+		c.cachedRateLimits = &cp
+		c.cachedLimitsErr = ""
+	} else if limitsErr != nil {
+		c.cachedLimitsErr = limitsErr.Error()
+	}
+	c.updateOpenStatusPanelLocked(panelID)
+	c.mu.Unlock()
+}
+
+func (c *directNativeConnection) updateOpenStatusPanelLocked(panelID uint64) {
+	if c.panel == nil || c.panelKind != "status" || c.panel.ID != panelID {
+		return
+	}
+	cp := clonePanelView(c.panel)
+	cp.Fields = c.buildStatusFieldsLocked()
+	c.panel = cp
+	c.publishLocked()
+}
+
+func (c *directNativeConnection) buildStatusFieldsLocked() []sessionpresentation.StatusField {
 	var fields []sessionpresentation.StatusField
 	add := func(group, label, value string) {
 		if value != "" {
@@ -551,16 +613,6 @@ func (c *directNativeConnection) openStatusPanel(ctx context.Context) error {
 	add("Permissions", "Approvals", c.approvalPolicy)
 	add("Permissions", "Sandbox", c.sandboxPolicy)
 	if u, ok := c.threadUsage[c.mainThread]; ok {
-		if u.ContextWindow > 0 {
-			remaining := 100 * (1 - min(1, float64(u.ContextTokens)/float64(u.ContextWindow)))
-			fields = append(fields, sessionpresentation.StatusField{
-				Group:     "Usage",
-				Label:     "Context window",
-				Value:     fmt.Sprintf("%.0f%% left", remaining),
-				Detail:    fmt.Sprintf("%s used / %s", activityui.FormatUsageTokens(u.ContextTokens), activityui.FormatUsageTokens(u.ContextWindow)),
-				Remaining: &remaining,
-			})
-		}
 		if u.InputTokens > 0 || u.OutputTokens > 0 {
 			add("Usage", "Token usage", fmt.Sprintf("%s input · %s output", activityui.FormatUsageTokens(u.InputTokens), activityui.FormatUsageTokens(u.OutputTokens)))
 		}
@@ -574,35 +626,46 @@ func (c *directNativeConnection) openStatusPanel(ctx context.Context) error {
 		if label := u.throughputLabel(); label != "" {
 			add("Usage", "Output speed", label)
 		}
+		if u.ContextWindow > 0 {
+			remaining := 100 * (1 - min(1, float64(u.ContextTokens)/float64(u.ContextWindow)))
+			fields = append(fields, sessionpresentation.StatusField{
+				Group:     "Usage",
+				Label:     "Context window",
+				Value:     fmt.Sprintf("%.0f%% left", remaining),
+				Detail:    fmt.Sprintf("%s used / %s", activityui.FormatUsageTokens(u.ContextTokens), activityui.FormatUsageTokens(u.ContextWindow)),
+				Remaining: &remaining,
+			})
+		}
 	}
-	if accountResp.Account != nil {
-		switch accountResp.Account.Type {
+	if c.cachedAccount != nil {
+		switch c.cachedAccount.Type {
 		case "chatgpt":
 			add("Account", "Sign-in", "ChatGPT")
-			add("Account", "Email", accountResp.Account.Email)
-			if accountResp.Account.Plan != "" && accountResp.Account.Plan != "unknown" {
-				add("Account", "Plan", accountResp.Account.Plan)
+			add("Account", "Email", c.cachedAccount.Email)
+			if c.cachedAccount.Plan != "" && c.cachedAccount.Plan != "unknown" {
+				add("Account", "Plan", c.cachedAccount.Plan)
 			}
+			add("Account", "Usage details", "https://chatgpt.com/codex/settings/usage")
 		case "apiKey":
 			add("Account", "Sign-in", "API key")
 		case "amazonBedrock":
 			add("Account", "Sign-in", "Amazon Bedrock")
 		}
+	} else if !c.cachedAccountReady {
+		fields = append(fields, sessionpresentation.StatusField{Group: "Account", Value: "Loading account…"})
+	} else if c.cachedAccountErr != "" {
+		fields = append(fields, sessionpresentation.StatusField{Group: "Account", Value: c.cachedAccountErr, Alert: true})
 	}
-	if limits != nil {
-		fields = append(fields, limits.statusFields()...)
-	} else if limitsErr != nil && accountResp.Account != nil && accountResp.Account.Type == "chatgpt" {
-		add("Account", "Usage limits", limitsErr.Error())
+	if c.cachedRateLimits != nil {
+		fields = append(fields, c.cachedRateLimits.statusFields()...)
+	} else if c.cachedAccount != nil && c.cachedAccount.Type == "chatgpt" {
+		if c.cachedLimitsErr != "" {
+			fields = append(fields, sessionpresentation.StatusField{Group: "Usage", Label: "Usage limits", Value: c.cachedLimitsErr, Alert: true})
+		} else {
+			fields = append(fields, sessionpresentation.StatusField{Group: "Usage", Value: "Loading usage limits…"})
+		}
 	}
-	c.panelSeq++
-	c.panelKind = "status"
-	c.panel = &sessionpresentation.PanelView{
-		ID:        c.panelSeq,
-		Fields:    fields,
-		Workspace: c.workspace,
-	}
-	c.publishLocked()
-	return nil
+	return fields
 }
 
 func (limits directRateLimitsResponse) statusFields() []sessionpresentation.StatusField {
@@ -621,7 +684,7 @@ func (limits directRateLimitsResponse) statusFields() []sessionpresentation.Stat
 			}
 			remaining := max(0, min(100, 100-window.Used))
 			field := sessionpresentation.StatusField{
-				Group: "Account", Label: name + " " + window.label(position) + " limit",
+				Group: "Usage", Label: name + " " + window.label(position) + " limit",
 				Value: fmt.Sprintf("%.0f%% left", remaining), Remaining: &remaining,
 			}
 			if window.Resets != nil {
@@ -637,7 +700,7 @@ func (limits directRateLimitsResponse) statusFields() []sessionpresentation.Stat
 				value = *bucket.Credits.Balance
 			}
 			if value != "" {
-				fields = append(fields, sessionpresentation.StatusField{Group: "Account", Label: name + " credits", Value: value})
+				fields = append(fields, sessionpresentation.StatusField{Group: "Usage", Label: name + " credits", Value: value})
 			}
 		}
 	}

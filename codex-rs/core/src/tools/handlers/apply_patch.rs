@@ -77,6 +77,7 @@ impl ApplyPatchHandler {
 struct ApplyPatchArgumentDiffConsumer {
     parser: StreamingPatchParser,
     last_sent_at: Option<Instant>,
+    last_call_id: Option<String>,
     pending: Option<String>,
 }
 
@@ -122,11 +123,13 @@ impl ApplyPatchArgumentDiffConsumer {
         }
         self.pending = None;
         self.last_sent_at = Some(now);
+        self.last_call_id = Some(call_id.clone());
         Some(PatchPreview::patch(
             call_id,
             hunks,
             self.parser.environment_id(),
             None,
+            /*complete*/ false,
         ))
     }
 
@@ -134,10 +137,16 @@ impl ApplyPatchArgumentDiffConsumer {
         let hunks = self.parser.finish().map_err(|err| {
             FunctionCallError::RespondToModel(format!("failed to parse apply_patch: {err}"))
         })?;
-        Ok(self
-            .pending
-            .take()
-            .map(|id| PatchPreview::patch(id, hunks, self.parser.environment_id(), None)))
+        let call_id = self.pending.take().or_else(|| self.last_call_id.take());
+        Ok(call_id.map(|id| {
+            PatchPreview::patch(
+                id,
+                hunks,
+                self.parser.environment_id(),
+                None,
+                /*complete*/ true,
+            )
+        }))
     }
 }
 

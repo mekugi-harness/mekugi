@@ -152,7 +152,8 @@ func GroupOperations(blocks []Value) []Value {
 		if b.EditOperation() {
 			heading = b.EditHeading()
 		} else if sameAction(last, *b) && !last.EditOperation() &&
-			(b.Verb != "Run" || b.Hook != nil || b.Source == last.Source) {
+			(b.Verb != "Run" || b.Hook != nil || b.Source == last.Source) &&
+			(b.Label != "" || b.Code != "" || b.Path != "" || len(b.Reads) > 0) {
 			// Separate shell calls keep separate branches, even when their
 			// verbs and outcomes match. A shared branch reads as one script.
 			heading = b.Verb

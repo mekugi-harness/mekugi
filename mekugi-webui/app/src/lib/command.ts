@@ -64,28 +64,58 @@ export function commandResult(item: CommandItem): Value {
   };
 }
 
+function commandStepFields(
+  item: CommandItem,
+  index: number,
+  fallbackCode: string,
+): Pick<Value, "code" | "lang" | "label"> {
+  const detail = item.display?.stepDetails?.[index];
+  if (detail?.type === "search") {
+    const targets = detail.targets.length ? ` in ${detail.targets.join(" ")}` : "";
+    return { code: `${detail.query}${targets}`, lang: "text" };
+  }
+  if (detail?.type === "reads" && detail.targets.length) {
+    const formatted = detail.targets
+      .map((target) =>
+        target.ranges?.length ? `${target.path} ${target.ranges.join(" ")}` : target.path,
+      )
+      .join(" ");
+    return { code: formatted, lang: "text" };
+  }
+  const subject = item.display?.stepSubjects?.[index];
+  return {
+    code: subject ?? fallbackCode,
+    lang: subject ? "text" : "bash",
+  };
+}
+
 export function commandValues(item: CommandItem): Value[] {
   const segments = commandSegments(item);
   const kinds = item.display?.stepKinds;
-  const subjects = item.display?.stepSubjects;
   const actions = item.commandActions ?? [];
-  if (segments.length < 2)
+  if (segments.length < 2) {
+    const fallbackCode = item.display?.segments[0] ?? item.display?.script ?? item.command;
     return [
       {
         ...commandResult(item),
         verb: commandVerb(item, kinds?.[0] ?? (actions.length === 1 ? actions[0].type : undefined)),
-        code: subjects?.[0] ?? item.display?.segments[0] ?? item.display?.script ?? item.command,
-        lang: subjects?.[0] ? "text" : "bash",
+        ...commandStepFields(item, 0, fallbackCode),
         ...commandTail(item.aggregatedOutput ?? ""),
       },
     ];
+  }
   const workdir = item.display?.effectiveCwd || item.cwd || undefined;
-  // Source steps describe the script, not which steps ran. Details owns the result.
-  return segments.map((code, i) => ({
+  // Source steps describe the script, not which steps ran; the trailing batchExit
+  // row holds the invocation outcome, timing, and combined output.
+  const steps: Value[] = segments.map((code, i) => ({
     kind: "op",
     verb: commandVerb(item, kinds?.[i] ?? (!item.display ? actions[i]?.type : undefined)),
-    code: subjects?.[i] ?? code,
-    lang: subjects?.[i] ? "text" : "bash",
+    ...commandStepFields(item, i, code),
     workdir,
   }));
+  steps.push({
+    ...commandResult(item),
+    ...commandTail(item.aggregatedOutput ?? ""),
+  });
+  return steps;
 }

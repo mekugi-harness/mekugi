@@ -1760,6 +1760,29 @@ test("shell preview settlement distinguishes missing from failed and empty patch
   assert.equal(find({ itemId: "retracted-call" })?.Withdrawn, true);
   assert.deepEqual(find({ itemId: "retracted-call" })?.Files, []);
 
+  machine.emitNotification({
+    method: "item/fileChange/patchUpdated",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      itemId: "complete-call",
+      complete: true,
+      changes: [{ path: "/repo/done.txt", kind: { type: "add" }, diff: "done\n" }],
+    },
+  });
+  assert.equal(find({ itemId: "complete-call" })?.Complete, true);
+  machine.emitNotification({
+    method: "item/fileChange/patchUpdated",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      itemId: "complete-call",
+      complete: false,
+      changes: [{ path: "/repo/done.txt", kind: { type: "add" }, diff: "done\nmore\n" }],
+    },
+  });
+  assert.equal(find({ itemId: "complete-call" })?.Complete, undefined);
+
   for (const { threadId, turnId, itemId } of [sample, failed]) {
     machine.emitNotification({
       method: "item/completed",

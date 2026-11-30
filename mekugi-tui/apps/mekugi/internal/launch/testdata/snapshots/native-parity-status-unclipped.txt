@@ -1,0 +1,44 @@
+
+
+
+
+
+
+
+
+                ── Session status ───────────────────────────────────────────────────── [×] ──
+
+                Model  ───────────────────────────────────────────────────────────────────────
+                Model          gpt-5                                                          
+                Reasoning      medium                                                         
+                Service tier   standard                                                       
+                                                                                              
+                Usage  ───────────────────────────────────────────────────────────────────────
+                Usage 5h limit                                                        88% left
+                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────
+                Usage weekly limit                                                    79% left
+                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────
+                                                                                              
+                Account  ─────────────────────────────────────────────────────────────────────
+                Sign-in        ChatGPT                                                        
+                Email          dev@example.com                                                
+                Plan           pro                                                            
+                Usage details  https://chatgpt.com/codex/settings/usage                       
+                                                                                              
+                Session  ─────────────────────────────────────────────────────────────────────
+                Directory      /tmp/ws                                                        
+                Thread         thr-main                                                       
+                Title          Direct Session                                                 
+
+                ↑↓ scroll · pgup/pgdn page · drag to select · ← back · esc close
+
+
+
+
+
+
+
+
+
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ctrl+e view

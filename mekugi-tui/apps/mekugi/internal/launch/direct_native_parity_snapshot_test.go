@@ -907,14 +907,28 @@ func (f *nativeParitySnapshot) rows(ev sessionapi.NativeEvent, width, height int
 	}
 	renderer := &f.client.renderer
 	renderer.terminal.Width, renderer.terminal.Height = width, height
-	f.client.accept(ev)
-	f.client.refresh(now)
-	rendered, err := renderer.render(f.ctx, io.Discard, now, "0.172.0")
-	if err != nil {
-		f.t.Fatal(err)
+	for range 3 {
+		f.client.accept(ev)
+		f.client.refresh(now)
+		rendered, err := renderer.render(f.ctx, io.Discard, now, "0.172.0")
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if len(rendered.Demands) == 0 {
+			return rendered.Rows
+		}
+		demands := rendered.Demands
+		f.send(sessionapi.NativeOperation{Output: &sessionapi.NativeOutputDemand{Demands: demands}})
+		ev = f.await(func(next sessionapi.NativeEvent) bool {
+			return slices.ContainsFunc(next.Frame.MainOutput, func(result activity.OutputResult) bool {
+				return result.Demand == demands[0]
+			})
+		})
+		ev.Frame.Main = fixTimes(ev.Frame.Main)
+		if ev.Frame.Agents != nil {
+			ev.Frame.Agents = fixTimes(ev.Frame.Agents)
+		}
 	}
-	if len(rendered.Demands) != 0 {
-		f.t.Fatalf("snapshot left unresolved output demands: %+v", rendered.Demands)
-	}
-	return rendered.Rows
+	f.t.Fatal("snapshot left unresolved output demands after hydration")
+	return nil
 }

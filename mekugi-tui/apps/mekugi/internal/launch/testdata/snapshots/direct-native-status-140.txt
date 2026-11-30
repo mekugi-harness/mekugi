@@ -7,18 +7,18 @@
                                Model provider  preview                                                       
                                                                                                              
                                Usage  ───────────────────────────────────────────────────────────────────────
-                               Context window                                                        75% left
-                               ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────
-                               100K used / 400K                                                              
                                Token usage     12K input · 3K output                                         
                                Estimated cost  $0.12                                                         
                                Output speed    96.0 tok/s                                                    
-                                                                                                             
-                               Usage limit resets  ──────────────────────────────────────────────────────────
-                               Available       2                                                             
-                               Full reset      Does not expire                                               
-                                                                                                             
+                               Codex credits   12.50                                                         
+                               Fast credits    unlimited                                                     
+                               Context window                                                        75% left
+                               ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────────
+                               100K used / 400K                                                              
+                               Codex 5h limit                                                        88% left
+                               ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━─────────
+                               Codex weekly limit                                                    79% left
 
-                               ↑↓ scroll · pgup/pgdn page · drag to select · ← back · esc close · 1–18 / 41
+                               ↑↓ scroll · pgup/pgdn page · drag to select · ← back · esc close · 1–18 / 42
   gpt-5 (medium) · standard | ━━╸─────── 25% 100K/400K | $0.12 · total $0.48 | ↑ 12K ↓ 3K | 96.0 tok/s | 5h 88% left · Weekly 79% left
   Main • ◐ 1 • Direct Session • /workspace/demo • ctrl+e view

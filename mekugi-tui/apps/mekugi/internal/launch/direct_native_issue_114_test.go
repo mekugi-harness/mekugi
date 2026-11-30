@@ -1,0 +1,540 @@
+package launch
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
+	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	activityui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
+	previewui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/terminalview"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
+)
+
+func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	// 1. Globbed rg search with structured stepDetails renders as Search, not Ran,
+	//    and exit 1 with empty output is treated as NoMatch (not Failed).
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"search-1","type":"commandExecution",
+		"command":"rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT* setup.sh",
+		"cwd":"/tmp/ws","status":"failed","exitCode":1,"aggregatedOutput":"",
+		"display":{
+			"script":"rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT* setup.sh",
+			"segments":[],
+			"stepKinds":["search"],
+			"stepSubjects":["pattern .gitignore CONTEXT* setup.sh"],
+			"stepDetails":[{"type":"search","query":"pattern","targets":[".gitignore","CONTEXT*","setup.sh"]}]
+		}
+	}}`)
+	// 2. Multi-file read with common directory and line ranges uses Kind=="reads"
+	//    so paint.go brace-compacts .codex/{A,B}.md and keeps 1:20.
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"read-1","type":"commandExecution",
+		"command":"mcat .codex/A.md 1:20 .codex/B.md",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,
+		"display":{
+			"script":"mcat .codex/A.md 1:20 .codex/B.md",
+			"segments":[],
+			"stepKinds":["read"],
+			"stepSubjects":[".codex/A.md .codex/B.md"],
+			"stepDetails":[{"type":"reads","targets":[{"path":".codex/A.md","ranges":["1:20"]},{"path":".codex/B.md","ranges":[]}]}]
+		}
+	}}`)
+	// 3. Compound command retains exitCode, failed tone, duration, and output tail
+	//    without rendering a synthetic "combined output" row.
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"compound-1","type":"commandExecution",
+		"command":"cat a.txt && false",
+		"cwd":"/tmp/ws","status":"failed","exitCode":7,"durationMs":340,
+		"aggregatedOutput":"line 1\nline 2\nboom\n",
+		"display":{
+			"script":"cat a.txt && false",
+			"segments":["cat a.txt","false"],
+			"stepKinds":["read","run"],
+			"stepSubjects":["a.txt",null],
+			"stepDetails":[{"type":"reads","targets":[{"path":"a.txt","ranges":[]}]},null]
+		}
+	}}`)
+	// 4. VCS diff shortstat and python interpreter + timeout enrichment.
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"vcs-1","type":"commandExecution",
+		"command":"git diff --shortstat",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,
+		"aggregatedOutput":" 2 files changed, 10 insertions(+), 3 deletions(-)\n"
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"py-1","type":"commandExecution",
+		"command":"timeout 30s python3 -c 'print(1)'",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,"aggregatedOutput":"1\n"
+	}}`)
+
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 5
+	})
+
+	searchVal := ev.Frame.Main.Entries[0].Values[0]
+	if searchVal.Verb != "Search" || searchVal.Failed || !searchVal.NoMatch() {
+		t.Fatalf("expected non-failed Search NoMatch, got %+v", searchVal)
+	}
+	readVal := ev.Frame.Main.Entries[1].Values[0]
+	if readVal.Kind != "reads" || len(readVal.Reads) != 2 || len(readVal.Reads[0].Ranges) != 1 || readVal.Reads[0].Ranges[0] != "1:20" {
+		t.Fatalf("expected structured reads with range 1:20, got %+v", readVal)
+	}
+	compoundVals := ev.Frame.Main.Entries[2].Values
+	if len(compoundVals) != 2 {
+		t.Fatalf("expected 2 published compound step rows (no synthetic combined output row), got %d", len(compoundVals))
+	}
+	lastStep := compoundVals[1]
+	if !lastStep.Failed || !lastStep.Exited || lastStep.ExitCode != 7 || lastStep.Duration != 340*time.Millisecond || lastStep.Output != 1 || len(lastStep.Tail) == 0 {
+		t.Fatalf("compound final step lost invocation outcomes: %+v", lastStep)
+	}
+	vcsVal := ev.Frame.Main.Entries[3].Values[0]
+	if !vcsVal.VCS() || len(vcsVal.Changes) == 0 || !vcsVal.Changes[0].Footer || vcsVal.Changes[0].Added != 10 || vcsVal.Changes[0].Removed != 3 {
+		t.Fatalf("expected parsed VCS shortstat footer, got %+v", vcsVal)
+	}
+	pyVal := ev.Frame.Main.Entries[4].Values[0]
+	if !strings.Contains(pyVal.Label, "python3") || len(pyVal.Timeouts) == 0 {
+		t.Fatalf("expected python3 interpreter styling and timeout badge, got %+v", pyVal)
+	}
+
+	rendered := strings.Join(f.rows(ev, 100, 30), "\n")
+	plain := ansi.Strip(rendered)
+	for _, want := range []string{"Search", "pattern", "0 results", ".codex/{A.md L1–20,B.md}", "exit 7", "+10 -3", "python3"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("rendered transcript missing %q:\n%s", want, plain)
+		}
+	}
+	if strings.Contains(plain, "combined output") {
+		t.Fatalf("synthetic combined output row should not appear in transcript:\n%s", plain)
+	}
+}
+
+func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"ws-1","type":"webSearch","query":"mekugi native runtime",
+		"action":{"type":"search","query":"mekugi native runtime"},
+		"results":[{"title":"Result 1"},{"title":"Result 2"}]
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"ws-empty","type":"webSearch","query":""
+	}}`)
+	f.notify("hook/started", `{"threadId":"thr-main","turnId":"turn-1","run":{
+		"id":"hk-1","eventName":"PreToolUse","handlerType":"command","executionMode":"sync",
+		"sourcePath":"/tmp/ws/hooks/check.sh","status":"running","startedAt":1700000000,"entries":[]
+	}}`)
+	f.notify("hook/completed", `{"threadId":"thr-main","turnId":"turn-1","run":{
+		"id":"hk-1","eventName":"PreToolUse","handlerType":"command","executionMode":"sync",
+		"sourcePath":"/tmp/ws/hooks/check.sh","status":"failed","statusMessage":"policy denied",
+		"startedAt":1700000000,"durationMs":45,"entries":[{"kind":"error","text":"blocked by guard"}]
+	}}`)
+	f.notify("item/plan/delta", `{"threadId":"thr-main","turnId":"turn-1","itemId":"plan-1","delta":"Step 1: verify\n"}`)
+	f.notify("item/plan/delta", `{"threadId":"thr-main","turnId":"turn-1","itemId":"plan-1","delta":"Step 2: ship"}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"img-1","type":"imageGeneration","status":"completed",
+		"revisedPrompt":"clean architecture diagram","savedPath":"/tmp/ws/out.png"
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"mcp-1","type":"mcpToolCall","server":"github","tool":"list_prs","status":"completed",
+		"durationMs":120,"arguments":{"repo":"mekugi"},"result":{"content":[{"type":"text","text":"PR #114 open"}]}
+	}}`)
+
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 6
+	})
+
+	ws := ev.Frame.Main.Entries[0].Values[0]
+	if ws.Verb != "Web Search" || ws.Results == nil || *ws.Results != 2 {
+		t.Fatalf("unexpected webSearch projection: %+v", ws)
+	}
+	wsEmpty := ev.Frame.Main.Entries[1].Values[0]
+	if wsEmpty.Verb != "Web Search" {
+		t.Fatalf("empty webSearch must still render Web Search verb, got %+v", wsEmpty)
+	}
+	hookEntry := ev.Frame.Main.Entries[2]
+	if hookEntry.Kind != "hook" || hookEntry.Values[0].Hook == nil || !hookEntry.Values[0].Failed {
+		t.Fatalf("unexpected hook projection: %+v", hookEntry)
+	}
+	planEntry := ev.Frame.Main.Entries[3]
+	if !strings.Contains(planEntry.Text, "Step 1: verify\nStep 2: ship") {
+		t.Fatalf("plan delta did not accumulate: %q", planEntry.Text)
+	}
+	imgVal := ev.Frame.Main.Entries[4].Values[0]
+	if imgVal.Verb != "Generate" || imgVal.Path != "out.png" {
+		t.Fatalf("unexpected imageGeneration projection: %+v", imgVal)
+	}
+	mcpVal := ev.Frame.Main.Entries[5].Values[0]
+	if mcpVal.Verb != "MCP" || !strings.Contains(mcpVal.Label, "github/list_prs") || mcpVal.Output != 1 {
+		t.Fatalf("unexpected mcpToolCall projection: %+v", mcpVal)
+	}
+
+	// First render establishes attachment (Expansion == 0); then Expansion == 2 discloses
+	// hooks, MCP arguments/output, plan heading, and webSearch rows cleanly.
+	compactPlain := ansi.Strip(strings.Join(f.rows(ev, 110, 36), "\n"))
+	if strings.Contains(compactPlain, "PreToolUse") {
+		t.Fatalf("expected hook row hidden in Expansion == 0:\n%s", compactPlain)
+	}
+	f.client.renderer.terminal.Transcript.ToggleExpansion()
+	f.client.renderer.terminal.Transcript.ToggleExpansion()
+	plain := ansi.Strip(strings.Join(f.rows(ev, 110, 36), "\n"))
+	for _, want := range []string{"Web Search", "mekugi native runtime", "2 results", "Hook Failed", "PreToolUse", "Plan", "Step 2: ship", "Generate", "out.png", "MCP", "github/list_prs", "PR #114 open"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("expanded transcript missing %q:\n%s", want, plain)
+		}
+	}
+}
+
+func TestDirectNativeIssue114LivePreviewCompletionAndShellChanges(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"turn-live","status":"inProgress","items":[]}}`)
+	f.notify("item/fileChange/patchUpdated", `{
+		"threadId":"thr-main","turnId":"turn-live","itemId":"call-1","complete":false,
+		"changes":[{"path":"foo.go","kind":{"type":"add"},"diff":"package main\n"}]
+	}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.Live) == 1 && !ev.Frame.Live[0].Complete
+	})
+
+	pane := previewui.PreviewPane{}
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	pane.Observe(ev.Frame.Live[0], false, now)
+	pane.Tick(now.Add(previewui.RevealDelay))
+	if pane.Live() == 0 {
+		t.Fatal("expected active live preview pane after RevealDelay")
+	}
+
+	// Completion notification marks preview complete so CompletionHold closes it automatically.
+	f.notify("item/fileChange/patchUpdated", `{
+		"threadId":"thr-main","turnId":"turn-live","itemId":"call-1","complete":true,
+		"changes":[{"path":"foo.go","kind":{"type":"add"},"diff":"package main\n"}]
+	}`)
+	ev = f.await(func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.Live) == 1 && ev.Frame.Live[0].Complete
+	})
+	completeAt := now.Add(previewui.RevealDelay + 100*time.Millisecond)
+	pane.Observe(ev.Frame.Live[0], false, completeAt)
+	pane.Tick(completeAt.Add(previewui.CompletionHold + 10*time.Millisecond))
+	if pane.Live() != 0 {
+		t.Fatal("expected completed live preview pane to close after CompletionHold")
+	}
+
+	// TUI handles item/commandExecution/changesUpdated shell-write samples and settles on completion.
+	f.notify("item/commandExecution/changesUpdated", `{
+		"threadId":"thr-main","turnId":"turn-live","itemId":"cmd-edit","source":"command",
+		"changes":[{"path":"notes.txt","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-old\n+new\n"}]
+	}`)
+	ev = f.await(func(ev sessionapi.NativeEvent) bool {
+		for _, edit := range ev.Frame.Live {
+			if edit.ID == "shell:cmd-edit" && edit.Tool == "Shell" && !edit.Complete {
+				return true
+			}
+		}
+		return false
+	})
+	f.notify("item/completed", `{
+		"threadId":"thr-main","turnId":"turn-live",
+		"item":{"id":"cmd-edit","type":"commandExecution","command":"echo new > notes.txt","status":"completed","exitCode":0}
+	}`)
+	_ = f.await(func(ev sessionapi.NativeEvent) bool {
+		for _, edit := range ev.Frame.Live {
+			if edit.ID == "shell:cmd-edit" && edit.Complete {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestDirectNativeIssue114StatusNonBlockingAndExpansionSettle(t *testing.T) {
+	// Verify Settle() collapses completed output after OutputDebounce and ExpireFlash() clears flash.
+	base := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	v := activityui.NewView()
+	v.Conversation = true
+	v.Clock = func() time.Time { return now }
+	v.Update(&activity.Publication{
+		LastSeq: 2,
+		Entries: []activity.Entry{
+			{
+				Seq: 1, Kind: "tool", Agent: "/root", Observed: base, Completed: base, OutputComplete: true,
+				Outputs: map[int]int{1: 1},
+				Values: []activity.Value{{
+					Output: 1, Exited: true, Tail: []string{"line 1", "line 2", "line 3"},
+					Content: activityfeed.Content{Kind: "op", Verb: "Run", Code: "echo hi"},
+				}},
+			},
+			{
+				Seq: 2, Kind: "assistant", Agent: "/root", Observed: base.Add(time.Second),
+				Text: "done", Values: []activity.Value{{Content: activityfeed.Content{Kind: "final", Body: "done"}}},
+			},
+		},
+	}, activityui.Display{})
+	if activityui.Settle(base.Add(2*time.Second), v) {
+		t.Fatal("Settle collapsed before OutputDebounce elapsed")
+	}
+	if !activityui.Settle(base.Add(time.Second+activityui.OutputDebounce), v) {
+		t.Fatal("Settle did not collapse completed output after OutputDebounce")
+	}
+
+	v.FlashQuestion = 1
+	v.FlashUntil = base.Add(700 * time.Millisecond)
+	if v.ExpireFlash(base.Add(500 * time.Millisecond)) {
+		t.Fatal("ExpireFlash cleared flash before expiry")
+	}
+	if !v.ExpireFlash(base.Add(700*time.Millisecond)) || v.FlashQuestion != 0 {
+		t.Fatal("ExpireFlash did not clear expired question flash")
+	}
+
+	// Verify /status opens immediately even when account/read blocks.
+	socket := filepath.Join(shortTempDir(t), "status-nonblock.sock")
+	server := startMockNativeAppServer(t, socket)
+	releaseAccount := make(chan struct{})
+	t.Cleanup(func() { close(releaseAccount) })
+	server.mu.Lock()
+	server.overrides["account/read"] = func(jsontext.Value) any {
+		<-releaseAccount
+		return jsontext.Value(`{"account":{"type":"chatgpt","email":"fast@example.com","planType":"plus"}}`)
+	}
+	server.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	start := time.Now()
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/status")}); err != nil {
+		t.Fatalf("/status: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("/status blocked for %v while account/read was pending", elapsed)
+	}
+	immediate := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Panel != nil && len(ev.Frame.View.Panel.Fields) > 0
+	})
+	hasLoading := false
+	for _, field := range immediate.Frame.View.Panel.Fields {
+		if field.Group == "Account" && strings.Contains(field.Value, "Loading") {
+			hasLoading = true
+		}
+	}
+	if !hasLoading {
+		t.Fatalf("expected immediate /status panel to show loading account placeholder, got %+v", immediate.Frame.View.Panel.Fields)
+	}
+}
+
+func TestUISnapshotNativeExpansionLevels(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	// Multi-section reasoning, globbed search, multi-file read + skill,
+	// single & compound commands with output, hook, MCP call, and final answer.
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"reason-1","type":"reasoning",
+		"summary":[
+			"**Checking parser**\n\nInspecting glob handling and compound command outcomes.",
+			"**Verifying disclosure**\n\nConfirming settled commands collapse in level 1 and expand in level 2."
+		],
+		"content":[]
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"search-1","type":"commandExecution",
+		"command":"rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT*",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,
+		"aggregatedOutput":".gitignore:1:pattern\nCONTEXT.md:4:pattern\n",
+		"display":{
+			"script":"rg -n 'pattern' --glob '!*.lock' .gitignore CONTEXT*",
+			"segments":[],
+			"stepKinds":["search"],
+			"stepSubjects":["pattern .gitignore CONTEXT*"],
+			"stepDetails":[{"type":"search","query":"pattern","targets":[".gitignore","CONTEXT*"]}]
+		}
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"skill-1","type":"commandExecution",
+		"command":"skills-mgr get demo/SKILL.md",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,
+		"aggregatedOutput":"# Demo Skill\nUse native projection.\n",
+		"display":{
+			"script":"skills-mgr get demo/SKILL.md",
+			"segments":[],
+			"stepKinds":["skill"],
+			"stepSubjects":["demo/SKILL.md"],
+			"stepDetails":[{"type":"reads","targets":[{"path":"demo/SKILL.md","ranges":[]}]}]
+		}
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"single-cmd","type":"commandExecution",
+		"command":"echo step-one",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,"durationMs":40,
+		"aggregatedOutput":"alpha\nbeta\ngamma\ndelta\n"
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"compound-cmd","type":"commandExecution",
+		"command":"cat .codex/A.md .codex/B.md && go test ./...",
+		"cwd":"/tmp/ws","status":"failed","exitCode":1,"durationMs":340,
+		"aggregatedOutput":"line 1\nline 2\nline 3\nline 4\nFAIL ./pkg\n",
+		"display":{
+			"script":"cat .codex/A.md .codex/B.md && go test ./...",
+			"segments":["cat .codex/A.md .codex/B.md","go test ./..."],
+			"stepKinds":["read","run"],
+			"stepSubjects":[".codex/A.md .codex/B.md",null],
+			"stepDetails":[{"type":"reads","targets":[{"path":".codex/A.md","ranges":[]},{"path":".codex/B.md","ranges":[]}]},null]
+		}
+	}}`)
+	f.notify("hook/completed", `{"threadId":"thr-main","turnId":"turn-1","run":{
+		"id":"hk-1","eventName":"PreToolUse","handlerType":"command","executionMode":"sync",
+		"sourcePath":"/tmp/ws/hooks/check.sh","status":"completed",
+		"startedAt":1700000000,"durationMs":15,"entries":[{"kind":"context","text":"allowed"}]
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"mcp-1","type":"mcpToolCall","server":"github","tool":"list_prs","status":"completed",
+		"durationMs":120,"arguments":{"repo":"mekugi"},"result":{"content":[{"type":"text","text":"PR #114 open\nAll checks green"}]}
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"answer","type":"agentMessage","phase":"final_answer","text":"Done checking disclosure."
+	}}`)
+
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 8
+	})
+
+	// Stamp deterministic timestamps with final answer 1s after commands so Settle()
+	// collapses settled outputs after OutputDebounce (5s) just like the live 33ms tick.
+	base := time.Date(2023, 11, 14, 22, 15, 0, 0, time.Local)
+	normalize := func(pub *activity.Publication) *activity.Publication {
+		if pub == nil {
+			return nil
+		}
+		fixed := *pub
+		fixed.Entries = slices.Clone(pub.Entries)
+		for i := range fixed.Entries {
+			at := base
+			if i == len(fixed.Entries)-1 {
+				at = base.Add(time.Second)
+			}
+			fixed.Entries[i].Observed = at
+			if !fixed.Entries[i].Completed.IsZero() {
+				fixed.Entries[i].Completed = at
+			}
+		}
+		return &fixed
+	}
+	ev.Frame.Main = normalize(ev.Frame.Main)
+	if ev.Frame.Agents != nil {
+		ev.Frame.Agents = normalize(ev.Frame.Agents)
+	}
+
+	renderer := &f.client.renderer
+	renderer.terminal.Width, renderer.terminal.Height = 96, 48
+	settledAt := base.Add(time.Second + activityui.OutputDebounce)
+	renderLevel := func(at time.Time) string {
+		for range 4 {
+			f.client.accept(ev)
+			f.client.refresh(at)
+			activityui.Settle(at, renderer.terminal.Transcript, renderer.terminal.Agents)
+			rendered, err := renderer.render(f.ctx, io.Discard, at, "0.172.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rendered.Demands) == 0 {
+				return strings.Join(rendered.Rows, "\n")
+			}
+			demands := rendered.Demands
+			f.send(sessionapi.NativeOperation{Output: &sessionapi.NativeOutputDemand{Demands: demands}})
+			ev = f.await(func(next sessionapi.NativeEvent) bool {
+				return slices.ContainsFunc(next.Frame.MainOutput, func(result activity.OutputResult) bool {
+					return result.Demand == demands[0]
+				})
+			})
+			ev.Frame.Main = normalize(ev.Frame.Main)
+			if ev.Frame.Agents != nil {
+				ev.Frame.Agents = normalize(ev.Frame.Agents)
+			}
+		}
+		t.Fatal("unresolved output demands during expansion snapshot")
+		return ""
+	}
+
+	// Level 0 (compact default view) after Settle.
+	level0 := renderLevel(settledAt)
+	uisnapshot.Assert(t, "testdata/snapshots/native-parity-expansion-0-compact.txt", level0)
+
+	// Level 1 (first ctrl+e: expands reasoning and hooks, keeps settled outputs collapsed).
+	renderer.terminal.Transcript.ToggleExpansion()
+	level1 := renderLevel(settledAt)
+	uisnapshot.Assert(t, "testdata/snapshots/native-parity-expansion-1-events.txt", level1)
+
+	// Level 2 (second ctrl+e: expands full retained command, skill, compound, and MCP outputs).
+	renderer.terminal.Transcript.ToggleExpansion()
+	level2 := renderLevel(settledAt)
+	uisnapshot.Assert(t, "testdata/snapshots/native-parity-expansion-2-all.txt", level2)
+
+	if level0 == level1 || level1 == level2 {
+		t.Fatalf("expected Expansion 0, 1, and 2 to render distinctly")
+	}
+}
+
+func TestUISnapshotNativeWebSearchReplay(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"cmd-before","type":"commandExecution","command":"echo before","status":"completed","exitCode":0
+	}}`)
+	// Sparse item/started before completion must render visible Web Search, never a bare connector.
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"ws-1","type":"webSearch","query":""
+	}}`)
+	started := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2
+	})
+	f.assert("websearch-started", started, 96, 14)
+
+	// Complete findInPage with opaque results plus openPage, multi-query search, and following command.
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"ws-1","type":"webSearch","query":"find pattern",
+		"action":{"type":"findInPage","pattern":"CompletionHold","url":"https://example.com/docs"},
+		"results":[{"a":1},{"a":2},{"a":3},{"a":4}]
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"ws-2","type":"webSearch","query":"",
+		"action":{"type":"openPage","url":"https://example.com/spec"}
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"ws-3","type":"webSearch","query":"",
+		"action":{"type":"search","queries":["mekugi","codex protocol"]}
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"cmd-after","type":"commandExecution","command":"echo after","status":"completed","exitCode":0
+	}}`)
+	completed := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 5 &&
+			len(ev.Frame.Main.Entries[1].Values) > 0 && ev.Frame.Main.Entries[1].Values[0].Results != nil
+	})
+	f.assert("websearch-completed", completed, 96, 16)
+}
+
+func TestUISnapshotDirectNativeStatusUnclipped(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.send(sessionapi.NativeOperation{Command: new("/status")})
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		p := ev.Frame.View.Panel
+		return p != nil &&
+			slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
+				return row.Group == "Account" && row.Label == "Usage details"
+			}) &&
+			slices.ContainsFunc(p.Fields, func(row sessionpresentation.StatusField) bool {
+				return row.Group == "Usage" && strings.Contains(row.Label, "5h limit")
+			})
+	})
+	// Tall frame so Usage (scalars then bars) and Account (including Usage details) are all unclipped.
+	f.assert("status-unclipped", ev, 110, 44)
+}
