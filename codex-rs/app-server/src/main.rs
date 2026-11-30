@@ -18,11 +18,19 @@ use std::path::PathBuf;
 
 #[cfg(all(
     target_os = "linux",
-    target_env = "musl",
+    any(target_env = "musl", target_env = "gnu"),
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 #[global_allocator]
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_env = "musl", target_env = "gnu"),
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[unsafe(export_name = "_rjem_malloc_conf")]
+pub static MALLOC_CONF: &[u8] = b"background_thread:true,dirty_decay_ms:5000,muzzy_decay_ms:5000\0";
 
 // Debug-only test hook: lets integration tests point the server at a temporary
 // managed config file without writing to /etc.

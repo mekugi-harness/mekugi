@@ -941,6 +941,7 @@ impl MessageProcessor {
         self.process_exec_processor
             .connection_closed(connection_id)
             .await;
+        self.search_processor.connection_closed(connection_id).await;
         self.thread_processor.connection_closed(connection_id).await;
     }
 
@@ -2188,7 +2189,7 @@ impl MessageProcessor {
                 .map(|response| Some(response.into())),
             ClientRequest::FuzzyFileSearchSessionStart { params, .. } => self
                 .search_processor
-                .fuzzy_file_search_session_start_response(params)
+                .fuzzy_file_search_session_start_response(request_id.connection_id, params)
                 .await
                 .map(|response| Some(response.into())),
             ClientRequest::FuzzyFileSearchSessionUpdate { params, .. } => self

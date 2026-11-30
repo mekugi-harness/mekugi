@@ -825,3 +825,39 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     collector.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn created_listener_does_not_subscribe_unrelated_connections_when_already_attached()
+-> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex().build_with_auto_env(&server).await?;
+    let thread_id = test.session_configured.thread_id;
+    let (processor, _outgoing_rx) = test_processor(&test).await?;
+    let owner = ConnectionId(1);
+    let bystander = ConnectionId(2);
+    for client in [owner, bystander] {
+        processor
+            .connection_initialized(client, ConnectionCapabilities::default())
+            .await;
+    }
+
+    // Initial listener install subscribes `owner`.
+    processor
+        .try_attach_thread_listener(thread_id, test.codex.clone(), vec![owner])
+        .await;
+    // Subsequent broadcast attachment with all initialized connections must not pin `bystander`.
+    processor
+        .try_attach_thread_listener(thread_id, test.codex.clone(), vec![owner, bystander])
+        .await;
+
+    let subscribed = processor
+        .thread_state_manager
+        .subscribed_connection_ids(thread_id)
+        .await;
+    assert_eq!(subscribed, vec![owner]);
+
+    test.codex.shutdown_and_wait().await?;
+    processor.thread_state_manager.clear_all_listeners().await;
+    processor.skills_watcher.shutdown();
+    Ok(())
+}

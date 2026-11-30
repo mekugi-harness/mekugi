@@ -56,11 +56,24 @@ impl ThreadManager {
     /// Populates usage for a detached thread without resuming it.
     /// Unavailable accounting does not prevent reading the thread.
     pub async fn populate_retained_thread_usage(&self, target: ThreadId, thread: &mut Thread) {
-        if thread.path.is_none()
-            || thread.token_usage.is_some()
-            || self.state.get_thread(target).await.is_ok()
-        {
+        let Some(path) = thread.path.clone() else {
             return;
+        };
+        if thread.token_usage.is_some() || self.state.get_thread(target).await.is_ok() {
+            return;
+        }
+        match codex_rollout::RolloutRecorder::load_usage_rollout_items(&path).await {
+            Ok(items) => {
+                apply_retained_usage(thread, target, &items);
+                return;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // Fall back to the thread store (e.g. InMemoryThreadStore in tests).
+            }
+            Err(error) => {
+                tracing::debug!("retained usage for {target} is unavailable: {error}");
+                return;
+            }
         }
         match self
             .state

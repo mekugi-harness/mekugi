@@ -2115,3 +2115,49 @@ async fn resume_candidate_matches_cwd_reads_latest_turn_context() -> std::io::Re
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn load_usage_rollout_items_skips_response_items_and_keeps_usage_events()
+-> std::io::Result<()> {
+    let home = TempDir::new().expect("temp dir");
+    let path = write_session_file(home.path(), "2025-01-03T14-00-00", Uuid::from_u128(9013))?;
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path)?;
+
+    // Large response_item payload that should be skipped without deserialization.
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({
+            "timestamp": "2025-01-03T14:00:01Z",
+            "type": "response_item",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "call_1",
+                "output": "x".repeat(16384),
+            },
+        })
+    )?;
+    // Usage-relevant event_msg that should be retained.
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({
+            "timestamp": "2025-01-03T14:00:02Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "turn_started",
+                "turn_id": "turn-1",
+                "collaboration_mode_kind": "default",
+            },
+        })
+    )?;
+
+    let items = RolloutRecorder::load_usage_rollout_items(&path).await?;
+    assert_eq!(items.len(), 2);
+    assert!(matches!(items[0], RolloutItem::SessionMeta(_)));
+    assert!(matches!(
+        items[1],
+        RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnStarted(_)),
+    ));
+    Ok(())
+}

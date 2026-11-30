@@ -488,12 +488,18 @@ async fn start_listener(
                 }
             }
         }
+        let subscription_policy = if created {
+            crate::thread_state::ListenerSubscriptionPolicy::OnlyWhenInstalling
+        } else {
+            crate::thread_state::ListenerSubscriptionPolicy::Always
+        };
         let installed = listener_task_context
             .thread_state_manager
             .subscribe_and_install_listener(
                 conversation_id,
                 &listener_state,
                 connection_ids,
+                subscription_policy,
                 |attached| {
                     let listener_matches = state.listener_matches(&conversation);
                     if !created && conversation.has_shutdown_status() {
