@@ -27,6 +27,7 @@ use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -435,13 +436,29 @@ pub(crate) fn tool_change_notice_from_record(
     if files.is_empty() {
         return None;
     }
-    let incomplete_notes = files
-        .into_iter()
-        .filter_map(|file| match &file.coverage {
-            codex_change_history::CoverageStatus::Complete => None,
+    let mut grouped_indices: HashMap<&str, usize> = HashMap::new();
+    let mut grouped_reasons: Vec<(&str, &str, usize)> = Vec::new();
+    for file in files {
+        let reason = match &file.coverage {
+            codex_change_history::CoverageStatus::Complete => continue,
             codex_change_history::CoverageStatus::Partial { reason }
-            | codex_change_history::CoverageStatus::MissingBaseline { reason } => {
-                Some(format!("{:?}: {reason}", file.rel_path))
+            | codex_change_history::CoverageStatus::MissingBaseline { reason } => reason.as_str(),
+        };
+        if let Some(&idx) = grouped_indices.get(reason) {
+            grouped_reasons[idx].2 += 1;
+        } else {
+            let idx = grouped_reasons.len();
+            grouped_indices.insert(reason, idx);
+            grouped_reasons.push((reason, file.rel_path.as_str(), 1));
+        }
+    }
+    let incomplete_notes = grouped_reasons
+        .into_iter()
+        .map(|(reason, first_path, count)| {
+            if count == 1 {
+                format!("{first_path:?}: {reason}")
+            } else {
+                format!("{reason} ({count} files)")
             }
         })
         .collect();
