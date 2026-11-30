@@ -1716,6 +1716,22 @@ test("shell preview settlement distinguishes missing from failed and empty patch
     "thread/subtree/list": () => ({ data: [main] }),
     "thread/changes/read": ({ itemId }) => {
       if (itemId === failed.itemId) throw new Error("capture store unavailable");
+      if (itemId === "complete-call") {
+        return {
+          files: [
+            {
+              path: "done.txt",
+              absolutePath: "/repo/done.txt",
+              status: "A",
+              unifiedDiff: "@@ -0,0 +1,2 @@\n+done\n+more\n",
+              additions: 2,
+              deletions: 0,
+              scope: "workspace",
+            },
+          ],
+          changes: [{ threadId: main.id, turnId: "turn-1", itemId: "complete-call" }],
+        };
+      }
       return empty;
     },
   });
@@ -1826,6 +1842,8 @@ test("shell preview settlement distinguishes missing from failed and empty patch
   await new Promise(setImmediate);
   assert.equal(find({ itemId: "complete-call" })?.Complete, true);
   assert.equal(find({ itemId: "complete-call" })?.Settling, false);
+  assert.equal(find({ itemId: "complete-call" })?.SavedPath, "/repo/done.txt");
+  assert.match(find({ itemId: "complete-call" })?.Files[0].Diff ?? "", /\+more/);
   assert.equal(find({ itemId: "complete-call" })?.Revision, revBeforeSettle);
 
   for (const { threadId, turnId, itemId } of [sample, failed]) {

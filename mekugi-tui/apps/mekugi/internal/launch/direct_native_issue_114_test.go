@@ -162,6 +162,29 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 	if quotedVal.Failed || !quotedVal.NoMatch() {
 		t.Fatalf("expected quoted \"rg\" exit 1 to be non-failed NoMatch, got %+v", quotedVal)
 	}
+	// Project-local ./tools/rg and two-stage search pipeline ending in grep also treat exit 1 as NoMatch.
+	if !directSearchExitOneIsNoMatch("./tools/rg needle AGENTS.md") {
+		t.Fatal("expected project-local ./tools/rg to treat exit 1 as NoMatch")
+	}
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"pipe-grep","type":"commandExecution",
+		"command":"grep -F missing AGENTS.md | grep -F also_missing",
+		"cwd":"/tmp/ws","status":"failed","exitCode":1,"aggregatedOutput":"",
+		"display":{
+			"script":"grep -F missing AGENTS.md | grep -F also_missing",
+			"segments":[],
+			"stepKinds":["search"],
+			"stepSubjects":["missing AGENTS.md"],
+			"stepDetails":[{"type":"search","query":"missing","targets":["AGENTS.md"]}]
+		}
+	}}`)
+	evPipe := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 8
+	})
+	pipeVal := evPipe.Frame.Main.Entries[7].Values[0]
+	if pipeVal.Failed || !pipeVal.NoMatch() {
+		t.Fatalf("expected empty search pipeline ending in grep exit 1 to be NoMatch, got %+v", pipeVal)
+	}
 }
 
 func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) {

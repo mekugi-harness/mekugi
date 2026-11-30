@@ -2116,12 +2116,19 @@ func directSearchLabel(query string, targets []string, workDir string) string {
 }
 
 func directSearchExitOneIsNoMatch(source string) bool {
+	if strings.Contains(source, "pipefail") {
+		return false
+	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
 	if err != nil || file == nil || len(file.Stmts) == 0 {
 		return false
 	}
 	stmt := file.Stmts[len(file.Stmts)-1]
 	for stmt != nil {
+		if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
+			stmt = bin.Y
+			continue
+		}
 		if unwrapped := shellsyntax.UnwrapTimeout(stmt); unwrapped != stmt {
 			stmt = unwrapped
 			continue
@@ -2158,7 +2165,7 @@ func directSearchExitOneIsNoMatch(source string) bool {
 	if !ok {
 		return false
 	}
-	switch shellsyntax.CommandName(first) {
+	switch filepath.Base(first) {
 	case "rg", "grep", "egrep", "fgrep", "ag", "ack", "pt", "rga":
 		return true
 	case "git":
