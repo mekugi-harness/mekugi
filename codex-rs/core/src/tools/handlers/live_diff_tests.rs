@@ -188,6 +188,25 @@ fn replace_unresolved_and_overflow_fall_back_to_unanchored_hunk() {
             move_path: None,
         }
     );
+
+    // Dense short-row files below MAX_STREAM_FILE_BYTES (e.g. 30,000 rows of
+    // "0,x\n") exceed MAX_REPLACE_MATCHES and fall back immediately instead of
+    // stalling Myers diff on tens of thousands of changed lines.
+    let dense_rows = "0,x\n".repeat(super::MAX_REPLACE_MATCHES + 1);
+    assert!(dense_rows.len() <= MAX_STREAM_FILE_BYTES);
+    let dense = EditKind::Replace(vec![ReplaceOp {
+        old: "x".to_string(),
+        new: "y".to_string(),
+        count: ReplaceCount::All,
+    }])
+    .render(BaselineRef::Text(&dense_rows));
+    assert_eq!(
+        dense,
+        FileChange::Update {
+            unified_diff: "@@\n-x\n+y\n".to_string(),
+            move_path: None,
+        }
+    );
 }
 
 #[test]

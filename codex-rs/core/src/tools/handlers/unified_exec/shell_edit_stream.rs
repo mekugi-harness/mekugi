@@ -2356,9 +2356,9 @@ impl PythonEditProjector {
                         files,
                         &self.unmatched_destination,
                         &path,
-                        ReplaceOp {
-                            old,
-                            new: String::new(),
+                        ReplaceDraft {
+                            old: std::borrow::Cow::Owned(old),
+                            new: std::borrow::Cow::Borrowed(""),
                             count: ReplaceCount::Unresolved,
                         },
                         /*commit*/ true,
@@ -2371,9 +2371,9 @@ impl PythonEditProjector {
                         files,
                         &self.unmatched_destination,
                         &path,
-                        ReplaceOp {
-                            old,
-                            new,
+                        ReplaceDraft {
+                            old: std::borrow::Cow::Owned(old),
+                            new: std::borrow::Cow::Owned(new),
                             count: ReplaceCount::Unresolved,
                         },
                         /*commit*/ true,
@@ -2625,9 +2625,9 @@ impl PythonEditProjector {
                             files,
                             &self.unmatched_destination,
                             &path,
-                            ReplaceOp {
-                                old,
-                                new,
+                            ReplaceDraft {
+                                old: std::borrow::Cow::Owned(old),
+                                new: std::borrow::Cow::Owned(new),
                                 count: count_state.finish(),
                             },
                             /*commit*/ true,
@@ -2858,9 +2858,9 @@ impl PythonEditProjector {
                         files,
                         &self.unmatched_destination,
                         &path,
-                        ReplaceOp {
-                            old: old.clone(),
-                            new: new.clone(),
+                        ReplaceDraft {
+                            old: std::borrow::Cow::Borrowed(&old),
+                            new: std::borrow::Cow::Borrowed(&new),
                             count: ReplaceCount::Unresolved,
                         },
                         /*commit*/ false,
@@ -3073,9 +3073,9 @@ fn push_py_str_slice(
                     files,
                     unmatched_destination,
                     path,
-                    ReplaceOp {
-                        old: old.clone(),
-                        new: String::new(),
+                    ReplaceDraft {
+                        old: std::borrow::Cow::Borrowed(old),
+                        new: std::borrow::Cow::Borrowed(""),
                         count: ReplaceCount::Unresolved,
                     },
                     /*commit*/ false,
@@ -3091,9 +3091,9 @@ fn push_py_str_slice(
                 files,
                 unmatched_destination,
                 path,
-                ReplaceOp {
-                    old: old.clone(),
-                    new: new.clone(),
+                ReplaceDraft {
+                    old: std::borrow::Cow::Borrowed(old),
+                    new: std::borrow::Cow::Borrowed(new),
                     count: ReplaceCount::Unresolved,
                 },
                 /*commit*/ false,
@@ -3104,11 +3104,17 @@ fn push_py_str_slice(
     }
 }
 
+struct ReplaceDraft<'a> {
+    old: std::borrow::Cow<'a, str>,
+    new: std::borrow::Cow<'a, str>,
+    count: ReplaceCount,
+}
+
 fn write_replace_hunk(
     files: &mut HashMap<PathBuf, StreamedFile>,
     unmatched_destination: &HashSet<PathBuf>,
     path: &Path,
-    op: ReplaceOp,
+    draft: ReplaceDraft<'_>,
     commit: bool,
     dirty: &mut bool,
 ) {
@@ -3130,10 +3136,15 @@ fn write_replace_hunk(
         ..
     } = entry
     {
-        let size = op.old.len() + op.new.len() + 1;
+        let size = draft.old.len() + draft.new.len() + 1;
         if *bytes + size > MAX_STREAM_FILE_BYTES {
             return;
         }
+        let op = ReplaceOp {
+            old: draft.old.into_owned(),
+            new: draft.new.into_owned(),
+            count: draft.count,
+        };
         if commit {
             partial.take();
             committed.push(op);

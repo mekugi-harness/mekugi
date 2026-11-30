@@ -113,7 +113,10 @@ git diff rust-v0.172.0 HEAD
 - The runtime streams provisional edit patches as the model generates tool input
   (`apply_patch`, `exec_command`, and nested Code Mode `exec` calls writing
   via `cat`/`tee` heredocs or Python `open`/`read_text` -> `replace` ->
-  `write_text`/`write`) through `item/fileChange/patchUpdated`.
+  `write_text`/`write`) through `item/fileChange/patchUpdated`. Baseline
+  previews project multi-occurrence and literal-counted Python `.replace()`
+  edits (bounded by output size, match count, and diff timeout) and classify
+  writes to existing oversized or binary files as `update` rather than `add`.
   `item/commandExecution/changesUpdated` is no longer sent.
   `thread/changes/live` remains callable and returns empty; settled evidence
   comes from `thread/changes/read`.

@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::resolve_tool_environment;
 use crate::environment_selection::TurnEnvironmentSnapshot;
@@ -17,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 pub(crate) const MAX_STREAM_FILES: usize = 32;
 pub(crate) const MAX_STREAM_FILE_BYTES: usize = 128 * 1024;
 const MAX_REPLACE_OUTPUT_BYTES: usize = MAX_STREAM_FILE_BYTES * 2;
+const MAX_REPLACE_MATCHES: usize = 4096;
+const LIVE_DIFF_TIMEOUT: Duration = Duration::from_millis(50);
 
 pub(crate) enum ArgumentPreview {
     Patch(PatchPreview),
@@ -196,6 +199,9 @@ fn apply_replace_op(text: &str, op: &ReplaceOp) -> Option<String> {
         if limit.is_some_and(|max| matched >= max) {
             break;
         }
+        if matched >= MAX_REPLACE_MATCHES {
+            return None;
+        }
         let prefix = &text[last_end..start];
         let next_len = out
             .len()
@@ -234,7 +240,10 @@ fn apply_replace_ops(before: &str, edits: &[ReplaceOp]) -> Option<String> {
 impl EditKind {
     pub(crate) fn render(self, baseline: BaselineRef<'_>) -> FileChange {
         let diff = |before: &str, after: &str| {
-            similar::TextDiff::from_lines(before, after)
+            let mut config = similar::TextDiff::configure();
+            config.timeout(LIVE_DIFF_TIMEOUT);
+            config
+                .diff_lines(before, after)
                 .unified_diff()
                 .context_radius(LIVE_DIFF_CONTEXT)
                 .to_string()
