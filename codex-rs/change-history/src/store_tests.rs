@@ -1129,6 +1129,22 @@ fn retained_worktree_diagnostic_classifier_preserves_mixed_and_delegate_edits() 
         .is_retained_vcs_diagnostic()
     );
     assert!(
+        make(
+            ChangeSourceKind::UserShell,
+            Some("git worktree add .worktrees/task -b task")
+        )
+        .metadata
+        .is_retained_vcs_diagnostic()
+    );
+    assert!(
+        !make(
+            ChangeSourceKind::VcsDiagnostic,
+            Some("git worktree add .worktrees/task -b task")
+        )
+        .metadata
+        .is_retained_vcs_diagnostic()
+    );
+    assert!(
         !make(
             ChangeSourceKind::ApplyPatch,
             Some("git worktree add .worktrees/task -b task")

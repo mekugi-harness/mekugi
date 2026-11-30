@@ -910,3 +910,98 @@ fn large_utf8_text_file_still_reports_partial_size_limit_coverage() {
         CoverageStatus::Partial { reason } if reason.contains("capture limit")
     ));
 }
+
+#[test]
+fn non_seccomp_pure_git_worktree_persists_as_vcs_diagnostic_while_mixed_stays_authored() {
+    let root = TempDir::new().unwrap();
+    let ws = root.path().join("ws");
+    let obs_dir = root.path().join("obs");
+    let store_dir = root.path().join("store");
+    fs::create_dir_all(ws.join(".worktrees/task")).unwrap();
+    fs::create_dir_all(&obs_dir).unwrap();
+
+    // Pure ShellWrite git worktree add via non-seccomp record_pre_write (macOS path).
+    let wt_file = ws.join(".worktrees/task/checked.txt");
+    let mut shell_wt = ObservationState::new_with_workspace(
+        "call-wt-shell".to_string(),
+        obs_dir.clone(),
+        Some(ws.clone()),
+        Arc::new(|_| true),
+    );
+    shell_wt.record_pre_write(&wt_file);
+    fs::write(&wt_file, b"from worktree\n").unwrap();
+    let mut shell_wt_meta = sample_metadata("t1", "call-wt-shell", ws.clone());
+    shell_wt_meta.summary = Some("git worktree add .worktrees/task -b task".to_string());
+    let shell_wt_rec = shell_wt
+        .finalize_and_persist(&store_dir, &ws, None, shell_wt_meta)
+        .unwrap()
+        .expect("vcs diagnostic record");
+    assert_eq!(
+        shell_wt_rec.metadata.source_kind,
+        ChangeSourceKind::VcsDiagnostic
+    );
+    assert_eq!(shell_wt_rec.files.len(), 1);
+    assert_eq!(
+        shell_wt_rec.files[0].rel_path,
+        ".worktrees/task/checked.txt"
+    );
+
+    // Pure UserShell git worktree cleanup also persists as VcsDiagnostic under shell stream.
+    let mut user_wt = ObservationState::new_with_workspace(
+        "call-wt-user".to_string(),
+        obs_dir.clone(),
+        Some(ws.clone()),
+        Arc::new(|_| true),
+    );
+    user_wt.record_pre_write(&wt_file);
+    fs::remove_file(&wt_file).unwrap();
+    let mut user_wt_meta = sample_metadata("", "call-wt-user", ws.clone());
+    user_wt_meta.summary =
+        Some("git worktree remove --force .worktrees/task && git branch -D task".to_string());
+    let user_wt_rec = user_wt
+        .finalize_and_persist(&store_dir, &ws, None, user_wt_meta)
+        .unwrap()
+        .expect("user vcs diagnostic record");
+    assert_eq!(
+        user_wt_rec.metadata.source_kind,
+        ChangeSourceKind::VcsDiagnostic
+    );
+    assert!(user_wt_rec.metadata.is_unattributed());
+
+    // Mixed command with sibling write stays authored ShellWrite.
+    let sibling = ws.join("sibling.txt");
+    let mut mixed = ObservationState::new_with_workspace(
+        "call-wt-mixed".to_string(),
+        obs_dir,
+        Some(ws.clone()),
+        Arc::new(|_| true),
+    );
+    mixed.record_pre_write(&sibling);
+    fs::write(&sibling, b"real edit\n").unwrap();
+    let mut mixed_meta = sample_metadata("t1", "call-wt-mixed", ws.clone());
+    mixed_meta.summary = Some(
+        "git worktree add .worktrees/task -b task && printf 'real edit\\n' > sibling.txt"
+            .to_string(),
+    );
+    let mixed_rec = mixed
+        .finalize_and_persist(&store_dir, &ws, None, mixed_meta)
+        .unwrap()
+        .expect("mixed authored record");
+    assert_eq!(mixed_rec.metadata.source_kind, ChangeSourceKind::ShellWrite);
+    assert_eq!(mixed_rec.files.len(), 1);
+    assert_eq!(mixed_rec.files[0].rel_path, "sibling.txt");
+
+    let store = ChangeHistoryStore::open_existing(&store_dir).unwrap();
+    let entries = store.list_entries().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| (e.call_id.as_str(), e.source_kind))
+            .collect::<Vec<_>>(),
+        vec![
+            ("call-wt-shell", ChangeSourceKind::VcsDiagnostic),
+            ("call-wt-user", ChangeSourceKind::VcsDiagnostic),
+            ("call-wt-mixed", ChangeSourceKind::ShellWrite),
+        ]
+    );
+}

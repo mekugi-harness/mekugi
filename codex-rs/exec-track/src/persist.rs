@@ -233,6 +233,7 @@ impl ObservationState {
         let keys = Self::collect_keys(&baselines);
         let conflicted = finish_call(&self.call_id, &keys);
 
+        let force_vcs_diagnostic = !baselines.is_empty() && metadata.is_retained_vcs_diagnostic();
         let mut authored_files = Vec::new();
         let mut vcs_files = Vec::new();
         for (abs_path, obs) in baselines {
@@ -277,7 +278,7 @@ impl ObservationState {
                 coverage,
                 scope,
             };
-            if obs.provenance == WriteProvenance::VcsDiagnostic {
+            if force_vcs_diagnostic || obs.provenance == WriteProvenance::VcsDiagnostic {
                 vcs_files.push(change);
             } else {
                 authored_files.push(change);

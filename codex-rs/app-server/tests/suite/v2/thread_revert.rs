@@ -471,6 +471,133 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn thread_revert_ignores_retained_vcs_diagnostic_worktree_captures() -> Result<()> {
+    skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");
+    let provider = create_mock_responses_server_repeating_assistant("Saved answer").await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&provider.uri()).write(codex_home.path())?;
+    let workspace = TempDir::new()?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build()
+        .await?;
+    initialize_experimental(&mut app).await?;
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(workspace.path().display().to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let completed = app
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread.id.clone(),
+            input: vec![UserInput::Text {
+                text: "Turn with retained worktree capture".into(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    let before_turn_id = completed.turn.id;
+
+    // Seed a retained ShellWrite pure git-worktree capture (pre-PR-#101 or macOS).
+    let wt_file = workspace.path().join(".worktrees/task/checked.txt");
+    std::fs::create_dir_all(wt_file.parent().expect("parent"))?;
+    std::fs::write(&wt_file, "from worktree\n")?;
+    let capture_dir = codex_protocol::shell_environment::session_tmp_path(
+        ThreadId::from_string(&thread.id)?.into(),
+    )
+    .join("change-history");
+    let store = ChangeHistoryStore::open(&capture_dir)?;
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let wt_record = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: before_turn_id.clone(),
+            call_id: "retained-wt-call".into(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 60,
+            exit_code: Some(0),
+            summary: Some("git worktree add .worktrees/task -b task".into()),
+            claim_key: None,
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: ".worktrees/task/checked.txt".into(),
+            abs_path: wt_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Missing,
+            after: codex_change_history::FileSnapshot::Present(b"from worktree\n".to_vec()),
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+
+    // With only the retained worktree capture, rewind preview reports no edits to revert.
+    let wt_only_preview: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: before_turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert!(wt_only_preview.change_ids.is_empty());
+    assert_eq!(
+        wt_only_preview.reason.as_deref(),
+        Some("No captured edits to revert")
+    );
+
+    // Add a real authored shell edit and verify rewind reverts only it while leaving the worktree file untouched.
+    let real_file = workspace.path().join("real-edit.txt");
+    let command = format!(
+        "printf 'real edit' > {}",
+        shlex::try_quote(&real_file.to_string_lossy())?
+    );
+    let (exit, _) = run_rewind_shell(&mut app, &thread.id, command).await?;
+    assert_eq!(exit, 0);
+    assert_eq!(std::fs::read_to_string(&real_file)?, "real edit");
+
+    let preview: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: before_turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert_eq!(preview.reason, None);
+    assert_eq!(preview.change_ids.len(), 1);
+    assert_ne!(preview.change_ids[0], wt_record.id.as_str());
+
+    let _: ThreadRevertResponse = app
+        .request(|request_id| ClientRequest::ThreadRevert {
+            request_id,
+            params: ThreadRevertParams {
+                thread_id: thread.id,
+                before_turn_id,
+                before_item_id: None,
+                expected_change_ids: Some(preview.change_ids),
+            },
+        })
+        .await?;
+    assert!(!real_file.exists());
+    assert_eq!(std::fs::read_to_string(&wt_file)?, "from worktree\n");
+    Ok(())
+}
+
 async fn rewind_error(
     app: &mut TestAppServer,
     params: &ThreadRevertParams,

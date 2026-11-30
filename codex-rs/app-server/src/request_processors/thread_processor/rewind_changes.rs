@@ -212,7 +212,11 @@ impl ThreadRequestProcessor {
             if ids.is_empty() {
                 return Err(invalid_request("No captured edits to revert"));
             }
-            let records = store.load_records(&ids).map_err(change_error)?;
+            let mut records = store.load_records(&ids).map_err(change_error)?;
+            records.retain(|record| !record.is_retained_vcs_diagnostic());
+            if records.is_empty() {
+                return Err(invalid_request("No captured edits to revert"));
+            }
             Ok((store, records))
         })
         .await
