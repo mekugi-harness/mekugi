@@ -2141,23 +2141,53 @@ async fn load_usage_rollout_items_skips_response_items_and_keeps_usage_events()
     writeln!(
         file,
         "{}",
-        serde_json::json!({
-            "timestamp": "2025-01-03T14:00:02Z",
-            "type": "event_msg",
-            "payload": {
-                "type": "turn_started",
-                "turn_id": "turn-1",
-                "collaboration_mode_kind": "default",
-            },
-        })
+        serde_json::to_string(&RolloutLine {
+            timestamp: "2025-01-03T14:00:02Z".to_string(),
+            ordinal: None,
+            item: RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnStarted(
+                codex_protocol::protocol::TurnStartedEvent {
+                    turn_attribution: None,
+                    turn_id: "turn-1".to_string(),
+                    root_turn_id: None,
+                    trace_id: None,
+                    started_at: Some(1_735_912_802),
+                    model_context_window: None,
+                    collaboration_mode_kind: Default::default(),
+                },
+            )),
+        })?
+    )?;
+    writeln!(
+        file,
+        "{}",
+        serde_json::to_string(&RolloutLine {
+            timestamp: "2025-01-03T14:00:06Z".to_string(),
+            ordinal: None,
+            item: RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnComplete(
+                codex_protocol::protocol::TurnCompleteEvent {
+                    root_turn_id: None,
+                    turn_id: "turn-1".to_string(),
+                    last_agent_message: None,
+                    error: None,
+                    started_at: Some(1_735_912_802),
+                    completed_at: Some(1_735_912_806),
+                    duration_ms: Some(4_000),
+                    time_to_first_token_ms: None,
+                },
+            )),
+        })?
     )?;
 
     let items = RolloutRecorder::load_usage_rollout_items(&path).await?;
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     assert!(matches!(items[0], RolloutItem::SessionMeta(_)));
     assert!(matches!(
         items[1],
         RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnStarted(_)),
+    ));
+    assert!(matches!(
+        items[2],
+        RolloutItem::EventMsg(codex_protocol::protocol::EventMsg::TurnComplete(_)),
     ));
     Ok(())
 }

@@ -1230,6 +1230,7 @@ impl RolloutRecorder {
     ///
     /// Large payload lines such as `response_item` (`function_call_output`, messages,
     /// reasoning) are skipped with a borrowed probe before allocating a `serde_json::Value`.
+    #[tracing::instrument(level = "debug", skip(path))]
     pub async fn load_usage_rollout_items(path: &Path) -> std::io::Result<Vec<RolloutItem>> {
         #[derive(serde::Deserialize)]
         struct UsageRolloutLineProbe<'a> {
@@ -1259,7 +1260,9 @@ impl RolloutRecorder {
                         matches!(
                             event_type,
                             "thread_settings_applied"
+                                | "task_started"
                                 | "turn_started"
+                                | "task_complete"
                                 | "turn_complete"
                                 | "turn_aborted"
                                 | "raw_response_completed"
