@@ -458,3 +458,219 @@ fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() 
         );
     }
 }
+
+#[test]
+fn mchanges_filters_retained_vcs_diagnostic_worktree_captures_consistently() {
+    let dir = TempDir::new().unwrap();
+    let ws = dir.path().join("ws");
+    let store_dir = dir.path().join("store");
+    fs::create_dir_all(&ws).unwrap();
+    let store = ChangeHistoryStore::open(&store_dir).unwrap();
+
+    let file = |rel: &str, after: &[u8]| PendingFileChange {
+        rel_path: rel.to_string(),
+        abs_path: ws.join(rel),
+        moved_from: None,
+        before: FileSnapshot::Missing,
+        after: FileSnapshot::Present(after.to_vec()),
+        coverage: CoverageStatus::Complete,
+        scope: codex_change_history::ChangeScope::Workspace,
+    };
+    let meta = |call: &str,
+                thread_id: &str,
+                author: Option<codex_change_history::ChangeAuthor>,
+                source_kind: ChangeSourceKind,
+                summary: Option<&str>| ChangeMetadata {
+        thread_id: thread_id.to_string(),
+        session_id: "sess".to_string(),
+        turn_id: format!("turn-{call}"),
+        call_id: call.to_string(),
+        author,
+        source_kind,
+        workspace_root: ws.clone(),
+        created_at: 100,
+        exit_code: Some(0),
+        summary: summary.map(str::to_string),
+        claim_key: None,
+    };
+
+    let real = store
+        .record_change(
+            meta(
+                "c1",
+                "agent-a",
+                None,
+                ChangeSourceKind::ApplyPatch,
+                Some("edit"),
+            ),
+            vec![file("real.rs", b"fn real() {}\n")],
+        )
+        .unwrap();
+    let retained_wt = store
+        .record_change(
+            meta(
+                "c2",
+                "agent-a",
+                None,
+                ChangeSourceKind::ShellWrite,
+                Some("git worktree add .worktrees/task -b task"),
+            ),
+            vec![file(".worktrees/task/checked.rs", b"fn wt() {}\n")],
+        )
+        .unwrap();
+    let mixed = store
+        .record_change(
+            meta(
+                "c3",
+                "agent-a",
+                None,
+                ChangeSourceKind::ShellWrite,
+                Some("git worktree add .worktrees/task2 -b task2 && echo hi > mixed.rs"),
+            ),
+            vec![file("mixed.rs", b"hi\n")],
+        )
+        .unwrap();
+    let native_vcs = store
+        .record_change(
+            meta(
+                "c4",
+                "agent-a",
+                None,
+                ChangeSourceKind::VcsDiagnostic,
+                Some("git checkout -- restored.rs"),
+            ),
+            vec![file("restored.rs", b"restored\n")],
+        )
+        .unwrap();
+    let user_wt = store
+        .record_change(
+            meta(
+                "c5",
+                "",
+                Some(codex_change_history::ChangeAuthor::Unattributed),
+                ChangeSourceKind::UserShell,
+                Some("git worktree remove --force .worktrees/task"),
+            ),
+            vec![file(".worktrees/task/removed.rs", b"bye\n")],
+        )
+        .unwrap();
+
+    let s = store_dir.to_string_lossy().to_string();
+
+    // Default --list excludes retained worktree captures and native VcsDiagnostic.
+    let list = run_mchanges(&args(&["--store", &s, "--list"]));
+    assert_eq!(list.exit_code, 0);
+    assert!(list.stdout.contains(real.id.as_str()), "{}", list.stdout);
+    assert!(list.stdout.contains(mixed.id.as_str()), "{}", list.stdout);
+    assert!(
+        !list.stdout.contains(retained_wt.id.as_str()),
+        "{}",
+        list.stdout
+    );
+    assert!(
+        !list.stdout.contains(native_vcs.id.as_str()),
+        "{}",
+        list.stdout
+    );
+    assert!(
+        !list.stdout.contains(user_wt.id.as_str()),
+        "{}",
+        list.stdout
+    );
+
+    // Explicit-ID --list without --history matches native VcsDiagnostic by excluding both.
+    let list_explicit_wt = run_mchanges(&args(&["--store", &s, "--list", retained_wt.id.as_str()]));
+    let list_explicit_vcs = run_mchanges(&args(&["--store", &s, "--list", native_vcs.id.as_str()]));
+    assert_eq!(list_explicit_wt.stdout, "No captured changes.\n");
+    assert_eq!(list_explicit_vcs.stdout, "No captured changes.\n");
+
+    // --list --history includes both retained worktree and native VcsDiagnostic.
+    let list_hist = run_mchanges(&args(&["--store", &s, "--list", "--history"]));
+    assert_eq!(list_hist.exit_code, 0);
+    for id in [
+        &real.id,
+        &retained_wt.id,
+        &mixed.id,
+        &native_vcs.id,
+        &user_wt.id,
+    ] {
+        assert!(
+            list_hist.stdout.contains(id.as_str()),
+            "{}",
+            list_hist.stdout
+        );
+    }
+    let list_hist_explicit = run_mchanges(&args(&[
+        "--store",
+        &s,
+        "--list",
+        "--history",
+        retained_wt.id.as_str(),
+    ]));
+    assert!(
+        list_hist_explicit.stdout.contains(retained_wt.id.as_str()),
+        "{}",
+        list_hist_explicit.stdout
+    );
+
+    // Default diff and --summary exclude retained worktree captures and keep real/mixed edits.
+    for cmd in [args(&["--store", &s]), args(&["--store", &s, "--summary"])] {
+        let out = run_mchanges(&cmd);
+        assert_eq!(out.exit_code, 0, "cmd={cmd:?} stderr={}", out.stderr);
+        assert!(
+            out.stdout.contains("real.rs"),
+            "cmd={cmd:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            out.stdout.contains("mixed.rs"),
+            "cmd={cmd:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("checked.rs"),
+            "cmd={cmd:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("restored.rs"),
+            "cmd={cmd:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("removed.rs"),
+            "cmd={cmd:?} stdout={}",
+            out.stdout
+        );
+    }
+
+    // --history and explicit ID review still show retained worktree captures.
+    let hist = run_mchanges(&args(&["--store", &s, "--history"]));
+    assert_eq!(hist.exit_code, 0);
+    assert!(
+        hist.stdout.contains(retained_wt.id.as_str()),
+        "{}",
+        hist.stdout
+    );
+    assert!(
+        hist.stdout.contains(native_vcs.id.as_str()),
+        "{}",
+        hist.stdout
+    );
+    assert!(hist.stdout.contains(user_wt.id.as_str()), "{}", hist.stdout);
+
+    let explicit_summary = run_mchanges(&args(&[
+        "--store",
+        &s,
+        retained_wt.id.as_str(),
+        "--summary",
+    ]));
+    assert_eq!(explicit_summary.exit_code, 0);
+    assert!(
+        explicit_summary
+            .stdout
+            .contains(".worktrees/task/checked.rs"),
+        "{}",
+        explicit_summary.stdout
+    );
+}

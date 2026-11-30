@@ -363,6 +363,24 @@ impl ChangeMetadata {
     pub fn is_unattributed(&self) -> bool {
         self.effective_author().is_unattributed()
     }
+
+    /// Conservatively classifies shell captures whose authored command consists
+    /// solely of git worktree setup/cleanup (and optional read-only/branch
+    /// housekeeping) without any other file-writing commands.
+    /// Never blacklists paths such as `.worktrees/` and never hides mixed
+    /// commands that also perform unrelated writes.
+    pub fn is_retained_vcs_diagnostic(&self) -> bool {
+        if !matches!(
+            self.source_kind,
+            ChangeSourceKind::ShellWrite | ChangeSourceKind::UserShell
+        ) {
+            return false;
+        }
+        let Some(script) = self.summary.as_deref() else {
+            return false;
+        };
+        is_pure_git_worktree_script(script)
+    }
 }
 
 /// Immutable published record for a single captured change event.
@@ -379,22 +397,9 @@ pub struct ChangeRecord {
 }
 
 impl ChangeRecord {
-    /// Conservatively classifies retained pre-fix shell captures whose authored
-    /// command consists solely of git worktree setup/cleanup (and optional
-    /// read-only/branch housekeeping) without any other file-writing commands.
-    /// Never blacklists paths such as `.worktrees/` and never hides mixed
-    /// commands that also perform unrelated writes.
+    /// See [`ChangeMetadata::is_retained_vcs_diagnostic`].
     pub fn is_retained_vcs_diagnostic(&self) -> bool {
-        if !matches!(
-            self.metadata.source_kind,
-            ChangeSourceKind::ShellWrite | ChangeSourceKind::UserShell
-        ) {
-            return false;
-        }
-        let Some(script) = self.metadata.summary.as_deref() else {
-            return false;
-        };
-        is_pure_git_worktree_script(script)
+        self.metadata.is_retained_vcs_diagnostic()
     }
 }
 

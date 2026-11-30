@@ -325,6 +325,9 @@ fn run_list(
     for entry in eligible {
         let file_paths = match loaded_records.get(&entry.id) {
             Some(record) => {
+                if !parsed.include_history_in_list && record.is_retained_vcs_diagnostic() {
+                    continue;
+                }
                 let paths: Vec<String> = record
                     .files
                     .iter()
@@ -407,6 +410,9 @@ fn run_review(
         Ok(records) => records,
         Err(err) => return err_output(err),
     };
+    if view != ReviewView::History && !explicit_ids {
+        records.retain(|r| !r.is_retained_vcs_diagnostic());
+    }
     // Default history/diff excludes ephemeral (/tmp) files; explicit ID selection
     // (e.g. clicking a transcript change ID) shows all files including ephemeral ones.
     // Binary file changes are always excluded from counting and display.

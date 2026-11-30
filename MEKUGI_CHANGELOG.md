@@ -39,8 +39,11 @@ git diff rust-v0.172.0 HEAD
   change ID. Interactive user-shell changes use unattributed `shellN` IDs and
   are excluded from `--mine` and agent handoffs. On Linux, Git worktree
   operations and Git restores are recorded as VCS diagnostics, not authored
-  edits. Saved Diff also excludes worktree-only setup and cleanup when older
-  sessions reopen, but retains captures with unrelated writes. Binary files
+  edits; pure Git worktree setup and cleanup commands are also recorded as VCS
+  diagnostics on non-seccomp observers (including macOS). Retained worktree-only
+  setup and cleanup captures from older sessions are excluded from Saved Diff,
+  `mchanges`, rewind, progress delivery, and child handoffs, while retaining
+  captures with unrelated writes. Binary files
   (including >8 MiB binaries) and non-regular files (symlinks, directories,
   FIFOs, sockets, and device nodes) are excluded from snapshotting, counting,
   and review, and retained binary evidence is omitted from diffs, summaries,

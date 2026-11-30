@@ -62,6 +62,7 @@ pub(crate) async fn read_change_source(
                 !record.metadata.is_unattributed()
                     && record.metadata.thread_id != recipient
                     && record.metadata.source_kind.is_authored()
+                    && !record.is_retained_vcs_diagnostic()
             });
         }
         for record in &mut records {
@@ -250,7 +251,10 @@ impl FinalCaptureAttachment {
                     .parse::<ChangeId>()
                     .ok()
                     .and_then(|id| loaded.get(&id))
-                    .is_none_or(|record| record.files.iter().any(|file| !file.is_binary()))
+                    .is_none_or(|record| {
+                        !record.is_retained_vcs_diagnostic()
+                            && record.files.iter().any(|file| !file.is_binary())
+                    })
             });
             Ok((
                 Self {
@@ -368,10 +372,10 @@ impl Session {
                 .read_records_best_effort(&entry_ids)
                 .unwrap_or_default();
             for entry in entries {
-                if loaded
-                    .get(&entry.id)
-                    .is_some_and(|record| record.files.iter().all(|file| file.is_binary()))
-                {
+                if loaded.get(&entry.id).is_some_and(|record| {
+                    record.is_retained_vcs_diagnostic()
+                        || record.files.iter().all(|file| file.is_binary())
+                }) {
                     continue;
                 }
                 if let Some(&i) = positions.get(&entry.thread_id) {
@@ -657,6 +661,161 @@ mod tests {
 
         // Output budget is enforced for composed reads too.
         assert!(render_composed_change_source(&store, &[first, second], 10)?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn retained_vcs_diagnostic_captures_excluded_from_handoff_preload_and_progress()
+    -> anyhow::Result<()> {
+        use codex_change_history::{
+            ChangeMetadata, ChangeSourceKind, CoverageStatus, FileSnapshot, PendingFileChange,
+        };
+
+        let (session, _context, _events) =
+            crate::session::tests::make_session_and_context_with_rx().await;
+        let session_id = session.session_id();
+        let recipient = session.thread_id;
+        let worker = ThreadId::new();
+        let wt_only_worker = ThreadId::new();
+        let workspace = tempfile::tempdir()?;
+        let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(session_id))?;
+
+        let record = |thread: ThreadId,
+                      call_id: &str,
+                      source_kind: ChangeSourceKind,
+                      summary: Option<&str>,
+                      rel: &str,
+                      body: &[u8]| {
+            store.record_change(
+                ChangeMetadata {
+                    thread_id: thread.to_string(),
+                    session_id: session_id.to_string(),
+                    turn_id: "turn-1".into(),
+                    call_id: call_id.into(),
+                    author: None,
+                    source_kind,
+                    workspace_root: workspace.path().to_path_buf(),
+                    created_at: 1,
+                    exit_code: Some(0),
+                    summary: summary.map(str::to_string),
+                    claim_key: None,
+                },
+                vec![PendingFileChange {
+                    rel_path: rel.into(),
+                    abs_path: workspace.path().join(rel),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(body.to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+            )
+        };
+
+        let real = record(
+            worker,
+            "c1",
+            ChangeSourceKind::ApplyPatch,
+            None,
+            "real.txt",
+            b"real edit\n",
+        )?;
+        let retained_wt = record(
+            worker,
+            "c2",
+            ChangeSourceKind::ShellWrite,
+            Some("git worktree add .worktrees/task -b task"),
+            ".worktrees/task/wt.txt",
+            b"checked out\n",
+        )?;
+        let mixed = record(
+            worker,
+            "c3",
+            ChangeSourceKind::ShellWrite,
+            Some("git worktree add .worktrees/task2 -b task2 && echo hi > mixed.txt"),
+            "mixed.txt",
+            b"mixed edit\n",
+        )?;
+        let _wt_only = record(
+            wt_only_worker,
+            "c4",
+            ChangeSourceKind::ShellWrite,
+            Some("git worktree add .worktrees/only -b only"),
+            ".worktrees/only/wt.txt",
+            b"only worktree\n",
+        )?;
+
+        // read_change_source with a recipient excludes retained worktree captures
+        // while keeping mixed commands and real edits.
+        let combined = read_change_source(
+            session_id,
+            vec![
+                real.id.to_string(),
+                retained_wt.id.to_string(),
+                mixed.id.to_string(),
+            ],
+            Some(recipient),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        assert!(combined.contains("real.txt"), "{combined}");
+        assert!(combined.contains("mixed.txt"), "{combined}");
+        assert!(!combined.contains("wt.txt"), "{combined}");
+
+        let wt_only_read = read_change_source(
+            session_id,
+            vec![retained_wt.id.to_string()],
+            Some(recipient),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        assert!(wt_only_read.is_empty(), "{wt_only_read}");
+
+        // FinalCaptureAttachment::freeze drops retained worktree records from handoffs.
+        let (frozen, diagnostics) = FinalCaptureAttachment::freeze(
+            session_id,
+            recipient,
+            vec![format!(
+                "mchanges:{},{},{}",
+                real.id, retained_wt.id, mixed.id
+            )],
+        )
+        .await?;
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            frozen
+                .changes
+                .iter()
+                .map(|c| c.change_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![real.id.as_str(), mixed.id.as_str()]
+        );
+
+        // Session::select_progress_ranges excludes retained worktree records and omits
+        // delegates whose only captures are retained worktree records.
+        let progress = session
+            .select_progress_ranges(vec![
+                ProgressActor {
+                    thread_id: worker,
+                    task_name: "/root/worker".into(),
+                },
+                ProgressActor {
+                    thread_id: wt_only_worker,
+                    task_name: "/root/wt-only".into(),
+                },
+            ])
+            .await?;
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0].actor.thread_id, worker);
+        assert_eq!(
+            progress[0]
+                .entries
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![real.id.as_str(), mixed.id.as_str()]
+        );
+
         Ok(())
     }
 }

@@ -656,3 +656,63 @@ fn exec_command_output_appends_change_notice_as_separate_text_item() {
     let code_mode = output.code_mode_result(&payload);
     assert_eq!(code_mode["change_id"], serde_json::json!("amber2"));
 }
+
+#[test]
+fn tool_change_notice_skips_vcs_diagnostic_and_retained_worktree_records() {
+    let make = |source_kind: codex_change_history::ChangeSourceKind, summary: Option<&str>| {
+        codex_change_history::ChangeRecord {
+            schema_version: 1,
+            id: codex_change_history::ChangeId::new("a", 1).expect("id"),
+            sequence: 1,
+            recorded_at_ms: Some(0),
+            metadata: codex_change_history::ChangeMetadata {
+                thread_id: "thread-1".to_string(),
+                session_id: "sess-1".to_string(),
+                turn_id: "turn-1".to_string(),
+                call_id: "call-1".to_string(),
+                author: None,
+                source_kind,
+                workspace_root: std::path::PathBuf::from("/tmp/ws"),
+                created_at: 1,
+                exit_code: Some(0),
+                summary: summary.map(str::to_string),
+                claim_key: None,
+            },
+            files: vec![codex_change_history::FileEvidence {
+                rel_path: "a.txt".to_string(),
+                abs_path: std::path::PathBuf::from("/tmp/ws/a.txt"),
+                moved_from: None,
+                kind: codex_change_history::FileChangeKind::Add,
+                before: codex_change_history::FileState::Missing,
+                after: codex_change_history::FileState::Present {
+                    blob_hash: "0".repeat(64),
+                    byte_len: 3,
+                    is_binary: false,
+                },
+                coverage: codex_change_history::CoverageStatus::Complete,
+                scope: codex_change_history::ChangeScope::Workspace,
+            }],
+        }
+    };
+
+    assert_eq!(
+        tool_change_notice_from_record(&make(
+            codex_change_history::ChangeSourceKind::VcsDiagnostic,
+            Some("git worktree add .worktrees/task -b task"),
+        )),
+        None
+    );
+    assert_eq!(
+        tool_change_notice_from_record(&make(
+            codex_change_history::ChangeSourceKind::ShellWrite,
+            Some("git worktree add .worktrees/task -b task"),
+        )),
+        None
+    );
+    let mixed = tool_change_notice_from_record(&make(
+        codex_change_history::ChangeSourceKind::ShellWrite,
+        Some("git worktree add .worktrees/task -b task && echo hi > a.txt"),
+    ))
+    .expect("mixed command still emits change notice");
+    assert_eq!(mixed.change_id, "amber1");
+}

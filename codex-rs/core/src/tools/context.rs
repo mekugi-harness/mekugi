@@ -424,7 +424,7 @@ impl ToolOutput for FunctionToolOutput {
 pub(crate) fn tool_change_notice_from_record(
     record: &codex_change_history::ChangeRecord,
 ) -> Option<ToolChangeNotice> {
-    if !record.metadata.source_kind.is_authored() {
+    if !record.metadata.source_kind.is_authored() || record.is_retained_vcs_diagnostic() {
         return None;
     }
     let files: Vec<_> = record
