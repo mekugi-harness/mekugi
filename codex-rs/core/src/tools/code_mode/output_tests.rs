@@ -234,11 +234,11 @@ fn handle_runtime_response_bounds_incomplete_notes_across_multiple_notices() {
     let output = handle_runtime_response(
         &model_info,
         response,
-        Some(1000),
+        /*max_output_tokens*/ Some(1000),
         CodeModeOutputTruncation::Client,
         Duration::from_millis(10),
-        false,
-        None,
+        /*experimental_show_cell_overhead*/ false,
+        /*truncated_output_dir*/ None,
         &notices,
     );
     let ResponseInputItem::CustomToolCallOutput { output, .. } = output.to_response_item(
