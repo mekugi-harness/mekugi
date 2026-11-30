@@ -2115,20 +2115,56 @@ func directSearchLabel(query string, targets []string, workDir string) string {
 	return out.String()
 }
 
-func directSearchExitOneIsNoMatch(source string) bool {
-	if strings.Contains(source, "pipefail") {
+func directStatementEnablesPipefail(stmt *syntax.Stmt) bool {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
 		return false
 	}
+	cmd, ok := shellsyntax.Literal(call.Args[0])
+	if !ok || cmd != "set" {
+		return false
+	}
+	for i := 1; i < len(call.Args); i++ {
+		arg, ok := shellsyntax.Literal(call.Args[i])
+		if !ok {
+			continue
+		}
+		if arg == "-o" && i+1 < len(call.Args) {
+			if next, ok := shellsyntax.Literal(call.Args[i+1]); ok && next == "pipefail" {
+				return true
+			}
+		}
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.HasSuffix(arg, "o") && i+1 < len(call.Args) {
+			if next, ok := shellsyntax.Literal(call.Args[i+1]); ok && next == "pipefail" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func directSearchExitOneIsNoMatch(source string) bool {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
 	if err != nil || file == nil || len(file.Stmts) == 0 {
 		return false
 	}
 	stmt := file.Stmts[len(file.Stmts)-1]
-	for stmt != nil {
-		if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
-			stmt = bin.Y
-			continue
+	if bin, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && (bin.Op == syntax.Pipe || bin.Op == syntax.PipeAll) {
+		for _, prev := range file.Stmts[:len(file.Stmts)-1] {
+			if directStatementEnablesPipefail(prev) {
+				return false
+			}
 		}
+		for bin != nil {
+			stmt = bin.Y
+			next, ok := stmt.Cmd.(*syntax.BinaryCmd)
+			if !ok || (next.Op != syntax.Pipe && next.Op != syntax.PipeAll) {
+				break
+			}
+			bin = next
+		}
+	}
+	for stmt != nil {
 		if unwrapped := shellsyntax.UnwrapTimeout(stmt); unwrapped != stmt {
 			stmt = unwrapped
 			continue

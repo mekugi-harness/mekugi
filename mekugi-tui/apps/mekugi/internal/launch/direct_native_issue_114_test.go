@@ -162,9 +162,15 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 	if quotedVal.Failed || !quotedVal.NoMatch() {
 		t.Fatalf("expected quoted \"rg\" exit 1 to be non-failed NoMatch, got %+v", quotedVal)
 	}
-	// Project-local ./tools/rg and two-stage search pipeline ending in grep also treat exit 1 as NoMatch.
+	// Project-local ./tools/rg, literal "pipefail" queries, and two-stage search pipelines ending in grep treat exit 1 as NoMatch.
 	if !directSearchExitOneIsNoMatch("./tools/rg needle AGENTS.md") {
 		t.Fatal("expected project-local ./tools/rg to treat exit 1 as NoMatch")
+	}
+	if !directSearchExitOneIsNoMatch("rg -F 'pipefail' README.md") {
+		t.Fatal("expected standalone rg searching for literal pipefail to treat exit 1 as NoMatch")
+	}
+	if directSearchExitOneIsNoMatch("set -o pipefail\nfind missing | grep foo") {
+		t.Fatal("expected pipefail pipeline not to treat exit 1 as NoMatch")
 	}
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
 		"id":"pipe-grep","type":"commandExecution",
