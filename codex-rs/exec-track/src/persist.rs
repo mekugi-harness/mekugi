@@ -30,9 +30,36 @@ const MAX_CAPTURE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
 pub(crate) type ReadPolicyFn = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
+#[derive(Clone)]
+enum ObservedSnapshot {
+    /// Path did not exist on disk.
+    Missing,
+    /// Regular text file whose bytes were captured within the size cap.
+    Text(Arc<FileSnapshot>),
+    /// Regular file classified as binary (even if larger than the capture limit).
+    Binary,
+    /// Non-regular file (symlink, directory, FIFO, socket, or device node).
+    NonRegular,
+    /// Regular text file (or unknown error) whose bytes could not be captured cleanly.
+    Unavailable,
+}
+
+impl ObservedSnapshot {
+    fn is_ignored_file_kind(&self) -> bool {
+        matches!(self, Self::Binary | Self::NonRegular)
+    }
+
+    fn into_file_snapshot(self) -> FileSnapshot {
+        match self {
+            Self::Text(snap) => Arc::unwrap_or_clone(snap),
+            Self::Missing | Self::Unavailable => FileSnapshot::Missing,
+            Self::Binary | Self::NonRegular => unreachable!(),
+        }
+    }
+}
+
 struct ObservedFile {
-    // None is a non-regular path or an unavailable baseline, not a missing file.
-    before: Option<Arc<FileSnapshot>>,
+    before: ObservedSnapshot,
     coverage: CoverageStatus,
     keys: Vec<WriterKey>,
     provenance: WriteProvenance,
@@ -144,17 +171,22 @@ impl ObservationState {
         if !(self.can_read)(&path) {
             return;
         }
-        let keys = WriterKey::keys_for_path(&path);
         let (snapshot, mut coverage) = read_bounded_snapshot(&path);
-        if register_write(&self.call_id, &keys) {
-            coverage = coverage.merge(CoverageStatus::Partial {
-                reason: "concurrent write to same file".to_string(),
-            });
-        }
+        let keys = if snapshot.is_ignored_file_kind() {
+            Vec::new()
+        } else {
+            let keys = WriterKey::keys_for_path(&path);
+            if register_write(&self.call_id, &keys) {
+                coverage = coverage.merge(CoverageStatus::Partial {
+                    reason: "concurrent write to same file".to_string(),
+                });
+            }
+            keys
+        };
         self.baselines.insert(
             path,
             ObservedFile {
-                before: snapshot.map(Arc::new),
+                before: snapshot,
                 coverage,
                 keys,
                 provenance,
@@ -204,6 +236,9 @@ impl ObservationState {
         let mut authored_files = Vec::new();
         let mut vcs_files = Vec::new();
         for (abs_path, obs) in baselines {
+            if obs.before.is_ignored_file_kind() {
+                continue;
+            }
             if !(self.can_read)(&abs_path)
                 || fs::canonicalize(&abs_path)
                     .ok()
@@ -211,11 +246,12 @@ impl ObservationState {
             {
                 continue;
             }
-            let (after, after_cov) = read_bounded_snapshot(&abs_path);
-            let before = obs
-                .before
-                .map_or(FileSnapshot::Missing, Arc::unwrap_or_clone);
-            let after = after.unwrap_or(FileSnapshot::Missing);
+            let (after_obs, after_cov) = read_bounded_snapshot(&abs_path);
+            if after_obs.is_ignored_file_kind() {
+                continue;
+            }
+            let before = obs.before.into_file_snapshot();
+            let after = after_obs.into_file_snapshot();
             let mut coverage = obs.coverage.merge(after_cov);
             if obs.keys.iter().any(|k| conflicted.contains(k)) {
                 coverage = coverage.merge(CoverageStatus::Partial {
@@ -401,19 +437,58 @@ pub(crate) fn resolve_canonical_path(path: &Path) -> PathBuf {
     resolved
 }
 
-fn read_bounded_snapshot(path: &Path) -> (Option<FileSnapshot>, CoverageStatus) {
+fn is_non_regular_open_error(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        matches!(
+            err.raw_os_error(),
+            Some(libc::ELOOP | libc::ENXIO | libc::EISDIR)
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = err;
+        false
+    }
+}
+
+fn read_bounded_snapshot(path: &Path) -> (ObservedSnapshot, CoverageStatus) {
+    // Check lstat first so symlinks, directories, FIFOs, sockets, and device nodes
+    // are classified as non-regular without opening them.
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !meta.file_type().is_file() {
+                return (ObservedSnapshot::NonRegular, CoverageStatus::Complete);
+            }
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return (ObservedSnapshot::Missing, CoverageStatus::Complete);
+        }
+        Err(err) => {
+            return (
+                ObservedSnapshot::Unavailable,
+                CoverageStatus::MissingBaseline {
+                    reason: err.to_string(),
+                },
+            );
+        }
+    }
+
     let opened = open_observed_file(path).and_then(|file| {
         let metadata = file.metadata()?;
         Ok((file, metadata))
     });
-    let (file, meta) = match opened {
+    let (mut file, meta) = match opened {
         Ok(opened) => opened,
         Err(err) if err.kind() == ErrorKind::NotFound => {
-            return (Some(FileSnapshot::Missing), CoverageStatus::Complete);
+            return (ObservedSnapshot::Missing, CoverageStatus::Complete);
+        }
+        Err(err) if is_non_regular_open_error(&err) => {
+            return (ObservedSnapshot::NonRegular, CoverageStatus::Complete);
         }
         Err(err) => {
             return (
-                None,
+                ObservedSnapshot::Unavailable,
                 CoverageStatus::MissingBaseline {
                     reason: err.to_string(),
                 },
@@ -421,11 +496,38 @@ fn read_bounded_snapshot(path: &Path) -> (Option<FileSnapshot>, CoverageStatus) 
         }
     };
     if !meta.file_type().is_file() {
-        return (None, CoverageStatus::Complete);
+        return (ObservedSnapshot::NonRegular, CoverageStatus::Complete);
     }
+
+    // Sniff the leading bytes BEFORE applying MAX_CAPTURE_FILE_BYTES so large binaries
+    // (compiled executables, SQLite databases/WALs, archives, etc.) are ignored rather
+    // than reported as partial size-limit captures.
+    let mut prefix = Vec::with_capacity((meta.len() as usize).min(FileSnapshot::BINARY_SNIFF_LEN));
+    if let Err(err) = (&mut file)
+        .take(FileSnapshot::BINARY_SNIFF_LEN as u64)
+        .read_to_end(&mut prefix)
+    {
+        return (
+            ObservedSnapshot::Unavailable,
+            CoverageStatus::MissingBaseline {
+                reason: err.to_string(),
+            },
+        );
+    }
+    let prefix_reached_eof = prefix.len() < FileSnapshot::BINARY_SNIFF_LEN;
+    if FileSnapshot::is_binary_prefix(&prefix, prefix_reached_eof) {
+        return (ObservedSnapshot::Binary, CoverageStatus::Complete);
+    }
+    if prefix_reached_eof {
+        return (
+            ObservedSnapshot::Text(Arc::new(FileSnapshot::Present(prefix))),
+            CoverageStatus::Complete,
+        );
+    }
+
     if meta.len() > MAX_CAPTURE_FILE_BYTES {
         return (
-            None,
+            ObservedSnapshot::Unavailable,
             CoverageStatus::Partial {
                 reason: format!(
                     "file exceeds {MAX_CAPTURE_FILE_BYTES}-byte capture limit ({} bytes)",
@@ -434,22 +536,27 @@ fn read_bounded_snapshot(path: &Path) -> (Option<FileSnapshot>, CoverageStatus) 
             },
         );
     }
-    let mut bytes = Vec::new();
-    match file
-        .take(MAX_CAPTURE_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-    {
-        Ok(len) if len as u64 <= MAX_CAPTURE_FILE_BYTES => {
-            (Some(FileSnapshot::Present(bytes)), CoverageStatus::Complete)
+    let remaining_cap = (MAX_CAPTURE_FILE_BYTES as usize - prefix.len()) + 1;
+    let mut bytes = prefix;
+    match file.take(remaining_cap as u64).read_to_end(&mut bytes) {
+        Ok(_) if bytes.len() as u64 <= MAX_CAPTURE_FILE_BYTES => {
+            if FileSnapshot::is_binary(&bytes) {
+                (ObservedSnapshot::Binary, CoverageStatus::Complete)
+            } else {
+                (
+                    ObservedSnapshot::Text(Arc::new(FileSnapshot::Present(bytes))),
+                    CoverageStatus::Complete,
+                )
+            }
         }
         Ok(_) => (
-            None,
+            ObservedSnapshot::Unavailable,
             CoverageStatus::Partial {
                 reason: format!("file exceeds {MAX_CAPTURE_FILE_BYTES}-byte capture limit"),
             },
         ),
         Err(err) => (
-            None,
+            ObservedSnapshot::Unavailable,
             CoverageStatus::MissingBaseline {
                 reason: err.to_string(),
             },

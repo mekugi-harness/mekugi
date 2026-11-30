@@ -123,3 +123,53 @@ async fn storage_failure_surfaces_explicitly_without_publishing() {
         .expect_err("storage failure must surface explicitly");
     assert!(matches!(err, ChangeHistoryError::Storage(_)));
 }
+
+#[tokio::test]
+async fn skips_binary_and_non_regular_files_without_snapshotting() {
+    let dir = TempDir::new().expect("tempdir");
+    let ws = dir.path().join("ws");
+    let store_dir = dir.path().join("store");
+    fs::create_dir_all(&ws).expect("ws");
+
+    let bin_path = ws.join("data.bin");
+    let subdir = ws.join("dir");
+    let text_path = ws.join("note.txt");
+    fs::create_dir_all(&subdir).expect("subdir");
+    fs::write(&bin_path, b"\x00\x01before").expect("write bin");
+
+    let bin_uri = PathUri::from(AbsolutePathBuf::try_from(bin_path.clone()).expect("abs bin"));
+    let dir_uri = PathUri::from(AbsolutePathBuf::try_from(subdir.clone()).expect("abs dir"));
+    let text_uri = PathUri::from(AbsolutePathBuf::try_from(text_path.clone()).expect("abs text"));
+    let candidates = vec![bin_uri, dir_uri, text_uri];
+
+    let capture = ApplyPatchCapture::capture_baselines(LOCAL_FS.as_ref(), &candidates).await;
+    fs::write(&bin_path, b"\x00\x01after").expect("mutate bin");
+    fs::write(&text_path, b"hello\n").expect("write text");
+
+    let record = capture
+        .persist_to_dir(
+            LOCAL_FS.as_ref(),
+            &store_dir,
+            &candidates,
+            /*delta*/ None,
+            ChangeMetadata {
+                thread_id: "thread-1".to_string(),
+                session_id: "sess-1".to_string(),
+                turn_id: "turn-1".to_string(),
+                call_id: "call-bin-filter".to_string(),
+                author: None,
+                source_kind: ChangeSourceKind::ApplyPatch,
+                workspace_root: ws,
+                created_at: 1_700_000_000,
+                exit_code: Some(0),
+                summary: Some("apply_patch".to_string()),
+                claim_key: None,
+            },
+        )
+        .await
+        .expect("persist")
+        .expect("text change persisted");
+
+    assert_eq!(record.files.len(), 1);
+    assert_eq!(record.files[0].rel_path, "note.txt");
+}

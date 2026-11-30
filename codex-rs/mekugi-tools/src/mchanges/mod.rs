@@ -313,6 +313,21 @@ fn run_list(
                 continue;
             }
         }
+        let file_paths = match store.get_record(&entry.id) {
+            Ok(record) => {
+                let paths: Vec<String> = record
+                    .files
+                    .into_iter()
+                    .filter(|file| !file.is_binary())
+                    .map(|file| file.rel_path)
+                    .collect();
+                if paths.is_empty() {
+                    continue;
+                }
+                paths
+            }
+            Err(_) => entry.file_paths,
+        };
         let exit_suffix = match entry.exit_code {
             Some(code) if code != 0 => format!(" exit={code}"),
             _ => String::new(),
@@ -327,8 +342,8 @@ fn run_list(
             "{}\t{}\t{} files{exit_suffix}{incomplete}\t{}",
             entry.id,
             entry.source_kind.label(),
-            entry.file_paths.len(),
-            entry.file_paths.join(", ")
+            file_paths.len(),
+            file_paths.join(", ")
         );
     }
     if stdout.is_empty() {
@@ -384,12 +399,13 @@ fn run_review(
     };
     // Default history/diff excludes ephemeral (/tmp) files; explicit ID selection
     // (e.g. clicking a transcript change ID) shows all files including ephemeral ones.
-    if !explicit_ids {
-        for record in &mut records {
-            record.files.retain(|f| f.scope != ChangeScope::Ephemeral);
-        }
-        records.retain(|r| !r.files.is_empty());
+    // Binary file changes are always excluded from counting and display.
+    for record in &mut records {
+        record
+            .files
+            .retain(|f| !f.is_binary() && (explicit_ids || f.scope != ChangeScope::Ephemeral));
     }
+    records.retain(|r| !r.files.is_empty());
     if records.is_empty() {
         return ToolOutput {
             stdout: "No matching changes.\n".to_string(),

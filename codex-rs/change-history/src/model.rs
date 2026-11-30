@@ -219,13 +219,35 @@ pub enum FileSnapshot {
 }
 
 impl FileSnapshot {
+    /// Number of leading bytes inspected for NUL bytes when classifying text vs. binary.
+    pub const BINARY_SNIFF_LEN: usize = 8192;
+
     pub fn is_binary(bytes: &[u8]) -> bool {
         Self::decode_text(bytes).is_none()
     }
 
+    /// Classify a leading file byte slice as binary using the same cutoff as Self::decode_text.
+    ///
+    /// When is_eof is false, a trailing incomplete multi-byte UTF-8 sequence at the end of
+    /// prefix is tolerated because the caller only read a bounded prefix of a larger file.
+    pub fn is_binary_prefix(prefix: &[u8], is_eof: bool) -> bool {
+        let sample_len = prefix.len().min(Self::BINARY_SNIFF_LEN);
+        if prefix[..sample_len].contains(&0) {
+            return true;
+        }
+        match std::str::from_utf8(prefix) {
+            Ok(_) => false,
+            Err(err) => is_eof || err.error_len().is_some(),
+        }
+    }
+
+    pub fn is_binary_snapshot(&self) -> bool {
+        matches!(self, Self::Present(bytes) if Self::is_binary(bytes))
+    }
+
     /// Decode file bytes using the same text/binary cutoff as durable evidence.
     pub fn decode_text(bytes: &[u8]) -> Option<&str> {
-        let sample_len = bytes.len().min(8192);
+        let sample_len = bytes.len().min(Self::BINARY_SNIFF_LEN);
         if bytes[..sample_len].contains(&0) {
             return None;
         }
@@ -243,6 +265,18 @@ pub enum FileState {
         byte_len: u64,
         is_binary: bool,
     },
+}
+
+impl FileState {
+    pub fn is_binary(&self) -> bool {
+        matches!(
+            self,
+            Self::Present {
+                is_binary: true,
+                ..
+            }
+        )
+    }
 }
 
 /// High-level operation observed on a single path.
@@ -287,6 +321,12 @@ pub struct FileEvidence {
     pub coverage: CoverageStatus,
     #[serde(default)]
     pub scope: ChangeScope,
+}
+
+impl FileEvidence {
+    pub fn is_binary(&self) -> bool {
+        self.before.is_binary() || self.after.is_binary()
+    }
 }
 
 /// Attribution and context metadata for a [`ChangeRecord`].

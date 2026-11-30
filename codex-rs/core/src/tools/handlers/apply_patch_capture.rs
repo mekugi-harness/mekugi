@@ -26,6 +26,7 @@ use codex_change_history::FileSnapshot;
 use codex_change_history::PendingFileChange;
 use codex_change_history::classify_change_scope;
 use codex_exec_server::ExecutorFileSystem;
+use codex_exec_server::GetMetadataOptions;
 use codex_exec_server::ReadFileOptions;
 use codex_utils_path_uri::PathUri;
 
@@ -33,9 +34,32 @@ use crate::exec_env::change_history_dir;
 use crate::tools::runtimes::apply_patch::ApplyPatchRequest;
 use crate::tools::sandboxing::ToolCtx;
 
+#[derive(Clone)]
+enum CapturedSnapshot {
+    Missing,
+    Text(FileSnapshot),
+    Binary,
+    NonRegular,
+    Unavailable,
+}
+
+impl CapturedSnapshot {
+    fn is_ignored_file_kind(&self) -> bool {
+        matches!(self, Self::Binary | Self::NonRegular)
+    }
+
+    fn into_file_snapshot(self) -> FileSnapshot {
+        match self {
+            Self::Text(snap) => snap,
+            Self::Missing | Self::Unavailable => FileSnapshot::Missing,
+            Self::Binary | Self::NonRegular => unreachable!(),
+        }
+    }
+}
+
 /// Pre-edit baseline capture held across an `apply_patch` execution.
 pub(crate) struct ApplyPatchCapture {
-    baselines: HashMap<PathUri, (FileSnapshot, CoverageStatus)>,
+    baselines: HashMap<PathUri, (CapturedSnapshot, CoverageStatus)>,
 }
 
 impl ApplyPatchCapture {
@@ -151,15 +175,23 @@ impl ApplyPatchCapture {
 
         let mut pending_files = Vec::new();
         for path in all_paths.values() {
-            let (before, before_cov) = self.baselines.get(path).cloned().unwrap_or_else(|| {
+            let (before_obs, before_cov) = self.baselines.get(path).cloned().unwrap_or_else(|| {
                 (
-                    FileSnapshot::Missing,
+                    CapturedSnapshot::Unavailable,
                     CoverageStatus::MissingBaseline {
                         reason: "path was not in pre-edit candidate set".to_string(),
                     },
                 )
             });
-            let (after, after_cov) = read_snapshot(fs, path).await;
+            if before_obs.is_ignored_file_kind() {
+                continue;
+            }
+            let (after_obs, after_cov) = read_snapshot(fs, path).await;
+            if after_obs.is_ignored_file_kind() {
+                continue;
+            }
+            let before = before_obs.into_file_snapshot();
+            let after = after_obs.into_file_snapshot();
             let moved_from = moved_from_by_dest.get(path).cloned();
 
             if before == after && moved_from.is_none() {
@@ -199,17 +231,45 @@ impl ApplyPatchCapture {
 async fn read_snapshot(
     fs: &dyn ExecutorFileSystem,
     path: &PathUri,
-) -> (FileSnapshot, CoverageStatus) {
+) -> (CapturedSnapshot, CoverageStatus) {
+    match fs
+        .get_metadata(
+            path,
+            GetMetadataOptions {
+                follow_symlinks: false,
+            },
+            /*sandbox*/ None,
+        )
+        .await
+    {
+        Ok(meta) if !meta.is_file || meta.is_symlink => {
+            return (CapturedSnapshot::NonRegular, CoverageStatus::Complete);
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            return (CapturedSnapshot::Missing, CoverageStatus::Complete);
+        }
+        Err(_) => {}
+    }
     match fs
         .read_file(path, ReadFileOptions::default(), /*sandbox*/ None)
         .await
     {
-        Ok(bytes) => (FileSnapshot::Present(bytes), CoverageStatus::Complete),
+        Ok(bytes) => {
+            if FileSnapshot::is_binary(&bytes) {
+                (CapturedSnapshot::Binary, CoverageStatus::Complete)
+            } else {
+                (
+                    CapturedSnapshot::Text(FileSnapshot::Present(bytes)),
+                    CoverageStatus::Complete,
+                )
+            }
+        }
         Err(err) if err.kind() == ErrorKind::NotFound => {
-            (FileSnapshot::Missing, CoverageStatus::Complete)
+            (CapturedSnapshot::Missing, CoverageStatus::Complete)
         }
         Err(err) => (
-            FileSnapshot::Missing,
+            CapturedSnapshot::Unavailable,
             CoverageStatus::MissingBaseline {
                 reason: err.to_string(),
             },

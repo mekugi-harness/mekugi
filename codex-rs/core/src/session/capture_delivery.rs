@@ -67,7 +67,7 @@ pub(crate) async fn read_change_source(
         for record in &mut records {
             record
                 .files
-                .retain(|file| file.scope != ChangeScope::Ephemeral);
+                .retain(|file| !file.is_binary() && file.scope != ChangeScope::Ephemeral);
         }
         records.retain(|record| !record.files.is_empty());
         render_composed_change_source(&store, &records, crate::context_sources::MAX_SOURCE_BYTES)?

@@ -169,6 +169,9 @@ pub(crate) fn compose_transitions_with_continuity(
     let mut by_path: BTreeMap<PathBuf, (u64, ComposedFileTransition)> = BTreeMap::new();
     for record in ordered {
         for file in &record.files {
+            if file.is_binary() {
+                continue;
+            }
             let key = normalize_abs_path(&file.abs_path);
             if let Some(allowed) = &matched_abs
                 && !allowed.contains(&key)
@@ -177,6 +180,9 @@ pub(crate) fn compose_transitions_with_continuity(
             }
             let before = store.read_file_state(&record.id, &file.before)?;
             let after = store.read_file_state(&record.id, &file.after)?;
+            if before.is_binary_snapshot() || after.is_binary_snapshot() {
+                continue;
+            }
             let note = match &file.coverage {
                 CoverageStatus::Complete => None,
                 CoverageStatus::Partial { reason } => {
@@ -273,6 +279,9 @@ pub fn compose_diff(
 pub fn captured_diff_files(record: &ChangeRecord) -> impl Iterator<Item = Vec<&FileEvidence>> {
     let mut by_path = BTreeMap::<_, Vec<_>>::new();
     for file in &record.files {
+        if file.is_binary() {
+            continue;
+        }
         by_path
             .entry(normalize_abs_path(&file.abs_path))
             .or_default()
@@ -420,12 +429,15 @@ pub fn render_history(records: &[ChangeRecord], path_filters: &[String]) -> Stri
         let matched_files: Vec<_> = record
             .files
             .iter()
-            .filter(|f| match &matched_abs {
-                Some(allowed) => allowed.contains(&normalize_abs_path(&f.abs_path)),
-                None => true,
+            .filter(|f| {
+                !f.is_binary()
+                    && match &matched_abs {
+                        Some(allowed) => allowed.contains(&normalize_abs_path(&f.abs_path)),
+                        None => true,
+                    }
             })
             .collect();
-        if !path_filters.is_empty() && matched_files.is_empty() {
+        if matched_files.is_empty() {
             continue;
         }
         let exit_str = match record.metadata.exit_code {
