@@ -38,3 +38,11 @@ the repository-wide orphan check.
   removes stale candidates. Rerun checks after accepting a baseline.
 - Keep copy/state/bounds/interaction/PTY checks separate. Git attributes exempt only snapshot text
   from trailing-space/final-blank-row warnings; ordinary sources still use `git diff --check`.
+
+## Live Diff acceptance
+
+For terminal Live Diff changes, check layout, viewport behavior, and lifecycle
+separately from the golden baselines. Verify real PTY frames: the preview
+appears before host completion, follows new input, scrolls independently of the
+transcript, survives resize, and clears at settlement. Report any missing
+terminal coverage.

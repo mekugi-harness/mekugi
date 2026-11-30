@@ -32,7 +32,7 @@ Load a guide only when its operation applies; follow only pointers the change af
 | --- | --- |
 | Production design, implementation, refactoring, performance, or correctness review | CONTEXT-IMPLEMENTATION.md |
 | Owner lookup or boundary contracts | CONTEXT-MEKUGI.md |
-| Tests, assets, or validation selection | CONTEXT-TESTS.md |
+| Tests, assets, validation selection, or UI regression coverage | CONTEXT-TESTS.md |
 | Web UI appearance, interaction, or Session API browser delivery | mekugi-webui/DESIGN.md |
 | Terminal appearance, snapshot fixtures, or baseline checks/updates | docs/contributing/testing-snapshots.md |
 | Session inspection, replay, or live CPU/RAM profiling | docs/contributing/development.md |

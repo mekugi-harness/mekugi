@@ -39,27 +39,29 @@ the selected test file under
 `just webui-fmt` formats the browser sources with `bun fmt`, using the existing
 `.oxfmtrc.json` configuration. The assets host returns 503 until assets are built.
 
-After building assets, the opt-in browser fixtures exercise the actual UI,
-connector and server with controlled execution hosts:
+The opt-in browser fixtures use Chrome and `agent-browser` against the native
+runtime and connector with local mock providers. Build the assets with
+`just webui`, stage the runtime with `just build-native`, then run:
 
-```sh
-MEKUGI_TEST_WEBUI_BROWSER=1 just test \
-  ./mekugi-tui/apps/mekugi/internal/launch \
-  -run '^TestWebUI(BrowserMachines|SemanticBrowser)$'
+```bash
+tests=(
+  TestDetailLinksAndReferenceThroughNativeBrowser
+  TestWaitingEditsAndPermissionsThroughNativeBrowser
+  TestShellGuardBrowserAndTerminalNativeCodex
+)
+pattern="^($(IFS='|'; printf '%s' "${tests[*]}"))\$"
+PATH="$PWD/bin/native:$PATH" MEKUGI_TEST_WEBUI_BROWSER=1 \
+  just test ./mekugi-tui/apps/mekugi/internal/launch -tags=codex_e2e \
+  -run "$pattern" -count=1 -v
 ```
 
-They require Chrome and `agent-browser`; `MEKUGI_TEST_AGENT_BROWSER` may select an
-absolute executable. They cover machine isolation, reconnection, semantic controls,
-attached-input recovery and native continuation. Live-provider behavior and
-deployed TLS require separate checks.
-
-Run the session metrics and responsive Features checks independently of the
-file-details flow:
-
-```sh
-MEKUGI_TEST_WEBUI_BROWSER=1 just test \
-  ./mekugi-tui/apps/mekugi/internal/launch -run '^TestWebUIMetricsBrowser$'
-```
+`MEKUGI_BROWSER_FIXTURE` can select the `agent-browser` executable. Confirm a
+top-level `PASS` for each requested test, as release CI does. A skip or an
+unmatched selector is missing coverage even if Go exits successfully. These
+fixtures cover Details/Reference, queued input and permissions, and shell
+approval across clients. They do not replace the
+[rendered UI checks](../../mekugi-webui/DESIGN.md#rendered-verification),
+live-provider checks, or deployed TLS checks.
 
 The build, test, lint, generation, and snapshot recipes load
 `mekugi-tui/go.work`. For raw Go commands, run inside `mekugi-tui/` or set

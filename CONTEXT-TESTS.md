@@ -39,6 +39,11 @@ just test ./mekugi-tui/backends/codex/appserver \
 
 ## Coverage & static checks
 
+- **UI regressions**: Both the terminal and browser UIs require checked-in
+  golden baselines from their actual renderers. Add or extend baseline coverage
+  for new or changed presentation and reproduce each visual regression in a
+  baseline check. Review rendered differences before accepting updates; keep
+  interaction checks separate.
 - **Native vs Go E2E**: when moving behavior to `codex-rs` or adding a native-binary Go E2E test, check Rust coverage first. Put native behavior tests in Rust and keep Go E2E only for distinct Go-side integration.
 - **Static checks**:
   - `just docs-check`: checks Markdown links and anchors (also in pre-commit).

@@ -64,14 +64,18 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 - Discard superseded reads silently; show only current failures. Key reads by source identity
   (attachment, revision, index), not wrapper objects.
 - Loading/busy states take no in-flow row; preserve reading anchor and focus as content arrives.
-- Every change must work in light and dark palettes with ≥4.5:1 text contrast (including syntax on
-  tinted diff rows, checked by `TestWebUIBrowserDiffs`). CSS sets dark ground before script runs to
-  prevent light flash.
+- Verify at least 4.5:1 text contrast in both palettes, including syntax on
+  tinted diff rows. CSS sets dark ground before script runs to prevent light
+  flash.
 
 ## Rendered verification
 
-Source review does not prove layout. Build with `just webui`, then run tests in
-`mekugi-tui/apps/mekugi/internal/launch` with `MEKUGI_TEST_WEBUI_BROWSER=1` and `MEKUGI_TEST_WEBUI_ARTIFACTS=<dir>`
-across affected viewports (desktop 1280px, tablet, phone 390px), light/dark themes, and realistic
-long content. Measure geometry with `getBoundingClientRect`; verify delayed refreshes retain old
-content; check uncovered surfaces (e.g. preset dialog) directly before calling them done.
+Use the [native browser fixtures](../docs/contributing/development.md#build-and-test)
+and compare golden renders across affected viewports (desktop 1280px, tablet,
+phone 390px), light and dark palettes, and realistic long content. Measure
+geometry with `getBoundingClientRect` and verify delayed refreshes retain old
+content. Check session metrics and responsive Features independently of file
+Details. Verify affected controls, attached-input recovery, and native
+continuation separately from appearance. Where no fixture exercises an
+affected surface, check it directly in the browser and report the missing
+automated coverage.
