@@ -16,9 +16,11 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandanalysis/shellsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
+	"mvdan.cc/sh/v3/syntax"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
@@ -2114,30 +2116,57 @@ func directSearchLabel(query string, targets []string, workDir string) string {
 }
 
 func directSearchExitOneIsNoMatch(source string) bool {
-	fields := strings.Fields(source)
-	i := 0
-	for i < len(fields) {
-		token := fields[i]
-		if token == "env" || token == "command" || token == "--" {
-			i++
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
+	if err != nil || file == nil || len(file.Stmts) == 0 {
+		return false
+	}
+	stmt := file.Stmts[len(file.Stmts)-1]
+	for stmt != nil {
+		if unwrapped := shellsyntax.UnwrapTimeout(stmt); unwrapped != stmt {
+			stmt = unwrapped
 			continue
 		}
-		if strings.Contains(token, "=") && !strings.HasPrefix(token, "-") {
-			i++
+		if unwrapped := shellsyntax.UnwrapEnv(stmt); unwrapped != stmt {
+			stmt = unwrapped
 			continue
 		}
 		break
 	}
-	if i >= len(fields) {
+	if stmt == nil {
 		return false
 	}
-	cmd := filepath.Base(fields[i])
-	switch cmd {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	words := call.Args
+	for len(words) > 0 {
+		word, ok := shellsyntax.Literal(words[0])
+		if !ok {
+			return false
+		}
+		if word == "command" || word == "--" {
+			words = words[1:]
+			continue
+		}
+		break
+	}
+	if len(words) == 0 {
+		return false
+	}
+	first, ok := shellsyntax.Literal(words[0])
+	if !ok {
+		return false
+	}
+	switch shellsyntax.CommandName(first) {
 	case "rg", "grep", "egrep", "fgrep", "ag", "ack", "pt", "rga":
 		return true
 	case "git":
-		for j := i + 1; j < len(fields); j++ {
-			arg := fields[j]
+		for _, argWord := range words[1:] {
+			arg, ok := shellsyntax.Literal(argWord)
+			if !ok {
+				return false
+			}
 			if arg == "grep" {
 				return true
 			}

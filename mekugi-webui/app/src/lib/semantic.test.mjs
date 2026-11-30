@@ -1809,6 +1809,7 @@ test("shell preview settlement distinguishes missing from failed and empty patch
     },
   });
   assert.equal(find({ itemId: "complete-call" })?.Complete, true);
+  const revBeforeSettle = find({ itemId: "complete-call" })?.Revision;
   machine.emitNotification({
     method: "item/completed",
     params: {
@@ -1825,6 +1826,7 @@ test("shell preview settlement distinguishes missing from failed and empty patch
   await new Promise(setImmediate);
   assert.equal(find({ itemId: "complete-call" })?.Complete, true);
   assert.equal(find({ itemId: "complete-call" })?.Settling, false);
+  assert.equal(find({ itemId: "complete-call" })?.Revision, revBeforeSettle);
 
   for (const { threadId, turnId, itemId } of [sample, failed]) {
     machine.emitNotification({

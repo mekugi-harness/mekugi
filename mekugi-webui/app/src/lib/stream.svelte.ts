@@ -1025,6 +1025,7 @@ export class Stream {
   #hiddenEntries = $state(0);
   #liveItemIds = new Set<string>();
   #settledPreviews = new Set<string>();
+  #previewRevisions = new Map<string, number>();
   #hooks: HookRecord[] = [];
   #hooksByThread: HookCache;
   #hookSeq = 0;
@@ -1359,6 +1360,7 @@ export class Stream {
     this.#turns = (thread.turns ?? []).map((t) => ({ ...t, items: [...t.items] }));
     this.#liveItemIds.clear();
     this.#settledPreviews.clear();
+    this.#previewRevisions.clear();
     if (this.#hooks.some((h) => h.run.status === "running")) {
       this.#hooks = this.#hooks.filter((h) => h.run.status !== "running");
       if (this.#machine && this.#id) {
@@ -1712,10 +1714,18 @@ export class Stream {
     };
     const previous = this.live.find((edit) => edit.ID === key);
     if (previous?.Settling) return;
-    if (previous?.Complete && !reopenComplete && samePreviewFiles(previous.Files, preview.Files))
-      return;
+    const filesChanged = !previous || !samePreviewFiles(previous.Files, preview.Files);
+    if (previous?.Complete && !reopenComplete && !filesChanged) return;
+    const revision =
+      filesChanged || !previous
+        ? (this.#previewRevisions.get(key) ?? 0) + 1
+        : (previous.Revision ?? this.#previewRevisions.get(key) ?? 1);
+    this.#previewRevisions.set(key, revision);
     this.#settledPreviews.delete(key);
-    this.live = [...this.live.filter((edit) => edit.ID !== key), preview].slice(-16);
+    this.live = [
+      ...this.live.filter((edit) => edit.ID !== key),
+      { ...preview, Revision: revision },
+    ].slice(-16);
   }
 
   #updateShellSample(sample: CommandExecutionChangesUpdatedNotification): void {
@@ -2469,6 +2479,7 @@ export class Stream {
     this.#machine = undefined;
     this.#liveItemIds.clear();
     this.#settledPreviews.clear();
+    this.#previewRevisions.clear();
     this.#hooks = [];
     this.#stopNotifications?.();
     this.#stopNotifications = undefined;

@@ -142,6 +142,26 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 	if !findVal.Failed || findVal.NoMatch() {
 		t.Fatalf("expected failed find exit 1 to stay Failed (not NoMatch), got %+v", findVal)
 	}
+	// Quoted grep-family executable ("rg") exiting 1 with empty output is still NoMatch.
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"quoted-rg","type":"commandExecution",
+		"command":"\"rg\" nonexistent_needle AGENTS.md",
+		"cwd":"/tmp/ws","status":"failed","exitCode":1,"aggregatedOutput":"",
+		"display":{
+			"script":"\"rg\" nonexistent_needle AGENTS.md",
+			"segments":[],
+			"stepKinds":["search"],
+			"stepSubjects":["nonexistent_needle AGENTS.md"],
+			"stepDetails":[{"type":"search","query":"nonexistent_needle","targets":["AGENTS.md"]}]
+		}
+	}}`)
+	evQuoted := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 7
+	})
+	quotedVal := evQuoted.Frame.Main.Entries[6].Values[0]
+	if quotedVal.Failed || !quotedVal.NoMatch() {
+		t.Fatalf("expected quoted \"rg\" exit 1 to be non-failed NoMatch, got %+v", quotedVal)
+	}
 }
 
 func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) {
