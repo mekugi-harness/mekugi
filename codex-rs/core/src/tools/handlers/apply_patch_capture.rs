@@ -232,17 +232,13 @@ async fn read_snapshot(
     fs: &dyn ExecutorFileSystem,
     path: &PathUri,
 ) -> (CapturedSnapshot, CoverageStatus) {
+    // Follow symlinks here to match apply_patch's write target when a symlink is permitted;
+    // non-regular targets (directories, FIFOs, sockets, devices) still report !meta.is_file.
     match fs
-        .get_metadata(
-            path,
-            GetMetadataOptions {
-                follow_symlinks: false,
-            },
-            /*sandbox*/ None,
-        )
+        .get_metadata(path, GetMetadataOptions::default(), /*sandbox*/ None)
         .await
     {
-        Ok(meta) if !meta.is_file || meta.is_symlink => {
+        Ok(meta) if !meta.is_file => {
             return (CapturedSnapshot::NonRegular, CoverageStatus::Complete);
         }
         Ok(_) => {}

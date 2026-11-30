@@ -40,8 +40,12 @@ git diff rust-v0.172.0 HEAD
   are excluded from `--mine` and agent handoffs. On Linux, Git worktree
   operations and Git restores are recorded as VCS diagnostics, not authored
   edits. Saved Diff also excludes worktree-only setup and cleanup when older
-  sessions reopen, but retains captures with unrelated writes. Older runtimes
-  reject indexes containing the `user_shell` source kind.
+  sessions reopen, but retains captures with unrelated writes. Binary files
+  (including >8 MiB binaries) and non-regular files (symlinks, directories,
+  FIFOs, sockets, and device nodes) are excluded from snapshotting, counting,
+  and review, and retained binary evidence is omitted from diffs, summaries,
+  listings, and Saved Diff. Older runtimes reject indexes containing the
+  `user_shell` source kind.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Its path-scoped revert and apply preserve unrelated edits and

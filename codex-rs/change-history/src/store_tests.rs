@@ -1235,4 +1235,23 @@ fn retained_binary_files_are_excluded_from_diff_summary_stats_and_history() {
     assert!(history.contains("notes.txt"), "{history}");
     assert!(!history.contains("logs.sqlite-shm"), "{history}");
     assert!(!history.contains("app.bin"), "{history}");
+
+    // Reverting a retained mixed record must still undo its binary file rather than silently
+    // performing a partial undo.
+    let bin_path = ws.join("app.bin");
+    let text_path = ws.join("notes.txt");
+    fs::write(&bin_path, b"\x7fELF\x02\x01\x01\x00").expect("write bin");
+    fs::write(&text_path, b"hello\n").expect("write text");
+    let outcome = store
+        .mutate_workspace(
+            crate::MutationDirection::Revert,
+            &[records[1].id.clone()],
+            &[],
+            "t1",
+            "sess",
+        )
+        .expect("revert retained mixed record");
+    assert!(!bin_path.exists(), "retained binary file must be reverted");
+    assert!(!text_path.exists(), "retained text file must be reverted");
+    assert_eq!(outcome.affected_paths.len(), 2);
 }

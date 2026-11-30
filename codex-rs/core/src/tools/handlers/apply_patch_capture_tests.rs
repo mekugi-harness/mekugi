@@ -173,3 +173,50 @@ async fn skips_binary_and_non_regular_files_without_snapshotting() {
     assert_eq!(record.files.len(), 1);
     assert_eq!(record.files[0].rel_path, "note.txt");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn captures_regular_text_edit_through_permitted_symlink() {
+    let dir = TempDir::new().expect("tempdir");
+    let ws = dir.path().join("ws");
+    let store_dir = dir.path().join("store");
+    fs::create_dir_all(&ws).expect("ws");
+
+    let target = ws.join("config.local.toml");
+    let link = ws.join("config.toml");
+    fs::write(&target, b"mode = \"old\"\n").expect("write target");
+    std::os::unix::fs::symlink(&target, &link).expect("symlink");
+
+    let link_uri = PathUri::from(AbsolutePathBuf::try_from(link.clone()).expect("abs link"));
+    let candidates = vec![link_uri];
+
+    let capture = ApplyPatchCapture::capture_baselines(LOCAL_FS.as_ref(), &candidates).await;
+    fs::write(&link, b"mode = \"new\"\n").expect("write through symlink");
+
+    let record = capture
+        .persist_to_dir(
+            LOCAL_FS.as_ref(),
+            &store_dir,
+            &candidates,
+            /*delta*/ None,
+            ChangeMetadata {
+                thread_id: "thread-1".to_string(),
+                session_id: "sess-1".to_string(),
+                turn_id: "turn-1".to_string(),
+                call_id: "call-symlink-edit".to_string(),
+                author: None,
+                source_kind: ChangeSourceKind::ApplyPatch,
+                workspace_root: ws,
+                created_at: 1_700_000_000,
+                exit_code: Some(0),
+                summary: Some("apply_patch".to_string()),
+                claim_key: None,
+            },
+        )
+        .await
+        .expect("persist")
+        .expect("edit through symlink must be captured");
+
+    assert_eq!(record.files.len(), 1);
+    assert_eq!(record.files[0].rel_path, "config.toml");
+}

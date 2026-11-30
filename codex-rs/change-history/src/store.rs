@@ -270,6 +270,25 @@ impl ChangeHistoryStore {
         Ok(records)
     }
 
+    /// Load records for already-known IDs under a single shared lock without re-reading
+    /// `index.json`, omitting any individual record that is missing or corrupt.
+    pub fn read_records_best_effort(
+        &self,
+        ids: &[ChangeId],
+    ) -> Result<BTreeMap<ChangeId, ChangeRecord>, ChangeHistoryError> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let _lock = self.acquire_shared_lock()?;
+        let mut records = BTreeMap::new();
+        for id in ids {
+            if let Ok(record) = self.read_record_unlocked(id) {
+                records.insert(id.clone(), record);
+            }
+        }
+        Ok(records)
+    }
+
     /// Read and integrity-check a persisted [`FileState`] back into raw bytes.
     pub fn read_file_state(
         &self,

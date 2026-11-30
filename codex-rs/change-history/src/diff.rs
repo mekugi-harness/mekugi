@@ -169,7 +169,7 @@ pub(crate) fn compose_transitions_with_continuity(
     let mut by_path: BTreeMap<PathBuf, (u64, ComposedFileTransition)> = BTreeMap::new();
     for record in ordered {
         for file in &record.files {
-            if file.is_binary() {
+            if !require_continuity && file.is_binary() {
                 continue;
             }
             let key = normalize_abs_path(&file.abs_path);
@@ -180,7 +180,7 @@ pub(crate) fn compose_transitions_with_continuity(
             }
             let before = store.read_file_state(&record.id, &file.before)?;
             let after = store.read_file_state(&record.id, &file.after)?;
-            if before.is_binary_snapshot() || after.is_binary_snapshot() {
+            if !require_continuity && (before.is_binary_snapshot() || after.is_binary_snapshot()) {
                 continue;
             }
             let note = match &file.coverage {
