@@ -154,3 +154,93 @@ fn format_many_truncates_oversized_first_note_on_utf8_boundary() {
     assert!(multi_suffix.len() <= MAX_INCOMPLETE_SUFFIX_BYTES);
     assert!(multi_suffix.ends_with("... (+2 more)"));
 }
+
+#[test]
+fn format_many_keeps_all_notes_fitting_exact_byte_budget_without_false_overflow() {
+    let two_notes = ToolChangeNotice {
+        change_id: "amber1".to_string(),
+        incomplete_notes: vec!["a".repeat(480), "b".repeat(10)],
+    };
+    let formatted_two = two_notes.format_notice();
+    let (_, two_suffix) = formatted_two
+        .split_once('\n')
+        .expect("expected incomplete suffix line");
+    let expected_two = format!(
+        "Capture incomplete: {}; {}",
+        "a".repeat(480),
+        "b".repeat(10)
+    );
+    assert_eq!(expected_two.len(), MAX_INCOMPLETE_SUFFIX_BYTES);
+    assert_eq!(two_suffix, expected_two);
+
+    let three_notes = ToolChangeNotice {
+        change_id: "amber2".to_string(),
+        incomplete_notes: vec!["x".repeat(240), "y".repeat(240), "z".repeat(8)],
+    };
+    let formatted_three = three_notes.format_notice();
+    let (_, three_suffix) = formatted_three
+        .split_once('\n')
+        .expect("expected incomplete suffix line");
+    let expected_three = format!(
+        "Capture incomplete: {}; {}; {}",
+        "x".repeat(240),
+        "y".repeat(240),
+        "z".repeat(8)
+    );
+    assert_eq!(expected_three.len(), MAX_INCOMPLETE_SUFFIX_BYTES);
+    assert_eq!(three_suffix, expected_three);
+
+    let exact_max_notes = ToolChangeNotice {
+        change_id: "amber3".to_string(),
+        incomplete_notes: (1..=MAX_INCOMPLETE_NOTES)
+            .map(|idx| format!("\"f{idx}.rs\": reason {idx}"))
+            .collect(),
+    };
+    let formatted_max = exact_max_notes.format_notice();
+    assert!(!formatted_max.contains("more)"));
+    assert!(formatted_max.contains("\"f5.rs\": reason 5"));
+}
+
+#[test]
+fn format_many_truncates_first_note_at_overflow_reserve_boundary() {
+    let second = "b".repeat(100);
+
+    // 20 (prefix) + 477 (note0) + 15 ("; ... (+1 more)") == 512 -> note0 fits intact.
+    let fits_intact = ToolChangeNotice {
+        change_id: "amber1".to_string(),
+        incomplete_notes: vec!["a".repeat(477), second.clone()],
+    };
+    let formatted_intact = fits_intact.format_notice();
+    let (_, suffix_intact) = formatted_intact
+        .split_once('\n')
+        .expect("expected incomplete suffix line");
+    assert_eq!(suffix_intact.len(), MAX_INCOMPLETE_SUFFIX_BYTES);
+    assert_eq!(
+        suffix_intact,
+        format!("Capture incomplete: {}; ... (+1 more)", "a".repeat(477))
+    );
+
+    // 478 and 479 bytes exceed 512 with "; ... (+1 more)" reserved; note0 must actually be
+    // truncated rather than gluing "... (+1 more)" onto an untruncated note without "; ".
+    for len in [478usize, 479] {
+        let note0 = "a".repeat(len);
+        let notice = ToolChangeNotice {
+            change_id: "amber2".to_string(),
+            incomplete_notes: vec![note0.clone(), second.clone()],
+        };
+        let formatted = notice.format_notice();
+        let (_, suffix) = formatted
+            .split_once('\n')
+            .expect("expected incomplete suffix line");
+        assert!(suffix.len() <= MAX_INCOMPLETE_SUFFIX_BYTES);
+        assert!(suffix.ends_with("... (+1 more)"));
+        let rendered_prefix = suffix
+            .strip_prefix("Capture incomplete: ")
+            .and_then(|s| s.strip_suffix("... (+1 more)"))
+            .expect("expected truncated prefix with overflow tail");
+        assert!(
+            rendered_prefix.len() < note0.len(),
+            "expected first note of len {len} to be truncated, got {rendered_prefix:?}"
+        );
+    }
+}

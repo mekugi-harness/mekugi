@@ -722,7 +722,7 @@ fn test_change_record(
 ) -> codex_change_history::ChangeRecord {
     codex_change_history::ChangeRecord {
         schema_version: 1,
-        id: codex_change_history::ChangeId::new("amber", 1).expect("valid change id"),
+        id: codex_change_history::ChangeId::new("a", 1).expect("valid change id"),
         sequence: 1,
         recorded_at_ms: Some(1_700_000_000_000),
         metadata: codex_change_history::ChangeMetadata {
@@ -861,4 +861,53 @@ fn tool_change_notice_bounds_many_distinct_per_file_reasons_when_formatted() {
     assert!(suffix.contains("\"f5.rs\": unreadable baseline #5"));
     assert!(!suffix.contains("\"f6.rs\":"));
     assert!(suffix.ends_with("; ... (+7 more)"));
+}
+
+#[test]
+fn exec_command_code_mode_result_exposes_grouped_capture_incomplete_warnings() {
+    let record = test_change_record(vec![
+        test_file_evidence(
+            "one.txt",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "file exceeds 8388608-byte capture limit (9000000 bytes)".to_string(),
+            },
+        ),
+        test_file_evidence(
+            "two.txt",
+            codex_change_history::CoverageStatus::Partial {
+                reason: "file exceeds 8388608-byte capture limit (9000000 bytes)".to_string(),
+            },
+        ),
+        test_file_evidence("index.txt", codex_change_history::CoverageStatus::Complete),
+    ]);
+    let notice = tool_change_notice_from_record(&record).expect("authored record produces notice");
+    let output = ExecCommandToolOutput {
+        event_call_id: "call-shell".to_string(),
+        chunk_id: "chunk1".to_string(),
+        wall_time: Duration::from_millis(50),
+        raw_output: CapturedStream {
+            text: "ok\n".to_string(),
+            omitted_bytes: 0,
+        },
+        truncation_policy: TruncationPolicy::Tokens(4000),
+        max_output_tokens: None,
+        process_id: None,
+        exit_code: Some(0),
+        original_token_count: Some(1),
+        hook_command: None,
+        tool_cwd: None,
+        truncated_output_dir: None,
+        change_notice: Some(notice),
+    };
+    let payload = ToolPayload::Function {
+        arguments: "{}".to_string(),
+    };
+    let code_mode = output.code_mode_result(&payload);
+    assert_eq!(code_mode["change_id"], serde_json::json!("amber1"));
+    assert_eq!(
+        code_mode["capture_incomplete"],
+        serde_json::json!([
+            "file exceeds 8388608-byte capture limit (9000000 bytes) (2 files: \"one.txt\", \"two.txt\")"
+        ])
+    );
 }

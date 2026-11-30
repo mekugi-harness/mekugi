@@ -57,19 +57,42 @@ impl ToolChangeNotice {
     }
 }
 
+fn overflow_suffix_len(omitted: usize) -> usize {
+    // Byte length of "; ... (+{omitted} more)".
+    let digits = usize::try_from(omitted.checked_ilog10().unwrap_or(0)).unwrap_or(0) + 1;
+    "; ... (+".len() + digits + " more)".len()
+}
+
 fn format_incomplete_suffix(incomplete: &[&str]) -> String {
     let total = incomplete.len();
+    if total == 0 {
+        return String::new();
+    }
+    if total <= MAX_INCOMPLETE_NOTES {
+        let full_len = CAPTURE_INCOMPLETE_PREFIX.len()
+            + incomplete.iter().map(|note| note.len()).sum::<usize>()
+            + "; ".len() * (total - 1);
+        if full_len <= MAX_INCOMPLETE_SUFFIX_BYTES {
+            let mut line = String::with_capacity(full_len);
+            line.push_str(CAPTURE_INCOMPLETE_PREFIX);
+            for (idx, note) in incomplete.iter().enumerate() {
+                if idx > 0 {
+                    line.push_str("; ");
+                }
+                line.push_str(note);
+            }
+            return line;
+        }
+    }
+
     let mut line = String::from(CAPTURE_INCOMPLETE_PREFIX);
     let mut included = 0;
 
-    for (idx, note) in incomplete.iter().enumerate() {
-        if included == MAX_INCOMPLETE_NOTES {
-            break;
-        }
+    for (idx, note) in incomplete.iter().take(MAX_INCOMPLETE_NOTES).enumerate() {
         let sep = if included == 0 { "" } else { "; " };
         let remaining_after = total - (idx + 1);
         let overflow_reserve = if remaining_after > 0 {
-            format!("; ... (+{remaining_after} more)").len()
+            overflow_suffix_len(remaining_after)
         } else {
             0
         };
@@ -87,7 +110,8 @@ fn format_incomplete_suffix(incomplete: &[&str]) -> String {
             };
             let max_note_bytes = MAX_INCOMPLETE_SUFFIX_BYTES
                 .saturating_sub(line.len())
-                .saturating_sub(tail.len());
+                .saturating_sub(tail.len())
+                .min(note.len().saturating_sub(1));
             let cutoff = note.floor_char_boundary(max_note_bytes);
             line.push_str(&note[..cutoff]);
             line.push_str(&tail);
