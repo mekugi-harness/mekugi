@@ -427,9 +427,16 @@ pub(crate) fn tool_change_notice_from_record(
     if !record.metadata.source_kind.is_authored() {
         return None;
     }
-    let incomplete_notes = record
+    let files: Vec<_> = record
         .files
         .iter()
+        .filter(|file| !file.is_binary())
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    let incomplete_notes = files
+        .into_iter()
         .filter_map(|file| match &file.coverage {
             codex_change_history::CoverageStatus::Complete => None,
             codex_change_history::CoverageStatus::Partial { reason }

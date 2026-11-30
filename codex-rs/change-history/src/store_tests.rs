@@ -1136,3 +1136,122 @@ fn retained_worktree_diagnostic_classifier_preserves_mixed_and_delegate_edits() 
         .is_retained_vcs_diagnostic()
     );
 }
+
+#[test]
+fn binary_prefix_handles_nul_invalid_utf8_and_split_multibyte_boundary() {
+    assert!(FileSnapshot::is_binary_prefix(
+        b"\x7fELF\x02\x01\x01\x00",
+        false
+    ));
+    assert!(FileSnapshot::is_binary_prefix(b"SQLite format 3\0", true));
+    assert!(FileSnapshot::is_binary_prefix(&[0xff, 0xfe, 0xfd], false));
+    assert!(!FileSnapshot::is_binary_prefix(b"plain utf8 text\n", true));
+    assert!(!FileSnapshot::is_binary_prefix(b"", true));
+
+    // 3-byte UTF-8 sequence for '€' is [0xE2, 0x82, 0xAC]; truncating after 2 bytes
+    // is valid when more bytes follow (is_eof = false), but invalid at EOF (is_eof = true).
+    let mut truncated = vec![b'a'; FileSnapshot::BINARY_SNIFF_LEN - 2];
+    truncated.extend_from_slice(&[0xE2, 0x82]);
+    assert!(!FileSnapshot::is_binary_prefix(&truncated, false));
+    assert!(FileSnapshot::is_binary_prefix(&truncated, true));
+}
+
+#[test]
+fn retained_binary_files_are_excluded_from_diff_summary_stats_and_history() {
+    let dir = TempDir::new().expect("tempdir");
+    let ws = dir.path().join("ws");
+    fs::create_dir_all(&ws).expect("ws");
+    let store = ChangeHistoryStore::open(dir.path().join("store")).expect("open store");
+    let make_meta = |call_id: &str| ChangeMetadata {
+        thread_id: "t1".to_string(),
+        session_id: "sess".to_string(),
+        turn_id: "turn".to_string(),
+        call_id: call_id.to_string(),
+        author: None,
+        source_kind: ChangeSourceKind::ShellWrite,
+        workspace_root: ws.clone(),
+        created_at: 1,
+        exit_code: Some(0),
+        summary: Some("shell".to_string()),
+        claim_key: None,
+    };
+
+    let binary_only = store
+        .record_change(
+            make_meta("c1"),
+            vec![PendingFileChange {
+                rel_path: "logs.sqlite-shm".to_string(),
+                abs_path: ws.join("logs.sqlite-shm"),
+                moved_from: None,
+                before: FileSnapshot::Missing,
+                after: FileSnapshot::Present(b"\x00\x01\x02binary".to_vec()),
+                coverage: CoverageStatus::Complete,
+                scope: crate::ChangeScope::Workspace,
+            }],
+        )
+        .expect("record binary-only");
+
+    let mixed = store
+        .record_change(
+            make_meta("c2"),
+            vec![
+                PendingFileChange {
+                    rel_path: "app.bin".to_string(),
+                    abs_path: ws.join("app.bin"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"\x7fELF\x02\x01\x01\x00".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: crate::ChangeScope::Workspace,
+                },
+                PendingFileChange {
+                    rel_path: "notes.txt".to_string(),
+                    abs_path: ws.join("notes.txt"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"hello\n".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: crate::ChangeScope::Workspace,
+                },
+            ],
+        )
+        .expect("record mixed");
+
+    assert_eq!(crate::captured_diff_files(&binary_only).count(), 0);
+    assert_eq!(crate::captured_diff_files(&mixed).count(), 1);
+
+    let records = vec![binary_only, mixed];
+    let diffs = compose_diff(&store, &records, &[]).expect("compose_diff");
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].stats.rel_path, "notes.txt");
+    assert!(!diffs[0].stats.is_binary);
+
+    let summary = compose_summary(&store, &records, &[]).expect("compose_summary");
+    assert_eq!(summary.files.len(), 1);
+    assert_eq!(summary.files[0].rel_path, "notes.txt");
+    assert_eq!(summary.total_additions, 1);
+
+    let history = crate::render_history(&records, &[]);
+    assert!(history.contains("notes.txt"), "{history}");
+    assert!(!history.contains("logs.sqlite-shm"), "{history}");
+    assert!(!history.contains("app.bin"), "{history}");
+
+    // Reverting a retained mixed record must still undo its binary file rather than silently
+    // performing a partial undo.
+    let bin_path = ws.join("app.bin");
+    let text_path = ws.join("notes.txt");
+    fs::write(&bin_path, b"\x7fELF\x02\x01\x01\x00").expect("write bin");
+    fs::write(&text_path, b"hello\n").expect("write text");
+    let outcome = store
+        .mutate_workspace(
+            crate::MutationDirection::Revert,
+            &[records[1].id.clone()],
+            &[],
+            "t1",
+            "sess",
+        )
+        .expect("revert retained mixed record");
+    assert!(!bin_path.exists(), "retained binary file must be reverted");
+    assert!(!text_path.exists(), "retained text file must be reverted");
+    assert_eq!(outcome.affected_paths.len(), 2);
+}

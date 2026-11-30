@@ -293,26 +293,51 @@ fn run_list(
 
     let mut stdout = String::new();
     let explicit_ids = !parsed.ids.is_empty();
-    for entry in entries {
-        if !parsed.include_history_in_list && !entry.source_kind.is_authored() {
-            continue;
-        }
-        if explicit_ids && !parsed.ids.contains(&entry.id) {
-            continue;
-        }
-        if !explicit_ids && entry.ephemeral_only {
-            continue;
-        }
-        if parsed.mine {
-            if entry.is_unattributed() {
-                continue;
+    let eligible: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| {
+            if !parsed.include_history_in_list && !entry.source_kind.is_authored() {
+                return false;
             }
-            if let Some(tid) = thread_id
-                && entry.thread_id != tid
-            {
-                continue;
+            if explicit_ids && !parsed.ids.contains(&entry.id) {
+                return false;
             }
-        }
+            if !explicit_ids && entry.ephemeral_only {
+                return false;
+            }
+            if parsed.mine {
+                if entry.is_unattributed() {
+                    return false;
+                }
+                if let Some(tid) = thread_id
+                    && entry.thread_id != tid
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    let eligible_ids: Vec<_> = eligible.iter().map(|entry| entry.id.clone()).collect();
+    let loaded_records = store
+        .read_records_best_effort(&eligible_ids)
+        .unwrap_or_default();
+    for entry in eligible {
+        let file_paths = match loaded_records.get(&entry.id) {
+            Some(record) => {
+                let paths: Vec<String> = record
+                    .files
+                    .iter()
+                    .filter(|file| !file.is_binary())
+                    .map(|file| file.rel_path.clone())
+                    .collect();
+                if paths.is_empty() {
+                    continue;
+                }
+                paths
+            }
+            None => entry.file_paths,
+        };
         let exit_suffix = match entry.exit_code {
             Some(code) if code != 0 => format!(" exit={code}"),
             _ => String::new(),
@@ -327,8 +352,8 @@ fn run_list(
             "{}\t{}\t{} files{exit_suffix}{incomplete}\t{}",
             entry.id,
             entry.source_kind.label(),
-            entry.file_paths.len(),
-            entry.file_paths.join(", ")
+            file_paths.len(),
+            file_paths.join(", ")
         );
     }
     if stdout.is_empty() {
@@ -384,12 +409,13 @@ fn run_review(
     };
     // Default history/diff excludes ephemeral (/tmp) files; explicit ID selection
     // (e.g. clicking a transcript change ID) shows all files including ephemeral ones.
-    if !explicit_ids {
-        for record in &mut records {
-            record.files.retain(|f| f.scope != ChangeScope::Ephemeral);
-        }
-        records.retain(|r| !r.files.is_empty());
+    // Binary file changes are always excluded from counting and display.
+    for record in &mut records {
+        record
+            .files
+            .retain(|f| !f.is_binary() && (explicit_ids || f.scope != ChangeScope::Ephemeral));
     }
+    records.retain(|r| !r.files.is_empty());
     if records.is_empty() {
         return ToolOutput {
             stdout: "No matching changes.\n".to_string(),

@@ -67,7 +67,7 @@ pub(crate) async fn read_change_source(
         for record in &mut records {
             record
                 .files
-                .retain(|file| file.scope != ChangeScope::Ephemeral);
+                .retain(|file| !file.is_binary() && file.scope != ChangeScope::Ephemeral);
         }
         records.retain(|record| !record.files.is_empty());
         render_composed_change_source(&store, &records, crate::context_sources::MAX_SOURCE_BYTES)?
@@ -238,6 +238,20 @@ impl FinalCaptureAttachment {
             }
             changes.sort_unstable_by_key(|i| i.record_order);
             changes.dedup_by_key(|i| i.record_order);
+            let candidate_ids: Vec<ChangeId> = changes
+                .iter()
+                .filter_map(|i| i.change_id.parse().ok())
+                .collect();
+            let loaded = store
+                .read_records_best_effort(&candidate_ids)
+                .unwrap_or_default();
+            changes.retain(|i| {
+                i.change_id
+                    .parse::<ChangeId>()
+                    .ok()
+                    .and_then(|id| loaded.get(&id))
+                    .is_none_or(|record| record.files.iter().any(|file| !file.is_binary()))
+            });
             Ok((
                 Self {
                     session_id: session,
@@ -337,15 +351,31 @@ impl Session {
                 .enumerate()
                 .map(|(i, a)| (a.actor.thread_id.to_string(), i))
                 .collect();
-            for entry in ChangeHistoryStore::open_existing(dir)?.list_entries()? {
-                if entry.source_kind.is_authored()
-                    && !entry.is_unattributed()
-                    && !entry.ephemeral_only
-                    && let Some(&i) = positions.get(&entry.thread_id)
+            let store = ChangeHistoryStore::open_existing(dir)?;
+            let entries: Vec<_> = store
+                .list_entries()?
+                .into_iter()
+                .filter(|entry| {
+                    entry.source_kind.is_authored()
+                        && !entry.is_unattributed()
+                        && !entry.ephemeral_only
+                        && positions.contains_key(&entry.thread_id)
+                        && !seen.contains(&format!("native:{}", entry.id))
+                })
+                .collect();
+            let entry_ids: Vec<_> = entries.iter().map(|entry| entry.id.clone()).collect();
+            let loaded = store
+                .read_records_best_effort(&entry_ids)
+                .unwrap_or_default();
+            for entry in entries {
+                if loaded
+                    .get(&entry.id)
+                    .is_some_and(|record| record.files.iter().all(|file| file.is_binary()))
                 {
-                    if !seen.contains(&format!("native:{}", entry.id)) {
-                        agents[i].entries.push(entry);
-                    }
+                    continue;
+                }
+                if let Some(&i) = positions.get(&entry.thread_id) {
+                    agents[i].entries.push(entry);
                 }
             }
             agents.retain(|a| !a.entries.is_empty());

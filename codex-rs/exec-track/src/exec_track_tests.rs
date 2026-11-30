@@ -778,3 +778,135 @@ fn workspace_root_takes_precedence_over_ignored_cache_roots() {
     assert_eq!(rec.files.len(), 1);
     assert_eq!(rec.files[0].rel_path, "lib.rs");
 }
+
+#[test]
+fn ignores_small_and_large_binaries_and_non_regular_files_without_snapshotting() {
+    let root = TempDir::new().unwrap();
+    let ws = root.path().join("ws");
+    let obs_dir = root.path().join("obs");
+    let store_dir = root.path().join("store");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&obs_dir).unwrap();
+
+    let small_bin = ws.join("logs.sqlite-shm");
+    let large_bin = ws.join("mekugi-app-server");
+    let broken_link = ws.join("broken.link");
+    let subdir = ws.join("subdir");
+    let replaced_with_link = ws.join("replaced.txt");
+    let text_file = ws.join("kept.txt");
+    fs::create_dir_all(&subdir).unwrap();
+    fs::write(&replaced_with_link, b"original text\n").unwrap();
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(ws.join("does-not-exist"), &broken_link).unwrap();
+    }
+
+    // First command touches ONLY binaries and non-regular files: must persist nothing.
+    let mut state = crate::persist::ObservationState::new_with_workspace(
+        "call-bin-only".to_string(),
+        obs_dir.clone(),
+        Some(ws.clone()),
+        Arc::new(|_| true),
+    );
+    state.record_pre_write(&small_bin);
+    state.record_pre_write(&large_bin);
+    state.record_pre_write(&broken_link);
+    state.record_pre_write(&subdir);
+    state.record_pre_write(&replaced_with_link);
+
+    fs::write(&small_bin, b"SQLite format 3\0small-shm").unwrap();
+    // > 8 MiB binary file (exceeds MAX_CAPTURE_FILE_BYTES) must be ignored as binary,
+    // NOT reported as a Partial capture limit warning.
+    let mut elf_bytes = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
+    elf_bytes.resize(8 * 1024 * 1024 + 4096, 0x90);
+    fs::write(&large_bin, &elf_bytes).unwrap();
+    #[cfg(unix)]
+    {
+        fs::remove_file(&replaced_with_link).unwrap();
+        std::os::unix::fs::symlink(&small_bin, &replaced_with_link).unwrap();
+    }
+
+    let rec = state
+        .finalize_and_persist(
+            &store_dir,
+            &ws,
+            None,
+            sample_metadata("t1", "call-bin-only", ws.clone()),
+        )
+        .unwrap();
+    assert!(
+        rec.is_none(),
+        "binary/non-regular-only command must not persist a record"
+    );
+    assert!(
+        !store_dir.join("blobs").exists()
+            || fs::read_dir(store_dir.join("blobs"))
+                .unwrap()
+                .next()
+                .is_none(),
+        "must not persist any binary blobs"
+    );
+
+    // Second command modifies both a binary and a regular text file: only text file is kept.
+    let mut mixed = crate::persist::ObservationState::new_with_workspace(
+        "call-mixed".to_string(),
+        obs_dir,
+        Some(ws.clone()),
+        Arc::new(|_| true),
+    );
+    mixed.record_pre_write(&small_bin);
+    mixed.record_pre_write(&large_bin);
+    mixed.record_pre_write(&text_file);
+    fs::write(&small_bin, b"SQLite format 3\0updated").unwrap();
+    fs::write(&text_file, b"hello world\n").unwrap();
+
+    let rec = mixed
+        .finalize_and_persist(
+            &store_dir,
+            &ws,
+            None,
+            sample_metadata("t1", "call-mixed", ws.clone()),
+        )
+        .unwrap()
+        .expect("regular text edit must still capture");
+    assert_eq!(rec.files.len(), 1);
+    assert_eq!(rec.files[0].rel_path, "kept.txt");
+    assert_eq!(rec.files[0].coverage, CoverageStatus::Complete);
+}
+
+#[test]
+fn large_utf8_text_file_still_reports_partial_size_limit_coverage() {
+    let root = TempDir::new().unwrap();
+    let ws = root.path().join("ws");
+    let obs_dir = root.path().join("obs");
+    let store_dir = root.path().join("store");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&obs_dir).unwrap();
+
+    let big_text = ws.join("large.log");
+    let mut state = crate::persist::ObservationState::new_with_workspace(
+        "call-big-text".to_string(),
+        obs_dir,
+        Some(ws.clone()),
+        Arc::new(|_| true),
+    );
+    state.record_pre_write(&big_text);
+    let text_bytes = vec![b'x'; 8 * 1024 * 1024 + 128];
+    fs::write(&big_text, &text_bytes).unwrap();
+
+    let rec = state
+        .finalize_and_persist(
+            &store_dir,
+            &ws,
+            None,
+            sample_metadata("t1", "call-big-text", ws.clone()),
+        )
+        .unwrap()
+        .expect("large UTF-8 text file should still record partial coverage");
+    assert_eq!(rec.files.len(), 1);
+    assert!(matches!(
+        &rec.files[0].coverage,
+        CoverageStatus::Partial { reason } if reason.contains("capture limit")
+    ));
+}

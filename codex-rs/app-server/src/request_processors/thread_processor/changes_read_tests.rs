@@ -473,3 +473,106 @@ fn composed_review_pages_keep_totals_and_provenance_under_the_connector_limit() 
         }
     }
 }
+
+#[test]
+fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let workspace = dir.path().join("ws");
+    std::fs::create_dir_all(&workspace).expect("ws");
+    let store_dir = dir.path().join("store");
+    let store = ChangeHistoryStore::open(&store_dir).expect("open store");
+
+    store
+        .record_change(
+            ChangeMetadata {
+                thread_id: "thread-1".to_string(),
+                session_id: "sess-1".to_string(),
+                turn_id: "turn-1".to_string(),
+                call_id: "call-bin-only".to_string(),
+                author: None,
+                source_kind: ChangeSourceKind::ShellWrite,
+                workspace_root: workspace.clone(),
+                created_at: 1,
+                exit_code: Some(0),
+                summary: Some("sqlite3".to_string()),
+                claim_key: None,
+            },
+            vec![PendingFileChange {
+                rel_path: ".codex/logs_2.sqlite-shm".to_string(),
+                abs_path: workspace.join(".codex/logs_2.sqlite-shm"),
+                moved_from: None,
+                before: FileSnapshot::Missing,
+                after: FileSnapshot::Present(b"\x00\x01shm".to_vec()),
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+        )
+        .expect("record binary-only");
+
+    store
+        .record_change(
+            ChangeMetadata {
+                thread_id: "thread-1".to_string(),
+                session_id: "sess-1".to_string(),
+                turn_id: "turn-2".to_string(),
+                call_id: "call-mixed".to_string(),
+                author: None,
+                source_kind: ChangeSourceKind::ShellWrite,
+                workspace_root: workspace.clone(),
+                created_at: 2,
+                exit_code: Some(0),
+                summary: Some("build".to_string()),
+                claim_key: None,
+            },
+            vec![
+                PendingFileChange {
+                    rel_path: "bin/app".to_string(),
+                    abs_path: workspace.join("bin/app"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"\x7fELF\x02\x01\x01\x00".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                },
+                PendingFileChange {
+                    rel_path: "src/lib.rs".to_string(),
+                    abs_path: workspace.join("src/lib.rs"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"pub fn ok() {}\n".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                },
+            ],
+        )
+        .expect("record mixed");
+
+    for per_capture in [false, true] {
+        let resp = read_changes(
+            store_dir.clone(),
+            Some(workspace.display().to_string()),
+            None,
+            ThreadChangesReadParams {
+                thread_id: "thread-1".to_string(),
+                include_external: None,
+                include_ephemeral: None,
+                caller_thread_id: None,
+                item_id: None,
+                receipt_item_ids: None,
+                per_capture,
+                limit: Some(50),
+                cursor: None,
+            },
+            None,
+        )
+        .expect("read_changes");
+
+        assert_eq!(resp.file_count, 1);
+        assert_eq!(resp.files.len(), 1);
+        assert_eq!(resp.files[0].path, "src/lib.rs");
+        assert!(!resp.files[0].is_binary);
+        assert_eq!(resp.changes.len(), 1);
+        assert_eq!(resp.changes[0].paths, vec!["src/lib.rs"]);
+        assert!(!resp.incomplete);
+    }
+}

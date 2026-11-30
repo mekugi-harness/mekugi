@@ -353,3 +353,108 @@ fn mchanges_hides_ephemeral_and_unattributed_from_agent_views_but_allows_explici
         explicit_shell.stdout
     );
 }
+
+#[test]
+fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() {
+    let dir = TempDir::new().unwrap();
+    let ws = dir.path().join("ws");
+    let store_dir = dir.path().join("store");
+    fs::create_dir_all(&ws).unwrap();
+    let store = ChangeHistoryStore::open(&store_dir).unwrap();
+
+    store
+        .record_change(
+            ChangeMetadata {
+                thread_id: "agent-a".into(),
+                session_id: "sess".into(),
+                turn_id: "t1".into(),
+                call_id: "c1".into(),
+                author: None,
+                source_kind: ChangeSourceKind::ShellWrite,
+                workspace_root: ws.clone(),
+                created_at: 100,
+                exit_code: Some(0),
+                summary: Some("sqlite".into()),
+                claim_key: None,
+            },
+            vec![PendingFileChange {
+                rel_path: "state.sqlite-shm".into(),
+                abs_path: ws.join("state.sqlite-shm"),
+                moved_from: None,
+                before: FileSnapshot::Missing,
+                after: FileSnapshot::Present(b"\x00\x01binary".to_vec()),
+                coverage: CoverageStatus::Complete,
+                scope: codex_change_history::ChangeScope::Workspace,
+            }],
+        )
+        .unwrap();
+
+    store
+        .record_change(
+            ChangeMetadata {
+                thread_id: "agent-a".into(),
+                session_id: "sess".into(),
+                turn_id: "t2".into(),
+                call_id: "c2".into(),
+                author: None,
+                source_kind: ChangeSourceKind::ShellWrite,
+                workspace_root: ws.clone(),
+                created_at: 101,
+                exit_code: Some(0),
+                summary: Some("edit".into()),
+                claim_key: None,
+            },
+            vec![
+                PendingFileChange {
+                    rel_path: "go/bin/mekugi-app-server".into(),
+                    abs_path: ws.join("go/bin/mekugi-app-server"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"\x7fELF\x02\x01\x01\x00".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: codex_change_history::ChangeScope::Workspace,
+                },
+                PendingFileChange {
+                    rel_path: "config.toml".into(),
+                    abs_path: ws.join("config.toml"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"key = 1\n".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: codex_change_history::ChangeScope::Workspace,
+                },
+            ],
+        )
+        .unwrap();
+
+    let s = store_dir.to_string_lossy().to_string();
+    for args in [
+        vec!["--list".into(), "--store".into(), s.clone()],
+        vec!["--summary".into(), "--store".into(), s.clone()],
+        vec!["--store".into(), s.clone()],
+        vec!["--history".into(), "--store".into(), s],
+    ] {
+        let out = super::execute(&args);
+        assert_eq!(out.exit_code, 0, "args={args:?} stderr={}", out.stderr);
+        assert!(
+            out.stdout.contains("config.toml"),
+            "args={args:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("state.sqlite-shm"),
+            "args={args:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("mekugi-app-server"),
+            "args={args:?} stdout={}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("(binary)"),
+            "args={args:?} stdout={}",
+            out.stdout
+        );
+    }
+}

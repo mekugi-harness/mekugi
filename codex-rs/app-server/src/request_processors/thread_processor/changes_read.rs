@@ -200,10 +200,13 @@ fn read_changes(
         if record.is_retained_vcs_diagnostic() {
             return false;
         }
-        record.files.retain(|file| match file.scope {
-            codex_change_history::ChangeScope::Workspace => true,
-            codex_change_history::ChangeScope::External => include_external,
-            codex_change_history::ChangeScope::Ephemeral => include_ephemeral,
+        record.files.retain(|file| {
+            !file.is_binary()
+                && match file.scope {
+                    codex_change_history::ChangeScope::Workspace => true,
+                    codex_change_history::ChangeScope::External => include_external,
+                    codex_change_history::ChangeScope::Ephemeral => include_ephemeral,
+                }
         });
         !record.files.is_empty()
     });
