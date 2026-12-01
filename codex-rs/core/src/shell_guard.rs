@@ -49,7 +49,7 @@ pub(crate) struct GuardLaunch {
     pub(crate) socket: PathBuf,
     pub(crate) vcs_dir: PathBuf,
     pub(crate) sudo_dir: PathBuf,
-    helper: PathBuf,
+    pub(crate) helper: PathBuf,
 }
 
 impl GuardLaunch {

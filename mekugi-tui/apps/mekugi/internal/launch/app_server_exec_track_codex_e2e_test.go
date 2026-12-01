@@ -64,8 +64,12 @@ func TestAppServerNativeLoadedSkills(t *testing.T) {
 	writeHostFixture(t, filepath.Join(typedSkill, "guide.md"), "retained fixture reference", 0600)
 	writeHostFixture(t, filepath.Join(workspace, ".skills-mgr.json"),
 		`{"schema_revision":1,"skills":{"typed-fixture":true}}`, 0600)
+	bashEnv := filepath.Join(workspace, "bash-env")
+	writeHostFixture(t, bashEnv, "if shopt -q login_shell; then export PATH="+
+		quoteShellWord(workspace)+":\"$PATH\"; fi\n", 0600)
 	writeHostFixture(t, filepath.Join(workspace, "skills-mgr"), `#!/bin/sh
 case "$1:$2" in
+    --version:) printf 'skill manager version reached\n' ;;
     get:middle|get:tail) printf 'loaded fixture %s\n' "$2" ;;
     get:skipped) printf 'unexpected skipped read\n' ;;
     get:interrupted) printf 'interrupt ready\n'; read -r value ;;
@@ -75,17 +79,21 @@ esac
 	var typedReferenceSeen bool
 	provider := &toolFrontendCodexProvider{
 		program: fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
-for (const cmd of [
+for (const [index, cmd] of [
   "cat AGENTS.md; skills-mgr get middle; pwd",
   "cd .; cat AGENTS.md; mrun -n 12 --head -- skills-mgr get tail",
   "./skills-mgr get missing; pwd",
   "mrun -n 12 --head -- skills-mgr get wrapped-missing; pwd",
   "exit 0 && skills-mgr get skipped",
   "PATH=/nonexistent; skills-mgr() { printf 'shell function reached\\n'; }; skills-mgr get function-only; pwd",
-]) {
-  const result = await tools.exec_command({cmd,shell:%s,login:false});
+].entries()) {
+  const result = await tools.exec_command({cmd,shell:%s,login:index===0});
   if (result.exit_code !== 0) throw new Error(JSON.stringify(result));
   text(result.output);
+}
+const version = await tools.exec_command({cmd:"exec -a alternate skills-mgr --version",shell:%s,login:false});
+if (version.exit_code !== 0 || !version.output.includes("skill manager version reached")) {
+  throw new Error("wrong executable after argv0 override: " + JSON.stringify(version));
 }
 const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true,yield_time_ms:1000});
 if (typeof running.session_id !== "number" || !running.output.includes("interrupt ready")) {
@@ -93,7 +101,7 @@ if (typeof running.session_id !== "number" || !running.output.includes("interrup
 }
 const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003",yield_time_ms:5000});
 if (typeof stopped.session_id === "number" || stopped.exit_code === 0) throw new Error(JSON.stringify(stopped));
-text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
+text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
 		expected: []string{"loaded fixture middle", "loaded fixture tail", "missing fixture missing",
 			"missing fixture wrapped-missing", "shell function reached", "skill read interrupted"},
 		finalText: "Both managed skill reads completed.",
@@ -110,6 +118,7 @@ text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(b
 		environment:    []string{"SHELL=" + bash},
 		codexArgs: []string{"-c", `sandbox_mode="workspace-write"`,
 			"-c", `approval_policy="never"`,
+			"-c", fmt.Sprintf(`shell_environment_policy.set.BASH_ENV=%q`, bashEnv),
 			"-c", fmt.Sprintf(`shell_environment_policy.set.PATH=%q`, workspace+":"+execTrackPath()),
 			"-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, workspace)},
 		completedText: provider.finalText,

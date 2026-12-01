@@ -483,6 +483,14 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         // `base_command` already carries the requested login mode; keep it if setup is unavailable.
         // `hook_command` is the raw script the helper needs to prepend setup inside that same shell.
         let mut command = base_command.to_vec();
+        // Use the same image for PATH and explicit dispatch. The guard may pin
+        // a copy on another filesystem rather than hard-link the app-server.
+        let skill_helper = guard.as_ref().map(|guard| guard.helper.as_path()).or(ctx
+            .step_context
+            .turn
+            .config
+            .codex_self_exe
+            .as_deref());
         let prepared_exec_track = if !environment_is_remote
             && let [_, flag, _, ..] = command.as_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
@@ -492,14 +500,14 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 crate::unified_exec::exec_track::ExecTrackAttachment::prepare_for_shell(
                     &prepared.hook_command,
                     (cfg!(unix)
-                        && shell.is_posix()
+                        && requested_shell.is_posix()
                         && prepared.hook_command.contains("skills-mgr"))
                     .then(|| {
                         ctx.session
                             .services
                             .thread_extension_data
                             .get::<codex_skills_extension::SkillsThreadState>()
-                            .zip(ctx.step_context.turn.config.codex_self_exe.as_deref())
+                            .zip(skill_helper)
                     })
                     .flatten(),
                     Some(crate::exec_env::session_tmp_path(ctx.session.session_id())),
@@ -541,10 +549,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                     prepared.resolved.shell.is_posix_login(),
                     receipt,
                 ))
-            } else if let (Some(receipt), Some(helper)) = (
-                receipt,
-                ctx.step_context.turn.config.codex_self_exe.as_deref(),
-            ) {
+            } else if let (Some(receipt), Some(helper)) = (receipt, skill_helper) {
                 Some(codex_shell_guard::rewrite_script(
                     &prepared.hook_command,
                     &codex_shell_guard::RewriteConfig {

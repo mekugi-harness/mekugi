@@ -65,6 +65,15 @@ fn skill_reads_are_instrumented_without_enabling_approval_shims() {
     assert!(rewritten.contains("--skill-read-receipt '/tmp/skill-receipt'"));
     assert!(!rewritten.contains("--socket"));
     for command in [
+        "exec -a alternate skills-mgr --version",
+        "exec -l skills-mgr get one",
+        "exec -la alternate skills-mgr get one",
+        "exec -aalternate skills-mgr get one",
+        "env --argv0=alternate skills-mgr get one",
+    ] {
+        assert!(rewrite_script(command, &config).contains(ARG1_SKILL_READ));
+    }
+    for command in [
         "skills-mgr get one",
         "skills-mgr run one/script",
         "mrun --head -- skills-mgr get one",

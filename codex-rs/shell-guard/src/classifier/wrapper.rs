@@ -9,13 +9,14 @@ pub(crate) struct UnwrappedCommand {
     pub index: usize,
     pub default_path: bool,
     pub env_cleared_path: bool,
+    pub overrides_argv0: bool,
 }
 
 fn wrapper_operands(wrapper: &str) -> Option<&'static [&'static str]> {
     match wrapper {
         "env" => Some(&["-u", "--unset", "-C", "--chdir", "-a", "--argv0"]),
         "command" => Some(&[]),
-        "exec" => Some(&["-a"]),
+        "exec" => Some(&[]),
         "nohup" => Some(&[]),
         "time" => Some(&[]),
         "builtin" => Some(&[]),
@@ -52,6 +53,7 @@ pub(crate) fn basename(path: &str) -> &str {
 pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
     let mut default_path = false;
     let mut env_cleared_path = false;
+    let mut overrides_argv0 = false;
     let mut i = 0;
 
     while i < words.len() {
@@ -61,6 +63,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                 index: i,
                 default_path,
                 env_cleared_path,
+                overrides_argv0,
             });
         }
         let wrapper = basename(value);
@@ -69,6 +72,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                 index: i,
                 default_path,
                 env_cleared_path,
+                overrides_argv0,
             });
         };
         i += 1;
@@ -87,6 +91,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                     index: i,
                     default_path,
                     env_cleared_path,
+                    overrides_argv0,
                 });
             }
             if !options_done && arg == "--" {
@@ -107,6 +112,8 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                 default_path = true;
             }
             if wrapper == "env" {
+                overrides_argv0 |=
+                    arg.starts_with("-a") || arg == "--argv0" || arg.starts_with("--argv0=");
                 if arg == "-S" || arg.starts_with("--split-string") {
                     return None;
                 }
@@ -125,7 +132,17 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                     env_cleared_path = true;
                 }
             }
-            let takes_operand = operands.contains(&arg.as_str());
+            let mut takes_operand = operands.contains(&arg.as_str());
+            if wrapper == "exec"
+                && let Some(flags) = arg.strip_prefix('-')
+            {
+                if let Some((_, name)) = flags.split_once('a') {
+                    overrides_argv0 = true;
+                    takes_operand = name.is_empty();
+                } else {
+                    overrides_argv0 |= flags.contains('l');
+                }
+            }
             i += 1;
             if takes_operand {
                 i += 1;

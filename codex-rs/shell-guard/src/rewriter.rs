@@ -381,10 +381,11 @@ fn collect_edits(
                     }
                     TargetKind::SkillRead => {
                         config.skill_read_receipt.is_some()
-                            && (!bare || unwrapped.default_path)
-                            && word_values
-                                .get(unwrapped.index + 1)
-                                .is_some_and(|word| word == "get")
+                            && (bare && unwrapped.overrides_argv0
+                                || (!bare || unwrapped.default_path)
+                                    && word_values
+                                        .get(unwrapped.index + 1)
+                                        .is_some_and(|word| word == "get"))
                     }
                 };
                 if needs_rewrite
