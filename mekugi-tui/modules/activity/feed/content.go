@@ -11,10 +11,11 @@ type Content struct {
 	Code       string   // Inline code or fenced program under the label.
 	Lang       string
 	Fenced     bool
-	Body       string
-	Reads      []Read
-	EditSource string // Editing source shared by this invocation's file rows.
-	EditHeader bool   // First row of a contiguous source group.
+	Body          string
+	Reads         []Read
+	SearchTargets []string `json:",omitempty"`
+	EditSource    string   // Editing source shared by this invocation's file rows.
+	EditHeader    bool     // First row of a contiguous source group.
 }
 
 type Read struct {
@@ -22,4 +23,5 @@ type Read struct {
 	Ranges     []string
 	Lines      int   // Collapsed content read from this target, once merged.
 	RangeLines []int // Observed counts aligned with Ranges; zero means unattributed.
+	NonFile    bool  `json:",omitzero"` // Non-file label (skill name, binary lookup, symbol ref).
 }

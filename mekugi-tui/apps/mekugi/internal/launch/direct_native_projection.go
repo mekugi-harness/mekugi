@@ -2064,6 +2064,7 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 		case "reads":
 			var targets []directCommandReadTarget
 			if json.Unmarshal(detail.Targets, &targets) == nil && len(targets) > 0 {
+				nonFile := isDirectNonFileRead(source, verb)
 				reads := make([]activityfeed.Read, 0, len(targets))
 				for _, target := range targets {
 					path := target.Path
@@ -2073,12 +2074,14 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 						path = pathdisplay.ForWorkspace(workDir, path)
 					}
 					reads = append(reads, activityfeed.Read{
-						Path:   path,
-						Ranges: slices.Clone(target.Ranges),
+						Path:    path,
+						Ranges:  slices.Clone(target.Ranges),
+						NonFile: nonFile,
 					})
 				}
 				val.Kind = "reads"
 				val.Reads = reads
+				val.SearchTargets = nil
 				val.Label = ""
 				val.DetailCode = fullCommand
 				val.Code = ""
@@ -2089,9 +2092,14 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 			var targets []string
 			_ = json.Unmarshal(detail.Targets, &targets)
 			if detail.Query != "" {
+				searchTargets := make([]string, 0, len(targets))
+				for _, target := range targets {
+					searchTargets = append(searchTargets, pathdisplay.ForWorkspace(workDir, target))
+				}
 				val.Kind = "op"
 				val.Verb = "Search"
 				val.Label = directSearchLabel(detail.Query, targets, workDir)
+				val.SearchTargets = searchTargets
 				val.DetailCode = fullCommand
 				val.Code = ""
 				val.Fenced = false
@@ -2121,6 +2129,23 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 		val.DetailCode = fullCommand
 	}
 	val.Fenced = strings.Contains(val.Code, "\n")
+}
+
+func isDirectNonFileRead(source, verb string) bool {
+	if verb == "Skill" {
+		return true
+	}
+	fields := strings.Fields(source)
+	if len(fields) == 0 {
+		return false
+	}
+	if verb == "Inspect" && len(fields) >= 2 && fields[0] == "command" && fields[1] == "-v" {
+		return true
+	}
+	if verb == "Read" && filepath.Base(fields[0]) == "msymbol" {
+		return true
+	}
+	return false
 }
 
 func directSearchLabel(query string, targets []string, workDir string) string {

@@ -350,9 +350,10 @@ func (p *Painter) DialogPageTitle(block Block, now time.Time, width int) string 
 	return title
 }
 
-// DetailDocument paints an admitted page and optional local-file source metadata.
+// DetailDocument paints an admitted page, optional local-file source metadata,
+// and an optional keyboard-selected command target index (-1 for none).
 // Source: apps/mekugi/internal/router/output_dialog.go:453:480@563f0c37.
-func (p *Painter) DetailDocument(detail presentation.DetailPage, output *activitymodel.OutputView, file *presentation.DetailFile, width int) terminalui.DialogPage {
+func (p *Painter) DetailDocument(detail presentation.DetailPage, output *activitymodel.OutputView, file *presentation.DetailFile, width, selectedTarget int) terminalui.DialogPage {
 	if detail.ModelVisible && detail.Prepared != nil {
 		value := detail.Value
 		value.Code, value.Body = "", ""
@@ -380,6 +381,15 @@ func (p *Painter) DetailDocument(detail presentation.DetailPage, output *activit
 		page.Title += " · Original"
 	}
 	if file == nil {
+		if len(detail.Targets) > 0 {
+			header := p.detailTargetLines(detail.Targets, width, selectedTarget)
+			if len(header) > 0 {
+				if len(page.Lines) > 0 {
+					header = append(header, terminalui.DialogLine{})
+				}
+				page.Lines = append(header, page.Lines...)
+			}
+		}
 		return page
 	}
 	if file.ImagePath != "" {
@@ -387,11 +397,17 @@ func (p *Painter) DetailDocument(detail presentation.DetailPage, output *activit
 		page.Lines = nil
 	}
 	path := textsanitize.Safe(file.Path, false)
-	shown := terminalui.StyledPath(pathterminal.Truncate(path, width))
+	diffBadge := ""
+	diffReserve := 0
+	if file.SavedDiff && file.AbsPath != "" {
+		diffBadge = "  " + p.dialogHyperlink(presentation.DetailSavedDiffLink(file.AbsPath), "[Saved Diff]", false)
+		diffReserve = len("  [Saved Diff]")
+	}
+	shown := terminalui.StyledPath(pathterminal.Truncate(path, max(8, width-diffReserve)))
 	if p.CopySource && !p.LayoutOnly {
 		shown = terminalui.AttachCopy(shown, []terminalui.CopySpan{{CopyFragment: terminalui.CopyFragment{Prefix: path, Width: ansi.StringWidth(shown)}}})
 	}
-	page.Lines = append([]terminalui.DialogLine{{Text: shown}, {}}, page.Lines...)
+	page.Lines = append([]terminalui.DialogLine{{Text: shown + diffBadge}, {}}, page.Lines...)
 	if detail.Kind != "error" {
 		page.Text = file.Source
 		for i := range page.Lines {
@@ -402,4 +418,68 @@ func (p *Painter) DetailDocument(detail presentation.DetailPage, output *activit
 		}
 	}
 	return page
+}
+
+func (p *Painter) dialogHyperlink(dest, text string, selected bool) string {
+	style := p.Theme.Accent() + "\x1b[4m"
+	if selected {
+		style = "\x1b[1m" + p.Theme.Accent() + p.Theme.SelectionBackground() + "\x1b[4m"
+	}
+	return "\x1b]8;;" + dest + "\x1b\\" + style + text + terminalui.Reset + "\x1b]8;;\x1b\\"
+}
+
+func (p *Painter) detailTargetLines(targets []presentation.DetailTargetAction, width, selectedTarget int) []terminalui.DialogLine {
+	lines := make([]terminalui.DialogLine, 0, len(targets))
+	actionIdx := 0
+	for _, target := range targets {
+		label := textsanitize.Safe(cmp.Or(target.Label, target.Path), false)
+		var parts []string
+		switch len(target.Ranges) {
+		case 0:
+			selected := actionIdx == selectedTarget
+			prefix := "  "
+			if selected {
+				prefix = p.Theme.Accent() + "▸ " + terminalui.Reset
+			}
+			link := p.dialogHyperlink(presentation.DetailFileLink(target.Path, 0, 0), pathterminal.Truncate(label, max(12, width-18)), selected)
+			parts = append(parts, prefix+link)
+			actionIdx++
+		case 1:
+			first, last, ok := presentation.ParseCommandRange(target.Ranges[0])
+			if !ok {
+				first, last = 0, 0
+			}
+			selected := actionIdx == selectedTarget
+			prefix := "  "
+			if selected {
+				prefix = p.Theme.Accent() + "▸ " + terminalui.Reset
+			}
+			shown := pathterminal.Truncate(label, max(12, width-24)) + ":" + textsanitize.Safe(target.Ranges[0], false)
+			link := p.dialogHyperlink(presentation.DetailFileLink(target.Path, first, last), shown, selected)
+			parts = append(parts, prefix+link)
+			actionIdx++
+		default:
+			anySelected := selectedTarget >= actionIdx && selectedTarget < actionIdx+len(target.Ranges)
+			prefix := "  "
+			if anySelected {
+				prefix = p.Theme.Accent() + "▸ " + terminalui.Reset
+			}
+			fileLink := p.dialogHyperlink(presentation.DetailFileLink(target.Path, 0, 0), pathterminal.Truncate(label, max(12, width-28)), false)
+			parts = append(parts, prefix+fileLink)
+			for _, raw := range target.Ranges {
+				first, last, ok := presentation.ParseCommandRange(raw)
+				if !ok {
+					first, last = 0, 0
+				}
+				selected := actionIdx == selectedTarget
+				parts = append(parts, p.dialogHyperlink(presentation.DetailFileLink(target.Path, first, last), textsanitize.Safe(raw, false), selected))
+				actionIdx++
+			}
+		}
+		if target.SavedDiff {
+			parts = append(parts, p.dialogHyperlink(presentation.DetailSavedDiffLink(target.Path), "[Saved Diff]", false))
+		}
+		lines = append(lines, terminalui.DialogLine{Text: strings.Join(parts, "  "), Wrap: true})
+	}
+	return lines
 }

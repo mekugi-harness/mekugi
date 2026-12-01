@@ -60,7 +60,7 @@ func TestUISnapshotInterpreterRun(t *testing.T) {
 		rows = append(rows, p.Block(Block{Value: value}, 60)...)
 	}
 	pages := presentation.RefreshDetails(presentation.DetailPages(item.Values()[:1]), map[uint64]presentation.DetailSource{7: {Command: &command}})
-	for _, line := range p.DetailDocument(pages[0], nil, nil, 60).Lines {
+	for _, line := range p.DetailDocument(pages[0], nil, nil, 60, -1).Lines {
 		rows = append(rows, line.Text)
 	}
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/interpreter-run-ansi.txt", append(rows, "plain after interpreter rows"), 60)
