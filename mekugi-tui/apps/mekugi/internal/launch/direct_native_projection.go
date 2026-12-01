@@ -1242,8 +1242,20 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.output = agg
 		}
 		running := status == "inProgress"
-		if running && rec.started.IsZero() {
-			rec.started = c.nowTime()
+		processID := decodeJSONString(fields["processId"])
+		if processID != "" {
+			rec.processID = processID
+		}
+		var startedAtMs int64
+		if raw, ok := fields["startedAtMs"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &startedAtMs)
+		}
+		if running && processID != "" {
+			if startedAtMs > 0 {
+				rec.started = time.UnixMilli(startedAtMs)
+			} else if rec.started.IsZero() {
+				rec.started = c.nowTime()
+			}
 		}
 		var exitCode *int
 		if raw, ok := fields["exitCode"]; ok && len(raw) > 0 {
@@ -1280,7 +1292,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			Tail:        tail,
 			TailOmitted: tailOmitted,
 		}
-		if running {
+		if running && !rec.started.IsZero() {
 			val.Started = rec.started
 		}
 		if exitCode != nil {

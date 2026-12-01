@@ -67,6 +67,7 @@ type directItemRecord struct {
 	seq              uint64
 	entry            activity.Entry
 	output           string
+	processID        string
 	started          time.Time
 	reasoningSummary []string
 }

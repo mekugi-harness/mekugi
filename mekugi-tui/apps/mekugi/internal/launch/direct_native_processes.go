@@ -106,7 +106,7 @@ func (c *directNativeConnection) refreshProcesses(ctx context.Context, root stri
 			id := processPageID(process)
 			if started, ok := c.processStarted[id]; ok {
 				seen[id] = started
-			} else if rec := c.processRecordLocked(process); rec != nil && !rec.started.IsZero() {
+			} else if rec := c.processRecordLocked(process); rec != nil && rec.processID != "" && rec.processID == process.ID && !rec.started.IsZero() {
 				seen[id] = rec.started
 			} else {
 				seen[id] = now
@@ -182,7 +182,7 @@ func (c *directNativeConnection) updateProcessDetailsLocked() {
 			}
 			page.Code = cmp.Or(page.DetailCode, page.Code, process.Command)
 			if active && page.Started.IsZero() {
-				if rec != nil && !rec.started.IsZero() {
+				if rec != nil && rec.processID != "" && rec.processID == process.ID && !rec.started.IsZero() {
 					page.Started = rec.started
 				} else if started := c.processStarted[page.ID]; !started.IsZero() {
 					page.Started = started

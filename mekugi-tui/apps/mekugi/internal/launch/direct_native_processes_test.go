@@ -42,7 +42,7 @@ func TestDirectNativeProcessesCompoundAndClassifiedCommandsAndRuntime(t *testing
 	compoundCmd := "cd .worktrees/issue119 && just test-native -- -p codex-app-server"
 	searchCmd := "rg -n BackgroundTerminal codex-rs/"
 	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":{
-		"id":"cmd-compound","type":"commandExecution","command":"`+compoundCmd+`","status":"inProgress","cwd":"/tmp/ws",
+		"id":"cmd-compound","type":"commandExecution","command":"`+compoundCmd+`","processId":"proc-1","status":"inProgress","cwd":"/tmp/ws",
 		"display":{
 			"script":"`+compoundCmd+`",
 			"segments":["cd .worktrees/issue119","just test-native -- -p codex-app-server"],
@@ -50,7 +50,7 @@ func TestDirectNativeProcessesCompoundAndClassifiedCommandsAndRuntime(t *testing
 		}
 	}}`)
 	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":{
-		"id":"cmd-search","type":"commandExecution","command":"`+searchCmd+`","status":"inProgress","cwd":"/tmp/ws",
+		"id":"cmd-search","type":"commandExecution","command":"`+searchCmd+`","processId":"proc-2","status":"inProgress","cwd":"/tmp/ws",
 		"display":{
 			"script":"`+searchCmd+`",
 			"segments":["`+searchCmd+`"],
@@ -106,7 +106,7 @@ func TestDirectNativeProcessesCompoundAndClassifiedCommandsAndRuntime(t *testing
 	f.server.bgTerminals = f.server.bgTerminals[:1]
 	f.server.mu.Unlock()
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
-		"id":"cmd-search","type":"commandExecution","command":"`+searchCmd+`","status":"completed","exitCode":0,"durationMs":15000,"cwd":"/tmp/ws",
+		"id":"cmd-search","type":"commandExecution","command":"`+searchCmd+`","processId":"proc-2","status":"completed","exitCode":0,"durationMs":15000,"cwd":"/tmp/ws",
 		"display":{
 			"script":"`+searchCmd+`",
 			"segments":["`+searchCmd+`"],
@@ -134,14 +134,26 @@ func TestDirectNativeProcessesUntrackedFallbackRuntime(t *testing.T) {
 	f.server.mu.Lock()
 	f.server.bgTerminals = []map[string]any{
 		{"threadId": "thr-main", "turnId": "resumed-turn", "itemId": "resumed-cmd", "processId": "proc-resumed", "command": "tail -f server.log", "cwd": "/tmp/ws"},
+		{"threadId": "thr-main", "turnId": "resumed-turn", "itemId": "resumed-cmd-2", "processId": "proc-resumed-2", "command": "tail -f worker.log", "cwd": "/tmp/ws"},
 	}
 	f.server.mu.Unlock()
 
 	f.send(sessionapi.NativeOperation{Command: new("/ps")})
 	ev := f.await(func(ev sessionapi.NativeEvent) bool {
-		return ev.Frame.Details != nil && ev.Frame.Details.View.Processes && len(ev.Frame.Details.View.Pages) == 1
+		return ev.Frame.Details != nil && ev.Frame.Details.View.Processes && len(ev.Frame.Details.View.Pages) == 2
 	})
-	// Single active process opens straight into detail view.
+	selector := renderDirectNativeText(t, f, ev, start.Add(7*time.Second), 90, 20)
+	for _, want := range []string{
+		"agent · command",
+		"main · tail -f server.log",
+		"main · tail -f worker.log",
+	} {
+		if !strings.Contains(selector, want) {
+			t.Fatalf("untracked selector missing %q:\n%s", want, selector)
+		}
+	}
+	// Enter must open detail view even when the row has no local transcript Source.
+	f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\r"})
 	detail := renderDirectNativeText(t, f, ev, start.Add(7*time.Second), 90, 20)
 	for _, want := range []string{
 		"Status: running",
@@ -151,5 +163,57 @@ func TestDirectNativeProcessesUntrackedFallbackRuntime(t *testing.T) {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("untracked detail view missing %q:\n%s", want, detail)
 		}
+	}
+}
+
+func TestDirectNativeProcessesApprovalWaitExcludedAndResumeStartedAtPreserved(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	now := time.Unix(1700000300, 0)
+	f.conn.mu.Lock()
+	f.conn.now = func() time.Time { return now }
+	f.conn.mu.Unlock()
+
+	// Pre-approval item has no processId yet; runtime must not include approval wait.
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"cmd-approval","type":"commandExecution","command":"sleep 60","status":"inProgress","cwd":"/tmp/ws",
+		"startedAtMs":1700000300000
+	}}`)
+	// Resumed running item carries processId and a startedAtMs 3m before attachment.
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"cmd-resumed","type":"commandExecution","command":"just watch","processId":"proc-resumed","status":"inProgress","cwd":"/tmp/ws",
+		"startedAtMs":1700000120000
+	}}`)
+	f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2
+	})
+
+	// User waits 30s at the approval prompt before the shell actually launches.
+	now = now.Add(30 * time.Second)
+	f.server.mu.Lock()
+	f.server.bgTerminals = []map[string]any{
+		{"threadId": "thr-main", "turnId": "turn-1", "itemId": "cmd-approval", "processId": "proc-approved", "command": "sleep 60", "cwd": "/tmp/ws"},
+		{"threadId": "thr-main", "turnId": "turn-1", "itemId": "cmd-resumed", "processId": "proc-resumed", "command": "just watch", "cwd": "/tmp/ws"},
+	}
+	f.server.mu.Unlock()
+
+	f.send(sessionapi.NativeOperation{Command: new("/ps")})
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Details != nil && ev.Frame.Details.View.Processes && len(ev.Frame.Details.View.Pages) == 2
+	})
+
+	inspectAt := now.Add(2 * time.Second)
+	_ = renderDirectNativeText(t, f, ev, inspectAt, 90, 20)
+	f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\r"})
+	approvalDetail := renderDirectNativeText(t, f, ev, inspectAt, 90, 20)
+	if !strings.Contains(approvalDetail, "Runtime: 2s") {
+		t.Fatalf("approval-delayed shell runtime should exclude approval wait (want 2s):\n%s", approvalDetail)
+	}
+
+	f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x1b[D"})
+	f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x1b[B"})
+	f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\r"})
+	resumedDetail := renderDirectNativeText(t, f, ev, inspectAt, 90, 20)
+	if !strings.Contains(resumedDetail, "Runtime: 3m32s") {
+		t.Fatalf("resumed shell runtime should preserve startedAtMs (want 3m32s):\n%s", resumedDetail)
 	}
 }

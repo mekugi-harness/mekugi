@@ -97,7 +97,7 @@ func (d *ContentDialog) paintProcesses(rows []string, rect Rect, limit int) {
 		d.layoutBody()
 		lines[0] = terminalui.PanelHeading(d.theme.Accent(), d.Document.Title, d.Document.Detail, terminalui.DialogClose, width)
 		columns := ""
-		if d.Pages[d.Page].Process != nil || d.Pages[d.Page].Source != 0 {
+		if processItemPresent(d.Pages[d.Page]) {
 			columns = "  agent · command"
 			columns += strings.Repeat(" ", max(1, width-1-ansi.StringWidth(columns)-len("status"))) + "status"
 			columns = terminalui.Dim + columns + terminalui.Undim
@@ -143,6 +143,10 @@ func processCommand(page sessionpresentation.DetailItem) string {
 		return page.Process.Command
 	}
 	return ""
+}
+
+func processItemPresent(page sessionpresentation.DetailItem) bool {
+	return page.Process != nil || page.Source != 0
 }
 
 func (d *ContentDialog) processRuntime(page sessionpresentation.DetailItem) string {
@@ -272,7 +276,7 @@ func (d *ContentDialog) layoutProcess(width int) {
 		d.Footer = theme.Danger() + "x again to stop" + "\x1b[39m" + " · esc keep running"
 	}
 	if !d.ProcessDetail {
-		empty := page.Process == nil && page.Source == 0
+		empty := !processItemPresent(page)
 		if d.process.stopArmed == nil {
 			d.Footer = sheetExit
 			if !empty {
@@ -482,7 +486,7 @@ func (d *ContentDialog) processKey(key string) DialogIntent {
 	case "\x1b[F", "G":
 		d.ShowPage(len(d.Pages) - 1)
 	case "\r", "\x1b[C":
-		if d.Pages[d.Page].Source != 0 {
+		if processItemPresent(d.Pages[d.Page]) {
 			d.ProcessDetail = true
 			d.top, d.follow = 0, true
 			d.match, d.missed, d.draft, d.query = -1, false, "", ""
