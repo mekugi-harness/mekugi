@@ -6,16 +6,32 @@ use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::AgentStatus;
 use futures::StreamExt;
 
-type RolloutVersion = (PathBuf, std::time::SystemTime, u64);
+#[derive(PartialEq, Eq)]
+pub(super) struct RolloutVersion {
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    file_id: (u64, u64),
+}
 
 #[tracing::instrument(skip_all)]
 async fn rollout_version(path: &std::path::Path) -> Option<RolloutVersion> {
     let (selected, metadata) = codex_rollout::existing_rollout_with_metadata(path).await?;
-    Some((selected, metadata.modified().ok()?, metadata.len()))
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(RolloutVersion {
+        path: selected,
+        modified: metadata.modified().ok()?,
+        len: metadata.len(),
+        // Migration atomically replaces a rollout while preserving its mtime.
+        #[cfg(unix)]
+        file_id: (metadata.dev(), metadata.ino()),
+    })
 }
 
 pub(super) type RetainedUsageCache =
-    std::sync::Mutex<indexmap::IndexMap<(ThreadId, RolloutVersion), RetainedUsage>>;
+    std::sync::Mutex<indexmap::IndexMap<ThreadId, (RolloutVersion, RetainedUsage)>>;
 
 #[derive(Clone)]
 pub(super) struct RetainedUsage {
@@ -96,17 +112,16 @@ impl ThreadManager {
         if thread.token_usage.is_some() || self.state.get_thread(target).await.is_ok() {
             return;
         }
-        let version = rollout_version(&path)
-            .await
-            .map(|version| (target, version));
+        let version = rollout_version(&path).await;
         if let Some(key) = &version
             && let Some(summary) = self
                 .state
                 .retained_usage
                 .lock()
                 .expect("retained usage lock")
-                .get(key)
-                .cloned()
+                .get(&target)
+                .filter(|(stored, _)| stored == key)
+                .map(|(_, summary)| summary.clone())
         {
             summary.apply(thread);
             return;
@@ -115,7 +130,7 @@ impl ThreadManager {
             Ok(items) => {
                 let (summary, _) = retained_usage(target, &items);
                 if let Some(key) = version
-                    && rollout_version(&path).await.as_ref() == Some(&key.1)
+                    && rollout_version(&path).await.as_ref() == Some(&key)
                 {
                     const CAPACITY: usize = 256;
                     let mut cache = self
@@ -123,10 +138,10 @@ impl ThreadManager {
                         .retained_usage
                         .lock()
                         .expect("retained usage lock");
-                    if cache.len() == CAPACITY && !cache.contains_key(&key) {
+                    if cache.len() == CAPACITY && !cache.contains_key(&target) {
                         cache.shift_remove_index(0);
                     }
-                    cache.insert(key, summary.clone());
+                    cache.insert(target, (key, summary.clone()));
                 }
                 summary.apply(thread);
                 return;

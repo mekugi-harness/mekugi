@@ -229,6 +229,23 @@ async fn thread_read_returns_summary_without_turns() -> Result<()> {
         );
     }
 
+    // Migration publishes a new file but preserves the source timestamp.
+    #[cfg(unix)]
+    {
+        let staged = path.with_extension("staged");
+        std::fs::write(&staged, contents)?;
+        std::fs::File::open(&staged)?.set_modified(rollout.metadata()?.modified()?)?;
+        std::fs::rename(staged, path)?;
+        let id = mcp
+            .send_thread_read_request(ThreadReadParams {
+                thread_id: conversation_id.clone(),
+                include_turns: false,
+            })
+            .await?;
+        let response: Value = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        assert_eq!(response["thread"]["contextTokens"], json!(123));
+    }
+
     let list_id = mcp.send_raw_request("thread/list", Some(json!({}))).await?;
     let response: Value = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(list_id)).await??;
     let listed = response["data"]
