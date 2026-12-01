@@ -114,6 +114,9 @@ func (p *Painter) DialogPage(block Block, width int) terminalui.DialogPage {
 		body := block.Body
 		if len(block.WaitTargets) > 0 {
 			body = block.ProgressText()
+			if block.Label != "" {
+				body += "\n\n" + textsanitize.Safe(block.Body, false)
+			}
 		}
 		if block.Kind == "error" {
 			body = textsanitize.Safe(body, false)

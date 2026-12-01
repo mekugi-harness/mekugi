@@ -1187,8 +1187,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             }
         }
         EventMsg::ContextCompacted(..) => {
-            // Core still fans out this deprecated event for raw-event and rollout compatibility
-            // consumers;
+            // Core still fans out this deprecated event for raw-event consumers;
             // v2 clients receive the canonical ContextCompaction item instead.
         }
         EventMsg::DeprecationNotice(event) => {
@@ -1415,7 +1414,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             if let Some((turn_id, item)) =
                 codex_app_server_protocol::ThreadItem::from_delivered_agent_mail(
                     &raw_response_item_event.item,
-                    raw_response_item_event.agent_mail_outcome.as_ref(),
+                    raw_response_item_event.agent_mail.as_ref(),
                 )
             {
                 let notification = ItemCompletedNotification {

@@ -2,6 +2,7 @@
 
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::AgentMailMetadata;
 use codex_protocol::protocol::AgentMailOutcome;
 use pulldown_cmark::Event;
 use pulldown_cmark::Parser;
@@ -30,7 +31,7 @@ impl ThreadItem {
     /// accepted by the send tool has no receiving turn metadata.
     pub fn from_delivered_agent_mail<'a>(
         item: &'a ResponseItem,
-        outcome: Option<&AgentMailOutcome>,
+        metadata: Option<&AgentMailMetadata>,
     ) -> Option<(&'a str, Self)> {
         let ResponseItem::AgentMessage {
             id: Some(id),
@@ -50,6 +51,10 @@ impl ThreadItem {
         else {
             return None;
         };
+        let text = metadata
+            .and_then(|metadata| text.get(..metadata.authored_content_len?))
+            .unwrap_or(text);
+        let outcome = metadata.and_then(|metadata| metadata.outcome.as_ref());
         let (kind, envelope) = text.strip_prefix("Message Type: ")?.split_once('\n')?;
         let kind = match kind {
             "MESSAGE" if attachments.is_empty() => AgentMailKind::Message,

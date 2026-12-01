@@ -87,7 +87,7 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             &item.item,
             item.metadata
                 .as_ref()
-                .and_then(|metadata| metadata.agent_mail_outcome.as_ref()),
+                .and_then(|metadata| metadata.agent_mail.as_ref()),
         )
         .map(|(turn_id, item)| ThreadHistoryChangeSet {
             changed_items: vec![ThreadHistoryItemChange {

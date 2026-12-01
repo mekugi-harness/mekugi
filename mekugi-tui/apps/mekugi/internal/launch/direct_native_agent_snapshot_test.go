@@ -73,6 +73,7 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 		`{"type":"collabAgentToolCall","id":"inspect","tool":"inspectAgent","status":"completed","senderThreadId":"thr-main","receiverThreadIds":["worker"],"observation":{"agentNames":["/root/worker"]}}`,
 		`{"type":"subAgentActivity","id":"older-interaction","kind":"interacted","agentThreadId":"worker","agentPath":"/root/worker"}`,
 		`{"type":"collabAgentToolCall","id":"legacy-input","tool":"sendInput","status":"completed","senderThreadId":"thr-main","receiverThreadIds":["contract"],"prompt":"Retained input."}`,
+		`{"type":"collabAgentToolCall","id":"legacy-wait","tool":"wait","status":"completed","senderThreadId":"thr-main","receiverThreadIds":["contract"],"agentsStates":{"contract":{"status":"completed","message":"Found two failing fixtures."}}}`,
 		`{"type":"collabAgentToolCall","id":"legacy-resume","tool":"resumeAgent","status":"completed","senderThreadId":"thr-main","receiverThreadIds":["contract"]}`,
 		`{"type":"collabAgentToolCall","id":"legacy-close","tool":"closeAgent","status":"completed","senderThreadId":"thr-main","receiverThreadIds":["contract"]}`,
 	}
@@ -106,6 +107,7 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 		return ev.Frame.View.Status.Composer.Text == "Interrupted" && !ev.Frame.Facts.Busy
 	})
 	f.assert("agent-transcript-live", live, width, height)
+	assertLegacyAgentWaitDetails(f, live, "agent-legacy-wait-live-details")
 	assertNativeResetDetails(f, live, "agent-reset-live-details")
 
 	interactions := slices.Concat(beforeWait, []string{finishedWait, finishedParallel}, afterWait)
@@ -130,7 +132,28 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 			ev.Frame.Main.Entries[0].Restored
 	})
 	reopened.assert("agent-transcript-reopened", restored, width, height)
+	assertLegacyAgentWaitDetails(reopened, restored, "agent-legacy-wait-reopened-details")
 	assertNativeResetDetails(reopened, restored, "agent-reset-reopened-details")
+}
+
+func assertLegacyAgentWaitDetails(f *nativeParitySnapshot, frame sessionapi.NativeEvent, name string) {
+	f.t.Helper()
+	entries := frame.Frame.Main.Entries
+	index := slices.IndexFunc(entries, func(entry activity.Entry) bool {
+		return strings.HasPrefix(entry.Text, "Finished waiting") && len(entry.Values) > 0 &&
+			strings.Contains(entry.Values[0].Body, "Found two failing fixtures.")
+	})
+	if index < 0 {
+		f.t.Fatal("legacy wait reply missing from terminal publication")
+	}
+	f.send(sessionapi.NativeOperation{Details: &sessionapi.NativeDetailRequest{
+		Kind: sessionapi.NativeEntryDetails, Source: entries[index].Seq,
+	}})
+	details := f.await(func(ev sessionapi.NativeEvent) bool {
+		view := ev.Frame.Details
+		return view != nil && len(view.View.Pages) > 0 && view.View.Pages[0].Source == entries[index].Seq
+	})
+	f.assert(name, details, 92, 20)
 }
 
 func assertNativeResetDetails(f *nativeParitySnapshot, frame sessionapi.NativeEvent, name string) {
@@ -145,6 +168,9 @@ func assertNativeResetDetails(f *nativeParitySnapshot, frame sessionapi.NativeEv
 	f.send(sessionapi.NativeOperation{Details: &sessionapi.NativeDetailRequest{
 		Kind: sessionapi.NativeEntryDetails, Source: entries[reset].Seq,
 	}})
-	details := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.Details != nil })
+	details := f.await(func(ev sessionapi.NativeEvent) bool {
+		view := ev.Frame.Details
+		return view != nil && len(view.View.Pages) > 0 && view.View.Pages[0].Source == entries[reset].Seq
+	})
 	f.assert(name, details, 92, 20)
 }

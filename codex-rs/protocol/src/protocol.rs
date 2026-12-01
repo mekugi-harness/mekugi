@@ -1080,6 +1080,10 @@ pub struct InterAgentCommunication {
     #[serde(default)]
     pub other_recipients: Vec<AgentPath>,
     pub content: String,
+    /// Byte length before local source acquisition appended model-only context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub authored_content_len: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub encrypted_content: Option<String>,
@@ -1103,6 +1107,7 @@ impl InterAgentCommunication {
             recipient,
             other_recipients,
             content,
+            authored_content_len: None,
             encrypted_content: None,
             internal_chat_message_metadata_passthrough: None,
             trigger_turn,
@@ -1122,6 +1127,7 @@ impl InterAgentCommunication {
             recipient,
             other_recipients,
             content: String::new(),
+            authored_content_len: None,
             encrypted_content: Some(encrypted_content),
             internal_chat_message_metadata_passthrough: None,
             trigger_turn,
@@ -1135,9 +1141,16 @@ impl InterAgentCommunication {
         );
     }
 
+    pub fn append_acquired_sources(&mut self, sources: &str) {
+        self.authored_content_len.get_or_insert(self.content.len());
+        self.content.push_str("\n\n");
+        self.content.push_str(sources);
+    }
+
     pub fn to_response_input_item(&self) -> ResponseInputItem {
         let mut communication = self.clone();
         communication.id = None;
+        communication.authored_content_len = None;
         communication.internal_chat_message_metadata_passthrough = None;
         ResponseInputItem::Message {
             role: "assistant".to_string(),
@@ -2346,12 +2359,23 @@ pub enum AgentMailOutcome {
     Interrupted,
 }
 
+/// Transcript-only provenance for a delivered agent message.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+pub struct AgentMailMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub authored_content_len: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outcome: Option<AgentMailOutcome>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct RawResponseItemEvent {
     pub item: ResponseItem,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub agent_mail_outcome: Option<AgentMailOutcome>,
+    pub agent_mail: Option<AgentMailMetadata>,
 }
 
 /// Observer events that a private session forwards without modifying its parent's history.
@@ -5397,6 +5421,7 @@ mod tests {
             recipient: AgentPath::root().join("reviewer").expect("recipient path"),
             other_recipients: vec![AgentPath::root().join("worker").expect("recipient path")],
             content: "review the diff".to_string(),
+            authored_content_len: None,
             encrypted_content: None,
             internal_chat_message_metadata_passthrough: None,
             trigger_turn: true,

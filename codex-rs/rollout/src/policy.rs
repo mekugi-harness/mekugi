@@ -282,12 +282,14 @@ fn persisted_item_completed_event<'a>(
 ) -> Option<Cow<'a, EventMsg>> {
     match history_mode {
         ThreadHistoryMode::Legacy => {
-            // Legacy rollouts keep only items with no lossless raw ResponseItem or legacy
-            // equivalent.
+            // Keep canonical collaboration and compaction results. Their legacy events
+            // cannot reproduce prompts, observations, summaries, or source acquisition.
             (matches!(
                 event.item,
                 TurnItem::FunctionCallOutput(_)
                     | TurnItem::Plan(_)
+                    | TurnItem::CollabAgentToolCall(_)
+                    | TurnItem::ContextCompaction(_)
                     | TurnItem::Extension(
                         ExtensionItem::Sleep(_) | ExtensionItem::AgentSideQuestion(_)
                     )

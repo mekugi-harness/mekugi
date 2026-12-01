@@ -101,7 +101,7 @@ pub(super) async fn handle_message_string_tool(
                 &turn,
                 EventMsg::RawResponseItem(RawResponseItemEvent {
                     item,
-                    agent_mail_outcome: None,
+                    agent_mail: None,
                 }),
             )
             .await;

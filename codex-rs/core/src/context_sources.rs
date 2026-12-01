@@ -694,10 +694,23 @@ pub(crate) async fn acquire_message(
     message: &str,
     cancellation: &CancellationToken,
 ) -> CodexResult<String> {
+    match acquire_message_sources(session, step, message, cancellation).await? {
+        Some(sources) => Ok(format!("{message}\n\n{sources}")),
+        None => Ok(message.to_owned()),
+    }
+}
+
+#[tracing::instrument(level = "trace", skip_all)]
+pub(crate) async fn acquire_message_sources(
+    session: &Arc<Session>,
+    step: &Arc<StepContext>,
+    message: &str,
+    cancellation: &CancellationToken,
+) -> CodexResult<Option<String>> {
     let Some(sources) =
         acquire_sources(session, step, references(message), true, cancellation, None).await?
     else {
-        return Ok(message.to_string());
+        return Ok(None);
     };
     check_capacity(
         message
@@ -705,7 +718,7 @@ pub(crate) async fn acquire_message(
             .saturating_add(sources.len())
             .saturating_add(2),
     )?;
-    Ok(format!("{message}\n\n{sources}"))
+    Ok(Some(sources))
 }
 
 pub(crate) fn has_message_sources(message: &str) -> bool {

@@ -59,16 +59,16 @@
 
 ✉ main → contract                                                                  22:15:01
 │ Retained input.
-├─✉ main → contract resumed                                                        22:15:01
+
+↔ Finished waiting for contract: completed
+
+✉ main → contract resumed                                                          22:15:01
 ├─■ main → contract closed                                                         22:15:01
 
 ◉ Context compacted • 1s
 ◉ Context reset • 1s
 ◉ Context reset failed
 ◉ Context reset canceled
-
-
-
 
 
 

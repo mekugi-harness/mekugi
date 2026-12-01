@@ -2888,12 +2888,6 @@ impl ThreadRequestProcessor {
             .check_thread_model_provider(thread.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
-        if context_reset_request_id
-            .as_ref()
-            .is_some_and(String::is_empty)
-        {
-            return Err(invalid_params("contextResetRequestId must not be empty"));
-        }
         if mode == Some(codex_app_server_protocol::ThreadCompactMode::ContinueInterrupted) {
             use codex_core::StartIfIdleSubmission;
             match thread

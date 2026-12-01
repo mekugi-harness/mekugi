@@ -131,7 +131,11 @@ impl ThreadQueueRequestProcessor {
     }
 
     #[tracing::instrument(level = "trace", skip_all)]
-    pub(crate) async fn add_compact(&self, raw_thread_id: &str) -> Result<(), JSONRPCErrorError> {
+    pub(crate) async fn add_compact(
+        &self,
+        raw_thread_id: &str,
+        request_id: Option<String>,
+    ) -> Result<(), JSONRPCErrorError> {
         let (thread_id, loaded_thread, source, _) = self.require_thread(raw_thread_id).await?;
         ensure_direct_input_allowed(loaded_thread.as_deref(), &source)?;
         let thread = loaded_thread
@@ -141,7 +145,7 @@ impl ThreadQueueRequestProcessor {
             .await
             .map_err(|error| config_load_error(&error))?;
         self.service()?
-            .enqueue_compact(thread_id)
+            .enqueue_compact(thread_id, request_id)
             .await
             .map_err(queue_error)?;
         Ok(())
@@ -448,7 +452,7 @@ fn api_queued_submission(value: QueuedItem) -> Result<QueuedSubmission, JSONRPCE
             }],
             value.id.clone(),
         ),
-        QueuedInput::Compact => (
+        QueuedInput::Compact { .. } => (
             QueuedSubmissionKind::Compact,
             vec![UserInput::Text {
                 text: "/compact".into(),

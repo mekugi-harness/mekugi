@@ -419,6 +419,16 @@ impl Session {
         .await;
         self.bind_realtime_handoffs_to_turn(&input, &turn_context.sub_id)
             .await;
+        if let Some(manual) = turn_context.extension_data.get::<ManualReset>() {
+            manual
+                .report(
+                    self,
+                    &turn_context.sub_id,
+                    codex_protocol::protocol::ContextResetStatus::Accepted,
+                    /*diagnostic*/ None,
+                )
+                .await;
+        }
         let host_admission = self.host_turn_admission();
         let (agent_execution_guard, task_input, pending_initial_input) = match &host_admission {
             Some(_) => (None, Vec::new(), Some(input)),

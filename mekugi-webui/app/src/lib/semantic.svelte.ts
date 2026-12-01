@@ -974,7 +974,11 @@ export class ThreadControl {
         try {
           await machine.request(
             "thread/compact/start",
-            { threadId: id, mode: queue ? "queue" : "continueInterrupted" },
+            {
+              threadId: id,
+              mode: queue ? "queue" : "continueInterrupted",
+              contextResetRequestId: newClientMessageId(),
+            },
             { signal },
           );
           return { handled: true };

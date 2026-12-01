@@ -36,7 +36,7 @@ pub(crate) enum SubmissionOp {
 #[derive(Debug)]
 pub(crate) enum CompactAdmission {
     ReplaceAndContinue { request_id: Option<String> },
-    IfIdle,
+    IfIdle { request_id: Option<String> },
 }
 
 impl From<Op> for SubmissionOp {

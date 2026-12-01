@@ -452,7 +452,7 @@ impl ThreadHistoryBuilder {
             EventMsg::UserMessage(payload) => self.handle_user_message(payload),
             EventMsg::AgentMessage(payload) => self.handle_agent_message(payload),
             EventMsg::RawResponseItem(payload) => {
-                self.handle_delivered_agent_mail(&payload.item, payload.agent_mail_outcome.as_ref())
+                self.handle_delivered_agent_mail(&payload.item, payload.agent_mail.as_ref())
             }
             EventMsg::AgentReasoning(payload) => self.handle_agent_reasoning(payload),
             EventMsg::AgentReasoningRawContent(payload) => {
@@ -596,7 +596,7 @@ impl ThreadHistoryBuilder {
             envelope
                 .metadata
                 .as_ref()
-                .and_then(|metadata| metadata.agent_mail_outcome.as_ref()),
+                .and_then(|metadata| metadata.agent_mail.as_ref()),
         );
         let codex_protocol::models::ResponseItem::Message {
             role, content, id, ..
@@ -626,9 +626,9 @@ impl ThreadHistoryBuilder {
     fn handle_delivered_agent_mail(
         &mut self,
         item: &codex_protocol::models::ResponseItem,
-        outcome: Option<&codex_protocol::protocol::AgentMailOutcome>,
+        metadata: Option<&codex_protocol::protocol::AgentMailMetadata>,
     ) {
-        if let Some((turn_id, item)) = ThreadItem::from_delivered_agent_mail(item, outcome) {
+        if let Some((turn_id, item)) = ThreadItem::from_delivered_agent_mail(item, metadata) {
             self.upsert_item(
                 Some(turn_id),
                 item.payload,
@@ -778,7 +778,11 @@ impl ThreadHistoryBuilder {
     }
 
     fn handle_item_completed(&mut self, payload: &ItemCompletedEvent, mode: ThreadHistoryMode) {
-        if mode == ThreadHistoryMode::Paginated && has_idless_legacy_copy(&payload.item) {
+        if matches!(
+            payload.item,
+            codex_protocol::items::TurnItem::ContextCompaction(_)
+        ) || (mode == ThreadHistoryMode::Paginated && has_idless_legacy_copy(&payload.item))
+        {
             let item = ThreadItemPayload::from(payload.item.clone());
             if !matches!(&item, ThreadItemPayload::AgentMessage { text, .. } if text.is_empty()) {
                 self.upsert_item_in_turn_id(&payload.turn_id, item);
@@ -805,7 +809,9 @@ impl ThreadHistoryBuilder {
     ) {
         // The compatibility events for these items assign synthetic IDs. A matching
         // ID string alone cannot establish that a timestamp belongs to that item.
-        let keeps_item_id = mode == ThreadHistoryMode::Paginated || !has_idless_legacy_copy(item);
+        let keeps_item_id = mode == ThreadHistoryMode::Paginated
+            || matches!(item, codex_protocol::items::TurnItem::ContextCompaction(_))
+            || !has_idless_legacy_copy(item);
         if keeps_item_id && let Some(turn) = self.turn_mut(turn_id) {
             turn.record_item_times(
                 &item.id(),

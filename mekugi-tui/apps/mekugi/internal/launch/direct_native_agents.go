@@ -134,7 +134,8 @@ func (c *directNativeConnection) projectCollabCallLocked(rec *directItemRecord, 
 		Receivers   []string                 `json:"receiverThreadIds"`
 		Observation *directCollabObservation `json:"observation"`
 		States      map[string]struct {
-			Status string `json:"status"`
+			Status  string `json:"status"`
+			Message string `json:"message"`
 		} `json:"agentsStates"`
 	}
 	_ = json.Unmarshal(raw, &call)
@@ -155,13 +156,16 @@ func (c *directNativeConnection) projectCollabCallLocked(rec *directItemRecord, 
 	rec.entry.Outcome = status
 	if tool == "wait" {
 		var targets []activity.WaitTarget
+		var replies []string
+		legacy := call.Observation == nil || call.Observation.Wait == nil
 		for i, id := range call.Receivers {
 			name := c.agentEndpointLocked(id)
 			if i < len(names) && names[i] != "" && names[i] != id {
 				name = names[i]
 			}
-			disposition := call.States[id].Status
-			if call.Observation != nil && call.Observation.Wait != nil &&
+			state := call.States[id]
+			disposition := state.Status
+			if !legacy &&
 				slices.Contains(call.Observation.Wait.ReadyThreadIDs, id) {
 				if disposition == "" || disposition == "running" || disposition == "pendingInit" {
 					disposition = "result ready"
@@ -176,9 +180,12 @@ func (c *directNativeConnection) projectCollabCallLocked(rec *directItemRecord, 
 				disposition = "failed"
 			}
 			targets = append(targets, activity.WaitTarget{Name: name, Status: disposition})
+			if legacy && strings.TrimSpace(state.Message) != "" {
+				replies = append(replies, "### "+pathdisplay.AgentDisplayName(name)+"\n\n"+state.Message)
+			}
 		}
 		firstObservation := rec.waitStarted.IsZero()
-		projectAgentWait(rec, fields, status, call.Observation, targets)
+		projectAgentWait(rec, fields, status, call.Observation, targets, replies)
 		if firstObservation && !rec.waitStarted.IsZero() {
 			turn := c.agentWaits[rec.threadID]
 			if turn.id != rec.turnID {
@@ -256,7 +263,8 @@ func nativeItemTime(fields map[string]jsontext.Value, name string) time.Time {
 }
 
 func projectAgentWait(
-	rec *directItemRecord, fields map[string]jsontext.Value, status string, observation *directCollabObservation, targets []activity.WaitTarget,
+	rec *directItemRecord, fields map[string]jsontext.Value, status string, observation *directCollabObservation,
+	targets []activity.WaitTarget, replies []string,
 ) {
 	active := status == "inProgress"
 	rec.waitStarted = cmp.Or(nativeItemTime(fields, "startedAtMs"), rec.waitStarted)
@@ -294,8 +302,13 @@ func projectAgentWait(
 		reason = status
 	}
 	rec.entry.Text = label
+	content := activityfeed.Content{Kind: "progress", Body: label}
+	if len(replies) > 0 {
+		content.Label = label
+		content.Body = strings.Join(replies, "\n\n")
+	}
 	rec.entry.Values = []activity.Value{{
-		Content:     activityfeed.Content{Kind: "progress", Body: label},
+		Content:     content,
 		WaitTargets: targets, WaitReason: reason, Live: active,
 	}}
 	activity.Identify(rec.entry.Values, rec.entry.Seq)

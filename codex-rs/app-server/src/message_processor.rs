@@ -1642,16 +1642,21 @@ impl MessageProcessor {
             }
             ClientRequest::ThreadCompactStart { params, .. } => {
                 use codex_app_server_protocol::ThreadCompactMode;
-                if params.mode.is_some()
-                    && (params.reload.is_some() || params.context_reset_request_id.is_some())
-                {
+                if params.mode.is_some() && params.reload.is_some() {
                     return Err(invalid_request(
-                        "composer compaction cannot be combined with a context reset",
+                        "composer compaction cannot be combined with a reload selection",
                     ));
+                }
+                if params
+                    .context_reset_request_id
+                    .as_ref()
+                    .is_some_and(String::is_empty)
+                {
+                    return Err(invalid_params("contextResetRequestId must not be empty"));
                 }
                 if params.mode == Some(ThreadCompactMode::Queue) {
                     self.thread_queue_processor
-                        .add_compact(&params.thread_id)
+                        .add_compact(&params.thread_id, params.context_reset_request_id)
                         .await?;
                     Ok(Some(
                         codex_app_server_protocol::ThreadCompactStartResponse {}.into(),

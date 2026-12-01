@@ -2282,6 +2282,7 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   control.connect("t-slash", machine);
 
   assert.equal(await control.sendInput("/compact", []), undefined);
+  assert.equal(await control.sendInput("/compact", [], { queue: true }), undefined);
   assert.match(await control.sendInput("/archive", []), /Confirm archive/);
   assert.ok(!machine.requests.some((r) => r.method === "thread/archive"));
   assert.equal(await control.archive(), undefined);
@@ -2290,7 +2291,15 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
     machine.requests.some((r) => r.method === "turn/start"),
     false,
   );
-  assert.ok(machine.requests.some((r) => r.method === "thread/compact/start"));
+  const resets = machine.requests
+    .filter((r) => r.method === "thread/compact/start")
+    .map((r) => r.params);
+  assert.deepEqual(
+    resets.map((r) => r.mode),
+    ["continueInterrupted", "queue"],
+  );
+  assert.ok(resets.every((r) => r.contextResetRequestId));
+  assert.notEqual(resets[0].contextResetRequestId, resets[1].contextResetRequestId);
   assert.ok(machine.requests.some((r) => r.method === "thread/archive"));
 
   const messages = [
