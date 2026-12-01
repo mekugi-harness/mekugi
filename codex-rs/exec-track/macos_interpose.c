@@ -60,61 +60,58 @@ static bool input_only_filter(char *const args[], bool sort) {
     return true;
 }
 
-static bool git_is_query_or_diagnostic(char *const args[]) {
-    static const char *const option_with_value[] = {
-        "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", NULL
-    };
+static bool git_is_query_or_diagnostic(char *const args[], bool spawn_changes_fds) {
+    bool no_pager = false;
     for (; *args && **args == '-'; ++args) {
-        if (in_list(*args, option_with_value) && !*++args) return false;
+        if (strcmp(*args, "-C") == 0) {
+            if (!*++args) return false;
+        } else if (strcmp(*args, "--no-pager") == 0 || strcmp(*args, "-P") == 0) {
+            no_pager = true;
+        } else {
+            return strcmp(*args, "--version") == 0 && !args[1];
+        }
     }
     if (!*args) return true;
     const char *subcommand = *args++;
-    static const char *const diagnostic_or_query[] = {
-        "checkout", "switch", "restore", "reset", "merge", "rebase", "pull", "stash",
-        "cherry-pick", "revert", "clean", "status", "rev-parse", "ls-files",
-        "ls-tree", "log", "diff", "show", "blame", "describe", "merge-base",
-        "show-ref", "rev-list", "version", "for-each-ref", "show-branch",
-        "shortlog", "name-rev", "count-objects", "diff-files", "diff-index",
-        "diff-tree", "grep", NULL
-    };
-    if (strcmp(subcommand, "worktree") == 0) {
-        static const char *const worktree[] = {
-            "add", "remove", "move", "repair", "prune", "lock", "unlock", "list", NULL
-        };
-        return *args && in_list(*args, worktree);
-    }
-    if (strcmp(subcommand, "branch") == 0) {
-        return !*args || (!args[1] && in_list(*args, (const char *const[]){
-            "--show-current", "--list", "-l", "-a", "-r", "-v", "-vv", NULL
-        }));
-    }
-    if (strcmp(subcommand, "config") == 0) {
-        return *args && in_list(*args, (const char *const[]){
-            "list", "--list", "-l", "get", "--get", "--get-all", "--get-regexp", NULL
+    if (*args && strcmp(*args, "--help") == 0) return false; // External man viewer.
+    if (strcmp(subcommand, "version") == 0) return true;
+    if (strcmp(subcommand, "rev-parse") == 0) {
+        // Repository metadata queries need neither object fetches nor helpers.
+        return *args && !args[1] && in_list(*args, (const char *const[]){
+            "--local-env-vars", "--show-toplevel", "--show-prefix", "--git-dir",
+            "--git-common-dir", "--absolute-git-dir", "--is-inside-work-tree",
+            "--is-inside-git-dir", "--is-bare-repository", NULL
         });
     }
-    if (strcmp(subcommand, "tag") == 0 || strcmp(subcommand, "remote") == 0) {
-        return !*args || (!args[1] && in_list(*args, (const char *const[]){
-            "-l", "--list", "-v", "--verbose", NULL
-        }));
+    if (strcmp(subcommand, "worktree") == 0 && *args &&
+        in_list(*args, (const char *const[]){
+            "add", "remove", "move", "repair", "prune", "lock", "unlock", NULL
+        })) {
+        // Unlike checkout, these operations confer provenance on descendants.
+        return true;
     }
-    if (!in_list(subcommand, diagnostic_or_query)) return false;
-    for (; *args && strcmp(*args, "--") != 0; ++args) {
-        // An otherwise diagnostic command can write named output or run
-        // an arbitrary command (notably git rebase -x/--exec).
-        if (strncmp(*args, "--output", 8) == 0 ||
-            strncmp(*args, "--exec", 6) == 0 ||
-            strcmp(*args, "--ext-diff") == 0 || strcmp(*args, "--textconv") == 0 ||
-            (strcmp(subcommand, "grep") == 0 &&
-             (strncmp(*args, "--open-files-in-pager", 21) == 0 ||
-              (**args == '-' && (*args)[1] != '-' && strchr(*args + 1, 'O')))) ||
-            (strcmp(subcommand, "rebase") == 0 && **args == '-' &&
-             (*args)[1] != '-' && strchr(*args + 1, 'x'))) return false;
+    // Even a listing can launch a configured pager on a terminal. Spawn
+    // actions can replace stdout before Git inspects it.
+    if (!no_pager && (spawn_changes_fds || isatty(STDOUT_FILENO))) return false;
+    if (strcmp(subcommand, "clean") == 0) return true;
+    if (strcmp(subcommand, "worktree") == 0) return *args && strcmp(*args, "list") == 0;
+    if (strcmp(subcommand, "branch") == 0) {
+        return *args && !args[1] && strcmp(*args, "--show-current") == 0;
     }
-    return true;
+    if (strcmp(subcommand, "config") == 0 && *args) {
+        if (in_list(*args, (const char *const[]){"list", "--list", "-l", NULL})) return !args[1];
+        return in_list(*args, (const char *const[]){"get", "--get", "--get-all", NULL}) &&
+               args[1] && args[1][0] != '-' && !args[2];
+    }
+    if (strcmp(subcommand, "remote") == 0) {
+        return !*args || (!args[1] && in_list(*args, (const char *const[]){"-v", "--verbose", NULL}));
+    }
+    // Other Git operations can invoke hooks, filters, fsmonitor, external
+    // diff drivers or other helpers whose edits are not diagnostic.
+    return false;
 }
 
-static bool sip_may_hide_authored_writes(const char *path, char *const argv[]) {
+static bool sip_may_hide_authored_writes(const char *path, char *const argv[], bool spawn_changes_fds) {
     if (!is_sip_binary(path)) return false;
     static const char *const read_only[] = {
         "/bin/ls", "/bin/cat", "/bin/pwd", "/bin/echo", "/bin/test", "/bin/[",
@@ -139,7 +136,7 @@ static bool sip_may_hide_authored_writes(const char *path, char *const argv[]) {
     }
     if (strcmp(path, "/usr/bin/sort") == 0) return !input_only_filter(args, true);
     if (strcmp(path, "/usr/bin/uniq") == 0) return !input_only_filter(args, false);
-    if (strcmp(path, "/usr/bin/git") == 0) return !git_is_query_or_diagnostic(args);
+    if (strcmp(path, "/usr/bin/git") == 0) return !git_is_query_or_diagnostic(args, spawn_changes_fds);
     // A protected interpreter, launcher, or unknown utility can lose its
     // observer before writing or exec'ing an otherwise observable descendant.
     return true;
@@ -259,7 +256,7 @@ static int my_truncate(const char *path, off_t length) {
 }
 
 static int my_execve(const char *path, char *const argv[], char *const envp[]) {
-    if (sip_may_hide_authored_writes(path, argv)) {
+    if (sip_may_hide_authored_writes(path, argv, false)) {
         notify_host('S', path);
     }
     return execve(path, argv, envp);
@@ -273,7 +270,7 @@ static int my_posix_spawn(
     char *const argv[],
     char *const envp[]
 ) {
-    if (sip_may_hide_authored_writes(path, argv)) {
+    if (sip_may_hide_authored_writes(path, argv, file_actions != NULL)) {
         notify_host('S', path);
     }
     return posix_spawn(pid, path, file_actions, attrp, argv, envp);

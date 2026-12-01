@@ -12,7 +12,7 @@ pub(super) fn is_vcs_diagnostic_git_argv<'a>(
         }
         if matches!(
             arg,
-            b"-C" | b"-c" | b"--git-dir" | b"--work-tree" | b"--namespace"
+            b"-C" | b"-c" | b"--git-dir" | b"--work-tree" | b"--namespace" | b"--config-env"
         ) {
             skip_next = true;
             continue;

@@ -2894,6 +2894,7 @@ name = "codex-exec-track"
 version = "0.172.0"
 dependencies = [
  "codex-change-history",
+ "ctor 0.6.3",
  "libc",
  "pretty_assertions",
  "tempfile",

@@ -8,10 +8,6 @@ license.workspace = true
 name = "codex_exec_track"
 path = "src/lib.rs"
 
-[[test]]
-name = "git_provenance"
-harness = false
-
 [lints]
 workspace = true
 
@@ -23,4 +19,5 @@ tempfile = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+ctor = { workspace = true }
 pretty_assertions = { workspace = true }

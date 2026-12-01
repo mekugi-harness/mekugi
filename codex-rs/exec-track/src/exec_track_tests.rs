@@ -10,6 +10,7 @@ use codex_change_history::ChangeMetadata;
 use codex_change_history::ChangeScope;
 use codex_change_history::ChangeSourceKind;
 use codex_change_history::CoverageStatus;
+#[cfg(target_os = "linux")]
 use codex_change_history::FileSnapshot;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -940,13 +941,16 @@ fn non_seccomp_pure_git_worktree_persists_as_vcs_diagnostic_while_mixed_stays_au
 #[cfg(target_os = "macos")]
 #[test]
 fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     for (script, culprit) in [
-        (
-            "/bin/ls && /usr/bin/env -i && /usr/bin/sort input && /usr/bin/uniq -c input && /usr/bin/git -C . rev-parse --local-env-vars",
-            None,
-        ),
+        ("/bin/ls", None),
+        ("/usr/bin/env -i", None),
+        ("/usr/bin/sort input", None),
+        ("/usr/bin/uniq -c input", None),
+        ("/usr/bin/git -C . rev-parse --local-env-vars", None),
+        ("/usr/bin/git checkout -- input", Some("/usr/bin/git")),
         ("/usr/bin/env /bin/cp input copy", Some("/usr/bin/env")),
         ("/usr/bin/sort -ro output input", Some("/usr/bin/sort")),
         ("/usr/bin/uniq -- input output", Some("/usr/bin/uniq")),
@@ -954,6 +958,22 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
         let workspace = TempDir::new().unwrap();
         let ws = workspace.path().canonicalize().unwrap();
         fs::write(ws.join("input"), "one\ntwo\n").unwrap();
+        if culprit == Some("/usr/bin/git") {
+            // A path checkout runs post-checkout even before the first commit.
+            for args in [&["init", "-q"][..], &["add", "input"]] {
+                let status = Command::new("/usr/bin/git")
+                    .args(args)
+                    .current_dir(&ws)
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+            }
+            let hook = ws.join(".git/hooks/post-checkout");
+            fs::write(&hook, "#!/bin/sh\nprintf regenerated > version.txt\n").unwrap();
+            fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let store = TempDir::new().unwrap();
         let obs = WriteObserverSession::start_with_workspace(
             "sip-coverage".into(),
@@ -964,7 +984,9 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
         let wrapped = obs
             .wrap_command(
                 &[
-                    "/bin/sh".into(),
+                    "/bin/bash".into(),
+                    "--noprofile".into(),
+                    "--norc".into(),
                     "-c".into(),
                     format!("{script} && printf observed > marker"),
                 ],
@@ -973,6 +995,9 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
             .unwrap();
         let output = Command::new(&wrapped.argv[0])
             .args(&wrapped.argv[1..])
+            .env_clear()
+            .env("HOME", &ws)
+            .env("PATH", "/usr/bin:/bin")
             .envs(wrapped.env)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -989,6 +1014,9 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
             )
             .unwrap()
             .unwrap();
+        if culprit == Some("/usr/bin/git") {
+            assert_eq!(fs::read(ws.join("version.txt")).unwrap(), b"regenerated");
+        }
         let marker = record
             .files
             .iter()
@@ -996,6 +1024,20 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
             .unwrap();
         match (&marker.coverage, culprit) {
             (CoverageStatus::Complete, None) => {}
+            // /usr/bin/git is an Xcode dispatch shim. A helper it actually
+            // execs can legitimately make coverage partial on some hosts.
+            (CoverageStatus::Partial { reason }, None) if script.starts_with("/usr/bin/git ") => {
+                for cause in reason.split("; ") {
+                    assert!(
+                        matches!(
+                            cause,
+                            "executed SIP-protected binary: /bin/sh"
+                                | "executed SIP-protected binary: /bin/bash"
+                        ),
+                        "{script}: {cause}"
+                    );
+                }
+            }
             (CoverageStatus::Partial { reason }, Some(path)) => assert!(reason.contains(path)),
             actual => panic!("{script}: unexpected coverage {actual:?}"),
         }
