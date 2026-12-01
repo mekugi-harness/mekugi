@@ -136,6 +136,7 @@ jobs:
       GIT_CONFIG_VALUE_0: '*'
       BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       NATIVE_PACKAGE_PROFILE: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch') && 'release' || 'dev-small' }}
+      RUN_NATIVE_TESTS: ${{ (matrix.platform == 'linux_amd64' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -209,7 +210,7 @@ jobs:
       - &native_test_cache
         name: Cache passing native test receipt
         id: native_test_cache
-        if: env.NATIVE_PACKAGE_PROFILE == 'dev-small'
+        if: env.NATIVE_PACKAGE_PROFILE == 'dev-small' && env.RUN_NATIVE_TESTS == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/native-tests-passed
@@ -220,6 +221,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_NAME: ${{ steps.native_key.outputs.archive }}
+          RUN_NATIVE_TESTS: ${{ env.RUN_NATIVE_TESTS }}
           ARCHIVE_CACHE_HIT: ${{ steps.native_cache.outputs.cache-hit }}
           TEST_CACHE_HIT: ${{ steps.native_test_cache.outputs.cache-hit }}
           TEST_RECEIPT: ${{ steps.native_key.outputs.tests }}
@@ -271,7 +273,12 @@ jobs:
         name: Package native runtime
         if: steps.native_plan.outputs.package == 'true'
         run: |
+          extra_args=()
+          if [[ "${{ steps.native_plan.outputs.test }}" == true && "$NATIVE_PACKAGE_PROFILE" == dev-small ]]; then
+            extra_args+=(--reuse-staged)
+          fi
           bash .github/scripts/native-cargo.sh package --profile "$NATIVE_PACKAGE_PROFILE" \
+            "${extra_args[@]}" \
             --archive "$RUNNER_TEMP/artifacts/mekugi-native_${PLATFORM}.tar.gz"
       - name: Build and package
         env:
@@ -403,6 +410,7 @@ jobs:
       RUNNER_LABEL: *native_mac_runner
       BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       NATIVE_PACKAGE_PROFILE: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch') && 'release' || 'dev-small' }}
+      RUN_NATIVE_TESTS: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

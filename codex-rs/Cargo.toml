@@ -663,6 +663,8 @@ opt-level = 0
 debug = "none"
 strip = "symbols"
 incremental = false
+# Keep parallel LLVM codegen when incremental compilation is disabled.
+codegen-units = 256
 
 # Reuse rustc work on the hot edit path. Leave other crates eligible for sccache.
 [profile.dev-small.package.codex-core]

@@ -45,6 +45,11 @@ def main():
     parser.add_argument("--output", type=Path, default=CODEX / "bin/native")
     parser.add_argument("--archive", type=Path, default=CODEX / "bin/mekugi-native.tar.gz")
     parser.add_argument("--test-filter", help="run matching app-server integration tests against the staged runtime")
+    parser.add_argument(
+        "--reuse-staged",
+        action="store_true",
+        help="package binaries already staged in --output without invoking Cargo again",
+    )
     argv = sys.argv[1:]
     separator = argv.index("--") if "--" in argv else len(argv)
     cargo_args = argv[separator + 1:]
@@ -55,6 +60,8 @@ def main():
         args.action != "test" or cargo_args or not args.test_filter or args.test_filter.startswith("-")
     ):
         parser.error("--test-filter requires a test name or substring for test without Cargo selectors")
+    if args.reuse_staged and args.action != "package":
+        parser.error("--reuse-staged is supported only by package")
     profile = args.profile or ("dev-small" if args.action in {"check", "test"} else "release")
 
     os.environ["CODEX_REPO_ROOT"] = str(CODEX)
@@ -67,6 +74,19 @@ def main():
     if target not in {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin"}:
         parser.error(f"unsupported native package host: {target}")
     spec = TARGET_SPECS[target]
+    binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
+    if spec.is_linux:
+        binaries.append(("codex-bwrap", "bwrap"))
+    output = args.output.resolve()
+    if args.reuse_staged:
+        required = [*(binary for _, binary in binaries), "mekugi-models.json"]
+        missing = [name for name in required if not (output / name).is_file() or (output / name).stat().st_size == 0]
+        if missing:
+            raise RuntimeError(
+                f"cannot reuse staged native runtime in {output}: missing {', '.join(missing)}"
+            )
+        package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
+        return
     env = dict(os.environ)
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
@@ -101,9 +121,6 @@ def main():
         # Focused library checks do not need the app-server or packaged helpers.
         run(["cargo", "test", "--locked", "--profile", profile, *cargo_args], env)
         return
-    binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
-    if spec.is_linux:
-        binaries.append(("codex-bwrap", "bwrap"))
     packages = []
     for package, _ in binaries:
         packages.extend(["-p", package])
@@ -126,7 +143,6 @@ def main():
     run(cargo, env)
 
     profile_dir = "debug" if profile == "dev" else profile
-    output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     for _, binary in binaries:
         shutil.copy2(target_dir / profile_dir / binary, output / binary)
@@ -166,7 +182,10 @@ def main():
         print(output)
         return
 
-    archive = args.archive.resolve()
+    package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
+
+
+def package_archive(archive: Path, output: Path, binaries, is_linux: bool):
     archive.parent.mkdir(parents=True, exist_ok=True)
     revision = subprocess.check_output(
         ["git", "describe", "--always", "--dirty", "--abbrev=40"], cwd=CODEX
@@ -177,7 +196,7 @@ def main():
         bundle.add(output / "mekugi-models.json", arcname="mekugi-models.json")
         for name in ("LICENSE", "NOTICE"):
             bundle.add(CODEX / name, arcname=name)
-        if spec.is_linux:
+        if is_linux:
             bundle.add(RUST / "vendor/bubblewrap/COPYING", arcname="licenses/bubblewrap.txt")
         bundle.add(RUST / "app-server-protocol/schema", arcname="protocol")
         source = tarfile.TarInfo("SOURCE_REVISION")

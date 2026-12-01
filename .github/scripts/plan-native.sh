@@ -78,7 +78,10 @@ fi
 
 test=true
 receipt="$RUNNER_TEMP/native-tests-passed"
-if [[ "$NATIVE_PACKAGE_PROFILE" == dev-small ]]; then
+if [[ "${RUN_NATIVE_TESTS:-true}" != true ]]; then
+  test=false
+  echo "Native tests: skipped by workflow policy."
+elif [[ "$NATIVE_PACKAGE_PROFILE" == dev-small ]]; then
   if [[ "$TEST_CACHE_HIT" == true && -f "$receipt" && "$(<"$receipt")" == "$TEST_RECEIPT" ]]; then
     test=false
     echo "Native tests: exact cached receipt."

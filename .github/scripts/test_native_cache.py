@@ -228,6 +228,10 @@ class NativeCacheTest(unittest.TestCase):
             ),
             {"test": "true", "package": "false"},
         )
+        self.assertEqual(
+            self.plan(RUN_NATIVE_TESTS="false"),
+            {"test": "false", "package": "true"},
+        )
 
     def test_only_trusted_matching_run_artifacts_are_reused(self):
         self.prepare_gh(
