@@ -229,7 +229,10 @@ jobs:
       - name: Enable unprivileged user namespaces
         run: |
           # Match upstream Codex CI on the disposable Ubuntu runners.
-          sysctl -w kernel.unprivileged_userns_clone=1
+          # Ubuntu-patched kernels only; mainline kernels allow unprivileged userns by default.
+          if sysctl -n kernel.unprivileged_userns_clone >/dev/null 2>&1; then
+            sysctl -w kernel.unprivileged_userns_clone=1
+          fi
           if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
             sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
