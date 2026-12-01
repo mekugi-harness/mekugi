@@ -2,10 +2,11 @@ use crate::protocol::SHELLS;
 use crate::rewriter::RewriteConfig;
 use crate::rewriter::rewrite_script;
 use crate::rewriter::shell_payload;
-use crate::rewriter::with_skill_read_path;
 use crate::shim::ShimContext;
 use crate::shim::paths::guard_environment;
 use crate::shim::paths::guard_paths;
+use crate::shim::skill_read::path_without_shim;
+use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -63,15 +64,18 @@ pub(crate) fn run_shell(
             eprintln!("mekugi: cannot instrument non-UTF-8 shell source");
             return 1;
         };
-        let rewritten = rewrite_script(script, &rewrite_cfg);
-        forwarded_args[idx] = if let Some(receipt) = &ctx.skill_read_receipt {
-            with_skill_read_path(&rewritten, receipt).into()
-        } else {
-            rewritten.into()
-        };
+        forwarded_args[idx] = rewrite_script(script, &rewrite_cfg).into();
     }
 
-    let environment = guard_environment(&real);
+    let mut environment = guard_environment(&real);
+    // The nested payload decides whether its own PATH can carry the shim.
+    if let Some((_, path)) = environment
+        .iter_mut()
+        .find(|(key, _)| key == OsStr::new("PATH"))
+        && let Some(without_shim) = path_without_shim(ctx, path)
+    {
+        *path = without_shim;
+    }
     let mut cmd = Command::new(&real);
     cmd.arg0(argv0)
         .args(&forwarded_args)

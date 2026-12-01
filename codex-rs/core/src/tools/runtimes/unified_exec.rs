@@ -566,11 +566,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             } else {
                 None
             };
-            if let Some(mut rewritten) = rewritten {
-                if let Some(receipt) = receipt {
-                    rewritten =
-                        codex_shell_guard::rewriter::with_skill_read_path(&rewritten, receipt);
-                }
+            if let Some(rewritten) = rewritten {
                 *script = rewritten;
                 script.clone()
             } else {

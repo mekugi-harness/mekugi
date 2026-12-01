@@ -10,6 +10,7 @@ pub(crate) struct UnwrappedCommand {
     pub default_path: bool,
     pub env_cleared_path: bool,
     pub overrides_argv0: bool,
+    pub exec_clears_env: bool,
 }
 
 fn wrapper_operands(wrapper: &str) -> Option<&'static [&'static str]> {
@@ -54,6 +55,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
     let mut default_path = false;
     let mut env_cleared_path = false;
     let mut overrides_argv0 = false;
+    let mut exec_clears_env = false;
     let mut i = 0;
 
     while i < words.len() {
@@ -64,6 +66,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                 default_path,
                 env_cleared_path,
                 overrides_argv0,
+                exec_clears_env,
             });
         }
         let wrapper = basename(value);
@@ -73,6 +76,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                 default_path,
                 env_cleared_path,
                 overrides_argv0,
+                exec_clears_env,
             });
         };
         i += 1;
@@ -92,6 +96,7 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
                     default_path,
                     env_cleared_path,
                     overrides_argv0,
+                    exec_clears_env,
                 });
             }
             if !options_done && arg == "--" {
@@ -136,12 +141,12 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
             if wrapper == "exec"
                 && let Some(flags) = arg.strip_prefix('-')
             {
-                if let Some((_, name)) = flags.split_once('a') {
-                    overrides_argv0 = true;
-                    takes_operand = name.is_empty();
-                } else {
-                    overrides_argv0 |= flags.contains('l');
-                }
+                let (flags, name) = flags
+                    .split_once('a')
+                    .map_or((flags, None), |(flags, name)| (flags, Some(name)));
+                overrides_argv0 |= name.is_some() || flags.contains('l');
+                exec_clears_env |= flags.contains('c');
+                takes_operand = name == Some("");
             }
             i += 1;
             if takes_operand {

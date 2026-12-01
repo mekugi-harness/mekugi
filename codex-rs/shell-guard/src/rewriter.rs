@@ -122,12 +122,18 @@ pub fn rewrite_script(script: &str, config: &RewriteConfig<'_>) -> String {
     let Some(tree) = final_tree.or_else(|| parse_bash(&current)) else {
         return script.to_owned();
     };
-    rewrite_script_tree_with_spans(script, &tree, config, &all_spans)
+    let (rewritten, bare_skill_exec_clears_env) =
+        rewrite_script_tree_with_spans(script, &tree, config, &all_spans);
+    if !bare_skill_exec_clears_env && let Some(receipt) = config.skill_read_receipt {
+        with_skill_read_path(&rewritten, receipt)
+    } else {
+        rewritten
+    }
 }
 
 /// Route external skill reads through the receipt shim without replacing shell
 /// functions, aliases or commands that are unavailable in the current shell.
-pub fn with_skill_read_path(script: &str, receipt: &Path) -> String {
+fn with_skill_read_path(script: &str, receipt: &Path) -> String {
     let Some(dir) = receipt.parent().and_then(Path::to_str) else {
         return script.to_owned();
     };
@@ -148,7 +154,7 @@ pub fn with_skill_read_path(script: &str, receipt: &Path) -> String {
 /// Rewrites executable words in an already-parsed tree-sitter-bash syntax tree.
 pub fn rewrite_script_tree(script: &str, tree: &Tree, config: &RewriteConfig<'_>) -> String {
     let quoted_spans = quoted_heredoc_spans_from_tree(script, tree);
-    rewrite_script_tree_with_spans(script, tree, config, &quoted_spans)
+    rewrite_script_tree_with_spans(script, tree, config, &quoted_spans).0
 }
 
 fn rewrite_script_tree_with_spans(
@@ -156,12 +162,12 @@ fn rewrite_script_tree_with_spans(
     tree: &Tree,
     config: &RewriteConfig<'_>,
     quoted_spans: &[QuotedHeredocSpan],
-) -> String {
+) -> (String, bool) {
     let root = tree.root_node();
     let script_mutates_path =
         config.force_rewrite_bare || has_script_path_mutation(root, script, quoted_spans);
     let mut edits = Vec::new();
-    collect_edits(
+    let bare_skill_exec_clears_env = collect_edits(
         root,
         script,
         config,
@@ -169,7 +175,7 @@ fn rewrite_script_tree_with_spans(
         quoted_spans,
         &mut edits,
     );
-    apply_inserts(script, edits)
+    (apply_inserts(script, edits), bare_skill_exec_clears_env)
 }
 
 /// Returns the word nodes of a `tree-sitter-bash` `command` node, skipping
@@ -343,10 +349,11 @@ fn collect_edits(
     script_mutates_path: bool,
     quoted_spans: &[QuotedHeredocSpan],
     edits: &mut Vec<SourceInsert>,
-) {
+) -> bool {
     if is_offset_in_quoted_heredoc(node.start_byte(), quoted_spans) {
-        return;
+        return false;
     }
+    let mut bare_skill_exec_clears_env = false;
     if node.kind() == "command" {
         let mut cursor = node.walk();
         let local_path_override = node.children(&mut cursor).any(|child| {
@@ -380,7 +387,11 @@ fn collect_edits(
                                 || script_mutates_path)
                     }
                     TargetKind::SkillRead => {
+                        // Bash resolves a bare target before exec -c discards PATH.
+                        // Leave that lookup and its clean environment to exec itself.
+                        bare_skill_exec_clears_env = bare && unwrapped.exec_clears_env;
                         config.skill_read_receipt.is_some()
+                            && !bare_skill_exec_clears_env
                             && (bare && unwrapped.overrides_argv0
                                 || (!bare || unwrapped.default_path)
                                     && word_values
@@ -403,8 +414,10 @@ fn collect_edits(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_edits(child, src, config, script_mutates_path, quoted_spans, edits);
+        bare_skill_exec_clears_env |=
+            collect_edits(child, src, config, script_mutates_path, quoted_spans, edits);
     }
+    bare_skill_exec_clears_env
 }
 
 fn is_offset_in_quoted_heredoc(offset: usize, spans: &[QuotedHeredocSpan]) -> bool {

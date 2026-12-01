@@ -80,6 +80,14 @@ fn skill_reads_are_instrumented_without_enabling_approval_shims() {
         "printf '%s' 'skills-mgr get one'",
         "/usr/bin/git fetch",
     ] {
+        let tree = parse_bash(command).expect("parse Bash command");
+        assert_eq!(rewrite_script_tree(command, &tree, &config), command);
+    }
+    for command in [
+        "exec -c skills-mgr get one",
+        "PATH=/opt/bin exec -cl skills-mgr get one",
+        "exec -ca alternate skills-mgr get one",
+    ] {
         assert_eq!(rewrite_script(command, &config), command);
     }
 }

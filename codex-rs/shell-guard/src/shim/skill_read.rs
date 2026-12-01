@@ -1,6 +1,7 @@
 use crate::protocol::SKILL_READ_RECEIPT_ENV_VAR;
 use crate::shim::ShimContext;
 use crate::shim::paths::guard_paths;
+use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -8,6 +9,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
+
+pub(super) fn path_without_shim(ctx: &ShimContext, path: &OsStr) -> Option<OsString> {
+    let dir = ctx.skill_read_receipt.as_deref()?.parent()?;
+    std::env::join_paths(std::env::split_paths(path).filter(|entry| entry != dir)).ok()
+}
 
 /// Forward the original command and report only its own successful exit.
 pub(super) fn run_skill_read(
@@ -27,13 +33,8 @@ pub(super) fn run_skill_read(
     };
     let mut command = Command::new(&real);
     command.arg0(argv0).args(args);
-    if let Some(dir) = ctx
-        .skill_read_receipt
-        .as_deref()
-        .and_then(std::path::Path::parent)
-        && let Some(path) = std::env::var_os("PATH")
-        && let Ok(path) =
-            std::env::join_paths(std::env::split_paths(&path).filter(|entry| entry != dir))
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(path) = path_without_shim(ctx, &path)
     {
         command.env("PATH", path);
     }

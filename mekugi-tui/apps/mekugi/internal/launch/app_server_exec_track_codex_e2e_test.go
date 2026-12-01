@@ -67,6 +67,17 @@ func TestAppServerNativeLoadedSkills(t *testing.T) {
 	bashEnv := filepath.Join(workspace, "bash-env")
 	writeHostFixture(t, bashEnv, "if shopt -q login_shell; then export PATH="+
 		quoteShellWord(workspace)+":\"$PATH\"; fi\n", 0600)
+	argv0Bin := filepath.Join(workspace, "argv0-bin")
+	if err := os.Mkdir(argv0Bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bash, filepath.Join(argv0Bin, "skills-mgr")); err != nil {
+		t.Fatal(err)
+	}
+	nameProbe := ` skills-mgr --noprofile --norc -c 'printf "manager argv0: %s, probe: %s\n" "$0" "${MEKUGI_ARGV0_PROBE-unset}"'`
+	argv0Path := "PATH=" + quoteShellWord(argv0Bin)
+	customArgv0 := argv0Path + " exec -a alternate" + nameProbe
+	cleanArgv0 := "MEKUGI_ARGV0_PROBE=present " + argv0Path + " exec -cl" + nameProbe
 	writeHostFixture(t, filepath.Join(workspace, "skills-mgr"), `#!/bin/sh
 case "$1:$2" in
     --version:) printf 'skill manager version reached\n' ;;
@@ -91,9 +102,17 @@ for (const [index, cmd] of [
   if (result.exit_code !== 0) throw new Error(JSON.stringify(result));
   text(result.output);
 }
-const version = await tools.exec_command({cmd:"exec -a alternate skills-mgr --version",shell:%s,login:false});
-if (version.exit_code !== 0 || !version.output.includes("skill manager version reached")) {
-  throw new Error("wrong executable after argv0 override: " + JSON.stringify(version));
+for (const [cmd, expected] of [
+  ["exec -a alternate skills-mgr --version", "skill manager version reached"],
+  ["exec -c skills-mgr --version", "skill manager version reached"],
+  ["bash -c 'exec -c skills-mgr --version'", "skill manager version reached"],
+  [%s, "manager argv0: alternate, probe: unset"],
+  [%s, "manager argv0: -skills-mgr, probe: unset"],
+]) {
+  const result = await tools.exec_command({cmd,shell:%s,login:false});
+  if (result.exit_code !== 0 || !result.output.includes(expected)) {
+    throw new Error("unexpected dispatch for " + cmd + ": " + JSON.stringify(result));
+  }
 }
 const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true,yield_time_ms:1000});
 if (typeof running.session_id !== "number" || !running.output.includes("interrupt ready")) {
@@ -101,7 +120,8 @@ if (typeof running.session_id !== "number" || !running.output.includes("interrup
 }
 const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003",yield_time_ms:5000});
 if (typeof stopped.session_id === "number" || stopped.exit_code === 0) throw new Error(JSON.stringify(stopped));
-text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
+text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(customArgv0),
+			e2eMustMarshalJSON(cleanArgv0), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
 		expected: []string{"loaded fixture middle", "loaded fixture tail", "missing fixture missing",
 			"missing fixture wrapped-missing", "shell function reached", "skill read interrupted"},
 		finalText: "Both managed skill reads completed.",
