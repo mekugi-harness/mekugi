@@ -12,7 +12,9 @@ use codex_app_server_protocol::ThreadRevertPreviewResponse;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
 use codex_change_history::ChangeRecord;
+use codex_change_history::FileEvidence;
 use codex_change_history::MutationDirection;
+use codex_change_history::normalize_abs_path;
 use codex_core::CodexThread;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -23,6 +25,7 @@ use codex_thread_store::SortDirection;
 use codex_thread_store::StoredThreadItem;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 pub(super) struct RewindScope {
     root: ThreadId,
@@ -213,14 +216,12 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
-            records.retain_mut(|record| {
-                if record.is_retained_vcs_diagnostic() {
-                    return false;
-                }
-                record.files.retain(|file| !file.is_binary());
-                !record.files.is_empty()
-            });
-            if records.is_empty() {
+            records.retain(|record| !record.is_retained_vcs_diagnostic());
+            if records.is_empty()
+                || records
+                    .iter()
+                    .all(|record| record.files.iter().all(FileEvidence::is_binary))
+            {
                 return Err(invalid_request("No captured edits to revert"));
             }
             Ok((store, records))
@@ -230,7 +231,9 @@ impl ThreadRequestProcessor {
         let session_id = root.to_string();
         let evidence_by_turn = self.rewind_history_items(&records).await?;
         let mut selected_indices = Vec::new();
+        let mut binary_paths = HashSet::new();
         for (index, record) in records.iter().enumerate() {
+            let binary_only = record.files.iter().all(FileEvidence::is_binary);
             let metadata = &record.metadata;
             let evidence = evidence_by_turn
                 .get(&(metadata.thread_id.as_str(), metadata.turn_id.as_str()))
@@ -241,38 +244,71 @@ impl ThreadRequestProcessor {
                 if record.recorded_at_ms.is_some_and(|time| time < boundary) {
                     continue;
                 }
+                if binary_only {
+                    collect_binary_paths(record, &mut binary_paths);
+                    continue;
+                }
                 return Err(invalid_request(
                     "A captured edit has no matching retained execution",
                 ));
             };
             let started = evidence.started_at_ms.unwrap_or(evidence.created_at_ms);
             if started <= 0 {
+                if binary_only {
+                    collect_binary_paths(record, &mut binary_paths);
+                    continue;
+                }
                 return Err(invalid_request("Captured edit has no recorded start time"));
             }
             if started < boundary {
                 if evidence.completed_at_ms.is_some_and(|end| end < boundary) {
                     continue;
                 }
+                if binary_only {
+                    collect_binary_paths(record, &mut binary_paths);
+                    continue;
+                }
                 return Err(invalid_request(
                     "A captured edit overlaps the selected message",
                 ));
             }
-            if record.files.iter().any(|file| file.scope.is_ephemeral()) {
-                return Err(invalid_request(
-                    "Captured workspace and temporary edits cannot be separated for this message",
-                ));
+            collect_binary_paths(record, &mut binary_paths);
+            if !binary_only {
+                selected_indices.push(index);
             }
-            selected_indices.push(index);
         }
         if selected_indices.is_empty() {
             return Err(invalid_request("No captured edits after this message"));
         }
         let mut selected_indices = selected_indices.into_iter().peekable();
-        let records = records
+        let mut records: Vec<_> = records
             .into_iter()
             .enumerate()
             .filter_map(|(index, record)| selected_indices.next_if_eq(&index).map(|_| record))
             .collect();
+        records.retain_mut(|record| {
+            record.files.retain(|file| {
+                !file.is_binary()
+                    && !binary_paths.contains(&normalize_abs_path(&file.abs_path))
+                    && file.moved_from.as_deref().is_none_or(|from| {
+                        !binary_paths.contains(&normalize_abs_path(
+                            &record.metadata.workspace_root.join(from),
+                        ))
+                    })
+            });
+            !record.files.is_empty()
+        });
+        if records.is_empty() {
+            return Err(invalid_request("No captured edits after this message"));
+        }
+        if records
+            .iter()
+            .any(|record| record.files.iter().any(|file| file.scope.is_ephemeral()))
+        {
+            return Err(invalid_request(
+                "Captured workspace and temporary edits cannot be separated for this message",
+            ));
+        }
         Ok(RewindEdits {
             store,
             session_id,
@@ -377,4 +413,18 @@ impl ThreadRequestProcessor {
 
 fn change_error(error: impl std::fmt::Display) -> JSONRPCErrorError {
     invalid_request(format!("Captured edits cannot be reverted: {error}"))
+}
+
+fn collect_binary_paths(record: &ChangeRecord, paths: &mut HashSet<PathBuf>) {
+    for file in &record.files {
+        if !file.is_binary() {
+            continue;
+        }
+        paths.insert(normalize_abs_path(&file.abs_path));
+        if let Some(from) = file.moved_from.as_deref() {
+            paths.insert(normalize_abs_path(
+                &record.metadata.workspace_root.join(from),
+            ));
+        }
+    }
 }

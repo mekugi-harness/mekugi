@@ -80,7 +80,7 @@ pub(crate) fn path_matches_filters(rel_path: &str, filters: &[String]) -> bool {
     })
 }
 
-fn normalize_abs_path(path: &Path) -> PathBuf {
+pub fn normalize_abs_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {

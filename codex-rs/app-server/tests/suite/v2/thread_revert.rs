@@ -727,7 +727,7 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             created_at: now_secs + 61,
             exit_code: Some(0),
             summary: Some("mixed workspace text and tmp binary".into()),
-            claim_key: None,
+            claim_key: Some("mixed-ephemeral-binary".into()),
         },
         vec![
             codex_change_history::PendingFileChange {
@@ -753,6 +753,62 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
         ],
     )?;
 
+    // Seed a split-history path: a retained binary deletion of `report` followed by a
+    // text creation at the same path. Rewind must exclude `report` from both records
+    // so it does not delete the live text file using the creation's missing baseline.
+    let split_report_file = workspace.path().join("report");
+    std::fs::write(&split_report_file, "plain text report\n")?;
+    let split_binary_delete = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 62,
+            exit_code: Some(0),
+            summary: Some("remove binary report".into()),
+            claim_key: Some("split-binary-delete".into()),
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "report".into(),
+            abs_path: split_report_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Present(
+                b"\x7fELF\x02\x01\x01\x00".to_vec(),
+            ),
+            after: codex_change_history::FileSnapshot::Missing,
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+    let split_text_create = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 63,
+            exit_code: Some(0),
+            summary: Some("write text report".into()),
+            claim_key: Some("split-text-create".into()),
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "report".into(),
+            abs_path: split_report_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Missing,
+            after: codex_change_history::FileSnapshot::Present(b"plain text report\n".to_vec()),
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+
     let preview: ThreadRevertPreviewResponse = app
         .request(|request_id| ClientRequest::ThreadRevertPreview {
             request_id,
@@ -770,6 +826,16 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             .change_ids
             .contains(&binary_only_record.id.to_string())
     );
+    assert!(
+        !preview
+            .change_ids
+            .contains(&split_binary_delete.id.to_string())
+    );
+    assert!(
+        !preview
+            .change_ids
+            .contains(&split_text_create.id.to_string())
+    );
     assert!(preview.change_ids.contains(&shell_record.id.to_string()));
     assert!(preview.change_ids.contains(&mixed_record.id.to_string()));
 
@@ -786,6 +852,10 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
         .await?;
     assert!(!real_file.exists());
     assert!(!mixed_text_file.exists());
+    assert_eq!(
+        std::fs::read_to_string(&split_report_file)?,
+        "plain text report\n"
+    );
     assert_eq!(
         std::fs::read(&binary_only_file)?,
         b"SQLite format 3\0drifted"
