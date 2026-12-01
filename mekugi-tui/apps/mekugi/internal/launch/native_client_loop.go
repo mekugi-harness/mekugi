@@ -79,6 +79,7 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 	terminal.Faint = faint
 	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor), notice: staleNotice}
 	err = c.run(ctx, stdin, stdout)
+	c = c.runtime.active
 	if diagnostic := c.event.Frame.Facts.Diagnostics; diagnostic != "" {
 		fmt.Fprintln(stdout, textsanitize.Safe(diagnostic, false))
 	}
@@ -157,6 +158,7 @@ type nativeClient struct {
 	runtime                *nativeClientRuntime
 	stop                   context.CancelFunc
 	closed                 bool
+	reconnecting           bool
 	ackEffect              uint64
 	input                  []nativeClientInput
 	selection              *nativeSelectionCapture
@@ -287,6 +289,9 @@ func (c *nativeClient) refreshView(now time.Time) {
 	if c.feedback.Text != "" {
 		frame.View.Status.SetFeedback(sessionpresentation.Label{Text: c.feedback.Text, Alert: c.feedback.Alert}, 0)
 	}
+	if c.reconnecting {
+		frame.View.Status.SetFeedback(sessionpresentation.Label{Text: "Reconnecting…"}, 0)
+	}
 	c.renderer.update(frame, draft, prompt, now)
 	c.syncDetailNav(frame)
 	c.dirty = true
@@ -402,6 +407,12 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) error {
 					if err := runtime.deliver(message); err != nil {
 						return err
 					}
+					c = runtime.active
+					if c.reconnecting && message.err != nil {
+						if err := paint(time.Now()); err != nil {
+							return err
+						}
+					}
 				case call := <-runtime.results:
 					call.complete = true
 				case result := <-c.links.results:
@@ -455,6 +466,7 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) error {
 			}
 			return err
 		}
+		c = runtime.active
 		c.refresh(time.Now())
 	}
 }

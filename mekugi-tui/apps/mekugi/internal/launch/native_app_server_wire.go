@@ -28,7 +28,7 @@ func nativeAppServerSocketPath() (string, error) {
 
 // acquireNativeAppServerLock acquires the exclusive startup/lifecycle lock
 // (`path + ".startup.lock"`) for a native app-server Unix socket.
-func acquireNativeAppServerLock(ctx context.Context, path string) (func(), error) {
+func acquireNativeAppServerLock(ctx context.Context, path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("native app-server socket path must be absolute")
 	}
@@ -39,10 +39,6 @@ func acquireNativeAppServerLock(ctx context.Context, path string) (func(), error
 	lock, err := os.OpenFile(path+".startup.lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, err
-	}
-	release := func() {
-		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-		_ = lock.Close()
 	}
 	info, err := lock.Stat()
 	if err != nil {
@@ -61,7 +57,7 @@ func acquireNativeAppServerLock(ctx context.Context, path string) (func(), error
 		}
 		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return release, nil
+			return lock, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			_ = lock.Close()
@@ -226,6 +222,9 @@ func (w *nativeAppServerWire) UserAgent() string { return w.userAgent }
 func (w *nativeAppServerWire) readLoop() {
 	defer func() {
 		w.mu.Lock()
+		if w.closeErr == nil {
+			w.closeErr = w.ctx.Err()
+		}
 		for id, pending := range w.pending {
 			close(pending.done)
 			delete(w.pending, id)
@@ -298,7 +297,7 @@ func (w *nativeAppServerWire) Call(ctx context.Context, method string, params an
 	select {
 	case <-w.closed:
 		w.mu.Unlock()
-		return errors.New("mekugi-app-server connection closed")
+		return fmt.Errorf("mekugi-app-server connection closed: %w", w.readError())
 	default:
 		w.pending[key] = pending
 	}
@@ -325,7 +324,7 @@ func (w *nativeAppServerWire) Call(ctx context.Context, method string, params an
 	select {
 	case reply, ok := <-pending.done:
 		if !ok {
-			return errors.New("mekugi-app-server connection closed")
+			return fmt.Errorf("mekugi-app-server connection closed: %w", w.readError())
 		}
 		if reply.Error != nil {
 			return &nativeAppServerRPCError{

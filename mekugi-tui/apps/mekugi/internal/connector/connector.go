@@ -58,6 +58,8 @@ type Options struct {
 	SocketPath string
 	TokenFile  string
 	Origins    []string
+	// EnsureServer restores this connector's configured daemon after an upstream loss.
+	EnsureServer func(context.Context) error
 }
 
 // Connector owns authentication and its upstream connections, never sessions.
@@ -71,6 +73,8 @@ type Connector struct {
 	closed          bool
 	origins         map[string]bool
 	transport       *http.Transport
+	ensureServer    func(context.Context) error
+	recoverUntil    time.Time
 	connections     int
 	unauthenticated int
 	relays          sync.WaitGroup
@@ -95,6 +99,7 @@ func New(options Options) (*Connector, error) {
 	}
 	c.generation, c.cancel = context.WithCancel(context.Background())
 	c.transport = sessionapi.ControlTransport(options.SocketPath)
+	c.ensureServer = options.EnsureServer
 	return c, nil
 }
 
@@ -188,6 +193,7 @@ func (c *Connector) Rotate() error {
 		return err
 	}
 	c.cancel()
+	c.recoverUntil = time.Time{}
 	c.generation, c.cancel = context.WithCancel(context.Background())
 	return nil
 }
@@ -330,12 +336,23 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data, _ = json.Marshal(&request)
 	// Build the upstream handshake from owned facts only. Caller credentials,
 	// Origin and authority headers never reach the private socket.
-	upstream, response, err := websocket.Dial(initializeCtx, "ws://session"+sessionapi.RPCPath, &websocket.DialOptions{
+	dialOptions := &websocket.DialOptions{
 		HTTPClient:      &http.Client{Transport: c.transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		HTTPHeader:      http.Header{sessionapi.ProtocolHeader: []string{sessionapi.ProtocolVersion}},
 		Subprotocols:    []string{sessionapi.RPCSubprotocol},
 		CompressionMode: websocket.CompressionDisabled,
-	})
+	}
+	upstream, response, err := websocket.Dial(initializeCtx, "ws://session"+sessionapi.RPCPath, dialOptions)
+	if c.ensureServer != nil && (errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)) {
+		// Only restore a previously attached server, after bearer admission.
+		// Fresh connections cannot start one on a remote caller's behalf.
+		c.mu.Lock()
+		recovering := time.Now().Before(c.recoverUntil)
+		c.mu.Unlock()
+		if recovering && c.ensureServer(initializeCtx) == nil {
+			upstream, response, err = websocket.Dial(initializeCtx, "ws://session"+sessionapi.RPCPath, dialOptions)
+		}
+	}
 	if err != nil {
 		if response != nil {
 			response.Body.Close()
@@ -362,6 +379,9 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sessionapi.WriteMessage(initializeCtx, downstream, typ, reader, writeTimeout) != nil {
 		return
 	}
+	c.mu.Lock()
+	c.recoverUntil = time.Time{}
+	c.mu.Unlock()
 	stopInitialize()
 	downstream.SetReadLimit(sessionapi.RPCMessageLimit)
 	// Each direction has one reader and writer. Cancellation releases blocked
@@ -370,7 +390,13 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, pair := range [][2]*websocket.Conn{{downstream, upstream}, {upstream, downstream}} {
 		go func() {
 			defer func() { cancel(); done <- struct{}{} }()
-			relay(ctx, pair[0], pair[1])
+			failed, err := relay(ctx, pair[0], pair[1])
+			if failed == upstream && ctx.Err() == nil && sessionapi.NativeServerDisconnected(err) {
+				c.mu.Lock()
+				c.recoverUntil = time.Now().Add(15 * time.Second)
+				c.mu.Unlock()
+				_ = downstream.Close(websocket.StatusServiceRestart, "Session server disconnected")
+			}
 		}()
 	}
 	<-done
@@ -390,14 +416,31 @@ func refuse(ctx context.Context, conn *websocket.Conn, request sessionapi.RPCMes
 	_ = conn.Write(ctx, websocket.MessageText, data)
 }
 
-func relay(ctx context.Context, source, destination *websocket.Conn) {
+// Keep a mid-message upstream EOF distinct from a downstream write failure.
+type relayReader struct {
+	io.Reader
+	err error
+}
+
+func (r *relayReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.err = err
+	return n, err
+}
+
+func relay(ctx context.Context, source, destination *websocket.Conn) (*websocket.Conn, error) {
+	var message relayReader
 	for {
 		typ, reader, err := source.Reader(ctx)
 		if err != nil || typ != websocket.MessageText {
-			return
+			return source, err
 		}
-		if sessionapi.WriteMessage(ctx, destination, typ, reader, writeTimeout) != nil {
-			return
+		message = relayReader{Reader: reader}
+		if err := sessionapi.WriteMessage(ctx, destination, typ, &message, writeTimeout); err != nil {
+			if message.err != nil && message.err != io.EOF {
+				return source, err
+			}
+			return destination, err
 		}
 	}
 }

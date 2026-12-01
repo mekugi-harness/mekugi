@@ -1,0 +1,13 @@
+mekugi-app-server/test
+
+
+  ── /btw · Running ──────────────────────────────────────────────────────────────────
+  explain
+  /btw follow-up · Esc close
+
+Reconnecting…
+────────────────────────────────────────────────────────────────────────────────────────
+❯ local draft 
+────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • One-off • ◐ 1 • /tmp/ws • ctrl+e view

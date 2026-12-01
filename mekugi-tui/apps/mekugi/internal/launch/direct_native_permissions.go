@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
@@ -11,7 +12,61 @@ import (
 )
 
 type directPermissionProfile struct {
-	ID string `json:"id"`
+	ID      string `json:"id"`
+	Extends string `json:"extends"`
+}
+
+type directDraftPermissionScope struct{ cwd, profile string }
+
+type directDraftPermissions struct {
+	initial directDraftPermissionScope
+	sandbox string
+	extends string
+	scopes  []directDraftPermissionScope
+}
+
+func (p *directDraftPermissions) remember(next directDraftPermissionScope) {
+	previous := p.initial
+	if n := len(p.scopes); n > 0 {
+		previous = p.scopes[n-1]
+	}
+	if previous == next {
+		return
+	}
+	// Keep one entry per resolved scope, in last-selection order. Reselecting
+	// a scope contributes the same read denials and makes its grants current.
+	scopes := slices.Clone(p.scopes)
+	if i := slices.Index(scopes, next); i >= 0 {
+		scopes = slices.Delete(scopes, i, i+1)
+	}
+	p.scopes = append(scopes, next)
+}
+
+func (c *directNativeConnection) restoreUnsubmittedPermissions(ctx context.Context, state directReconnectState) error {
+	permissions := state.draftPermissions
+	if c.draftPermissions.initial != permissions.initial || c.sandboxPolicy != permissions.sandbox || c.draftPermissions.extends != permissions.extends {
+		return errors.New("replacement Main's initial permission scope changed")
+	}
+	previous := permissions.initial
+	for _, next := range permissions.scopes {
+		params := map[string]any{"threadId": c.mainThread}
+		if previous.cwd != next.cwd {
+			params["cwd"] = next.cwd
+		}
+		if next.profile != "" {
+			params["permissions"] = next.profile
+		} else if previous.profile != "" {
+			return errors.New("cannot reconstruct Main's unnamed permission profile")
+		}
+		if len(params) > 1 {
+			if err := c.wire.Call(ctx, "thread/settings/update", params, nil); err != nil {
+				return fmt.Errorf("restore Main's permission scope: %w", err)
+			}
+		}
+		previous = next
+	}
+	c.draftPermissions = permissions
+	return nil
 }
 
 type directPermissionChange struct {
@@ -138,6 +193,11 @@ func (c *directNativeConnection) applyPermissions(ctx context.Context, mainID st
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.mainThread == mainID {
+		if c.unsubmittedStart != nil && change.profile != "" {
+			// The RPC confirms application even when several updates were
+			// coalesced into the same native settings notification.
+			c.draftPermissions.remember(directDraftPermissionScope{c.workspace, change.profile})
+		}
 		c.setFeedbackLocked("Main's permissions apply from the next turn", false)
 		c.publishLocked()
 	}

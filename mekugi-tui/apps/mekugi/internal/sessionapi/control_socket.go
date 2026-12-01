@@ -5,10 +5,14 @@ package sessionapi
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
+
+	"github.com/coder/websocket"
 )
 
 const (
@@ -76,4 +80,13 @@ func dialControlSocket(ctx context.Context, path string) (net.Conn, error) {
 		return nil, err
 	}
 	return conn, nil
+}
+
+// NativeServerDisconnected identifies an unexpected or restart closure of the native WebSocket.
+func NativeServerDisconnected(err error) bool {
+	switch websocket.CloseStatus(err) {
+	case websocket.StatusGoingAway, websocket.StatusServiceRestart, websocket.StatusAbnormalClosure:
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }

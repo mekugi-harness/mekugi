@@ -183,6 +183,63 @@ func echo(t *testing.T, conn *websocket.Conn) {
 	}
 }
 
+func TestConnectorRestoresPreviouslyAttachedServerAfterEOF(t *testing.T) {
+	t.Parallel()
+	lost := make(chan struct{})
+	var connections atomic.Int32
+	socket := rpcUpstream(t, func(conn *websocket.Conn) {
+		if connections.Add(1) == 1 {
+			<-lost
+			return // No WebSocket close frame, as when a daemon exits.
+		}
+		echo(t, conn)
+	})
+	configured := filepath.Join(filepath.Dir(socket), "control")
+	c, path := connect(t, configured)
+	var attempts atomic.Int32
+	c.ensureServer = func(context.Context) error {
+		attempts.Add(1)
+		return os.Symlink(socket, configured)
+	}
+	server := httptest.NewServer(c)
+	defer server.Close()
+	token := readToken(t, path)
+	initializeFailure(t, c, token, http.StatusBadGateway)
+	if attempts.Load() != 0 {
+		t.Fatal("a fresh attachment started a server")
+	}
+	if err := os.Symlink(socket, configured); err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, server.URL, nil)
+	if reply := initialize(t, client, token); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	if err := os.Remove(configured); err != nil {
+		t.Fatal(err)
+	}
+	close(lost)
+	if _, _, err := client.Read(t.Context()); websocket.CloseStatus(err) != websocket.StatusServiceRestart {
+		t.Fatalf("upstream EOF: %v", err)
+	}
+	initializeFailure(t, c, "incorrect", http.StatusUnauthorized)
+	if attempts.Load() != 0 {
+		t.Fatal("unauthenticated recovery started a server")
+	}
+	replacement := dial(t, server.URL, nil)
+	if reply := initialize(t, replacement, token); reply.Error != nil || attempts.Load() != 1 {
+		t.Fatalf("reconnect: %v, ensure attempts %d", reply.Error, attempts.Load())
+	}
+	_ = replacement.Close(websocket.StatusGoingAway, "leaving")
+	if err := os.Remove(configured); err != nil {
+		t.Fatal(err)
+	}
+	initializeFailure(t, c, token, http.StatusBadGateway)
+	if attempts.Load() != 1 {
+		t.Fatal("closing a browser left server recovery armed")
+	}
+}
+
 func TestConnectorCompressionNegotiation(t *testing.T) {
 	for _, mode := range []websocket.CompressionMode{websocket.CompressionDisabled, websocket.CompressionNoContextTakeover} {
 		t.Run(map[websocket.CompressionMode]string{websocket.CompressionDisabled: "uncompressed", websocket.CompressionNoContextTakeover: "no-context-takeover"}[mode], func(t *testing.T) {

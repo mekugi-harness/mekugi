@@ -20,6 +20,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessioncontrol"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
@@ -39,6 +40,8 @@ type nativeSessionConnection interface {
 	Next() (sessionapi.NativeEvent, error)
 	Send(ctx context.Context, target sessionapi.NativeTarget, operation sessionapi.NativeOperation) (sessionapi.NativeResult, error)
 	requestPrediction(thread, turn string, revision uint64)
+	Reconnect(ctx context.Context) (nativeSessionConnection, error)
+	replacedDraftThread() string
 	Close() error
 }
 
@@ -209,58 +212,62 @@ type directNativeConnection struct {
 	events chan sessionapi.NativeEvent
 	errCh  chan error
 
-	mu                 sync.Mutex
-	closed             bool
-	revision           uint64
-	seq                uint64
-	mainThread         string
-	displayedThread    string
-	inputThread        string
-	sideThread         string
-	sideFirstTurn      string
-	activeTurnSince    time.Time
-	sideTurnSince      time.Time
-	mainTurnStatus     sessionpresentation.Label
-	sideTurnStatus     sessionpresentation.Label
-	sideReplaceTask    string
-	sideModel          string
-	sideEffort         string
-	btwThread          string
-	btwMainThread      string
-	btw                conversation.SideAnswer
-	btwCompletedAnswer string
-	btwRunning         bool
-	workspace          string
-	title              string
-	model              string
-	modelProvider      string
-	effort             string
-	tier               string
-	permissionProfile  string
-	approvalPolicy     string
-	sandboxPolicy      string
-	instructionSources []string
-	busy               bool
-	activeTurn         string
-	sideActiveTurn     string
-	inputTurnStarts    []*directInputTurnStart
-	firstInputs        map[string]directFirstInput
-	archived           bool
-	threadUsage        map[string]directThreadUsage
-	threadSkills       map[string]activity.SkillSet
-	threadSkillReads   map[string]activity.SkillSet
-	rateLimits         [2]*sessionpresentation.CaptionLimit
-	cachedAccount      *directStatusAccount
-	cachedAccountReady bool
-	cachedAccountErr   string
-	cachedRateLimits   *directRateLimitsResponse
-	cachedLimitsErr    string
-	prediction         directPrediction
-	feedbackText       string
-	feedbackAlert      bool
-	feedbackRev        uint64
-	retryNotices       map[string]directRetryNotice
-	btwRetrying        bool
+	mu                  sync.Mutex
+	closed              bool
+	revision            uint64
+	seq                 uint64
+	mainThread          string
+	ownerThread         string
+	unsubmittedStart    map[string]any
+	draftPermissions    directDraftPermissions
+	replacedUnsubmitted string
+	displayedThread     string
+	inputThread         string
+	sideThread          string
+	sideFirstTurn       string
+	activeTurnSince     time.Time
+	sideTurnSince       time.Time
+	mainTurnStatus      sessionpresentation.Label
+	sideTurnStatus      sessionpresentation.Label
+	sideReplaceTask     string
+	sideModel           string
+	sideEffort          string
+	btwThread           string
+	btwMainThread       string
+	btw                 conversation.SideAnswer
+	btwCompletedAnswer  string
+	btwRunning          bool
+	workspace           string
+	title               string
+	model               string
+	modelProvider       string
+	effort              string
+	tier                string
+	permissionProfile   string
+	approvalPolicy      string
+	sandboxPolicy       string
+	instructionSources  []string
+	busy                bool
+	activeTurn          string
+	sideActiveTurn      string
+	inputTurnStarts     []*directInputTurnStart
+	firstInputs         map[string]directFirstInput
+	archived            bool
+	threadUsage         map[string]directThreadUsage
+	threadSkills        map[string]activity.SkillSet
+	threadSkillReads    map[string]activity.SkillSet
+	rateLimits          [2]*sessionpresentation.CaptionLimit
+	cachedAccount       *directStatusAccount
+	cachedAccountReady  bool
+	cachedAccountErr    string
+	cachedRateLimits    *directRateLimitsResponse
+	cachedLimitsErr     string
+	prediction          directPrediction
+	feedbackText        string
+	feedbackAlert       bool
+	feedbackRev         uint64
+	retryNotices        map[string]directRetryNotice
+	btwRetrying         bool
 
 	items       map[string][]*directItemRecord
 	itemsByID   map[directItemKey]*directItemRecord
@@ -345,10 +352,10 @@ func openDirectNativeConnection(ctx context.Context, socket, workspace string, r
 		yolo:                  yolo,
 		configArgs:            nativeAppServerArgs(configArgs),
 	}
-	return newDirectNativeConnection(ctx, opts)
+	return newDirectNativeConnection(ctx, opts, nil)
 }
 
-func newDirectNativeConnection(ctx context.Context, opts directNativeOptions) (*directNativeConnection, error) {
+func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, restore *directReconnectState) (*directNativeConnection, error) {
 	wire, err := dialNativeAppServer(ctx, opts.socket)
 	if err != nil {
 		return nil, err
@@ -362,7 +369,6 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions) (*
 		attachID:           attachID,
 		ctx:                connCtx,
 		cancel:             cancel,
-		events:             make(chan sessionapi.NativeEvent, 64),
 		errCh:              make(chan error, 1),
 		displayPending:     make(chan struct{}, 1),
 		reviewPending:      make(chan struct{}, 1),
@@ -378,16 +384,29 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions) (*
 		focused:            true,
 	}
 
-	if err := c.bootstrap(ctx); err != nil {
+	var pending []appserver.Message
+	if restore == nil {
+		c.events = make(chan sessionapi.NativeEvent, 64)
+		err = c.bootstrap(ctx)
+	} else {
+		pending, err = c.recoverAttachment(ctx, *restore)
+	}
+	if err != nil {
 		_ = c.Close()
 		return nil, err
 	}
 	c.mu.Lock()
+	if c.events == nil {
+		c.events = make(chan sessionapi.NativeEvent, 64)
+	}
 	if c.revision == 0 {
 		c.publishLocked()
 	}
 	c.mu.Unlock()
-	go c.eventLoop()
+	if restore != nil {
+		c.scheduleThreadAuxiliary(c.mainThread)
+	}
+	go c.eventLoop(pending)
 	go c.reviewLoop()
 	go c.displayLoop()
 	return c, nil
@@ -472,19 +491,47 @@ func (c *directNativeConnection) startFreshThread(ctx context.Context, params ma
 	}
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
+	if len(resp.Thread.Turns) == 0 {
+		c.unsubmittedStart = params
+		c.draftPermissions = directDraftPermissions{
+			initial: directDraftPermissionScope{c.workspace, c.permissionProfile},
+			sandbox: c.sandboxPolicy,
+		}
+		if resp.ActivePermissionProfile != nil {
+			c.draftPermissions.extends = resp.ActivePermissionProfile.Extends
+		}
+	}
 	c.publishLocked()
 	c.mu.Unlock()
 	c.scheduleThreadAuxiliary(resp.Thread.ID)
 	return nil
 }
 
-func (c *directNativeConnection) resumeThread(ctx context.Context, threadID string) error {
-	params := map[string]any{
-		"threadId": threadID,
+func (c *directNativeConnection) resumeParams(threadID string) map[string]any {
+	params := map[string]any{"threadId": threadID}
+	// Native history restores mutable thread settings, but not these
+	// invocation-scoped guard and hook trust choices.
+	config := parseDirectConfigOverrides(c.opts.configArgs)
+	maps.DeleteFunc(config, func(key string, _ any) bool {
+		return key != "features.shell_guard" && key != "bypass_hook_trust"
+	})
+	if len(config) != 0 {
+		params["config"] = config
 	}
+	if family := c.familyParams(); family != nil {
+		params["family"] = family
+	}
+	return params
+}
+
+func (c *directNativeConnection) resumeThread(ctx context.Context, threadID string) error {
+	params := c.resumeParams(threadID)
 	// Forward only invocation overrides, not the launch workspace or resolved
 	// server defaults. Missing fields remain eligible for native restoration.
 	overrides := appServerResumeConfig(c.opts.configArgs, nil)
+	if config, ok := params["config"].(map[string]any); ok {
+		maps.Copy(overrides, config)
+	}
 	for configKey, wireKey := range map[string]string{
 		"model": "model", "model_provider": "modelProvider", "service_tier": "serviceTier",
 	} {
@@ -500,9 +547,10 @@ func (c *directNativeConnection) resumeThread(ctx context.Context, threadID stri
 		params["approvalPolicy"] = "never"
 		params["sandbox"] = "danger-full-access"
 	}
-	if family := c.familyParams(); family != nil {
-		params["family"] = family
-	}
+	return c.attachResumedThread(ctx, threadID, params)
+}
+
+func (c *directNativeConnection) attachResumedThread(ctx context.Context, threadID string, params map[string]any) error {
 	var resp directThreadStartResponse
 	if err := c.wire.Call(ctx, "thread/resume", params, &resp); err != nil {
 		return fmt.Errorf("resume native thread %s: %w", threadID, err)
@@ -517,7 +565,7 @@ func (c *directNativeConnection) resumeThread(ctx context.Context, threadID stri
 }
 
 func (c *directNativeConnection) scheduleThreadAuxiliary(threadID string) {
-	if threadID == "" {
+	if threadID == "" || c.events == nil {
 		return
 	}
 	go func() {
@@ -527,6 +575,7 @@ func (c *directNativeConnection) scheduleThreadAuxiliary(threadID string) {
 }
 
 type directThreadMeta struct {
+	parent      string
 	cwd         string
 	model       string
 	effort      string
@@ -543,6 +592,7 @@ func (c *directNativeConnection) observeThreadMetaLocked(threadID string, th dir
 		c.threadMeta = make(map[string]directThreadMeta)
 	}
 	meta := c.threadMeta[threadID]
+	meta.parent = cmp.Or(th.ParentThreadID, meta.parent)
 	if resolvedCwd := cmp.Or(cwd, th.Cwd); resolvedCwd != "" {
 		meta.cwd = resolvedCwd
 	}
@@ -583,6 +633,7 @@ func (c *directNativeConnection) signalDisplayLocked() {
 func (c *directNativeConnection) applyThreadBootstrapLocked(response directThreadStartResponse) {
 	threadID, cwd, name := response.Thread.ID, cmp.Or(response.Cwd, response.Thread.Cwd), response.Thread.Name
 	model, effort, tier := response.Model, response.ReasoningEffort, response.ServiceTier
+	c.unsubmittedStart = nil
 	previousThread, previousWorkspace := c.mainThread, c.workspace
 	if c.mainThread != threadID {
 		c.resetPredictionLocked("")
@@ -613,6 +664,10 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		}
 	}
 	c.mainThread = threadID
+	c.ownerThread = ""
+	if directInput := response.Thread.CanAcceptDirectInput; directInput != nil && !*directInput {
+		c.ownerThread = response.Thread.ParentThreadID
+	}
 	c.displayedThread = threadID
 	c.inputThread = threadID
 	c.observeThreadMetaLocked(threadID, response.Thread, model, effort, tier, cwd, true)
@@ -705,13 +760,19 @@ func (c *directNativeConnection) finish(err error) {
 	_ = c.Close()
 }
 
-func (c *directNativeConnection) eventLoop() {
+func (c *directNativeConnection) eventLoop(pending []appserver.Message) {
 	defer func() {
 		c.mu.Lock()
 		c.closed = true
 		close(c.events)
 		c.mu.Unlock()
 	}()
+	for _, msg := range pending {
+		if c.ctx.Err() != nil {
+			return
+		}
+		c.handleServerMessage(msg)
+	}
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -730,7 +791,7 @@ func (c *directNativeConnection) eventLoop() {
 }
 
 func (c *directNativeConnection) publishLocked() {
-	if c.closed {
+	if c.closed || c.events == nil {
 		return
 	}
 	c.revision++
@@ -1201,19 +1262,20 @@ type directWireThread struct {
 	ReasoningEffort string `json:"reasoningEffort"`
 	ServiceTier     string `json:"serviceTier"`
 	UpdatedAt       int64  `json:"updatedAt"`
-	GitInfo   struct {
+	GitInfo         struct {
 		Branch string `json:"branch"`
 	} `json:"gitInfo"`
-	ParentThreadID string           `json:"parentThreadId"`
-	Source         jsontext.Value   `json:"source"`
-	AgentNickname  string           `json:"agentNickname"`
-	AgentRole      string           `json:"agentRole"`
-	AgentStatus    jsontext.Value   `json:"agentStatus"`
-	ThreadSource   string           `json:"threadSource"`
-	Status         jsontext.Value   `json:"status"`
-	Turns          []directWireTurn `json:"turns"`
-	TokenUsage     *directWireUsage `json:"tokenUsage"`
-	Extra          struct {
+	ParentThreadID       string           `json:"parentThreadId"`
+	CanAcceptDirectInput *bool            `json:"canAcceptDirectInput"`
+	Source               jsontext.Value   `json:"source"`
+	AgentNickname        string           `json:"agentNickname"`
+	AgentRole            string           `json:"agentRole"`
+	AgentStatus          jsontext.Value   `json:"agentStatus"`
+	ThreadSource         string           `json:"threadSource"`
+	Status               jsontext.Value   `json:"status"`
+	Turns                []directWireTurn `json:"turns"`
+	TokenUsage           *directWireUsage `json:"tokenUsage"`
+	Extra                struct {
 		Skills []string `json:"skills"`
 	} `json:"extra"`
 }
