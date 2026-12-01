@@ -289,13 +289,14 @@ async fn prediction_context_failure_does_not_compact(reset_context: bool) -> Res
     Ok(())
 }
 
-#[test_case(CompactionRoute::Local, Some(300), 429, "usage_limit_reached"; "local five hour")]
-#[test_case(CompactionRoute::Remote, Some(10_080), 429, "usage_limit_reached"; "remote weekly")]
-#[test_case(CompactionRoute::Local, None, 429, "usage_limit_reached"; "missing window")]
-#[test_case(CompactionRoute::Remote, Some(300), 400, "invalid_request"; "other error")]
+#[test_case(CompactionRoute::Local, ThreadCompactMode::ContinueInterrupted, Some(300), 429, "usage_limit_reached"; "local five hour")]
+#[test_case(CompactionRoute::Remote, ThreadCompactMode::ContinueInterrupted, Some(10_080), 429, "usage_limit_reached"; "remote weekly")]
+#[test_case(CompactionRoute::Local, ThreadCompactMode::Queue, None, 429, "usage_limit_reached"; "queued local missing window")]
+#[test_case(CompactionRoute::Remote, ThreadCompactMode::Queue, Some(300), 400, "invalid_request"; "queued remote other error")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compaction_error_window_reaches_analytics(
     route: CompactionRoute,
+    mode: ThreadCompactMode,
     window: Option<u16>,
     status: u16,
     expected_error: &str,
@@ -346,7 +347,7 @@ async fn compaction_error_window_reaches_analytics(
     mcp.clear_message_buffer();
     let compact_id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
-            mode: Some(ThreadCompactMode::ContinueInterrupted),
+            mode: Some(mode),
             context_reset_request_id: Some("rejected-compaction".to_string()),
             reload: None,
             thread_id: thread_id.clone(),
