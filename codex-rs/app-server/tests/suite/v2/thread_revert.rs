@@ -598,6 +598,358 @@ async fn thread_revert_ignores_retained_vcs_diagnostic_worktree_captures() -> Re
     Ok(())
 }
 
+#[tokio::test]
+async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_captures() -> Result<()> {
+    skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");
+    let provider = create_mock_responses_server_repeating_assistant("Saved answer").await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&provider.uri()).write(codex_home.path())?;
+    let workspace = TempDir::new()?;
+    let ephemeral_dir = TempDir::new()?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build()
+        .await?;
+    initialize_experimental(&mut app).await?;
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(workspace.path().display().to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let completed = app
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread.id.clone(),
+            input: vec![UserInput::Text {
+                text: "Turn with retained binary captures".into(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    let before_turn_id = completed.turn.id;
+
+    // Seed a retained binary-only capture whose on-disk bytes later drift.
+    let binary_only_file = workspace.path().join("logs.sqlite-shm");
+    std::fs::write(&binary_only_file, b"SQLite format 3\0drifted")?;
+    let capture_dir = codex_protocol::shell_environment::session_tmp_path(
+        ThreadId::from_string(&thread.id)?.into(),
+    )
+    .join("change-history");
+    let store = ChangeHistoryStore::open(&capture_dir)?;
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs() as i64;
+    let binary_only_record = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: before_turn_id.clone(),
+            call_id: "retained-binary-only-call".into(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 60,
+            exit_code: Some(0),
+            summary: Some("sqlite runtime sidecar".into()),
+            claim_key: None,
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "logs.sqlite-shm".into(),
+            abs_path: binary_only_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Missing,
+            after: codex_change_history::FileSnapshot::Present(b"SQLite format 3\0old".to_vec()),
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+
+    // With only the retained binary-only capture, rewind preview reports no edits
+    // rather than failing with a drift conflict on the drifted binary file.
+    let binary_only_preview: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: before_turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert!(binary_only_preview.change_ids.is_empty());
+    assert_eq!(
+        binary_only_preview.reason.as_deref(),
+        Some("No captured edits to revert")
+    );
+
+    // Record a real shell edit so we have a retained execution item in history.
+    let real_file = workspace.path().join("real-edit.txt");
+    let command = format!(
+        "printf 'real edit' > {}",
+        shlex::try_quote(&real_file.to_string_lossy())?
+    );
+    let (exit, _) = run_rewind_shell(&mut app, &thread.id, command).await?;
+    assert_eq!(exit, 0);
+    assert_eq!(std::fs::read_to_string(&real_file)?, "real edit");
+
+    let shell_record = store
+        .load_records(
+            &store
+                .list_entries()?
+                .into_iter()
+                .filter(|entry| entry.id != binary_only_record.id)
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+        )?
+        .into_iter()
+        .next()
+        .expect("shell edit record");
+
+    // Seed a mixed capture associated with the retained execution containing both a
+    // workspace text file and a drifted ephemeral binary file.
+    let mixed_text_file = workspace.path().join("mixed-text.txt");
+    std::fs::write(&mixed_text_file, "mixed text\n")?;
+    let ephemeral_binary_file = ephemeral_dir.path().join("scratch.bin");
+    std::fs::write(&ephemeral_binary_file, b"\x7fELF\xff\xff\xff\xff")?;
+    let mixed_record = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 61,
+            exit_code: Some(0),
+            summary: Some("mixed workspace text and tmp binary".into()),
+            claim_key: Some("mixed-ephemeral-binary".into()),
+        },
+        vec![
+            codex_change_history::PendingFileChange {
+                rel_path: "mixed-text.txt".into(),
+                abs_path: mixed_text_file.clone(),
+                moved_from: None,
+                before: codex_change_history::FileSnapshot::Missing,
+                after: codex_change_history::FileSnapshot::Present(b"mixed text\n".to_vec()),
+                coverage: codex_change_history::CoverageStatus::Complete,
+                scope: codex_change_history::ChangeScope::Workspace,
+            },
+            codex_change_history::PendingFileChange {
+                rel_path: ephemeral_binary_file.display().to_string(),
+                abs_path: ephemeral_binary_file.clone(),
+                moved_from: None,
+                before: codex_change_history::FileSnapshot::Missing,
+                after: codex_change_history::FileSnapshot::Present(
+                    b"\x7fELF\x02\x01\x01\x00".to_vec(),
+                ),
+                coverage: codex_change_history::CoverageStatus::Complete,
+                scope: codex_change_history::ChangeScope::Ephemeral,
+            },
+        ],
+    )?;
+
+    // Seed a split-history path: a retained binary deletion of `report` followed by a
+    // text creation at the same path. Rewind must exclude `report` from both records
+    // so it does not delete the live text file using the creation's missing baseline.
+    let split_report_file = workspace.path().join("report");
+    std::fs::write(&split_report_file, "plain text report\n")?;
+    let split_binary_delete = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 62,
+            exit_code: Some(0),
+            summary: Some("remove binary report".into()),
+            claim_key: Some("split-binary-delete".into()),
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "report".into(),
+            abs_path: split_report_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Present(
+                b"\x7fELF\x02\x01\x01\x00".to_vec(),
+            ),
+            after: codex_change_history::FileSnapshot::Missing,
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+    let split_text_create = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 63,
+            exit_code: Some(0),
+            summary: Some("write text report".into()),
+            claim_key: Some("split-text-create".into()),
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "report".into(),
+            abs_path: split_report_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Missing,
+            after: codex_change_history::FileSnapshot::Present(b"plain text report\n".to_vec()),
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+
+    // Seed a retained binary deletion followed by a text rename into that path:
+    // both the destination write and the separate source deletion must be excluded
+    // so rewind does not recreate `draft.txt` while leaving `moved-report` in place.
+    let rename_src_file = workspace.path().join("draft.txt");
+    let rename_dest_file = workspace.path().join("moved-report");
+    std::fs::write(&rename_dest_file, "renamed draft\n")?;
+    let rename_binary_delete = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ShellWrite,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 64,
+            exit_code: Some(0),
+            summary: Some("remove binary moved-report".into()),
+            claim_key: Some("rename-binary-delete".into()),
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "moved-report".into(),
+            abs_path: rename_dest_file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Present(
+                b"\x7fELF\x02\x01\x01\x00".to_vec(),
+            ),
+            after: codex_change_history::FileSnapshot::Missing,
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+    let rename_into_binary_path = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread.id.clone(),
+            session_id: thread.id.clone(),
+            turn_id: shell_record.metadata.turn_id.clone(),
+            call_id: shell_record.metadata.call_id.clone(),
+            author: None,
+            source_kind: ChangeSourceKind::ApplyPatch,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: now_secs + 65,
+            exit_code: Some(0),
+            summary: Some("rename draft.txt to moved-report".into()),
+            claim_key: Some("rename-into-binary-path".into()),
+        },
+        vec![
+            codex_change_history::PendingFileChange {
+                rel_path: "draft.txt".into(),
+                abs_path: rename_src_file.clone(),
+                moved_from: None,
+                before: codex_change_history::FileSnapshot::Present(b"renamed draft\n".to_vec()),
+                after: codex_change_history::FileSnapshot::Missing,
+                coverage: codex_change_history::CoverageStatus::Complete,
+                scope: codex_change_history::ChangeScope::Workspace,
+            },
+            codex_change_history::PendingFileChange {
+                rel_path: "moved-report".into(),
+                abs_path: rename_dest_file.clone(),
+                moved_from: Some("draft.txt".into()),
+                before: codex_change_history::FileSnapshot::Missing,
+                after: codex_change_history::FileSnapshot::Present(b"renamed draft\n".to_vec()),
+                coverage: codex_change_history::CoverageStatus::Complete,
+                scope: codex_change_history::ChangeScope::Workspace,
+            },
+        ],
+    )?;
+
+    let preview: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: before_turn_id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    assert_eq!(preview.reason, None);
+    assert_eq!(preview.change_ids.len(), 2);
+    assert!(
+        !preview
+            .change_ids
+            .contains(&binary_only_record.id.to_string())
+    );
+    assert!(
+        !preview
+            .change_ids
+            .contains(&split_binary_delete.id.to_string())
+    );
+    assert!(
+        !preview
+            .change_ids
+            .contains(&split_text_create.id.to_string())
+    );
+    assert!(
+        !preview
+            .change_ids
+            .contains(&rename_binary_delete.id.to_string())
+    );
+    assert!(
+        !preview
+            .change_ids
+            .contains(&rename_into_binary_path.id.to_string())
+    );
+    assert!(preview.change_ids.contains(&shell_record.id.to_string()));
+    assert!(preview.change_ids.contains(&mixed_record.id.to_string()));
+
+    let _: ThreadRevertResponse = app
+        .request(|request_id| ClientRequest::ThreadRevert {
+            request_id,
+            params: ThreadRevertParams {
+                thread_id: thread.id,
+                before_turn_id,
+                before_item_id: None,
+                expected_change_ids: Some(preview.change_ids),
+            },
+        })
+        .await?;
+    assert!(!real_file.exists());
+    assert!(!mixed_text_file.exists());
+    assert_eq!(
+        std::fs::read_to_string(&split_report_file)?,
+        "plain text report\n"
+    );
+    assert!(!rename_src_file.exists());
+    assert_eq!(
+        std::fs::read_to_string(&rename_dest_file)?,
+        "renamed draft\n"
+    );
+    assert_eq!(
+        std::fs::read(&binary_only_file)?,
+        b"SQLite format 3\0drifted"
+    );
+    assert_eq!(
+        std::fs::read(&ephemeral_binary_file)?,
+        b"\x7fELF\xff\xff\xff\xff"
+    );
+    Ok(())
+}
+
 async fn rewind_error(
     app: &mut TestAppServer,
     params: &ThreadRevertParams,

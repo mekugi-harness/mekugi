@@ -1271,3 +1271,76 @@ fn retained_binary_files_are_excluded_from_diff_summary_stats_and_history() {
     assert!(!text_path.exists(), "retained text file must be reverted");
     assert_eq!(outcome.affected_paths.len(), 2);
 }
+
+#[test]
+fn mutate_workspace_records_uses_filtered_evidence_without_reloading() {
+    let store_dir = TempDir::new().expect("store dir");
+    let ws_dir = TempDir::new().expect("ws dir");
+    let ws = ws_dir.path();
+    let store = ChangeHistoryStore::open(store_dir.path()).expect("open");
+
+    assert!(matches!(
+        store.mutate_workspace_records(crate::MutationDirection::Revert, &[], &[], "t1", "sess",),
+        Err(ChangeHistoryError::EmptySelection)
+    ));
+
+    let mut mixed = store
+        .record_change(
+            ChangeMetadata {
+                thread_id: "t1".to_string(),
+                session_id: "sess".to_string(),
+                turn_id: "turn".to_string(),
+                call_id: "mixed".to_string(),
+                author: None,
+                source_kind: ChangeSourceKind::ShellWrite,
+                workspace_root: ws.to_path_buf(),
+                created_at: 1,
+                exit_code: Some(0),
+                summary: Some("mixed".to_string()),
+                claim_key: None,
+            },
+            vec![
+                PendingFileChange {
+                    rel_path: "app.bin".to_string(),
+                    abs_path: ws.join("app.bin"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"\x7fELF\x02\x01\x01\x00".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: crate::ChangeScope::Workspace,
+                },
+                PendingFileChange {
+                    rel_path: "notes.txt".to_string(),
+                    abs_path: ws.join("notes.txt"),
+                    moved_from: None,
+                    before: FileSnapshot::Missing,
+                    after: FileSnapshot::Present(b"hello\n".to_vec()),
+                    coverage: CoverageStatus::Complete,
+                    scope: crate::ChangeScope::Workspace,
+                },
+            ],
+        )
+        .expect("record mixed");
+
+    let bin_path = ws.join("app.bin");
+    let text_path = ws.join("notes.txt");
+    fs::write(&bin_path, b"\x7fELF\xff\xff\xff\xff").expect("write drifted bin");
+    fs::write(&text_path, b"hello\n").expect("write text");
+
+    mixed.files.retain(|file| !file.is_binary());
+    let outcome = store
+        .mutate_workspace_records(
+            crate::MutationDirection::Revert,
+            &[mixed],
+            &[],
+            "t1",
+            "sess",
+        )
+        .expect("revert filtered mixed record");
+    assert!(!text_path.exists(), "filtered text file must be reverted");
+    assert_eq!(
+        fs::read(&bin_path).expect("drifted bin remains"),
+        b"\x7fELF\xff\xff\xff\xff"
+    );
+    assert_eq!(outcome.affected_paths, vec!["notes.txt"]);
+}

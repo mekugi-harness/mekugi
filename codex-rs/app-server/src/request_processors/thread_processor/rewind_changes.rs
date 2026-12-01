@@ -12,7 +12,9 @@ use codex_app_server_protocol::ThreadRevertPreviewResponse;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
 use codex_change_history::ChangeRecord;
+use codex_change_history::FileEvidence;
 use codex_change_history::MutationDirection;
+use codex_change_history::normalize_abs_path;
 use codex_core::CodexThread;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::ThreadHistoryMode;
@@ -23,6 +25,7 @@ use codex_thread_store::SortDirection;
 use codex_thread_store::StoredThreadItem;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 pub(super) struct RewindScope {
     root: ThreadId,
@@ -43,13 +46,13 @@ impl RewindEdits {
     async fn mutate(
         store: ChangeHistoryStore,
         session_id: String,
-        ids: Vec<ChangeId>,
-    ) -> Result<Option<(ChangeHistoryStore, ChangeId, String)>, JSONRPCErrorError> {
+        records: Vec<ChangeRecord>,
+    ) -> Result<Option<(ChangeHistoryStore, ChangeRecord, String)>, JSONRPCErrorError> {
         tokio::task::spawn_blocking(move || {
             let outcome = store
-                .mutate_workspace(
+                .mutate_workspace_records(
                     MutationDirection::Revert,
-                    &ids,
+                    &records,
                     /*path_filters*/ &[],
                     // The person chose this operation; it is not part of any model execution.
                     /*actor_thread_id*/
@@ -59,7 +62,7 @@ impl RewindEdits {
                 .map_err(change_error)?;
             Ok((!outcome.affected_paths.is_empty()).then_some((
                 store,
-                outcome.recorded.id,
+                outcome.recorded,
                 session_id,
             )))
         })
@@ -140,15 +143,15 @@ impl ThreadRequestProcessor {
                     "Captured edits changed; reopen Rewind to review them",
                 ));
             }
-            let ids = plan.records.into_iter().map(|record| record.id).collect();
-            RewindEdits::mutate(plan.store, plan.session_id, ids).await?
+            RewindEdits::mutate(plan.store, plan.session_id, plan.records).await?
         } else {
             None
         };
         if let Err(error) = self.thread_store.revert_thread(params).await {
             let error = thread_store_mutation_error("revert", error);
-            if let Some((store, undo_id, session_id)) = undo
-                && let Err(rollback) = RewindEdits::mutate(store, session_id, vec![undo_id]).await
+            if let Some((store, undo_record, session_id)) = undo
+                && let Err(rollback) =
+                    RewindEdits::mutate(store, session_id, vec![undo_record]).await
             {
                 return Err(super::internal_error(format!(
                     "{}; could not restore the workspace: {}",
@@ -214,7 +217,11 @@ impl ThreadRequestProcessor {
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
             records.retain(|record| !record.is_retained_vcs_diagnostic());
-            if records.is_empty() {
+            if records.is_empty()
+                || records
+                    .iter()
+                    .all(|record| record.files.iter().all(FileEvidence::is_binary))
+            {
                 return Err(invalid_request("No captured edits to revert"));
             }
             Ok((store, records))
@@ -224,7 +231,9 @@ impl ThreadRequestProcessor {
         let session_id = root.to_string();
         let evidence_by_turn = self.rewind_history_items(&records).await?;
         let mut selected_indices = Vec::new();
+        let mut binary_paths = HashSet::new();
         for (index, record) in records.iter().enumerate() {
+            let binary_only = record.files.iter().all(FileEvidence::is_binary);
             let metadata = &record.metadata;
             let evidence = evidence_by_turn
                 .get(&(metadata.thread_id.as_str(), metadata.turn_id.as_str()))
@@ -235,38 +244,72 @@ impl ThreadRequestProcessor {
                 if record.recorded_at_ms.is_some_and(|time| time < boundary) {
                     continue;
                 }
+                if binary_only {
+                    collect_binary_paths(record, &mut binary_paths);
+                    continue;
+                }
                 return Err(invalid_request(
                     "A captured edit has no matching retained execution",
                 ));
             };
             let started = evidence.started_at_ms.unwrap_or(evidence.created_at_ms);
             if started <= 0 {
+                if binary_only {
+                    collect_binary_paths(record, &mut binary_paths);
+                    continue;
+                }
                 return Err(invalid_request("Captured edit has no recorded start time"));
             }
             if started < boundary {
                 if evidence.completed_at_ms.is_some_and(|end| end < boundary) {
                     continue;
                 }
+                if binary_only {
+                    collect_binary_paths(record, &mut binary_paths);
+                    continue;
+                }
                 return Err(invalid_request(
                     "A captured edit overlaps the selected message",
                 ));
             }
-            if record.files.iter().any(|file| file.scope.is_ephemeral()) {
-                return Err(invalid_request(
-                    "Captured workspace and temporary edits cannot be separated for this message",
-                ));
+            collect_binary_paths(record, &mut binary_paths);
+            if !binary_only {
+                selected_indices.push(index);
             }
-            selected_indices.push(index);
         }
         if selected_indices.is_empty() {
             return Err(invalid_request("No captured edits after this message"));
         }
         let mut selected_indices = selected_indices.into_iter().peekable();
-        let records = records
+        let mut records: Vec<_> = records
             .into_iter()
             .enumerate()
             .filter_map(|(index, record)| selected_indices.next_if_eq(&index).map(|_| record))
             .collect();
+        expand_rename_paths(&records, &mut binary_paths);
+        records.retain_mut(|record| {
+            record.files.retain(|file| {
+                !file.is_binary()
+                    && !binary_paths.contains(&normalize_abs_path(&file.abs_path))
+                    && file.moved_from.as_deref().is_none_or(|from| {
+                        !binary_paths.contains(&normalize_abs_path(
+                            &record.metadata.workspace_root.join(from),
+                        ))
+                    })
+            });
+            !record.files.is_empty()
+        });
+        if records.is_empty() {
+            return Err(invalid_request("No captured edits after this message"));
+        }
+        if records
+            .iter()
+            .any(|record| record.files.iter().any(|file| file.scope.is_ephemeral()))
+        {
+            return Err(invalid_request(
+                "Captured workspace and temporary edits cannot be separated for this message",
+            ));
+        }
         Ok(RewindEdits {
             store,
             session_id,
@@ -371,4 +414,41 @@ impl ThreadRequestProcessor {
 
 fn change_error(error: impl std::fmt::Display) -> JSONRPCErrorError {
     invalid_request(format!("Captured edits cannot be reverted: {error}"))
+}
+
+fn collect_binary_paths(record: &ChangeRecord, paths: &mut HashSet<PathBuf>) {
+    for file in &record.files {
+        if !file.is_binary() {
+            continue;
+        }
+        paths.insert(normalize_abs_path(&file.abs_path));
+        if let Some(from) = file.moved_from.as_deref() {
+            paths.insert(normalize_abs_path(
+                &record.metadata.workspace_root.join(from),
+            ));
+        }
+    }
+}
+
+fn expand_rename_paths(records: &[ChangeRecord], excluded: &mut HashSet<PathBuf>) {
+    loop {
+        let mut added = false;
+        for record in records {
+            for file in &record.files {
+                let Some(from) = file.moved_from.as_deref() else {
+                    continue;
+                };
+                let dest_abs = normalize_abs_path(&file.abs_path);
+                let src_abs = normalize_abs_path(&record.metadata.workspace_root.join(from));
+                if (excluded.contains(&dest_abs) && excluded.insert(src_abs.clone()))
+                    || (excluded.contains(&src_abs) && excluded.insert(dest_abs))
+                {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
 }
