@@ -85,7 +85,8 @@ async fn mail(session: &crate::session::session::Session, sender: ThreadId, resu
         },
         sender,
     );
-    let delivery = MessageDelivery::publish_with_context(&context, &[]);
+    let delivery =
+        MessageDelivery::publish_result(&context, &[], /*unconfirmed_results*/ None);
     session
         .input_queue
         .enqueue_mailbox_communication(
@@ -97,7 +98,7 @@ async fn mail(session: &crate::session::session::Session, sender: ThreadId, resu
                     "content".into(),
                     false,
                 ),
-                Some(delivery),
+                delivery,
             ),
             Default::default(),
         )
@@ -273,9 +274,9 @@ async fn wait_notifications_identify_selected_agents() {
         .unwrap();
     let mut observations = 0;
     while let Ok(event) = events.try_recv() {
-        let item = match event.msg {
-            EventMsg::ItemStarted(event) => event.item,
-            EventMsg::ItemCompleted(event) => event.item,
+        let (item, completed) = match event.msg {
+            EventMsg::ItemStarted(event) => (event.item, false),
+            EventMsg::ItemCompleted(event) => (event.item, true),
             _ => continue,
         };
         if let codex_protocol::items::TurnItem::CollabAgentToolCall(item) = item
@@ -288,6 +289,20 @@ async fn wait_notifications_identify_selected_agents() {
                     .all(|id| item.receiver_thread_ids.contains(id))
             );
             assert_eq!(item.receiver_agents.len(), children.len());
+            let observation = item.observation.expect("native wait observation");
+            assert_eq!(observation.agent_names.len(), children.len());
+            let wait = observation.wait.expect("wait mode and disposition");
+            assert_eq!(wait.mode, codex_protocol::items::CollabAgentWaitMode::All);
+            if completed {
+                assert_eq!(
+                    wait.wake_reason,
+                    Some(codex_protocol::items::CollabAgentWaitWakeReason::AgentsReady)
+                );
+                assert_eq!(wait.ready_thread_ids, item.receiver_thread_ids);
+            } else {
+                assert_eq!(wait.wake_reason, None);
+                assert!(wait.ready_thread_ids.is_empty());
+            }
             observations += 1;
         }
     }

@@ -188,6 +188,11 @@
       {:else if item.type === "mcpToolCall"}
         <p class="mb-2 font-mono text-ink">{item.server}:{item.tool}</p>
         {@render source(mcpToolEnvelope(item), "json")}
+      {:else if item.type === "contextResetOutcome"}
+        <h3 class="mb-2 font-medium text-ink">Context reset {item.status}</h3>
+        {#if item.diagnostic}
+          <p class="wrap-anywhere whitespace-pre-wrap">{item.diagnostic}</p>
+        {/if}
       {:else if item.type === "contextCompaction"}
         {@const reset = item.summaryFree || item.sourceAcquisition?.purpose === "reload"}
         <h3 class="mb-2 font-medium text-ink">{reset ? "Context reset" : "Context compacted"}</h3>

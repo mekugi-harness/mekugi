@@ -114,6 +114,9 @@ func (p *Painter) DialogPage(block Block, width int) terminalui.DialogPage {
 		body := block.Body
 		if len(block.WaitTargets) > 0 {
 			body = block.ProgressText()
+			if block.Label != "" {
+				body += "\n\n" + textsanitize.Safe(block.Body, false)
+			}
 		}
 		if block.Kind == "error" {
 			body = textsanitize.Safe(body, false)
@@ -313,7 +316,7 @@ func (p *Painter) DialogPageTitle(block Block, now time.Time, width int) string 
 	}
 	verb := block.RowVerb()
 	if block.Kind == "compaction" {
-		block.Verb, verb = "", "Context compacted"
+		block.Verb, verb = "", cmp.Or(block.Label, "Context compacted")
 		block.Label = ""
 	}
 	if verb == "" {

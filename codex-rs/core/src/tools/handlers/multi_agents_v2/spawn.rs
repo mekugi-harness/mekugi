@@ -52,6 +52,8 @@ impl ToolExecutor<ToolInvocation> for Handler {
             let turn_id = invocation.step_context.turn.sub_id.clone();
             let call_id = invocation.call_id.clone();
             let started_at_ms = now_unix_timestamp_ms();
+            let session = invocation.session.clone();
+            let turn = invocation.turn.clone();
             let result = handle_spawn_agent(invocation).await;
             let completed_at_ms = now_unix_timestamp_ms();
             let (status, receiver_thread_ids, agents_states) = match &result {
@@ -68,24 +70,24 @@ impl ToolExecutor<ToolInvocation> for Handler {
             };
             let agent_snapshot = result.as_ref().ok().map(|(_, _, _, snapshot)| snapshot);
 
-            analytics.track_collab_tool_call(
-                turn_id,
-                CollabAgentToolCallItem {
-                    id: call_id,
-                    tool: CollabAgentTool::SpawnAgent,
-                    status,
-                    sender_thread_id,
-                    receiver_thread_ids,
-                    receiver_agents: Vec::new(),
-                    prompt: None,
-                    model: agent_snapshot.map(|snapshot| snapshot.model.clone()),
-                    reasoning_effort: agent_snapshot
-                        .and_then(|snapshot| snapshot.reasoning_effort.clone()),
-                    agents_states,
-                },
-                started_at_ms,
-                completed_at_ms,
-            );
+            let item = CollabAgentToolCallItem {
+                observation: None,
+                id: call_id,
+                tool: CollabAgentTool::SpawnAgent,
+                status,
+                sender_thread_id,
+                receiver_thread_ids,
+                receiver_agents: Vec::new(),
+                prompt: None,
+                model: agent_snapshot.map(|snapshot| snapshot.model.clone()),
+                reasoning_effort: agent_snapshot
+                    .and_then(|snapshot| snapshot.reasoning_effort.clone()),
+                agents_states,
+            };
+            if result.is_err() {
+                emit_collab_observation(&session, &turn, item.clone()).await;
+            }
+            analytics.track_collab_tool_call(turn_id, item, started_at_ms, completed_at_ms);
 
             result.map(|(output, _, _, _)| boxed_tool_output(output))
         })

@@ -2891,7 +2891,10 @@ impl ThreadRequestProcessor {
         if mode == Some(codex_app_server_protocol::ThreadCompactMode::ContinueInterrupted) {
             use codex_core::StartIfIdleSubmission;
             match thread
-                .compact_and_continue(self.request_trace_context(request_id).await)
+                .compact_and_continue(
+                    context_reset_request_id,
+                    self.request_trace_context(request_id).await,
+                )
                 .await
                 .map_err(|err| internal_error(format!("failed to start compaction: {err}")))?
             {
@@ -2902,12 +2905,6 @@ impl ThreadRequestProcessor {
                     )));
                 }
             }
-        }
-        if context_reset_request_id
-            .as_ref()
-            .is_some_and(String::is_empty)
-        {
-            return Err(invalid_params("contextResetRequestId must not be empty"));
         }
         let op = match context_reset_request_id {
             Some(request_id) => Op::ManualCompact { reload, request_id },

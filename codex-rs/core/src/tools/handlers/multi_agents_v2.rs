@@ -12,6 +12,7 @@ use crate::tools::handlers::multi_agents_common::*;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use codex_protocol::items::CollabAgentObservation;
 use codex_protocol::items::CollabAgentTool;
 use codex_protocol::items::CollabAgentToolCallItem;
 use codex_protocol::items::CollabAgentToolCallStatus;
@@ -50,6 +51,17 @@ pub(crate) async fn emit_sub_agent_activity(
     item: SubAgentActivityItem,
 ) {
     let item = TurnItem::SubAgentActivity(item);
+    session.emit_turn_item_started(turn, &item).await;
+    session.emit_turn_item_completed(turn, item).await;
+}
+
+#[tracing::instrument(level = "trace", skip_all)]
+async fn emit_collab_observation(
+    session: &crate::session::session::Session,
+    turn: &crate::session::turn_context::TurnContext,
+    item: CollabAgentToolCallItem,
+) {
+    let item = TurnItem::CollabAgentToolCall(item);
     session.emit_turn_item_started(turn, &item).await;
     session.emit_turn_item_completed(turn, item).await;
 }

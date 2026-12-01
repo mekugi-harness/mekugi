@@ -79,6 +79,7 @@ pub fn item_event_to_server_notification(
         }
         EventMsg::CollabAgentSpawnBegin(begin_event) => {
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: begin_event.call_id,
                 tool: CollabAgentTool::SpawnAgent,
                 status: CollabAgentToolCallStatus::InProgress,
@@ -118,6 +119,7 @@ pub fn item_event_to_server_notification(
                 None => (Vec::new(), HashMap::new()),
             };
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: end_event.call_id,
                 tool: CollabAgentTool::SpawnAgent,
                 status,
@@ -139,6 +141,7 @@ pub fn item_event_to_server_notification(
         EventMsg::CollabAgentInteractionBegin(begin_event) => {
             let receiver_thread_ids = vec![begin_event.receiver_thread_id.to_string()];
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: begin_event.call_id,
                 tool: CollabAgentTool::SendInput,
                 status: CollabAgentToolCallStatus::InProgress,
@@ -167,6 +170,7 @@ pub fn item_event_to_server_notification(
             let receiver_id = end_event.receiver_thread_id.to_string();
             let received_status = CollabAgentState::from(end_event.status);
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: end_event.call_id,
                 tool: CollabAgentTool::SendInput,
                 status,
@@ -210,6 +214,7 @@ pub fn item_event_to_server_notification(
                 .map(ToString::to_string)
                 .collect();
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: begin_event.call_id,
                 tool: CollabAgentTool::Wait,
                 status: CollabAgentToolCallStatus::InProgress,
@@ -246,6 +251,7 @@ pub fn item_event_to_server_notification(
                 .map(|(id, status)| (id.to_string(), CollabAgentState::from(status.clone())))
                 .collect();
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: end_event.call_id,
                 tool: CollabAgentTool::Wait,
                 status,
@@ -266,6 +272,7 @@ pub fn item_event_to_server_notification(
         }
         EventMsg::CollabCloseBegin(begin_event) => {
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: begin_event.call_id,
                 tool: CollabAgentTool::CloseAgent,
                 status: CollabAgentToolCallStatus::InProgress,
@@ -299,6 +306,7 @@ pub fn item_event_to_server_notification(
             .into_iter()
             .collect();
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: end_event.call_id,
                 tool: CollabAgentTool::CloseAgent,
                 status,
@@ -319,6 +327,7 @@ pub fn item_event_to_server_notification(
         }
         EventMsg::CollabResumeBegin(begin_event) => {
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: begin_event.call_id,
                 tool: CollabAgentTool::ResumeAgent,
                 status: CollabAgentToolCallStatus::InProgress,
@@ -352,6 +361,7 @@ pub fn item_event_to_server_notification(
             .into_iter()
             .collect();
             let item = ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: end_event.call_id,
                 tool: CollabAgentTool::ResumeAgent,
                 status,
@@ -606,6 +616,7 @@ mod tests {
                 "thread-1".to_string(),
                 "turn-1".to_string(),
                 ThreadItemPayload::CollabAgentToolCall {
+                    observation: None,
                     id: event.call_id,
                     tool: CollabAgentTool::ResumeAgent,
                     status: CollabAgentToolCallStatus::InProgress,
@@ -645,6 +656,7 @@ mod tests {
                 "thread-2".to_string(),
                 "turn-2".to_string(),
                 ThreadItemPayload::CollabAgentToolCall {
+                    observation: None,
                     id: event.call_id,
                     tool: CollabAgentTool::ResumeAgent,
                     status: CollabAgentToolCallStatus::Failed,

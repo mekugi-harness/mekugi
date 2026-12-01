@@ -1,3 +1,4 @@
+use crate::AgentPath;
 use crate::ThreadId;
 use crate::dynamic_tools::DynamicToolCallRequest;
 use crate::items::AgentMessageContent;
@@ -59,6 +60,7 @@ use crate::protocol::PatchApplyStatus;
 use crate::protocol::ReasoningContentDeltaEvent;
 use crate::protocol::ReasoningRawContentDeltaEvent;
 use crate::protocol::SubAgentActivityEvent;
+use crate::protocol::SubAgentActivityKind;
 use crate::protocol::UserMessageEvent;
 use crate::protocol::UserMessageImageKind;
 use crate::protocol::ViewImageToolCallEvent;
@@ -291,7 +293,8 @@ impl CollabAgentToolCallItem {
             CollabAgentTool::SendMessage
             | CollabAgentTool::FollowupTask
             | CollabAgentTool::InterruptAgent
-            | CollabAgentTool::ListAgents => None,
+            | CollabAgentTool::ListAgents
+            | CollabAgentTool::InspectAgent => None,
             CollabAgentTool::SpawnAgent => Some(EventMsg::CollabAgentSpawnBegin(
                 CollabAgentSpawnBeginEvent {
                     call_id: self.id.clone(),
@@ -347,10 +350,24 @@ impl CollabAgentToolCallItem {
         }
         let receiver_thread_id = self.receiver_thread_ids.first().copied();
         match self.tool {
-            CollabAgentTool::SendMessage
-            | CollabAgentTool::FollowupTask
-            | CollabAgentTool::InterruptAgent
-            | CollabAgentTool::ListAgents => None,
+            CollabAgentTool::SendMessage | CollabAgentTool::FollowupTask => {
+                let agent_thread_id = receiver_thread_id?;
+                let target = self.observation.as_ref()?.agent_names.first()?;
+                let agent_path = AgentPath::try_from(target.as_str()).ok()?;
+                Some(EventMsg::SubAgentActivity(SubAgentActivityEvent {
+                    assignment: None,
+                    model: None,
+                    reasoning_effort: None,
+                    event_id: self.id.clone(),
+                    occurred_at_ms: completed_at_ms,
+                    kind: SubAgentActivityKind::Interacted,
+                    agent_thread_id,
+                    agent_path,
+                }))
+            }
+            CollabAgentTool::InterruptAgent
+            | CollabAgentTool::ListAgents
+            | CollabAgentTool::InspectAgent => None,
             CollabAgentTool::SpawnAgent => {
                 let (new_agent_nickname, new_agent_role) = receiver_thread_id
                     .map(|thread_id| self.receiver_agent_identity(thread_id))

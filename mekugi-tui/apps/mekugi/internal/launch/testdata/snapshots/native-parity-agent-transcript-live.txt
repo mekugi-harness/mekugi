@@ -1,0 +1,80 @@
+└ Ran     printf scan
+
+▶ main → worker started · gpt-6 · high                                             22:15:01
+│ Review the terminal transcript.
+
+▶ main → contract started                                                          22:15:01
+│ Review the native contract.
+
+✗ main                                                                             22:15:01
+│ Could not start agent.
+
+✉ main → worker assignment                                                         22:15:01
+│ Check reopened sessions too.
+
+✉ main → contract                                                                  22:15:01
+│ Use the native activity item.
+├─✉ contract → main assignment                                                     22:15:01
+│ Review the final fixture.
+
+✉ worker → main                                                                    22:15:01
+│ The launch path is covered.
+
+↔ Asked a side question
+✉ main → worker                                                                    22:15:01
+│ Did replay keep the assignment?
+├─✉ worker → main
+│ Summary
+│ ───────
+│ Yes, it kept the assignment.
+│ Details…
+╰─↩ Open reply · +2 lines
+
+↔ Finished waiting for all of worker: completed, contract: running · message received
+↔ Finished waiting for any of contract: running · progress available
+
+✓ worker/nested → main finished                                                    22:15:01
+
+✓ other → main finished                                                            22:15:01
+
+✓ worker → main finished                                                           22:15:01
+│ Summary
+│ ───────
+│ Reopen passed.
+│ Details…
+╰─↩ Open reply · +2 lines
+
+✗ contract → main failed                                                           22:15:01
+│ The agent could not finish the contract review.
+
+■ main → worker interrupt requested                                                22:15:01
+
+✗ main → gone                                                                      22:15:01
+│ Could not interrupt agent.
+
+• Listed 2 agents
+• Inspected worker
+
+✉ main → worker contacted                                                          22:15:01
+
+✉ main → contract                                                                  22:15:01
+│ Retained input.
+
+↔ Finished waiting for contract: completed
+
+✉ main → contract resumed                                                          22:15:01
+├─■ main → contract closed                                                         22:15:01
+
+◉ Context compacted • 1s
+◉ Context reset • 1s
+◉ Context reset failed
+◉ Context reset canceled
+
+
+
+Interrupted
+────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

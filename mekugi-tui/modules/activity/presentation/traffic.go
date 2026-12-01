@@ -111,6 +111,8 @@ func (e Entry) Traffic(value Value, caller, owner string) *Traffic {
 		t.To = cmp.Or(to, identity(e.AssignmentTo))
 		if e.Kind == "assignment" {
 			t.Detail = "assignment"
+		} else if value.Body == "" {
+			t.Detail = value.Label
 		}
 		switch {
 		case from == owner:
@@ -129,12 +131,17 @@ func (e Entry) Traffic(value Value, caller, owner string) *Traffic {
 		case "failed":
 			t.Kind, t.Detail = "error", "failed"
 		}
+	case "interrupted":
+		t.Peer, t.Detail = cmp.Or(value.To, e.Agent), "interrupted"
+		if value.Label != "" {
+			t.Detail = value.Label
+		}
 	case "error":
 		t.From, t.Peer, t.Detail = cmp.Or(from, agent), e.Agent, "failed"
 	default:
 		return nil
 	}
-	t.Reply = kind != "start" && e.Kind != "assignment" && (kind != "message" || to == owner)
+	t.Reply = kind != "start" && kind != "interrupted" && e.Kind != "assignment" && (kind != "message" || to == owner)
 	t.Incoming = !e.Assignment && agent != owner && (kind == "final" || kind == "message")
 	return t
 }

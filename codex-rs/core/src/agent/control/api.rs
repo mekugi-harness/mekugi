@@ -191,10 +191,9 @@ impl AgentControl for LocalAgentControl {
                     } else {
                         None
                     };
-                    let message = if needs_sources {
-                        let AgentMessage::Plaintext(text) = message else {
-                            unreachable!("only plaintext messages have source references");
-                        };
+                    let sources = if let AgentMessage::Plaintext(text) = &message
+                        && needs_sources
+                    {
                         let thread = self.runtime.upgrade()?.get_thread(target).await?;
                         let session = &thread.session;
                         let cancellation = self.runtime.shutdown.child_token();
@@ -205,19 +204,20 @@ impl AgentControl for LocalAgentControl {
                                 &cancellation,
                             )
                             .await?;
-                        AgentMessage::Plaintext(
-                            crate::context_sources::acquire_message(
-                                session,
-                                &step,
-                                &text,
-                                &cancellation,
-                            )
-                            .await?,
+                        crate::context_sources::acquire_message_sources(
+                            session,
+                            &step,
+                            text,
+                            &cancellation,
                         )
+                        .await?
                     } else {
-                        message
+                        None
                     };
-                    let communication = message.into_communication(author, receiver_path, mode);
+                    let mut communication = message.into_communication(author, receiver_path, mode);
+                    if let Some(sources) = sources {
+                        communication.append_acquired_sources(&sources);
+                    }
                     let kind = match mode {
                         MessageDeliveryMode::QueueOnly => {
                             start_options.parent_turn_id = None;

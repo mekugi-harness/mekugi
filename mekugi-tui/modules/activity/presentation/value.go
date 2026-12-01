@@ -176,10 +176,10 @@ func (b Value) Disclosure() *Disclosure {
 		}
 		return nil
 	case "compaction":
-		if b.CompactionMethod == observation.ContextReset {
-			return nil
+		if strings.TrimSpace(b.Body) != "" {
+			return &Disclosure{}
 		}
-		return &Disclosure{}
+		return nil
 	case "text", "user", "final", "message", "start", "summary", "progress":
 		return nil // Authored prose and progress own their inline disclosures.
 	case "error":

@@ -7,8 +7,11 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::AgentMailMetadata;
+use codex_protocol::protocol::AgentMailOutcome;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HasLegacyEvent;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::RawResponseItemEvent;
@@ -60,6 +63,7 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
         payload: ThreadItemPayload::AgentMail {
             id: "amsg_reply".to_owned(),
             kind: AgentMailKind::Reply,
+            completion_activity_id: Some("subagent-completed-child-turn".to_string()),
             sender: "/root/worker".to_owned(),
             recipient: "/root".to_owned(),
             text: body.to_owned(),
@@ -67,8 +71,19 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
             details: Some("The worker verified the release gate.".to_owned()),
         },
     };
-    let record = RolloutItem::ResponseItem(item.clone().into());
-    let notification = EventMsg::RawResponseItem(RawResponseItemEvent { item });
+    let metadata = AgentMailMetadata {
+        authored_content_len: None,
+        outcome: Some(AgentMailOutcome::Completed {
+            activity_id: "subagent-completed-child-turn".to_string(),
+        }),
+    };
+    let mut envelope = codex_history::ResponseItemEnvelope::new(item.clone());
+    envelope.metadata.get_or_insert_default().agent_mail = Some(metadata.clone());
+    let record = RolloutItem::ResponseItem(envelope);
+    let notification = EventMsg::RawResponseItem(RawResponseItemEvent {
+        item,
+        agent_mail: Some(metadata),
+    });
     assert_eq!(
         project(record.clone()).changed_items,
         vec![ThreadHistoryItemChange {
@@ -109,16 +124,17 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
     );
     message.id = Some(ResponseItemId::with_suffix("amsg", "message"));
     let mut item = message.to_model_input_item();
-    assert!(ThreadItem::from_delivered_agent_mail(&item).is_none());
+    assert!(ThreadItem::from_delivered_agent_mail(&item, /*metadata*/ None).is_none());
 
     item.set_turn_id_if_missing("receiving-turn");
     assert_eq!(
-        ThreadItem::from_delivered_agent_mail(&item),
+        ThreadItem::from_delivered_agent_mail(&item, /*metadata*/ None),
         Some((
             "receiving-turn",
             ThreadItem::untimed(ThreadItemPayload::AgentMail {
                 id: "amsg_message".to_owned(),
                 kind: AgentMailKind::Message,
+                completion_activity_id: None,
                 sender: "/root".to_owned(),
                 recipient: "/root/worker".to_owned(),
                 text: "First line.\nSecond line.".to_owned(),
@@ -133,7 +149,209 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
     content.push(AgentMessageInputContent::EncryptedContent {
         encrypted_content: "private".to_owned(),
     });
-    assert!(ThreadItem::from_delivered_agent_mail(&item).is_none());
+    assert!(ThreadItem::from_delivered_agent_mail(&item, /*metadata*/ None).is_none());
+}
+
+#[test]
+fn projects_authored_assignment_without_model_source_expansion() {
+    let mut message = InterAgentCommunication::new(
+        AgentPath::root(),
+        AgentPath::root().join("worker").unwrap(),
+        Vec::new(),
+        "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\nReview café @README.md."
+            .to_owned(),
+        /*trigger_turn*/ true,
+    );
+    message.id = Some(ResponseItemId::with_suffix("amsg", "assignment"));
+    message.append_acquired_sources("Expanded README for the model.");
+    let mut item = message.to_model_input_item();
+    item.set_turn_id_if_missing("receiving-turn");
+    let ResponseItem::AgentMessage { content, .. } = &item else {
+        panic!("expected model-facing mail");
+    };
+    assert_eq!(
+        *content,
+        vec![AgentMessageInputContent::InputText {
+            text: "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\nReview café @README.md.\n\nExpanded README for the model."
+                .to_owned(),
+        }]
+    );
+    let metadata = AgentMailMetadata {
+        authored_content_len: message.authored_content_len,
+        outcome: None,
+    };
+    let expected = ThreadItem::untimed(ThreadItemPayload::AgentMail {
+        id: "amsg_assignment".to_owned(),
+        kind: AgentMailKind::Assignment,
+        completion_activity_id: None,
+        sender: "/root".to_owned(),
+        recipient: "/root/worker".to_owned(),
+        text: "Review café @README.md.".to_owned(),
+        summary: None,
+        details: None,
+    });
+    assert_eq!(
+        ThreadItem::from_delivered_agent_mail(&item, Some(&metadata)),
+        Some(("receiving-turn", expected.clone()))
+    );
+    let mut saved = codex_history::ResponseItemEnvelope::new(item);
+    saved.metadata.get_or_insert_default().agent_mail = Some(metadata);
+    let saved = serde_json::to_value(RolloutItem::ResponseItem(saved)).unwrap();
+    let replay = project(serde_json::from_value(saved).unwrap());
+    assert_eq!(replay.changed_items[0].item, expected);
+}
+
+#[test]
+fn legacy_history_retains_collaboration_and_reset_without_duplicate_markers() {
+    use codex_protocol::items::CollabAgentObservation;
+    use codex_protocol::items::CollabAgentTool;
+    use codex_protocol::items::CollabAgentToolCallItem;
+    use codex_protocol::items::CollabAgentToolCallStatus;
+    use codex_protocol::items::ContextCompactionItem;
+    use codex_protocol::protocol::ThreadHistoryMode;
+
+    let thread_id = ThreadId::new();
+    let turn_id = "legacy-turn";
+    let worker = ThreadId::new();
+    let mut history = ThreadHistoryBuilder::new();
+    history.handle_event(&EventMsg::TurnStarted(TurnStartedEvent {
+        turn_id: turn_id.to_owned(),
+        turn_attribution: None,
+        root_turn_id: None,
+        trace_id: None,
+        started_at: Some(1),
+        model_context_window: None,
+        collaboration_mode_kind: Default::default(),
+    }));
+
+    let mut expected = Vec::new();
+    for item in [
+        TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
+            id: "message".to_owned(),
+            tool: CollabAgentTool::FollowupTask,
+            status: CollabAgentToolCallStatus::Completed,
+            sender_thread_id: thread_id,
+            receiver_thread_ids: vec![worker],
+            receiver_agents: Vec::new(),
+            prompt: Some("Check reopened sessions.".to_owned()),
+            model: None,
+            reasoning_effort: None,
+            agents_states: Default::default(),
+            observation: Some(CollabAgentObservation {
+                agent_names: vec!["/root/worker".to_owned()],
+                wait: None,
+            }),
+        }),
+        TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
+            id: "list".to_owned(),
+            tool: CollabAgentTool::ListAgents,
+            status: CollabAgentToolCallStatus::Completed,
+            sender_thread_id: thread_id,
+            receiver_thread_ids: Vec::new(),
+            receiver_agents: Vec::new(),
+            prompt: None,
+            model: None,
+            reasoning_effort: None,
+            agents_states: Default::default(),
+            observation: Some(CollabAgentObservation {
+                agent_names: vec!["/root/worker".to_owned()],
+                wait: None,
+            }),
+        }),
+        TurnItem::ContextCompaction(ContextCompactionItem {
+            id: "reset".to_owned(),
+            summary_free: true,
+            summary: None,
+            source_acquisition: None,
+        }),
+    ] {
+        expected.push(ThreadItem {
+            payload: item.clone().into(),
+            started_at_ms: Some(1000),
+            completed_at_ms: Some(1330),
+        });
+        let event = EventMsg::ItemCompleted(ItemCompletedEvent {
+            thread_id,
+            turn_id: turn_id.to_owned(),
+            item,
+            started_at_ms: Some(1000),
+            completed_at_ms: 1330,
+            content_token_count: None,
+        });
+        // Native collaboration still emits its old marker; resets only fan out
+        // the old marker to raw event consumers, without storing it.
+        let compatibility = if expected.len() == 1 {
+            let events = event.as_legacy_events(/*show_raw_agent_reasoning*/ false);
+            assert!(matches!(events.as_slice(), [EventMsg::SubAgentActivity(_)]));
+            events
+        } else {
+            Vec::new()
+        };
+        for event in std::iter::once(event).chain(compatibility) {
+            let record = RolloutItem::EventMsg(event);
+            let saved = codex_rollout::persisted_rollout_item(&record, ThreadHistoryMode::Legacy)
+                .expect("legacy rollout preserves the transcript item");
+            history.handle_rollout_item(saved.as_ref());
+        }
+    }
+    assert_eq!(history.finish()[0].items, expected);
+}
+
+#[test]
+fn projects_native_failed_mail_and_unsuccessful_reset_after_reopening() {
+    use codex_protocol::protocol::ContextReset;
+    use codex_protocol::protocol::ContextResetStatus;
+
+    let mut message = InterAgentCommunication::new(
+        AgentPath::root().join("worker").unwrap(),
+        AgentPath::root(),
+        Vec::new(),
+        "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\nThe review did not finish.".to_owned(),
+        /*trigger_turn*/ false,
+    );
+    message.id = Some(ResponseItemId::with_suffix("amsg", "failed"));
+    let mut item = message.to_model_input_item();
+    item.set_turn_id_if_missing("receiving-turn");
+    let metadata = AgentMailMetadata {
+        authored_content_len: None,
+        outcome: Some(AgentMailOutcome::Failed),
+    };
+    let live = ThreadItem::from_delivered_agent_mail(&item, Some(&metadata))
+        .unwrap()
+        .1;
+    assert!(matches!(
+        live.payload,
+        ThreadItemPayload::AgentMail {
+            kind: AgentMailKind::Failed,
+            ..
+        }
+    ));
+    let mut record = codex_history::ResponseItemEnvelope::new(item);
+    record.metadata.get_or_insert_default().agent_mail = Some(metadata);
+    assert_eq!(
+        project(RolloutItem::ResponseItem(record)).changed_items[0].item,
+        live
+    );
+
+    let mut receipt = ContextReset {
+        thread_id: "thread".to_owned(),
+        turn_id: "reset-turn".to_owned(),
+        request_id: "request".to_owned(),
+        status: ContextResetStatus::Failed,
+        diagnostic: Some("reload failed".to_owned()),
+    };
+    let expected = ThreadItem::from_context_reset_outcome(&receipt).unwrap();
+    let failure = RolloutItem::EventMsg(EventMsg::ContextReset(receipt.clone()));
+    let mut history = ThreadHistoryBuilder::new();
+    history.handle_rollout_item(&failure);
+    assert_eq!(history.finish()[0].items, vec![expected.clone()]);
+    assert_eq!(project(failure).changed_items[0].item, expected);
+    receipt.status = ContextResetStatus::Completed;
+    assert!(
+        project(RolloutItem::EventMsg(EventMsg::ContextReset(receipt)))
+            .changed_items
+            .is_empty()
+    );
 }
 
 #[test]

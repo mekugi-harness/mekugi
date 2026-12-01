@@ -3035,7 +3035,12 @@ impl Session {
                 id: turn_context.sub_id.clone(),
                 msg: legacy,
             };
-            self.send_event_raw(legacy_event).await;
+            if matches!(legacy_event.msg, EventMsg::ContextCompacted(_)) {
+                // The canonical compaction is durable in both history modes.
+                self.deliver_event_raw(legacy_event).await;
+            } else {
+                self.send_event_raw(legacy_event).await;
+            }
         }
     }
 
@@ -5183,7 +5188,21 @@ impl Session {
             .delivery
             .as_ref()
             .and_then(|delivery| delivery.final_capture());
+        let outcome = communication
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.result_outcome());
+        let authored_content_len = communication.authored_content_len;
+        let agent_mail = (outcome.is_some() || authored_content_len.is_some()).then_some(
+            codex_protocol::protocol::AgentMailMetadata {
+                authored_content_len,
+                outcome,
+            },
+        );
         let mut envelope = ResponseItemEnvelope::new(response_item);
+        if let Some(agent_mail) = agent_mail.clone() {
+            envelope.metadata.get_or_insert_default().agent_mail = Some(agent_mail);
+        }
         if let Some(capture) = capture {
             let (context_id, seen) = self.capture_context().await;
             let (text, intervals) = capture.project(&seen).await;
@@ -5276,7 +5295,12 @@ impl Session {
             write.confirm();
         }
         drop(boundary);
-        self.send_raw_response_items(turn_context, &items).await;
+        let [item] = items;
+        self.send_event(
+            turn_context,
+            EventMsg::RawResponseItem(RawResponseItemEvent { item, agent_mail }),
+        )
+        .await;
     }
 
     async fn maybe_warn_on_server_model_mismatch(
@@ -5591,7 +5615,10 @@ impl Session {
         for item in items {
             self.send_event(
                 turn_context,
-                EventMsg::RawResponseItem(RawResponseItemEvent { item: item.clone() }),
+                EventMsg::RawResponseItem(RawResponseItemEvent {
+                    item: item.clone(),
+                    agent_mail: None,
+                }),
             )
             .await;
         }

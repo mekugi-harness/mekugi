@@ -1,0 +1,43 @@
+└ Ran     printf scan
+
+▶ main → worker started · gpt-6 · high                                             22:15:01
+│ Review the terminal transcript.
+
+▶ main → contract started                                                          22:15:01
+│ Review the native contract.
+
+✗ main                                                                             22:15:01
+│ Could not start agent.
+
+✉ main → worker assignment                                                         22:15:01
+│ Check reopened sessions too.
+
+✉ main → contract                                                                  22:15:01
+│ Use the native activity item.
+├─✉ contract → main assignment                                                     22:15:01
+│ Review the final fixture.
+
+✉ worker → main                                                                    22:15:01
+│ The launch path is covered.
+
+↔ Asked a side question
+✉ main → worker                                                                    22:15:01
+│ Did replay keep the assignment?
+├─✉ worker → main
+│ Summary
+│ ───────
+│ Yes, it kept the assignment.
+│ Details…
+╰─↩ Open reply · +2 lines
+
+↔ Waiting for all of worker, contract
+↔ Waiting for any of contract
+
+
+
+◐ Waiting for agents 4s
+────────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

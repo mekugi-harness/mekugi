@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::build_turns_from_rollout_items;
 use codex_extension_items::ExtensionItem;
 use codex_extension_items::image_generation::GeneratedImageRef;
@@ -17,6 +18,10 @@ use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary;
+use codex_protocol::items::CollabAgentObservation;
+use codex_protocol::items::CollabAgentTool;
+use codex_protocol::items::CollabAgentToolCallItem;
+use codex_protocol::items::CollabAgentToolCallStatus;
 use codex_protocol::items::ReasoningItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::mcp::McpResourceOrigin;
@@ -34,12 +39,15 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AgentMessageEvent;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HasLegacyEvent;
 use codex_protocol::protocol::ImageGenerationEndEvent;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::SubAgentActivityEvent;
+use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadRolledBackEvent;
@@ -442,6 +450,109 @@ async fn migration_publishes_canonical_projected_history_and_is_idempotent() {
         RolloutMigrationStatus::AlreadyPaginated
     );
     assert_eq!(fs::read(&path).expect("read idempotent rollout"), bytes);
+}
+
+#[tokio::test]
+async fn migration_keeps_canonical_agent_messages_and_standalone_markers() {
+    let home = TempDir::new().expect("create Codex home");
+    let thread_id = ThreadId::new();
+    let worker = ThreadId::new();
+    let turn_id = "agent-messages";
+    let mut items = vec![started(turn_id), user_message("Contact the worker")];
+    let mut expected = Vec::new();
+    for (id, tool, prompt) in [
+        ("message", CollabAgentTool::SendMessage, "How is it going?"),
+        (
+            "follow-up",
+            CollabAgentTool::FollowupTask,
+            "Check the tests.",
+        ),
+    ] {
+        let item = TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
+            id: id.to_string(),
+            tool,
+            status: CollabAgentToolCallStatus::Completed,
+            sender_thread_id: thread_id,
+            receiver_thread_ids: vec![worker],
+            receiver_agents: Vec::new(),
+            prompt: Some(prompt.to_string()),
+            model: None,
+            reasoning_effort: None,
+            agents_states: Default::default(),
+            observation: Some(CollabAgentObservation {
+                agent_names: vec!["/root/worker".to_string()],
+                wait: None,
+            }),
+        });
+        let completed = ItemCompletedEvent {
+            content_token_count: None,
+            thread_id,
+            turn_id: turn_id.to_string(),
+            item: item.clone(),
+            started_at_ms: Some(1_735_905_600_000),
+            completed_at_ms: 1_735_905_601_000,
+        };
+        let legacy = completed.as_legacy_events(/*show_raw_agent_reasoning*/ false);
+        assert!(matches!(legacy.as_slice(), [EventMsg::SubAgentActivity(_)]));
+        items.push(RolloutItem::EventMsg(EventMsg::ItemCompleted(completed)));
+        items.extend(legacy.into_iter().map(RolloutItem::EventMsg));
+        expected.push(ThreadItemPayload::from(item));
+    }
+    let legacy_path = AgentPath::try_from("/root/worker").expect("worker path");
+    items.push(RolloutItem::EventMsg(EventMsg::SubAgentActivity(
+        SubAgentActivityEvent {
+            assignment: None,
+            model: None,
+            reasoning_effort: None,
+            event_id: "standalone".to_string(),
+            occurred_at_ms: 1_735_905_601_000,
+            agent_thread_id: worker,
+            agent_path: legacy_path,
+            kind: SubAgentActivityKind::Interacted,
+        },
+    )));
+    items.push(completed(turn_id));
+    expected.push(ThreadItemPayload::SubAgentActivity {
+        id: "standalone".to_string(),
+        assignment: None,
+        model: None,
+        reasoning_effort: None,
+        agent_thread_id: worker.to_string(),
+        agent_path: "/root/worker".to_string(),
+        kind: SubAgentActivityKind::Interacted.into(),
+    });
+    write_rollout(home.path(), thread_id, SessionSource::Cli, items);
+    let store = indexed_store(home.path()).await;
+
+    let report = store
+        .migrate_rollouts(apply_options())
+        .await
+        .expect("migrate legacy rollout");
+    assert_eq!(report.outcomes[0].status, RolloutMigrationStatus::Migrated);
+    let page = store
+        .list_items(ListItemsParams {
+            item_ids: None,
+            thread_id,
+            turn_id: Some(turn_id.to_string()),
+            include_archived: false,
+            position: None,
+            page_size: 10,
+            sort_direction: SortDirection::Asc,
+            sort_key: ItemSortKey::CreatedAtOrdinal,
+            after_updated_at_ordinal: None,
+            before_updated_at_ordinal: None,
+        })
+        .await
+        .expect("read migrated agent messages");
+    let payloads = page
+        .items
+        .iter()
+        .map(|row| serde_json::from_slice(&row.item_json).expect("parse migrated item"))
+        .collect::<Vec<ThreadItemPayload>>();
+    let [ThreadItemPayload::UserMessage { .. }, interactions @ ..] = payloads.as_slice() else {
+        panic!("expected a user prompt followed by the interactions: {payloads:?}");
+    };
+    assert_eq!(interactions, expected.as_slice());
 }
 
 #[tokio::test]

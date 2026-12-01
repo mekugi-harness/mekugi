@@ -379,6 +379,7 @@ pub enum CollabAgentTool {
     FollowupTask,
     InterruptAgent,
     ListAgents,
+    InspectAgent,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
@@ -411,6 +412,47 @@ pub struct CollabAgentToolCallItem {
     pub reasoning_effort: Option<ReasoningEffortConfig>,
     #[serde(default)]
     pub agents_states: HashMap<ThreadId, AgentStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub observation: Option<CollabAgentObservation>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub struct CollabAgentObservation {
+    /// Display names in receiver order, or the names returned by list_agents.
+    pub agent_names: Vec<String>,
+    pub wait: Option<CollabAgentWait>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub struct CollabAgentWait {
+    pub mode: CollabAgentWaitMode,
+    pub wake_reason: Option<CollabAgentWaitWakeReason>,
+    /// Selected agents whose result or terminal state was observed during this wait.
+    #[ts(type = "Array<string>")]
+    pub ready_thread_ids: Vec<ThreadId>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum CollabAgentWaitMode {
+    #[default]
+    Any,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase", export_to = "v2/")]
+pub enum CollabAgentWaitWakeReason {
+    AgentsReady,
+    Message,
+    Progress,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema, PartialEq, Eq)]

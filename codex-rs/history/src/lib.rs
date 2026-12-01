@@ -93,6 +93,9 @@ pub enum ModelSearchState {
 ///
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 pub struct CodexHarnessMetadata {
+    /// Transcript-only provenance of delivered mail, never sent to the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_mail: Option<codex_protocol::protocol::AgentMailMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_acquisition: Option<codex_protocol::protocol::SourceAcquisition>,
     /// Realtime provenance for an accepted ordinary turn input. Never model-visible.

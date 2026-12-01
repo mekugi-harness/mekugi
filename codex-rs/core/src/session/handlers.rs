@@ -287,17 +287,6 @@ async fn compact(
     mode: CompactMode,
 ) -> codex_protocol::turn_input::StartIfIdleSubmission {
     use codex_protocol::turn_input::{StartIfIdleSubmission, TurnInputSubmission};
-    let manual = request_id.map(ManualReset);
-    if let Some(manual) = &manual {
-        manual
-            .report(
-                sess,
-                &sub_id,
-                codex_protocol::protocol::ContextResetStatus::Accepted,
-                None,
-            )
-            .await;
-    }
     // Stop the old turn before the compact task picks up the next turn's environments.
     let replaced = sess.abort_active_task(TurnAbortReason::Replaced).await;
     let turn_context = sess
@@ -310,8 +299,8 @@ async fn compact(
         })
         .await;
     }
-    if let Some(manual) = manual {
-        turn_context.extension_data.insert(manual);
+    if let Some(request_id) = request_id {
+        turn_context.extension_data.insert(ManualReset(request_id));
     }
     if mode == CompactMode::ContinueInterrupted && replaced == Some(crate::state::TaskKind::Regular)
     {
@@ -709,11 +698,11 @@ pub(super) async fn submission_loop(
                 }
                 SubmissionOp::Compact { admission, reply } => {
                     let result = match admission {
-                        CompactAdmission::ReplaceAndContinue => {
-                            compact(&sess, sub.id.clone(), None, None, CompactMode::ContinueInterrupted).await
+                        CompactAdmission::ReplaceAndContinue { request_id } => {
+                            compact(&sess, sub.id.clone(), None, request_id, CompactMode::ContinueInterrupted).await
                         }
-                        CompactAdmission::IfIdle => {
-                            turn_input::start_compact_if_idle(&sess, sub.id.clone()).await
+                        CompactAdmission::IfIdle { request_id } => {
+                            turn_input::start_compact_if_idle(&sess, sub.id.clone(), request_id).await
                         }
                     };
                     let _ = reply.send(result);

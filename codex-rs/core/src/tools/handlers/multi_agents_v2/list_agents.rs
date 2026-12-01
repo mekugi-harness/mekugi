@@ -24,9 +24,25 @@ impl ToolExecutor<ToolInvocation> for Handler {
     {
         Box::pin(async move {
             let analytics = ToolCallAnalytics::new(&invocation, CollabAgentTool::ListAgents);
-            let result = self.handle_call(invocation).await;
+            let result = self.handle_call(&invocation).await;
+            if let Ok(result) = &result {
+                emit_collab_observation(
+                    &invocation.session,
+                    &invocation.turn,
+                    analytics.observation(
+                        result
+                            .agents
+                            .iter()
+                            .map(|agent| agent.agent_name.clone())
+                            .collect(),
+                        None,
+                        CollabAgentToolCallStatus::Completed,
+                    ),
+                )
+                .await;
+            }
             analytics.finish(&result);
-            result
+            result.map(boxed_tool_output)
         })
     }
 }
@@ -34,12 +50,12 @@ impl ToolExecutor<ToolInvocation> for Handler {
 impl Handler {
     async fn handle_call(
         &self,
-        invocation: ToolInvocation,
-    ) -> Result<Box<dyn crate::tools::context::ToolOutput>, FunctionCallError> {
+        invocation: &ToolInvocation,
+    ) -> Result<ListAgentsResult, FunctionCallError> {
         let args: ListAgentsArgs =
             parse_arguments(&function_arguments(invocation.payload.clone())?)?;
         if let Some(prefix) = args.path_prefix.as_deref()
-            && let Some(recipient) = super::foreign::target(&invocation, prefix).await?
+            && let Some(recipient) = super::foreign::target(invocation, prefix).await?
         {
             let threads = recipient
                 .list()
@@ -54,7 +70,7 @@ impl Handler {
                     })
                 })
                 .collect();
-            return Ok(boxed_tool_output(ListAgentsResult { agents }));
+            return Ok(ListAgentsResult { agents });
         }
         let ToolInvocation { session, turn, .. } = invocation;
         let agents = session
@@ -81,7 +97,7 @@ impl Handler {
                 agent_status: agent.status,
             })
             .collect();
-        Ok(boxed_tool_output(ListAgentsResult { agents }))
+        Ok(ListAgentsResult { agents })
     }
 }
 

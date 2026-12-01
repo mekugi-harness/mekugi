@@ -64,6 +64,16 @@ impl Handler {
                     .message(&message, &invocation.turn.sub_id, &invocation.call_id)
                     .await
                     .map_err(|e| collab_v2_agent_error(target, e))?;
+                emit_collab_observation(
+                    &invocation.session,
+                    &invocation.turn,
+                    analytics.observation(
+                        vec![target.to_string()],
+                        plaintext_message_source(&invocation.source).then_some(message),
+                        CollabAgentToolCallStatus::Completed,
+                    ),
+                )
+                .await;
                 String::new()
             };
             invocation

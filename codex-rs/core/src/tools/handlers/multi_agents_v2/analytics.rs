@@ -21,6 +21,7 @@ impl ToolCallAnalytics {
             client: invocation.session.services.analytics_events_client.clone(),
             turn_id: invocation.turn.sub_id.clone(),
             item: CollabAgentToolCallItem {
+                observation: None,
                 // Activity and analytics must use the same ID for turn-count deduplication.
                 id: invocation.call_id.clone(),
                 tool,
@@ -39,6 +40,24 @@ impl ToolCallAnalytics {
 
     pub(super) fn set_receiver(&mut self, thread_id: ThreadId) {
         self.item.receiver_thread_ids = vec![thread_id];
+    }
+
+    // Reuse the invocation identity without changing the private analytics payload.
+    pub(super) fn observation(
+        &self,
+        names: Vec<String>,
+        prompt: Option<String>,
+        status: CollabAgentToolCallStatus,
+    ) -> CollabAgentToolCallItem {
+        CollabAgentToolCallItem {
+            status,
+            prompt,
+            observation: Some(super::CollabAgentObservation {
+                agent_names: names,
+                wait: None,
+            }),
+            ..self.item.clone()
+        }
     }
 
     pub(super) fn finish<T, E>(mut self, result: &Result<T, E>) {

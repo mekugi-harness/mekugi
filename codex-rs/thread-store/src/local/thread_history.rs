@@ -579,6 +579,7 @@ WHERE thread_id = ?
             | ThreadItemPayload::ImageGeneration(_)
             | ThreadItemPayload::EnteredReviewMode { .. }
             | ThreadItemPayload::ExitedReviewMode { .. }
+            | ThreadItemPayload::ContextResetOutcome { .. }
             | ThreadItemPayload::ContextCompaction { .. } => {}
         }
     }

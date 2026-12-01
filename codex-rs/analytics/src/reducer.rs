@@ -577,6 +577,7 @@ impl TurnToolCounts {
             | ThreadItemPayload::Sleep(_)
             | ThreadItemPayload::EnteredReviewMode { .. }
             | ThreadItemPayload::ExitedReviewMode { .. }
+            | ThreadItemPayload::ContextResetOutcome { .. }
             | ThreadItemPayload::ContextCompaction { .. } => return,
         }
         self.total += 1;
@@ -2970,6 +2971,7 @@ pub(crate) fn tracked_tool_item_id(item: &ThreadItemPayload) -> Option<&str> {
         | ThreadItemPayload::Sleep(_)
         | ThreadItemPayload::EnteredReviewMode { .. }
         | ThreadItemPayload::ExitedReviewMode { .. }
+        | ThreadItemPayload::ContextResetOutcome { .. }
         | ThreadItemPayload::ContextCompaction { .. } => None,
     }
 }
@@ -3844,6 +3846,7 @@ fn collab_agent_tool_name(tool: &CollabAgentTool) -> &'static str {
         CollabAgentTool::FollowupTask => "followup_task",
         CollabAgentTool::InterruptAgent => "interrupt_agent",
         CollabAgentTool::ListAgents => "list_agents",
+        CollabAgentTool::InspectAgent => "inspect_agent",
     }
 }
 

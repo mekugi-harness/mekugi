@@ -695,11 +695,12 @@ impl CodexThread {
     /// Replaces active work with compaction and permits a successful compact to continue.
     pub async fn compact_and_continue(
         &self,
+        request_id: Option<String>,
         trace: Option<W3cTraceContext>,
     ) -> CodexResult<StartIfIdleSubmission> {
         self.io
             .submit_compact(
-                crate::session::submission::CompactAdmission::ReplaceAndContinue,
+                crate::session::submission::CompactAdmission::ReplaceAndContinue { request_id },
                 trace,
             )
             .await
@@ -708,10 +709,14 @@ impl CodexThread {
     /// Runs a queued manual compact without replacing an active task.
     pub async fn start_compact_if_idle(
         &self,
+        request_id: Option<String>,
         trace: Option<W3cTraceContext>,
     ) -> CodexResult<StartIfIdleSubmission> {
         self.io
-            .submit_compact(crate::session::submission::CompactAdmission::IfIdle, trace)
+            .submit_compact(
+                crate::session::submission::CompactAdmission::IfIdle { request_id },
+                trace,
+            )
             .await
     }
 
@@ -1276,6 +1281,7 @@ impl CodexThread {
                         recipient: AgentPath::try_from(recipient.as_str()).ok()?,
                         other_recipients: Vec::new(),
                         content: text.clone(),
+                        authored_content_len: None,
                         encrypted_content: None,
                         internal_chat_message_metadata_passthrough:
                             internal_chat_message_metadata_passthrough.clone(),

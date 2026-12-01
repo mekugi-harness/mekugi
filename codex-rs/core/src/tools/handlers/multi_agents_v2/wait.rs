@@ -7,6 +7,9 @@ use crate::thread_input::subscribe_input_activity;
 use crate::tools::handlers::multi_agents_spec::WaitAgentTimeoutOptions;
 use crate::tools::handlers::multi_agents_spec::create_wait_agent_tool_v2;
 use codex_protocol::ThreadId;
+use codex_protocol::items::CollabAgentWait;
+use codex_protocol::items::CollabAgentWaitMode;
+use codex_protocol::items::CollabAgentWaitWakeReason;
 use codex_tools::ToolSpec;
 use futures::StreamExt;
 use futures::stream::SelectAll;
@@ -82,6 +85,7 @@ impl Handler {
             .get_agent_path()
             .unwrap_or_else(codex_protocol::AgentPath::root);
         let mut statuses = SelectAll::new();
+        let mut observed_states = HashMap::new();
         let mut progress_actors = Vec::new();
         for agent in control
             .list_agents(&turn.session_source, Some(current_path.as_str()))
@@ -97,6 +101,7 @@ impl Handler {
                 continue;
             }
             let id = agent.thread_id;
+            observed_states.insert(id, agent.status);
             selected.insert(id);
             progress_actors.push(ProgressActor {
                 thread_id: id,
@@ -120,12 +125,14 @@ impl Handler {
                 ),
                 Err(_) => {
                     completed.insert(id);
+                    observed_states.insert(id, AgentStatus::NotFound);
                 }
             }
         }
 
         let mut receiver_thread_ids: Vec<_> = selected.iter().copied().collect();
         receiver_thread_ids.sort_by_key(|id| id.to_string());
+        let mut agent_names = Vec::with_capacity(receiver_thread_ids.len());
         let receiver_agents: Vec<_> = receiver_thread_ids
             .iter()
             .map(|&thread_id| {
@@ -134,6 +141,12 @@ impl Handler {
                     .local_agent_runtime
                     .ensure_agent_known(thread_id)
                     .ok();
+                agent_names.push(
+                    metadata
+                        .as_ref()
+                        .and_then(|agent| agent.agent_path.as_ref())
+                        .map_or_else(|| thread_id.to_string(), ToString::to_string),
+                );
                 codex_protocol::protocol::CollabAgentRef {
                     thread_id,
                     agent_nickname: metadata
@@ -144,6 +157,14 @@ impl Handler {
             })
             .collect();
         let mut item = CollabAgentToolCallItem {
+            observation: Some(CollabAgentObservation {
+                agent_names,
+                wait: Some(CollabAgentWait {
+                    mode: args.wait_mode,
+                    wake_reason: None,
+                    ready_thread_ids: Vec::new(),
+                }),
+            }),
             id: call_id.clone(),
             tool: CollabAgentTool::Wait,
             status: CollabAgentToolCallStatus::InProgress,
@@ -163,12 +184,12 @@ impl Handler {
             session.thread_id,
             call_id.clone(),
             codex_protocol::feature_use::FeatureUseEvent::WaitStarted {
-                all: matches!(args.wait_mode, WaitMode::All),
+                all: matches!(args.wait_mode, CollabAgentWaitMode::All),
                 progress: args.yield_time_ms.is_some(),
             },
         );
         let wait_started = Instant::now();
-        let (result, status) = {
+        let (result, status, wake_reason) = {
             // The losing collection future is dropped before publishing the native
             // outcome. Its request token cancels private BTW tasks.
             let progress = collect_progress(
@@ -188,12 +209,18 @@ impl Handler {
                             &completed,
                         )),
                         CollabAgentToolCallStatus::Interrupted,
+                        None,
                     );
                 }
                 if pending.message || outcomes_ready(args.wait_mode, &selected, &completed) {
                     break (
                         Ok(WaitAgentResult::new("Wait completed.", &completed)),
                         CollabAgentToolCallStatus::Completed,
+                        Some(if pending.message {
+                            CollabAgentWaitWakeReason::Message
+                        } else {
+                            CollabAgentWaitWakeReason::AgentsReady
+                        }),
                     );
                 }
                 tokio::select! {
@@ -202,6 +229,7 @@ impl Handler {
                         break (
                             Ok(WaitAgentResult::new("Wait interrupted by new input.", &completed)),
                             CollabAgentToolCallStatus::Interrupted,
+                        None,
                         );
                     }
                     activity = activity_rx.changed() => {
@@ -209,6 +237,7 @@ impl Handler {
                             break (
                                 Ok(WaitAgentResult::new("Wait input source closed.", &completed)),
                                 CollabAgentToolCallStatus::Failed,
+                                None,
                             );
                         }
                         let activity = *activity_rx.borrow_and_update();
@@ -216,6 +245,7 @@ impl Handler {
                             break (
                             Ok(WaitAgentResult::new("Wait interrupted by new input.", &completed)),
                             CollabAgentToolCallStatus::Interrupted,
+                        None,
                         );
                         }
                         // An untyped native notification still has ordinary wake authority.
@@ -224,13 +254,20 @@ impl Handler {
                             break (
                             Ok(WaitAgentResult::new("Wait completed.", &completed)),
                             CollabAgentToolCallStatus::Completed,
-                        );
+                            pending.message.then_some(CollabAgentWaitWakeReason::Message),
+                            );
                         }
                     }
                     Some((id, status)) = statuses.next(), if !statuses.is_empty() => {
                         if !matches!(status, AgentStatus::PendingInit | AgentStatus::Running) {
                             completed.insert(id);
                         }
+                        // Do not turn a wait status into another delivery of an agent's answer.
+                        observed_states.insert(id, match status {
+                            AgentStatus::Completed(_) => AgentStatus::Completed(None),
+                            AgentStatus::Errored(_) => AgentStatus::Errored(String::new()),
+                            other => other,
+                        });
                     }
                     output = &mut progress => {
                         break match output {
@@ -238,13 +275,15 @@ impl Handler {
                                 let mut result = WaitAgentResult::new("Changed-agent progress.", &completed);
                                 result.progress = output.text.clone();
                                 result.progress_output = Some(output);
-                                (Ok(result), CollabAgentToolCallStatus::Completed)
+                                (Ok(result), CollabAgentToolCallStatus::Completed,
+                                    Some(CollabAgentWaitWakeReason::Progress))
                             }
                             Err(error) => (
                                 Err(FunctionCallError::RespondToModel(
                                     format!("Progress collection unavailable: {error}"),
                                 )),
                                 CollabAgentToolCallStatus::Failed,
+                                None,
                             ),
                         };
                     }
@@ -292,6 +331,20 @@ impl Handler {
                 );
         }
         item.status = status;
+        item.agents_states = observed_states;
+        if let Some(wait) = item
+            .observation
+            .as_mut()
+            .and_then(|observation| observation.wait.as_mut())
+        {
+            wait.wake_reason = wake_reason;
+            wait.ready_thread_ids = item
+                .receiver_thread_ids
+                .iter()
+                .copied()
+                .filter(|id| completed.contains(id))
+                .collect();
+        }
         session
             .emit_turn_item_completed(&turn, TurnItem::CollabAgentToolCall(item))
             .await;
@@ -317,27 +370,19 @@ impl CoreToolRuntime for Handler {
 #[serde(deny_unknown_fields)]
 struct WaitArgs {
     #[serde(default)]
-    wait_mode: WaitMode,
+    wait_mode: CollabAgentWaitMode,
     yield_time_ms: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WaitMode {
-    #[default]
-    Any,
-    All,
-}
-
 fn outcomes_ready(
-    mode: WaitMode,
+    mode: CollabAgentWaitMode,
     selected: &HashSet<ThreadId>,
     completed: &HashSet<ThreadId>,
 ) -> bool {
     !completed.is_empty()
         && match mode {
-            WaitMode::Any => true,
-            WaitMode::All => selected.is_subset(completed),
+            CollabAgentWaitMode::Any => true,
+            CollabAgentWaitMode::All => selected.is_subset(completed),
         }
 }
 

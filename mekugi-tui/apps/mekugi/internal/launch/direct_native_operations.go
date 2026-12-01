@@ -302,7 +302,9 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, raw str
 		if intent.Operation == sessionpresentation.QueueComposer && busy {
 			mode = "queue"
 		}
-		return c.wire.Call(ctx, "thread/compact/start", map[string]string{"threadId": threadID, "mode": mode}, nil)
+		return c.wire.Call(ctx, "thread/compact/start", map[string]string{
+			"threadId": threadID, "mode": mode, "contextResetRequestId": rand.Text(),
+		}, nil)
 	case "/archive":
 		if mainID == "" {
 			return errors.New("no active thread")

@@ -386,28 +386,80 @@ test("native collaboration uses published lifecycle, all recipients, and reporte
     otherRecipients: ["second", "third"],
     detail: "Message",
   });
-  const completion = itemToEntry(
+  const completion = {
+    type: "subAgentActivity",
+    id: "finished",
+    kind: "completed",
+    agentPath: "/root/worker",
+    agentThreadId: "worker",
+  };
+  const activity = { id: "activity", items: [completion] };
+  assert.equal(buildFeed([activity]).entries[1].traffic.detail, "Completed");
+  const delivery = {
+    id: "delivery",
+    items: [
+      {
+        type: "agentMail",
+        id: "reply",
+        kind: "reply",
+        completionActivityId: "finished",
+        sender: "/root/worker",
+        recipient: "/root",
+        text: "Check complete.",
+      },
+    ],
+  };
+  const feed = buildFeed([activity, delivery]);
+  assert.deepEqual(feed.order, [1]);
+  assert.equal(feed.entries[1].traffic.detail, "Reply delivered");
+});
+
+test("native collaboration and reset outcomes render in the transcript", (t) => {
+  const items = [
     {
-      type: "subAgentActivity",
-      id: "finished",
-      kind: "completed",
-      agentPath: "/root/worker",
-      agentThreadId: "worker",
+      type: "collabAgentToolCall",
+      id: "wait",
+      tool: "wait",
+      status: "completed",
+      senderThreadId: "/root",
+      receiverThreadIds: ["worker", "contract"],
+      agentsStates: { worker: { status: "completed" } },
+      observation: {
+        agentNames: ["/root/worker", "/root/contract"],
+        wait: { mode: "all", wakeReason: "message", readyThreadIds: ["worker"] },
+      },
     },
-    3,
-    1,
-    "turn",
-    "/root",
-    false,
-    "caller",
-  );
-  assert.deepEqual(completion.traffic, {
-    kind: "final",
-    from: "/root/worker",
-    to: "caller",
-    detail: "Finished",
+    {
+      type: "agentMail",
+      id: "assignment",
+      kind: "assignment",
+      sender: "/root/contract",
+      recipient: "/root",
+      text: "Review the retained transcript.",
+    },
+    {
+      type: "agentMail",
+      id: "failure",
+      kind: "failed",
+      sender: "/root/worker",
+      recipient: "/root",
+      text: "The review did not finish.",
+    },
+    {
+      type: "contextResetOutcome",
+      id: "reset",
+      status: "failed",
+      diagnostic: "The selection could not be reloaded.",
+    },
+  ];
+  const rendered = items.map((item, index) => {
+    const entry = itemToEntry(item, index, 1, "turn");
+    const body = render(EntryView, {
+      props: { entry, at: "", stamp: "", owner: "/root" },
+    }).body;
+    return text(body).replace(/\s+/g, " ").trim();
   });
-  assert.equal(completion.text, undefined);
+  t.assert.snapshot(rendered);
 });
 
 test("actual mailbox delivery shows the named participants and the authored reply", () => {

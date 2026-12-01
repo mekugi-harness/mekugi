@@ -192,9 +192,16 @@ fn persisted_event_msg(
             && event.kind != SubAgentActivityKind::Completed)
             .then_some(Cow::Borrowed(ev)),
 
+        // A failed manual reset may never produce a compaction item.
+        EventMsg::ContextReset(receipt) => matches!(
+            receipt.status,
+            codex_protocol::protocol::ContextResetStatus::Failed
+                | codex_protocol::protocol::ContextResetStatus::Canceled
+        )
+        .then_some(Cow::Borrowed(ev)),
+
         // Transient, non-durable events.
-        EventMsg::ContextReset(_)
-        | EventMsg::Error(_)
+        EventMsg::Error(_)
         | EventMsg::ThreadQueueChanged(_)
         | EventMsg::GuardianAssessment(_)
         | EventMsg::ExecCommandEnd(_)
@@ -275,12 +282,14 @@ fn persisted_item_completed_event<'a>(
 ) -> Option<Cow<'a, EventMsg>> {
     match history_mode {
         ThreadHistoryMode::Legacy => {
-            // Legacy rollouts keep only items with no lossless raw ResponseItem or legacy
-            // equivalent.
+            // Keep canonical collaboration and compaction results. Their legacy events
+            // cannot reproduce prompts, observations, summaries, or source acquisition.
             (matches!(
                 event.item,
                 TurnItem::FunctionCallOutput(_)
                     | TurnItem::Plan(_)
+                    | TurnItem::CollabAgentToolCall(_)
+                    | TurnItem::ContextCompaction(_)
                     | TurnItem::Extension(
                         ExtensionItem::Sleep(_) | ExtensionItem::AgentSideQuestion(_)
                     )

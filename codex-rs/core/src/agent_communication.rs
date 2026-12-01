@@ -5,6 +5,7 @@ use codex_extension_api::ExtensionData;
 use codex_extension_api::MessageLifecycleContributor;
 use codex_extension_api::MessageLifecycleInput;
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::AgentMailOutcome;
 use codex_protocol::protocol::InterAgentCommunication;
 use serde::Deserialize;
 use serde::Serialize;
@@ -48,6 +49,7 @@ pub(crate) struct AgentCommunicationContext {
     pub(crate) sender_thread_id: ThreadId,
     pub(crate) final_capture: Option<Arc<FinalCaptureAttachment>>,
     pub(crate) result_operation: Option<String>,
+    pub(crate) result_outcome: Option<AgentMailOutcome>,
 }
 
 /// Retained selection identity follows native mail until the recipient consumes it.
@@ -65,6 +67,7 @@ impl AgentCommunicationContext {
             sender_thread_id,
             final_capture: None,
             result_operation: None,
+            result_outcome: None,
         }
     }
 }
@@ -191,6 +194,7 @@ struct MessagePublication {
     result_sender: Option<ThreadId>,
     final_capture: Option<Arc<FinalCaptureAttachment>>,
     result_operation: Option<String>,
+    result_outcome: Option<AgentMailOutcome>,
     result_write: Option<ResultWrite>,
 }
 
@@ -234,6 +238,7 @@ impl MessageDelivery {
             result_sender: None,
             final_capture: None,
             result_operation: None,
+            result_outcome: None,
             result_write,
         };
         Some(Self(Arc::new(Mutex::new(Some(publication)))))
@@ -263,6 +268,7 @@ impl MessageDelivery {
             let publication = publication.as_mut().expect("new publication");
             publication.result_sender = Some(context.sender_thread_id);
             publication.result_operation = context.result_operation.clone();
+            publication.result_outcome = context.result_outcome.clone();
             publication.final_capture = context.final_capture.clone();
         }
         Some(delivery)
@@ -274,6 +280,14 @@ impl MessageDelivery {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .and_then(|publication| publication.final_capture.clone())
+    }
+
+    pub(crate) fn result_outcome(&self) -> Option<AgentMailOutcome> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|publication| publication.result_outcome.clone())
     }
 
     pub(crate) fn result_operation(&self) -> Option<(ThreadId, String)> {

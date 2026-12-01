@@ -1016,20 +1016,17 @@ impl LocalAgentControl {
             if let Some(selection) = options.preload.as_ref() {
                 crate::context_sources::preload(session, &step, selection, &cancellation).await?;
             }
-            match &mut initial_input {
-                SpawnInitialInput::UserInput(_) => {}
-                SpawnInitialInput::InterAgentCommunication(message, _)
-                    if message.encrypted_content.is_none() =>
-                {
-                    message.content = crate::context_sources::acquire_message(
-                        session,
-                        &step,
-                        &message.content,
-                        &cancellation,
-                    )
-                    .await?;
-                }
-                SpawnInitialInput::InterAgentCommunication(_, _) => {}
+            if let SpawnInitialInput::InterAgentCommunication(message, _) = &mut initial_input
+                && needs_sources
+                && let Some(sources) = crate::context_sources::acquire_message_sources(
+                    session,
+                    &step,
+                    &message.content,
+                    &cancellation,
+                )
+                .await?
+            {
+                message.append_acquired_sources(&sources);
             }
         }
         let start_options = TurnStartOptions {

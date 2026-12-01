@@ -28,6 +28,8 @@ use crate::context::GuardianSenderMessages;
 use crate::state::ActiveTurn;
 use crate::state::AdditionalContextFormat;
 use crate::state::TurnState;
+use crate::tasks::CompactTask;
+use crate::tasks::ManualReset;
 use crate::tasks::RegularTask;
 use crate::tasks::UserShellCommandTask;
 use codex_features::Feature;
@@ -596,15 +598,24 @@ pub(super) async fn start_shell_if_idle(
         session,
         submission_id,
         UserShellCommandTask::new(command, None),
+        /*manual_reset*/ None,
     )
     .await
 }
 
+#[tracing::instrument(level = "trace", skip_all)]
 pub(super) async fn start_compact_if_idle(
     session: &Arc<Session>,
     submission_id: String,
+    request_id: Option<String>,
 ) -> StartIfIdleSubmission {
-    start_task_if_idle(session, submission_id, crate::tasks::CompactTask).await
+    start_task_if_idle(
+        session,
+        submission_id,
+        CompactTask,
+        request_id.map(ManualReset),
+    )
+    .await
 }
 
 #[tracing::instrument(level = "trace", skip_all)]
@@ -612,6 +623,7 @@ async fn start_task_if_idle(
     session: &Arc<Session>,
     submission_id: String,
     task: impl crate::tasks::SessionTask,
+    manual_reset: Option<ManualReset>,
 ) -> StartIfIdleSubmission {
     let Some(_admission) = session.services.extensions.admit_turn_start() else {
         return StartIfIdleSubmission::NotSubmitted {
@@ -642,6 +654,9 @@ async fn start_task_if_idle(
         turn_context
             .extension_data
             .insert(crate::tasks::ResumeAfterCompact::default());
+    }
+    if let Some(manual_reset) = manual_reset {
+        turn_context.extension_data.insert(manual_reset);
     }
     session.clear_connector_selection().await;
     match session.start_task(turn_context, Vec::new(), task).await {

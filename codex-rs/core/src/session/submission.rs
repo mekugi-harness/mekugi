@@ -33,10 +33,10 @@ pub(crate) enum SubmissionOp {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) enum CompactAdmission {
-    ReplaceAndContinue,
-    IfIdle,
+    ReplaceAndContinue { request_id: Option<String> },
+    IfIdle { request_id: Option<String> },
 }
 
 impl From<Op> for SubmissionOp {

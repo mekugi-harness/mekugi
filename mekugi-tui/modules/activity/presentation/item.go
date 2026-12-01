@@ -37,8 +37,9 @@ type ItemDetails struct {
 	CompactionMethod                      observation.CompactionMethod `json:"-"`
 	CompactionContext                     *observation.Context         `json:"-"`
 	CompactionElapsed                     time.Duration                `json:"-"`
-	CompactionTimed                       bool                         `json:"-"`
-	ToolDetail                            string                       `json:",omitempty"`
+	CompactionLabel                       string
+	CompactionTimed                       bool   `json:"-"`
+	ToolDetail                            string `json:",omitempty"`
 	Reload                                []ReloadSource
 	CommandText, Status, Timeout, Workdir string
 	ReasoningLive, WaitLive               bool
@@ -228,6 +229,7 @@ func (entry ItemContent) Values() (blocks []Value) {
 			if method == observation.ContextReset {
 				label = "Context reset"
 			}
+			label = cmp.Or(n.CompactionLabel, label)
 			if c := n.CompactionContext; c != nil && c.Known {
 				label += fmt.Sprintf(" at %d tokens", c.Tokens)
 				if c.Window > 0 {

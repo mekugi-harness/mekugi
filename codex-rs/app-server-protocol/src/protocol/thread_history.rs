@@ -451,7 +451,9 @@ impl ThreadHistoryBuilder {
                 if mode == ThreadHistoryMode::Paginated => {}
             EventMsg::UserMessage(payload) => self.handle_user_message(payload),
             EventMsg::AgentMessage(payload) => self.handle_agent_message(payload),
-            EventMsg::RawResponseItem(payload) => self.handle_delivered_agent_mail(&payload.item),
+            EventMsg::RawResponseItem(payload) => {
+                self.handle_delivered_agent_mail(&payload.item, payload.agent_mail.as_ref())
+            }
             EventMsg::AgentReasoning(payload) => self.handle_agent_reasoning(payload),
             EventMsg::AgentReasoningRawContent(payload) => {
                 self.handle_agent_reasoning_raw_content(payload)
@@ -495,6 +497,15 @@ impl ThreadHistoryBuilder {
             EventMsg::CollabResumeBegin(payload) => self.handle_collab_resume_begin(payload),
             EventMsg::CollabResumeEnd(payload) => self.handle_collab_resume_end(payload),
             EventMsg::ContextCompacted(payload) => self.handle_context_compacted(payload),
+            EventMsg::ContextReset(receipt) => {
+                if let Some(item) = ThreadItem::from_context_reset_outcome(receipt) {
+                    if self.turn_mut(&receipt.turn_id).is_none() {
+                        self.finish_current_turn();
+                        self.current_turn = Some(self.new_turn(Some(receipt.turn_id.clone())));
+                    }
+                    self.upsert_item_in_turn_id(&receipt.turn_id, item.payload);
+                }
+            }
             EventMsg::EnteredReviewMode(payload) => self.handle_entered_review_mode(payload),
             EventMsg::ExitedReviewMode(payload) => self.handle_exited_review_mode(payload),
             EventMsg::ItemStarted(payload) => self.handle_item_started(payload, mode),
@@ -516,7 +527,7 @@ impl ThreadHistoryBuilder {
         match item {
             RolloutItem::EventMsg(event) => self.handle_event(event),
             RolloutItem::Compacted(payload) => self.handle_compacted(payload),
-            RolloutItem::ResponseItem(item) => self.handle_response_item(&item.item),
+            RolloutItem::ResponseItem(item) => self.handle_response_item(item),
             RolloutItem::InterAgentCommunication(_)
             | RolloutItem::InterAgentCommunicationMetadata { .. }
             | RolloutItem::TurnContext(_)
@@ -578,8 +589,15 @@ impl ThreadHistoryBuilder {
         changes
     }
 
-    fn handle_response_item(&mut self, item: &codex_protocol::models::ResponseItem) {
-        self.handle_delivered_agent_mail(item);
+    fn handle_response_item(&mut self, envelope: &codex_history::ResponseItemEnvelope) {
+        let item = &envelope.item;
+        self.handle_delivered_agent_mail(
+            item,
+            envelope
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.agent_mail.as_ref()),
+        );
         let codex_protocol::models::ResponseItem::Message {
             role, content, id, ..
         } = item
@@ -605,8 +623,12 @@ impl ThreadHistoryBuilder {
         });
     }
 
-    fn handle_delivered_agent_mail(&mut self, item: &codex_protocol::models::ResponseItem) {
-        if let Some((turn_id, item)) = ThreadItem::from_delivered_agent_mail(item) {
+    fn handle_delivered_agent_mail(
+        &mut self,
+        item: &codex_protocol::models::ResponseItem,
+        metadata: Option<&codex_protocol::protocol::AgentMailMetadata>,
+    ) {
+        if let Some((turn_id, item)) = ThreadItem::from_delivered_agent_mail(item, metadata) {
             self.upsert_item(
                 Some(turn_id),
                 item.payload,
@@ -756,7 +778,11 @@ impl ThreadHistoryBuilder {
     }
 
     fn handle_item_completed(&mut self, payload: &ItemCompletedEvent, mode: ThreadHistoryMode) {
-        if mode == ThreadHistoryMode::Paginated && has_idless_legacy_copy(&payload.item) {
+        if matches!(
+            payload.item,
+            codex_protocol::items::TurnItem::ContextCompaction(_)
+        ) || (mode == ThreadHistoryMode::Paginated && has_idless_legacy_copy(&payload.item))
+        {
             let item = ThreadItemPayload::from(payload.item.clone());
             if !matches!(&item, ThreadItemPayload::AgentMessage { text, .. } if text.is_empty()) {
                 self.upsert_item_in_turn_id(&payload.turn_id, item);
@@ -783,7 +809,9 @@ impl ThreadHistoryBuilder {
     ) {
         // The compatibility events for these items assign synthetic IDs. A matching
         // ID string alone cannot establish that a timestamp belongs to that item.
-        let keeps_item_id = mode == ThreadHistoryMode::Paginated || !has_idless_legacy_copy(item);
+        let keeps_item_id = mode == ThreadHistoryMode::Paginated
+            || matches!(item, codex_protocol::items::TurnItem::ContextCompaction(_))
+            || !has_idless_legacy_copy(item);
         if keeps_item_id && let Some(turn) = self.turn_mut(turn_id) {
             turn.record_item_times(
                 &item.id(),
@@ -1115,6 +1143,7 @@ impl ThreadHistoryBuilder {
         payload: &codex_protocol::protocol::CollabAgentSpawnBeginEvent,
     ) {
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::SpawnAgent,
             status: CollabAgentToolCallStatus::InProgress,
@@ -1151,6 +1180,7 @@ impl ThreadHistoryBuilder {
             None => (Vec::new(), HashMap::new()),
         };
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::SpawnAgent,
             status,
@@ -1170,6 +1200,7 @@ impl ThreadHistoryBuilder {
         payload: &codex_protocol::protocol::CollabAgentInteractionBeginEvent,
     ) {
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::SendInput,
             status: CollabAgentToolCallStatus::InProgress,
@@ -1195,6 +1226,7 @@ impl ThreadHistoryBuilder {
         let receiver_id = payload.receiver_thread_id.to_string();
         let received_status = CollabAgentState::from(payload.status.clone());
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::SendInput,
             status,
@@ -1213,6 +1245,18 @@ impl ThreadHistoryBuilder {
         &mut self,
         payload: &codex_protocol::protocol::SubAgentActivityEvent,
     ) {
+        if let Some(turn) = self.current_turn.as_ref()
+            && let Some(index) = turn.item_index.position(&turn.items, &payload.event_id)
+            && matches!(
+                &turn.items[index],
+                ThreadItemPayload::CollabAgentToolCall {
+                    observation: Some(_),
+                    ..
+                }
+            )
+        {
+            return;
+        }
         let item = ThreadItemPayload::SubAgentActivity {
             assignment: payload.assignment.clone(),
             model: payload.model.clone(),
@@ -1231,6 +1275,7 @@ impl ThreadHistoryBuilder {
         payload: &codex_protocol::protocol::CollabWaitingBeginEvent,
     ) {
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::Wait,
             status: CollabAgentToolCallStatus::InProgress,
@@ -1271,6 +1316,7 @@ impl ThreadHistoryBuilder {
             .map(|(id, status)| (id.to_string(), CollabAgentState::from(status.clone())))
             .collect();
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::Wait,
             status,
@@ -1290,6 +1336,7 @@ impl ThreadHistoryBuilder {
         payload: &codex_protocol::protocol::CollabCloseBeginEvent,
     ) {
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::CloseAgent,
             status: CollabAgentToolCallStatus::InProgress,
@@ -1317,6 +1364,7 @@ impl ThreadHistoryBuilder {
         .into_iter()
         .collect();
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::CloseAgent,
             status,
@@ -1336,6 +1384,7 @@ impl ThreadHistoryBuilder {
         payload: &codex_protocol::protocol::CollabResumeBeginEvent,
     ) {
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::ResumeAgent,
             status: CollabAgentToolCallStatus::InProgress,
@@ -1366,6 +1415,7 @@ impl ThreadHistoryBuilder {
         .into_iter()
         .collect();
         let item = ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: payload.call_id.clone(),
             tool: CollabAgentTool::ResumeAgent,
             status,
@@ -1905,6 +1955,13 @@ struct TurnItemIndex {
 }
 
 impl TurnItemIndex {
+    fn position(&self, items: &[ThreadItemPayload], id: &str) -> Option<usize> {
+        match &self.positions {
+            Some(positions) => positions.get(id).copied(),
+            None => items.iter().position(|existing| existing.id() == id),
+        }
+    }
+
     fn push(&mut self, items: &mut Vec<ThreadItemPayload>, item: ThreadItemPayload) {
         if let Some(positions) = &mut self.positions {
             positions
@@ -1927,11 +1984,7 @@ impl TurnItemIndex {
             self.positions = Some(positions);
         }
 
-        let existing_index = match &self.positions {
-            Some(positions) => positions.get(item.id()).copied(),
-            None => items.iter().position(|existing| existing.id() == item.id()),
-        };
-        if let Some(index) = existing_index {
+        if let Some(index) = self.position(items, item.id()) {
             items[index] = item;
             &items[index]
         } else {
@@ -5171,6 +5224,7 @@ mod tests {
         assert_eq!(
             item.payload,
             ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: "resume-1".into(),
                 tool: CollabAgentTool::ResumeAgent,
                 status: CollabAgentToolCallStatus::Completed,
@@ -5231,6 +5285,7 @@ mod tests {
         assert_eq!(
             turns[0].items[1].payload,
             ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: "spawn-1".into(),
                 tool: CollabAgentTool::SpawnAgent,
                 status: CollabAgentToolCallStatus::Completed,
@@ -5303,6 +5358,7 @@ mod tests {
         assert_eq!(
             turns[0].items[1].payload,
             ThreadItemPayload::CollabAgentToolCall {
+                observation: None,
                 id: "send-1".into(),
                 tool: CollabAgentTool::SendInput,
                 status: CollabAgentToolCallStatus::Completed,

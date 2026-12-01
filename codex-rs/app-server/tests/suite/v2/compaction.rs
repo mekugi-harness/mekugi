@@ -12,8 +12,11 @@ use app_test_support::TestAppServer;
 use app_test_support::write_chatgpt_auth;
 use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ContextReset;
+use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::FeatureUseCounts;
 use codex_app_server_protocol::FeatureUseReadResponse;
+use codex_app_server_protocol::HookEventName;
+use codex_app_server_protocol::HookStartedNotification;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::JSONRPCError;
@@ -21,12 +24,15 @@ use codex_app_server_protocol::RawResponseCompletedNotification;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ResponseUsageMetadata;
 use codex_app_server_protocol::ThreadCompactCancelResponse;
+use codex_app_server_protocol::ThreadCompactMode;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadItemPayload;
+use codex_app_server_protocol::ThreadQueueListResponse;
+use codex_app_server_protocol::ThreadQueueStartResponse;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadSetNameParams;
@@ -35,6 +41,7 @@ use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::TokenUsageBreakdown;
 use codex_app_server_protocol::TurnCompletedNotification;
+use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
@@ -42,6 +49,7 @@ use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_features::Feature;
 use codex_protocol::protocol::ContextResetStatus;
+use codex_protocol::protocol::ReloadSelection;
 use codex_utils_absolute_path::test_support::PathExt;
 use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses;
@@ -1103,29 +1111,47 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
     Ok(())
 }
 
+#[test_case(None; "direct")]
+#[test_case(Some(ThreadCompactMode::Queue); "queued")]
 #[tokio::test]
-async fn manual_reset_cancel_settles_the_active_request() -> Result<()> {
+async fn manual_reset_failure_is_retained(mode: Option<ThreadCompactMode>) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let home = TempDir::new()?;
-    // Keep compaction in flight once the item starts. The test advances on the
-    // item notification, not on the provider delay.
-    responses::mount_response_once(
-        &server,
-        responses::sse_response(responses::sse(vec![responses::ev_completed("late")]))
-            .set_delay(DEFAULT_READ_TIMEOUT * 2),
-    )
-    .await;
-    compaction_config(&server.uri(), 1_000_000).write(home.path())?;
+    let mut seed = responses::ev_completed_with_tokens("seed", /*total_tokens*/ 120);
+    seed["response"]["usage"]["codex_rollout_budget_units"] = json!(10.0);
+    responses::mount_response_once(&server, responses::sse_response(responses::sse(vec![seed])))
+        .await;
+    compaction_config(&server.uri(), 1_000_000)
+        .with_extra_config(
+            r#"
+[features.rollout_budget]
+enabled = true
+limit_budget = 1.0
+reminder_at_context_start = false
+reminder_at_remaining_tokens = []
+"#,
+        )
+        .write(home.path())?;
     let mut mcp = TestAppServer::builder()
         .with_codex_home(home.path())
         .build_initialized()
         .await?;
     let thread_id = start_thread(&mut mcp).await?;
+    name_compaction_fixture(&mut mcp, &thread_id).await?;
+    send_turn_and_wait(&mut mcp, &thread_id, "exhaust the test rollout budget").await?;
+    let seed_error: ErrorNotification =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("error")).await??;
+    assert_eq!(
+        seed_error.error.codex_error_info,
+        Some(CodexErrorInfo::SessionBudgetExceeded)
+    );
+    mcp.clear_message_buffer();
+
     let id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
-            mode: None,
-            context_reset_request_id: Some("cancel-request".to_string()),
+            mode,
+            context_reset_request_id: Some("failed-reset".to_string()),
             reload: None,
             thread_id: thread_id.clone(),
         })
@@ -1137,9 +1163,228 @@ async fn manual_reset_cancel_settles_the_active_request() -> Result<()> {
         mcp.read_notification("thread/contextReset"),
     )
     .await??;
-    let started = wait_for_context_compaction_started(&mut mcp).await?;
     assert_eq!(accepted.status, ContextResetStatus::Accepted);
-    assert_eq!(accepted.turn_id, started.turn_id);
+    assert_eq!(accepted.request_id, "failed-reset");
+    let outcome =
+        expect_failed_reset(&mut mcp, accepted, CodexErrorInfo::SessionBudgetExceeded).await?;
+    assert_retained_reset_outcome(mcp, home.path(), &outcome).await
+}
+
+#[tokio::test]
+async fn manual_reset_reload_failure_is_retained() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    responses::mount_response_once(
+        &server,
+        responses::sse_response(responses::sse(vec![responses::ev_completed("seed")])),
+    )
+    .await;
+    compaction_config(&server.uri(), 1_000_000).write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    // An explicit empty selection lets reset start, but a file reload needs an environment.
+    let id = mcp
+        .send_thread_start_request(ThreadStartParams {
+            model: Some("mock-model".to_string()),
+            environments: Some(Vec::new()),
+            ..Default::default()
+        })
+        .await?;
+    let ThreadStartResponse { thread, .. } =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let thread_id = thread.id;
+    name_compaction_fixture(&mut mcp, &thread_id).await?;
+    send_turn_and_wait(&mut mcp, &thread_id, "seed retained history").await?;
+    mcp.clear_message_buffer();
+
+    let id = mcp
+        .send_thread_compact_start_request(ThreadCompactStartParams {
+            mode: None,
+            context_reset_request_id: Some("failed-reload".to_string()),
+            reload: Some(ReloadSelection {
+                sources: vec!["@selected.txt".to_string()],
+            }),
+            thread_id,
+        })
+        .await?;
+    let _: ThreadCompactStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let accepted: ContextReset = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/contextReset"),
+    )
+    .await??;
+    assert_eq!(accepted.status, ContextResetStatus::Accepted);
+    assert_eq!(accepted.request_id, "failed-reload");
+    let started = wait_for_context_compaction_started(&mut mcp).await?;
+    assert_eq!(started.turn_id, accepted.turn_id);
+    assert!(matches!(
+        started.item.payload,
+        ThreadItemPayload::ContextCompaction {
+            summary_free: true,
+            ..
+        }
+    ));
+    let outcome = expect_failed_reset(&mut mcp, accepted, CodexErrorInfo::Other).await?;
+    assert!(matches!(
+        &outcome.item.payload,
+        ThreadItemPayload::ContextResetOutcome { diagnostic: Some(diagnostic), .. }
+            if diagnostic.contains("No usable execution environment is available")
+    ));
+    assert_retained_reset_outcome(mcp, home.path(), &outcome).await
+}
+
+async fn expect_failed_reset(
+    mcp: &mut TestAppServer,
+    accepted: ContextReset,
+    error_info: CodexErrorInfo,
+) -> Result<ItemCompletedNotification> {
+    let settled: ContextReset = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/contextReset"),
+    )
+    .await??;
+    let error: ErrorNotification =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("error")).await??;
+    assert_eq!(error.turn_id, accepted.turn_id);
+    assert_eq!(error.error.codex_error_info, Some(error_info));
+    assert_eq!(
+        settled,
+        ContextReset {
+            status: ContextResetStatus::Failed,
+            diagnostic: Some(error.error.message),
+            ..accepted
+        }
+    );
+    let outcome: ItemCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("item/completed"),
+    )
+    .await??;
+    assert_eq!(outcome.turn_id, settled.turn_id);
+    assert_eq!(
+        outcome.item.payload,
+        ThreadItemPayload::ContextResetOutcome {
+            id: format!("context-reset:{}", settled.turn_id),
+            status: settled.status,
+            diagnostic: settled.diagnostic,
+        }
+    );
+    wait_for_turn_completed(mcp, &outcome.turn_id).await?;
+    Ok(outcome)
+}
+
+#[test_case(None; "direct")]
+#[test_case(Some(ThreadCompactMode::ContinueInterrupted); "composer")]
+#[test_case(Some(ThreadCompactMode::Queue); "queued")]
+#[tokio::test]
+async fn manual_reset_cancel_settles_the_active_request(
+    mode: Option<ThreadCompactMode>,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    // Native resets never call the provider. Hold this one in its PreCompact hook
+    // and wait for that hook's lifecycle notification before canceling.
+    responses::mount_response_once(
+        &server,
+        responses::sse_response(responses::sse(vec![responses::ev_completed("seed")])),
+    )
+    .await;
+    compaction_config(&server.uri(), 1_000_000)
+        .enable_feature(Feature::CodexHooks)
+        .with_extra_config(
+            r#"
+[[hooks.PreCompact]]
+matcher = "manual"
+
+[[hooks.PreCompact.hooks]]
+type = "command"
+command = "sleep 120"
+"#,
+        )
+        .write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    let id = mcp
+        .send_thread_start_request_with_auto_env(ThreadStartParams {
+            model: Some("mock-model".to_string()),
+            config: Some([("bypass_hook_trust".to_string(), json!(true))].into()),
+            ..Default::default()
+        })
+        .await?;
+    let ThreadStartResponse { thread, .. } =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let thread_id = thread.id;
+    name_compaction_fixture(&mut mcp, &thread_id).await?;
+    send_turn_and_wait(&mut mcp, &thread_id, "seed retained history").await?;
+    mcp.clear_message_buffer();
+    let preceding_compact = if mode == Some(ThreadCompactMode::Queue) {
+        let id = mcp
+            .send_thread_compact_start_request(ThreadCompactStartParams {
+                mode: None,
+                context_reset_request_id: None,
+                reload: None,
+                thread_id: thread_id.clone(),
+            })
+            .await?;
+        let _: ThreadCompactStartResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        let hook: HookStartedNotification =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("hook/started")).await??;
+        assert_eq!(hook.run.event_name, HookEventName::PreCompact);
+        Some(hook.turn_id.expect("preceding compact turn"))
+    } else {
+        None
+    };
+    let id = mcp
+        .send_thread_compact_start_request(ThreadCompactStartParams {
+            mode,
+            context_reset_request_id: Some("cancel-request".to_string()),
+            reload: None,
+            thread_id: thread_id.clone(),
+        })
+        .await?;
+    let _: ThreadCompactStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    if let Some(turn_id) = preceding_compact {
+        let id = mcp
+            .send_request("thread/queue/list", Some(json!({"threadId": thread_id})))
+            .await?;
+        let queued: ThreadQueueListResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        assert_eq!(queued.data.len(), 1);
+        let id = mcp
+            .send_request(
+                "turn/interrupt",
+                Some(json!({"threadId": thread_id, "turnId": turn_id})),
+            )
+            .await?;
+        let _: TurnInterruptResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        wait_for_turn_completed(&mut mcp, &turn_id).await?;
+        let id = mcp
+            .send_request("thread/queue/start", Some(json!({"threadId": thread_id})))
+            .await?;
+        let _: ThreadQueueStartResponse =
+            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    }
+    let accepted: ContextReset = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/contextReset"),
+    )
+    .await??;
+    let started: HookStartedNotification =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("hook/started")).await??;
+    assert_eq!(accepted.status, ContextResetStatus::Accepted);
+    assert_eq!(accepted.request_id, "cancel-request");
+    assert_eq!(started.run.event_name, HookEventName::PreCompact);
+    assert_eq!(started.turn_id.as_deref(), Some(accepted.turn_id.as_str()));
     let id = mcp
         .send_request(
             "thread/compact/cancel",
@@ -1163,6 +1408,20 @@ async fn manual_reset_cancel_settles_the_active_request() -> Result<()> {
             ..accepted
         }
     );
+    let outcome: ItemCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("item/completed"),
+    )
+    .await??;
+    assert_eq!(outcome.turn_id, settled.turn_id);
+    assert_eq!(
+        outcome.item.payload,
+        ThreadItemPayload::ContextResetOutcome {
+            id: format!("context-reset:{}", settled.turn_id),
+            status: ContextResetStatus::Canceled,
+            diagnostic: None,
+        }
+    );
     let turn: TurnCompletedNotification = timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_notification("turn/completed"),
@@ -1170,5 +1429,36 @@ async fn manual_reset_cancel_settles_the_active_request() -> Result<()> {
     .await??;
     assert_eq!(turn.turn.id, settled.turn_id);
     assert_eq!(turn.turn.status, TurnStatus::Interrupted);
+    assert_retained_reset_outcome(mcp, home.path(), &outcome).await
+}
+
+async fn assert_retained_reset_outcome(
+    mut mcp: TestAppServer,
+    home: &std::path::Path,
+    outcome: &ItemCompletedNotification,
+) -> Result<()> {
+    timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home)
+        .build_initialized()
+        .await?;
+    let read_id = mcp
+        .send_request(
+            "thread/read",
+            Some(json!({"threadId": outcome.thread_id, "includeTurns": true})),
+        )
+        .await?;
+    let retained: codex_app_server_protocol::ThreadReadResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(read_id)).await??;
+    let retained_turn = retained
+        .thread
+        .turns
+        .iter()
+        .find(|turn| turn.id == outcome.turn_id)
+        .expect("retained reset turn");
+    assert_eq!(
+        retained_turn.items.as_slice(),
+        std::slice::from_ref(&outcome.item)
+    );
     Ok(())
 }

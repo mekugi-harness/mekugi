@@ -11,12 +11,15 @@
 
 use chrono::DateTime;
 use codex_protocol::ThreadId;
+use codex_protocol::items::CollabAgentTool;
 use codex_protocol::items::ReasoningItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::parse_hook_prompt_message;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::HasLegacyEvent;
 use codex_protocol::protocol::ItemCompletedEvent;
+use codex_protocol::protocol::SubAgentActivityKind;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
@@ -56,6 +59,7 @@ pub(super) struct LegacyRolloutCanonicalizer {
     source_line_index: u64,
     active_turn: Option<ActiveTurn>,
     known_turn_ids: HashSet<String>,
+    canonical_interaction_markers: HashSet<String>,
     reasoning: Option<ReasoningItem>,
 }
 
@@ -70,6 +74,7 @@ impl LegacyRolloutCanonicalizer {
             source_line_index: 0,
             active_turn: None,
             known_turn_ids: HashSet::new(),
+            canonical_interaction_markers: HashSet::new(),
             reasoning: None,
         }
     }
@@ -254,6 +259,18 @@ impl LegacyRolloutCanonicalizer {
                 {
                     turn.exec_calls.remove(call_id);
                 }
+                if let TurnItem::CollabAgentToolCall(call) = &event.item
+                    && matches!(
+                        call.tool,
+                        CollabAgentTool::SendMessage | CollabAgentTool::FollowupTask
+                    )
+                    && let [EventMsg::SubAgentActivity(marker)] = event
+                        .as_legacy_events(/*show_raw_agent_reasoning*/ false)
+                        .as_slice()
+                {
+                    self.canonical_interaction_markers
+                        .insert(marker.event_id.clone());
+                }
                 self.write_item(
                     writer,
                     &timestamp,
@@ -261,6 +278,11 @@ impl LegacyRolloutCanonicalizer {
                 )
                 .await?;
             }
+            // These compatibility markers have no turn ID. Match the canonical
+            // call's unique item ID before projecting a marker into any turn.
+            RolloutItem::EventMsg(EventMsg::SubAgentActivity(event))
+                if event.kind == SubAgentActivityKind::Interacted
+                    && self.canonical_interaction_markers.remove(&event.event_id) => {}
             RolloutItem::EventMsg(event) => {
                 if let Some((item, turn_id)) =
                     legacy_event::completed_item(&event, &mut || self.next_item_id())?

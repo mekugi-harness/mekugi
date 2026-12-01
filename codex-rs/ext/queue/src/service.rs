@@ -49,7 +49,7 @@ pub struct QueuedItem {
 pub enum QueuedInput {
     Message(TurnInput),
     ShellCommand(String),
-    Compact,
+    Compact { request_id: Option<String> },
 }
 
 #[derive(Debug, Error)]
@@ -306,9 +306,13 @@ impl QueuedItemService {
     pub async fn enqueue_compact(
         &self,
         thread_id: ThreadId,
+        request_id: Option<String>,
     ) -> Result<QueuedItem, QueueServiceError> {
-        self.enqueue_payload(thread_id, r#"{"compact":true}"#.to_owned())
-            .await
+        let mut payload = serde_json::json!({ "compact": true });
+        if let Some(request_id) = request_id {
+            payload["context_reset_request_id"] = request_id.into();
+        }
+        self.enqueue_payload(thread_id, payload.to_string()).await
     }
 
     async fn enqueue_payload(
@@ -378,7 +382,7 @@ impl QueuedItemService {
             .find(|item| item.id == queued_item_id);
         match previous.as_ref().map(|item| &item.input) {
             Some(QueuedInput::ShellCommand(_)) => return Err(QueueServiceError::ShellUpdate),
-            Some(QueuedInput::Compact) => return Err(QueueServiceError::CompactUpdate),
+            Some(QueuedInput::Compact { .. }) => return Err(QueueServiceError::CompactUpdate),
             Some(QueuedInput::Message(_)) | None => {}
         }
         if let TurnInput::UserInput { client_id, .. } = &mut input {
@@ -616,7 +620,9 @@ async fn submit_queued(
         QueuedInput::ShellCommand(command) => {
             Ok(thread.start_shell_if_idle(command, trace).await?)
         }
-        QueuedInput::Compact => Ok(thread.start_compact_if_idle(trace).await?),
+        QueuedInput::Compact { request_id } => {
+            Ok(thread.start_compact_if_idle(request_id, trace).await?)
+        }
         QueuedInput::Message(_) => Err(QueueServiceError::InvalidInput),
     }
 }
@@ -728,7 +734,12 @@ impl TryFrom<QueuedUserSubmissionRecord> for QueuedItem {
         if payload.get("compact").and_then(serde_json::Value::as_bool) == Some(true) {
             return Ok(QueuedItem {
                 id: record.id,
-                input: QueuedInput::Compact,
+                input: QueuedInput::Compact {
+                    request_id: payload
+                        .get_mut("context_reset_request_id")
+                        .map(|id| serde_json::from_value(id.take()))
+                        .transpose()?,
+                },
                 responsesapi_client_metadata: None,
             });
         }
