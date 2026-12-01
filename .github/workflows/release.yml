@@ -40,7 +40,7 @@ jobs:
   plan:
     name: Plan validation
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: blacksmith-2vcpu-ubuntu-2604-arm
+    runs-on: ubuntu-26.04
     permissions:
       actions: read
       contents: read
@@ -90,7 +90,7 @@ jobs:
     name: Check and build WebUI
     needs: plan
     if: needs.plan.outputs.webui_only == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2604-arm
+    runs-on: ubuntu-24.04
     container:
       image: ghcr.io/mekugi-harness/mekugi-ci:latest
     env:
@@ -546,7 +546,7 @@ jobs:
     name: Publish release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build-linux, build-darwin]
-    runs-on: blacksmith-2vcpu-ubuntu-2604-arm
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

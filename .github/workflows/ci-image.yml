@@ -42,18 +42,15 @@ jobs:
         include:
           - arch: amd64
             platform: linux/amd64
-            runner: blacksmith-2vcpu-ubuntu-2604
+            runner: ubuntu-24.04
           - arch: arm64
             platform: linux/arm64
-            runner: blacksmith-2vcpu-ubuntu-2604-arm
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d # v2.4.0
-        with:
-          cache-key: mekugi/.github/ci-image/Dockerfile-${{ matrix.arch }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -63,7 +60,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push arch image
         id: build
-        uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: .github/ci-image/Dockerfile
@@ -71,6 +68,8 @@ jobs:
           provenance: false
           sbom: false
           outputs: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=cacheonly' }}
+          cache-from: type=gha,scope=ci-image-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=ci-image-${{ matrix.arch }}
       - name: Export digest
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
@@ -90,7 +89,7 @@ jobs:
     name: Publish multi-arch CI image manifest
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-2vcpu-ubuntu-2604-arm
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
