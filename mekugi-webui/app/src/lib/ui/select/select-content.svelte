@@ -2,7 +2,6 @@
   import { Select as SelectPrimitive } from "bits-ui";
   import { cn, type WithoutChild } from "$lib/utils.js";
   import type { WithoutChildrenOrChild } from "$lib/utils.js";
-  import SelectPortal from "./select-portal.svelte";
   import SelectScrollDownButton from "./select-scroll-down-button.svelte";
   import SelectScrollUpButton from "./select-scroll-up-button.svelte";
   import type { ComponentProps } from "svelte";
@@ -17,11 +16,11 @@
     preventScroll = true,
     ...restProps
   }: WithoutChild<SelectPrimitive.ContentProps> & {
-    portalProps?: WithoutChildrenOrChild<ComponentProps<typeof SelectPortal>>;
+    portalProps?: WithoutChildrenOrChild<ComponentProps<typeof SelectPrimitive.Portal>>;
   } = $props();
 </script>
 
-<SelectPortal {...portalProps}>
+<SelectPrimitive.Portal {...portalProps}>
   <SelectPrimitive.Content
     bind:ref
     {sideOffset}
@@ -40,4 +39,4 @@
     </SelectPrimitive.Viewport>
     <SelectScrollDownButton />
   </SelectPrimitive.Content>
-</SelectPortal>
+</SelectPrimitive.Portal>

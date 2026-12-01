@@ -192,12 +192,6 @@ export type ThreadQueueAddParams = {
   clientUserMessageId: string;
 };
 
-export type ThreadQueueListParams = {
-  threadId: string;
-  cursor?: string | null;
-  limit?: number | null;
-};
-
 export type ThreadQueueListResponse = {
   data: Array<QueuedSubmission>;
   nextCursor?: string | null;
