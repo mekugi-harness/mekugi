@@ -310,6 +310,7 @@ func TestNativeBlockingQuestionPickerResponse(t *testing.T) {
 		{"first", []string{"1", "\r"}, `{"id":"q1","choice":1}`},
 		{"last with note", []string{"2", "\t", "n", "\r"}, `{"id":"q1","choice":2,"note":"n"}`},
 		{"other", []string{"3", "x", "\r"}, `{"id":"q1","other":"x"}`},
+		{"skip highlighted option", []string{"2", "\x1d", "\r"}, `{"id":"q1","skipped":true}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newNativeParitySnapshot(t)
