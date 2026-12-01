@@ -300,3 +300,45 @@ func TestNativeRetainedDelegateAsyncQuestionsAreReadOnly(t *testing.T) {
 		t.Fatalf("delegate answer submission returned %v", err)
 	}
 }
+
+func TestNativeBlockingQuestionPickerResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{"first", []string{"1", "\r"}, `{"id":"q1","choice":1}`},
+		{"last with note", []string{"2", "\t", "n", "\r"}, `{"id":"q1","choice":2,"note":"n"}`},
+		{"other", []string{"3", "x", "\r"}, `{"id":"q1","other":"x"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeParitySnapshot(t)
+			f.server.send(t, map[string]any{
+				"jsonrpc": "2.0", "id": 108, "method": "item/tool/requestUserInput",
+				"params": jsontext.Value(`{"threadId":"thr-main","turnId":"turn","itemId":"ask",
+					"questions":[{"id":"q1","question":"Which scope?","options":[{"label":"Narrow"},{"label":"Broad"}]}]}`),
+			})
+			ev := f.await(func(ev sessionapi.NativeEvent) bool { return len(ev.Frame.Questions) == 1 })
+			f.rows(ev, 74, 26)
+			for _, key := range tc.keys {
+				f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: key})
+				f.client.refresh(time.Now())
+			}
+			i := slices.IndexFunc(f.client.calls, func(call *nativeClientCall) bool { return call.operation.Answers != nil })
+			if i < 0 {
+				t.Fatal("picker did not submit answers")
+			}
+			f.send(f.client.calls[i].operation)
+			// A subsequent RPC round trip ensures the peer has read the response.
+			if err := f.conn.wire.Call(f.ctx, "thread/list", map[string]any{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			f.server.mu.Lock()
+			got := string(f.server.responses["108"])
+			f.server.mu.Unlock()
+			if want := `{"answers":[` + tc.want + `]}`; got != want {
+				t.Fatalf("native response = %s, want %s", got, want)
+			}
+		})
+	}
+}

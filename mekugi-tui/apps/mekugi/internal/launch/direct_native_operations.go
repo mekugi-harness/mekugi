@@ -24,6 +24,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/codexbinding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 )
 
 func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.NativeTarget, op sessionapi.NativeOperation) (sessionapi.NativeResult, error) {
@@ -800,6 +801,27 @@ func (c *directNativeConnection) handleAnswers(ctx context.Context, in sessionap
 	if !req.question.Sync {
 		return c.answerAsyncQuestions(ctx, in, req)
 	}
+	var answers []binding.QuestionAnswer
+	if !req.secret {
+		for _, ans := range in.Answers {
+			i := slices.IndexFunc(req.question.Questions, func(q prompt.QuestionView) bool { return q.ID == ans.Question })
+			if i < 0 || ans.Choice < 0 || ans.Choice > len(req.question.Questions[i].Choices) {
+				c.mu.Unlock()
+				return prompt.ErrQuestionUnavailable
+			}
+			reply := binding.QuestionAnswer{ID: ans.Question}
+			switch {
+			case ans.Skip:
+				reply.Skipped = true
+			case ans.Choice == len(req.question.Questions[i].Choices):
+				reply.Other = cmp.Or(ans.Secret, ans.Draft.Text)
+			default:
+				reply.Choice = ans.Choice + 1
+				reply.Note = ans.Note
+			}
+			answers = append(answers, reply)
+		}
+	}
 	delete(c.requests, in.Call)
 	c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return id == in.Call })
 	c.publishLocked()
@@ -821,20 +843,6 @@ func (c *directNativeConnection) handleAnswers(ctx context.Context, in sessionap
 			return c.wire.Respond(ctx, req.id, map[string]any{"decision": "decline"})
 		}
 		return c.wire.Respond(ctx, req.id, map[string]any{"decision": "provide", "secret": secret})
-	}
-	answers := make([]binding.QuestionAnswer, 0, len(in.Answers))
-	for _, ans := range in.Answers {
-		other := ans.Draft.Text
-		if ans.Secret != "" {
-			other = ans.Secret
-		}
-		answers = append(answers, binding.QuestionAnswer{
-			ID:      ans.Question,
-			Choice:  ans.Choice,
-			Note:    ans.Note,
-			Other:   other,
-			Skipped: ans.Skip,
-		})
 	}
 	return c.wire.Respond(ctx, req.id, binding.EncodeQuestionResponse(answers))
 }
