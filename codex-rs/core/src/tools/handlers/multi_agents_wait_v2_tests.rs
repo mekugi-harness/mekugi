@@ -85,7 +85,8 @@ async fn mail(session: &crate::session::session::Session, sender: ThreadId, resu
         },
         sender,
     );
-    let delivery = MessageDelivery::publish_with_context(&context, &[]);
+    let delivery =
+        MessageDelivery::publish_result(&context, &[], /*unconfirmed_results*/ None);
     session
         .input_queue
         .enqueue_mailbox_communication(
@@ -97,7 +98,7 @@ async fn mail(session: &crate::session::session::Session, sender: ThreadId, resu
                     "content".into(),
                     false,
                 ),
-                Some(delivery),
+                delivery,
             ),
             Default::default(),
         )
