@@ -491,6 +491,14 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             Some(
                 crate::unified_exec::exec_track::ExecTrackAttachment::prepare_for_shell(
                     &prepared.hook_command,
+                    (cfg!(unix) && prepared.hook_command.contains("skills-mgr"))
+                        .then(|| {
+                            ctx.session
+                                .services
+                                .thread_extension_data
+                                .get::<codex_skills_extension::SkillsThreadState>()
+                        })
+                        .flatten(),
                     Some(crate::exec_env::session_tmp_path(ctx.session.session_id())),
                     prepared
                         .turn_environment
@@ -516,17 +524,46 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             None
         };
         #[cfg(unix)]
-        let effective_hook_command = if let (Some(guard), [_, flag, script, ..]) =
-            (&guard, command.as_mut_slice())
+        let effective_hook_command = if let [_, flag, script, ..] = command.as_mut_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
         {
-            *script = guard.rewrite(
-                &prepared.hook_command,
-                &ctx.session.thread_id.to_string(),
-                &ctx.call_id,
-                prepared.resolved.shell.is_posix_login(),
-            );
-            script.clone()
+            let receipt = prepared_exec_track
+                .as_ref()
+                .and_then(|track| track.skill_read_receipt_path());
+            let rewritten = if let Some(guard) = &guard {
+                Some(guard.rewrite(
+                    &prepared.hook_command,
+                    &ctx.session.thread_id.to_string(),
+                    &ctx.call_id,
+                    prepared.resolved.shell.is_posix_login(),
+                    receipt,
+                ))
+            } else if let (Some(receipt), Some(helper)) = (
+                receipt,
+                ctx.step_context.turn.config.codex_self_exe.as_deref(),
+            ) {
+                Some(codex_shell_guard::rewrite_script(
+                    &prepared.hook_command,
+                    &codex_shell_guard::RewriteConfig {
+                        helper_exe: helper,
+                        socket_path: None,
+                        skill_read_receipt: Some(receipt),
+                        vcs_dir: None,
+                        sudo_dir: None,
+                        thread_id: "",
+                        item_id: "",
+                        force_rewrite_bare: false,
+                    },
+                ))
+            } else {
+                None
+            };
+            if let Some(rewritten) = rewritten {
+                *script = rewritten;
+                script.clone()
+            } else {
+                prepared.hook_command.clone()
+            }
         } else {
             prepared.hook_command.clone()
         };

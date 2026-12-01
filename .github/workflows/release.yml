@@ -339,6 +339,7 @@ jobs:
             TestDetailLinksAndReferenceThroughNativeBrowser
             TestWaitingEditsAndPermissionsThroughNativeBrowser
             TestShellGuardBrowserAndTerminalNativeCodex
+            TestAppServerNativeLoadedSkills
           )
           pattern="^($(IFS='|'; printf '%s' "${required_tests[*]}"))\$"
           log="$RUNNER_TEMP/packaged-browser-tests.log"

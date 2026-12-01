@@ -41,7 +41,7 @@ pub(crate) fn run_shell(
 
     let mut forwarded_args = args.to_vec();
     if let Some(idx) = shell_payload(args)
-        && let Some(socket_path) = ctx.socket_path.as_deref()
+        && (ctx.socket_path.is_some() || ctx.skill_read_receipt.is_some())
     {
         // If guard dirs are not currently on PATH (e.g., inside `env -i sh -c '...'`),
         // force rewriting bare guarded commands inside the nested payload without
@@ -50,7 +50,8 @@ pub(crate) fn run_shell(
             !path_has_guard_dirs(ctx.vcs_dir.as_deref(), ctx.sudo_dir.as_deref());
         let rewrite_cfg = RewriteConfig {
             helper_exe: &helper,
-            socket_path,
+            socket_path: ctx.socket_path.as_deref(),
+            skill_read_receipt: ctx.skill_read_receipt.as_deref(),
             vcs_dir: ctx.vcs_dir.as_deref(),
             sudo_dir: ctx.sudo_dir.as_deref(),
             thread_id: &ctx.thread_id,

@@ -49,6 +49,8 @@ pub const ARG1_GPG_COMMAND_DEFAULT: &str = "--codex-shell-guard-gpg-default";
 pub const ARG1_GPG_RUN: &str = "--codex-shell-guard-gpg-run";
 pub const ARG1_SHELL: &str = "--codex-shell-guard-shell";
 pub const ARG1_SHELL_DEFAULT: &str = "--codex-shell-guard-shell-default";
+pub const ARG1_SKILL_READ: &str = "--codex-shell-skill-read";
+pub const ARG1_SKILL_READ_DEFAULT: &str = "--codex-shell-skill-read-default";
 
 /// Classification of a shim request sent over the session-private Unix socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

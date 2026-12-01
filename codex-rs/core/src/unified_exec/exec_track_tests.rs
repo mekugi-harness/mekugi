@@ -52,6 +52,7 @@ async fn exec_track_attachment_deduplicates_against_existing_apply_patch_claim()
 
     let attachment: Arc<ExecTrackAttachment> = ExecTrackAttachment::prepare_for_shell(
         "printf 'v2' > overlap.txt",
+        /*skills*/ None,
         /*session_tmp*/ None,
         ws.path().to_path_buf(),
         None,

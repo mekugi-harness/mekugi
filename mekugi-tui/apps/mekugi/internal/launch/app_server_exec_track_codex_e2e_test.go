@@ -3,11 +3,13 @@
 package launch
 
 import (
+	"bytes"
 	"crypto/sha256"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,6 +49,71 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(
 		codexArgs:      []string{"-c", `sandbox_mode="danger-full-access"`},
 		completedText:  provider.finalText,
 	})
+}
+
+func TestAppServerNativeLoadedSkills(t *testing.T) {
+	bash := execTrackShellExecutable(t, "bash")
+	workspace := t.TempDir()
+	writeHostFixture(t, filepath.Join(workspace, "AGENTS.md"), "Fixture guidance.\n", 0600)
+	typedSkill := filepath.Join(workspace, ".agents", "skills", "typed-fixture")
+	if err := os.MkdirAll(typedSkill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostFixture(t, filepath.Join(typedSkill, "SKILL.md"),
+		"---\nname: typed-fixture\ndescription: Fixture skill\n---\nInstructions\n", 0600)
+	writeHostFixture(t, filepath.Join(typedSkill, "guide.md"), "retained fixture reference", 0600)
+	writeHostFixture(t, filepath.Join(workspace, ".skills-mgr.json"),
+		`{"schema_revision":1,"skills":{"typed-fixture":true}}`, 0600)
+	writeHostFixture(t, filepath.Join(workspace, "skills-mgr"), `#!/bin/sh
+case "$1:$2" in
+    get:middle|get:tail) printf 'loaded fixture %s\n' "$2" ;;
+    get:skipped) printf 'unexpected skipped read\n' ;;
+    *) printf 'missing fixture\n' >&2; exit 1 ;;
+esac
+`, 0700)
+	var typedReferenceSeen bool
+	provider := &toolFrontendCodexProvider{
+		program: fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
+for (const cmd of [
+  "cat AGENTS.md; ./skills-mgr get middle; pwd",
+  "cd .; cat AGENTS.md; ./skills-mgr get tail",
+  "./skills-mgr get missing; pwd",
+  "exit 0 && ./skills-mgr get skipped",
+]) {
+  const result = await tools.exec_command({cmd,shell:%s,login:true});
+  if (result.exit_code !== 0) throw new Error(JSON.stringify(result));
+  text(result.output);
+}`, e2eMustMarshalJSON(bash)),
+		expected:  []string{"loaded fixture middle", "loaded fixture tail", "missing fixture"},
+		finalText: "Both managed skill reads completed.",
+		observeRequest: func(body []byte, _ http.Header) error {
+			typedReferenceSeen = typedReferenceSeen ||
+				bytes.Contains(body, []byte("Read $typed-fixture/guide.md")) &&
+					bytes.Contains(body, []byte("retained fixture reference"))
+			return nil
+		},
+	}
+	runAppServerPreviewWith(t, provider, nil, appServerPreview{
+		managedRuntime: true,
+		workspace:      workspace,
+		environment:    []string{"SHELL=" + bash},
+		codexArgs: []string{"-c", `sandbox_mode="workspace-write"`,
+			"-c", `approval_policy="never"`, "-c", "features.shell_guard=false",
+			"-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, workspace)},
+		completedText: provider.finalText,
+		afterPrompt: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {
+			await("2 loaded skills")
+			if _, err := io.WriteString(outer, "Read $typed-fixture/guide.md and $missing-fixture.\r"); err != nil {
+				t.Fatal(err)
+			}
+			await("3 loaded skills")
+		},
+	})
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if !typedReferenceSeen {
+		t.Fatal("typed skill reference missing from model input")
+	}
 }
 
 func TestAppServerExecTrackNativeCodex(t *testing.T) {

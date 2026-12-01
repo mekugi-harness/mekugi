@@ -5,6 +5,8 @@ use crate::protocol::ARG1_GPG_COMMAND;
 use crate::protocol::ARG1_GPG_COMMAND_DEFAULT;
 use crate::protocol::ARG1_SHELL;
 use crate::protocol::ARG1_SHELL_DEFAULT;
+use crate::protocol::ARG1_SKILL_READ;
+use crate::protocol::ARG1_SKILL_READ_DEFAULT;
 use crate::protocol::ARG1_SUDO_COMMAND;
 use crate::protocol::ARG1_SUDO_COMMAND_DEFAULT;
 use crate::protocol::ARG1_VCS_COMMAND;
@@ -23,8 +25,10 @@ use tree_sitter::Tree;
 pub struct RewriteConfig<'a> {
     /// Absolute path to the pinned `mekugi-app-server` binary.
     pub helper_exe: &'a Path,
-    /// Session-private Unix socket path.
-    pub socket_path: &'a Path,
+    /// Session-private approval socket, if shell approvals are enabled.
+    pub socket_path: Option<&'a Path>,
+    /// Private command-scoped file that receives successful skill reads.
+    pub skill_read_receipt: Option<&'a Path>,
     /// Per-session `vcs-guard` directory path (if available).
     pub vcs_dir: Option<&'a Path>,
     /// Per-session `sudo-guard` directory path (if available).
@@ -44,6 +48,7 @@ enum TargetKind {
     Sudo,
     Gpg,
     Shell,
+    SkillRead,
 }
 
 impl TargetKind {
@@ -57,6 +62,8 @@ impl TargetKind {
             (Self::Gpg, true) => ARG1_GPG_COMMAND_DEFAULT,
             (Self::Shell, false) => ARG1_SHELL,
             (Self::Shell, true) => ARG1_SHELL_DEFAULT,
+            (Self::SkillRead, false) => ARG1_SKILL_READ,
+            (Self::SkillRead, true) => ARG1_SKILL_READ_DEFAULT,
         }
     }
 }
@@ -85,12 +92,13 @@ pub fn parse_bash(script: &str) -> Option<Tree> {
     parser.parse(script, None)
 }
 
-/// Rewrites only executable words that `PATH` shims alone cannot intercept:
+/// Rewrites executable words that `PATH` shims alone cannot intercept:
 /// explicit paths (e.g. `/usr/bin/git`, `$tools/sudo`), `env -i` / `env PATH=...` /
 /// `env -u PATH`, `command -p`, `PATH=...` overrides, and nested `-c` shells.
 ///
 /// Bare guarded commands (`git push`, `sudo id`, `gpg --sign`) in a normal environment
 /// are left completely untouched so `PATH` shims handle them with zero AST rewriting.
+/// With a receipt, managed skill reads are also wrapped to observe their exit.
 pub fn rewrite_script(script: &str, config: &RewriteConfig<'_>) -> String {
     let mut current = script.to_owned();
     let mut all_spans = Vec::new();
@@ -337,14 +345,22 @@ fn collect_edits(
             if let Some((kind, bare)) = classify_target(word_node, src) {
                 let needs_rewrite = match kind {
                     TargetKind::Shell => {
-                        shell_payload(&word_values[unwrapped.index + 1..]).is_some()
+                        (config.socket_path.is_some() || config.skill_read_receipt.is_some())
+                            && shell_payload(&word_values[unwrapped.index + 1..]).is_some()
                     }
                     TargetKind::Vcs | TargetKind::Sudo | TargetKind::Gpg => {
-                        !bare
-                            || unwrapped.default_path
-                            || unwrapped.env_cleared_path
-                            || local_path_override
-                            || script_mutates_path
+                        config.socket_path.is_some()
+                            && (!bare
+                                || unwrapped.default_path
+                                || unwrapped.env_cleared_path
+                                || local_path_override
+                                || script_mutates_path)
+                    }
+                    TargetKind::SkillRead => {
+                        config.skill_read_receipt.is_some()
+                            && word_values
+                                .get(unwrapped.index + 1)
+                                .is_some_and(|word| word == "get")
                     }
                 };
                 if needs_rewrite
@@ -1225,6 +1241,9 @@ fn match_tool_name(name: &str, allow_shell: bool) -> Option<TargetKind> {
     if name == "gpg" || name == "gpg2" {
         return Some(TargetKind::Gpg);
     }
+    if name == "skills-mgr" {
+        return Some(TargetKind::SkillRead);
+    }
     if allow_shell && SHELLS.contains(&name) {
         return Some(TargetKind::Shell);
     }
@@ -1272,9 +1291,19 @@ fn build_helper_prefix(kind: TargetKind, default_path: bool, config: &RewriteCon
     let mut parts = vec![
         shell_single_quote(&config.helper_exe.to_string_lossy()),
         kind.flag(default_path).to_owned(),
-        "--socket".to_owned(),
-        shell_single_quote(&config.socket_path.to_string_lossy()),
     ];
+    if kind != TargetKind::SkillRead
+        && let Some(socket) = config.socket_path
+    {
+        parts.push("--socket".to_owned());
+        parts.push(shell_single_quote(&socket.to_string_lossy()));
+    }
+    if matches!(kind, TargetKind::SkillRead | TargetKind::Shell)
+        && let Some(receipt) = config.skill_read_receipt
+    {
+        parts.push("--skill-read-receipt".to_owned());
+        parts.push(shell_single_quote(&receipt.to_string_lossy()));
+    }
     if let Some(vcs_dir) = config.vcs_dir
         && matches!(kind, TargetKind::Shell)
     {

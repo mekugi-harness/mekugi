@@ -22,14 +22,47 @@ func (s SkillSet) With(names ...string) SkillSet {
 	return s
 }
 
-// SkillReadNames identifies direct skill reads in a successful command. A
-// compound command's exit status need not confirm every individual read.
+// SkillReadNames identifies skill reads confirmed by a successful shell exit.
+// A successful && chain confirms its steps. A plain sequence only confirms
+// its last statement. In either case, earlier calls must return to the shell.
 func SkillReadNames(source string) []string {
 	program, err := syntax.NewParser().Parse(strings.NewReader(source), "")
-	if err != nil || len(program.Stmts) != 1 {
+	if err != nil || len(program.Stmts) == 0 {
 		return nil
 	}
-	stmt := program.Stmts[0]
+	last := len(program.Stmts) - 1
+	for _, earlier := range program.Stmts[:last] {
+		if !skillReadReturnsToShell(source, earlier) {
+			return nil
+		}
+	}
+	chain := shellsyntax.Sequence(program.Stmts[last:])
+	for _, earlier := range chain[:len(chain)-1] {
+		if !skillReadReturnsToShell(source, earlier) {
+			return nil
+		}
+	}
+	var names SkillSet
+	for _, stmt := range chain {
+		names = names.With(skillReadStatement(stmt)...)
+	}
+	return names
+}
+
+func skillReadReturnsToShell(source string, stmt *syntax.Stmt) bool {
+	argv, ok := shellsyntax.PatternCall(source, stmt)
+	if !ok {
+		return false
+	}
+	switch argv[0] {
+	case "cat", "cd", "false", "find", "git", "grep", "ls", "mcat", "pwd", "rg", "sed", "skills-mgr", "true":
+		return true
+	default:
+		return false
+	}
+}
+
+func skillReadStatement(stmt *syntax.Stmt) []string {
 	if script, ok := shellsyntax.ShellScript(stmt); ok {
 		return SkillReadNames(script)
 	}

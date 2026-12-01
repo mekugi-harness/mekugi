@@ -3254,6 +3254,10 @@ impl Session {
             EventMsg::RawResponseCompleted(_)
                 | EventMsg::TurnComplete(_)
                 | EventMsg::TurnAborted(_)
+                | EventMsg::ItemCompleted(ItemCompletedEvent {
+                    item: TurnItem::CommandExecution(_),
+                    ..
+                })
         )
         .then(|| {
             let skills = self
