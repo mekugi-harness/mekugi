@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::SessionTask;
@@ -13,7 +14,11 @@ use codex_model_provider::RemoteCompactionSupport;
 use codex_user_input::ResolvedUserInput;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) struct ManualReset(pub(crate) String);
+pub(crate) struct ManualReset {
+    pub(crate) request_id: String,
+    // Summarizing compaction already emitted its error before returning.
+    pub(super) reported_failure: OnceLock<String>,
+}
 
 /// A manual compact whose successful checkpoint may be followed by a model turn.
 #[derive(Default)]
@@ -32,6 +37,13 @@ impl ResumeAfterCompact {
 }
 
 impl ManualReset {
+    pub(crate) fn new(request_id: String) -> Self {
+        Self {
+            request_id,
+            reported_failure: OnceLock::new(),
+        }
+    }
+
     pub(crate) async fn report(
         &self,
         session: &Session,
@@ -44,7 +56,7 @@ impl ManualReset {
             .send_event_raw(Event {
                 id: turn.into(),
                 msg: EventMsg::ContextReset(ContextReset {
-                    request_id: self.0.clone(),
+                    request_id: self.request_id.clone(),
                     thread_id: session.thread_id.to_string(),
                     turn_id: turn.into(),
                     status,
@@ -143,6 +155,9 @@ impl SessionTask for CompactTask {
             Err(err) => {
                 if super::ends_turn_as_interrupted(&err) {
                     return Err(err);
+                }
+                if let Some(reset) = ctx.extension_data.get::<ManualReset>() {
+                    let _ = reset.reported_failure.set(err.to_string());
                 }
                 let error = err.to_codex_protocol_error();
                 if error.is_usage_limit() {

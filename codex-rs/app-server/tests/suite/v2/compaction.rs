@@ -12,6 +12,7 @@ use app_test_support::TestAppServer;
 use app_test_support::write_chatgpt_auth;
 use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ContextReset;
+use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::FeatureUseCounts;
 use codex_app_server_protocol::FeatureUseReadResponse;
 use codex_app_server_protocol::HookEventName;
@@ -323,6 +324,7 @@ async fn compaction_error_window_reaches_analytics(
     .await;
     let codex_home = TempDir::new()?;
     let mut config = compaction_config(&server.uri(), /*auto_compact_limit*/ 1_000_000)
+        .disable_feature(Feature::TokenBudget)
         .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()));
     if let CompactionRoute::Remote = route {
         config = config
@@ -339,17 +341,87 @@ async fn compaction_error_window_reaches_analytics(
         .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
         .await?;
     let thread_id = start_thread(&mut mcp).await?;
+    name_compaction_fixture(&mut mcp, &thread_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "seed history").await?;
+    mcp.clear_message_buffer();
     let compact_id = mcp
         .send_thread_compact_start_request(ThreadCompactStartParams {
-            mode: None,
-            context_reset_request_id: None,
+            mode: Some(ThreadCompactMode::ContinueInterrupted),
+            context_reset_request_id: Some("rejected-compaction".to_string()),
             reload: None,
             thread_id: thread_id.clone(),
         })
         .await?;
     let _: ThreadCompactStartResponse =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(compact_id)).await??;
+    let accepted: ContextReset = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/contextReset"),
+    )
+    .await??;
+    assert_eq!(accepted.status, ContextResetStatus::Accepted);
+    assert_eq!(accepted.request_id, "rejected-compaction");
+    let settled: ContextReset = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/contextReset"),
+    )
+    .await??;
+    let diagnostic = settled.diagnostic.clone().expect("compaction diagnostic");
+    assert!(!diagnostic.is_empty());
+    assert_eq!(
+        settled,
+        ContextReset {
+            status: ContextResetStatus::Failed,
+            diagnostic: Some(diagnostic.clone()),
+            ..accepted
+        }
+    );
+    let error: ErrorNotification =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("error")).await??;
+    assert_eq!(error.turn_id, settled.turn_id);
+    assert!(error.error.message.ends_with(&diagnostic), "{error:?}");
+    let outcome: ItemCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("item/completed"),
+    )
+    .await??;
+    assert_eq!(outcome.turn_id, settled.turn_id);
+    assert_eq!(
+        outcome.item.payload,
+        ThreadItemPayload::ContextResetOutcome {
+            id: format!("context-reset:{}", settled.turn_id),
+            status: ContextResetStatus::Failed,
+            diagnostic: Some(diagnostic),
+        }
+    );
+    wait_for_turn_completed(&mut mcp, &settled.turn_id).await?;
+    assert!(
+        !mcp.pending_notification_methods()
+            .iter()
+            .any(|method| method == "error")
+    );
+
+    timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_managed_config()
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let read_id = mcp
+        .send_request(
+            "thread/read",
+            Some(json!({"threadId": thread_id, "includeTurns": true})),
+        )
+        .await?;
+    let retained: codex_app_server_protocol::ThreadReadResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(read_id)).await??;
+    let turn = retained
+        .thread
+        .turns
+        .iter()
+        .find(|turn| turn.id == settled.turn_id)
+        .expect("retained compaction turn");
+    assert_eq!(turn.items, vec![outcome.item]);
 
     let event = wait_for_matching_analytics_event(&server, DEFAULT_READ_TIMEOUT, |event| {
         event["event_type"] == "codex_compaction_event"
@@ -1146,6 +1218,7 @@ async fn manual_reset_cancel_settles_the_active_request(
         .build_initialized()
         .await?;
     let thread_id = start_thread(&mut mcp).await?;
+    name_compaction_fixture(&mut mcp, &thread_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "seed retained history").await?;
     mcp.clear_message_buffer();
     let preceding_compact = if mode == Some(ThreadCompactMode::Queue) {

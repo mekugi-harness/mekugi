@@ -204,8 +204,8 @@ git diff rust-v0.172.0 HEAD
   Collaboration items expose accepted plaintext and assignment direction,
   wait modes and wake evidence, passive inspection, and delivered result
   outcomes, including after migration from legacy history. Failed or canceled
-  direct and queued resets are retained as outcomes; successful resets continue
-  to use the context compaction item.
+  direct and queued resets or summarizing compactions are retained as outcomes;
+  successful requests continue to use the context compaction item.
 - The [JSON-RPC protocol](codex-rs/app-server-protocol/src/protocol/common.rs)
   adds thread inspection and subtree listing, agent end,
   context-reset cancellation and events, mid-turn `beforeItemId` revert targets
