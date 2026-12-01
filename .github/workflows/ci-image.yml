@@ -42,12 +42,12 @@ jobs:
         include:
           - arch: amd64
             platform: linux/amd64
-            runner: blacksmith-2vcpu-ubuntu-2404
+            runner: blacksmith-2vcpu-ubuntu-2604
           - arch: arm64
             platform: linux/arm64
-            runner: blacksmith-2vcpu-ubuntu-2404-arm
+            runner: blacksmith-2vcpu-ubuntu-2604-arm
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup Blacksmith Builder
@@ -90,7 +90,7 @@ jobs:
     name: Publish multi-arch CI image manifest
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2604-arm
     permissions:
       contents: read
       packages: write

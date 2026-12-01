@@ -45,6 +45,21 @@ def tree_entries(*paths: str) -> list[bytes]:
     ).split(b"\0")[:-1]
 
 
+def host_image_version(platform: str, attempt: str) -> str:
+    for var in ("ImageVersion", "BLACKSMITH_ROOTFS_VERSION"):
+        if value := os.environ.get(var):
+            return value
+    if platform.startswith("darwin_"):
+        try:
+            if build := subprocess.check_output(
+                ["sw_vers", "-buildVersion"], text=True
+            ).strip():
+                return f"macos-{build}"
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return attempt
+
+
 def main():
     platform = os.environ["PLATFORM"]
     profile = os.environ["NATIVE_PACKAGE_PROFILE"]
@@ -56,7 +71,7 @@ def main():
         os.environ.get("NATIVE_BUILD_IMAGE", ""),
     ]
     attempt = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
-    host_image = os.environ.get("ImageVersion") or attempt
+    host_image = host_image_version(platform, attempt)
     test_image = (
         (os.environ.get("NATIVE_TEST_IMAGE") or attempt) if is_linux else host_image
     )
