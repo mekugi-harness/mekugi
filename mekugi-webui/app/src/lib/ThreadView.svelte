@@ -1,10 +1,12 @@
 <script lang="ts">
   import { setContext, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { InitialInput } from "./attachments";
+  import { commandFileLookup, type CommandFileLookup } from "./command";
   import Composer from "./Composer.svelte";
   import { detailLinks, type DetailLink } from "./detail-link";
   import DetailsPanel from "./DetailsPanel.svelte";
-  import { matchReviewedFile } from "./diff";
+  import { matchReviewedFile, workspacePath } from "./diff";
   import DiffPanel from "./DiffPanel.svelte";
   import DisplayPopover from "./DisplayPopover.svelte";
   import { basename, statusText } from "./format";
@@ -141,7 +143,7 @@
   const currentQuestion = $derived(questionChannel[questionPosition]);
   const hasPrompts = $derived(!!(semantic.prompts.approvals.length || questionChannel.length));
   const net = $derived(stream.reviewOverview.counts.Net);
-  const hasChanges = $derived(!!stream.review?.fileCount);
+  const hasChanges = $derived(!!(stream.review?.fileCount || stream.reviewOverview.fileCount));
 
   $effect(() => {
     if (panel !== "changes" && stream.reviewCaller) stream.selectChangeCaller("");
@@ -149,11 +151,58 @@
 
   $effect(() => semantic.retainAsyncPromptDrafts(stream.main.questions));
 
-  function resolveChangePath(paths: string[]): string | undefined {
-    const review = stream.review;
-    if (!review?.files.length) return undefined;
+  const changeWorkspace = $derived(stream.review?.workspace ?? session?.workspace ?? "");
+
+  type ReviewedPathIndex = {
+    candidates: { path: string }[];
+    exact: Map<string, string>;
+  };
+
+  function buildReviewedPathIndex(paths: Iterable<string>, workspace: string): ReviewedPathIndex {
+    const candidates: { path: string }[] = [];
+    const seen = new Set<string>();
+    const exact = new Map<string, string>();
     for (const path of paths) {
-      const match = matchReviewedFile(review.files, path, review.workspace);
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      candidates.push({ path });
+      if (!exact.has(path)) exact.set(path, path);
+      const rel = workspacePath(path, workspace);
+      if (rel && !exact.has(rel)) exact.set(rel, path);
+    }
+    return { candidates, exact };
+  }
+
+  const currentChangeIndex = $derived.by(() =>
+    buildReviewedPathIndex(
+      [
+        ...(stream.review?.files ?? []).map((file) => file.path),
+        ...(stream.review?.filePaths ?? []),
+      ],
+      changeWorkspace,
+    ),
+  );
+  const allChangeIndex = $derived.by(() => {
+    const overviewPaths = stream.reviewOverview.filePaths ?? [];
+    if (!overviewPaths.length) return currentChangeIndex;
+    return buildReviewedPathIndex(
+      [...currentChangeIndex.candidates.map((candidate) => candidate.path), ...overviewPaths],
+      changeWorkspace,
+    );
+  });
+
+  function resolveChangePath(paths: string[], currentOnly = false): string | undefined {
+    const index = currentOnly ? currentChangeIndex : allChangeIndex;
+    if (!index.candidates.length) return undefined;
+    for (const target of paths) {
+      const normalized = target.replace(/^\.\//, "");
+      if (!normalized) continue;
+      const targetRel = workspacePath(normalized, changeWorkspace);
+      const direct =
+        index.exact.get(target) ?? index.exact.get(normalized) ?? index.exact.get(targetRel);
+      if (direct) return direct;
+      if (normalized.startsWith("/")) continue;
+      const match = matchReviewedFile(index.candidates, normalized, changeWorkspace);
       if (match) return match.path;
     }
     return undefined;
@@ -163,7 +212,77 @@
     return resolveChangePath(paths) !== undefined;
   }
 
+  const commandFiles = $derived.by(() => {
+    const active = stream;
+    const owner = machine;
+    const thread = displayed;
+    if (active.threadId !== thread || active.connection !== "open") return undefined;
+    const files = new SvelteSet<string>();
+    const lifetime = new AbortController();
+    const pending = new Set<string>();
+    const inFlight = new Set<string>();
+    let checking = false;
+
+    async function checkFiles() {
+      while (pending.size && !lifetime.signal.aborted) {
+        const paths: string[] = [];
+        for (const path of pending) {
+          paths.push(path);
+          pending.delete(path);
+          inFlight.add(path);
+          if (paths.length === 32) break;
+        }
+        try {
+          const result = await owner.resource<{ paths: string[] }>(
+            "file",
+            { thread, body: { paths } },
+            { signal: lifetime.signal },
+          );
+          if (!lifetime.signal.aborted) {
+            const found = new Set(result.paths);
+            for (const path of paths) {
+              if (found.has(path)) files.add(path);
+              else files.delete(path);
+            }
+          }
+        } catch {
+          // The transcript remains readable if the workspace is unavailable.
+        } finally {
+          for (const path of paths) inFlight.delete(path);
+        }
+      }
+      checking = false;
+    }
+
+    return {
+      has: (path: string) => files.has(path),
+      check(paths: string[]) {
+        for (const path of paths) {
+          if (!inFlight.has(path)) pending.add(path);
+        }
+        if (pending.size && !checking) {
+          checking = true;
+          queueMicrotask(() => void checkFiles());
+        }
+      },
+      stop: () => lifetime.abort(),
+    };
+  });
+
+  $effect(() => {
+    const files = commandFiles;
+    return () => files?.stop();
+  });
+
+  setContext<CommandFileLookup>(commandFileLookup, {
+    has: (path) => commandFiles?.has(path) ?? false,
+    check: (paths) => commandFiles?.check(paths),
+  });
+
   function openChanges(paths: string[] = []) {
+    if (paths.length && stream.reviewCaller && !resolveChangePath(paths, true)) {
+      stream.selectChangeCaller("");
+    }
     focusChangePath = resolveChangePath(paths) ?? paths[0];
     panel = "changes";
   }
@@ -403,7 +522,7 @@
           >
         {/if}
       </Button>
-      {#if selectedEntry}
+      {#if selectedEntry || selectedLink}
         <Button
           variant="quiet"
           size="sm"
@@ -649,6 +768,8 @@
               link={selectedLink}
               thread={displayed}
               {machine}
+              onchanges={hasChanges ? openChanges : undefined}
+              hasSavedChange={hasChanges ? hasSavedChange : undefined}
               onreference={stream.connection === "open"
                 ? (text, description, source) => {
                     if (!addReference(text, description, source)) return false;

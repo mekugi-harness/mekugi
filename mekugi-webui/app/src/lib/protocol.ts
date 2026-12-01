@@ -240,7 +240,7 @@ export type AttachmentImageResourceRequest = {
 
 export type ResourceRequest =
   | ContentResourceRequest
-  | { thread: string; body: { path: string } }
+  | { thread: string; body: { path: string } | { paths: string[] } }
   | ImageResourceRequest
   | AttachmentImageResourceRequest
   | { thread?: never; body?: never };
@@ -311,6 +311,12 @@ export type Read = {
   range?: string;
   ranges?: Array<string>;
   note?: string;
+  nonFile?: boolean;
+};
+
+export type SearchDetail = {
+  query: string;
+  targets: Array<string>;
 };
 
 export type Change = {
@@ -386,6 +392,7 @@ export type Value = {
   details?: string;
   summary?: string;
   reads?: Array<Read>;
+  search?: SearchDetail;
   subsumed?: boolean;
   effect?: boolean;
   pending?: boolean;
@@ -550,6 +557,7 @@ export type CallerReview = {
 export type SavedReview = {
   caller: string;
   fileCount: number;
+  filePaths?: Array<string>;
   revision: number;
   workspace: string;
   coverage: string;

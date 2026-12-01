@@ -109,9 +109,10 @@ struct AttachmentImageBody {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FileBody {
-    path: PathBuf,
+#[serde(untagged, deny_unknown_fields)]
+enum FileBody {
+    Read { path: PathBuf },
+    Check { paths: Vec<PathBuf> },
 }
 
 pub(crate) fn router(thread_processor: Arc<OnceLock<Arc<ThreadRequestProcessor>>>) -> Router {
@@ -258,10 +259,16 @@ async fn handle_file(
     let Some(body) = params.body else {
         return error_response(StatusCode::BAD_REQUEST, "A file path is required.");
     };
-    let Ok(FileBody { path }) = serde_json::from_value(body) else {
+    let Ok(body) = serde_json::from_value::<FileBody>(body) else {
         return error_response(StatusCode::BAD_REQUEST, "Invalid file request.");
     };
-    if params.thread.is_empty() || path.as_os_str().is_empty() {
+    let valid_paths = match &body {
+        FileBody::Read { path } => !path.as_os_str().is_empty(),
+        FileBody::Check { paths } => {
+            (1..=32).contains(&paths.len()) && paths.iter().all(|path| !path.as_os_str().is_empty())
+        }
+    };
+    if params.thread.is_empty() || !valid_paths {
         return error_response(
             StatusCode::BAD_REQUEST,
             "A thread and file path are required.",
@@ -280,6 +287,21 @@ async fn handle_file(
         );
     };
     let workspace = Path::new(response.thread.cwd.as_str());
+    let path = match body {
+        FileBody::Read { path } => path,
+        FileBody::Check { paths } => {
+            let mut files = Vec::new();
+            for path in paths {
+                if open_confined_resource_file(workspace, &path)
+                    .await
+                    .is_some_and(|(_, metadata)| metadata.is_file())
+                {
+                    files.push(path);
+                }
+            }
+            return json_response(&serde_json::json!({ "paths": files }));
+        }
+    };
     let Some((file, metadata)) = open_confined_resource_file(workspace, &path).await else {
         return error_response(
             StatusCode::NOT_FOUND,

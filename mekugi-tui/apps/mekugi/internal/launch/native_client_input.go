@@ -11,7 +11,9 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessioncontrol"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
+	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	activityui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/terminalview"
+	changeui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/terminalview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 )
@@ -607,7 +609,13 @@ func (c *nativeClient) dialog(intent terminalsession.DialogIntent) {
 		c.stepTranscriptDetail(1)
 	case terminalsession.DialogCopy:
 		c.notice, _ = u.Frame.CopyText(intent.Text)
+	case terminalsession.DialogOpenSavedDiff:
+		c.openSavedDiff(intent.Text)
 	case terminalsession.DialogOpenLink:
+		if diffPath, ok := activity.ParseDetailSavedDiffLink(intent.Text); ok {
+			c.openSavedDiff(diffPath)
+			return
+		}
 		kind := sessionapi.NativeFileDetails
 		if _, _, _, ok := commandRunTarget(intent.Text); ok {
 			kind = sessionapi.NativeRunDetails
@@ -628,6 +636,23 @@ func (c *nativeClient) dialog(intent terminalsession.DialogIntent) {
 		intent := u.Main.Reference(intent.Description, intent.Text, "")
 		c.enqueue(sessionapi.NativeOperation{Reference: &intent}, nil, nil)
 	}
+}
+
+func (c *nativeClient) openSavedDiff(path string) {
+	u := c.renderer.terminal
+	c.restoreDetailNav()
+	if !c.closeLocalDetails() && u.Dialog != nil {
+		id := u.Dialog.ID
+		c.enqueue(sessionapi.NativeOperation{CloseDetails: &id}, nil, nil)
+	}
+	if pane, ok := u.Auxiliary.(*changeui.Pane); ok && pane.SelectFile(path) {
+		u.DiffOpen = true
+		u.Focus = 1
+		u.DiffUnseen = false
+	} else {
+		c.notice = "File is not in Saved Diff"
+	}
+	c.refresh(time.Now())
 }
 
 // Only an explicit pre-admission refusal makes a submitted payload retryable.

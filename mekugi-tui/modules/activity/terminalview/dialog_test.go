@@ -55,7 +55,7 @@ func TestCommandDetailsSelectionWithTab(t *testing.T) {
 	detail := presentation.DetailPage{Value: presentation.Value{Kind: "op", Verb: "Run"}}
 	output := completedOutput(source)
 	const wide, narrow = 80, 10 // Narrow splits the expanded tab between rows.
-	page := p.DetailDocument(detail, &output, nil, wide)
+	page := p.DetailDocument(detail, &output, nil, wide, -1)
 	if page.Text != source {
 		t.Fatalf("whole output copy = %q, want %q", page.Text, source)
 	}

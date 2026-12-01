@@ -1,6 +1,7 @@
 package terminalview
 
 import (
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -196,6 +197,44 @@ func (c *Pane) SelectCaller(caller string) {
 	c.filterCaller(caller)
 	c.back = paneBack{}
 	c.dirty = true
+}
+
+// SelectFile focuses a saved-diff file by absolute or workspace-relative path.
+// If a caller filter hides the file, it switches to all callers first.
+func (c *Pane) SelectFile(target string) bool {
+	if c.failure != "" || target == "" {
+		return false
+	}
+	match := func() int {
+		clean := filepath.Clean(target)
+		rel := pathdisplay.ForWorkspace(c.workspace, clean)
+		for i, file := range c.view.Files {
+			if len(c.view.Visible[file.Key()].Chunks) == 0 {
+				continue
+			}
+			fileClean := filepath.Clean(file.Path)
+			if fileClean == clean || pathdisplay.ForWorkspace(c.workspace, fileClean) == rel {
+				return i
+			}
+		}
+		return -1
+	}
+	index := match()
+	if index < 0 && c.view.Caller != "" {
+		c.filterCaller("")
+		index = match()
+	}
+	if index < 0 {
+		return false
+	}
+	c.navigation.ChangesTab = false
+	c.navigation.Focused = false
+	c.navigation.Filtering = false
+	c.navigation.Query = ""
+	c.view.Open(index)
+	c.revealFile()
+	c.dirty = true
+	return true
 }
 
 // refreshChanges rebuilds what the navigator derives from captures: the

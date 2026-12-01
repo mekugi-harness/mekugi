@@ -245,7 +245,8 @@ git diff rust-v0.172.0 HEAD
   text for the requested command items in the selected thread. External and
   ephemeral receipt metadata are available with the corresponding scope flags.
   Composed and caller-filtered pages keep their totals and continue at the
-  next file when a reply would exceed the connector limit. An oversized
+  next file when a reply would exceed the connector limit; the first composed
+  page also returns `filePaths` for all files in that snapshot. An oversized
   individual patch returns metadata with a display-limit note.
   Oversized unpaged replies return an RPC error instead of closing the client.
 - `thread/queue/shellCommand` places a standalone user-shell turn in queue
@@ -283,6 +284,9 @@ git diff rust-v0.172.0 HEAD
 - The private Unix control socket serves a restricted remote-human WebSocket
   endpoint (`/api/control`, negotiating `mekugi.control.v9`) alongside
   authenticated HTTP endpoints for version, content, files, and images.
+  `POST /api/resources/file` accepts a bounded batch of candidate paths and
+  returns those that are readable regular files in the selected thread's
+  workspace, without reading their contents.
   `POST /api/resources/attachment-image` confines reads and probes to canonical
   admitted workspaces: the target thread's workspace or an existing thread's
   workspace when no thread ID is supplied. Non-workspace and unreadable

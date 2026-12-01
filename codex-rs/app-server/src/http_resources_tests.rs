@@ -255,6 +255,52 @@ async fn workspace_image_read_confines_paths_and_returns_uniform_errors() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn file_probe_returns_only_readable_workspace_files() -> Result<()> {
+    let server = wiremock::MockServer::start().await;
+    let test = test_codex().build_with_auto_env(&server).await?;
+    let workspace = test.cwd_path();
+    let (processor, _outgoing_rx) =
+        test_processor_with_store(&test, test.thread_store.clone()).await?;
+
+    std::fs::write(workspace.join("fixtures"), "extensionless file")?;
+    std::fs::create_dir(workspace.join("logs.v2"))?;
+    let outside = tempfile::NamedTempFile::new()?;
+    std::os::unix::fs::symlink(outside.path(), workspace.join("escape"))?;
+
+    for (request, expected) in [
+        (
+            serde_json::json!({ "paths": ["logs.v2", "fixtures", "missing.txt", "escape"] }),
+            serde_json::json!({ "paths": ["fixtures"] }),
+        ),
+        (
+            serde_json::json!({ "path": "fixtures" }),
+            serde_json::json!({ "text": "extensionless file" }),
+        ),
+    ] {
+        let (status, body) = response_parts(
+            handle_file(
+                &processor,
+                ResourceParams {
+                    thread: test.session_configured.thread_id.to_string(),
+                    startup: String::new(),
+                    subscription: String::new(),
+                    body: Some(request),
+                },
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body)?,
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn handle_attachment_image_confines_thread_workspace_without_existence_oracle() -> Result<()>
 {
     let server = wiremock::MockServer::start().await;

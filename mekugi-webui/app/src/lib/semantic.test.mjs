@@ -2658,3 +2658,179 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   );
   control.release();
 });
+
+test("Stream preserves command stepDetails across restored and live rows and indexes Saved Diff paths beyond page 1", async () => {
+  const stepDisplay = {
+    script: 'mcat "src/my file.go" 1:2 5:8',
+    segments: ['mcat "src/my file.go" 1:2 5:8'],
+    stepKinds: ["read"],
+    stepSubjects: ["src/my file.go 1:2 5:8"],
+    stepDetails: [
+      {
+        type: "reads",
+        targets: [{ path: "src/my file.go", ranges: ["1:2", "5:8"] }],
+      },
+    ],
+    effectiveCwd: "/repo/pkg",
+  };
+  const page1File = {
+    path: "src/page1.go",
+    absolutePath: "/repo/src/page1.go",
+    changeIds: ["c1"],
+    movedFrom: null,
+    status: "M",
+    unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n",
+    additions: 1,
+    deletions: 1,
+    isBinary: false,
+    coverageNotes: [],
+    scope: "workspace",
+  };
+  const page2File = {
+    path: "pkg/src/my file.go",
+    absolutePath: "/repo/pkg/src/my file.go",
+    changeIds: ["c2"],
+    movedFrom: null,
+    status: "M",
+    unifiedDiff: "@@ -1 +1 @@\n-old\n+new\n",
+    additions: 1,
+    deletions: 1,
+    isBinary: false,
+    coverageNotes: [],
+    scope: "workspace",
+  };
+  const machine = fakeMachine({
+    "thread/resume": () => ({
+      thread: {
+        id: "t-118",
+        cwd: "/repo",
+        status: { type: "idle" },
+        turns: [],
+      },
+      initialTurnsPage: {
+        data: [
+          {
+            id: "turn-restored",
+            status: "completed",
+            items: [
+              {
+                id: "cmd-restored",
+                type: "commandExecution",
+                command: stepDisplay.script,
+                cwd: "/repo",
+                status: "completed",
+                exitCode: 0,
+                display: stepDisplay,
+              },
+            ],
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+    "thread/turns/list": () => ({
+      data: [
+        {
+          id: "turn-restored",
+          status: "completed",
+          items: [
+            {
+              id: "cmd-restored",
+              type: "commandExecution",
+              command: stepDisplay.script,
+              cwd: "/repo",
+              status: "completed",
+              exitCode: 0,
+              display: stepDisplay,
+            },
+          ],
+        },
+      ],
+      nextCursor: null,
+    }),
+    "thread/changes/read": ({ cursor }) => {
+      if (cursor === "2:1") {
+        return {
+          threadId: "t-118",
+          workspace: "/repo",
+          changes: [],
+          files: [page2File],
+          filePaths: [],
+          fileCount: 2,
+          nextCursor: null,
+          incomplete: false,
+          callers: [],
+          totalAdditions: 2,
+          totalDeletions: 2,
+        };
+      }
+      return {
+        threadId: "t-118",
+        workspace: "/repo",
+        changes: [],
+        files: [page1File],
+        filePaths: ["/repo/src/page1.go", "/repo/pkg/src/my file.go"],
+        fileCount: 2,
+        nextCursor: "2:1",
+        incomplete: false,
+        callers: [],
+        totalAdditions: 2,
+        totalDeletions: 2,
+      };
+    },
+  });
+  const s = new Stream();
+  s.connect("t-118", machine);
+  await s.refresh();
+
+  // Restored row keeps structured reads and workdir.
+  const restored = s.transcriptEntries.find((e) => e.itemId === "cmd-restored");
+  assert.equal(restored?.values?.[0]?.kind, "reads");
+  assert.deepEqual(restored?.values?.[0]?.reads, [
+    { path: "src/my file.go", ranges: ["1:2", "5:8"] },
+  ]);
+  assert.equal(restored?.values?.[0]?.workdir, "/repo/pkg");
+
+  // Saved Diff filePaths includes page 2 before paging.
+  assert.equal(s.review?.files.length, 1);
+  assert.equal(s.reviewCursor, "2:1");
+  assert.deepEqual(s.review?.filePaths, ["/repo/src/page1.go", "/repo/pkg/src/my file.go"]);
+  assert.deepEqual(s.reviewOverview.filePaths, ["/repo/src/page1.go", "/repo/pkg/src/my file.go"]);
+
+  // Paging loads page 2 so DiffPanel can focus the file beyond page 1.
+  await s.moreChanges();
+  assert.equal(s.review?.files.length, 2);
+  assert.equal(s.review?.files[1]?.path, "/repo/pkg/src/my file.go");
+  assert.equal(s.reviewCursor, undefined);
+
+  // Live commandExecution notification produces identical structured search detail.
+  machine.emitNotification({
+    method: "item/completed",
+    params: {
+      threadId: "t-118",
+      turnId: "turn-live",
+      item: {
+        id: "cmd-live-search",
+        type: "commandExecution",
+        command: "rg needle src/page1.go",
+        cwd: "/repo",
+        status: "completed",
+        exitCode: 0,
+        display: {
+          script: "rg needle src/page1.go",
+          segments: ["rg needle src/page1.go"],
+          stepKinds: ["search"],
+          stepSubjects: ["needle src/page1.go"],
+          stepDetails: [{ type: "search", query: "needle", targets: ["src/page1.go"] }],
+          effectiveCwd: "/repo",
+        },
+      },
+    },
+  });
+  const live = s.transcriptEntries.find((e) => e.itemId === "cmd-live-search");
+  assert.deepEqual(live?.values?.[0]?.search, {
+    query: "needle",
+    targets: ["src/page1.go"],
+  });
+  s.close();
+});

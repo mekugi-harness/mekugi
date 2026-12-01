@@ -67,6 +67,7 @@ type Dialog struct {
 	EventNav     bool // ←/→ step across tabs and adjacent transcript events.
 	Footer       string
 	OutputToggle string
+	TargetHint   string
 	Mention      string
 	// FileLinks is detached local-path admission supplied by the application.
 	FileLinks       map[string]bool
@@ -91,6 +92,7 @@ const (
 	DialogCopy
 	DialogReference
 	DialogOpenLink
+	DialogOpenSavedDiff
 	DialogStopProcess
 	DialogPrevEvent
 	DialogNextEvent
@@ -324,6 +326,9 @@ func (d *Dialog) footer(theme diffrender.Theme, width int) string {
 		find = "/ n N find"
 	}
 	keys = append(keys, find)
+	if d.TargetHint != "" {
+		keys = append(keys, d.TargetHint)
+	}
 	if d.OutputToggle != "" {
 		keys = append(keys, "o "+d.OutputToggle)
 	}
@@ -344,6 +349,8 @@ func (d *Dialog) footer(theme diffrender.Theme, width int) string {
 		switch {
 		case d.query != "":
 			short = "↑↓ scroll · " + find + " · y copy · " + exitHint
+		case d.TargetHint != "":
+			short = d.TargetHint + " · " + short
 		case d.OutputToggle != "":
 			short = "o " + d.OutputToggle + " · " + short
 		case d.tabbed() || d.EventNav:

@@ -26,6 +26,7 @@ func Group(value Value, members []Value) Value {
 				original.Reads[i].Ranges = slices.Clone(original.Reads[i].Ranges)
 				original.Reads[i].RangeLines = slices.Clone(original.Reads[i].RangeLines)
 			}
+			original.SearchTargets = slices.Clone(original.SearchTargets)
 			value.Members = append(value.Members, original)
 		}
 	}

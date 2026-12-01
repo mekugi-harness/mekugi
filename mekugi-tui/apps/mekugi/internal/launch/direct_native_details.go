@@ -9,6 +9,7 @@ import (
 	"image"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -118,6 +119,7 @@ func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDet
 	var selectedPage sessionpresentation.DetailItem
 	for i, page := range pages {
 		page.CombinedOutput = combinedRun || page.BatchExit
+		page.Targets = c.resolveCommandTargetsLocked(page.Value)
 		rec := c.findRecordBySeqLocked(threadID, page.Source)
 		var outVer uint64
 		retained := false
@@ -143,6 +145,21 @@ func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDet
 			selected = page.ID
 			selectedRec = rec
 			selectedPage = item
+		}
+	}
+	for i := range items {
+		if !items[i].BatchExit || len(items[i].Targets) > 0 {
+			continue
+		}
+		var combined []activity.DetailTargetAction
+		for _, peer := range items {
+			if peer.Source == items[i].Source && !peer.BatchExit && len(peer.Targets) > 0 {
+				combined = mergeDetailTargetActions(combined, peer.Targets)
+			}
+		}
+		items[i].Targets = combined
+		if items[i].ID == selected {
+			selectedPage = items[i]
 		}
 	}
 	if selectedRec != nil && selectedRec.itemType == "commandExecution" && !selectedPage.Effect {
@@ -235,7 +252,7 @@ func (c *directNativeConnection) openFileDetails(ctx context.Context, req sessio
 		return err
 	}
 	displayPath := pathdisplay.ForWorkspace(workspace, sel.path)
-	file := &activity.DetailFile{Path: displayPath, Source: source, First: sel.first, Last: sel.last}
+	file := &activity.DetailFile{Path: displayPath, AbsPath: sel.path, Source: source, First: sel.first, Last: sel.last}
 	path := displayPath + sel.location
 	value := activity.Value{Kind: "reads", Verb: "Read", Path: path, SyntaxPath: sel.path,
 		Reads: []activityfeed.Read{{Path: path}},
@@ -269,6 +286,7 @@ func (c *directNativeConnection) openFileDetails(ctx context.Context, req sessio
 	if c.attachID != attachment {
 		return sessionpresentation.ErrStaleIntent
 	}
+	file.SavedDiff = c.hasSavedDiffPathLocked(sel.path)
 	c.detailSeq++
 	id := sessionpresentation.DetailID{Attachment: c.attachID, Selection: c.detailSeq}
 	c.details = &sessionapi.NativeDetails{
@@ -284,6 +302,113 @@ func (c *directNativeConnection) openFileDetails(ctx context.Context, req sessio
 	}
 	c.publishLocked()
 	return nil
+}
+
+func (c *directNativeConnection) hasSavedDiffPathLocked(absPath string) bool {
+	if c.review == nil || c.review.Failure != "" || absPath == "" {
+		return false
+	}
+	clean := filepath.Clean(absPath)
+	ws := cmp.Or(c.review.Workspace, c.workspace)
+	rel := pathdisplay.ForWorkspace(ws, clean)
+	diffPub := c.review.Publication.ForDiff(c.review.Workspace)
+	for _, file := range diffPub.Files {
+		visible := file
+		if v, ok := diffPub.Unfiltered[file.Key()]; ok {
+			visible = v
+		}
+		if len(visible.Chunks) == 0 {
+			continue
+		}
+		fileClean := filepath.Clean(file.Path)
+		if fileClean == clean || pathdisplay.ForWorkspace(ws, fileClean) == rel {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value) []activity.DetailTargetAction {
+	if val.Verb == "Skill" {
+		return nil
+	}
+	baseDir := c.workspace
+	if val.Workdir != "" {
+		if filepath.IsAbs(val.Workdir) {
+			baseDir = val.Workdir
+		} else if baseDir != "" {
+			baseDir = filepath.Join(baseDir, val.Workdir)
+		}
+	}
+	var actions []activity.DetailTargetAction
+	add := func(rawPath string, rawRanges []string) {
+		if rawPath == "" || rawPath == "-" || strings.ContainsAny(rawPath, "\x00\r\n\x1b") {
+			return
+		}
+		if rawPath == "." || rawPath == ".." || strings.HasSuffix(rawPath, "/") || strings.HasSuffix(rawPath, "/.") || strings.HasSuffix(rawPath, "/..") {
+			return
+		}
+		resolved := rawPath
+		if !filepath.IsAbs(resolved) {
+			if !filepath.IsAbs(baseDir) {
+				return
+			}
+			resolved = filepath.Join(baseDir, resolved)
+		}
+		resolved = filepath.Clean(resolved)
+		info, err := os.Stat(resolved)
+		preview := err == nil && info.Mode().IsRegular()
+		savedDiff := c.hasSavedDiffPathLocked(resolved)
+		if !preview && !savedDiff {
+			return
+		}
+		var ranges []string
+		for _, r := range rawRanges {
+			if _, _, ok := activity.ParseCommandRange(r); ok && !slices.Contains(ranges, r) {
+				ranges = append(ranges, r)
+			}
+		}
+		label := pathdisplay.ForWorkspace(c.workspace, resolved)
+		actions = mergeDetailTargetActions(actions, []activity.DetailTargetAction{{
+			Label:     label,
+			Path:      resolved,
+			Ranges:    ranges,
+			Preview:   preview,
+			SavedDiff: savedDiff,
+		}})
+	}
+	for _, read := range val.Reads {
+		if read.NonFile {
+			continue
+		}
+		add(read.Path, read.Ranges)
+	}
+	for _, target := range val.SearchTargets {
+		add(target, nil)
+	}
+	return actions
+}
+
+func mergeDetailTargetActions(dst, src []activity.DetailTargetAction) []activity.DetailTargetAction {
+	for _, incoming := range src {
+		idx := slices.IndexFunc(dst, func(existing activity.DetailTargetAction) bool {
+			return existing.Path == incoming.Path
+		})
+		if idx < 0 {
+			cp := incoming
+			cp.Ranges = slices.Clone(incoming.Ranges)
+			dst = append(dst, cp)
+			continue
+		}
+		dst[idx].Preview = dst[idx].Preview || incoming.Preview
+		dst[idx].SavedDiff = dst[idx].SavedDiff || incoming.SavedDiff
+		for _, r := range incoming.Ranges {
+			if !slices.Contains(dst[idx].Ranges, r) {
+				dst[idx].Ranges = append(dst[idx].Ranges, r)
+			}
+		}
+	}
+	return dst
 }
 
 // Source: mekugi-tui/apps/mekugi/internal/launch/markdown_file_dialog.go:283:335@[cc041cd0] readMarkdownFile
@@ -421,6 +546,15 @@ func (c *directNativeConnection) publishErrorDetailsLocked(threadID string, agen
 	c.publishLocked()
 }
 
+func sameCommandTargetInputs(a, b activity.Value) bool {
+	return a.Kind == b.Kind &&
+		a.Workdir == b.Workdir &&
+		slices.Equal(a.SearchTargets, b.SearchTargets) &&
+		slices.EqualFunc(a.Reads, b.Reads, func(x, y activityfeed.Read) bool {
+			return x.Path == y.Path && x.NonFile == y.NonFile && slices.Equal(x.Ranges, y.Ranges)
+		})
+}
+
 // Follow the command, not its enclosing item's or turn's completion event.
 func (c *directNativeConnection) refreshCommandDetailsLocked(rec *directItemRecord) {
 	if c.details == nil || c.details.View.Processes || len(rec.entry.Values) == 0 {
@@ -433,7 +567,11 @@ func (c *directNativeConnection) refreshCommandDetailsLocked(rec *directItemReco
 			continue
 		}
 		details.View.Pages = slices.Clone(details.View.Pages)
+		prev := page.Value
 		page.Value = result
+		if !sameCommandTargetInputs(prev, result) {
+			page.Targets = c.resolveCommandTargetsLocked(result)
+		}
 		page.OutputVersion = rec.entry.Revision
 		page.Retained = rec.output != ""
 		page.OutputLive = rec.entry.Running

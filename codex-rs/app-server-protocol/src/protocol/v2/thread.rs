@@ -2830,6 +2830,9 @@ pub struct ThreadChangesReadResponse {
     pub workspace: Option<String>,
     pub changes: Vec<ThreadChangeOrigin>,
     pub files: Vec<ThreadChangeFileDiff>,
+    /// All composed file paths in this review snapshot (populated on the first composed page).
+    #[serde(default)]
+    pub file_paths: Vec<String>,
     pub file_count: u32,
     pub next_cursor: Option<String>,
     pub incomplete: bool,
