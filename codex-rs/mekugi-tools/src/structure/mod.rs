@@ -198,6 +198,7 @@ impl Source {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add(
         &mut self,
         kind: &str,

@@ -398,7 +398,6 @@ while True:
     elif m == "exit":
         break
 "#,
-        go_uri = go_uri,
     );
     write_executable(&bin.path().join("gopls"), &fake_gopls);
     let path_env = test_path_with(bin.path());

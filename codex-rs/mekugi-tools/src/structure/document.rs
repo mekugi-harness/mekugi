@@ -117,11 +117,10 @@ pub(crate) fn decode_js_string_parts(literal: &str) -> Option<DecodedJsString> {
         };
         if (0xd800..=0xdfff).contains(&decoded_code) {
             units.push(decoded_code as u16);
-        } else if let Some(ch) = char::from_u32(decoded_code) {
+        } else {
+            let ch = char::from_u32(decoded_code)?;
             let mut buf = [0u16; 2];
             units.extend_from_slice(ch.encode_utf16(&mut buf));
-        } else {
-            return None;
         }
     }
 
@@ -175,6 +174,8 @@ fn json_string_inner_escaped(s: &str) -> String {
 }
 
 /// Strict RFC 8259 JSON parser tracking byte offsets and allowing duplicate keys.
+type JsonRootEntry = (String, Option<String>, &'static str, usize, usize);
+
 struct StrictJsonParser<'a> {
     src: &'a str,
     bytes: &'a [u8],
@@ -205,15 +206,7 @@ impl<'a> StrictJsonParser<'a> {
         }
     }
 
-    fn parse_root(
-        mut self,
-    ) -> Result<
-        (
-            Vec<(String, Option<String>, &'static str, usize, usize)>,
-            Vec<Token>,
-        ),
-        usize,
-    > {
+    fn parse_root(mut self) -> Result<(Vec<JsonRootEntry>, Vec<Token>), usize> {
         self.skip_ws();
         self.parse_value("", None)?;
         self.skip_ws();
