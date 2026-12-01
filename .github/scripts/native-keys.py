@@ -45,15 +45,6 @@ def tree_entries(*paths: str) -> list[bytes]:
     ).split(b"\0")[:-1]
 
 
-def host_image_version(attempt: str) -> str:
-    # Without a runner image identifier, scope reuse to this run attempt. The OS
-    # build alone misses image tooling refreshes.
-    for var in ("ImageVersion", "BLACKSMITH_ROOTFS_VERSION"):
-        if value := os.environ.get(var):
-            return value
-    return attempt
-
-
 def main():
     platform = os.environ["PLATFORM"]
     profile = os.environ["NATIVE_PACKAGE_PROFILE"]
@@ -65,7 +56,7 @@ def main():
         os.environ.get("NATIVE_BUILD_IMAGE", ""),
     ]
     attempt = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
-    host_image = host_image_version(attempt)
+    host_image = os.environ.get("ImageVersion") or attempt
     test_image = (
         (os.environ.get("NATIVE_TEST_IMAGE") or attempt) if is_linux else host_image
     )

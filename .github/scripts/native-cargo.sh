@@ -5,9 +5,6 @@ export CARGO_INCREMENTAL=0
 # Use system Git for V8's nested Git dependencies instead of libgit2.
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
 export RUSTC_WRAPPER=sccache
-export SCCACHE_DIR="${SCCACHE_DIR:-${RUNNER_TEMP:-/tmp}/sccache}"
-export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-8G}"
-export SCCACHE_IDLE_TIMEOUT="${SCCACHE_IDLE_TIMEOUT:-0}"
 if [[ "$RUNNER_OS" == Linux ]]; then
   export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C link-arg=-fuse-ld=mold'
   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C link-arg=-fuse-ld=mold'
