@@ -902,3 +902,101 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
         }
     }
 }
+
+#[cfg(test)]
+mod bug_properties {
+    use crate::git_argv::is_vcs_diagnostic_git_argv;
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn usize(&mut self, max: usize) -> usize {
+            (self.next_u64() as usize) % max
+        }
+    }
+
+    /// Property test for 3ab781f271 & 40be45866d: git worktree mutations are always VCS diagnostics
+    /// regardless of ancestor flag or global git flags; direct git writers are diagnostic only when
+    /// !ancestor; read-only git subcommands are never VCS diagnostics.
+    #[test]
+    fn prop_git_argv_vcs_diagnostic_classification() {
+        let mut rng = SplitMix64(0x3ab7_81f2_7100_0001);
+        let value_flags: [&[u8]; 4] = [b"-C", b"-c", b"--git-dir", b"--work-tree"];
+        let bool_flags: [&[u8]; 3] = [b"--no-pager", b"--bare", b"--literal-pathspecs"];
+        let worktree_ops: [&[u8]; 7] = [
+            b"add", b"remove", b"move", b"repair", b"prune", b"lock", b"unlock",
+        ];
+        let direct_writers: [&[u8]; 11] = [
+            b"checkout",
+            b"switch",
+            b"restore",
+            b"reset",
+            b"merge",
+            b"rebase",
+            b"pull",
+            b"stash",
+            b"cherry-pick",
+            b"revert",
+            b"clean",
+        ];
+        let readonly_ops: [&[u8]; 6] =
+            [b"status", b"log", b"diff", b"show", b"rev-parse", b"branch"];
+
+        for case in 0..256 {
+            let mut prefix: Vec<&[u8]> = vec![b"git"];
+            let flag_count = rng.usize(4);
+            for _ in 0..flag_count {
+                if rng.usize(2) == 0 {
+                    prefix.push(value_flags[rng.usize(value_flags.len())]);
+                    prefix.push(b"/tmp/some repo");
+                } else {
+                    prefix.push(bool_flags[rng.usize(bool_flags.len())]);
+                }
+            }
+
+            let wt_op = worktree_ops[rng.usize(worktree_ops.len())];
+            let mut wt_argv = prefix.clone();
+            wt_argv.push(b"worktree");
+            wt_argv.push(wt_op);
+            wt_argv.push(b"/tmp/wt");
+            assert!(
+                is_vcs_diagnostic_git_argv(wt_argv.iter().copied(), false),
+                "case {case}: worktree {wt_op:?} should be diagnostic (ancestor=false)"
+            );
+            assert!(
+                is_vcs_diagnostic_git_argv(wt_argv.iter().copied(), true),
+                "case {case}: worktree {wt_op:?} should be diagnostic (ancestor=true)"
+            );
+
+            let writer = direct_writers[rng.usize(direct_writers.len())];
+            let mut wr_argv = prefix.clone();
+            wr_argv.push(writer);
+            assert!(
+                is_vcs_diagnostic_git_argv(wr_argv.iter().copied(), false),
+                "case {case}: writer {writer:?} should be diagnostic (ancestor=false)"
+            );
+            assert!(
+                !is_vcs_diagnostic_git_argv(wr_argv.iter().copied(), true),
+                "case {case}: writer {writer:?} must not be diagnostic when ancestor=true"
+            );
+
+            let ro = readonly_ops[rng.usize(readonly_ops.len())];
+            let mut ro_argv = prefix;
+            ro_argv.push(ro);
+            assert!(
+                !is_vcs_diagnostic_git_argv(ro_argv.iter().copied(), false),
+                "case {case}: read-only {ro:?} must not be diagnostic"
+            );
+            assert!(
+                !is_vcs_diagnostic_git_argv(ro_argv.iter().copied(), true),
+                "case {case}: read-only {ro:?} must not be diagnostic (ancestor=true)"
+            );
+        }
+    }
+}

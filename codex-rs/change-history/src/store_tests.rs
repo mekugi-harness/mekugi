@@ -888,3 +888,208 @@ fn mutate_workspace_records_uses_filtered_evidence_without_reloading() {
     );
     assert_eq!(outcome.affected_paths, vec!["notes.txt"]);
 }
+
+#[cfg(test)]
+mod bug_properties {
+    use super::*;
+    use crate::ChangeScope;
+    use crate::classify_change_scope;
+    use crate::expand_id_spec;
+    use crate::normalize_abs_path;
+    use crate::stream_name_from_index;
+    use pretty_assertions::assert_eq;
+    use std::path::PathBuf;
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn usize(&mut self, max: usize) -> usize {
+            (self.next_u64() as usize) % max
+        }
+    }
+
+    /// Property test for 40be45866d, d8162f5d51, 42160a176f: pure git worktree commands
+    /// (including quoted paths with spaces and global git flags) are always classified as
+    /// retained VCS diagnostics, whereas mixed commands with file writes never are.
+    #[test]
+    fn prop_vcs_diagnostic_worktree_with_quoted_paths() {
+        let mut rng = SplitMix64(0xd816_2f5d_5100_0001);
+        let ops = ["add", "remove", "move", "repair", "prune", "lock", "unlock"];
+        let paths = [
+            "'/tmp/my worktree'",
+            "\"/tmp/space dir/wt\"",
+            ".worktrees/feature-1",
+            "'../other dir/wt 2'",
+        ];
+
+        for case in 0..256 {
+            let op = ops[rng.usize(ops.len())];
+            let p = paths[rng.usize(paths.len())];
+            let prefix = if rng.usize(2) == 0 {
+                "git -C '/repo dir' "
+            } else {
+                "git "
+            };
+            let pure_script = format!("{prefix}worktree {op} {p}");
+            let pure_meta = ChangeMetadata {
+                thread_id: "thr-1".to_string(),
+                session_id: "sess-1".to_string(),
+                author: None,
+                turn_id: "turn-1".to_string(),
+                call_id: "call-1".to_string(),
+                source_kind: ChangeSourceKind::ShellWrite,
+                workspace_root: PathBuf::from("/repo"),
+                created_at: 1_700_000_000,
+                exit_code: Some(0),
+                summary: Some(pure_script.clone()),
+                claim_key: None,
+            };
+            assert!(
+                pure_meta.is_retained_vcs_diagnostic(),
+                "case {case}: expected VCS diagnostic for {pure_script:?}"
+            );
+
+            let mixed_script = format!("{pure_script} && echo hi > src/app.rs");
+            let mixed_meta = ChangeMetadata {
+                summary: Some(mixed_script.clone()),
+                ..pure_meta
+            };
+            assert!(
+                !mixed_meta.is_retained_vcs_diagnostic(),
+                "case {case}: mixed script with write wrongly classified as VCS diagnostic: {mixed_script:?}"
+            );
+        }
+    }
+
+    /// Property test for cd16b03357 & bbdaeca10b: FileSnapshot::is_binary and decode_text agree
+    /// on NUL bytes and invalid UTF-8 across arbitrary byte buffers.
+    #[test]
+    fn prop_binary_detection_and_decode_text_consistency() {
+        let mut rng = SplitMix64(0xcd16_b033_5700_0001);
+        for case in 0..256 {
+            let len = rng.usize(512) + 1;
+            let mut bytes = Vec::with_capacity(len);
+            let mode = rng.usize(3);
+            match mode {
+                0 => {
+                    for _ in 0..len {
+                        let c = (b'a' + (rng.usize(26) as u8)) as char;
+                        bytes.push(c as u8);
+                    }
+                    assert!(
+                        !FileSnapshot::is_binary(&bytes),
+                        "case {case}: valid ASCII flagged binary"
+                    );
+                    assert_eq!(
+                        FileSnapshot::decode_text(&bytes),
+                        Some(std::str::from_utf8(&bytes).unwrap()),
+                        "case {case}: decode_text failed on valid ASCII"
+                    );
+                }
+                1 => {
+                    bytes.resize(len, b'x');
+                    let pos = rng.usize(len);
+                    bytes[pos] = 0;
+                    assert!(
+                        FileSnapshot::is_binary(&bytes),
+                        "case {case}: NUL byte at {pos} not flagged binary"
+                    );
+                    assert!(
+                        FileSnapshot::decode_text(&bytes).is_none(),
+                        "case {case}: NUL byte decoded as text"
+                    );
+                }
+                _ => {
+                    bytes.extend_from_slice(&[0xff, 0xfe, 0x80, 0x81]);
+                    assert!(
+                        FileSnapshot::is_binary(&bytes),
+                        "case {case}: invalid UTF-8 not flagged binary"
+                    );
+                    assert!(
+                        FileSnapshot::decode_text(&bytes).is_none(),
+                        "case {case}: invalid UTF-8 decoded as text"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Property test for 271589d65d, fc18c2c941, d70ce40c4e: classify_change_scope partitions
+    /// workspace, session_tmp (ephemeral), and external paths without sibling prefix confusion;
+    /// normalize_abs_path is idempotent and eliminates dot segments.
+    #[test]
+    fn prop_scope_classification_and_path_normalization() {
+        let mut rng = SplitMix64(0xfc18_c2c9_4100_0001);
+        let segs = ["alpha", "beta", "src", "pkg", "nested", "mod"];
+
+        for case in 0..256 {
+            let ws_name = segs[rng.usize(segs.len())];
+            let ws = PathBuf::from(format!("/nonexistent_ws/{ws_name}"));
+            let stmp = PathBuf::from(format!("/nonexistent_ws/{ws_name}_tmp"));
+            let file = format!("{}/f_{case}.rs", segs[rng.usize(segs.len())]);
+
+            assert_eq!(
+                classify_change_scope(&ws.join(&file), &ws, Some(&stmp)),
+                ChangeScope::Workspace
+            );
+            assert_eq!(
+                classify_change_scope(&stmp.join(&file), &ws, Some(&stmp)),
+                ChangeScope::Ephemeral
+            );
+            let sibling = PathBuf::from(format!("/nonexistent_ws/{ws_name}2/{file}"));
+            assert_eq!(
+                classify_change_scope(&sibling, &ws, Some(&stmp)),
+                ChangeScope::External
+            );
+
+            let messy = PathBuf::from(format!("/a/./b/../{ws_name}/./{file}"));
+            let norm = normalize_abs_path(&messy);
+            assert_eq!(
+                normalize_abs_path(&norm),
+                norm,
+                "case {case}: normalize_abs_path not idempotent"
+            );
+            assert_eq!(norm, PathBuf::from(format!("/a/{ws_name}/{file}")));
+        }
+    }
+
+    /// Property test for 54ac317ab7: stream_name_from_index is injective across indices and
+    /// expand_id_spec expands valid ranges into exact sequential ChangeIds.
+    #[test]
+    fn prop_stream_names_injective_and_expand_id_spec_exact() {
+        let mut rng = SplitMix64(0x54ac_317a_b700_0001);
+        let mut seen = std::collections::HashSet::new();
+        for idx in 0..256 {
+            let name = stream_name_from_index(idx);
+            assert!(
+                seen.insert(name.clone()),
+                "duplicate stream name {name:?} at index {idx}"
+            );
+        }
+        for case in 0..200 {
+            let stream = stream_name_from_index(rng.usize(64));
+            let start = (rng.usize(50) + 1) as u64;
+            let len = (rng.usize(10) + 1) as u64;
+            let end = start + len - 1;
+            let first_id = ChangeId::new(&stream, start).expect("valid start id");
+            let last_id = ChangeId::new(&stream, end).expect("valid end id");
+            let spec = format!("{first_id}..{last_id}");
+            let expanded = expand_id_spec(&spec).expect("valid id range");
+            assert_eq!(
+                expanded.len(),
+                len as usize,
+                "case {case}: range length mismatch"
+            );
+            for (offset, id) in expanded.iter().enumerate() {
+                let want = ChangeId::new(&stream, start + offset as u64).expect("valid id");
+                assert_eq!(id, &want);
+            }
+        }
+    }
+}

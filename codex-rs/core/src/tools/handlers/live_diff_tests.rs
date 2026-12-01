@@ -454,3 +454,94 @@ fn code_mode_projector_finish_marks_in_flight_preview_complete() {
     assert!(finished.complete);
     assert!(finished.changes.contains_key(&cwd.join("b.txt")));
 }
+
+#[test]
+fn prop_live_diff_five_context_lines_and_counted_replace() {
+    let mut state: u64 = 0x32eb_ce0d_c400_0001;
+    let mut next_usize = |max: usize| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) as usize) % max
+    };
+
+    // Property test for 2830c437d8 & 32ebce0dc4:
+    // 1) An isolated single-line replacement surrounded by >= 5 lines on both sides
+    //    always includes at least 5 context lines above and below.
+    // 2) ReplaceCount::Limit(k) replaces exactly min(k, occurrences) matching lines.
+    for case in 0..128 {
+        let before_pad = next_usize(6) + 5;
+        let after_pad = next_usize(6) + 5;
+        let occurrences = next_usize(5) + 1;
+        let limit = next_usize(6) + 1;
+
+        let mut lines = Vec::new();
+        for i in 0..before_pad {
+            lines.push(format!("ctx_pre_{i}"));
+        }
+        for occ in 0..occurrences {
+            lines.push(format!("target_token_{occ} = old_val;"));
+            if occ + 1 < occurrences {
+                for j in 0..12 {
+                    lines.push(format!("gap_{occ}_{j}"));
+                }
+            }
+        }
+        for i in 0..after_pad {
+            lines.push(format!("ctx_post_{i}"));
+        }
+        let before = format!("{}\n", lines.join("\n"));
+
+        let change = EditKind::Replace(vec![ReplaceOp {
+            old: "old_val".to_string(),
+            new: "new_val".to_string(),
+            count: ReplaceCount::Limit(limit),
+        }])
+        .render(BaselineRef::Text(&before));
+
+        let FileChange::Update { unified_diff, .. } = change else {
+            panic!("case {case}: expected FileChange::Update");
+        };
+
+        let expected_replacements = limit.min(occurrences);
+        let removed_count = unified_diff
+            .lines()
+            .filter(|l| l.starts_with('-') && !l.starts_with("---"))
+            .count();
+        let added_count = unified_diff
+            .lines()
+            .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+            .count();
+        assert_eq!(
+            removed_count, expected_replacements,
+            "case {case} (occ={occurrences}, limit={limit}): removed line count mismatch in:\n{unified_diff}"
+        );
+        assert_eq!(
+            added_count, expected_replacements,
+            "case {case} (occ={occurrences}, limit={limit}): added line count mismatch in:\n{unified_diff}"
+        );
+
+        // Verify at least 5 leading context lines appear before the first replaced line.
+        let mut leading_ctx = 0usize;
+        let mut in_first_hunk = false;
+        for line in unified_diff.lines() {
+            if line.starts_with("@@ ") {
+                in_first_hunk = true;
+                continue;
+            }
+            if !in_first_hunk {
+                continue;
+            }
+            if line.starts_with(' ') {
+                leading_ctx += 1;
+            } else {
+                break;
+            }
+        }
+        assert!(
+            leading_ctx >= 5,
+            "case {case}: expected >= 5 leading context lines, got {leading_ctx} in:\n{unified_diff}"
+        );
+    }
+}

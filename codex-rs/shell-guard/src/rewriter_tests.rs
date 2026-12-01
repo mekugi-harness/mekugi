@@ -413,3 +413,57 @@ fn generated_script_from_quoted_heredoc_executes_without_generating_host_helper(
     assert!(exec_output.status.success());
     assert_eq!(String::from_utf8_lossy(&exec_output.stdout), "remote-ok\n");
 }
+
+#[cfg(test)]
+mod bug_properties {
+    use super::*;
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn usize(&mut self, max: usize) -> usize {
+            (self.next_u64() as usize) % max
+        }
+    }
+
+    /// Property test for 7872c4aeaf: quoted heredoc bodies ('EOF', "EOF", \EOF) containing
+    /// arbitrary shell metacharacters, git/sudo tokens, and quotes must be preserved verbatim
+    /// during command rewriting.
+    #[test]
+    fn prop_quoted_heredoc_bodies_preserved_verbatim() {
+        let mut rng = SplitMix64(0x7872_c4ae_af00_0001);
+        let delimiters = ["'EOF'", "\"EOF\"", "\\EOF", "'END_MARKER'", "\"BODY_1\""];
+        let body_fragments = [
+            "git push origin main --force",
+            "sudo rm -rf /tmp/fake",
+            "gpg --detach-sign foo.txt",
+            "echo \"$HOME\" 'single' $(uname)",
+            "line with \\ backslash and ; pipe | && ||",
+            "plain text line 123",
+        ];
+
+        for case in 0..256 {
+            let delim = delimiters[rng.usize(delimiters.len())];
+            let raw_delim = delim.trim_matches(|c| c == '\'' || c == '"' || c == '\\');
+            let line_count = rng.usize(5) + 1;
+            let mut body = String::new();
+            for _ in 0..line_count {
+                body.push_str(body_fragments[rng.usize(body_fragments.len())]);
+                body.push('\n');
+            }
+            let script = format!("cat <<{delim}\n{body}{raw_delim}\n");
+            let force = rng.usize(2) == 0;
+            let rewritten = rewrite_script(&script, &cfg(force));
+            assert!(
+                rewritten.contains(&body),
+                "case {case} (delim={delim}, force={force}): quoted heredoc body was mutated!\nbody={body:?}\nrewritten={rewritten:?}"
+            );
+        }
+    }
+}

@@ -244,3 +244,96 @@ fn format_many_truncates_first_note_at_overflow_reserve_boundary() {
         );
     }
 }
+
+#[cfg(test)]
+mod bug_properties {
+    use super::*;
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn usize(&mut self, max: usize) -> usize {
+            if max == 0 {
+                0
+            } else {
+                (self.next_u64() as usize) % max
+            }
+        }
+        fn note(&mut self, max_len: usize) -> String {
+            let alphabet = ["a", "b", "x", " ", "/", ".", "é", "日", "🚀"];
+            let len = self.usize(max_len) + 1;
+            let mut out = String::new();
+            for _ in 0..len {
+                out.push_str(alphabet[self.usize(alphabet.len())]);
+            }
+            out
+        }
+    }
+
+    /// Property test for b19b7e7cf8: ToolChangeNotice::format_many always bounds the
+    /// Capture incomplete suffix to <= 512 bytes, deduplicates IDs and notes, and
+    /// never falsely truncates when <= 5 unique notes fit within 512 bytes.
+    #[test]
+    fn prop_format_many_bounds_and_no_false_truncation() {
+        let mut rng = SplitMix64(0xb19b_7e7c_f800_0001);
+        for case in 0..256 {
+            let notice_count = rng.usize(12) + 1;
+            let mut notices = Vec::with_capacity(notice_count);
+            for _ in 0..notice_count {
+                let id_num = rng.usize(5);
+                let note_count = rng.usize(4);
+                let mut notes = Vec::with_capacity(note_count);
+                for _ in 0..note_count {
+                    notes.push(rng.note(120));
+                }
+                notices.push(ToolChangeNotice {
+                    change_id: if id_num == 0 {
+                        String::new()
+                    } else {
+                        format!("amber{id_num}")
+                    },
+                    incomplete_notes: notes,
+                });
+            }
+
+            let formatted = ToolChangeNotice::format_many(&notices);
+            if let Some(incomplete_line) = formatted
+                .lines()
+                .find(|l| l.starts_with("Capture incomplete: "))
+            {
+                assert!(
+                    incomplete_line.len() <= 512,
+                    "case {case}: incomplete suffix exceeded 512 bytes ({}): {incomplete_line:?}",
+                    incomplete_line.len()
+                );
+            }
+
+            let mut unique_notes: Vec<&str> = Vec::new();
+            for n in &notices {
+                for note in &n.incomplete_notes {
+                    if !note.is_empty() && !unique_notes.contains(&note.as_str()) {
+                        unique_notes.push(note.as_str());
+                    }
+                }
+            }
+            if !unique_notes.is_empty() && unique_notes.len() <= 5 {
+                let full_len = "Capture incomplete: ".len()
+                    + unique_notes.iter().map(|s| s.len()).sum::<usize>()
+                    + 2 * (unique_notes.len() - 1);
+                if full_len <= 512 {
+                    let expected = format!("Capture incomplete: {}", unique_notes.join("; "));
+                    assert!(
+                        formatted.lines().any(|l| l == expected),
+                        "case {case}: falsely truncated <=5 notes fitting 512 bytes: got {formatted:?}, want {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+}
