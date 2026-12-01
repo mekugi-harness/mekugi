@@ -346,12 +346,16 @@ func TestUISnapshotProjectCreateDeleteBatches(t *testing.T) {
 				}
 				facts := presentation.Facts{Seq: 1, Agent: "Main", Kind: "tool", Text: strings.Join(records, "\n\n")}
 				item := presentation.ItemContent{Facts: facts}
+				values := item.Values()
+				for i := range values {
+					values[i].EditTarget = "/repo/" + values[i].EditPath()
+				}
 				v := NewView()
 				v.Conversation = true
 				v.Painter.Theme = diffrender.DarkTheme
 				v.Clock = func() time.Time { return time.Unix(1000, 0) }
 				v.Update(&presentation.Publication{Entries: []presentation.Entry{
-					{Facts: facts, Values: item.Values()},
+					{Facts: facts, Values: values},
 					{Seq: 2, Agent: "Main", Kind: "text", Text: "Later text stays reachable"},
 				}}, Display{})
 				for _, expansion := range []uint8{0, 2} {
@@ -370,7 +374,7 @@ func TestUISnapshotProjectCreateDeleteBatches(t *testing.T) {
 						}
 					} else {
 						for i := range count {
-							if !slices.Contains(feed.Snippets, Snippet{Run: 1, Block: EditNavigationSnippet, Path: fmt.Sprintf("src/file%03d.go", i)}) {
+							if !slices.Contains(feed.Snippets, Snippet{Run: 1, Block: EditNavigationSnippet, Path: fmt.Sprintf("/repo/src/file%03d.go", i)}) {
 								t.Fatalf("file %d lost", i)
 							}
 						}
