@@ -62,7 +62,7 @@ func (c *nativeClient) acquirePrediction() {
 	frame := c.event.Frame
 	view := c.renderer.frame.View
 	turn := frame.Facts.PredictionTurn
-	if turn == "" || !c.notifications.focused || c.reattach != "" || c.attaching != "" ||
+	if turn == "" || !c.notifications.focused ||
 		c.renderer.terminal.Main.PredictionsDisabled || !view.Draft.Available ||
 		view.Main.ID != view.Input.ID || view.Main.ID != view.Displayed.ID ||
 		view.Questions.Call != nil || view.Approvals.Open || len(frame.Questions)+len(frame.Approvals) != 0 ||

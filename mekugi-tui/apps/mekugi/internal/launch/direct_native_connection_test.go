@@ -1004,9 +1004,13 @@ func TestDirectNativeForkPromptAndArchiveConfirmation(t *testing.T) {
 	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool { return ev.Frame.Facts.Busy })
 	open := func() *sessionpresentation.MenuView {
 		t.Helper()
-		send(sessionapi.NativeOperation{Command: new("/archive")})
+		res, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/archive")})
+		if err != nil {
+			t.Fatal(err)
+		}
 		ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
-			return ev.Frame.View.Menu != nil && ev.Frame.View.Menu.Kind == sessionpresentation.MenuArchive
+			return ev.Frame.View.Version.Revision >= res.Version.Revision &&
+				ev.Frame.View.Menu != nil && ev.Frame.View.Menu.Kind == sessionpresentation.MenuArchive
 		})
 		return ev.Frame.View.Menu
 	}
@@ -2150,8 +2154,10 @@ func TestDirectNativeUsageRateLimitsAndQueueRefresh(t *testing.T) {
 		}
 	}
 
-	// Initial bootstrap calls account/rateLimits/read and populates Caption.Limits.
-	ev := drain()
+	// Initial bootstrap calls account/rateLimits/read asynchronously and populates Caption.Limits.
+	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.View.Caption.Limits) == 2
+	})
 	if len(ev.Frame.View.Caption.Limits) != 2 || ev.Frame.View.Caption.Limits[0].Label != "5h" || ev.Frame.View.Caption.Limits[0].Used != 12 || ev.Frame.View.Caption.Limits[1].Label != "weekly" || ev.Frame.View.Caption.Limits[1].Used != 21 {
 		t.Fatalf("expected 5h (12%%) and weekly (21%%) caption limits, got %+v", ev.Frame.View.Caption.Limits)
 	}

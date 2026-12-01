@@ -756,6 +756,7 @@ func (c *directNativeConnection) handleApproval(ctx context.Context, intent sess
 	}
 	delete(c.requests, intent.Request)
 	c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return id == intent.Request })
+	c.releaseIdleChildSubscriptionLocked(req.threadID)
 	c.publishLocked()
 	c.mu.Unlock()
 
@@ -826,6 +827,7 @@ func (c *directNativeConnection) handleAnswers(ctx context.Context, in sessionap
 	}
 	delete(c.requests, in.Call)
 	c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return id == in.Call })
+	c.releaseIdleChildSubscriptionLocked(req.threadID)
 	c.publishLocked()
 	c.mu.Unlock()
 
@@ -854,6 +856,7 @@ func (c *directNativeConnection) handleDisplay(ctx context.Context, intent sessi
 		return nil
 	}
 	c.mu.Lock()
+	c.displayGen++
 	c.displayedThread = intent.Thread.ID
 	if intent.Thread.Caller != "" {
 		c.threadCallers[intent.Thread.ID] = intent.Thread.Caller
@@ -862,13 +865,105 @@ func (c *directNativeConnection) handleDisplay(ctx context.Context, intent sessi
 		c.inputThread = intent.Thread.ID
 	}
 	c.publishLocked()
+	c.signalDisplayLocked()
 	c.mu.Unlock()
-	// Drive Herdr/Agents/Saved Changes panels from the attached frontend's selection.
-	go func(threadID string) {
-		c.reloadThreadTranscript(c.ctx, threadID)
-		c.requestChanges(threadID)
-	}(intent.Thread.ID)
 	return nil
+}
+
+func (c *directNativeConnection) displayLoop() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.displayPending:
+			c.syncDisplayedThread()
+		}
+	}
+}
+
+func (c *directNativeConnection) syncDisplayedThread() {
+	c.mu.Lock()
+	target := c.displayedThread
+	gen := c.displayGen
+	mainID := c.mainThread
+	sideID := c.sideThread
+	isChild := target != "" && target != mainID && target != sideID
+	alreadySubscribed := isChild && c.subscribedChildren[target]
+	childLoaded := isChild && c.threadMeta[target].loaded
+	activeInput := !isChild && target != "" && c.activeTurnForLocked(target) != ""
+	var unsubscribe []string
+	for id := range c.subscribedChildren {
+		if id == mainID || id == sideID || (id != target && !c.hasPendingRequestForThreadLocked(id)) {
+			unsubscribe = append(unsubscribe, id)
+		}
+	}
+	c.mu.Unlock()
+
+	for _, id := range unsubscribe {
+		_ = c.wire.Call(c.ctx, "thread/unsubscribe", map[string]any{"threadId": id}, nil)
+		c.mu.Lock()
+		delete(c.subscribedChildren, id)
+		c.mu.Unlock()
+	}
+	if target == "" {
+		return
+	}
+	c.mu.Lock()
+	stale := c.displayGen != gen || c.displayedThread != target
+	c.mu.Unlock()
+	if stale {
+		return
+	}
+	switch {
+	case isChild && childLoaded && !alreadySubscribed:
+		c.subscribeChildThread(c.ctx, target, gen)
+	case isChild && alreadySubscribed:
+		// Already subscribed and receiving live notifications on c.wire.
+	case !activeInput:
+		c.reloadThreadTranscriptIfCurrent(c.ctx, target, gen)
+	}
+	c.requestChanges(target)
+}
+
+func (c *directNativeConnection) releaseIdleChildSubscriptionLocked(threadID string) {
+	if threadID != "" && threadID != c.displayedThread && c.subscribedChildren[threadID] && !c.hasPendingRequestForThreadLocked(threadID) {
+		c.signalDisplayLocked()
+	}
+}
+
+func (c *directNativeConnection) subscribeChildThread(ctx context.Context, threadID string, gen uint64) {
+	var resp directThreadStartResponse
+	if err := c.wire.Call(ctx, "thread/resume", map[string]any{"threadId": threadID}, &resp); err != nil {
+		c.mu.Lock()
+		if meta, ok := c.threadMeta[threadID]; ok {
+			meta.loaded = false
+			c.threadMeta[threadID] = meta
+		}
+		current := c.displayedThread == threadID
+		c.mu.Unlock()
+		if current {
+			c.reloadThreadTranscriptIfCurrent(ctx, threadID, gen)
+		}
+		return
+	}
+	c.mu.Lock()
+	if c.subscribedChildren == nil {
+		c.subscribedChildren = make(map[string]bool)
+	}
+	isStillChild := threadID != c.mainThread && threadID != c.sideThread
+	if isStillChild {
+		c.subscribedChildren[threadID] = true
+	}
+	c.observeThreadMetaLocked(threadID, resp.Thread, resp.Model, resp.ReasoningEffort, resp.ServiceTier, resp.Cwd, true)
+	c.applyThreadUsageLocked(threadID, resp.Thread.TokenUsage)
+	c.observeThreadSkillsLocked(threadID, resp.Thread.Extra.Skills)
+	if c.displayedThread == threadID {
+		c.hydrateThreadTurnsLocked(threadID, resp.Thread.Turns)
+		c.publishLocked()
+	} else if isStillChild {
+		c.signalDisplayLocked()
+	}
+	c.mu.Unlock()
 }
 
 const resumeHyphenatedUUID = `[[:xdigit:]]{8}(?:-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}`

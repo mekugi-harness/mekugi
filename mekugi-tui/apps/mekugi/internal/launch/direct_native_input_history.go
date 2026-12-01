@@ -20,7 +20,7 @@ func (c *directNativeConnection) refreshInputHistory(ctx context.Context, thread
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.mainThread != thread {
+	if c.ctx.Err() != nil || c.closed || c.mainThread != thread {
 		return
 	}
 	if err != nil {

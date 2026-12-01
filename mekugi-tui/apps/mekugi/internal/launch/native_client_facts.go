@@ -11,9 +11,6 @@ import (
 )
 
 func (c *nativeClient) writeTerminalStatus(now time.Time) {
-	if c.runtime != nil && c.runtime.active != c {
-		return
-	}
 	if c.event.Attachment == "" || c.event.Frame.View.Main.ID == "" || c.event.Frame.View.ReadOnly == sessionpresentation.Replay {
 		c.notifications.clearTerminalStatus(&c.feedback)
 		return

@@ -23,9 +23,8 @@ type nativeClientRenderer struct {
 	views          terminalsession.Views
 	frame          sessionapi.NativeFrame
 	attachment     uint64
-	noticeClaim    string
-	noticeRows     map[uint64]bool
-	switchingAgent bool
+	noticeClaim string
+	noticeRows  map[uint64]bool
 }
 
 func (c *nativeClientRenderer) update(frame sessionapi.NativeFrame, draft conversation.DraftView, prompt conversation.PromptDraftView, now time.Time) {
@@ -167,12 +166,8 @@ func (c *nativeClientRenderer) render(ctx context.Context, out io.Writer, now ti
 	u := c.terminal
 	u.Live.Tick(now)
 	in := u.FrameInput(now, version)
-	if family := c.frame.Family; family != nil {
-		in.FamilyRoot = family.Root
-	}
 	in.FileLinks = c.frame.FileLinks
 	in.NoticeEntries = c.frame.NoticeEntries
-	in.SwitchingAgent = c.switchingAgent
 	frame, err := u.Frame.Render(ctx, in)
 	if err != nil || len(frame.Demands) > 0 {
 		return frame, err

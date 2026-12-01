@@ -139,16 +139,8 @@ func (c *nativeClient) drainInput() {
 
 func (c *nativeClient) dispatch(event terminalsession.Input) {
 	c.dirty = true
-	if event.Kind == terminalsession.PasteStart && c.runtime != nil {
-		c.runtime.pasteOwner = c
-	}
 	if event.Kind == terminalsession.PasteEnd {
-		defer func() {
-			c.pasteEditor = nil
-			if c.runtime != nil && c.runtime.pasteOwner == c {
-				c.runtime.pasteOwner = nil
-			}
-		}()
+		defer func() { c.pasteEditor = nil }()
 	}
 	if pending := c.selection; pending != nil && event.Kind != terminalsession.ColorInput && event.Kind != terminalsession.FocusInput {
 		if event.Kind == terminalsession.KeyInput && event.Text == "\x1b" {
@@ -172,9 +164,6 @@ func (c *nativeClient) dispatch(event terminalsession.Input) {
 	}
 	u := c.renderer.terminal
 	in := u.FrameInput(time.Now(), mekugiVersion())
-	if family := c.event.Frame.Family; family != nil {
-		in.FamilyRoot = family.Root
-	}
 	for effect := range in.Dispatch(&u.Interaction, event) {
 		switch {
 		case effect.Focused != nil:
@@ -239,11 +228,7 @@ func (c *nativeClient) dispatch(event terminalsession.Input) {
 		case effect.Command != nil:
 			c.enqueue(sessionapi.NativeOperation{Command: effect.Command}, nil, nil)
 		case effect.Display != nil:
-			thread := effect.Display.Thread
-			if family := c.event.Frame.Family; family != nil && thread.ID == c.event.Frame.View.Main.ID {
-				thread = sessionpresentation.Thread{ID: family.Root, Caller: "/root"}
-			}
-			c.displayThread(thread)
+			c.displayThread(effect.Display.Thread)
 		case effect.Roster != nil:
 			if c.renderer.terminal != nil {
 				for _, row := range c.renderer.terminal.Agents.Roster() {
@@ -388,17 +373,6 @@ func (c *nativeClient) details(version sessionpresentation.Version, request sess
 			return
 		}
 	}
-	if family := c.event.Frame.Family; family != nil && c.runtime != nil && request.Displayed.ID != c.event.Frame.View.Main.ID {
-		destination := request.Displayed.ID
-		if destination != family.Root && !slices.Contains(family.Threads, destination) {
-			destination = family.Root
-		}
-		if destination != c.event.Frame.View.Main.ID {
-			c.displayThread(sessionpresentation.Thread{ID: destination})
-			c.attachOperation = &sessionapi.NativeOperation{Details: &request}
-			return
-		}
-	}
 	if request.Displayed.ID == c.event.Frame.View.Main.ID {
 		request.Agent = false
 		if request.Kind == sessionapi.NativeSkillDetails {
@@ -407,7 +381,7 @@ func (c *nativeClient) details(version sessionpresentation.Version, request sess
 	}
 	target := c.event.Target()
 	target.Version = version
-	c.calls = append(c.calls, &nativeClientCall{owner: c, target: target, operation: sessionapi.NativeOperation{Details: &request}})
+	c.calls = append(c.calls, &nativeClientCall{target: target, operation: sessionapi.NativeOperation{Details: &request}})
 }
 
 func (c *nativeClient) continueKey(next terminalsession.KeyContinuation) {

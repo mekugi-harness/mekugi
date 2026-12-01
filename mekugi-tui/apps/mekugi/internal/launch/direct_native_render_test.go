@@ -158,7 +158,10 @@ func TestDirectNativeProjectsIntoTerminalSessionFrame(t *testing.T) {
 			}
 		}`),
 	})
-	ev := drain()
+	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.View.Caption.Limits) == 2 && ev.Frame.View.Caption.CostKnown &&
+			ev.Frame.Family != nil && ev.Frame.Review != nil && len(ev.Frame.Main.Entries) > 0
+	})
 
 	// Feed the projected NativeFrame through the real nativeClientRenderer + terminalsession.Frame.Render pipeline.
 	views, err := composition.NativeRenderer(false)
@@ -173,9 +176,6 @@ func TestDirectNativeProjectsIntoTerminalSessionFrame(t *testing.T) {
 	renderFrame := func(frame sessionapi.NativeFrame) (string, []activity.OutputDemand) {
 		renderer.update(frame, conversation.DraftView{}, conversation.PromptDraftView{}, now)
 		in := terminal.FrameInput(now, "0.172.0")
-		if frame.Family != nil {
-			in.FamilyRoot = frame.Family.Root
-		}
 		rendered, err := terminal.Frame.Render(ctx, in)
 		if err != nil {
 			t.Fatalf("Frame.Render: %v", err)
@@ -648,6 +648,7 @@ func TestUISnapshotNativeAgentMail(t *testing.T) {
 		}
 		return jsontext.Value(`{"thread":{"id":"thr-main","turns":[{"id":"turn-1","items":[` + shell + "," + reply + "," + mainReply + `]}]}}`)
 	}
+	f.server.overrides["thread/resume"] = f.server.overrides["thread/read"]
 	f.server.mu.Unlock()
 	f.send(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{
 		Thread: sessionpresentation.Thread{ID: "thr-worker", Caller: "/root/worker"},
@@ -791,8 +792,13 @@ func TestUISnapshotDirectNativeProjection(t *testing.T) {
 		}
 	}
 	conn.publishLocked()
+	pinnedRev := conn.revision
 	conn.mu.Unlock()
-	ev := drain()
+	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Version.Revision >= pinnedRev &&
+			len(ev.Frame.View.Caption.Limits) == 2 && ev.Frame.View.Caption.CostKnown &&
+			ev.Frame.Family != nil && ev.Frame.Review != nil && len(ev.Frame.Main.Entries) > 0
+	})
 
 	views, err := composition.NativeRenderer(false)
 	if err != nil {
@@ -805,9 +811,6 @@ func TestUISnapshotDirectNativeProjection(t *testing.T) {
 	renderFrame := func(frame sessionapi.NativeFrame) string {
 		renderer.update(frame, conversation.DraftView{}, conversation.PromptDraftView{}, now)
 		in := terminal.FrameInput(now, "0.172.0")
-		if frame.Family != nil {
-			in.FamilyRoot = frame.Family.Root
-		}
 		rendered, err := terminal.Frame.Render(ctx, in)
 		if err != nil {
 			t.Fatalf("Frame.Render: %v", err)
@@ -821,9 +824,6 @@ func TestUISnapshotDirectNativeProjection(t *testing.T) {
 			ev = drain()
 			renderer.update(ev.Frame, conversation.DraftView{}, conversation.PromptDraftView{}, now)
 			in = terminal.FrameInput(now, "0.172.0")
-			if ev.Frame.Family != nil {
-				in.FamilyRoot = ev.Frame.Family.Root
-			}
 			rendered, err = terminal.Frame.Render(ctx, in)
 			if err != nil {
 				t.Fatalf("Frame.Render after hydration: %v", err)

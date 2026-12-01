@@ -3,7 +3,6 @@ package launch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -29,27 +28,19 @@ const (
 	nativeCallLanes
 )
 
-// The physical terminal has one active interaction. Its source interaction stays
-// alive while an admitted request or its retained consequences are unsettled.
-// Request lanes and input admission belong to each interaction, so a retained
-// source cannot block input in another thread.
+// The physical terminal owns one active native client over one app-server
+// connection. Independent call lanes keep navigation, observation, and input
+// admission from blocking each other.
 type nativeClientRuntime struct {
-	previews       imagePreviews
-	ctx            context.Context
-	active         *nativeClient
-	owners         []*nativeClient
-	messages       chan nativeClientMessage
-	results        chan *nativeClientCall
-	reattached     chan nativeClientReattached
-	clipboardOwner *nativeClient
-	pasteOwner     *nativeClient
-	editors        map[[2]string]*composer.Editor
-	images         map[string]bool
-	unknown        []nativeUnknownInput
+	previews imagePreviews
+	ctx      context.Context
+	active   *nativeClient
+	messages chan nativeClientMessage
+	results  chan *nativeClientCall
+	editors  map[[2]string]*composer.Editor
 }
 
 type nativeClientMessage struct {
-	owner       *nativeClient
 	event       *sessionapi.NativeEvent
 	clipboard   *nativeClipboardResult
 	restoration *nativeRestoredEffect
@@ -57,15 +48,9 @@ type nativeClientMessage struct {
 }
 
 func (r *nativeClientRuntime) decode(key byte, now time.Time) {
-	owner := r.active
-	if r.pasteOwner != nil {
-		owner = r.pasteOwner
-	}
-	if event := owner.renderer.terminal.Decoder.Feed(key, now); event.Kind != terminalsession.NoInput {
-		if event.Kind == terminalsession.PasteStart {
-			r.pasteOwner = owner
-		}
-		owner.queueInput(event)
+	c := r.active
+	if event := c.renderer.terminal.Decoder.Feed(key, now); event.Kind != terminalsession.NoInput {
+		c.queueInput(event)
 	}
 }
 
@@ -122,19 +107,13 @@ func (r *nativeClientRuntime) start(c *nativeClient, stdout *os.File) {
 	c.notifications.out, c.notifications.focused = stdout, true
 	c.ownedImages = make(map[string]bool)
 	c.readStream(c.connection)
-	r.owners = append(r.owners, c)
 }
 
 func (r *nativeClientRuntime) deliver(message nativeClientMessage) error {
-	c := message.owner
+	c := r.active
 	switch {
 	case message.event != nil:
-		previous := c.event.Frame.View.Status.Feedback
 		c.accept(*message.event)
-		if feedback := c.event.Frame.View.Status.Feedback; c != r.active && feedback.Alert && feedback.Text != "" && feedback != previous {
-			r.active.feedback.Set(fmt.Sprintf("Session %s: %s", c.event.Frame.View.Main.ID, feedback.Text), true, time.Now())
-			r.active.refresh(time.Now())
-		}
 	case message.clipboard != nil:
 		c.clipboardResult(*message.clipboard)
 	case message.restoration != nil:
@@ -144,18 +123,11 @@ func (r *nativeClientRuntime) deliver(message nativeClientMessage) error {
 		if errors.Is(err, io.EOF) {
 			err = errors.New("native server connection closed")
 		}
-		if c == r.active {
-			if outcome, ok := errors.AsType[*sessionapi.NativeExit](err); ok && outcome.Code == 0 {
-				c.quit = true
-				return nil
-			}
-			return err
+		if outcome, ok := errors.AsType[*sessionapi.NativeExit](err); ok && outcome.Code == 0 {
+			c.quit = true
+			return nil
 		}
-		r.closeOwner(c)
-		if outcome, ok := errors.AsType[*sessionapi.NativeExit](err); !ok || outcome.Code != 0 {
-			r.active.feedback.Set(fmt.Sprintf("Session %s: %v", c.event.Frame.View.Main.ID, err), true, time.Now())
-			r.active.refresh(time.Now())
-		}
+		return err
 	}
 	return nil
 }
@@ -181,57 +153,38 @@ func (c *nativeClient) inputAvailable() bool {
 
 func (r *nativeClientRuntime) schedule() {
 	c := r.active
-	if c.reattach != "" && c.attaching == "" {
-		var retained *nativeClient
-		for _, owner := range r.owners {
-			if owner != c && !owner.closed && owner.event.Frame.View.Main.ID == c.reattach {
-				retained = owner
-				break
-			}
-		}
-		if retained != nil {
-			c.reattach = ""
-			r.activate(retained)
-			c = retained
-		} else {
-			c.attachDestination(c.ctx, r.reattached)
-		}
+	if c.closed {
+		return
 	}
 	if c.request(nativeAcquisitionCall) == nil && !slices.ContainsFunc(c.calls, func(call *nativeClientCall) bool { return nativeCallLane(call.operation) == nativeAcquisitionCall }) {
 		c.acquireCompletion()
 	}
 	c.acquirePrediction()
-	for _, owner := range r.owners {
-		if owner.closed {
+	for i := 0; i < len(c.calls); {
+		call := c.calls[i]
+		lane := nativeCallLane(call.operation)
+		input := lane == nativeInputCall || call.operation.Composer != nil
+		if c.requests[lane] != nil || input && slices.ContainsFunc(c.requests[:], func(pending *nativeClientCall) bool {
+			return pending != nil && (nativeCallLane(pending.operation) == nativeInputCall || pending.operation.Composer != nil)
+		}) {
+			i++
 			continue
 		}
-		for i := 0; i < len(owner.calls); {
-			call := owner.calls[i]
-			lane := nativeCallLane(call.operation)
-			input := lane == nativeInputCall || call.operation.Composer != nil
-			if owner.requests[lane] != nil || input && slices.ContainsFunc(owner.requests[:], func(pending *nativeClientCall) bool {
-				return pending != nil && (nativeCallLane(pending.operation) == nativeInputCall || pending.operation.Composer != nil)
-			}) {
-				i++
-				continue
-			}
-			owner.calls = slices.Delete(owner.calls, i, i+1)
-			call.owner = owner
-			owner.requests[lane] = call
-			r.send(call, call.operation)
-		}
+		c.calls = slices.Delete(c.calls, i, i+1)
+		c.requests[lane] = call
+		r.send(call, call.operation)
 	}
 }
 
 func (r *nativeClientRuntime) send(call *nativeClientCall, operation sessionapi.NativeOperation) {
-	owner := call.owner
-	ctx, cancel := context.WithCancel(owner.ctx)
+	c := r.active
+	ctx, cancel := context.WithCancel(c.ctx)
 	call.cancel, call.complete = cancel, false
 	if operation.Preferences != nil {
 		call.preferenceWritten = make(chan struct{})
 	}
-	connection := owner.connection
-	owner.workers.Go(func() {
+	connection := c.connection
+	c.workers.Go(func() {
 		defer cancel()
 		call.result, call.err = connection.Send(ctx, call.target, operation)
 		if call.preferenceWritten != nil {
@@ -239,165 +192,62 @@ func (r *nativeClientRuntime) send(call *nativeClientCall, operation sessionapi.
 		}
 		select {
 		case r.results <- call:
-		case <-owner.ctx.Done():
+		case <-c.ctx.Done():
 		}
 	})
 }
 
 func (r *nativeClientRuntime) settle() {
-	for _, owner := range r.owners {
-		for lane, call := range owner.requests {
-			if call == nil || !call.complete {
-				continue
-			}
-			c := call.owner
-			version := c.event.Frame.View.Version
-			settled := call.discard || call.err != nil || version.Attachment == call.result.Version.Attachment && version.Revision >= call.result.Version.Revision
-			if call.operation.Output != nil && call.err == nil && !call.hydrated && !call.discard {
-				// Only a delivered catch-up marker permits read reacquisition. Read
-				// one unresolved identity at a time so a large batch cannot repeatedly
-				// evict its own earlier results. Keep the original call and callback.
-				if settled && call.reacquire && (call.outputLost || call.reading != nil && !slices.Contains(call.unresolved, *call.reading)) {
-					call.reading = new(call.unresolved[0])
-					call.outputLost = false
-					operation := call.operation
-					output := *operation.Output
-					output.Demands = []activity.OutputDemand{*call.reading}
-					operation.Output = &output
-					r.send(call, operation)
-				}
-				settled = false
-			}
-			if !settled {
-				continue
-			}
-			owner.requests[lane] = nil
-			if call.discard {
-				call.err = nil
-			}
-			if call.after != nil {
-				call.after(call.err)
-			}
-			if call.err != nil {
-				c.feedback.Set(call.err.Error(), true, time.Now())
-				if c != r.active {
-					r.active.feedback.Set(fmt.Sprintf("Session %s: %v", c.event.Frame.View.Main.ID, call.err), true, time.Now())
-					r.active.refresh(time.Now())
-				}
-			} else {
-				if receipt := call.operation.Receipt; receipt != nil {
-					c.ackEffect = max(c.ackEffect, receipt.Effect)
-				}
-				if call.next != nil {
-					// The continuation consumes the originating editor, even when an
-					// independent display request has selected another input meanwhile.
-					c.withInput(call.nextInput, call.nextView, call.nextEditor, func() { c.continueKey(*call.next) })
-				}
-			}
-			c.refresh(time.Now())
+	c := r.active
+	for lane, call := range c.requests {
+		if call == nil || !call.complete {
+			continue
 		}
-	}
-}
-
-func (c *nativeClient) effectsSettled() bool {
-	return !c.event.Frame.PendingEffects && len(c.prompts.submitted) == 0 && c.restoration == nil && !slices.ContainsFunc(c.event.Frame.Effects, func(effect sessionapi.NativeEffect) bool { return effect.ID > c.ackEffect })
-}
-
-func (r *nativeClientRuntime) activate(c *nativeClient) {
-	previous := r.active
-	previous.notifications.clearTerminalStatus(&previous.feedback)
-	previous.notifications.focused = false
-	previous.stagePreferences(true)
-	// Hydration belongs to a painted source, not to the terminal's control path.
-	// An unpainted source can reacquire it when selected again.
-	dependent := previous.selection != nil && len(previous.selection.input) != 0
-	if !dependent {
-		previous.selection = nil
-	}
-	if call := previous.request(nativeObservationCall); call != nil && call.operation.Output != nil && !dependent {
-		call.discard = true
-		call.cancel()
-	}
-	previous.calls = slices.DeleteFunc(previous.calls, func(call *nativeClientCall) bool {
-		if call.operation.Output == nil || dependent {
-			return false
+		version := c.event.Frame.View.Version
+		settled := call.discard || call.err != nil || version.Attachment == call.result.Version.Attachment && version.Revision >= call.result.Version.Revision
+		if call.operation.Output != nil && call.err == nil && !call.hydrated && !call.discard {
+			// Only a delivered catch-up marker permits read reacquisition. Read
+			// one unresolved identity at a time so a large batch cannot repeatedly
+			// evict its own earlier results. Keep the original call and callback.
+			if settled && call.reacquire && (call.outputLost || call.reading != nil && !slices.Contains(call.unresolved, *call.reading)) {
+				call.reading = new(call.unresolved[0])
+				call.outputLost = false
+				operation := call.operation
+				output := *operation.Output
+				output.Demands = []activity.OutputDemand{*call.reading}
+				operation.Output = &output
+				r.send(call, operation)
+			}
+			settled = false
+		}
+		if !settled {
+			continue
+		}
+		c.requests[lane] = nil
+		if call.discard {
+			call.err = nil
 		}
 		if call.after != nil {
-			call.after(nil)
+			call.after(call.err)
 		}
-		return true
-	})
-	r.active = c
-	if operation := previous.attachOperation; operation != nil {
-		previous.attachOperation = nil
-		if operation.Details != nil {
-			c.details(c.event.Frame.View.Version, *operation.Details)
-		} else if operation.Display != nil {
-			operation.Display.Version = c.event.Frame.View.Version
-			c.enqueue(*operation, nil, nil)
+		if call.err != nil {
+			c.feedback.Set(call.err.Error(), true, time.Now())
+		} else {
+			if receipt := call.operation.Receipt; receipt != nil {
+				c.ackEffect = max(c.ackEffect, receipt.Effect)
+			}
+			if call.next != nil {
+				// The continuation consumes the originating editor, even when an
+				// independent display request has selected another input meanwhile.
+				c.withInput(call.nextInput, call.nextView, call.nextEditor, func() { c.continueKey(*call.next) })
+			}
 		}
+		c.refresh(time.Now())
 	}
-	r.previews.reset()
-	c.renderer.terminal.Frame.Images = previous.renderer.terminal.Frame.Images
-	if previous.event.Frame.Family != nil && c.event.Frame.Family != nil && previous.event.Frame.Family.Root == c.event.Frame.Family.Root {
-		from, to := previous.renderer.terminal, c.renderer.terminal
-		layout := to.Shell.Preferences(to.Main)
-		current := from.Shell.Preferences(from.Main)
-		layout.Focus, layout.Split, layout.DiffOpen, layout.NavigatorColumns = current.Focus, current.Split, current.DiffOpen, current.NavigatorColumns
-		to.Shell.RestorePreferences(layout, to.Main)
-		// Keep the open sheet across family navigation, without saving it.
-		if from.Focus == 3 {
-			to.Shell.Select(3)
-		}
-	}
-	c.notifications.focused = true
-	c.enqueue(sessionapi.NativeOperation{Focused: new(true)}, nil, nil)
-	c.renderer.terminal.Frame.Rows = nil
-	c.refresh(time.Now())
 }
 
-func (r *nativeClientRuntime) reattach(result nativeClientReattached, stdout *os.File) {
-	c := result.owner
-	// Repeating the same selection does not supersede its in-flight view.
-	if c.reattach == c.attaching {
-		c.reattach = ""
-	}
-	if c.closed || c != r.active || c.reattach != "" {
-		c.attaching = ""
-		if result.connection != nil {
-			result.connection.Close()
-		}
-		if c.reattach == c.event.Frame.View.Main.ID {
-			c.reattach = ""
-		}
-		return
-	}
-	next := c.applyReattachment(result)
-	if next == nil {
-		return
-	}
-	r.start(next, stdout)
-	next.accept(result.event)
-	r.activate(next)
-}
-
-func (r *nativeClientRuntime) retire() {
-	for _, c := range r.owners {
-		if c == r.active || c == r.pasteOwner || c.closed || c.attaching != "" || c.handoff != nil || c.clipboardPending || len(c.calls) != 0 || !c.effectsSettled() {
-			continue
-		}
-		if len(c.event.Frame.Questions) > 0 || len(c.event.Frame.Approvals) > 0 {
-			continue
-		}
-		if slices.ContainsFunc(c.requests[:], func(call *nativeClientCall) bool { return call != nil }) {
-			continue
-		}
-		r.closeOwner(c)
-	}
-	r.owners = slices.DeleteFunc(r.owners, func(c *nativeClient) bool { return c.closed && c != r.pasteOwner })
-}
-
-func (r *nativeClientRuntime) closeOwner(c *nativeClient) {
+func (r *nativeClientRuntime) close() {
+	c := r.active
 	if c.closed {
 		return
 	}
@@ -406,32 +256,10 @@ func (r *nativeClientRuntime) closeOwner(c *nativeClient) {
 	c.connection.Close()
 	c.workers.Wait()
 	c.finishPendingCalls()
-	if r.clipboardOwner == c {
-		r.clipboardOwner = nil
-	}
 	c.renderer.terminal.Diff.Close()
 	c.renderer.terminal.Prompts.Secret = composer.Editor{}
 	c.secrets, c.prompts = nil, nativeClientPrompts{}
 	for path := range c.ownedImages {
-		r.images[path] = true
-	}
-	r.unknown = append(r.unknown, c.unknown...)
-	c.unknown = nil
-}
-
-func (r *nativeClientRuntime) close() {
-	for _, c := range r.owners {
-		r.closeOwner(c)
-	}
-	select {
-	case result := <-r.reattached:
-		if result.connection != nil {
-			result.connection.Close()
-		}
-	default:
-	}
-	r.active.unknown = append(r.active.unknown, r.unknown...)
-	for path := range r.images {
 		_ = os.Remove(path)
 	}
 }

@@ -513,8 +513,7 @@ func startDirectNativeAppServerUI(t *testing.T, ctx context.Context, cmd *exec.C
 	}
 	return socketPath, func() error {
 		defer conn.Close()
-		_, err := client.run(ctx, stdin, stdout)
-		return err
+		return client.run(ctx, stdin, stdout)
 	}, nil
 }
 
