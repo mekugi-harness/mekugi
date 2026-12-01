@@ -172,15 +172,6 @@ func (s *execSourceScope) pythonText(node *sitter.Node, depth int) bool {
 	return name == "replace" && s.pythonText(function.ChildByFieldName("object"), depth+1)
 }
 
-func execPythonScope(input execProviderInput) execProviderResult {
-	source, script, argv, reason := execProgramSource(input)
-	if reason != "" {
-		return execProviderResult{open: true, reason: reason}
-	}
-	input.pythonArgv = argv
-	return inspectExecSource(input, source, script, sourceparse.Python, true)
-}
-
 // Keep imported operation provenance separate from basename aliases used for
 // path derivation. A local function called replace is not os.replace.
 func (s *execSourceScope) pythonName(node *sitter.Node) string {
