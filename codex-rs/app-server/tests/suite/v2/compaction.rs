@@ -49,6 +49,7 @@ use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_features::Feature;
 use codex_protocol::protocol::ContextResetStatus;
+use codex_protocol::protocol::ReloadSelection;
 use codex_utils_absolute_path::test_support::PathExt;
 use codex_utils_path_uri::LegacyAppPathString;
 use core_test_support::responses;
@@ -1164,6 +1165,83 @@ reminder_at_remaining_tokens = []
     .await??;
     assert_eq!(accepted.status, ContextResetStatus::Accepted);
     assert_eq!(accepted.request_id, "failed-reset");
+    let outcome =
+        expect_failed_reset(&mut mcp, accepted, CodexErrorInfo::SessionBudgetExceeded).await?;
+    assert_retained_reset_outcome(mcp, home.path(), &outcome).await
+}
+
+#[tokio::test]
+async fn manual_reset_reload_failure_is_retained() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let home = TempDir::new()?;
+    responses::mount_response_once(
+        &server,
+        responses::sse_response(responses::sse(vec![responses::ev_completed("seed")])),
+    )
+    .await;
+    compaction_config(&server.uri(), 1_000_000).write(home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .build_initialized()
+        .await?;
+    // An explicit empty selection lets reset start, but a file reload needs an environment.
+    let id = mcp
+        .send_thread_start_request(ThreadStartParams {
+            model: Some("mock-model".to_string()),
+            environments: Some(Vec::new()),
+            ..Default::default()
+        })
+        .await?;
+    let ThreadStartResponse { thread, .. } =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let thread_id = thread.id;
+    name_compaction_fixture(&mut mcp, &thread_id).await?;
+    send_turn_and_wait(&mut mcp, &thread_id, "seed retained history").await?;
+    mcp.clear_message_buffer();
+
+    let id = mcp
+        .send_thread_compact_start_request(ThreadCompactStartParams {
+            mode: None,
+            context_reset_request_id: Some("failed-reload".to_string()),
+            reload: Some(ReloadSelection {
+                sources: vec!["@selected.txt".to_string()],
+            }),
+            thread_id,
+        })
+        .await?;
+    let _: ThreadCompactStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let accepted: ContextReset = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("thread/contextReset"),
+    )
+    .await??;
+    assert_eq!(accepted.status, ContextResetStatus::Accepted);
+    assert_eq!(accepted.request_id, "failed-reload");
+    let started = wait_for_context_compaction_started(&mut mcp).await?;
+    assert_eq!(started.turn_id, accepted.turn_id);
+    assert!(matches!(
+        started.item.payload,
+        ThreadItemPayload::ContextCompaction {
+            summary_free: true,
+            ..
+        }
+    ));
+    let outcome = expect_failed_reset(&mut mcp, accepted, CodexErrorInfo::Other).await?;
+    assert!(matches!(
+        &outcome.item.payload,
+        ThreadItemPayload::ContextResetOutcome { diagnostic: Some(diagnostic), .. }
+            if diagnostic.contains("No usable execution environment is available")
+    ));
+    assert_retained_reset_outcome(mcp, home.path(), &outcome).await
+}
+
+async fn expect_failed_reset(
+    mcp: &mut TestAppServer,
+    accepted: ContextReset,
+    error_info: CodexErrorInfo,
+) -> Result<ItemCompletedNotification> {
     let settled: ContextReset = timeout(
         DEFAULT_READ_TIMEOUT,
         mcp.read_notification("thread/contextReset"),
@@ -1172,10 +1250,7 @@ reminder_at_remaining_tokens = []
     let error: ErrorNotification =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_notification("error")).await??;
     assert_eq!(error.turn_id, accepted.turn_id);
-    assert_eq!(
-        error.error.codex_error_info,
-        Some(CodexErrorInfo::SessionBudgetExceeded)
-    );
+    assert_eq!(error.error.codex_error_info, Some(error_info));
     assert_eq!(
         settled,
         ContextReset {
@@ -1198,8 +1273,8 @@ reminder_at_remaining_tokens = []
             diagnostic: settled.diagnostic,
         }
     );
-    wait_for_turn_completed(&mut mcp, &outcome.turn_id).await?;
-    assert_retained_reset_outcome(mcp, home.path(), &outcome).await
+    wait_for_turn_completed(mcp, &outcome.turn_id).await?;
+    Ok(outcome)
 }
 
 #[test_case(None; "direct")]
