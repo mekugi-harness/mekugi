@@ -1,6 +1,6 @@
 ---
 source: core/tests/suite/code_mode_model_messages.rs
-assertion_line: 57
+assertion_line: 79
 expression: snapshot
 ---
 You are Codex, an agent based on GPT-6. You and the user share a workspace, and your job is to collaborate with them until their intended goal is completely handled.
@@ -336,6 +336,10 @@ Resolve definitions and references with `msymbol [--workspace ROOT] (def|refs) P
 
 Keep a bounded window from one foreground command: `mrun (-n N|--max-tokens N) [--head|--tail] [--] COMMAND [ARG...]`. The default is the tail. Data outside the window is discarded, not recoverable. Use native waits for background or interactive commands.
 
+### Source references
+
+Source references (used in `new_context` `reload.sources`, `spawn_agent` `preload.sources`, and messages) accept `@path`, `@path#Lstart-Lend,Lstart2-Lend2` (inclusive line ranges; quote paths with spaces as `@"path with spaces"#L1-L20`), `$skill` or `$skill/references/file.md`, and `mchanges:ID` or `mchanges:ID..ID`. Bare paths without `@` are invalid.
+
 exec tool declaration:
 ```ts
 declare const tools: { exec_command(args: {
@@ -360,6 +364,10 @@ declare const tools: { exec_command(args: {
   // Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.
   yield_time_ms?: number;
 }): Promise<{
+  // Incomplete capture coverage warnings (grouped when multiple files share a reason), when any.
+  capture_incomplete?: Array<string>;
+  // Durable change-history ID allocated when the command persisted file edits.
+  change_id?: string;
   // Chunk identifier included when the response reports one.
   chunk_id?: string;
   // Command run ID, unchanged across write_stdin calls.
@@ -456,6 +464,10 @@ declare const tools: { write_stdin(args: {
   // Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default.
   yield_time_ms?: number;
 }): Promise<{
+  // Incomplete capture coverage warnings (grouped when multiple files share a reason), when any.
+  capture_incomplete?: Array<string>;
+  // Durable change-history ID allocated when the command persisted file edits.
+  change_id?: string;
   // Chunk identifier included when the response reports one.
   chunk_id?: string;
   // Command run ID, unchanged across write_stdin calls.
@@ -581,16 +593,16 @@ The spawned agent will have the same tools as you and the ability to spawn its o
 
 It will be able to send you and other running agents messages, and its final answer will be provided to you when it finishes.
 The new agent's canonical task name will be provided to it along with the message.
-For fork_turns=none, preload full applicable instructions/skills and needed owner evidence, not policy recaps; defer later-phase sources.
+For fresh spawns (`fork_turns="none"`, default), preload full applicable instructions/skills plus the target file line ranges, artifacts, and owner evidence needed to start without exploratory re-reads; defer later-phase sources.
 
-Note that passing `fork_turns="none"` will not pass any surrounding context to the spawned subagent, which may cause the agent to lack the context it needs to complete its task, whereas `fork_turns="all"` will provide the subagent with all surrounding context.
+Note that `fork_turns="none"` (default) starts without parent history, whereas `fork_turns="all"` provides the subagent with full surrounding parent context.
 
 exec tool declaration:
 ```ts
 declare const tools: { collaboration__spawn_agent(args: {
   // Child working directory. Omit to inherit yours; relative paths resolve from yours. Your working directory and permissions stay unchanged.
   cwd?: string;
-  // Parent history to inherit. Defaults to `all`; use `none` to start without parent history. Only `all` and `none` are supported.
+  // Parent history to inherit. Defaults to `none` (fresh context without parent history); use `all` to inherit full parent history. Only `none` and `all` are supported.
   fork_turns?: string;
   // Initial plain-text task for the new agent. Source references are read and frozen using the child's working directory and permissions.
   message: string;
@@ -598,7 +610,7 @@ declare const tools: { collaboration__spawn_agent(args: {
   model?: string;
   // Sources to read before the child starts. Relative paths resolve from its working directory, and reads use its permissions. AGENTS.md is loaded automatically. Read failures are reported.
   preload?: {
-  // Use @path for files, $skill for skills, or mchanges:ID for changes. Bare paths are invalid. Requires fork_turns: none.
+  // Source references to preload (see ### Source references). Requires fork_turns: none (default).
   sources: Array<string>;
 };
   // Reasoning effort override for the new agent. Omit to inherit the parent effort.

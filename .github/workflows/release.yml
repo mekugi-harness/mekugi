@@ -249,7 +249,11 @@ jobs:
         if: steps.native_plan.outputs.test == 'true'
         run: |
           # App-server integration fixtures use debug-only startup options.
-          TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" bash .github/scripts/native-cargo.sh test
+          TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+          export TMPDIR
+          bash .github/scripts/native-cargo.sh test
+          bash .github/scripts/native-cargo.sh test -- -p codex-core --test all -- \
+            suite::code_mode_model_messages::first_request_guidance_snapshot --exact
           printf '%s\n' "${{ steps.native_key.outputs.tests }}" > "$RUNNER_TEMP/native-tests-passed"
       - &native_receipt
         name: Upload native test receipt
