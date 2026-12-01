@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,7 +26,10 @@ func listenPrivateUnix(path string) (net.Listener, error) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv("MEKUGI_NATIVE_SERVER_FIXTURE") != "" && len(os.Args) > 1 && os.Args[1] == "--listen" {
+	if os.Getenv("MEKUGI_LIFECYCLE_SERVER_FIXTURE") != "" && slices.Contains(os.Args[1:], "--listen") {
+		runLifecycleServerFixture()
+	}
+	if os.Getenv("MEKUGI_NATIVE_SERVER_FIXTURE") != "" && slices.Contains(os.Args[1:], "--listen") {
 		runNativeServerFixture()
 	}
 	temporary, err := filepath.Abs(os.TempDir())

@@ -188,6 +188,8 @@ git diff rust-v0.172.0 HEAD
 - Native thread start and cold resume accept a private caller environment and
   named profile. Concurrent families keep separate settings and credentials;
   live reattach verifies the selector without reopening its profile.
+  Managed daemon recovery leaves family threads on disk for clients to resume
+  with fresh caller settings and credentials.
   `thread/presets/list` and `thread/presets/write` expose shared preset slots
   without exposing the full machine configuration.
 - V2 delegation supports recipient-authorized preload, agent and subtree
@@ -281,8 +283,15 @@ git diff rust-v0.172.0 HEAD
 - `thread/inputHistory/read` and `thread/inputHistory/append` access native
   input history without submitting a turn and honor its configured persistence.
 - The private Unix control socket serves a restricted remote-human WebSocket
-  endpoint (`/api/control`, negotiating `mekugi.control.v9`) alongside
-  authenticated HTTP endpoints for version, content, files, and images.
+  endpoint (`/api/control`, negotiating `mekugi.control.v9`), authenticated HTTP
+  endpoints for version, content, files, and images, and a local-only
+  `GET /daemon/status` endpoint reporting daemon PID, managed-daemon/drain
+  state, live connection/turn counts, and startup executable identities for
+  `mekugi-app-server` and `codex-code-mode-host`. Local clients can request
+  `POST /daemon/drain-if-idle/{pid}` to drain an idle managed daemon without
+  interrupting connected clients or active turns. Managed daemons recover
+  loaded threads only for their own socket; the default socket retains the
+  existing recovery file.
   `POST /api/resources/file` accepts a bounded batch of candidate paths and
   returns those that are readable regular files in the selected thread's
   workspace, without reading their contents.

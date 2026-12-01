@@ -62,7 +62,8 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 			return err
 		}
 	}
-	if err := ensureNativeServer(ctx, socket); err != nil {
+	staleNotice, err := ensureNativeServer(ctx, socket)
+	if err != nil {
 		return err
 	}
 	profile, _, err := launchoptions.ProfileSelector(args)
@@ -76,7 +77,7 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 	defer connection.Close()
 	terminal, _ := views.NewAttachment(diffrender.EnvironmentTheme(os.Getenv("COLORFGBG")))
 	terminal.Faint = faint
-	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor)}
+	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor), notice: staleNotice}
 	err = c.run(ctx, stdin, stdout)
 	if diagnostic := c.event.Frame.Facts.Diagnostics; diagnostic != "" {
 		fmt.Fprintln(stdout, textsanitize.Safe(diagnostic, false))

@@ -40,8 +40,13 @@
 ### Host integration and lifecycle
 
 - Launches resolve `mekugi-app-server` and bundled `mekugi-models.json` from `PATH` then beside
-  `mekugi` (no fallback to stock `codex`). Native runtime enforces JavaScript-only execution and
-  disables `features.sleep_tool`, Codex goals, and collaboration-mode injection.
+  `mekugi` (no fallback to stock `codex`). Managed daemons start with `--managed-daemon`, record
+  socket-scoped PID/process/binary identity in `<socket>.pid`, and expose local-only
+  `GET /daemon/status` on the private Unix control socket. `mekugi server {status,stop,restart}`
+  manages the daemon under the startup lock; interactive startup auto-restarts stale idle managed
+  daemons and surfaces a notice when busy or externally managed. Native runtime enforces
+  JavaScript-only execution and disables `features.sleep_tool`, Codex goals, and
+  collaboration-mode injection.
 - Native rollout tracing runs in a private session-scoped temp dir cleaned on exit.
 - Native shell guarding (`features.shell_guard`, enabled by default in interactive runs and forced
   off in headless runs via `-c features.shell_guard=false`) runs inside `mekugi-app-server` after

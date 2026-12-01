@@ -24,6 +24,8 @@ func Run() (exitCode int) {
 			return RunConnector(ctx, os.Args[2:], os.Stderr)
 		case "web":
 			return RunWeb(ctx, os.Args[2:], os.Stderr)
+		case "server":
+			return RunServer(ctx, os.Args[2:], os.Stdout, os.Stderr)
 		}
 	}
 	routerArgs, command, err := launchoptions.SplitCommand(os.Args[1:])

@@ -27,6 +27,19 @@ fn drain_rejects_new_work_without_waiting_for_admitted_work() {
     assert_eq!(*active.borrow(), 0);
 }
 
+#[test]
+fn idle_drain_follows_admitted_work_into_the_running_turn() {
+    let admission = TurnAdmission::default();
+
+    let permit = admission.admit_turn_start().unwrap();
+    assert!(!admission.begin_drain_if_idle(|| true));
+    drop(permit);
+    assert!(!admission.begin_drain_if_idle(|| false));
+    assert!(admission.admit().is_ok());
+    assert!(admission.begin_drain_if_idle(|| true));
+    assert!(admission.admit_turn_start().is_none());
+}
+
 #[tokio::test]
 async fn workspace_pause_waits_for_admitted_work_and_preserves_shutdown_drain() {
     let admission = TurnAdmission::default();

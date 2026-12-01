@@ -1293,6 +1293,27 @@ impl ThreadManager {
         self.state.list_thread_ids().await
     }
 
+    /// Checks live turn slots, including internal runtimes and turns not yet announced
+    /// to the host. Contention means idle shutdown cannot establish quiescence.
+    pub fn all_turn_slots_idle(&self) -> bool {
+        let Ok(registry) = self.state.threads.state.try_read() else {
+            return false;
+        };
+        // Keep checked slots locked until all are idle together. A running parent
+        // can hand work to a child while the host has no client connections.
+        let mut slots = Vec::with_capacity(registry.threads.len());
+        for thread in registry.threads.values() {
+            let Ok(slot) = thread.session.active_turn.try_lock() else {
+                return false;
+            };
+            if slot.is_some() {
+                return false;
+            }
+            slots.push(slot);
+        }
+        true
+    }
+
     /// Reserves a Guardian policy revision before a host loads thread startup configuration.
     pub async fn reserve_guardian_policy_revision(&self) -> std::io::Result<u64> {
         self.state.threads.reserve_guardian_policy_revision().await

@@ -108,7 +108,15 @@ supports_websockets = false
 		}
 	}()
 	ready, cancelReady := context.WithTimeout(ctx, 10*time.Second)
-	err = ensureNativeAppServer(ready, socket, server.Start)
+	err = server.Start()
+	for err == nil {
+		var ok bool
+		ok, err = probeNativeAppServer(ready, socket)
+		if ok || err != nil {
+			break
+		}
+		err = waitNativeAppServer(ready)
+	}
 	cancelReady()
 	if err != nil {
 		t.Fatal(err)

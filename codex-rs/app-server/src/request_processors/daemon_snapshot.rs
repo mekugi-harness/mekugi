@@ -36,6 +36,10 @@ impl ThreadRequestProcessor {
                     warn!(%thread_id, %err, "skipping daemon restore for thread that could not be persisted");
                     continue;
                 }
+                // Only the next client can supply the family's private launch inputs.
+                if thread.config().await.family.is_some() {
+                    continue;
+                }
                 snapshot.loaded.insert(thread_id.to_string());
                 if let Some((turn_id, options, environment)) = interrupted {
                     snapshot.interrupted.insert(
