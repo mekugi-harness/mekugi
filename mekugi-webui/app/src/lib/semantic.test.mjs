@@ -879,6 +879,239 @@ test("question answers limit the selected image drafts together and keep hidden 
   );
 });
 
+test("paging resolves an older question from compact replies in newer turns", async () => {
+  const asked = {
+    id: "ask",
+    type: "agentMessage",
+    text: "Choose a channel.",
+    delivery: "async",
+    questions: [
+      { id: "q8", header: null, question: "Choose a channel.", options: [{ label: "Stable" }] },
+      { id: "q9", header: null, question: "Any\ncaveats?", options: null },
+      { id: "q10", header: null, question: "Tell us more.", options: null },
+      { id: "q11", header: null, question: "Any special steps?", options: null },
+      { id: "q12", header: null, question: "Who should we notify?", options: null },
+    ],
+  };
+  const reply =
+    '<question_answers>[{"id":"q8","choice":1,"note":"Only this workspace."}]</question_answers>';
+  const selection =
+    "\n\n---\nUser selections:\n- From the log:\n  ```\n  ## My request for Codex:\n  ```";
+  const liveTerminalReply =
+    '<question_answers>[{"id":"q10","other":"See the log."}]</question_answers>';
+  const savedTerminalReply =
+    "# Context from my IDE setup:\n\n## Open tabs:\n- notes.md" +
+    '\n## My request for Codex:\n<question_answers>[{"id":"q11","skipped":true}]</question_answers>' +
+    selection;
+  const embedded = '<question_answers>[{"id":"q12","other":"No one."}]</question_answers>';
+  const legacyReply = `<send_user_message_question_reply>${JSON.stringify([
+    {
+      questionItemId: '["request_user_input_async","previous-item-id",1]',
+      question: "Any caveats?",
+      answer: "Beta workspace only.",
+    },
+  ])}</send_user_message_question_reply>`;
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread("t1", {
+        nextCursor: "earlier",
+        data: [
+          {
+            id: "new",
+            items: [
+              {
+                type: "userMessage",
+                id: "answer",
+                content: [
+                  { type: "text", text: reply },
+                  { type: "image", fileId: "attachment" },
+                ],
+              },
+              {
+                type: "userMessage",
+                id: "quote",
+                content: [{ type: "text", text: `Example: ${reply}` }],
+              },
+              {
+                type: "userMessage",
+                id: "earlier-client",
+                content: [{ type: "text", text: legacyReply }],
+              },
+              {
+                type: "userMessage",
+                id: "live-terminal",
+                content: [
+                  { type: "text", text: liveTerminalReply },
+                  { type: "text", text: selection },
+                ],
+              },
+              {
+                type: "userMessage",
+                id: "retained-terminal",
+                content: [{ type: "text", text: savedTerminalReply }],
+              },
+              {
+                type: "userMessage",
+                id: "literal-envelope",
+                content: [
+                  { type: "text", text: embedded },
+                  { type: "text", text: "This is an example." },
+                ],
+              },
+              {
+                id: "announcement",
+                type: "agentMessage",
+                delivery: "async",
+                text: "Separate update.",
+              },
+            ],
+          },
+        ],
+      }),
+    "thread/turns/list": ({ cursor }) =>
+      cursor === "earlier"
+        ? { nextCursor: "start", data: [{ id: "old", items: [asked] }] }
+        : { data: [] },
+  });
+  const stream = new Stream();
+  stream.connect("t1", machine);
+  await stream.refresh();
+  assert.deepEqual(
+    stream.transcriptEntries.map(({ kind, text }) => ({ kind, text })),
+    [
+      { kind: "user", text: `Example: ${reply}` },
+      { kind: "question", text: undefined },
+      { kind: "user", text: `${embedded}\nThis is an example.` },
+      { kind: "assistant", text: "Separate update." },
+    ],
+  );
+  assert.equal(await stream.earlier(), true);
+  assert.deepEqual(
+    stream.main.questions.flatMap((call) => call.questions.map((q) => q.id)),
+    ["q9", "q12"],
+  );
+  assert.equal(await stream.earlier(), false);
+  assert.equal(stream.hasEarlier, false);
+  assert.deepEqual(
+    stream.main.questions.flatMap((call) => call.questions.map((q) => q.id)),
+    ["q12"],
+  );
+  const [questionEntry] = stream.transcriptEntries;
+  assert.equal(questionEntry.kind, "question");
+  assert.deepEqual(
+    questionEntry.values[0].questions.map(({ question, answer, note, skipped }) => ({
+      question,
+      answer,
+      note,
+      skipped,
+    })),
+    [
+      {
+        question: "Choose a channel.",
+        answer: "Stable",
+        note: "Only this workspace.",
+        skipped: undefined,
+      },
+      {
+        question: "Any\ncaveats?",
+        answer: "Beta workspace only.",
+        note: undefined,
+        skipped: undefined,
+      },
+      { question: "Tell us more.", answer: "See the log.", note: undefined, skipped: undefined },
+      { question: "Any special steps?", answer: undefined, note: undefined, skipped: true },
+      { question: "Who should we notify?", answer: undefined, note: undefined, skipped: undefined },
+    ],
+  );
+  assert.deepEqual(
+    stream.transcriptEntries.map(({ kind }) => kind),
+    ["question", "user", "user", "assistant"],
+  );
+  await stream.close();
+});
+
+test("paged history does not apply a legacy reply to a newer matching question", async () => {
+  const asks = ["q1", "q2"].map((id) => ({
+    id: `item-${id}`,
+    type: "agentMessage",
+    text: "Any caveats?",
+    delivery: "async",
+    questions: [{ id, question: "Any caveats?" }],
+  }));
+  asks[1].questions.push({ id: "q3", question: "Is this a test?" });
+  const legacy = JSON.stringify([
+    {
+      questionItemId: '["request_user_input_async","previous-item-id",0]',
+      question: "Any caveats?",
+      answer: "Beta workspace only.",
+    },
+    {
+      questionItemId: '["request_user_input_async","item-q2",1]',
+      question: "Is this a test?",
+      answer: "Yes.",
+    },
+  ]);
+  const answer = {
+    id: "answer",
+    type: "userMessage",
+    content: [
+      {
+        type: "text",
+        text: `<send_user_message_question_reply>${legacy}</send_user_message_question_reply>`,
+      },
+    ],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread("thread", {
+        nextCursor: "earlier",
+        data: [{ id: "new", items: [asks[1], answer] }],
+      }),
+    "thread/turns/list": () => ({ data: [{ id: "old", items: [asks[0]] }] }),
+  });
+  const stream = new Stream();
+  stream.connect("thread", machine);
+  const pending = () =>
+    stream.main.questions.flatMap(({ questions }) => questions.map(({ id }) => id));
+  const readableAnswer = () => stream.transcriptEntries.at(-1)?.values;
+  const expectedAnswer = [
+    {
+      kind: "question",
+      verb: "Answer",
+      questions: [{ question: "Any caveats?", answer: "Beta workspace only." }],
+    },
+  ];
+  await stream.refresh();
+  assert.deepEqual(pending(), ["q2"]);
+  assert.deepEqual(readableAnswer(), expectedAnswer);
+  assert.equal(await stream.earlier(), true);
+  assert.deepEqual(pending(), ["q1", "q2"]);
+  assert.deepEqual(readableAnswer(), expectedAnswer);
+  await stream.close();
+});
+
+test("rewind summaries distinguish identical replies to different question IDs", () => {
+  const labels = ["q4", "q7"].map(
+    (id) =>
+      itemToEntry(
+        {
+          id,
+          type: "userMessage",
+          content: [
+            {
+              type: "text",
+              text: `<question_answers>[{"id":"${id}","choice":1}]</question_answers>`,
+            },
+          ],
+        },
+        0,
+        0,
+        "turn",
+      ).text,
+  );
+  assert.deepEqual(labels, ["Question answer: q4: Option 1", "Question answer: q7: Option 1"]);
+});
+
 test("secret user-input prompts are blocked from remote answering and shellGuard/requestSecret is ignored", async () => {
   const secretReq = serverRequestToPrompt(
     {
@@ -1873,22 +2106,52 @@ test("shell preview settlement distinguishes missing from failed and empty patch
 });
 
 test("edit receipts follow visible transcript pages and publish before the final capture page", async () => {
-  const [older, recent, live] = ["older", "recent", "live"].map((id) => ({
+  const [older, recent, paged, live] = ["older", "recent", "paged", "live"].map((id) => ({
     id,
     type: "commandExecution",
     command: "make",
     status: "completed",
   }));
+  const question = "Any caveats?";
+  const savedReply = JSON.stringify({
+    questionItemId: '["request_user_input_async","previous-item-id",0]',
+    question,
+    answer: "Beta workspace only.",
+  });
+  const earlierTurn = {
+    id: "earlier-turn",
+    status: "completed",
+    items: [
+      {
+        id: "question",
+        type: "agentMessage",
+        delivery: "async",
+        text: question,
+        questions: [{ id: "q1", question, options: null }],
+      },
+      paged,
+    ],
+  };
   const turn = {
     id: "turn",
     status: "completed",
     items: [
       older,
-      ...Array.from({ length: 39 }, (_, i) => ({
+      ...Array.from({ length: 38 }, (_, i) => ({
         id: `m${i}`,
         type: "agentMessage",
         text: "filler",
       })),
+      {
+        id: "reply",
+        type: "userMessage",
+        content: [
+          {
+            type: "text",
+            text: `<send_user_message_question_reply>${savedReply}</send_user_message_question_reply>`,
+          },
+        ],
+      },
       recent,
     ],
   };
@@ -1896,11 +2159,20 @@ test("edit receipts follow visible transcript pages and publish before the final
   const continuation = Promise.withResolvers();
   const page = (itemId, path, sequence, nextCursor) => ({
     nextCursor,
-    changes: [{ threadId, turnId: turn.id, itemId, changeId: path, sequence }],
+    changes: [
+      {
+        threadId,
+        turnId: itemId === paged.id ? earlierTurn.id : turn.id,
+        itemId,
+        changeId: path,
+        sequence,
+      },
+    ],
     files: [{ path, status: "A", changeIds: [path], scope: "workspace", additions: 2 }],
   });
   const machine = fakeMachine({
-    "thread/resume": () => resumedThread(threadId, { data: [turn] }),
+    "thread/resume": () => resumedThread(threadId, { data: [turn], nextCursor: "earlier" }),
+    "thread/turns/list": () => ({ data: [earlierTurn] }),
     "thread/subtree/list": () => ({ data: [] }),
     "thread/changes/read": ({ receiptItemIds, cursor }) => {
       if (!receiptItemIds) return { files: [], changes: [] };
@@ -1932,13 +2204,24 @@ test("edit receipts follow visible transcript pages and publish before the final
   await new Promise(setImmediate);
   assert.deepEqual(paths(recent.id), ["first.txt", "recent.txt"]);
   assert.deepEqual(paths(older.id), ["older.txt"]);
+  assert.equal(
+    stream.transcriptEntries.some(({ itemId }) => itemId === "reply"),
+    true,
+  );
+  assert.equal(await stream.earlier(), true);
+  await new Promise(setImmediate);
+  assert.equal(
+    stream.transcriptEntries.some(({ itemId }) => itemId === "reply"),
+    false,
+  );
+  assert.deepEqual(paths(paged.id), ["paged.txt"]);
   machine.emitNotification({
     method: "item/completed",
     params: { threadId, turnId: turn.id, item: live },
   });
   await new Promise(setImmediate);
   assert.deepEqual(paths(live.id), ["live.txt"]);
-  assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [live.id]]);
+  assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [paged.id], [live.id]]);
   stream.close();
 });
 

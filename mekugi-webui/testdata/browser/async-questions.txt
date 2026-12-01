@@ -1,0 +1,59 @@
+Pending picker
+- article:
+  - button "Previous question" [disabled]: Previous
+  - text: 1 of 4
+  - button "Next question": Next
+  - group "Channel":
+    - text: Channel
+    - paragraph: Which release channel?
+    - radio "Stable Recommended Only supported builds" [checked]
+    - text: Stable Recommended Only supported builds
+    - radio "Preview"
+    - text: Preview
+    - radio "Other"
+    - text: Other
+    - region "Option preview":
+      - heading "Preview" [level=3]
+      - region "Preview text": The stable update has no pre-release features.
+    - text: Note (optional)
+    - textbox "Note (optional)"
+    - radio "Skip this question"
+    - text: Skip this question
+  - button "Submit answer"
+
+Resolved transcript and replay
+- article:
+  - text: Question
+  - list:
+    - listitem:
+      - text: Which release channel? Stable
+      - paragraph: Keep the rollout quiet.
+      - figure:
+        - link "Open Answer image 1":
+          - /url: blob:<image>
+          - img "Answer image 1"
+    - listitem: Who should be notified? Support and QA
+    - listitem: Do you have a follow-up? Skipped
+    - listitem:
+      - text: Can you share a screenshot? [Image 1]
+      - figure:
+        - link "Open Answer image 1":
+          - /url: blob:<image>
+          - img "Answer image 1"
+
+Rewind points
+- dialog "Rewind before a user message":
+  - banner:
+    - heading "Rewind before a user message" [level=2]
+    - button "Close dialog"
+  - list:
+    - listitem:
+      - 'button "Question answer: q7: [Image 1]"'
+    - listitem:
+      - 'button "Question answer: q6: Skipped"'
+    - listitem:
+      - 'button "Question answer: q5: Support and QA"'
+    - listitem:
+      - button "Plan the release."
+    - listitem:
+      - 'button "Question answer: q4: Option 1: Keep the rollout quiet."'

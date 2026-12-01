@@ -561,7 +561,7 @@ func TestUISnapshotNativeQuestionDock(t *testing.T) {
 		"threadId":"thr-main","turnId":"turn-1","item":{"id":"question","type":"agentMessage",
 			"text":"Which fixtures should I update?\n- Everything\n- Changed parser",
 			"phase":"final_answer","delivery":"async","questions":[{
-				"id":"question-1","header":"Scope","question":"Which fixtures should I update?",
+				"id":"q1","header":"Scope","question":"Which fixtures should I update?",
 				"options":[
 					{"label":"Everything","description":"Update all parser fixtures."},
 					{"label":"Changed parser","description":"Update only the affected fixtures.",
@@ -574,6 +574,28 @@ func TestUISnapshotNativeQuestionDock(t *testing.T) {
 	const width = 74
 	rows := append(f.rows(ev, width, 26), "plain after dock")
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-question-dock.txt", rows, width)
+}
+
+func TestUISnapshotNativeBlockingQuestionPreview(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.send(t, map[string]any{
+		"jsonrpc": "2.0", "id": 108, "method": "item/tool/requestUserInput",
+		"params": jsontext.Value(`{
+			"threadId":"thr-main","turnId":"turn-1","itemId":"question",
+			"questions":[{
+				"id":"q1","header":"Scope","question":"Which fixtures should I update?",
+				"options":[
+					{"label":"Everything","description":"Update all parser fixtures."},
+					{"label":"Changed parser","description":"Update only the affected fixtures.",
+						"preview":"**Keep unchanged fixtures.**","recommended":true}
+				]
+			}]
+		}`),
+	})
+	ev := f.await(func(ev sessionapi.NativeEvent) bool { return len(ev.Frame.Questions) == 1 })
+	const width = 74
+	rows := append(f.rows(ev, width, 26), "plain after dock")
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-blocking-question-preview.txt", rows, width)
 }
 
 func TestUISnapshotNativeFileAndPresetCompletion(t *testing.T) {

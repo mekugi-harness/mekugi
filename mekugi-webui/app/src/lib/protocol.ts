@@ -348,7 +348,10 @@ export type QuestionSummary = {
   answer?: string;
   note?: string;
   skipped?: boolean;
+  images?: QuestionAnswerImage[];
 };
+
+export type QuestionAnswerImage = { itemId: string; index: number };
 
 export type WaitTarget = {
   name: string;
@@ -397,6 +400,7 @@ export type Value = {
   from?: string;
   to?: string;
   questions?: Array<QuestionSummary>;
+  questionImages?: QuestionAnswerImage[];
   waits?: Array<WaitTarget>;
   waitReason?: string;
   waitTimeout?: string;
@@ -618,7 +622,7 @@ export type Question = {
 
 export type QuestionCall = {
   id: string;
-  requestId: RequestId;
+  requestId?: RequestId;
   threadId: string;
   blocking: boolean;
   secretBlocked?: boolean;

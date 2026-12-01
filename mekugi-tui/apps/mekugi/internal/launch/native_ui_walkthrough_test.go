@@ -174,9 +174,8 @@ func walkthroughStep(input []walkthroughInput) string {
 			}
 			for _, part := range item.Content {
 				prompt := strings.TrimSpace(part.Text)
-				for _, reply := range parseNativeQuestionReplies(prompt) {
-					if reply.Question == "Who should receive the release update?" &&
-						(reply.Answer == "Customers" || reply.Answer == "Internal team") {
+				for _, reply := range binding.QuestionReplies(prompt) {
+					if strings.HasPrefix(reply.ID, "q") && (reply.Choice == 1 || reply.Choice == 2) {
 						return "audience-reply"
 					}
 				}

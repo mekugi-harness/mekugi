@@ -50,6 +50,15 @@
   let submittedWithFocus = false;
   let hovered = $state<Record<string, number | undefined>>({});
   let focused = $state<Record<string, number | undefined>>({});
+  function pasteAnswerImages(event: ClipboardEvent) {
+    if (!tray) return;
+    const files = Array.from(event.clipboardData?.files ?? []).filter(
+      (file) => !file.type || file.type.startsWith("image/"),
+    );
+    if (!files.length) return;
+    if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
+    tray.add(files);
+  }
   const activeDraft = $derived(
     call?.questions[questionIndex]
       ? promptState.drafts[call.questions[questionIndex].id]
@@ -92,7 +101,7 @@
     const drafts = answers.map((answer) => pending.drafts[answer.question]);
     if (drafts.some((draft) => draft.sending || draft.accepted)) return;
     submittedWithFocus = card.contains(document.activeElement);
-    if (target.blocking) pending.sending = true;
+    pending.sending = true;
     for (const draft of drafts) {
       draft.sending = true;
       draft.accepted = false;
@@ -100,7 +109,7 @@
     pending.error = undefined;
     pending.accepted = false;
     const controller = new AbortController();
-    if (target.blocking) imageRead = controller;
+    imageRead = controller;
     try {
       const error = await semantic.answerQuestions(target, answers, controller.signal);
       pending.error = error;
@@ -113,7 +122,7 @@
       }
     } finally {
       if (imageRead === controller) imageRead = undefined;
-      if (target.blocking) pending.sending = false;
+      pending.sending = false;
       for (const draft of drafts) draft.sending = false;
     }
   }
@@ -324,6 +333,7 @@
                   name={question.id + "-note"}
                   autocomplete="off"
                   bind:value={draft.note}
+                  onpaste={pasteAnswerImages}
                   rows="2"></textarea></label
               >
             {/if}
@@ -335,25 +345,17 @@
                   name={question.id + "-answer"}
                   autocomplete="off"
                   bind:value={promptState.drafts[question.id].text}
-                  onpaste={(event) => {
-                    if (questionDisabled || !tray) return;
-                    const files = Array.from(event.clipboardData?.files ?? []).filter(
-                      (file) => !file.type || file.type.startsWith("image/"),
-                    );
-                    if (!files.length) return;
-                    if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-                    tray.add(files);
-                  }}
+                  onpaste={pasteAnswerImages}
                   rows="2"></textarea>
               </label>
-              {#if call.blocking}
-                <Attachments
-                  bind:this={tray}
-                  bind:items={promptState.drafts[question.id].items}
-                  questionImages
-                  disabled={questionDisabled}
-                />
-              {/if}
+            {/if}
+            {#if typeof draft.choice === "number" && (!call.blocking || draft.choice === (question.options?.length ?? 0))}
+              <Attachments
+                bind:this={tray}
+                bind:items={promptState.drafts[question.id].items}
+                questionImages
+                disabled={questionDisabled}
+              />
             {/if}
             <label class={option}>
               <input

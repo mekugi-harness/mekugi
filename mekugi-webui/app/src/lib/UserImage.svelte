@@ -12,7 +12,7 @@
     label = `Attached image ${index + 1}`,
     small = false,
   }: {
-    entry: Entry;
+    entry: Pick<Entry, "itemId">;
     index: number;
     image: string;
     label?: string;
@@ -25,15 +25,13 @@
   let retry = $state(0);
   // The read is keyed by the published image's identity, not the entry object,
   // which shared snapshots and window replacements recreate unchanged.
-  const seq = $derived(entry.seq);
   const itemId = $derived(entry.itemId);
-  const agent = $derived(entry.agent);
   const attachment = $derived(streams.current.main.attachment);
   $effect(() => {
     if (!element) return;
     const stream = streams.current;
     void attachment;
-    const request = { seq, itemId, agent, index, image, retry };
+    const request = { itemId, index, image, retry };
     const controller = new AbortController();
     let objectURL: string | undefined;
     url = error = undefined;

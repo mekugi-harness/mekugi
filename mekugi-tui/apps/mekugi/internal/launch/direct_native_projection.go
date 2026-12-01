@@ -20,11 +20,11 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"mvdan.cc/sh/v3/syntax"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const directCommandTailLimit = 3
@@ -121,18 +121,15 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
 			c.mu.Lock()
-			switch cmp.Or(p.ThreadID, c.mainThread) {
+			threadID := cmp.Or(p.ThreadID, c.mainThread)
+			switch threadID {
 			case c.btwThread:
 				c.btwRunning = true
 				c.btwRetrying = false
-			case c.sideThread:
-				c.setActiveInputTurnLocked(c.sideThread, p.Turn.ID, p.Turn.StartedAt)
-			default:
-				if p.ThreadID == "" || p.ThreadID == c.mainThread {
-					c.setActiveInputTurnLocked(c.mainThread, p.Turn.ID, p.Turn.StartedAt)
-				}
+			case c.mainThread, c.sideThread:
+				c.setActiveInputTurnLocked(threadID, p.Turn.ID, p.Turn.StartedAt)
 			}
-			c.clearRetryNoticeLocked(cmp.Or(p.ThreadID, c.mainThread), "")
+			c.clearRetryNoticeLocked(threadID, "")
 			c.publishLocked()
 			c.mu.Unlock()
 		}
@@ -555,9 +552,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "hook/started", "hook/completed":
 		var p struct {
-			ThreadID string          `json:"threadId"`
-			TurnID   string          `json:"turnId"`
-			Run      directHookRun   `json:"run"`
+			ThreadID string        `json:"threadId"`
+			TurnID   string        `json:"turnId"`
+			Run      directHookRun `json:"run"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.Run.ID != "" {
 			c.mu.Lock()
@@ -853,16 +850,7 @@ func decodeDirectQuestionCall(id string, params jsontext.Value) prompt.CallView 
 		call.Turn = decoded.TurnID
 		call.Item = decoded.ItemID
 		for _, q := range decoded.Questions {
-			qv := prompt.QuestionView{
-				ID:     q.ID,
-				Header: q.Header,
-				Text:   q.Question,
-				Secret: q.IsSecret,
-			}
-			for _, opt := range q.Options {
-				qv.Choices = append(qv.Choices, prompt.Option{Label: opt.Label, Description: opt.Description})
-			}
-			call.Questions = append(call.Questions, qv)
+			call.Questions = append(call.Questions, directQuestionView(q))
 		}
 	}
 	return call
@@ -969,6 +957,11 @@ func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns
 	delete(c.threadSkillReads, threadID)
 	preservedSeq := make(map[string]uint64, len(c.items[threadID]))
 	for _, rec := range c.items[threadID] {
+		if rec.asyncQuestion != nil {
+			for _, q := range rec.asyncQuestion.Questions {
+				delete(c.asyncQuestionRefs, directItemKey{threadID, q.ID})
+			}
+		}
 		if rec.id != "" {
 			preservedSeq[rec.id] = rec.seq
 			delete(c.itemsByID, directItemKey{threadID, rec.id})
@@ -981,12 +974,33 @@ func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns
 		}
 		c.projectTurnErrorLocked(threadID, turn.ID, turn.Error)
 	}
+	c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool {
+		req := c.requests[id]
+		if req != nil && req.threadID == threadID && req.question != nil && !req.question.Sync &&
+			c.itemsByID[directItemKey{threadID, req.itemID}] == nil {
+			delete(c.requests, id)
+			return true
+		}
+		return false
+	})
+	var preservedQuestionSeq map[uint64]uint64
 	for _, rec := range c.items[threadID] {
 		rec.entry.Restored = true
 		if prevSeq, ok := preservedSeq[rec.id]; ok {
+			if rec.asyncQuestion != nil {
+				if preservedQuestionSeq == nil {
+					preservedQuestionSeq = make(map[uint64]uint64)
+				}
+				preservedQuestionSeq[rec.seq] = prevSeq
+			}
 			rec.seq = prevSeq
 			rec.entry.Seq = prevSeq
 			activity.Identify(rec.entry.Values, prevSeq)
+		}
+	}
+	for _, rec := range c.items[threadID] {
+		if seq, ok := preservedQuestionSeq[rec.entry.Question]; ok {
+			rec.entry.Question = seq
 		}
 	}
 }
@@ -1049,7 +1063,7 @@ func (c *directNativeConnection) hasPendingRequestForThreadLocked(threadID strin
 		return false
 	}
 	for _, req := range c.requests {
-		if req != nil && req.threadID == threadID {
+		if req != nil && req.threadID == threadID && (req.approval != nil || c.questionAvailableLocked(req)) {
 			return true
 		}
 	}
@@ -1096,6 +1110,8 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	}
 
 	kind := "tool"
+	var asyncQuestions []binding.Question
+	nativeID := itemID
 	switch itemType {
 	case "userMessage":
 		kind = "user"
@@ -1103,7 +1119,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			c.commitSteerLocked(directSteerTurnID{thread: threadID, turn: turnID}, clientID)
 		}
 	case "agentMessage":
-		if threadID == "" || threadID == c.mainThread {
+		if decodeJSONString(fields["delivery"]) == "async" &&
+			json.Unmarshal(fields["questions"], &asyncQuestions) == nil && len(asyncQuestions) > 0 && asyncQuestions[0].ID != "" {
+			kind = "question"
+			// A retained history view may assign different wire item IDs.
+			itemID = "native:async-question:" + asyncQuestions[0].ID
+		} else if threadID == "" || threadID == c.mainThread {
 			kind = "text"
 		} else {
 			kind = "final"
@@ -1164,15 +1185,22 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			records[0] = rec
 			delete(c.firstInputs, threadID)
 		}
-		message, spans := extractUserMessage(fields["content"])
-		rec.entry.Text = c.observeQuestionReplyLocked(threadID, message)
-		rec.entry.Spans = nil
-		if rec.entry.Text == message {
-			rec.entry.Spans = spans
+		var parts []directUserMessagePart
+		if json.Unmarshal(fields["content"], &parts) == nil {
+			if anchor, unmatched, recognized := c.observeQuestionReplyLocked(threadID, parts); recognized {
+				rec.entry.Text, rec.entry.Spans = unmatched, nil
+				if unmatched == "" {
+					rec.entry.Kind = "question_reply"
+					rec.entry.Question = anchor
+				}
+			} else {
+				rec.entry.Text, rec.entry.Spans = projectUserMessage(parts)
+			}
 		}
 	case "agentMessage":
-		if complete && decodeJSONString(fields["delivery"]) == "async" {
-			c.observeAsyncQuestionsLocked(threadID, turnID, itemID, fields["questions"])
+		if kind == "question" {
+			c.observeAsyncQuestionsLocked(rec, nativeID, asyncQuestions)
+			break
 		}
 		if text := decodeJSONString(fields["text"]); text != "" {
 			rec.entry.Text = text
@@ -1222,12 +1250,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	case "commandExecution":
 		command := decodeJSONString(fields["command"])
 		var display *struct {
-			Script       string                   `json:"script"`
-			Segments     []string                 `json:"segments"`
-			StepKinds    []string                 `json:"stepKinds"`
-			StepSubjects []*string                `json:"stepSubjects"`
+			Script       string                     `json:"script"`
+			Segments     []string                   `json:"segments"`
+			StepKinds    []string                   `json:"stepKinds"`
+			StepSubjects []*string                  `json:"stepSubjects"`
 			StepDetails  []*directCommandStepDetail `json:"stepDetails"`
-			EffectiveCwd string                   `json:"effectiveCwd"`
+			EffectiveCwd string                     `json:"effectiveCwd"`
 		}
 		if raw := fields["display"]; len(raw) > 0 {
 			_ = json.Unmarshal(raw, &display)
@@ -1814,16 +1842,22 @@ func extractUserMessageText(raw jsontext.Value) string {
 	return message
 }
 
+type directUserMessagePart struct {
+	Type     string                     `json:"type"`
+	Text     string                     `json:"text"`
+	Name     string                     `json:"name"`
+	Elements []binding.InputTextElement `json:"text_elements"`
+}
+
 func extractUserMessage(raw jsontext.Value) (string, []activity.TextSpan) {
-	var parts []struct {
-		Type     string                     `json:"type"`
-		Text     string                     `json:"text"`
-		Name     string                     `json:"name"`
-		Elements []binding.InputTextElement `json:"text_elements"`
-	}
+	var parts []directUserMessagePart
 	if err := json.Unmarshal(raw, &parts); err != nil {
 		return "", nil
 	}
+	return projectUserMessage(parts)
+}
+
+func projectUserMessage(parts []directUserMessagePart) (string, []activity.TextSpan) {
 	var skillLabels map[string]bool
 	var imagesRemaining int
 	for _, part := range parts {
@@ -2050,9 +2084,9 @@ type directCommandReadTarget struct {
 }
 
 type directCommandStepDetail struct {
-	Type    string                    `json:"type"`
-	Targets jsontext.Value            `json:"targets"`
-	Query   string                    `json:"query"`
+	Type    string         `json:"type"`
+	Targets jsontext.Value `json:"targets"`
+	Query   string         `json:"query"`
 }
 
 func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, workDir string, subject *string, detail *directCommandStepDetail) {
