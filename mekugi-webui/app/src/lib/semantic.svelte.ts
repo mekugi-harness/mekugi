@@ -2,6 +2,7 @@ import type { Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
 import { streams } from "./stream.svelte";
 import { SideAnswer } from "./side-answer.svelte";
+import { questionOptions, questionReplyText, type QuestionReply } from "./questions";
 import {
   attachmentOffsets,
   formatPathMention,
@@ -33,7 +34,6 @@ import type {
   ThreadRevertResponse,
   ThreadSetNameParams,
   ThreadSettingsUpdateParams,
-  ToolRequestUserInputAnswer,
   ToolRequestUserInputResponse,
   TurnInterruptParams,
   TurnStartParams,
@@ -205,7 +205,8 @@ export function questionAnswers(
   return questions.map((q) => {
     const draft = drafts[q.id];
     const written = draft?.choice === (q.options?.length ?? 0);
-    const items = written && call.blocking ? draft.items : [];
+    const items =
+      draft && draft.choice !== "skip" && (!call.blocking || written) ? draft.items : [];
     if (!draft || draft.choice === undefined || (written && !draft.text.trim() && !items.length)) {
       throw new Error(
         call.blocking
@@ -447,12 +448,7 @@ export function serverRequestToPrompt(
             isOther: q.isOther,
             isSecret: q.isSecret,
             secret: q.isSecret,
-            options: q.options?.map((o) => ({
-              label: o.label,
-              description: o.description ?? undefined,
-              preview: o.preview ?? undefined,
-              recommended: o.recommended,
-            })),
+            options: questionOptions(q.options),
           })),
         },
       };
@@ -475,6 +471,7 @@ export class ThreadControl {
   #nextPromptView = 0;
   #promptLifetimes = new WeakMap<ServerRequest, PromptLifetime>();
   #visiblePrompts = new Map<string, PromptLifetime>();
+  #asyncPromptDrafts = new Map<string, PromptState>();
   #recoveryByMachine = new WeakMap<Machine, Map<string, RecoveryDraft[]>>();
   #answersByMachine = new WeakMap<Machine, Map<string, SideAnswer>>();
   #predictionRequest?: { threadId: string; sourceTurnId: string };
@@ -535,6 +532,7 @@ export class ThreadControl {
     this.#clearPrediction();
     this.sideAnswer = undefined;
     this.#clearPrompts();
+    this.#asyncPromptDrafts.clear();
     this.queued = [];
     this.recoveries = [];
     ++this.#queueRead;
@@ -553,6 +551,8 @@ export class ThreadControl {
   prompt(id: string): PromptState {
     const lifetime = this.#visiblePrompts.get(id);
     if (lifetime?.draft) return lifetime.draft;
+    const asyncDraft = this.#asyncPromptDrafts.get(id);
+    if (asyncDraft) return asyncDraft;
     const draft = $state<PromptState>({
       drafts: {},
       reason: "",
@@ -560,7 +560,14 @@ export class ThreadControl {
       accepted: false,
     });
     if (lifetime) lifetime.draft = draft;
+    else if (id.startsWith("async:")) this.#asyncPromptDrafts.set(id, draft);
     return draft;
+  }
+
+  retainAsyncPromptDrafts(calls: readonly QuestionCall[]): void {
+    const pending = new Set(calls.map((call) => call.id));
+    for (const id of this.#asyncPromptDrafts.keys())
+      if (!pending.has(id)) this.#asyncPromptDrafts.delete(id);
   }
 
   #clearPrompts(): void {
@@ -1151,30 +1158,68 @@ export class ThreadControl {
     if (call.secretBlocked || call.questions.some((q) => q.isSecret)) {
       return "Secret prompts can only be answered locally on the execution machine.";
     }
+    const replies: QuestionReply[] = [];
+    const asyncUploads: Attachment[] = [];
     const payload: ToolRequestUserInputResponse = { answers: [] };
     for (const answer of answers) {
-      const entry: ToolRequestUserInputAnswer = {
-        id: answer.question,
-        ...(answer.choice !== undefined ? { choice: answer.choice } : {}),
-        ...(answer.note ? { note: answer.note } : {}),
-        ...(answer.text ? { other: answer.text } : {}),
-        ...(answer.skip ? { skipped: true } : {}),
-      };
-      if (!answer.items?.length) {
-        payload.answers.push(entry);
-        continue;
+      const id = answer.question;
+      const entry: QuestionReply = answer.skip
+        ? { id, skipped: true }
+        : answer.choice === undefined
+          ? { id, other: answer.text ?? "" }
+          : { id, choice: answer.choice, ...(answer.note ? { note: answer.note } : {}) };
+      const uploads = answer.items?.length
+        ? await prepareAttachments(answer.items, signal, () => {})
+        : [];
+      if (call.requestId === undefined) {
+        replies.push(
+          "other" in entry && !entry.other.trim() && uploads.length
+            ? { ...entry, other: "[Image 1]" }
+            : entry,
+        );
+        asyncUploads.push(...uploads);
+      } else {
+        const images = uploads.flatMap((item) =>
+          item.source === "upload"
+            ? [`data:${item.mime || inferImageMime(item.name)};base64,${item.data}`]
+            : [],
+        );
+        payload.answers.push(images.length ? { ...entry, images } : entry);
       }
-      const uploads = await prepareAttachments(answer.items, signal, () => {});
-      const images = uploads.flatMap((item) =>
-        item.source === "upload"
-          ? [`data:${item.mime || inferImageMime(item.name)};base64,${item.data}`]
-          : [],
-      );
-      payload.answers.push({ ...entry, other: answer.text ?? "", images });
     }
     signal.throwIfAborted();
     if (machine !== this.#machine || call.threadId !== this.#id || machine.connection !== "open")
       return "Wait for this machine to reconnect before answering.";
+    if (call.requestId === undefined) {
+      const stream = streams.current;
+      const pending = stream.main.questions.find((candidate) => candidate.id === call.id);
+      if (
+        stream.machine !== machine ||
+        stream.threadId !== call.threadId ||
+        !pending ||
+        !replies.length ||
+        replies.some((reply) => !pending.questions.some((q) => q.id === reply.id))
+      )
+        return "This question is no longer available.";
+      const input = toNativeUserInput(questionReplyText(replies), asyncUploads);
+      try {
+        await this.#submitDraft(
+          machine,
+          call.threadId,
+          {
+            id: newClientMessageId(),
+            input,
+            queued: false,
+            editing: false,
+          },
+          stream.activeTurnId,
+          signal,
+        );
+        return undefined;
+      } catch (error) {
+        return errorText(error, true);
+      }
+    }
     if (answers.some((answer) => answer.items?.length) && !this.prompts.questions.includes(call))
       return "This question is no longer available.";
     machine.respond(call.requestId, payload);

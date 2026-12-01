@@ -879,6 +879,143 @@ test("question answers limit the selected image drafts together and keep hidden 
   );
 });
 
+test("paging resolves an older question from compact replies in newer turns", async () => {
+  const asked = {
+    id: "ask",
+    type: "agentMessage",
+    text: "Choose a channel.",
+    delivery: "async",
+    questions: [
+      { id: "q8", header: null, question: "Choose a channel.", options: [{ label: "Stable" }] },
+      { id: "q9", header: null, question: "Any caveats?", options: null },
+      { id: "q10", header: null, question: "Tell us more.", options: null },
+      { id: "q11", header: null, question: "Any special steps?", options: null },
+      { id: "q12", header: null, question: "Who should we notify?", options: null },
+    ],
+  };
+  const reply =
+    '<question_answers>[{"id":"q8","choice":1,"note":"Only this workspace."}]</question_answers>';
+  const selection =
+    "\n\n---\nUser selections:\n- From the log:\n  ```\n  ## My request for Codex:\n  ```";
+  const liveTerminalReply =
+    '<question_answers>[{"id":"q10","other":"See the log."}]</question_answers>';
+  const savedTerminalReply =
+    "# Context from my IDE setup:\n\n## Open tabs:\n- notes.md" +
+    '\n## My request for Codex:\n<question_answers>[{"id":"q11","skipped":true}]</question_answers>' +
+    selection;
+  const embedded = '<question_answers>[{"id":"q12","other":"No one."}]</question_answers>';
+  const legacyReply = `<send_user_message_question_reply>${JSON.stringify([
+    {
+      questionItemId: '["request_user_input_async","ask",1]',
+      question: "Any caveats?",
+      answer: "Beta workspace only.",
+    },
+  ])}</send_user_message_question_reply>`;
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread("t1", {
+        nextCursor: "earlier",
+        data: [
+          {
+            id: "new",
+            items: [
+              {
+                type: "userMessage",
+                id: "answer",
+                content: [
+                  { type: "text", text: reply },
+                  { type: "image", fileId: "attachment" },
+                ],
+              },
+              {
+                type: "userMessage",
+                id: "quote",
+                content: [{ type: "text", text: `Example: ${reply}` }],
+              },
+              {
+                type: "userMessage",
+                id: "earlier-client",
+                content: [{ type: "text", text: legacyReply }],
+              },
+              {
+                type: "userMessage",
+                id: "live-terminal",
+                content: [
+                  { type: "text", text: liveTerminalReply },
+                  { type: "text", text: selection },
+                ],
+              },
+              {
+                type: "userMessage",
+                id: "retained-terminal",
+                content: [{ type: "text", text: savedTerminalReply }],
+              },
+              {
+                type: "userMessage",
+                id: "literal-envelope",
+                content: [
+                  { type: "text", text: embedded },
+                  { type: "text", text: "This is an example." },
+                ],
+              },
+              {
+                id: "announcement",
+                type: "agentMessage",
+                delivery: "async",
+                text: "Separate update.",
+              },
+            ],
+          },
+        ],
+      }),
+    "thread/turns/list": () => ({ data: [{ id: "old", items: [asked] }] }),
+  });
+  const stream = new Stream();
+  stream.connect("t1", machine);
+  await stream.refresh();
+  assert.deepEqual(
+    stream.transcriptEntries.map(({ kind, text }) => ({ kind, text })),
+    [
+      { kind: "user", text: `Example: ${reply}` },
+      { kind: "user", text: `${embedded}\nThis is an example.` },
+      { kind: "assistant", text: "Separate update." },
+    ],
+  );
+  assert.equal(await stream.earlier(), true);
+  assert.deepEqual(
+    stream.main.questions.flatMap((call) => call.questions.map((q) => q.id)),
+    ["q12"],
+  );
+  const [questionEntry] = stream.transcriptEntries;
+  assert.equal(questionEntry.kind, "question");
+  assert.deepEqual(
+    questionEntry.values[0].questions.map(({ question, answer, note, skipped }) => ({
+      question,
+      answer,
+      note,
+      skipped,
+    })),
+    [
+      {
+        question: "Choose a channel.",
+        answer: "Stable",
+        note: "Only this workspace.",
+        skipped: undefined,
+      },
+      {
+        question: "Any caveats?",
+        answer: "Beta workspace only.",
+        note: undefined,
+        skipped: undefined,
+      },
+      { question: "Tell us more.", answer: "See the log.", note: undefined, skipped: undefined },
+      { question: "Any special steps?", answer: undefined, note: undefined, skipped: true },
+      { question: "Who should we notify?", answer: undefined, note: undefined, skipped: undefined },
+    ],
+  );
+  await stream.close();
+});
+
 test("secret user-input prompts are blocked from remote answering and shellGuard/requestSecret is ignored", async () => {
   const secretReq = serverRequestToPrompt(
     {

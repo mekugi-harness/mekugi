@@ -12,22 +12,27 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
+	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/codexbinding"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 )
 
 const (
-	asyncQuestionTool  = "request_user_input_async"
-	questionReplyStart = "<send_user_message_question_reply>"
-	questionReplyEnd   = "</send_user_message_question_reply>"
+	asyncQuestionTool        = "request_user_input_async"
+	legacyQuestionReplyStart = "<send_user_message_question_reply>"
+	legacyQuestionReplyEnd   = "</send_user_message_question_reply>"
 )
 
-type nativeQuestionReply struct {
-	ID       string `json:"questionItemId"`
-	Question string `json:"question"`
-	Answer   string `json:"answer"`
+type legacyQuestionReply struct {
+	itemID string
+	index  int
+	answer string
 }
 
-func parseNativeQuestionReplies(text string) []nativeQuestionReply {
+// Read both legacy envelope shapes, but recognize only the fabricated
+// terminal tuple. An ordinary message with a malformed tuple stays visible.
+func parseLegacyQuestionReplies(text string) []legacyQuestionReply {
 	text = strings.TrimSpace(text)
 	if strings.HasPrefix(text, "# Context from my IDE setup:\n") {
 		at := strings.LastIndex(text, "\n## My request for Codex:\n")
@@ -36,90 +41,211 @@ func parseNativeQuestionReplies(text string) []nativeQuestionReply {
 		}
 		text = strings.TrimSpace(text[at+len("\n## My request for Codex:\n"):])
 	}
-	payload, ok := strings.CutPrefix(text, questionReplyStart)
+	payload, ok := strings.CutPrefix(text, legacyQuestionReplyStart)
 	if !ok {
 		return nil
 	}
-	payload, ok = strings.CutSuffix(payload, questionReplyEnd)
+	payload, ok = strings.CutSuffix(payload, legacyQuestionReplyEnd)
 	if !ok {
 		return nil
 	}
-	var replies []nativeQuestionReply
-	if json.Unmarshal([]byte(payload), &replies) != nil {
-		var reply nativeQuestionReply
-		if json.Unmarshal([]byte(payload), &reply) == nil {
-			replies = []nativeQuestionReply{reply}
+	type wireReply struct {
+		ID     string  `json:"questionItemId"`
+		Answer *string `json:"answer"`
+	}
+	var records []wireReply
+	if json.Unmarshal([]byte(payload), &records) != nil {
+		var single wireReply
+		if json.Unmarshal([]byte(payload), &single) != nil {
+			return nil
 		}
+		records = []wireReply{single}
+	}
+	replies := make([]legacyQuestionReply, 0, len(records))
+	for _, record := range records {
+		var tuple [3]jsontext.Value
+		if record.Answer == nil || json.Unmarshal([]byte(record.ID), &tuple) != nil {
+			return nil
+		}
+		itemID := decodeJSONString(tuple[1])
+		var index int
+		if decodeJSONString(tuple[0]) != asyncQuestionTool || itemID == "" ||
+			tuple[2].Kind() != '0' || json.Unmarshal(tuple[2], &index) != nil || index < 0 {
+			return nil
+		}
+		replies = append(replies, legacyQuestionReply{itemID: itemID, index: index, answer: *record.Answer})
 	}
 	return replies
 }
 
-func (c *directNativeConnection) observeAsyncQuestionsLocked(thread, turn, item string, raw jsontext.Value) {
-	var incoming []struct {
-		Header   string `json:"header"`
-		Question string `json:"question"`
-		Options  []struct {
-			Label       string `json:"label"`
-			Description string `json:"description"`
-			Preview     string `json:"preview"`
-			Recommended bool   `json:"recommended"`
-		} `json:"options"`
-	}
-	if item == "" || json.Unmarshal(raw, &incoming) != nil || len(incoming) == 0 {
-		return
-	}
-	key := asyncQuestionTool + ":" + thread + ":" + item
-	if c.requests[key] != nil {
-		return
-	}
-	call := &prompt.CallView{ID: key, Thread: thread, Turn: turn, Item: item}
-	for i, source := range incoming {
-		// Match stock Codex and desktop's stable identity for each question.
-		id, _ := json.Marshal([]any{asyncQuestionTool, item, i})
-		question := prompt.QuestionView{ID: string(id), Header: source.Header, Text: source.Question, Pending: true}
-		for _, option := range source.Options[:min(32, len(source.Options))] {
-			if len(option.Label) <= 512 {
-				question.Choices = append(question.Choices, prompt.Option(option))
-			}
-		}
-		call.Questions = append(call.Questions, question)
-	}
-	c.requests[key] = &directPendingServerRequest{threadID: thread, turnID: turn, itemID: item, question: call}
-	c.requestOrder = append(c.requestOrder, key)
+type directQuestionRef struct {
+	record *directItemRecord
+	index  int
 }
 
-func (c *directNativeConnection) observeQuestionReplyLocked(thread, text string) string {
-	replies := parseNativeQuestionReplies(text)
-	if len(replies) == 0 {
-		return text
+func (c *directNativeConnection) observeAsyncQuestionsLocked(rec *directItemRecord, item string, questions []binding.Question) {
+	if rec.asyncQuestion == nil {
+		key := asyncQuestionTool + ":" + rec.threadID + ":" + questions[0].ID
+		call := &prompt.CallView{ID: key, Thread: rec.threadID, Turn: rec.turnID, Item: item}
+		req := c.requests[key]
+		if req == nil {
+			req = &directPendingServerRequest{threadID: rec.threadID, turnID: rec.turnID, itemID: rec.id}
+			c.requests[key] = req
+			c.requestOrder = append(c.requestOrder, key)
+		} else {
+			// Retain the request handle when a transcript read reconstructs the
+			// item while a submission is in flight.
+			call.Sent = req.question.Sent
+		}
+		if c.asyncQuestionRefs == nil {
+			c.asyncQuestionRefs = make(map[directItemKey]directQuestionRef)
+		}
+		for i, question := range questions {
+			view := directQuestionView(question)
+			view.Pending, view.State = true, "open"
+			call.Questions = append(call.Questions, view)
+			c.asyncQuestionRefs[directItemKey{rec.threadID, question.ID}] = directQuestionRef{rec, i}
+		}
+		rec.asyncQuestion, req.question = call, call
 	}
-	display := make([]string, 0, len(replies))
+	projectAsyncQuestion(rec)
+}
+
+func directQuestionView(question binding.Question) prompt.QuestionView {
+	view := prompt.QuestionView{ID: question.ID, Header: question.Header, Text: question.Question, Secret: question.IsSecret}
+	for _, option := range question.Options {
+		view.Choices = append(view.Choices, prompt.Option(option))
+	}
+	return view
+}
+
+func projectAsyncQuestion(rec *directItemRecord) {
+	var states, body []string
+	var questions []activity.Question
+	for _, q := range rec.asyncQuestion.Questions {
+		if !slices.Contains(states, q.State) {
+			states = append(states, q.State)
+		}
+		question := activity.Question{Text: q.Text, State: q.State}
+		line := q.Text
+		switch {
+		case len(q.Answer) > 0:
+			question.Answer = strings.Join(q.Answer, "\n\n")
+			line += "\n└ " + question.Answer
+		case q.Pending && len(q.Choices) > 0:
+			labels := make([]string, 0, len(q.Choices))
+			for _, choice := range q.Choices {
+				labels = append(labels, choice.Label)
+			}
+			question.Options = strings.Join(labels, " · ")
+			line += "\n" + question.Options
+		}
+		questions = append(questions, question)
+		body = append(body, line)
+	}
+	count := fmt.Sprintf("%d questions", len(questions))
+	if len(questions) == 1 {
+		count = "1 question"
+	}
+	rec.entry.Kind = "question"
+	rec.entry.Text = count + " · " + strings.Join(states, ", ") + "\n" + strings.Join(body, "\n\n")
+	rec.entry.Values = (activity.ItemContent{
+		Facts: rec.entry.Facts, Details: &activity.ItemDetails{Questions: questions},
+	}).Values()
+}
+
+// Resolve through the same record on both local admission and a native echo.
+// Echoes can arrive before the RPC returns, or be replayed on a fresh connection.
+func (c *directNativeConnection) settleAsyncQuestionsLocked(thread string, replies []binding.QuestionAnswer) uint64 {
+	var anchor uint64
+	var changed map[*directItemRecord]struct{}
 	for _, reply := range replies {
-		display = append(display, "> "+reply.Question+"\n\n"+reply.Answer)
-		c.requestOrder = slices.DeleteFunc(c.requestOrder, func(key string) bool {
-			req := c.requests[key]
-			if req == nil || req.threadID != thread || req.question == nil || req.question.Sync {
-				return false
+		ref, ok := c.asyncQuestionRefs[directItemKey{thread, reply.ID}]
+		if !ok {
+			continue
+		}
+		rec := ref.record
+		if anchor == 0 {
+			anchor = rec.seq
+		}
+		call := rec.asyncQuestion
+		q := call.Questions[ref.index]
+		if !q.Pending || reply.Choice > len(q.Choices) {
+			continue
+		}
+		q.Pending, q.State = false, "answered"
+		switch {
+		case reply.Skipped:
+			q.State = "skipped"
+		case reply.Choice > 0:
+			q.Answer = []string{q.Choices[reply.Choice-1].Label}
+			if reply.Note != "" {
+				q.Answer = append(q.Answer, reply.Note)
 			}
-			if reply.ID != req.itemID {
-				questions := slices.Clone(req.question.Questions)
-				index := slices.IndexFunc(questions, func(q prompt.QuestionView) bool { return q.ID == reply.ID })
-				if index < 0 {
-					return false
-				}
-				questions[index].Pending = false
-				questions[index].State = "answered"
-				questions[index].Answer = []string{reply.Answer}
-				if slices.ContainsFunc(questions, func(q prompt.QuestionView) bool { return q.Pending }) {
-					req.question.Questions = questions
-					return false
-				}
-			}
-			delete(c.requests, key)
-			return true
-		})
+		default:
+			q.Answer = []string{reply.Other}
+		}
+		if changed == nil {
+			changed = make(map[*directItemRecord]struct{})
+		}
+		if _, ok := changed[rec]; !ok {
+			call.Questions = slices.Clone(call.Questions)
+			changed[rec] = struct{}{}
+		}
+		call.Questions[ref.index] = q
 	}
-	return strings.Join(display, "\n\n")
+	removed := false
+	for rec := range changed {
+		call := rec.asyncQuestion
+		if !slices.ContainsFunc(call.Questions, func(q prompt.QuestionView) bool { return q.Pending }) {
+			delete(c.requests, call.ID)
+			removed = true
+		}
+		projectAsyncQuestion(rec)
+		rec.entry.Revision++
+	}
+	if removed {
+		c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return c.requests[id] == nil })
+	}
+	return anchor
+}
+
+// The reply envelope is in the first text part, before image placeholders.
+// Retained native user messages concatenate any selection text.
+func (c *directNativeConnection) observeQuestionReplyLocked(thread string, parts []directUserMessagePart) (anchor uint64, recognized bool) {
+	if len(parts) == 0 || parts[0].Type != "text" {
+		return 0, false
+	}
+	for _, part := range parts[1:] {
+		if part.Type == "text" && !strings.HasPrefix(part.Text, composer.UserSelectionsPrefix) {
+			return 0, false
+		}
+	}
+	message := parts[0].Text
+	if before, _, ok := strings.Cut(message, binding.QuestionReplyEnd+composer.UserSelectionsPrefix); ok {
+		message = before + binding.QuestionReplyEnd
+	}
+	if replies := binding.QuestionReplies(message); len(replies) > 0 {
+		return c.settleAsyncQuestionsLocked(thread, replies), true
+	}
+	legacy := parseLegacyQuestionReplies(message)
+	if len(legacy) == 0 {
+		return 0, false
+	}
+	replies := make([]binding.QuestionAnswer, 0, len(legacy))
+	for _, reply := range legacy {
+		for _, rec := range slices.Backward(c.items[thread]) {
+			call := rec.asyncQuestion
+			if call == nil || call.Item != reply.itemID {
+				continue
+			}
+			if reply.index < len(call.Questions) {
+				replies = append(replies, binding.QuestionAnswer{ID: call.Questions[reply.index].ID, Other: reply.answer})
+			}
+			break
+		}
+	}
+	return c.settleAsyncQuestionsLocked(thread, replies), true
 }
 
 // Called with the connection lock held. Async answers are regular native user
@@ -127,37 +253,16 @@ func (c *directNativeConnection) observeQuestionReplyLocked(thread, text string)
 func (c *directNativeConnection) answerAsyncQuestions(ctx context.Context, in sessionapi.NativeAnswers, req *directPendingServerRequest) error {
 	if req.question.Sent {
 		c.mu.Unlock()
-		return errors.New("question answers are already settling")
+		return &sessionapi.NativeFailure{Status: http.StatusConflict, Reason: "question answers are already settling"}
 	}
-	replies := make([]nativeQuestionReply, 0, len(in.Answers))
-	for _, answer := range in.Answers {
-		index := slices.IndexFunc(req.question.Questions, func(q prompt.QuestionView) bool { return q.ID == answer.Question })
-		if index < 0 || !req.question.Questions[index].Pending {
-			c.mu.Unlock()
-			return prompt.ErrQuestionUnavailable
-		}
-		if answer.Skip {
-			continue
-		}
-		question := req.question.Questions[index]
-		if len(answer.Draft.Images) > 0 || len(answer.Draft.AnswerImages) > 0 {
-			c.mu.Unlock()
-			return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: "Async question replies accept text only."}
-		}
-		text := strings.TrimSpace(answer.Draft.Text)
-		if answer.Choice >= 0 && answer.Choice < len(question.Choices) {
-			text = question.Choices[answer.Choice].Label
-			if note := strings.TrimSpace(answer.Note); note != "" {
-				text += "\n" + note
-			}
-		}
-		if text == "" {
-			c.mu.Unlock()
-			return prompt.ErrEmptyAnswer
-		}
-		label := strings.ToValidUTF8(question.Text[:min(512, len(question.Text))], "")
-		label = strings.NewReplacer("\n", " ", "\r", " ").Replace(label)
-		replies = append(replies, nativeQuestionReply{ID: answer.Question, Question: label, Answer: text})
+	replies, input, err := asyncQuestionInput(req.question, in.Answers)
+	if err != nil {
+		c.mu.Unlock()
+		return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: err.Error()}
+	}
+	if len(replies) == 0 {
+		c.mu.Unlock()
+		return nil
 	}
 	thread := req.threadID
 	turn := ""
@@ -167,33 +272,83 @@ func (c *directNativeConnection) answerAsyncQuestions(ctx context.Context, in se
 	req.question.Sent = true
 	c.mu.Unlock()
 
-	var err error
-	if len(replies) > 0 {
-		payload, marshalErr := json.Marshal(replies)
-		if marshalErr != nil {
-			err = fmt.Errorf("encode question answers: %w", marshalErr)
-		} else {
-			text := questionReplyStart + "\n" + string(payload) + "\n" + questionReplyEnd
-			input := []map[string]any{binding.TextInput(text, nil)}
-			if turn != "" {
-				err = c.wire.Call(ctx, "turn/steer", map[string]any{
-					"threadId": thread, "input": input, "expectedTurnId": turn,
-				}, nil)
-			} else {
-				err = c.startInputTurn(ctx, thread, input)
-			}
-		}
+	if turn != "" {
+		err = c.wire.Call(ctx, "turn/steer", map[string]any{
+			"threadId": thread, "input": input, "expectedTurnId": turn,
+		}, nil)
+	} else {
+		err = c.startInputTurn(ctx, thread, input)
 	}
 	c.mu.Lock()
 	if c.requests[in.Call] == req {
-		if err != nil {
-			req.question.Sent = false
-		} else {
-			delete(c.requests, in.Call)
-			c.requestOrder = slices.DeleteFunc(c.requestOrder, func(key string) bool { return key == in.Call })
+		req.question.Sent = false
+		if err == nil {
+			c.settleAsyncQuestionsLocked(thread, replies)
 		}
 		c.publishLocked()
 	}
 	c.mu.Unlock()
+	if refusal, ok := errors.AsType[*nativeAppServerRPCError](err); ok {
+		switch refusal.Code {
+		case -32600, -32602:
+			return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: refusal.Error()}
+		}
+	}
 	return err
+}
+
+func asyncQuestionInput(call *prompt.CallView, answers []sessionapi.NativeQuestionAnswer) ([]binding.QuestionAnswer, []map[string]any, error) {
+	replies := make([]binding.QuestionAnswer, 0, len(answers))
+	seen := make(map[string]bool, len(answers))
+	var attachments composer.Draft
+	for _, answer := range answers {
+		index := slices.IndexFunc(call.Questions, func(q prompt.QuestionView) bool { return q.ID == answer.Question })
+		if index < 0 || !call.Questions[index].Pending || seen[answer.Question] {
+			return nil, nil, prompt.ErrQuestionUnavailable
+		}
+		seen[answer.Question] = true
+		reply := binding.QuestionAnswer{ID: answer.Question, Skipped: answer.Skip}
+		if !answer.Skip {
+			question := call.Questions[index]
+			if answer.Choice < 0 || answer.Choice > len(question.Choices) {
+				return nil, nil, prompt.ErrQuestionUnavailable
+			}
+			draft := answer.Draft
+			text := draft.Text
+			note := answer.Note
+			if len(draft.Images) > 0 {
+				// Number image references across the compact answers in the
+				// same order as their separate native image inputs.
+				for i, image := range slices.Backward(draft.Images) {
+					text = text[:image.Start] + fmt.Sprintf("[Image %d]", len(attachments.AnswerImages)+i+1) + text[image.End:]
+				}
+				if note == draft.Text {
+					note = text
+				}
+				for _, image := range draft.Images {
+					attachments.AnswerImages = append(attachments.AnswerImages, image.Path)
+				}
+			}
+			if answer.Choice < len(question.Choices) {
+				reply.Choice, reply.Note = answer.Choice+1, strings.TrimSpace(note)
+			} else {
+				reply.Other = strings.TrimSpace(text)
+				if reply.Other == "" {
+					return nil, nil, prompt.ErrEmptyAnswer
+				}
+			}
+			attachments.AnswerImages = append(attachments.AnswerImages, draft.AnswerImages...)
+			attachments.AnswerSelections += draft.AnswerSelections + draft.UserSelections()
+		}
+		replies = append(replies, reply)
+	}
+	if len(replies) == 0 {
+		return nil, nil, nil
+	}
+	encoded, err := binding.EncodeQuestionReplies(replies)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode question answers: %w", err)
+	}
+	attachments.Text = encoded
+	return replies, codexbinding.Input(attachments), nil
 }

@@ -4,6 +4,7 @@ import { roleColor } from "./agents";
 import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
+import { questionOptions, readQuestionReplies, type StoredQuestionReply } from "./questions";
 import type {
   Agent,
   AgentIdentity,
@@ -18,6 +19,9 @@ import type {
   HookRunSummary,
   Input,
   Preview,
+  Question,
+  QuestionCall,
+  QuestionSummary,
   ReviewFile,
   ReviewedFile,
   Roster,
@@ -131,6 +135,7 @@ export interface Feed {
   attachment?: string;
   order: number[];
   entries: Record<number, Entry>;
+  questions: QuestionCall[];
   revision?: number;
 }
 
@@ -139,7 +144,7 @@ export interface Gone {
   text: string;
 }
 
-const empty: Feed = { order: [], entries: {} };
+const empty: Feed = { order: [], entries: {}, questions: [] };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -159,6 +164,8 @@ function threadStatusToAgentState(status: ThreadStatus): AgentState {
   }
 }
 
+type ProjectedEntry = Entry & { questionReplies?: StoredQuestionReply[] };
+
 export function itemToEntry(
   item: ThreadItem,
   seq: number,
@@ -167,7 +174,7 @@ export function itemToEntry(
   agent = "/root",
   live = false,
   threadId?: string,
-): Entry | undefined {
+): ProjectedEntry | undefined {
   const base: Entry = {
     seq,
     position: seq,
@@ -179,6 +186,8 @@ export function itemToEntry(
   };
   switch (item.type) {
     case "userMessage": {
+      const questionReplies = readQuestionReplies(item.content);
+      if (questionReplies) return { ...base, kind: "question_reply", questionReplies };
       const parts: string[] = [];
       const images: string[] = [];
       const spans: TextSpan[] = [];
@@ -232,6 +241,23 @@ export function itemToEntry(
       };
     }
     case "agentMessage":
+      if (item.delivery === "async" && item.questions?.length) {
+        return {
+          ...base,
+          kind: "question",
+          values: [
+            {
+              kind: "question",
+              verb: "Question",
+              questions: item.questions.map(({ header, question }) => ({
+                header: header ?? undefined,
+                question,
+                text: question,
+              })),
+            },
+          ],
+        };
+      }
       return {
         ...base,
         kind: "assistant",
@@ -653,6 +679,8 @@ export function buildFeed(
 ): Feed {
   const entries: Record<number, Entry> = {};
   const order: number[] = [];
+  const unsettled = new Map<string, { question: Question; summary: QuestionSummary }>();
+  const calls = new Map<string, QuestionCall>();
   let seq = 0;
   const emittedHooks = new Set<string>();
   const emitHook = (record: HookRecord) => {
@@ -694,6 +722,52 @@ export function buildFeed(
         attachment,
       );
       if (!entry) continue;
+      if (entry.questionReplies) {
+        for (const reply of entry.questionReplies) {
+          const id = "id" in reply ? reply.id : calls.get(reply.itemId)?.questions[reply.index]?.id;
+          if (!id) continue;
+          const pending = unsettled.get(id);
+          if (!pending) continue;
+          if ("choice" in reply) {
+            const option = pending.question.options?.[reply.choice - 1];
+            if (!option) continue;
+            pending.summary.answer = option.label;
+            pending.summary.note = reply.note;
+          } else if ("other" in reply) {
+            pending.summary.answer = reply.other;
+          } else {
+            pending.summary.skipped = true;
+          }
+          unsettled.delete(id);
+        }
+        // Keep the item in turn history for replay, but do not publish a user row.
+        continue;
+      }
+      if (
+        attachment &&
+        item.type === "agentMessage" &&
+        item.delivery === "async" &&
+        item.questions?.length
+      ) {
+        const summaries = entry.values![0].questions!;
+        const questions = item.questions.map((q, index) => {
+          const question: Question = {
+            id: q.id,
+            header: q.header ?? undefined,
+            question: q.question,
+            text: q.question,
+            options: questionOptions(q.options),
+          };
+          unsettled.set(q.id, { question, summary: summaries[index] });
+          return question;
+        });
+        calls.set(item.id, {
+          id: `async:${item.id}`,
+          threadId: attachment,
+          blocking: false,
+          questions,
+        });
+      }
       entries[++seq] = entry;
       indexItem?.(turn, i, entry);
       order.push(seq);
@@ -701,7 +775,11 @@ export function buildFeed(
     while (hookIdx < turnHooks.length) emitHook(turnHooks[hookIdx++]);
   }
   for (const hook of hooks) emitHook(hook);
-  return { attachment, order, entries, revision: seq };
+  const questions = [...calls.values()].flatMap((call) => {
+    const remaining = call.questions.filter((q) => unsettled.has(q.id));
+    return remaining.length ? [{ ...call, questions: remaining }] : [];
+  });
+  return { attachment, order, entries, questions, revision: seq };
 }
 
 // apply_patch sends raw contents for additions and deletions, unlike shell observations.
@@ -2175,10 +2253,11 @@ export class Stream {
           }
         }
         const agent = this.roster.agents.find((a) => a.thread === targetId);
-        const activity = itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId);
-        if (!activity) return;
+        const entry = itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId);
+        if (!entry) return;
+        const activity = entry.kind === "question_reply" ? undefined : entry;
         if (targetId !== id) {
-          if (agent) {
+          if (agent && activity) {
             this.roster = {
               ...this.roster,
               agents: this.roster.agents.map((a) =>
@@ -2203,7 +2282,7 @@ export class Stream {
             [{ turnId, itemId: item.id }],
             true,
           );
-        if (this.roster.agents.some((a) => a.thread === id || a.name === "/root")) {
+        if (activity && this.roster.agents.some((a) => a.thread === id || a.name === "/root")) {
           this.roster = {
             ...this.roster,
             agents: this.roster.agents.map((a) =>

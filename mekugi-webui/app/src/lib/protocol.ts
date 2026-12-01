@@ -618,7 +618,7 @@ export type Question = {
 
 export type QuestionCall = {
   id: string;
-  requestId: RequestId;
+  requestId?: RequestId;
   threadId: string;
   blocking: boolean;
   secretBlocked?: boolean;

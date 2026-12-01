@@ -78,7 +78,8 @@ decoded uploads per message. As in the terminal, `/`, `@` and `$` complete
 commands, files and skills, and a leading `!` runs shell input; Enter sends or
 steers, and Tab queues while Main works. Presets saved on the execution machine
 are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
-prompts in the native terminal.
+prompts in the native terminal. For questions asked while the agent works,
+you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
 Active processes stay above the composer, with **Stop** for each process.
 `/ps` points you to that dock. **Session details** shows thread usage and

@@ -68,6 +68,7 @@ type directItemRecord struct {
 	entry            activity.Entry
 	output           string
 	reasoningSummary []string
+	asyncQuestion    *prompt.CallView
 }
 
 type directThreadUsage struct {
@@ -269,6 +270,7 @@ type directNativeConnection struct {
 	resumeView          *sessionpresentation.ResumeView
 	requests            map[string]*directPendingServerRequest
 	requestOrder        []string
+	asyncQuestionRefs   map[directItemKey]directQuestionRef
 	details             *sessionapi.NativeDetails
 	detailSeq           uint64
 	processRefresh      uint64

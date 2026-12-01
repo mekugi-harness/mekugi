@@ -1,0 +1,32 @@
+Pending picker
+- article:
+  - button "Previous question" [disabled]: Previous
+  - text: 1 of 3
+  - button "Next question": Next
+  - group "Channel":
+    - text: Channel
+    - paragraph: Which release channel?
+    - radio "Stable Recommended Only supported builds" [checked]
+    - text: Stable Recommended Only supported builds
+    - radio "Preview"
+    - text: Preview
+    - radio "Other"
+    - text: Other
+    - region "Option preview":
+      - heading "Preview" [level=3]
+      - region "Preview text": The stable update has no pre-release features.
+    - text: Note (optional)
+    - textbox "Note (optional)"
+    - radio "Skip this question"
+    - text: Skip this question
+  - button "Submit answer"
+
+Resolved transcript and replay
+- article:
+  - text: Question
+  - list:
+    - listitem:
+      - text: Which release channel? Stable
+      - paragraph: Keep the rollout quiet.
+    - listitem: Who should be notified? Support and QA
+    - listitem: Do you have a follow-up? Skipped
