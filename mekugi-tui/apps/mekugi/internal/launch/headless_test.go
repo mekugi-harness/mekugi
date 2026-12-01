@@ -300,16 +300,17 @@ func TestHeadlessPreservesNoGuardPolicy(t *testing.T) {
 	}
 }
 
-func TestHeadlessWaitsForFamilyJoinBeforeCompleted(t *testing.T) {
+func assertHeadlessDelegateDrain(t *testing.T, scenario, failLabel, orderLabel string) {
+	t.Helper()
 	dir, workspace := installHeadlessFixture(t)
 	t.Chdir(workspace)
-	t.Setenv("MEKUGI_AUTO_WRAP_HEADLESS_SCENARIO", "family-join")
+	t.Setenv("MEKUGI_AUTO_WRAP_HEADLESS_SCENARIO", scenario)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var output bytes.Buffer
 	code, err := runHeadless(ctx, nil, []string{"--yolo"}, strings.NewReader("delegate work"), &output)
 	if code != 0 || err != nil {
-		t.Fatalf("family join failed: code=%d err=%v\n%s", code, err, &output)
+		t.Fatalf("%s: code=%d err=%v\n%s", failLabel, code, err, &output)
 	}
 	var methods []string
 	childCompletedIdx, completedIdx := -1, -1
@@ -327,45 +328,19 @@ func TestHeadlessWaitsForFamilyJoinBeforeCompleted(t *testing.T) {
 		}
 	}
 	if childCompletedIdx < 0 || completedIdx < 0 || childCompletedIdx >= completedIdx || completedIdx != len(methods)-1 {
-		t.Fatalf("completed emitted before family joined: childCompleted=%d completed=%d total=%d\n%s", childCompletedIdx, completedIdx, len(methods), &output)
+		t.Fatalf("%s: childCompleted=%d completed=%d total=%d\n%s", orderLabel, childCompletedIdx, completedIdx, len(methods), &output)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "rpc.joined")); err != nil {
 		t.Fatalf("host shutdown not joined before completion: %v", err)
 	}
 }
 
+func TestHeadlessWaitsForFamilyJoinBeforeCompleted(t *testing.T) {
+	assertHeadlessDelegateDrain(t, "family-join", "family join failed", "completed emitted before family joined")
+}
+
 func TestHeadlessDrainsDelegateEventsAfterTerminalSubtree(t *testing.T) {
-	dir, workspace := installHeadlessFixture(t)
-	t.Chdir(workspace)
-	t.Setenv("MEKUGI_AUTO_WRAP_HEADLESS_SCENARIO", "late-delegate-event")
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	var output bytes.Buffer
-	code, err := runHeadless(ctx, nil, []string{"--yolo"}, strings.NewReader("delegate work"), &output)
-	if code != 0 || err != nil {
-		t.Fatalf("late delegate drain failed: code=%d err=%v\n%s", code, err, &output)
-	}
-	var methods []string
-	childCompletedIdx, completedIdx := -1, -1
-	for i, row := range bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
-		var message appserver.Message
-		if err := json.Unmarshal(row, &message); err != nil {
-			t.Fatalf("non-JSON stdout: %q: %v", row, err)
-		}
-		methods = append(methods, message.Method)
-		if message.Method == "turn/completed" && bytes.Contains(message.Params, []byte("child-1")) {
-			childCompletedIdx = i
-		}
-		if message.Method == "mekugi/headless/completed" {
-			completedIdx = i
-		}
-	}
-	if childCompletedIdx < 0 || completedIdx < 0 || childCompletedIdx >= completedIdx || completedIdx != len(methods)-1 {
-		t.Fatalf("dropped trailing delegate event: childCompleted=%d completed=%d total=%d\n%s", childCompletedIdx, completedIdx, len(methods), &output)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "rpc.joined")); err != nil {
-		t.Fatalf("host shutdown not joined: %v", err)
-	}
+	assertHeadlessDelegateDrain(t, "late-delegate-event", "late delegate drain failed", "dropped trailing delegate event")
 }
 
 func TestHeadlessRetriesAfterSubtreeRPCError(t *testing.T) {

@@ -83,39 +83,31 @@ func terminalForeground(kind chroma.TokenType) string {
 	return ""
 }
 
-// Changed rows use paired foregrounds and subtle fills, including before theme
-// detection completes. Context and chrome retain the terminal background.
-func (theme Theme) RowBackground(kind byte) string {
+func (theme Theme) diffBackground(kind byte, lightAdd, lightDel, darkAdd, darkDel string) string {
 	if kind != '+' && kind != '-' {
 		return ""
 	}
 	if theme == LightTheme {
 		if kind == '+' {
-			return "\x1b[48;2;230;245;233m"
+			return lightAdd
 		}
-		return "\x1b[48;2;255;235;233m"
+		return lightDel
 	}
 	if kind == '+' {
-		return "\x1b[48;2;22;42;29m"
+		return darkAdd
 	}
-	return "\x1b[48;2;49;27;31m"
+	return darkDel
+}
+
+// Changed rows use paired foregrounds and subtle fills, including before theme
+// detection completes. Context and chrome retain the terminal background.
+func (theme Theme) RowBackground(kind byte) string {
+	return theme.diffBackground(kind, "\x1b[48;2;230;245;233m", "\x1b[48;2;255;235;233m", "\x1b[48;2;22;42;29m", "\x1b[48;2;49;27;31m")
 }
 
 // WordBackground emphasizes changed words without replacing syntax foregrounds.
 func (theme Theme) WordBackground(kind byte) string {
-	if kind != '+' && kind != '-' {
-		return ""
-	}
-	if theme == LightTheme {
-		if kind == '+' {
-			return "\x1b[48;2;183;225;191m"
-		}
-		return "\x1b[48;2;255;190;184m"
-	}
-	if kind == '+' {
-		return "\x1b[48;2;36;76;47m"
-	}
-	return "\x1b[48;2;100;40;47m"
+	return theme.diffBackground(kind, "\x1b[48;2;183;225;191m", "\x1b[48;2;255;190;184m", "\x1b[48;2;36;76;47m", "\x1b[48;2;100;40;47m")
 }
 
 // SelectionBackground is a neutral fill that marks a selected row in place.
@@ -164,11 +156,6 @@ func (theme Theme) Warning() string {
 // Danger marks failures and blocked work.
 func (theme Theme) Danger() string {
 	return theme.pick("\x1b[31m", "\x1b[38;5;203m", "\x1b[38;2;207;34;46m")
-}
-
-// Standing marks background work without the urgency of Warning.
-func (theme Theme) Standing() string {
-	return theme.pick("\x1b[33m", "\x1b[38;5;172m", "\x1b[38;2;134;86;16m")
 }
 
 // Info marks reading and inspection.

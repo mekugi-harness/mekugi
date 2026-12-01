@@ -84,7 +84,6 @@ type DisplayIntent struct {
 }
 
 var ErrStaleIntent = errors.New("The action's original session or target is unavailable.")
-var ErrReplayIntent = errors.New("Replay is read-only.")
 
 // Source: apps/mekugi/internal/router/native_shell.go:265:283@db279442
 type Model struct {

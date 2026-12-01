@@ -15,7 +15,6 @@ import (
 )
 
 // Class orders how much of a command's file effect is known statically.
-// A program takes the most open class of its statements.
 type Class int
 
 const (
@@ -25,91 +24,27 @@ const (
 	Opaque
 )
 
-// Operand is an absolute path, or a shell glob expanded read-only at
-// capture time.
 type Operand struct {
 	Path          string
-	Glob          bool `json:",omitzero"`
-	AbsoluteInput bool `json:",omitzero"`
+	Glob          bool
+	AbsoluteInput bool
 }
 
-type Kind string
-
-const (
-	// File captures each operand path itself.
-	File Kind = "file"
-	// Tree captures each operand, and every file below it when it is
-	// a directory.
-	Tree Kind = "tree"
-	// Into resolves coreutils destination rules at capture time:
-	// each source maps to Dest, or to Dest/basename(source) when Dest is a
-	// directory.
-	Into Kind = "into"
-)
-
 // Entry is one statically derived part of a command's write scope.
-// Destinations depend on filesystem state, so they resolve at capture time.
 type Entry struct {
-	Origin   string `json:",omitempty"`
-	Kind     Kind
 	Operands []Operand
-	Dest     string `json:",omitempty"`
-	// DestDir forces directory semantics (-t, or several sources).
-	DestDir bool `json:",omitzero"`
-	// NoTarget forbids directory semantics (-T).
-	NoTarget      bool `json:",omitzero"`
-	NoDereference bool `json:",omitzero"`
-	// Recursive maps whole source trees to the destination.
-	Recursive bool `json:",omitzero"`
-	// Sources marks sources as changed too (mv).
-	Sources bool `json:",omitzero"`
-	// Copies marks targets that receive their source's content (cp, install).
-	Copies bool `json:",omitzero"`
-	// Backup adds DEST~ style backups written by -b.
-	Backup string `json:",omitempty"`
-	// Through marks writes that follow an existing symlink to its target.
-	Through bool `json:",omitzero"`
+	Dest     string
+	DestDir  bool
 }
 
 type Result struct {
-	Class  Class
-	Labels []string
-	Scope  []Entry
-	Reason string
-	// FallbackDirs are known working directories of writers with unnamed effects.
-	FallbackDirs []string
-	// Unresolved marks effects without a provable named or fallback scope.
-	Unresolved bool
-	// Programs are the statements whose effects are not derived, in order.
-	Programs []Program
+	Class Class
+	Scope []Entry
 }
 
-// Program names an undeclared statement for effect attribution.
-type Program struct {
-	Label string
-	// Direct marks statements whose targets and content the agent chose:
-	// interpreter programs, inline shell, and file operations with operands
-	// only known at run time. Other programs are tool-managed.
-	Direct bool `json:",omitzero"`
-	// VCS marks invocations that may import or discard working-tree content.
-	VCS bool `json:",omitzero"`
-}
-
-func (p *Result) raise(class Class, reason string) {
+func (p *Result) raise(class Class, _ string) {
 	if class > p.Class {
 		p.Class = class
-	}
-	if reason != "" && !strings.Contains(p.Reason, reason) {
-		if p.Reason != "" {
-			p.Reason += "; "
-		}
-		p.Reason += reason
-	}
-}
-
-func (p *Result) label(name string) {
-	if !slices.Contains(p.Labels, name) {
-		p.Labels = append(p.Labels, name)
 	}
 }
 
@@ -356,16 +291,8 @@ func (w *execShellWalker) copyLike(identity string, args []*syntax.Word, move bo
 		w.opaque(identity + " backup control is not modeled")
 		return
 	}
-	entry := Entry{
-		Kind:      Into,
-		NoTarget:  options.has("-T", "--no-target-directory"),
-		Recursive: move || options.has("-r", "-R", "-a", "--recursive", "--archive"),
-		Sources:   move,
-		Copies:    !move,
-		Backup:    backup,
-		// cp opens an existing destination; install and mv replace it.
-		Through: identity == "cp" && !options.has("--remove-destination", "-l", "--link", "-s", "--symbolic-link"),
-	}
+	_ = backup
+	var entry Entry
 	if !w.intoTarget(identity, options, operands, &entry) {
 		return
 	}
@@ -374,7 +301,6 @@ func (w *execShellWalker) copyLike(identity string, args []*syntax.Word, move bo
 		return
 	}
 	w.plan.raise(Declared, "")
-	w.plan.label(identity)
 	w.plan.add(entry)
 }
 
@@ -408,13 +334,8 @@ func (w *execShellWalker) remove(args []*syntax.Word) {
 		w.opaque("dynamic rm operand")
 		return
 	}
-	kind := File
-	if options.has("-r", "-R", "--recursive") {
-		kind = Tree
-	}
 	w.plan.raise(Declared, "")
-	w.plan.label("rm")
-	w.plan.add(Entry{Kind: kind, Operands: operands})
+	w.plan.add(Entry{Operands: operands})
 }
 
 type sedArguments struct {
@@ -629,8 +550,7 @@ func (w *execShellWalker) sed(name string, args []*syntax.Word) {
 		return
 	}
 	w.plan.raise(Declared, "")
-	w.plan.label("sed")
-	w.plan.add(Entry{Kind: File, Operands: operands})
+	w.plan.add(Entry{Operands: operands})
 	if suffix != "" {
 		// BSD sed appends the suffix literally; GNU sed expands *.
 		w.addBackups(operands, suffix, !bsd)
@@ -661,7 +581,7 @@ func (w *execShellWalker) addBackups(operands []Operand, suffix string, star boo
 		}
 		backups = append(backups, Operand{Path: filepath.Clean(name)})
 	}
-	w.plan.add(Entry{Kind: File, Operands: backups})
+	w.plan.add(Entry{Operands: backups})
 }
 func sedScriptWrites(script string) (writes, known bool) {
 	index := 0

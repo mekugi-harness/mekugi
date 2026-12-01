@@ -138,15 +138,12 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	assertNativeResetDetails(reopened, restored, "agent-reset-reopened-details")
 }
 
-func assertLegacyAgentWaitDetails(f *nativeParitySnapshot, frame sessionapi.NativeEvent, name string) {
+func assertMatchingEntryDetails(f *nativeParitySnapshot, frame sessionapi.NativeEvent, name, missing string, match func(activity.Entry) bool) {
 	f.t.Helper()
 	entries := frame.Frame.Main.Entries
-	index := slices.IndexFunc(entries, func(entry activity.Entry) bool {
-		return strings.HasPrefix(entry.Text, "Finished waiting") && len(entry.Values) > 0 &&
-			strings.Contains(entry.Values[0].Body, "Found two failing fixtures.")
-	})
+	index := slices.IndexFunc(entries, match)
 	if index < 0 {
-		f.t.Fatal("legacy wait reply missing from terminal publication")
+		f.t.Fatal(missing)
 	}
 	f.send(sessionapi.NativeOperation{Details: &sessionapi.NativeDetailRequest{
 		Kind: sessionapi.NativeEntryDetails, Source: entries[index].Seq,
@@ -158,21 +155,15 @@ func assertLegacyAgentWaitDetails(f *nativeParitySnapshot, frame sessionapi.Nati
 	f.assert(name, details, 92, 20)
 }
 
+func assertLegacyAgentWaitDetails(f *nativeParitySnapshot, frame sessionapi.NativeEvent, name string) {
+	assertMatchingEntryDetails(f, frame, name, "legacy wait reply missing from terminal publication", func(entry activity.Entry) bool {
+		return strings.HasPrefix(entry.Text, "Finished waiting") && len(entry.Values) > 0 &&
+			strings.Contains(entry.Values[0].Body, "Found two failing fixtures.")
+	})
+}
+
 func assertNativeResetDetails(f *nativeParitySnapshot, frame sessionapi.NativeEvent, name string) {
-	f.t.Helper()
-	entries := frame.Frame.Main.Entries
-	reset := slices.IndexFunc(entries, func(entry activity.Entry) bool {
+	assertMatchingEntryDetails(f, frame, name, "successful reset missing from terminal publication", func(entry activity.Entry) bool {
 		return entry.ContextBoundary && strings.HasPrefix(entry.Values[0].Label, "Context reset")
 	})
-	if reset < 0 {
-		f.t.Fatal("successful reset missing from terminal publication")
-	}
-	f.send(sessionapi.NativeOperation{Details: &sessionapi.NativeDetailRequest{
-		Kind: sessionapi.NativeEntryDetails, Source: entries[reset].Seq,
-	}})
-	details := f.await(func(ev sessionapi.NativeEvent) bool {
-		view := ev.Frame.Details
-		return view != nil && len(view.View.Pages) > 0 && view.View.Pages[0].Source == entries[reset].Seq
-	})
-	f.assert(name, details, 92, 20)
 }

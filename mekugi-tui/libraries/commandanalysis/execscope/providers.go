@@ -74,11 +74,8 @@ func readSource(input Interpreter, read func(string) (string, string)) (source, 
 	return "", "", nil, "interpreter source is not literal"
 }
 
-func execProviderFiles(paths []string, tree bool) Entry {
-	entry := Entry{Kind: File, Through: true}
-	if tree {
-		entry.Kind, entry.Through = Tree, false
-	}
+func execProviderFiles(paths []string, _ bool) Entry {
+	var entry Entry
 	for _, path := range paths {
 		if path != "" {
 			entry.Operands = append(entry.Operands, Operand{Path: path})
