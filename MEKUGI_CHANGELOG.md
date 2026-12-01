@@ -47,7 +47,7 @@ git diff rust-v0.172.0 HEAD
   (including >8 MiB binaries) and non-regular files (symlinks, directories,
   FIFOs, sockets, and device nodes) are excluded from snapshotting, counting,
   and review, and retained binary evidence is omitted from diffs, summaries,
-  listings, and Saved Diff. Older runtimes reject indexes containing the
+  listings, Saved Diff, and rewind. Older runtimes reject indexes containing the
   `user_shell` source kind. Model-facing incomplete-coverage notices group
   shared reasons across files and bound the formatted suffix to 5 distinct
   notes / 512 bytes with an explicit overflow count.

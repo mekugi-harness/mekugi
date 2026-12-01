@@ -43,13 +43,13 @@ impl RewindEdits {
     async fn mutate(
         store: ChangeHistoryStore,
         session_id: String,
-        ids: Vec<ChangeId>,
-    ) -> Result<Option<(ChangeHistoryStore, ChangeId, String)>, JSONRPCErrorError> {
+        records: Vec<ChangeRecord>,
+    ) -> Result<Option<(ChangeHistoryStore, ChangeRecord, String)>, JSONRPCErrorError> {
         tokio::task::spawn_blocking(move || {
             let outcome = store
-                .mutate_workspace(
+                .mutate_workspace_records(
                     MutationDirection::Revert,
-                    &ids,
+                    &records,
                     /*path_filters*/ &[],
                     // The person chose this operation; it is not part of any model execution.
                     /*actor_thread_id*/
@@ -59,7 +59,7 @@ impl RewindEdits {
                 .map_err(change_error)?;
             Ok((!outcome.affected_paths.is_empty()).then_some((
                 store,
-                outcome.recorded.id,
+                outcome.recorded,
                 session_id,
             )))
         })
@@ -140,15 +140,15 @@ impl ThreadRequestProcessor {
                     "Captured edits changed; reopen Rewind to review them",
                 ));
             }
-            let ids = plan.records.into_iter().map(|record| record.id).collect();
-            RewindEdits::mutate(plan.store, plan.session_id, ids).await?
+            RewindEdits::mutate(plan.store, plan.session_id, plan.records).await?
         } else {
             None
         };
         if let Err(error) = self.thread_store.revert_thread(params).await {
             let error = thread_store_mutation_error("revert", error);
-            if let Some((store, undo_id, session_id)) = undo
-                && let Err(rollback) = RewindEdits::mutate(store, session_id, vec![undo_id]).await
+            if let Some((store, undo_record, session_id)) = undo
+                && let Err(rollback) =
+                    RewindEdits::mutate(store, session_id, vec![undo_record]).await
             {
                 return Err(super::internal_error(format!(
                     "{}; could not restore the workspace: {}",
@@ -213,7 +213,13 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
-            records.retain(|record| !record.is_retained_vcs_diagnostic());
+            records.retain_mut(|record| {
+                if record.is_retained_vcs_diagnostic() {
+                    return false;
+                }
+                record.files.retain(|file| !file.is_binary());
+                !record.files.is_empty()
+            });
             if records.is_empty() {
                 return Err(invalid_request("No captured edits to revert"));
             }

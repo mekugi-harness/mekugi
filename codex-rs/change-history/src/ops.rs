@@ -68,11 +68,57 @@ impl ChangeHistoryStore {
         actor_session_id: &str,
     ) -> Result<MutationOutcome, ChangeHistoryError> {
         let records = self.load_records(ids)?;
+        self.mutate_workspace_records_with_ids(
+            direction,
+            &records,
+            ids,
+            path_filters,
+            actor_thread_id,
+            actor_session_id,
+        )
+    }
+
+    /// Revert or reapply already-loaded (and optionally filtered) `records`.
+    ///
+    /// Callers such as thread rewind use this so `validate_workspace_mutation`
+    /// and workspace mutation operate on the exact same filtered `ChangeRecord`
+    /// slice without reloading excluded file evidence from disk.
+    pub fn mutate_workspace_records(
+        &self,
+        direction: MutationDirection,
+        records: &[ChangeRecord],
+        path_filters: &[String],
+        actor_thread_id: &str,
+        actor_session_id: &str,
+    ) -> Result<MutationOutcome, ChangeHistoryError> {
+        if records.is_empty() {
+            return Err(ChangeHistoryError::EmptySelection);
+        }
+        let ids: Vec<ChangeId> = records.iter().map(|record| record.id.clone()).collect();
+        self.mutate_workspace_records_with_ids(
+            direction,
+            records,
+            &ids,
+            path_filters,
+            actor_thread_id,
+            actor_session_id,
+        )
+    }
+
+    fn mutate_workspace_records_with_ids(
+        &self,
+        direction: MutationDirection,
+        records: &[ChangeRecord],
+        ids: &[ChangeId],
+        path_filters: &[String],
+        actor_thread_id: &str,
+        actor_session_id: &str,
+    ) -> Result<MutationOutcome, ChangeHistoryError> {
         let workspace_root = records
             .last()
             .map(|r| r.metadata.workspace_root.clone())
             .unwrap_or_else(|| PathBuf::from("."));
-        let planned = self.plan_workspace_mutation(direction, &records, path_filters)?;
+        let planned = self.plan_workspace_mutation(direction, records, path_filters)?;
 
         let source_kind = match direction {
             MutationDirection::Revert => ChangeSourceKind::MchangesRevert,
