@@ -112,9 +112,9 @@ pub(crate) fn run_gpg(
     };
 
     // Only the child ends should survive exec into the supervisor process.
-    if clear_cloexec(status_write.as_raw_fd()).is_err()
-        || clear_cloexec(answer_read.as_raw_fd()).is_err()
-        || clear_cloexec(lifetime_read.as_raw_fd()).is_err()
+    if set_cloexec(status_write.as_raw_fd(), false).is_err()
+        || set_cloexec(answer_read.as_raw_fd(), false).is_err()
+        || set_cloexec(lifetime_read.as_raw_fd(), false).is_err()
     {
         return 1;
     }
@@ -245,7 +245,7 @@ pub(crate) fn run_gpg_supervisor(raw_args: &[OsString]) -> i32 {
     if lifetime_fd < 3 {
         return 1;
     }
-    if set_cloexec(lifetime_fd).is_err() {
+    if set_cloexec(lifetime_fd, true).is_err() {
         return 1;
     }
     // SAFETY: `lifetime_fd` was exclusively inherited from `run_gpg`.
@@ -380,28 +380,22 @@ fn make_pipe() -> std::io::Result<(File, File)> {
     // SAFETY: `pipe` succeeded and returned two newly allocated open FDs.
     let read_file = unsafe { File::from_raw_fd(fds[0]) };
     let write_file = unsafe { File::from_raw_fd(fds[1]) };
-    set_cloexec(read_file.as_raw_fd())?;
-    set_cloexec(write_file.as_raw_fd())?;
+    set_cloexec(read_file.as_raw_fd(), true)?;
+    set_cloexec(write_file.as_raw_fd(), true)?;
     Ok((read_file, write_file))
 }
 
-fn set_cloexec(fd: RawFd) -> std::io::Result<()> {
+fn set_cloexec(fd: RawFd, enable: bool) -> std::io::Result<()> {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
     if flags < 0 {
         return Err(std::io::Error::last_os_error());
     }
-    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-fn clear_cloexec(fd: RawFd) -> std::io::Result<()> {
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
+    let next = if enable {
+        flags | libc::FD_CLOEXEC
+    } else {
+        flags & !libc::FD_CLOEXEC
+    };
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, next) } < 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())

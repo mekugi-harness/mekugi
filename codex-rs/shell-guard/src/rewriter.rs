@@ -805,7 +805,7 @@ fn scan_shell_word_end(bytes: &[u8], mut i: usize, limit: usize) -> usize {
             continue;
         }
         if bytes[i] == b'`' {
-            i = skip_backtick(bytes, i + 1, limit);
+            i = skip_escaped(bytes, i + 1, limit, b'`');
             continue;
         }
         if matches!(
@@ -823,8 +823,8 @@ fn skip_word_atom(bytes: &[u8], i: usize, limit: usize) -> usize {
     match bytes[i] {
         b'\\' => (i + 2).min(limit),
         b'\'' => skip_single_quoted(bytes, i + 1, limit),
-        b'"' => skip_double_quoted(bytes, i + 1, limit),
-        b'$' if bytes.get(i + 1) == Some(&b'\'') => skip_ansi_c_quoted(bytes, i + 2, limit),
+        b'"' => skip_escaped(bytes, i + 1, limit, b'"'),
+        b'$' if bytes.get(i + 1) == Some(&b'\'') => skip_escaped(bytes, i + 2, limit, b'\''),
         _ => i + 1,
     }
 }
@@ -836,33 +836,11 @@ fn skip_single_quoted(bytes: &[u8], mut i: usize, limit: usize) -> usize {
     (i + 1).min(limit)
 }
 
-fn skip_ansi_c_quoted(bytes: &[u8], mut i: usize, limit: usize) -> usize {
+fn skip_escaped(bytes: &[u8], mut i: usize, limit: usize, term: u8) -> usize {
     while i < limit {
         match bytes[i] {
             b'\\' => i = (i + 2).min(limit),
-            b'\'' => return i + 1,
-            _ => i += 1,
-        }
-    }
-    limit
-}
-
-fn skip_double_quoted(bytes: &[u8], mut i: usize, limit: usize) -> usize {
-    while i < limit {
-        match bytes[i] {
-            b'\\' => i = (i + 2).min(limit),
-            b'"' => return i + 1,
-            _ => i += 1,
-        }
-    }
-    limit
-}
-
-fn skip_backtick(bytes: &[u8], mut i: usize, limit: usize) -> usize {
-    while i < limit {
-        match bytes[i] {
-            b'\\' => i = (i + 2).min(limit),
-            b'`' => return i + 1,
+            b if b == term => return i + 1,
             _ => i += 1,
         }
     }
@@ -877,7 +855,7 @@ fn skip_balanced_parens(bytes: &[u8], mut i: usize, limit: usize) -> usize {
         } else if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
             i = skip_balanced_param_exp(bytes, i + 2, limit);
         } else if bytes[i] == b'`' {
-            i = skip_backtick(bytes, i + 1, limit);
+            i = skip_escaped(bytes, i + 1, limit, b'`');
         } else {
             match bytes[i] {
                 b'(' => {
@@ -904,7 +882,7 @@ fn skip_balanced_param_exp(bytes: &[u8], mut i: usize, limit: usize) -> usize {
             depth += 1;
             i += 2;
         } else if bytes[i] == b'`' {
-            i = skip_backtick(bytes, i + 1, limit);
+            i = skip_escaped(bytes, i + 1, limit, b'`');
         } else if bytes[i] == b'}' {
             depth -= 1;
             i += 1;
