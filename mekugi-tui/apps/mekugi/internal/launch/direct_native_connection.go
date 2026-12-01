@@ -945,8 +945,8 @@ func (c *directNativeConnection) activeTurnForLocked(threadID string) string {
 
 func (c *directNativeConnection) publicationForThreadLocked(threadID string) *activity.Publication {
 	records := c.items[threadID]
-	delivered := agentActivitiesWithReplies(records)
 	entries := make([]activity.Entry, 0, len(records))
+	var replies agentReplyProjection
 	var lastSeq uint64
 	if pending, ok := c.firstInputs[threadID]; ok {
 		entries = append(entries, pending.entry)
@@ -954,9 +954,7 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	}
 	for _, rec := range records {
 		entry := rec.entry
-		if rec.itemType == "subAgentActivity" && delivered[rec.id] {
-			entry.Suppressed = true
-		}
+		replies.correlate(rec, entries, &entry)
 		entry.Spans = slices.Clone(entry.Spans)
 		entry.Images = slices.Clone(entry.Images)
 		entry.Outputs = maps.Clone(entry.Outputs)

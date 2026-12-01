@@ -61,8 +61,9 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	if got := settled.Frame.View.Status.Composer; got.Text != "Working" || !got.Wait.Since.IsZero() {
 		t.Fatalf("settled waits did not resume the work clock: %+v", got)
 	}
+	const workerCompletion = `{"type":"subAgentActivity","id":"completion","kind":"completed","agentThreadId":"worker","agentPath":"/root/worker"}`
 	afterWait := []string{
-		`{"type":"subAgentActivity","id":"completion","kind":"completed","agentThreadId":"worker","agentPath":"/root/worker"}`,
+		workerCompletion,
 		`{"type":"subAgentActivity","id":"independent-completion","kind":"completed","agentThreadId":"nested","agentPath":"/root/worker/nested"}`,
 		`{"type":"subAgentActivity","id":"completion-without-mail","kind":"completed","agentThreadId":"other","agentPath":"/root/other"}`,
 		`{"type":"agentMail","id":"reply","kind":"reply","completionActivityId":"completion","sender":"/root/worker","recipient":"/root","text":"## Summary\nReopen passed.\n\n## Details\nThe exact transcript was checked.","summary":"Reopen passed.","details":"The exact transcript was checked."}`,
@@ -110,7 +111,8 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	assertLegacyAgentWaitDetails(f, live, "agent-legacy-wait-live-details")
 	assertNativeResetDetails(f, live, "agent-reset-live-details")
 
-	interactions := slices.Concat(beforeWait, []string{finishedWait, finishedParallel}, afterWait)
+	// A saved reply can precede its explicitly identified completion marker.
+	interactions := slices.Concat(beforeWait, []string{finishedWait, finishedParallel}, afterWait[1:], []string{workerCompletion})
 	history := fmt.Sprintf(`[
 		{"id":"interaction","status":"completed","items":[%s]},
 		{"id":"context","status":"completed","items":[%s,%s]},

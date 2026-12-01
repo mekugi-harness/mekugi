@@ -42,35 +42,54 @@ func (c *directNativeConnection) projectSubAgentLocked(rec *directItemRecord, fi
 	}
 }
 
-// A delivered reply replaces its provisional status. Legacy mail lacks an
-// activity ID; pair it only with an earlier marker for the same agent and turn.
-func agentActivitiesWithReplies(records []*directItemRecord) map[string]bool {
-	type deliveryKey struct{ turn, agent string }
-	var pending map[deliveryKey]string
-	var delivered map[string]bool
-	for _, rec := range records {
-		if rec.entry.Kind != "final" || rec.entry.Outcome != "" {
-			continue
-		}
-		key := deliveryKey{rec.turnID, rec.entry.Agent}
-		switch rec.itemType {
-		case "subAgentActivity":
-			if pending == nil {
-				pending = make(map[deliveryKey]string)
-			}
-			pending[key] = rec.id
-		case "agentMail":
-			id := cmp.Or(rec.completionActivityID, pending[key])
-			delete(pending, key)
-			if id != "" {
-				if delivered == nil {
-					delivered = make(map[string]bool)
-				}
-				delivered[id] = true
-			}
-		}
+type agentReplyKey struct{ turn, agent string }
+
+type agentCompletionPosition struct {
+	index    int
+	appended bool
+}
+
+type agentReplyProjection struct {
+	pending     map[agentReplyKey]string
+	completions map[string]agentCompletionPosition
+}
+
+// A delivered reply replaces its provisional status during the publication
+// pass. Legacy mail can pair only with an earlier marker for its agent and turn.
+func (p *agentReplyProjection) correlate(rec *directItemRecord, entries []activity.Entry, entry *activity.Entry) {
+	if entry.Kind != "final" || entry.Outcome != "" {
+		return
 	}
-	return delivered
+	key := agentReplyKey{rec.turnID, entry.Agent}
+	switch rec.itemType {
+	case "subAgentActivity":
+		if p.pending == nil {
+			p.pending = make(map[agentReplyKey]string)
+		}
+		p.pending[key] = rec.id
+		if p.completions == nil {
+			p.completions = make(map[string]agentCompletionPosition)
+		}
+		if position, ok := p.completions[rec.id]; ok && !position.appended {
+			entry.Suppressed = true
+		}
+		p.completions[rec.id] = agentCompletionPosition{index: len(entries), appended: true}
+	case "agentMail":
+		id := cmp.Or(rec.completionActivityID, p.pending[key])
+		delete(p.pending, key)
+		if id == "" {
+			return
+		}
+		if position := p.completions[id]; position.appended {
+			entries[position.index].Suppressed = true
+			return
+		}
+		if p.completions == nil {
+			p.completions = make(map[string]agentCompletionPosition)
+		}
+		// An explicitly identified reply may be retained before its marker.
+		p.completions[id] = agentCompletionPosition{}
+	}
 }
 
 func directAgentModel(fields map[string]jsontext.Value) string {
@@ -114,9 +133,12 @@ func (c *directNativeConnection) projectAgentSideQuestionLocked(rec *directItemR
 
 // Keep only the current turn's waits in the live timing and roster index.
 type directAgentWaitTurn struct {
-	id      string
-	records []*directItemRecord
-	elapsed time.Duration
+	id          string
+	records     []*directItemRecord
+	elapsed     time.Duration
+	timing      sessionpresentation.WaitTiming
+	timingFloor time.Time
+	timingValid bool
 }
 
 type directCollabObservation struct {
@@ -184,19 +206,26 @@ func (c *directNativeConnection) projectCollabCallLocked(rec *directItemRecord, 
 				replies = append(replies, "### "+pathdisplay.AgentDisplayName(name)+"\n\n"+state.Message)
 			}
 		}
-		firstObservation := rec.waitStarted.IsZero()
+		previousStart, previousEnd := rec.waitStarted, rec.waitCompleted
 		projectAgentWait(rec, fields, status, call.Observation, targets, replies)
-		if firstObservation && !rec.waitStarted.IsZero() {
-			turn := c.agentWaits[rec.threadID]
-			if turn.id != rec.turnID {
-				turn = directAgentWaitTurn{id: rec.turnID}
-			}
-			if c.agentWaits == nil {
-				c.agentWaits = make(map[string]directAgentWaitTurn)
-			}
-			turn.records = append(turn.records, rec)
-			c.agentWaits[rec.threadID] = turn
+		if rec.waitStarted.IsZero() || (previousStart.Equal(rec.waitStarted) && previousEnd.Equal(rec.waitCompleted)) {
+			return
 		}
+		turn := c.agentWaits[rec.threadID]
+		if turn.id != rec.turnID {
+			if !previousStart.IsZero() {
+				return
+			}
+			turn = directAgentWaitTurn{id: rec.turnID}
+		}
+		if c.agentWaits == nil {
+			c.agentWaits = make(map[string]directAgentWaitTurn)
+		}
+		if previousStart.IsZero() {
+			turn.records = append(turn.records, rec)
+		}
+		turn.timingValid = false
+		c.agentWaits[rec.threadID] = turn
 		return
 	}
 	if status == "interrupted" {
@@ -315,11 +344,16 @@ func projectAgentWait(
 }
 
 func (c *directNativeConnection) agentWaitTimingLocked(threadID, turnID string, floor time.Time) sessionpresentation.WaitTiming {
-	turn := c.agentWaits[threadID]
-	if turn.id != turnID {
+	turn, ok := c.agentWaits[threadID]
+	if !ok || turn.id != turnID {
 		return sessionpresentation.WaitTiming{}
 	}
-	return agentWaitTiming(turn.records, floor)
+	if !turn.timingValid || !turn.timingFloor.Equal(floor) {
+		turn.timing = agentWaitTiming(turn.records, floor)
+		turn.timingFloor, turn.timingValid = floor, true
+		c.agentWaits[threadID] = turn
+	}
+	return turn.timing
 }
 
 // agentWaitTiming merges intersecting native intervals. Since is the opening
@@ -384,7 +418,7 @@ func (c *directNativeConnection) finishAgentWaitsLocked(threadID, turnID, outcom
 		rec.entry.Revision++
 	}
 	timing := agentWaitTiming(turn.records, time.Time{})
-	turn.records, turn.elapsed = nil, timing.Elapsed
+	turn.records, turn.elapsed, turn.timingValid = nil, timing.Elapsed, false
 	c.agentWaits[threadID] = turn
 	return timing
 }
