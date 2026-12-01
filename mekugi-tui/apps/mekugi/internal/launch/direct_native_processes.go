@@ -1,8 +1,10 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
@@ -95,6 +97,23 @@ func (c *directNativeConnection) refreshProcesses(ctx context.Context, root stri
 			}
 		}
 	}
+	if len(processes) == 0 {
+		c.processStarted = nil
+	} else {
+		seen := make(map[string]time.Time, len(processes))
+		now := c.nowTime()
+		for _, process := range processes {
+			id := processPageID(process)
+			if started, ok := c.processStarted[id]; ok {
+				seen[id] = started
+			} else if rec := c.processRecordLocked(process); rec != nil && !rec.started.IsZero() {
+				seen[id] = rec.started
+			} else {
+				seen[id] = now
+			}
+		}
+		c.processStarted = seen
+	}
 	if !slices.Equal(c.processes, processes) {
 		c.processes = processes
 		c.updateProcessDetailsLocked()
@@ -160,6 +179,14 @@ func (c *directNativeConnection) updateProcessDetailsLocked() {
 		if page.OutputVersion == 0 || page.Revision != sourceVer || page.Running != active {
 			if rec != nil && len(rec.entry.Values) != 0 {
 				page.Value = rec.entry.Values[len(rec.entry.Values)-1]
+			}
+			page.Code = cmp.Or(page.DetailCode, page.Code, process.Command)
+			if active && page.Started.IsZero() {
+				if rec != nil && !rec.started.IsZero() {
+					page.Started = rec.started
+				} else if started := c.processStarted[page.ID]; !started.IsZero() {
+					page.Started = started
+				}
 			}
 			if rec != nil {
 				page.Source = rec.seq
@@ -248,6 +275,7 @@ func (c *directNativeConnection) terminateThreadProcess(ctx context.Context, pro
 func (c *directNativeConnection) removeLiveProcessLocked(proc sessionpresentation.Process) {
 	// Invalidate an in-flight listing taken before the acknowledged stop.
 	c.processRefresh++
+	delete(c.processStarted, processPageID(proc))
 	c.processes = slices.DeleteFunc(c.processes, func(active sessionpresentation.Process) bool {
 		return processPageID(active) == processPageID(proc)
 	})

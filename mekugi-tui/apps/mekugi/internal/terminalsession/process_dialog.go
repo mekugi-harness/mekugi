@@ -66,7 +66,7 @@ func (d *ContentDialog) processDetailHeight(width, limit int) int {
 	if d.Selection == nil {
 		d.Layout(width)
 	}
-	commandRows := d.processCommandRows(d.Pages[d.Page].Code, width, limit)
+	commandRows := d.processCommandRows(processCommand(d.Pages[d.Page]), width, limit)
 	fixed := processDetailMinHeight - 2 + len(commandRows)
 	return fixed + min(max(1, d.total()), limit-fixed)
 }
@@ -97,7 +97,7 @@ func (d *ContentDialog) paintProcesses(rows []string, rect Rect, limit int) {
 		d.layoutBody()
 		lines[0] = terminalui.PanelHeading(d.theme.Accent(), d.Document.Title, d.Document.Detail, terminalui.DialogClose, width)
 		columns := ""
-		if d.Pages[d.Page].Source != 0 {
+		if d.Pages[d.Page].Process != nil || d.Pages[d.Page].Source != 0 {
 			columns = "  agent · command"
 			columns += strings.Repeat(" ", max(1, width-1-ansi.StringWidth(columns)-len("status"))) + "status"
 			columns = terminalui.Dim + columns + terminalui.Undim
@@ -135,6 +135,16 @@ func processSummary(command string) string {
 	return strings.Join(strings.Fields(textsanitize.Safe(command, false)), " ")
 }
 
+func processCommand(page sessionpresentation.DetailItem) string {
+	if command := cmp.Or(page.DetailCode, page.Code); command != "" {
+		return command
+	}
+	if page.Process != nil {
+		return page.Process.Command
+	}
+	return ""
+}
+
 func (d *ContentDialog) processRuntime(page sessionpresentation.DetailItem) string {
 	elapsed := activityui.RunElapsed(activityui.Block{Value: page.Value}, d.View.Now())
 	if elapsed == "" {
@@ -149,7 +159,7 @@ func (d *ContentDialog) updateProcesses(view sessionpresentation.DetailView) {
 		for i, next := range view.Pages {
 			if i < len(d.Pages) && i != d.Page && next.ID == d.Pages[i].ID &&
 				d.Pages[i].Running && !next.Running {
-				d.process.completion = processSummary(next.Code) + " · " +
+				d.process.completion = processSummary(processCommand(next)) + " · " +
 					processStatus(next) + " · " + d.processRuntime(next)
 			}
 		}
@@ -172,7 +182,7 @@ func (d *ContentDialog) appendProcessDetail(lines []string, width, limit int) []
 		boldProcessLabel("Status:")+" "+styledProcessStatus(page, d.theme),
 		boldProcessLabel("Runtime:")+" "+d.processRuntime(page),
 	)
-	lines = append(lines, d.processCommandRows(page.Code, width, limit)...)
+	lines = append(lines, d.processCommandRows(processCommand(page), width, limit)...)
 	// The shared dialog already reserves three rows above the body.
 	// The output frame's top edge adds one to these metadata rows.
 	d.bodyOffset, d.bodyInset = len(lines)-2, 1
@@ -288,7 +298,7 @@ func (d *ContentDialog) layoutProcess(width int) {
 		} else {
 			accent := theme.Accent()
 			for i, item := range d.Pages {
-				command := strings.Join(strings.Fields(textsanitize.Safe(item.Code, false)), " ")
+				command := processSummary(processCommand(item))
 				owner := textsanitize.Safe(pathdisplay.AgentDisplayName(item.Owner), false)
 				status := processStatus(item)
 				room := max(1, width-len(status)-5)
@@ -337,7 +347,7 @@ func (d *ContentDialog) layoutProcess(width int) {
 		return
 	}
 	if d.process.invocation {
-		source := cmp.Or(page.DetailCode, page.Code)
+		source := processCommand(page)
 		document := terminalui.DialogPage{Text: source}
 		for i, row := range d.View.Painter.Highlight("bash", textsanitize.Safe(source, false)) {
 			document.Add(terminalui.DialogLine{Number: i + 1, Gutter: "│", Text: row})
@@ -376,7 +386,7 @@ func (d *ContentDialog) layoutProcess(width int) {
 	}
 	d.process.dropped = dropped
 	if d.process.outputLines == 0 && document.Text == "" {
-		document.Text = page.Code
+		document.Text = processCommand(page)
 	}
 	d.SetDocument(document, width)
 	if number > 0 {
