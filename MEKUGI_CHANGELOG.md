@@ -244,7 +244,8 @@ git diff rust-v0.172.0 HEAD
   `receiptItemIds` returns per-capture file metadata and counts without patch
   text for the requested command items in the selected thread.
   Composed and caller-filtered pages keep their totals and continue at the
-  next file when a reply would exceed the connector limit. An oversized
+  next file when a reply would exceed the connector limit; the first composed
+  page also returns `filePaths` for all files in that snapshot. An oversized
   individual patch returns metadata with a display-limit note.
   Oversized unpaged replies return an RPC error instead of closing the client.
 - `thread/queue/shellCommand` places a standalone user-shell turn in queue
