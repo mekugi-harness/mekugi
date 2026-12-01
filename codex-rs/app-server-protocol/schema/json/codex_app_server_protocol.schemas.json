@@ -25200,6 +25200,14 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "filePaths": {
+            "default": [],
+            "description": "All composed file paths in this review snapshot (populated on the first composed page).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "files": {
             "items": {
               "$ref": "#/definitions/v2/ThreadChangeFileDiff"

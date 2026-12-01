@@ -5,4 +5,8 @@ import type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 import type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";
 import type { ThreadChangeOrigin } from "./ThreadChangeOrigin";
 
-export type ThreadChangesReadResponse = { threadId: string, workspace: string | null, changes: Array<ThreadChangeOrigin>, files: Array<ThreadChangeFileDiff>, fileCount: number, nextCursor: string | null, incomplete: boolean, callers: Array<ThreadChangeCallerCounts>, totalAdditions: number, totalDeletions: number, };
+export type ThreadChangesReadResponse = { threadId: string, workspace: string | null, changes: Array<ThreadChangeOrigin>, files: Array<ThreadChangeFileDiff>,
+/**
+ * All composed file paths in this review snapshot (populated on the first composed page).
+ */
+filePaths: Array<string>, fileCount: number, nextCursor: string | null, incomplete: boolean, callers: Array<ThreadChangeCallerCounts>, totalAdditions: number, totalDeletions: number, };
