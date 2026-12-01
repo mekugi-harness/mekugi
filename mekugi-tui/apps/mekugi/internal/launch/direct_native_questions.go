@@ -85,6 +85,13 @@ type directQuestionRef struct {
 	index  int
 }
 
+// Async replies are user input, so only Main and the open One-off can receive
+// them. Retained questions on read-only threads still settle in the transcript.
+func (c *directNativeConnection) questionAvailableLocked(req *directPendingServerRequest) bool {
+	return req.question != nil && (req.question.Sync ||
+		req.threadID != "" && (req.threadID == c.mainThread || req.threadID == c.sideThread))
+}
+
 func (c *directNativeConnection) observeAsyncQuestionsLocked(rec *directItemRecord, item string, questions []binding.Question) {
 	if rec.asyncQuestion == nil {
 		key := asyncQuestionTool + ":" + rec.threadID + ":" + questions[0].ID

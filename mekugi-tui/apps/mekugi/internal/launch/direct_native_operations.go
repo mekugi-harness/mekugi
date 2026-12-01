@@ -259,14 +259,10 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 	if threadID == c.sideThread && c.sideFirstTurn == "" {
 		c.sideFirstTurn = reply.Turn.ID
 	}
-	if threadID != "" && threadID != c.btwThread &&
+	if threadID != "" && (threadID == c.mainThread || threadID == c.sideThread) &&
 		reply.Turn.ID != "" && reply.Turn.Status == "inProgress" &&
 		c.activeTurnForLocked(threadID) == "" && !slices.Contains(start.completed, reply.Turn.ID) {
-		if threadID == c.mainThread || threadID == c.sideThread {
-			c.setActiveInputTurnLocked(threadID, reply.Turn.ID, reply.Turn.StartedAt)
-		} else {
-			c.setDelegateTurnLocked(threadID, reply.Turn.ID)
-		}
+		c.setActiveInputTurnLocked(threadID, reply.Turn.ID, reply.Turn.StartedAt)
 		c.publishLocked()
 	}
 	return nil
@@ -797,7 +793,7 @@ func (c *directNativeConnection) handleApproval(ctx context.Context, intent sess
 func (c *directNativeConnection) handleAnswers(ctx context.Context, in sessionapi.NativeAnswers) error {
 	c.mu.Lock()
 	req := c.requests[in.Call]
-	if req == nil || req.question == nil {
+	if req == nil || !c.questionAvailableLocked(req) {
 		c.mu.Unlock()
 		return sessionpresentation.ErrStaleIntent
 	}

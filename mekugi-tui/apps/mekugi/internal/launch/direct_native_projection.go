@@ -20,11 +20,11 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"mvdan.cc/sh/v3/syntax"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const directCommandTailLimit = 3
@@ -128,10 +128,6 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.btwRetrying = false
 			case c.mainThread, c.sideThread:
 				c.setActiveInputTurnLocked(threadID, p.Turn.ID, p.Turn.StartedAt)
-			default:
-				if p.Turn.ID != "" {
-					c.setDelegateTurnLocked(threadID, p.Turn.ID)
-				}
 			}
 			c.clearRetryNoticeLocked(threadID, "")
 			c.publishLocked()
@@ -216,10 +212,6 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					c.mainTurnStatus = directFinishedTurnStatus(p.Turn.Status, p.Turn.DurationMS)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
-			default:
-				if turn := c.delegateTurns[threadID]; turn != nil && (turn.id == "" || turn.id == p.Turn.ID) {
-					delete(c.delegateTurns, threadID)
-				}
 			}
 			if threadID != c.btwThread {
 				diagnostic := c.projectTurnErrorLocked(threadID, p.Turn.ID, p.Turn.Error)
@@ -560,9 +552,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "hook/started", "hook/completed":
 		var p struct {
-			ThreadID string          `json:"threadId"`
-			TurnID   string          `json:"turnId"`
-			Run      directHookRun   `json:"run"`
+			ThreadID string        `json:"threadId"`
+			TurnID   string        `json:"turnId"`
+			Run      directHookRun `json:"run"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.Run.ID != "" {
 			c.mu.Lock()
@@ -653,7 +645,6 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.ThreadID != "" {
 			c.mu.Lock()
-			delete(c.delegateTurns, p.ThreadID)
 			c.invalidateProcessListLocked(p.ThreadID)
 			c.processes = slices.DeleteFunc(c.processes, func(process sessionpresentation.Process) bool {
 				return process.Thread == p.ThreadID
@@ -1068,7 +1059,7 @@ func (c *directNativeConnection) hasPendingRequestForThreadLocked(threadID strin
 		return false
 	}
 	for _, req := range c.requests {
-		if req != nil && req.threadID == threadID {
+		if req != nil && req.threadID == threadID && (req.approval != nil || c.questionAvailableLocked(req)) {
 			return true
 		}
 	}
@@ -1255,12 +1246,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	case "commandExecution":
 		command := decodeJSONString(fields["command"])
 		var display *struct {
-			Script       string                   `json:"script"`
-			Segments     []string                 `json:"segments"`
-			StepKinds    []string                 `json:"stepKinds"`
-			StepSubjects []*string                `json:"stepSubjects"`
+			Script       string                     `json:"script"`
+			Segments     []string                   `json:"segments"`
+			StepKinds    []string                   `json:"stepKinds"`
+			StepSubjects []*string                  `json:"stepSubjects"`
 			StepDetails  []*directCommandStepDetail `json:"stepDetails"`
-			EffectiveCwd string                   `json:"effectiveCwd"`
+			EffectiveCwd string                     `json:"effectiveCwd"`
 		}
 		if raw := fields["display"]; len(raw) > 0 {
 			_ = json.Unmarshal(raw, &display)
@@ -2071,9 +2062,9 @@ type directCommandReadTarget struct {
 }
 
 type directCommandStepDetail struct {
-	Type    string                    `json:"type"`
-	Targets jsontext.Value            `json:"targets"`
-	Query   string                    `json:"query"`
+	Type    string         `json:"type"`
+	Targets jsontext.Value `json:"targets"`
+	Query   string         `json:"query"`
 }
 
 func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, workDir string, subject *string, detail *directCommandStepDetail) {
@@ -2788,31 +2779,16 @@ func (c *directNativeConnection) refreshRateLimits(ctx context.Context) (*direct
 
 func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, threadID string) {
 	c.mu.Lock()
-	var previousDelegateTurn *directDelegateTurn
-	if threadID != c.mainThread && threadID != c.sideThread && threadID != c.btwThread {
-		previousDelegateTurn = c.delegateTurns[threadID]
-		if previousDelegateTurn == nil || previousDelegateTurn.id == "" {
-			previousDelegateTurn = c.setDelegateTurnLocked(threadID, "")
-		}
-	}
 	waitingForFirstInput := len(c.items[threadID]) == 0 || c.firstInputs[threadID].clientID != ""
 	c.mu.Unlock()
 	var resp struct {
 		Thread directWireThread `json:"thread"`
 	}
-	err := c.wire.Call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true}, &resp)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if previousDelegateTurn != nil && previousDelegateTurn.id == "" {
-		defer func() {
-			if c.delegateTurns[threadID] == previousDelegateTurn {
-				delete(c.delegateTurns, threadID)
-			}
-		}()
-	}
-	if err != nil {
+	if err := c.wire.Call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true}, &resp); err != nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	records := c.items[threadID]
 	preserveFirstInput := waitingForFirstInput && len(records) > 0 &&
 		(threadID == c.mainThread || threadID == c.sideThread) && records[0].entry.Kind == "user"
@@ -2833,15 +2809,6 @@ func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, thr
 			return
 		}
 		turns = turns[first:]
-	}
-	if previousDelegateTurn != nil && c.delegateTurns[threadID] == previousDelegateTurn {
-		// A delegate may have started before this connection attached. Adopt
-		// its active turn only if no newer turn observation overtook the read.
-		if len(turns) > 0 && turns[len(turns)-1].Status == "inProgress" {
-			c.setDelegateTurnLocked(threadID, turns[len(turns)-1].ID)
-		} else {
-			delete(c.delegateTurns, threadID)
-		}
 	}
 	c.hydrateThreadTurnsLocked(threadID, turns)
 	c.publishLocked()

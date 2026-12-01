@@ -28,12 +28,11 @@ export function questionReplyText(answers: QuestionReply[]): string {
 
 export function questionReplySummary(answers: StoredQuestionReply[]): string {
   const parts = answers.map((answer) => {
+    if (!("id" in answer))
+      return answer.question ? `${answer.question} ${answer.other}` : answer.other;
     if ("choice" in answer)
-      return `Option ${answer.choice}${answer.note ? `: ${answer.note}` : ""}`;
-    if ("skipped" in answer) return "Skipped";
-    return "question" in answer && answer.question
-      ? `${answer.question} ${answer.other}`
-      : answer.other;
+      return `${answer.id}: Option ${answer.choice}${answer.note ? `: ${answer.note}` : ""}`;
+    return `${answer.id}: ${"skipped" in answer ? "Skipped" : answer.other}`;
   });
   return `Question answer: ${parts.join("; ")}`;
 }

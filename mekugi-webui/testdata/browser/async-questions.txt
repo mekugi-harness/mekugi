@@ -1,7 +1,7 @@
 Pending picker
 - article:
   - button "Previous question" [disabled]: Previous
-  - text: 1 of 3
+  - text: 1 of 4
   - button "Next question": Next
   - group "Channel":
     - text: Channel
@@ -28,12 +28,18 @@ Resolved transcript and replay
     - listitem:
       - text: Which release channel? Stable
       - paragraph: Keep the rollout quiet.
+      - figure:
+        - link "Open Answer image 1":
+          - /url: blob:<image>
+          - img "Answer image 1"
     - listitem: Who should be notified? Support and QA
     - listitem: Do you have a follow-up? Skipped
-  - figure:
-    - link "Open Answer image 1":
-      - /url: blob:<image>
-      - img "Answer image 1"
+    - listitem:
+      - text: Can you share a screenshot? [Image 1]
+      - figure:
+        - link "Open Answer image 1":
+          - /url: blob:<image>
+          - img "Answer image 1"
 
 Rewind points
 - dialog "Rewind before a user message":
@@ -42,10 +48,12 @@ Rewind points
     - button "Close dialog"
   - list:
     - listitem:
-      - 'button "Question answer: Skipped"'
+      - 'button "Question answer: q7: [Image 1]"'
     - listitem:
-      - 'button "Question answer: Support and QA"'
+      - 'button "Question answer: q6: Skipped"'
+    - listitem:
+      - 'button "Question answer: q5: Support and QA"'
     - listitem:
       - button "Plan the release."
     - listitem:
-      - 'button "Question answer: Option 1: Keep the rollout quiet."'
+      - 'button "Question answer: q4: Option 1: Keep the rollout quiet."'

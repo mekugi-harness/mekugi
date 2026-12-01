@@ -10,6 +10,16 @@ async (page) => {
     `<question_answers>[${JSON.stringify(answer)}]</question_answers>`;
   const png =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNYmej7HwAFZQJXtCFT+wAAAABJRU5ErkJggg==";
+  const imageInput = { type: "image", url: `data:image/png;base64,${png}` };
+  const pasteImage = (target) =>
+    target.evaluate((element, png) => {
+      const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], "fixture.png", { type: "image/png" }));
+      element.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
+      );
+    }, png);
   const thread = {
     id: "questions",
     cwd: "/workspace",
@@ -55,6 +65,12 @@ async (page) => {
         id: "q6",
         header: "Follow-up",
         question: "Do you have a follow-up?",
+        options: null,
+      },
+      {
+        id: "q7",
+        header: "Screenshot",
+        question: "Can you share a screenshot?",
         options: null,
       },
     ],
@@ -198,14 +214,7 @@ async (page) => {
   }
   await page.emulateMedia({ colorScheme: "dark" });
   await note.fill("Keep the rollout quiet.");
-  await note.evaluate((element, png) => {
-    const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
-    const data = new DataTransfer();
-    data.items.add(new File([bytes], "fixture.png", { type: "image/png" }));
-    element.dispatchEvent(
-      new ClipboardEvent("paste", { bubbles: true, clipboardData: data }),
-    );
-  }, png);
+  await pasteImage(note);
   await prompt.getByRole("list", { name: "Attachments" }).waitFor();
   await submit.click();
   await page
@@ -216,7 +225,9 @@ async (page) => {
   await submit.click();
   await prompt.getByText("Who should be notified?").waitFor();
   await row.getByText("Keep the rollout quiet.").waitFor();
-  const inlineImage = row.getByRole("img", { name: "Answer image 1" });
+  const inlineImage = row.getByRole("listitem")
+    .filter({ hasText: "Which release channel?" })
+    .getByRole("img", { name: "Answer image 1" });
   await inlineImage.evaluate((image) => image.decode());
   equal(
     mutations.slice(0, 2).map(({ method, params }) => ({
@@ -233,7 +244,7 @@ async (page) => {
         text(
           envelope({ id: "q4", choice: 1, note: "Keep the rollout quiet." }),
         ),
-        { type: "image", url: `data:image/png;base64,${png}` },
+        imageInput,
       ],
     })),
   );
@@ -244,7 +255,15 @@ async (page) => {
   await prompt.getByText("Do you have a follow-up?").waitFor();
   await prompt.getByRole("radio", { name: "Skip this question" }).check();
   await submit.click();
+  await prompt.getByText("Can you share a screenshot?").waitFor();
+  await pasteImage(prompt.getByRole("textbox", { name: "Your answer" }));
+  await prompt.getByRole("list", { name: "Attachments" }).waitFor();
+  await submit.click();
   await prompt.waitFor({ state: "hidden" });
+  const imageOnly = row.getByRole("listitem")
+    .filter({ hasText: "Can you share a screenshot?" })
+    .getByRole("img", { name: "Answer image 1" });
+  await imageOnly.evaluate((image) => image.decode());
   equal(
     mutations
       .slice(2)
@@ -258,6 +277,10 @@ async (page) => {
         method: "turn/start",
         input: [text(envelope({ id: "q6", skipped: true }))],
       },
+      {
+        method: "turn/start",
+        input: [text(envelope({ id: "q7", other: "[Image 1]" })), imageInput],
+      },
     ],
   );
   const userRows = page.locator('[data-kind="user"]');
@@ -270,15 +293,14 @@ async (page) => {
   await page.reload();
   await row.getByText("Skipped").waitFor();
   await inlineImage.evaluate((image) => image.decode());
+  await imageOnly.evaluate((image) => image.decode());
   equal(await resolvedSnapshot(), resolved);
   equal(await userRows.count(), 1);
   await userRows.getByText("Plan the release.", { exact: true }).waitFor();
-  equal(imageReads.length > imageReadCount, true);
-  for (const read of imageReads) {
-    equal(read, {
-      thread: thread.id,
-      body: { itemId: "reply-2", index: 0, image: "" },
-    });
+  for (const reads of [imageReads.slice(0, imageReadCount), imageReads.slice(imageReadCount)]) {
+    equal([...new Set(reads.map(({ body }) => body.itemId))].sort(), ["reply-2", "reply-5"]);
+    for (const { thread: threadId, body } of reads)
+      equal([threadId, body.index, body.image], [thread.id, 0, ""]);
   }
   equal(await prompt.count(), 0);
   const composer = page.locator("#composer-text");
@@ -286,7 +308,7 @@ async (page) => {
   await composer.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Rewind before a user message" });
   const answer = dialog.getByRole("button", {
-    name: "Question answer: Option 1: Keep the rollout quiet.",
+    name: "Question answer: q4: Option 1: Keep the rollout quiet.",
   });
   await answer.waitFor();
   const rewind = await dialog.ariaSnapshot();

@@ -348,6 +348,7 @@ export type QuestionSummary = {
   answer?: string;
   note?: string;
   skipped?: boolean;
+  images?: QuestionAnswerImage[];
 };
 
 export type QuestionAnswerImage = { itemId: string; index: number };

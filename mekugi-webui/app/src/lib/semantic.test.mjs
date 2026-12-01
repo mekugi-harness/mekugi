@@ -49,7 +49,7 @@ const {
   skillsAfterEdit,
   toNativeUserInput,
 } = await import("./semantic.svelte.ts");
-const { Stream, ThreadStreams, buildFeed, itemToEntry } = await import("./stream.svelte.ts");
+const { Stream, ThreadStreams, itemToEntry } = await import("./stream.svelte.ts");
 const { TransportError } = await import("./transport.ts");
 
 function fakeMachine(handlers = {}) {
@@ -968,7 +968,10 @@ test("paging resolves an older question from compact replies in newer turns", as
           },
         ],
       }),
-    "thread/turns/list": () => ({ data: [{ id: "old", items: [asked] }] }),
+    "thread/turns/list": ({ cursor }) =>
+      cursor === "earlier"
+        ? { nextCursor: "start", data: [{ id: "old", items: [asked] }] }
+        : { data: [] },
   });
   const stream = new Stream();
   stream.connect("t1", machine);
@@ -983,6 +986,12 @@ test("paging resolves an older question from compact replies in newer turns", as
     ],
   );
   assert.equal(await stream.earlier(), true);
+  assert.deepEqual(
+    stream.main.questions.flatMap((call) => call.questions.map((q) => q.id)),
+    ["q9", "q12"],
+  );
+  assert.equal(await stream.earlier(), false);
+  assert.equal(stream.hasEarlier, false);
   assert.deepEqual(
     stream.main.questions.flatMap((call) => call.questions.map((q) => q.id)),
     ["q12"],
@@ -1021,7 +1030,7 @@ test("paging resolves an older question from compact replies in newer turns", as
   await stream.close();
 });
 
-test("an ambiguous legacy question answer is readable without answering either question", () => {
+test("paged history does not apply a legacy reply to a newer matching question", async () => {
   const asks = ["q1", "q2"].map((id) => ({
     id: `item-${id}`,
     type: "agentMessage",
@@ -1029,45 +1038,78 @@ test("an ambiguous legacy question answer is readable without answering either q
     delivery: "async",
     questions: [{ id, question: "Any caveats?" }],
   }));
-  const legacy = JSON.stringify({
-    questionItemId: '["request_user_input_async","previous-item-id",0]',
-    question: "Any caveats?",
-    answer: "Beta workspace only.",
-  });
-  const feed = buildFeed(
-    [
+  asks[1].questions.push({ id: "q3", question: "Is this a test?" });
+  const legacy = JSON.stringify([
+    {
+      questionItemId: '["request_user_input_async","previous-item-id",0]',
+      question: "Any caveats?",
+      answer: "Beta workspace only.",
+    },
+    {
+      questionItemId: '["request_user_input_async","item-q2",1]',
+      question: "Is this a test?",
+      answer: "Yes.",
+    },
+  ]);
+  const answer = {
+    id: "answer",
+    type: "userMessage",
+    content: [
       {
-        id: "turn",
-        items: [
-          ...asks,
-          {
-            id: "answer",
-            type: "userMessage",
-            content: [
-              {
-                type: "text",
-                text: `<send_user_message_question_reply>${legacy}</send_user_message_question_reply>`,
-              },
-            ],
-          },
-        ],
+        type: "text",
+        text: `<send_user_message_question_reply>${legacy}</send_user_message_question_reply>`,
       },
     ],
-    "thread",
-  );
-  assert.deepEqual(
-    feed.questions.flatMap(({ questions }) => questions.map(({ id }) => id)),
-    ["q1", "q2"],
-  );
-  const answer = feed.entries[feed.order.at(-1)];
-  assert.equal(answer.kind, "question");
-  assert.deepEqual(answer.values, [
+  };
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread("thread", {
+        nextCursor: "earlier",
+        data: [{ id: "new", items: [asks[1], answer] }],
+      }),
+    "thread/turns/list": () => ({ data: [{ id: "old", items: [asks[0]] }] }),
+  });
+  const stream = new Stream();
+  stream.connect("thread", machine);
+  const pending = () =>
+    stream.main.questions.flatMap(({ questions }) => questions.map(({ id }) => id));
+  const readableAnswer = () => stream.transcriptEntries.at(-1)?.values;
+  const expectedAnswer = [
     {
       kind: "question",
       verb: "Answer",
       questions: [{ question: "Any caveats?", answer: "Beta workspace only." }],
     },
-  ]);
+  ];
+  await stream.refresh();
+  assert.deepEqual(pending(), ["q2"]);
+  assert.deepEqual(readableAnswer(), expectedAnswer);
+  assert.equal(await stream.earlier(), true);
+  assert.deepEqual(pending(), ["q1", "q2"]);
+  assert.deepEqual(readableAnswer(), expectedAnswer);
+  await stream.close();
+});
+
+test("rewind summaries distinguish identical replies to different question IDs", () => {
+  const labels = ["q4", "q7"].map(
+    (id) =>
+      itemToEntry(
+        {
+          id,
+          type: "userMessage",
+          content: [
+            {
+              type: "text",
+              text: `<question_answers>[{"id":"${id}","choice":1}]</question_answers>`,
+            },
+          ],
+        },
+        0,
+        0,
+        "turn",
+      ).text,
+  );
+  assert.deepEqual(labels, ["Question answer: q4: Option 1", "Question answer: q7: Option 1"]);
 });
 
 test("secret user-input prompts are blocked from remote answering and shellGuard/requestSecret is ignored", async () => {

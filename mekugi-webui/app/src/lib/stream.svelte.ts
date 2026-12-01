@@ -691,10 +691,15 @@ export function hookRunToEntry(
   };
 }
 
-function legacyQuestionId(reply: LegacyQuestionReply, calls: ReadonlyMap<string, QuestionCall>) {
+function legacyQuestionId(
+  reply: LegacyQuestionReply,
+  calls: ReadonlyMap<string, QuestionCall>,
+  partialHistory: boolean,
+) {
   const byItem = calls.get(reply.itemId);
   if (byItem) return byItem.questions[reply.index]?.id;
-  if (!reply.question) return;
+  // An unseen page can contain the original question or another text match.
+  if (partialHistory || !reply.question) return;
   // Old terminals put at most 512 UTF-8 bytes of the original prompt on
   // the wire, removing invalid bytes at the boundary and flattening newlines.
   const bytes = new Uint8Array(512);
@@ -716,7 +721,13 @@ export function buildFeed(
   attachment?: string,
   liveItemIds?: ReadonlySet<string>,
   hooks: readonly HookRecord[] = [],
-  indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void,
+  {
+    indexItem,
+    partialHistory = false,
+  }: {
+    indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void;
+    partialHistory?: boolean;
+  } = {},
 ): Feed {
   const entries: Record<number, Entry> = {};
   const order: number[] = [];
@@ -768,9 +779,9 @@ export function buildFeed(
       if (!entry) continue;
       if (entry.questionReplies) {
         const unmatched: QuestionSummary[] = [];
-        let imageTarget: Value | undefined;
+        let imageTarget: { summary: QuestionSummary; value: Value } | undefined;
         for (const reply of entry.questionReplies) {
-          const id = "id" in reply ? reply.id : legacyQuestionId(reply, calls);
+          const id = "id" in reply ? reply.id : legacyQuestionId(reply, calls, partialHistory);
           if (!id) {
             if ("itemId" in reply)
               unmatched.push({ question: reply.question ?? "", answer: reply.other });
@@ -788,12 +799,18 @@ export function buildFeed(
           } else {
             pending.summary.skipped = true;
           }
-          imageTarget ??= pending.value;
+          imageTarget ??= pending;
           unsettled.delete(id);
         }
         if (imageTarget && entry.images?.length) {
           const images = entry.images.map((_, index) => ({ itemId: item.id, index }));
-          imageTarget.questionImages = [...(imageTarget.questionImages ?? []), ...images];
+          if (entry.questionReplies.length === 1) {
+            imageTarget.summary.images = images;
+          } else {
+            // A multi-answer input does not identify which answer owns each image.
+            const { value } = imageTarget;
+            value.questionImages = [...(value.questionImages ?? []), ...images];
+          }
         }
         // A matched answer is rendered only at the original question. An old
         // answer with no unique source still needs a readable transcript row.
@@ -1333,15 +1350,16 @@ export class Stream {
         const t = page.data[i];
         if (!existingIds.has(t.id)) older.push({ ...t, items: [...t.items] });
       }
-      if (!older.length) return false;
+      if (!older.length) {
+        if (!this.#turnsBackwardsCursor) this.#rebuildMain();
+        return false;
+      }
       const retainedCount = this.main.order.length;
       this.#turns = [...older, ...this.#turns];
       this.#rebuildMain();
-      this.#hiddenEntries = Math.max(
-        0,
-        this.main.order.length - retainedCount - transcriptPageSize,
-      );
-      this.#loadRowReceipts(this.#hiddenEntries, this.main.order.length - retainedCount);
+      const addedCount = Math.max(0, this.main.order.length - retainedCount);
+      this.#hiddenEntries = Math.max(0, addedCount - transcriptPageSize);
+      this.#loadRowReceipts(this.#hiddenEntries, addedCount);
       return true;
     } catch {
       return false;
@@ -2487,17 +2505,14 @@ export class Stream {
       this.#turnsBackwardsCursor = undefined;
     }
     this.#deltaTargets.clear();
-    const main = buildFeed(
-      this.#turns,
-      this.#id,
-      this.#liveItemIds,
-      this.#hooks,
-      (turn, index, entry) => {
+    const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
+      partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
+      indexItem: (turn, index, entry) => {
         let items = this.#deltaTargets.get(turn.id);
         if (!items) this.#deltaTargets.set(turn.id, (items = new Map()));
         items.set(turn.items[index].id, { items: turn.items, index, seq: entry.seq });
       },
-    );
+    });
     this.#entries = new SvelteMap(main.order.map((seq) => [seq, main.entries[seq]]));
     this.main = main;
   }
