@@ -19,6 +19,7 @@ use crate::protocol::ARG1_VCS_COMMAND;
 use crate::protocol::ARG1_VCS_COMMAND_DEFAULT;
 use crate::protocol::ASKPASS_NAME;
 use crate::protocol::ITEM_ID_ENV_VAR;
+use crate::protocol::SKILL_READ_RECEIPT_ENV_VAR;
 use crate::protocol::SOCKET_ENV_VAR;
 use crate::protocol::SUDO_DIR_ENV_VAR;
 use crate::protocol::THREAD_ID_ENV_VAR;
@@ -53,7 +54,9 @@ impl ShimContext {
                 .map(PathBuf::from),
             thread_id: std::env::var(THREAD_ID_ENV_VAR).unwrap_or_default(),
             item_id: std::env::var(ITEM_ID_ENV_VAR).unwrap_or_default(),
-            skill_read_receipt: None,
+            skill_read_receipt: std::env::var_os(SKILL_READ_RECEIPT_ENV_VAR)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
         }
     }
 }
@@ -125,6 +128,15 @@ pub fn try_dispatch_arg0() -> Option<i32> {
         .unwrap_or("");
     let rest = &args[1..];
 
+    if exe_name == "skills-mgr" {
+        return Some(skill_read::run_skill_read(
+            &ShimContext::from_env(),
+            "skills-mgr",
+            &argv0,
+            /*default_path*/ false,
+            rest,
+        ));
+    }
     if exe_name == ASKPASS_NAME {
         return Some(sudo::run_askpass());
     }

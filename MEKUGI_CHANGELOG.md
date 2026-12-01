@@ -223,7 +223,7 @@ git diff rust-v0.172.0 HEAD
   thread's cumulative usage.
   Per-thread skills used are available on saved reads and via
   `thread/skills/updated` while attached, including successful typed skill
-  sources and individual managed reads in local shell batches.
+  sources and individual managed reads in local agent shell batches.
   A subtree read during child startup returns its readable members without
   waiting for the child or reporting the parent missing.
 - `thread/files/search` returns fuzzy matches in the selected thread's

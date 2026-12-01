@@ -491,14 +491,17 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             Some(
                 crate::unified_exec::exec_track::ExecTrackAttachment::prepare_for_shell(
                     &prepared.hook_command,
-                    (cfg!(unix) && prepared.hook_command.contains("skills-mgr"))
-                        .then(|| {
-                            ctx.session
-                                .services
-                                .thread_extension_data
-                                .get::<codex_skills_extension::SkillsThreadState>()
-                        })
-                        .flatten(),
+                    (cfg!(unix)
+                        && shell.is_posix()
+                        && prepared.hook_command.contains("skills-mgr"))
+                    .then(|| {
+                        ctx.session
+                            .services
+                            .thread_extension_data
+                            .get::<codex_skills_extension::SkillsThreadState>()
+                            .zip(ctx.step_context.turn.config.codex_self_exe.as_deref())
+                    })
+                    .flatten(),
                     Some(crate::exec_env::session_tmp_path(ctx.session.session_id())),
                     prepared
                         .turn_environment
@@ -558,7 +561,11 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             } else {
                 None
             };
-            if let Some(rewritten) = rewritten {
+            if let Some(mut rewritten) = rewritten {
+                if let Some(receipt) = receipt {
+                    rewritten =
+                        codex_shell_guard::rewriter::with_skill_read_path(&rewritten, receipt);
+                }
                 *script = rewritten;
                 script.clone()
             } else {

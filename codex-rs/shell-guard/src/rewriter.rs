@@ -12,6 +12,7 @@ use crate::protocol::ARG1_SUDO_COMMAND_DEFAULT;
 use crate::protocol::ARG1_VCS_COMMAND;
 use crate::protocol::ARG1_VCS_COMMAND_DEFAULT;
 use crate::protocol::SHELLS;
+use crate::protocol::SKILL_READ_RECEIPT_ENV_VAR;
 use crate::protocol::VCS_TOOLS;
 use crate::protocol::shell_single_quote;
 use std::ffi::OsStr;
@@ -98,7 +99,8 @@ pub fn parse_bash(script: &str) -> Option<Tree> {
 ///
 /// Bare guarded commands (`git push`, `sudo id`, `gpg --sign`) in a normal environment
 /// are left completely untouched so `PATH` shims handle them with zero AST rewriting.
-/// With a receipt, managed skill reads are also wrapped to observe their exit.
+/// With a receipt, explicit managed skill reads are also wrapped to observe
+/// their exit. Bare reads retain shell lookup and use the optional PATH shim.
 pub fn rewrite_script(script: &str, config: &RewriteConfig<'_>) -> String {
     let mut current = script.to_owned();
     let mut all_spans = Vec::new();
@@ -121,6 +123,26 @@ pub fn rewrite_script(script: &str, config: &RewriteConfig<'_>) -> String {
         return script.to_owned();
     };
     rewrite_script_tree_with_spans(script, &tree, config, &all_spans)
+}
+
+/// Route external skill reads through the receipt shim without replacing shell
+/// functions, aliases or commands that are unavailable in the current shell.
+pub fn with_skill_read_path(script: &str, receipt: &Path) -> String {
+    let Some(dir) = receipt.parent().and_then(Path::to_str) else {
+        return script.to_owned();
+    };
+    if dir.contains([':', '\n']) {
+        return script.to_owned();
+    }
+    let shim = shell_single_quote(&format!("{dir}/skills-mgr"));
+    let dir = shell_single_quote(dir);
+    let receipt = shell_single_quote(&receipt.to_string_lossy());
+    format!(
+        "case \"$(command -v skills-mgr 2>/dev/null)\" in {shim}) ;; */skills-mgr) \
+         if (export PATH=) 2>/dev/null; then \
+         export {SKILL_READ_RECEIPT_ENV_VAR}={receipt} PATH={dir}${{PATH:+:\"$PATH\"}}; fi ;; \
+         esac; {script}"
+    )
 }
 
 /// Rewrites executable words in an already-parsed tree-sitter-bash syntax tree.
@@ -345,7 +367,8 @@ fn collect_edits(
             if let Some((kind, bare)) = classify_target(word_node, src) {
                 let needs_rewrite = match kind {
                     TargetKind::Shell => {
-                        (config.socket_path.is_some() || config.skill_read_receipt.is_some())
+                        (config.socket_path.is_some()
+                            || !bare && config.skill_read_receipt.is_some())
                             && shell_payload(&word_values[unwrapped.index + 1..]).is_some()
                     }
                     TargetKind::Vcs | TargetKind::Sudo | TargetKind::Gpg => {
@@ -358,6 +381,7 @@ fn collect_edits(
                     }
                     TargetKind::SkillRead => {
                         config.skill_read_receipt.is_some()
+                            && (!bare || unwrapped.default_path)
                             && word_values
                                 .get(unwrapped.index + 1)
                                 .is_some_and(|word| word == "get")

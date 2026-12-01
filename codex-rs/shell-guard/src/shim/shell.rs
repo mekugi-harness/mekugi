@@ -2,6 +2,7 @@ use crate::protocol::SHELLS;
 use crate::rewriter::RewriteConfig;
 use crate::rewriter::rewrite_script;
 use crate::rewriter::shell_payload;
+use crate::rewriter::with_skill_read_path;
 use crate::shim::ShimContext;
 use crate::shim::paths::guard_environment;
 use crate::shim::paths::guard_paths;
@@ -62,7 +63,12 @@ pub(crate) fn run_shell(
             eprintln!("mekugi: cannot instrument non-UTF-8 shell source");
             return 1;
         };
-        forwarded_args[idx] = rewrite_script(script, &rewrite_cfg).into();
+        let rewritten = rewrite_script(script, &rewrite_cfg);
+        forwarded_args[idx] = if let Some(receipt) = &ctx.skill_read_receipt {
+            with_skill_read_path(&rewritten, receipt).into()
+        } else {
+            rewritten.into()
+        };
     }
 
     let environment = guard_environment(&real);

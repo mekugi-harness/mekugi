@@ -68,23 +68,34 @@ func TestAppServerNativeLoadedSkills(t *testing.T) {
 case "$1:$2" in
     get:middle|get:tail) printf 'loaded fixture %s\n' "$2" ;;
     get:skipped) printf 'unexpected skipped read\n' ;;
-    *) printf 'missing fixture\n' >&2; exit 1 ;;
+    get:interrupted) printf 'interrupt ready\n'; read -r value ;;
+    *) printf 'missing fixture %s\n' "$2" >&2; exit 1 ;;
 esac
 `, 0700)
 	var typedReferenceSeen bool
 	provider := &toolFrontendCodexProvider{
 		program: fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
 for (const cmd of [
-  "cat AGENTS.md; ./skills-mgr get middle; pwd",
-  "cd .; cat AGENTS.md; ./skills-mgr get tail",
+  "cat AGENTS.md; skills-mgr get middle; pwd",
+  "cd .; cat AGENTS.md; mrun -n 12 --head -- skills-mgr get tail",
   "./skills-mgr get missing; pwd",
-  "exit 0 && ./skills-mgr get skipped",
+  "mrun -n 12 --head -- skills-mgr get wrapped-missing; pwd",
+  "exit 0 && skills-mgr get skipped",
+  "PATH=/nonexistent; skills-mgr() { printf 'shell function reached\\n'; }; skills-mgr get function-only; pwd",
 ]) {
-  const result = await tools.exec_command({cmd,shell:%s,login:true});
+  const result = await tools.exec_command({cmd,shell:%s,login:false});
   if (result.exit_code !== 0) throw new Error(JSON.stringify(result));
   text(result.output);
-}`, e2eMustMarshalJSON(bash)),
-		expected:  []string{"loaded fixture middle", "loaded fixture tail", "missing fixture"},
+}
+const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true,yield_time_ms:1000});
+if (typeof running.session_id !== "number" || !running.output.includes("interrupt ready")) {
+  throw new Error(JSON.stringify(running));
+}
+const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003",yield_time_ms:5000});
+if (typeof stopped.session_id === "number" || stopped.exit_code === 0) throw new Error(JSON.stringify(stopped));
+text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
+		expected: []string{"loaded fixture middle", "loaded fixture tail", "missing fixture missing",
+			"missing fixture wrapped-missing", "shell function reached", "skill read interrupted"},
 		finalText: "Both managed skill reads completed.",
 		observeRequest: func(body []byte, _ http.Header) error {
 			typedReferenceSeen = typedReferenceSeen ||
@@ -98,7 +109,8 @@ for (const cmd of [
 		workspace:      workspace,
 		environment:    []string{"SHELL=" + bash},
 		codexArgs: []string{"-c", `sandbox_mode="workspace-write"`,
-			"-c", `approval_policy="never"`, "-c", "features.shell_guard=false",
+			"-c", `approval_policy="never"`,
+			"-c", fmt.Sprintf(`shell_environment_policy.set.PATH=%q`, workspace+":"+execTrackPath()),
 			"-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, workspace)},
 		completedText: provider.finalText,
 		afterPrompt: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {

@@ -1,3 +1,4 @@
+use crate::protocol::SKILL_READ_RECEIPT_ENV_VAR;
 use crate::shim::ShimContext;
 use crate::shim::paths::guard_paths;
 use std::ffi::OsString;
@@ -26,6 +27,22 @@ pub(super) fn run_skill_read(
     };
     let mut command = Command::new(&real);
     command.arg0(argv0).args(args);
+    if let Some(dir) = ctx
+        .skill_read_receipt
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        && let Some(path) = std::env::var_os("PATH")
+        && let Ok(path) =
+            std::env::join_paths(std::env::split_paths(&path).filter(|entry| entry != dir))
+    {
+        command.env("PATH", path);
+    }
+    command.env_remove(SKILL_READ_RECEIPT_ENV_VAR);
+    let (Some(name), Some(path)) = (skill_name(args), ctx.skill_read_receipt.as_deref()) else {
+        let err = command.exec();
+        eprintln!("{target}: {err}");
+        return 126;
+    };
     let status = match command.status() {
         Ok(status) => status,
         Err(err) => {
@@ -34,8 +51,6 @@ pub(super) fn run_skill_read(
         }
     };
     if status.success()
-        && let Some(name) = skill_name(args)
-        && let Some(path) = ctx.skill_read_receipt.as_deref()
         && let Ok(mut receipt) = OpenOptions::new()
             .append(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

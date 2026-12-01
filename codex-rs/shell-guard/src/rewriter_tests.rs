@@ -59,13 +59,15 @@ fn skill_reads_are_instrumented_without_enabling_approval_shims() {
         skill_read_receipt: Some(Path::new("/tmp/skill-receipt")),
         ..cfg(false)
     };
-    let source = "cat AGENTS.md; skills-mgr get one; ./skills-mgr get two/ref; pwd";
+    let source = "cat AGENTS.md; ./skills-mgr get one; command -p skills-mgr get two/ref; pwd";
     let rewritten = rewrite_script(source, &config);
     assert_eq!(rewritten.matches(ARG1_SKILL_READ).count(), 2);
     assert!(rewritten.contains("--skill-read-receipt '/tmp/skill-receipt'"));
     assert!(!rewritten.contains("--socket"));
     for command in [
+        "skills-mgr get one",
         "skills-mgr run one/script",
+        "mrun --head -- skills-mgr get one",
         "printf '%s' 'skills-mgr get one'",
         "/usr/bin/git fetch",
     ] {

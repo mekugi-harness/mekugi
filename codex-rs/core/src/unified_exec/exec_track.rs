@@ -49,9 +49,15 @@ struct SkillReadReceipt {
 }
 
 impl SkillReadReceipt {
-    fn prepare(session_tmp: &Path, skills: Arc<SkillsThreadState>) -> std::io::Result<Self> {
+    fn prepare(
+        session_tmp: &Path,
+        skills: Arc<SkillsThreadState>,
+        #[cfg_attr(not(unix), expect(unused_variables))] helper: &Path,
+    ) -> std::io::Result<Self> {
         let dir = tempfile::tempdir_in(session_tmp.canonicalize()?)?;
         let file = tempfile::NamedTempFile::new_in(dir.path())?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(helper, dir.path().join("skills-mgr"))?;
         Ok(Self { file, dir, skills })
     }
 
@@ -87,7 +93,7 @@ impl ExecTrackAttachment {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_for_shell(
         authored_script: &str,
-        skills: Option<Arc<SkillsThreadState>>,
+        skill_observation: Option<(Arc<SkillsThreadState>, &Path)>,
         session_tmp: Option<PathBuf>,
         workspace_root: PathBuf,
         read_policy: Option<(FileSystemSandboxPolicy, PathBuf)>,
@@ -100,8 +106,9 @@ impl ExecTrackAttachment {
         let author = ChangeAuthor::from_thread_id(&thread_id);
         Self::prepare_with_author(
             authored_script,
-            skills
-                .and_then(|skills| SkillReadReceipt::prepare(session_tmp.as_deref()?, skills).ok()),
+            skill_observation.and_then(|(skills, helper)| {
+                SkillReadReceipt::prepare(session_tmp.as_deref()?, skills, helper).ok()
+            }),
             session_tmp,
             workspace_root,
             read_policy,
