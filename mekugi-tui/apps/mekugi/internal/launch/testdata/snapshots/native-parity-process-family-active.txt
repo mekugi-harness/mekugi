@@ -9,7 +9,7 @@
 
   ── Background · 2 active shells · 1 / 2 ───────────────────────── [×] ──
   
-  
+    agent · command                                                status
   ❯ main · tail -f main.log                                       running
     worker · tail -f worker.log                                   running
   

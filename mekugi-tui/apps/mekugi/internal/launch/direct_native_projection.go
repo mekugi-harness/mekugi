@@ -650,7 +650,11 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.mu.Lock()
 			c.invalidateProcessListLocked(p.ThreadID)
 			c.processes = slices.DeleteFunc(c.processes, func(process sessionpresentation.Process) bool {
-				return process.Thread == p.ThreadID
+				if process.Thread != p.ThreadID {
+					return false
+				}
+				delete(c.processStarted, processPageID(process))
+				return true
 			})
 			c.updateProcessDetailsLocked()
 			c.publishLocked()
@@ -1238,6 +1242,21 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.output = agg
 		}
 		running := status == "inProgress"
+		processID := decodeJSONString(fields["processId"])
+		if processID != "" {
+			rec.processID = processID
+		}
+		var startedAtMs int64
+		if raw, ok := fields["startedAtMs"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &startedAtMs)
+		}
+		if running && processID != "" {
+			if startedAtMs > 0 {
+				rec.started = time.UnixMilli(startedAtMs)
+			} else if rec.started.IsZero() {
+				rec.started = c.nowTime()
+			}
+		}
 		var exitCode *int
 		if raw, ok := fields["exitCode"]; ok && len(raw) > 0 {
 			_ = json.Unmarshal(raw, &exitCode)
@@ -1272,6 +1291,9 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			Duration:    time.Duration(durationMs) * time.Millisecond,
 			Tail:        tail,
 			TailOmitted: tailOmitted,
+		}
+		if running && !rec.started.IsZero() {
+			val.Started = rec.started
 		}
 		if exitCode != nil {
 			val.ExitCode = *exitCode

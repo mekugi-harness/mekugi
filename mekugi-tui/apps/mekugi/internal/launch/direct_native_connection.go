@@ -67,6 +67,8 @@ type directItemRecord struct {
 	seq              uint64
 	entry            activity.Entry
 	output           string
+	processID        string
+	started          time.Time
 	reasoningSummary []string
 }
 
@@ -114,6 +116,13 @@ type directWireUsage struct {
 	RoundtripsPartial     bool     `json:"roundtripsPartial"`
 	UsageUnavailable      bool     `json:"usageUnavailable"`
 	UsagePartial          bool     `json:"usagePartial"`
+}
+
+func (c *directNativeConnection) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 func (c *directNativeConnection) applyThreadUsageLocked(thread string, wire *directWireUsage) {
@@ -273,6 +282,8 @@ type directNativeConnection struct {
 	detailSeq           uint64
 	processRefresh      uint64
 	processLists        map[string]bool
+	processStarted      map[string]time.Time
+	now                 func() time.Time
 	panel               *sessionpresentation.PanelView
 	panelKind           string
 	panelSeq            uint64
@@ -513,6 +524,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.mainQueue = directQueueState{}
 		c.processes = nil
 		c.processLists = nil
+		c.processStarted = nil
 		if c.details != nil && c.details.View.Processes {
 			c.details = nil
 		}
