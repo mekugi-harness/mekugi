@@ -300,9 +300,7 @@ async fn compact(
         .await;
     }
     if let Some(request_id) = request_id {
-        turn_context
-            .extension_data
-            .insert(ManualReset::new(request_id));
+        turn_context.extension_data.insert(ManualReset(request_id));
     }
     if mode == CompactMode::ContinueInterrupted && replaced == Some(crate::state::TaskKind::Regular)
     {
@@ -990,7 +988,7 @@ pub(super) async fn submission_loop(
                 }
                 Op::CancelCompact { request_id } => {
                     if let Some((ctx, _)) = sess.active_turn_context_and_cancellation_token().await
-                        && ctx.extension_data.get::<ManualReset>().is_some_and(|reset| reset.request_id == request_id) {
+                        && ctx.extension_data.get::<ManualReset>().is_some_and(|reset| reset.0 == request_id) {
                         sess.abort_turn_if_active(&ctx.sub_id, TurnAbortReason::Interrupted, None).await;
                     }
                     false

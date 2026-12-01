@@ -613,7 +613,7 @@ pub(super) async fn start_compact_if_idle(
         session,
         submission_id,
         CompactTask,
-        request_id.map(ManualReset::new),
+        request_id.map(ManualReset),
     )
     .await
 }

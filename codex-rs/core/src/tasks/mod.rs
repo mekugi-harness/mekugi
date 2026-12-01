@@ -869,22 +869,20 @@ impl Session {
             )
         };
         if let Some(reset) = turn_context.extension_data.get::<ManualReset>() {
-            let (status, diagnostic) = if abort.is_some() || sampling_interrupted {
-                (ContextResetStatus::Canceled, None)
+            let status = if abort.is_some() || sampling_interrupted {
+                ContextResetStatus::Canceled
+            } else if task_error.is_some() {
+                ContextResetStatus::Failed
             } else {
-                let diagnostic = task_error
-                    .as_ref()
-                    .map(ToString::to_string)
-                    .or_else(|| reset.reported_failure.get().cloned());
-                let status = if diagnostic.is_some() {
-                    ContextResetStatus::Failed
-                } else {
-                    ContextResetStatus::Completed
-                };
-                (status, diagnostic)
+                ContextResetStatus::Completed
             };
             reset
-                .report(self, &turn_context.sub_id, status, diagnostic)
+                .report(
+                    self,
+                    &turn_context.sub_id,
+                    status,
+                    task_error.as_ref().map(ToString::to_string),
+                )
                 .await;
         }
         turn_context
