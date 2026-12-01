@@ -27,6 +27,124 @@ static bool is_sip_binary(const char *path) {
            strncmp(path, "/usr/sbin/", 10) == 0;
 }
 
+static bool in_list(const char *value, const char *const list[]) {
+    for (; *list; ++list) {
+        if (strcmp(value, *list) == 0) return true;
+    }
+    return false;
+}
+
+// sort accepts multiple input files; uniq treats its second file as output.
+// Recognize input-only forms, leaving unknown options (including sort -o
+// and --compress-program) to the partial-coverage path.
+static bool input_only_filter(char *const args[], bool sort) {
+    bool options = true;
+    unsigned int operands = 0;
+    for (; *args; ++args) {
+        const char *arg = *args;
+        if (options && strcmp(arg, "--") == 0) {
+            options = false;
+        } else if (options && arg[0] == '-' && arg[1]) {
+            for (const char *flag = arg + 1; *flag; ++flag) {
+                if (strchr(sort ? "bCcdfghiMmnRrsuVz" : "cdiu", *flag)) continue;
+                if (!strchr(sort ? "ktST" : "fs", *flag)) return false;
+                if (!flag[1] && !*++args) return false;
+                break;
+            }
+        } else {
+            if (!sort && ++operands > 1) return false;
+            // BSD uniq stops scanning options after its input operand.
+            if (!sort) options = false;
+        }
+    }
+    return true;
+}
+
+static bool git_is_query_or_diagnostic(char *const args[]) {
+    static const char *const option_with_value[] = {
+        "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", NULL
+    };
+    for (; *args && **args == '-'; ++args) {
+        if (in_list(*args, option_with_value) && !*++args) return false;
+    }
+    if (!*args) return true;
+    const char *subcommand = *args++;
+    static const char *const diagnostic_or_query[] = {
+        "checkout", "switch", "restore", "reset", "merge", "rebase", "pull", "stash",
+        "cherry-pick", "revert", "clean", "status", "rev-parse", "ls-files",
+        "ls-tree", "log", "diff", "show", "blame", "describe", "merge-base",
+        "show-ref", "rev-list", "version", "for-each-ref", "show-branch",
+        "shortlog", "name-rev", "count-objects", "diff-files", "diff-index",
+        "diff-tree", "grep", NULL
+    };
+    if (strcmp(subcommand, "worktree") == 0) {
+        static const char *const worktree[] = {
+            "add", "remove", "move", "repair", "prune", "lock", "unlock", "list", NULL
+        };
+        return *args && in_list(*args, worktree);
+    }
+    if (strcmp(subcommand, "branch") == 0) {
+        return !*args || (!args[1] && in_list(*args, (const char *const[]){
+            "--show-current", "--list", "-l", "-a", "-r", "-v", "-vv", NULL
+        }));
+    }
+    if (strcmp(subcommand, "config") == 0) {
+        return *args && in_list(*args, (const char *const[]){
+            "list", "--list", "-l", "get", "--get", "--get-all", "--get-regexp", NULL
+        });
+    }
+    if (strcmp(subcommand, "tag") == 0 || strcmp(subcommand, "remote") == 0) {
+        return !*args || (!args[1] && in_list(*args, (const char *const[]){
+            "-l", "--list", "-v", "--verbose", NULL
+        }));
+    }
+    if (!in_list(subcommand, diagnostic_or_query)) return false;
+    for (; *args && strcmp(*args, "--") != 0; ++args) {
+        // An otherwise diagnostic command can write named output or run
+        // an arbitrary command (notably git rebase -x/--exec).
+        if (strncmp(*args, "--output", 8) == 0 ||
+            strncmp(*args, "--exec", 6) == 0 ||
+            strcmp(*args, "--ext-diff") == 0 || strcmp(*args, "--textconv") == 0 ||
+            (strcmp(subcommand, "grep") == 0 &&
+             (strncmp(*args, "--open-files-in-pager", 21) == 0 ||
+              (**args == '-' && (*args)[1] != '-' && strchr(*args + 1, 'O')))) ||
+            (strcmp(subcommand, "rebase") == 0 && **args == '-' &&
+             (*args)[1] != '-' && strchr(*args + 1, 'x'))) return false;
+    }
+    return true;
+}
+
+static bool sip_may_hide_authored_writes(const char *path, char *const argv[]) {
+    if (!is_sip_binary(path)) return false;
+    static const char *const read_only[] = {
+        "/bin/ls", "/bin/cat", "/bin/pwd", "/bin/echo", "/bin/test", "/bin/[",
+        "/usr/bin/grep", "/usr/bin/head", "/usr/bin/tail", "/usr/bin/wc",
+        "/usr/bin/cut", "/usr/bin/tr", "/usr/bin/diff", "/usr/bin/uname",
+        "/usr/bin/which", "/usr/bin/dirname", "/usr/bin/basename", "/usr/bin/realpath",
+        "/usr/bin/true", "/usr/bin/false", "/usr/bin/id", "/usr/bin/stat", NULL
+    };
+    if (in_list(path, read_only)) return false;
+    if (!argv || !argv[0]) return true;
+    char *const *args = argv + 1;
+    if (strcmp(path, "/usr/bin/env") == 0) {
+        // Without a utility, env just prints the resulting environment.
+        for (; *args; ++args) {
+            if (in_list(*args, (const char *const[]){"-", "-0", "-i", "-v", NULL})) continue;
+            if (strcmp(*args, "-u") != 0) break;
+            if (!*++args) return false;
+        }
+        if (*args && strcmp(*args, "--") == 0) ++args;
+        while (*args && **args != '-' && strchr(*args, '=')) ++args;
+        return *args != NULL;
+    }
+    if (strcmp(path, "/usr/bin/sort") == 0) return !input_only_filter(args, true);
+    if (strcmp(path, "/usr/bin/uniq") == 0) return !input_only_filter(args, false);
+    if (strcmp(path, "/usr/bin/git") == 0) return !git_is_query_or_diagnostic(args);
+    // A protected interpreter, launcher, or unknown utility can lose its
+    // observer before writing or exec'ing an otherwise observable descendant.
+    return true;
+}
+
 static void notify_host(char kind, const char *path) {
     if (!path || !path[0]) return;
     const char *sock_path = getenv(ENV_SOCK);
@@ -141,7 +259,7 @@ static int my_truncate(const char *path, off_t length) {
 }
 
 static int my_execve(const char *path, char *const argv[], char *const envp[]) {
-    if (is_sip_binary(path)) {
+    if (sip_may_hide_authored_writes(path, argv)) {
         notify_host('S', path);
     }
     return execve(path, argv, envp);
@@ -155,7 +273,7 @@ static int my_posix_spawn(
     char *const argv[],
     char *const envp[]
 ) {
-    if (is_sip_binary(path)) {
+    if (sip_may_hide_authored_writes(path, argv)) {
         notify_host('S', path);
     }
     return posix_spawn(pid, path, file_actions, attrp, argv, envp);

@@ -139,6 +139,7 @@ impl ObservationState {
     }
 
     /// Lazily snapshot pre-write bytes the first time this command touches `path`.
+    #[cfg(test)]
     pub(crate) fn record_pre_write(&mut self, raw_path: &Path) {
         self.record_pre_write_with_provenance(raw_path, false);
     }

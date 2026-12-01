@@ -8,6 +8,10 @@ license.workspace = true
 name = "codex_exec_track"
 path = "src/lib.rs"
 
+[[test]]
+name = "git_provenance"
+harness = false
+
 [lints]
 workspace = true
 

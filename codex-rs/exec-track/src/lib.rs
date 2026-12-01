@@ -10,11 +10,16 @@
 //! (`ChangeScope::Ephemeral`) separately from workspace/external edits.
 
 mod active_writers;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod git_argv;
+#[cfg(any(all(test, unix), target_os = "macos"))]
 mod ipc;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_provenance;
 mod persist;
 
 use std::io;
