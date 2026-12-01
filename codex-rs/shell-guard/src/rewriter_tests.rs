@@ -467,3 +467,39 @@ mod bug_properties {
         }
     }
 }
+
+#[test]
+fn rewrites_env_bundled_short_flags_unsetting_path_or_taking_operands() {
+    let config = cfg(false);
+    for script in [
+        "env -vu PATH git push",
+        "env -vuPATH git push",
+        "env -vC /tmp /usr/bin/git push",
+        "env -va custom /usr/bin/git push",
+    ] {
+        let rewritten = rewrite_script(script, &config);
+        assert!(
+            rewritten.contains("--codex-shell-guard-vcs"),
+            "expected bundled env flags to be rewritten for `{script}`, got: {rewritten}"
+        );
+    }
+}
+
+#[test]
+fn witness_bare_skill_exec_clears_env_suppresses_sibling_skill_read_path() {
+    let config = RewriteConfig {
+        helper_exe: Path::new("/tmp/codex"),
+        socket_path: None,
+        vcs_dir: None,
+        sudo_dir: None,
+        skill_read_receipt: Some(Path::new("/tmp/skill-receipts/receipt.json")),
+        thread_id: "thread-1",
+        item_id: "item-1",
+        force_rewrite_bare: false,
+    };
+    let script = "if false; then exec -c skills-mgr get one; fi; skills-mgr get two";
+    let rewritten = rewrite_script(script, &config);
+    // Empirical witness for formal invariant 03 (sat):
+    // bare_skill_exec_clears_env is OR-ed across the entire AST, suppressing with_skill_read_path.
+    assert_eq!(rewritten, script);
+}

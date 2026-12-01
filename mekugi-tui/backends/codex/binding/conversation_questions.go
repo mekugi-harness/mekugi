@@ -48,7 +48,7 @@ func QuestionReplies(text string) []QuestionAnswer {
 		return nil
 	}
 	var replies []QuestionAnswer
-	if json.Unmarshal([]byte(body), &replies, json.RejectUnknownMembers(true)) != nil {
+	if json.Unmarshal([]byte(body), &replies, json.RejectUnknownMembers(true)) != nil || len(replies) == 0 {
 		return nil
 	}
 	seen := make(map[string]bool, len(replies))
@@ -68,7 +68,11 @@ func (a QuestionAnswer) validReply() bool {
 	if a.Choice > 0 {
 		return a.Other == "" && !a.Skipped
 	}
-	return a.Note == "" && (a.Other != "") != a.Skipped
+	otherNonEmpty := strings.TrimSpace(a.Other) != ""
+	if a.Other != "" && !otherNonEmpty {
+		return false
+	}
+	return a.Note == "" && otherNonEmpty != a.Skipped
 }
 
 func EncodeQuestionResponse(answers []QuestionAnswer) map[string]any {

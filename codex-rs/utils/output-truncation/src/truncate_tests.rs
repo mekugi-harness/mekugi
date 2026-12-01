@@ -829,3 +829,22 @@ fn spill_truncated_output_with_cap_rejects_symlinked_spill_dir() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn witness_small_byte_budget_spill_exceeds_serialization_allowance() {
+    let base = std::env::temp_dir().join(format!(
+        "codex-spill-budget-witness-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let spill_dir = truncated_output_dir(&base);
+    let content = "A".repeat(2_000);
+    let policy = TruncationPolicy::Bytes(100);
+    let truncated = truncate_text_with_spill(&content, policy, Some(&spill_dir));
+    let history_policy = crate::with_serialization_allowance(policy);
+    // Empirical witness for formal invariant 09 (sat):
+    // Spill annotation (+23 bytes) + base marker exceeds 1.2x allowance for small B=100.
+    assert!(truncated.contains(" (id: "));
+    assert!(truncated.len() > history_policy.byte_budget());
+    let _ = std::fs::remove_dir_all(&base);
+}

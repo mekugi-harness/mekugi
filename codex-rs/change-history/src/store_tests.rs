@@ -1093,3 +1093,32 @@ mod bug_properties {
         }
     }
 }
+
+#[test]
+fn classify_change_scope_rejects_parent_dir_traversal_and_escaping_symlink() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let ws = tmp.path().join("workspace");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&ws).expect("create ws");
+    fs::create_dir_all(&outside).expect("create outside");
+    let outside_file = outside.join("secret.txt");
+    fs::write(&outside_file, "secret").expect("write outside");
+
+    // Lexical `..` escape must not be classified as Workspace.
+    let escaped_lexical = ws.join("..").join("outside").join("secret.txt");
+    assert_ne!(
+        crate::classify_change_scope(&escaped_lexical, &ws, None),
+        crate::ChangeScope::Workspace
+    );
+
+    // Symlink inside workspace pointing outside must not be classified as Workspace.
+    #[cfg(unix)]
+    {
+        let link = ws.join("escape_link");
+        std::os::unix::fs::symlink(&outside_file, &link).expect("symlink");
+        assert_ne!(
+            crate::classify_change_scope(&link, &ws, None),
+            crate::ChangeScope::Workspace
+        );
+    }
+}
