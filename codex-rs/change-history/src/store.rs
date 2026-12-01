@@ -221,16 +221,6 @@ impl ChangeHistoryStore {
         Ok(record)
     }
 
-    /// Check whether a claim key has already been recorded in this store.
-    pub fn claimed_change_id(
-        &self,
-        claim_key: &str,
-    ) -> Result<Option<ChangeId>, ChangeHistoryError> {
-        let _lock = self.acquire_shared_lock()?;
-        let index = self.read_index_locked()?;
-        Ok(index.claimed.get(claim_key).cloned())
-    }
-
     /// List all published change index entries in capture order.
     pub fn list_entries(&self) -> Result<Vec<ChangeIndexEntry>, ChangeHistoryError> {
         let _lock = self.acquire_shared_lock()?;
