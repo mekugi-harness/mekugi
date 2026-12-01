@@ -12,7 +12,7 @@ validated_run() {
     .github/workflows/release.yml .github/scripts/reuse-pr-validation.sh \
     .github/scripts/native-keys.py .github/scripts/plan-native.sh \
     .github/scripts/native-cargo.sh runtime/build.py \
-    .cargo codex-rs third_party/v8 || return 1
+    .cargo codex-rs scripts/codex_package third_party/v8 || return 1
   tree="$(git rev-parse "$GITHUB_SHA^{tree}")" || return 1
   pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -r \
     --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '

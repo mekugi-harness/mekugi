@@ -16,10 +16,11 @@ import tarfile
 CODEX = Path(__file__).resolve().parent.parent
 RUST = CODEX / "codex-rs"
 STAGED_IDENTITY_FILE = ".staged-identity"
-STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "third_party/v8", "runtime/build.py")
+STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8", "runtime/build.py")
 
 
-def staging_identity(profile: str, target: str) -> str:
+def staging_identity(profile: str, target: str, output: Path, staged_names: set[str]) -> str:
+    excluded = {(output / name).resolve() for name in staged_names | {STAGED_IDENTITY_FILE}}
     digest = hashlib.sha256()
     digest.update(f"{profile}\0{target}\0".encode())
     digest.update(
@@ -42,8 +43,10 @@ def staging_identity(profile: str, target: str) -> str:
     ).split(b"\0")[:-1]
     digest.update(b"\0untracked\0")
     for rel in sorted(untracked):
-        digest.update(rel + b"\0")
         path = CODEX / rel.decode("utf-8", errors="surrogateescape")
+        if path.resolve() in excluded:
+            continue
+        digest.update(rel + b"\0")
         if path.is_file():
             digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -111,6 +114,7 @@ def main():
     if spec.is_linux:
         binaries.append(("codex-bwrap", "bwrap"))
     output = args.output.resolve()
+    staged_names = {*(binary for _, binary in binaries), "mekugi-models.json"}
     if args.reuse_staged:
         required = [*(binary for _, binary in binaries), "mekugi-models.json"]
         missing = [name for name in required if not (output / name).is_file() or (output / name).stat().st_size == 0]
@@ -119,7 +123,7 @@ def main():
                 f"cannot reuse staged native runtime in {output}: missing {', '.join(missing)}"
             )
         stamp_path = output / STAGED_IDENTITY_FILE
-        expected_identity = staging_identity(profile, target)
+        expected_identity = staging_identity(profile, target, output, staged_names)
         actual_identity = stamp_path.read_text().strip() if stamp_path.is_file() else ""
         if actual_identity != expected_identity:
             raise RuntimeError(
@@ -187,7 +191,11 @@ def main():
     for _, binary in binaries:
         shutil.copy2(target_dir / profile_dir / binary, output / binary)
     shutil.copy2(RUST / "models-manager/models.json", output / "mekugi-models.json")
-    (output / STAGED_IDENTITY_FILE).write_text(staging_identity(profile, target) + "\n")
+    stamp_path = output / STAGED_IDENTITY_FILE
+    try:
+        stamp_path.write_text(staging_identity(profile, target, output, staged_names) + "\n")
+    except (OSError, subprocess.CalledProcessError):
+        stamp_path.unlink(missing_ok=True)
     if args.action == "test":
         use_nextest = shutil.which("cargo-nextest") is not None
         test_cmd = (
