@@ -85,10 +85,14 @@ export type { ChatgptAuthTokensRefreshResponse } from "./ChatgptAuthTokensRefres
 export type { CliAuthCredentialsStoreMode } from "./CliAuthCredentialsStoreMode";
 export type { CodeModeInputDeltaNotification } from "./CodeModeInputDeltaNotification";
 export type { CodexErrorInfo } from "./CodexErrorInfo";
+export type { CollabAgentObservation } from "./CollabAgentObservation";
 export type { CollabAgentState } from "./CollabAgentState";
 export type { CollabAgentStatus } from "./CollabAgentStatus";
 export type { CollabAgentTool } from "./CollabAgentTool";
 export type { CollabAgentToolCallStatus } from "./CollabAgentToolCallStatus";
+export type { CollabAgentWait } from "./CollabAgentWait";
+export type { CollabAgentWaitMode } from "./CollabAgentWaitMode";
+export type { CollabAgentWaitWakeReason } from "./CollabAgentWaitWakeReason";
 export type { CollaborationModeMask } from "./CollaborationModeMask";
 export type { CommandAction } from "./CommandAction";
 export type { CommandDisplay } from "./CommandDisplay";

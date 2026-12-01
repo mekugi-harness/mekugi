@@ -28,7 +28,10 @@
     "AgentMailKind": {
       "enum": [
         "message",
-        "reply"
+        "assignment",
+        "reply",
+        "failed",
+        "interrupted"
       ],
       "type": "string"
     },
@@ -583,6 +586,31 @@
       ],
       "description": "This translation layer make sure that we expose codex error code in camel case.\n\nWhen an upstream HTTP status is available (for example, from the Responses API or a provider), it is forwarded in `httpStatusCode` on the relevant `codexErrorInfo` variant."
     },
+    "CollabAgentObservation": {
+      "properties": {
+        "agentNames": {
+          "description": "Display names in receiver order, or the names returned by list_agents.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CollabAgentWait"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agentNames"
+      ],
+      "type": "object"
+    },
     "CollabAgentState": {
       "properties": {
         "message": {
@@ -622,7 +650,8 @@
         "sendMessage",
         "followupTask",
         "interruptAgent",
-        "listAgents"
+        "listAgents",
+        "inspectAgent"
       ],
       "type": "string"
     },
@@ -632,6 +661,50 @@
         "completed",
         "failed",
         "interrupted"
+      ],
+      "type": "string"
+    },
+    "CollabAgentWait": {
+      "properties": {
+        "mode": {
+          "$ref": "#/definitions/CollabAgentWaitMode"
+        },
+        "readyThreadIds": {
+          "description": "Selected agents whose result or terminal state was observed during this wait.",
+          "items": {
+            "$ref": "#/definitions/ThreadId"
+          },
+          "type": "array"
+        },
+        "wakeReason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CollabAgentWaitWakeReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "readyThreadIds"
+      ],
+      "type": "object"
+    },
+    "CollabAgentWaitMode": {
+      "enum": [
+        "any",
+        "all"
+      ],
+      "type": "string"
+    },
+    "CollabAgentWaitWakeReason": {
+      "enum": [
+        "agentsReady",
+        "message",
+        "progress"
       ],
       "type": "string"
     },
@@ -910,6 +983,15 @@
         "commit",
         "skill",
         "run"
+      ],
+      "type": "string"
+    },
+    "ContextResetStatus": {
+      "enum": [
+        "accepted",
+        "completed",
+        "failed",
+        "canceled"
       ],
       "type": "string"
     },
@@ -2850,6 +2932,17 @@
                 "null"
               ]
             },
+            "observation": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/CollabAgentObservation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "prompt": {
               "description": "Prompt text sent as part of the collab tool call, when available.",
               "type": [
@@ -2974,6 +3067,13 @@
         },
         {
           "properties": {
+            "completionActivityId": {
+              "description": "Lifecycle marker superseded by this reply, if the transcript contains it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "details": {
               "type": [
                 "string",
@@ -3336,6 +3436,37 @@
             "type"
           ],
           "title": "ContextCompactionThreadItem",
+          "type": "object"
+        },
+        {
+          "description": "A manual reset that did not complete. Successful resets use ContextCompaction.",
+          "properties": {
+            "diagnostic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/definitions/ContextResetStatus"
+            },
+            "type": {
+              "enum": [
+                "contextResetOutcome"
+              ],
+              "title": "ContextResetOutcomeThreadItemType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "status",
+            "type"
+          ],
+          "title": "ContextResetOutcomeThreadItem",
           "type": "object"
         }
       ],
