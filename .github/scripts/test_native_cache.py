@@ -67,6 +67,7 @@ class NativeCacheTest(unittest.TestCase):
             "TEST_RUNS": "{}",
         }
         self.env.pop("ImageVersion", None)
+        self.env.pop("BLACKSMITH_ROOTFS_VERSION", None)
 
     def run_command(self, *args, **env):
         subprocess.run(
@@ -152,6 +153,25 @@ class NativeCacheTest(unittest.TestCase):
         changed_darwin = self.keys(PLATFORM="darwin_arm64", ImageVersion="macos-two")
         self.assertEqual(darwin["archive"], changed_darwin["archive"])
         self.assertNotEqual(darwin["tests"], changed_darwin["tests"])
+
+        # Blacksmith runners expose BLACKSMITH_ROOTFS_VERSION when ImageVersion is absent.
+        bs_darwin = self.keys(
+            PLATFORM="darwin_arm64", BLACKSMITH_ROOTFS_VERSION="bs-v1"
+        )
+        self.assertEqual(
+            bs_darwin,
+            self.keys(
+                PLATFORM="darwin_arm64",
+                BLACKSMITH_ROOTFS_VERSION="bs-v1",
+                GITHUB_RUN_ATTEMPT="2",
+            ),
+        )
+        self.assertNotEqual(
+            bs_darwin["tests"],
+            self.keys(PLATFORM="darwin_arm64", BLACKSMITH_ROOTFS_VERSION="bs-v2")[
+                "tests"
+            ],
+        )
 
         release = self.keys(NATIVE_PACKAGE_PROFILE="release")
         self.assertNotEqual(dev["archive"], release["archive"])

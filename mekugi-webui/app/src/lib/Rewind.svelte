@@ -53,13 +53,15 @@
         for (const item of turn.items) {
           if (item.type !== "userMessage") continue;
           if (!first && !item.id) continue;
-          const label = (itemToEntry(item, 0, 0, turn.id)?.text ?? "").replace(/\s+/g, " ").trim();
+          const itemId = first ? null : item.id;
+          first = false;
+          const entry = itemToEntry(item, 0, 0, turn.id);
+          const label = (entry?.text ?? "").replace(/\s+/g, " ").trim();
           targets.push({
             turnId: turn.id,
-            itemId: first ? null : item.id,
+            itemId,
             label: label || "User message (no text)",
           });
-          first = false;
         }
       }
       nextCursor = page.nextCursor;

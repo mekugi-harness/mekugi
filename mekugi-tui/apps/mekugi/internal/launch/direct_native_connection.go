@@ -73,6 +73,7 @@ type directItemRecord struct {
 	waitStarted          time.Time
 	waitCompleted        time.Time
 	completionActivityID string
+	asyncQuestion        *prompt.CallView
 }
 
 type directThreadUsage struct {
@@ -282,6 +283,7 @@ type directNativeConnection struct {
 	resumeView          *sessionpresentation.ResumeView
 	requests            map[string]*directPendingServerRequest
 	requestOrder        []string
+	asyncQuestionRefs   map[directItemKey]directQuestionRef
 	details             *sessionapi.NativeDetails
 	detailSeq           uint64
 	processRefresh      uint64
@@ -833,7 +835,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		if req.approval != nil {
 			approvals = append(approvals, *req.approval)
 		}
-		if req.question != nil {
+		if c.questionAvailableLocked(req) {
 			questions = append(questions, *req.question)
 		}
 	}
@@ -931,10 +933,14 @@ func (c *directNativeConnection) statusTextLocked() string {
 }
 
 func (c *directNativeConnection) activeTurnForLocked(threadID string) string {
-	if threadID != "" && threadID == c.sideThread {
+	switch threadID {
+	case "", c.mainThread:
+		return c.activeTurn
+	case c.sideThread:
 		return c.sideActiveTurn
+	default:
+		return ""
 	}
-	return c.activeTurn
 }
 
 func (c *directNativeConnection) publicationForThreadLocked(threadID string) *activity.Publication {

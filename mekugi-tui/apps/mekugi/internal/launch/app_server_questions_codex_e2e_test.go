@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,6 +62,9 @@ func (p *questionCodexProvider) respond(ctx context.Context, body []byte, _ http
 		}}}
 	}
 	item := map[string]any{"type": "function_call", "id": fmt.Sprintf("question-item-%s", p.mode), "call_id": fmt.Sprintf("question-call-%s", p.mode), "name": name, "arguments": string(e2eMustMarshalJSON(args)), "status": "completed"}
+	if p.mode == "async" {
+		item["namespace"] = "functions"
+	}
 	response := map[string]any{"id": "question-response", "status": "completed", "output": []any{item}, "usage": map[string]any{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}}
 	return fixtureResponsesStream(fixtureResponsesSSE(
 		map[string]any{"type": "response.created", "response": map[string]any{"id": "question-response", "status": "in_progress", "output": []any{}}},
@@ -106,9 +110,16 @@ func TestUserInputQuestionsNativeCodexE2E(t *testing.T) {
 				terminal.await("[Image 1]")
 				terminal.send("\r")
 			}
-			codex, err := exec.LookPath("codex")
+			binary := "codex"
+			var command []string
+			if mode == "async" {
+				binary = "mekugi-app-server"
+			} else {
+				command = []string{"app-server"}
+			}
+			codex, err := exec.LookPath(binary)
 			if err != nil {
-				t.Fatal("installed Codex is required")
+				t.Fatalf("installed %s is required: %v", binary, err)
 			}
 			provider := &questionCodexProvider{mode: mode, requests: make(chan []byte, 8), gate: make(chan struct{})}
 			gateClosed := false
@@ -122,7 +133,9 @@ func TestUserInputQuestionsNativeCodexE2E(t *testing.T) {
 
 			environment, workspace := routerFaultCodexEnvironment(t), t.TempDir()
 			terminal := startAppResumeTerminal(t, func(ctx context.Context) *exec.Cmd {
-				cmd := exec.CommandContext(ctx, codex, "app-server", "-c", `model_providers.questions={name="questions",base_url=`+strconv.Quote(server.URL+"/v1")+`,wire_api="responses",requires_openai_auth=false}`, "-c", `model_provider="questions"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false", "-c", "features.default_mode_request_user_input=true")
+				args := append(command, "-c", `model_providers.questions={name="questions",base_url=`+strconv.Quote(server.URL+"/v1")+`,wire_api="responses",requires_openai_auth=false}`,
+					"-c", `model_provider="questions"`, "-c", `model="gpt-6-astra"`, "-c", "features.plugins=false", "-c", "features.default_mode_request_user_input=true")
+				cmd := exec.CommandContext(ctx, codex, args...)
 				cmd.Env, cmd.Dir = environment, workspace
 				return cmd
 			}, "")
@@ -145,25 +158,41 @@ func TestUserInputQuestionsNativeCodexE2E(t *testing.T) {
 				terminal.send("\x02q")
 				terminal.await("1 of 1")
 				answer(terminal)
-				terminal.awaitMatch("accepted question steer", func(screen string) bool {
-					return strings.Contains(screen, "Steering pending") && strings.Contains(screen, "Working") && !strings.Contains(screen, "Sending…")
+				terminal.awaitMatch("inline answer while the original turn is held open", func(screen string) bool {
+					return strings.Contains(screen, "1 question · answered") && !strings.Contains(screen, "<question_answers>")
 				})
 				close(provider.gate)
 				gateClosed = true
 				request := next()
 				var parsed struct {
-					Input []any `json:"input"`
+					Input []struct {
+						Role    string `json:"role"`
+						Content []struct {
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"input"`
 				}
 				if err := json.Unmarshal(request, &parsed); err != nil {
 					t.Fatal(err)
 				}
-				encoded, _ := json.Marshal(parsed.Input)
-				wantAnswer := map[bool]string{false: `\"choice\":1`, true: "[Image 1]"}[tc.image]
-				if tc.bareArrows {
-					wantAnswer = "one tXwYo"
+				var replies []binding.QuestionAnswer
+				for _, item := range parsed.Input {
+					if item.Role != "user" {
+						continue
+					}
+					for _, part := range item.Content {
+						replies = append(replies, binding.QuestionReplies(part.Text)...)
+					}
 				}
-				if strings.Count(string(encoded), "<question_answers>") != 1 || !strings.Contains(string(encoded), wantAnswer) {
-					t.Fatal("async reply was not included exactly once in the mid-turn provider input")
+				want := binding.QuestionAnswer{ID: "q1", Choice: 1}
+				switch {
+				case tc.image:
+					want.Choice, want.Other = 0, "[Image 1]"
+				case tc.bareArrows:
+					want.Choice, want.Other = 0, "one tXwYo"
+				}
+				if !slices.Equal(replies, []binding.QuestionAnswer{want}) {
+					t.Fatalf("mid-turn provider got compact answers %+v, want exactly %+v", replies, want)
 				}
 				if tc.image {
 					assertQuestionProviderImage(t, request, imagePath)

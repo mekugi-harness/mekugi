@@ -132,6 +132,13 @@ interrupts/restores input. Picker/help/selection dismissal takes precedence. Cop
 needs OSC 52; Linux image paste needs `wl-paste` or `xclip`. See [input
 details](../../mekugi-tui/apps/mekugi/internal/terminalsession/SPEC.md#layout-composer-and-dialogs).
 
+## Answering questions
+
+When the agent asks several questions while it works, you can answer one
+and leave the others open. Skipping a question closes it without an answer.
+Your choice and any note appear with the original question, including when
+you reopen the thread. A recommended option is not submitted for you.
+
 ## Live diff pane
 
 Supported patches appear provisionally as input streams. Use `/live` to toggle

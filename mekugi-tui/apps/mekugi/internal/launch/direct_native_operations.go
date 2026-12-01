@@ -795,7 +795,7 @@ func (c *directNativeConnection) handleApproval(ctx context.Context, intent sess
 func (c *directNativeConnection) handleAnswers(ctx context.Context, in sessionapi.NativeAnswers) error {
 	c.mu.Lock()
 	req := c.requests[in.Call]
-	if req == nil || req.question == nil {
+	if req == nil || !c.questionAvailableLocked(req) {
 		c.mu.Unlock()
 		return sessionpresentation.ErrStaleIntent
 	}

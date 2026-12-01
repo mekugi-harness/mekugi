@@ -50,7 +50,7 @@
     onsidebar: () => void;
   } = $props();
 
-  let selectedQuestion = $state("");
+  let selectedQuestion = $state<string>();
   let panel = $state<"agents" | "changes" | "details" | undefined>();
   let selectedEntry = $state<Entry | undefined>();
   let selectedLink = $state<DetailLink>();
@@ -124,26 +124,30 @@
   );
   const status = $derived(statusText(stream.status));
   const questionChannel = $derived(
-    (semantic.prompts?.questions ?? []).flatMap((call) =>
-      call.questions.map((question, index) => ({ call, question, index })),
+    [...semantic.prompts.questions, ...stream.main.questions].flatMap((call) =>
+      call.questions.map((question, index) => ({
+        call,
+        index,
+        key: JSON.stringify([call.threadId, call.id, question.id]),
+      })),
     ),
   );
   const questionPosition = $derived(
     Math.max(
       0,
-      questionChannel.findIndex((item) => item.question.id === selectedQuestion),
+      questionChannel.findIndex((item) => item.key === selectedQuestion),
     ),
   );
   const currentQuestion = $derived(questionChannel[questionPosition]);
-  const hasPrompts = $derived(
-    !!(semantic.prompts.approvals.length || semantic.prompts.questions.length),
-  );
+  const hasPrompts = $derived(!!(semantic.prompts.approvals.length || questionChannel.length));
   const net = $derived(stream.reviewOverview.counts.Net);
   const hasChanges = $derived(!!stream.review?.fileCount);
 
   $effect(() => {
     if (panel !== "changes" && stream.reviewCaller) stream.selectChangeCaller("");
   });
+
+  $effect(() => semantic.retainAsyncPromptDrafts(stream.main.questions));
 
   function resolveChangePath(paths: string[]): string | undefined {
     const review = stream.review;
@@ -556,23 +560,25 @@
               />
             {/each}
             {#if currentQuestion}
-              {#key currentQuestion.call.id}
+              {#key currentQuestion.call.blocking ? currentQuestion.call.id : currentQuestion.key}
                 <Prompt
                   item={currentQuestion.call}
                   questionIndex={currentQuestion.index}
                   position={questionPosition}
                   total={questionChannel.length}
                   onquestion={(index) => {
-                    const target = currentQuestion.call.questions[index];
-                    if (target) selectedQuestion = target.id;
+                    const target = questionChannel.find(
+                      (item) => item.call === currentQuestion.call && item.index === index,
+                    );
+                    if (target) selectedQuestion = target.key;
                   }}
                   onprevious={() => {
                     const prev = questionChannel[questionPosition - 1];
-                    if (prev) selectedQuestion = prev.question.id;
+                    if (prev) selectedQuestion = prev.key;
                   }}
                   onnext={() => {
                     const next = questionChannel[questionPosition + 1];
-                    if (next) selectedQuestion = next.question.id;
+                    if (next) selectedQuestion = next.key;
                   }}
                   unavailable={stream.connection !== "open"}
                 />

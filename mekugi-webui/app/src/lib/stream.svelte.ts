@@ -4,6 +4,13 @@ import { roleColor } from "./agents";
 import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
+import {
+  questionOptions,
+  questionReplySummary,
+  readQuestionReplies,
+  type LegacyQuestionReply,
+  type StoredQuestionReply,
+} from "./questions";
 import type {
   Agent,
   AgentIdentity,
@@ -18,6 +25,9 @@ import type {
   HookRunSummary,
   Input,
   Preview,
+  Question,
+  QuestionCall,
+  QuestionSummary,
   ReviewFile,
   ReviewedFile,
   Roster,
@@ -37,6 +47,7 @@ import type {
   TextSpan,
   Turn,
   TurnsPage,
+  UserInput,
   Value,
 } from "./protocol";
 
@@ -131,6 +142,7 @@ export interface Feed {
   attachment?: string;
   order: number[];
   entries: Record<number, Entry>;
+  questions: QuestionCall[];
   revision?: number;
 }
 
@@ -139,7 +151,7 @@ export interface Gone {
   text: string;
 }
 
-const empty: Feed = { order: [], entries: {} };
+const empty: Feed = { order: [], entries: {}, questions: [] };
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -159,6 +171,16 @@ function threadStatusToAgentState(status: ThreadStatus): AgentState {
   }
 }
 
+type ProjectedEntry = Entry & { questionReplies?: StoredQuestionReply[] };
+
+function userMessageImages(content: UserInput[]): string[] {
+  return content.flatMap((input) => {
+    if (input.type === "localImage") return [input.path];
+    if (input.type === "image" && "url" in input) return [input.url];
+    return [];
+  });
+}
+
 export function itemToEntry(
   item: ThreadItem,
   seq: number,
@@ -167,7 +189,7 @@ export function itemToEntry(
   agent = "/root",
   live = false,
   threadId?: string,
-): Entry | undefined {
+): ProjectedEntry | undefined {
   const base: Entry = {
     seq,
     position: seq,
@@ -179,8 +201,18 @@ export function itemToEntry(
   };
   switch (item.type) {
     case "userMessage": {
+      const questionReplies = readQuestionReplies(item.content);
+      const images = userMessageImages(item.content);
+      if (questionReplies) {
+        return {
+          ...base,
+          kind: "question_reply",
+          text: questionReplySummary(questionReplies),
+          questionReplies,
+          images,
+        };
+      }
       const parts: string[] = [];
-      const images: string[] = [];
       const spans: TextSpan[] = [];
       let offset = 0;
       for (const input of item.content) {
@@ -208,9 +240,7 @@ export function itemToEntry(
                 tail.slice(0, appendix).trimEnd();
           parts.push(display);
           offset += encoder.encode(display).length + 1;
-        } else if (input.type === "localImage") images.push(input.path);
-        else if (input.type === "image" && "url" in input) images.push(input.url);
-        else if (input.type === "skill" || input.type === "mention") {
+        } else if (input.type === "skill" || input.type === "mention") {
           const display = `${input.type === "skill" ? "$" : "@"}${input.name}`;
           parts.push(display);
           offset += encoder.encode(display).length + 1;
@@ -232,6 +262,23 @@ export function itemToEntry(
       };
     }
     case "agentMessage":
+      if (item.delivery === "async" && item.questions?.length) {
+        return {
+          ...base,
+          kind: "question",
+          values: [
+            {
+              kind: "question",
+              verb: "Question",
+              questions: item.questions.map(({ header, question }) => ({
+                header: header ?? undefined,
+                question,
+                text: question,
+              })),
+            },
+          ],
+        };
+      }
       return {
         ...base,
         kind: "assistant",
@@ -698,15 +745,51 @@ export function hookRunToEntry(
   };
 }
 
+function legacyQuestionId(
+  reply: LegacyQuestionReply,
+  calls: ReadonlyMap<string, QuestionCall>,
+  partialHistory: boolean,
+) {
+  const byItem = calls.get(reply.itemId);
+  if (byItem) return byItem.questions[reply.index]?.id;
+  // An unseen page can contain the original question or another text match.
+  if (partialHistory || !reply.question) return;
+  // Old terminals put at most 512 UTF-8 bytes of the original prompt on
+  // the wire, removing invalid bytes at the boundary and flattening newlines.
+  const bytes = new Uint8Array(512);
+  let id: string | undefined;
+  for (const call of calls.values()) {
+    const candidate = call.questions[reply.index];
+    if (!candidate) continue;
+    const { written } = encoder.encodeInto(candidate.question, bytes);
+    const question = decoder.decode(bytes.subarray(0, written)).replace(/[\r\n]/g, " ");
+    if (candidate.question !== reply.question && question !== reply.question) continue;
+    if (id !== undefined) return;
+    id = candidate.id;
+  }
+  return id;
+}
+
 export function buildFeed(
   turns: Turn[],
   attachment?: string,
   liveItemIds?: ReadonlySet<string>,
   hooks: readonly HookRecord[] = [],
-  indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void,
+  {
+    indexItem,
+    partialHistory = false,
+  }: {
+    indexItem?: (turn: Turn, itemIndex: number, entry: Entry) => void;
+    partialHistory?: boolean;
+  } = {},
 ): Feed {
   const entries: Record<number, Entry> = {};
   const order: number[] = [];
+  const unsettled = new Map<
+    string,
+    { question: Question; summary: QuestionSummary; value: Value }
+  >();
+  const calls = new Map<string, QuestionCall>();
   let seq = 0;
   const delivered = new Set<string>();
   for (const turn of turns) {
@@ -756,6 +839,83 @@ export function buildFeed(
         attachment,
       );
       if (!entry) continue;
+      if (entry.questionReplies) {
+        const unmatched: QuestionSummary[] = [];
+        let imageTarget: { summary: QuestionSummary; value: Value } | undefined;
+        for (const reply of entry.questionReplies) {
+          const id = "id" in reply ? reply.id : legacyQuestionId(reply, calls, partialHistory);
+          if (!id) {
+            if ("itemId" in reply)
+              unmatched.push({ question: reply.question ?? "", answer: reply.other });
+            continue;
+          }
+          const pending = unsettled.get(id);
+          if (!pending) continue;
+          if ("choice" in reply) {
+            const option = pending.question.options?.[reply.choice - 1];
+            if (!option) continue;
+            pending.summary.answer = option.label;
+            pending.summary.note = reply.note;
+          } else if ("other" in reply) {
+            pending.summary.answer = reply.other;
+          } else {
+            pending.summary.skipped = true;
+          }
+          imageTarget ??= pending;
+          unsettled.delete(id);
+        }
+        if (imageTarget && entry.images?.length) {
+          const images = entry.images.map((_, index) => ({ itemId: item.id, index }));
+          if (entry.questionReplies.length === 1) {
+            imageTarget.summary.images = images;
+          } else {
+            // A multi-answer input does not identify which answer owns each image.
+            const { value } = imageTarget;
+            value.questionImages = [...(value.questionImages ?? []), ...images];
+          }
+        }
+        // A matched answer is rendered only at the original question. An old
+        // answer with no unique source still needs a readable transcript row.
+        if (!unmatched.length) continue;
+        entries[++seq] = {
+          seq,
+          position: entry.position,
+          itemId: item.id,
+          turnId: turn.id,
+          agent: entry.agent,
+          observed: entry.observed,
+          kind: "question",
+          values: [{ kind: "question", verb: "Answer", questions: unmatched }],
+        };
+        order.push(seq);
+        continue;
+      }
+      if (
+        attachment &&
+        item.type === "agentMessage" &&
+        item.delivery === "async" &&
+        item.questions?.length
+      ) {
+        const value = entry.values![0];
+        const summaries = value.questions!;
+        const questions = item.questions.map((q, index) => {
+          const question: Question = {
+            id: q.id,
+            header: q.header ?? undefined,
+            question: q.question,
+            text: q.question,
+            options: questionOptions(q.options),
+          };
+          unsettled.set(q.id, { question, summary: summaries[index], value });
+          return question;
+        });
+        calls.set(item.id, {
+          id: `async:${item.id}`,
+          threadId: attachment,
+          blocking: false,
+          questions,
+        });
+      }
       entries[++seq] = entry;
       indexItem?.(turn, i, entry);
       order.push(seq);
@@ -763,7 +923,11 @@ export function buildFeed(
     while (hookIdx < turnHooks.length) emitHook(turnHooks[hookIdx++]);
   }
   for (const hook of hooks) emitHook(hook);
-  return { attachment, order, entries, revision: seq };
+  const questions = [...calls.values()].flatMap((call) => {
+    const remaining = call.questions.filter((q) => unsettled.has(q.id));
+    return remaining.length ? [{ ...call, questions: remaining }] : [];
+  });
+  return { attachment, order, entries, questions, revision: seq };
 }
 
 // apply_patch sends raw contents for additions and deletions, unlike shell observations.
@@ -1248,15 +1412,21 @@ export class Stream {
         const t = page.data[i];
         if (!existingIds.has(t.id)) older.push({ ...t, items: [...t.items] });
       }
-      if (!older.length) return false;
-      const retainedCount = this.main.order.length;
+      if (!older.length) {
+        if (!this.#turnsBackwardsCursor) this.#rebuildMain();
+        return false;
+      }
       this.#turns = [...older, ...this.#turns];
       this.#rebuildMain();
-      this.#hiddenEntries = Math.max(
-        0,
-        this.main.order.length - retainedCount - transcriptPageSize,
-      );
-      this.#loadRowReceipts(this.#hiddenEntries, this.main.order.length - retainedCount);
+      // Resolving legacy replies can remove retained rows as the page is added.
+      const olderIds = new Set(older.map((turn) => turn.id));
+      const pageEnd = this.main.order.findIndex((seq) => {
+        const { turnId } = this.main.entries[seq];
+        return !turnId || !olderIds.has(turnId);
+      });
+      const addedCount = pageEnd < 0 ? this.main.order.length : pageEnd;
+      this.#hiddenEntries = Math.max(0, addedCount - transcriptPageSize);
+      this.#loadRowReceipts(this.#hiddenEntries, addedCount);
       return true;
     } catch {
       return false;
@@ -2237,10 +2407,11 @@ export class Stream {
           }
         }
         const agent = this.roster.agents.find((a) => a.thread === targetId);
-        const activity = itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId);
-        if (!activity) return;
+        const entry = itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId);
+        if (!entry) return;
+        const activity = entry.kind === "question_reply" ? undefined : entry;
         if (targetId !== id) {
-          if (agent) {
+          if (agent && activity) {
             this.roster = {
               ...this.roster,
               agents: this.roster.agents.map((a) =>
@@ -2265,7 +2436,7 @@ export class Stream {
             [{ turnId, itemId: item.id }],
             true,
           );
-        if (this.roster.agents.some((a) => a.thread === id || a.name === "/root")) {
+        if (activity && this.roster.agents.some((a) => a.thread === id || a.name === "/root")) {
           this.roster = {
             ...this.roster,
             agents: this.roster.agents.map((a) =>
@@ -2401,17 +2572,14 @@ export class Stream {
       this.#turnsBackwardsCursor = undefined;
     }
     this.#deltaTargets.clear();
-    const main = buildFeed(
-      this.#turns,
-      this.#id,
-      this.#liveItemIds,
-      this.#hooks,
-      (turn, index, entry) => {
+    const main = buildFeed(this.#turns, this.#id, this.#liveItemIds, this.#hooks, {
+      partialHistory: !!this.#turnsBackwardsCursor || this.#firstOwnTurn !== undefined,
+      indexItem: (turn, index, entry) => {
         let items = this.#deltaTargets.get(turn.id);
         if (!items) this.#deltaTargets.set(turn.id, (items = new Map()));
         items.set(turn.items[index].id, { items: turn.items, index, seq: entry.seq });
       },
-    );
+    });
     this.#entries = new SvelteMap(main.order.map((seq) => [seq, main.entries[seq]]));
     this.main = main;
   }
@@ -2611,7 +2779,7 @@ export class Stream {
   }
 
   async image(
-    entry: Pick<Entry, "itemId" | "seq" | "agent">,
+    entry: Pick<Entry, "itemId">,
     index: number,
     image: string,
     signal: AbortSignal,

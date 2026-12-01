@@ -14,8 +14,9 @@
   import Markdown from "./Markdown.svelte";
   import { hasBlockMarkdown, referenceContext, toolLabel } from "./markdown";
   import Path from "./Path.svelte";
-  import type { Value } from "./protocol";
+  import type { QuestionAnswerImage, Value } from "./protocol";
   import { streams } from "./stream.svelte";
+  import UserImage from "./UserImage.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Spinner } from "./ui/spinner";
@@ -438,36 +439,57 @@
   {/if}
 
   {#if value.questions?.length || value.waits?.length}
+    {#snippet answerImages(images: QuestionAnswerImage[] | undefined)}
+      {#if images?.length}
+        <div class="mt-2 flex flex-wrap items-start gap-2">
+          {#each images as image, i (`${image.itemId}:${image.index}`)}
+            <UserImage
+              entry={image}
+              index={image.index}
+              image=""
+              label={`Answer image ${i + 1}`}
+              small
+            />
+          {/each}
+        </div>
+      {/if}
+    {/snippet}
     <div class={extra}>
       {#if value.questions?.length}
         <ul class="mt-1 text-code leading-5">
           {#each value.questions as q, i (i)}
-            {@const questionText = q.text ?? ""}
+            {@const questionText = q.text ?? q.question}
             {@const questionContext = referenceContext(questionText)}
             {@const blockQuestion = hasBlockMarkdown(questionText)}
-            {@const blockAnswer = q.answer ? hasBlockMarkdown(q.answer, questionContext) : false}
+            {@const answer = q.skipped ? "Skipped" : q.answer}
+            {@const blockAnswer = answer ? hasBlockMarkdown(answer, questionContext) : false}
             <li>
               {#if blockQuestion}
                 <Markdown text={questionText} breaks />
               {:else}
                 <Markdown text={questionText} inline />
-              {/if}{#if q.answer}{#if blockAnswer}
+              {/if}{#if answer}{#if blockAnswer}
                   <div class="mt-1 text-muted">
-                    <Markdown text={q.answer} context={questionContext} breaks />
+                    <Markdown text={answer} context={questionContext} breaks />
                   </div>
                 {:else if blockQuestion}
                   <div class="mt-1 text-muted">
-                    <Markdown text={q.answer} context={questionContext} inline />
+                    <Markdown text={answer} context={questionContext} inline />
                   </div>
                 {:else}
                   <span class="ml-2 text-muted"
-                    ><Markdown text={q.answer} context={questionContext} inline /></span
+                    ><Markdown text={answer} context={questionContext} inline /></span
                   >
                 {/if}{/if}
+              {#if q.note}<div class="mt-1 text-muted">
+                  <Markdown text={q.note} context={questionContext} breaks />
+                </div>{/if}
+              {@render answerImages(q.images)}
             </li>
           {/each}
         </ul>
       {/if}
+      {@render answerImages(value.questionImages)}
       {#if value.waits?.length}
         <div class="flex flex-wrap items-center gap-2 text-muted">
           <span>Waiting on</span>
