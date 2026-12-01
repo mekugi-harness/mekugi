@@ -123,7 +123,10 @@ native session naming, and
   work in delegates. Click it twice, or select it and press Enter.
   Esc keeps the terminal attached. `/detach` always leaves without prompting
   or stopping work.
-  Use `--resume` to reattach to live work, or to reopen saved history after release.
+  If the native connection drops, the terminal shows **Reconnecting…**
+  while it tries to resume your open threads. It does not resend input whose
+  outcome is unknown. If recovery fails, use `--resume` to reattach to live
+  work or reopen saved history.
 
 Alt+Up or Shift+Left restores locally waiting input. Esc interrupts then resends only
 uncommitted steers; committed input is never resent and Tab-queued input stays queued.

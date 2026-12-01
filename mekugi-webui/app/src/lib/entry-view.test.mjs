@@ -56,6 +56,28 @@ const edit = (path, sources) => ({ kind: "op", verb: "Edit", path, sources, effe
 const tags = (html, name) => html.split(`>${name}<`).length - 1;
 const text = (html) => html.replace(/<!--[^]*?-->/g, "").replace(/<[^>]+>/g, "");
 
+test("sidebar shows machine restart and exhausted recovery states", async (t) => {
+  globalThis.matchMedia ??= () => ({ matches: true, addEventListener() {} });
+  const { default: App } = await import("../App.svelte");
+  const { hub, Machine } = await import("./hub.svelte.ts");
+  const machine = new Machine("Build machine", "https://machine.example", "fixture", "build");
+  const previous = hub.machines;
+  hub.machines = [machine];
+  try {
+    const rendered = ["reconnecting", "disconnected"].map((state) => {
+      machine.connection = state;
+      const sidebar = render(App)
+        .body.split("</nav>", 1)[0]
+        .replace(/<!--[^]*?-->/g, "");
+      return sidebar.match(/<p[^>]*>[^<]*<\/p>/)?.[0];
+    });
+    t.assert.snapshot(rendered);
+  } finally {
+    hub.machines = previous;
+    machine.close();
+  }
+});
+
 test("shared transcript values preserve repeated identities, reads and attachment members", () => {
   const entries = [
     {

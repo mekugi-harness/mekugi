@@ -50,7 +50,9 @@ func RunConnector(ctx context.Context, args []string, stderr io.Writer) int {
 	if *tokenFile == "" {
 		*tokenFile = filepath.Join(filepath.Dir(*socket), "connector", "token")
 	}
-	c, err := connector.New(connector.Options{SocketPath: *socket, TokenFile: *tokenFile, Origins: origins})
+	c, err := connector.New(connector.Options{SocketPath: *socket, TokenFile: *tokenFile, Origins: origins,
+		EnsureServer: func(ctx context.Context) error { return ensureNativeServerForReconnect(ctx, *socket) },
+	})
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi connector:", err)
 		return 1

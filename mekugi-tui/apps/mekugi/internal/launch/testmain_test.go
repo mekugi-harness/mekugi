@@ -29,6 +29,14 @@ func TestMain(m *testing.M) {
 	if os.Getenv("MEKUGI_LIFECYCLE_SERVER_FIXTURE") != "" && slices.Contains(os.Args[1:], "--listen") {
 		runLifecycleServerFixture()
 	}
+	if socket := os.Getenv("TEST_RECONNECT_NOTIFY"); socket != "" && slices.Contains(os.Args[1:], "--listen") {
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			os.Exit(1)
+		}
+		_ = conn.Close()
+		os.Exit(0)
+	}
 	if os.Getenv("MEKUGI_NATIVE_SERVER_FIXTURE") != "" && slices.Contains(os.Args[1:], "--listen") {
 		runNativeServerFixture()
 	}

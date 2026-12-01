@@ -28,7 +28,10 @@ across coordinated updates while preserving those requirements.
   failed storage shows a persistent warning while keeping current-page connections usable.
 - **Delivery & navigation**: session state/snapshots always load fresh from the server (never
   restored from browser storage). Transport loss leaves unresolved mutations `unknown` with no
-  automatic retry. Server-directed reattachment acquires the destination snapshot and settles
+  automatic retry. A connector close with status 1012 means the previously
+  attached server disconnected. The browser attempts a bounded reconnect and
+  resumes the selected thread; ordinary network loss retains its backoff.
+  Server-directed reattachment acquires the destination snapshot and settles
   originating-view effects before switching routes.
 - **Composer presets**: Main reads and edits numbered slots through
   `thread/presets/list` and `thread/presets/write`. The server checks the

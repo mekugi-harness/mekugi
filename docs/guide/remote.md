@@ -15,7 +15,8 @@ mekugi server restart
 Restart waits for active turns to finish before starting the replacement.
 Draining rejects new turns and disconnects clients when it finishes.
 Restart also starts the daemon if it was stopped. Use `mekugi server stop` to
-shut it down without a replacement. Both commands accept `--timeout`
+shut it down without a replacement. Attached clients do not relaunch a
+server you explicitly stopped. Both commands accept `--timeout`
 (default: 30s). If a turn is wedged, `--force` can interrupt it.
 
 The default socket is `$CODEX_HOME/app-server-control/app-server-control.sock`,
@@ -52,8 +53,13 @@ Clients authenticate in the first control message; credentials stay out of URLs
 and upgrade headers. Send SIGHUP to the connector process to rotate its token.
 Rotation closes connections using the old credential; clients need the new token. Closing the
 connector or a client leaves server-owned work running. Stopping the server ends
-its active work; saved threads remain resumable. Restart never automatically
-replays requests or restarts work. See the [connector contract](../../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
+its active work; saved threads remain resumable. If the server connection drops,
+the browser shows “Reconnecting…” and tries to resume the selected thread.
+The connector can relaunch its configured server on the execution machine.
+A socket-only container needs the host to bring the server back. If recovery
+ends at “Disconnected”, bring the server up and reload the page.
+Restart never automatically replays requests or restarts work. See the
+[connector contract](../../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
 for admission and deployment details.
 
 ## Browser UI

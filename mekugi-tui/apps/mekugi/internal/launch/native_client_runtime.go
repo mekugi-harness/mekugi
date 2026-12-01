@@ -41,6 +41,7 @@ type nativeClientRuntime struct {
 }
 
 type nativeClientMessage struct {
+	reconnected nativeSessionConnection
 	event       *sessionapi.NativeEvent
 	clipboard   *nativeClipboardResult
 	restoration *nativeRestoredEffect
@@ -49,6 +50,12 @@ type nativeClientMessage struct {
 
 func (r *nativeClientRuntime) decode(key byte, now time.Time) {
 	c := r.active
+	if c.reconnecting {
+		if key == 3 && !c.renderer.terminal.Main.InterruptLocked {
+			c.quit = true
+		}
+		return
+	}
 	if event := c.renderer.terminal.Decoder.Feed(key, now); event.Kind != terminalsession.NoInput {
 		c.queueInput(event)
 	}
@@ -101,7 +108,7 @@ func (c *nativeClient) request(lane int) *nativeClientCall {
 	return c.requests[lane]
 }
 
-func (r *nativeClientRuntime) start(c *nativeClient, stdout *os.File) {
+func (r *nativeClientRuntime) start(c *nativeClient, stdout io.Writer) {
 	c.ctx, c.stop = context.WithCancel(r.ctx)
 	c.runtime = r
 	c.notifications.out, c.notifications.focused = stdout, true
@@ -112,6 +119,21 @@ func (r *nativeClientRuntime) start(c *nativeClient, stdout *os.File) {
 func (r *nativeClientRuntime) deliver(message nativeClientMessage) error {
 	c := r.active
 	switch {
+	case message.reconnected != nil:
+		c.notifications.clearTerminalStatus(&c.feedback)
+		c.retire()
+		next := c.clientForConnection(message.reconnected)
+		// A never-submitted Main can acquire a new native ID. Keep its
+		// editor and register it under the replacement's first frame.
+		if source := message.reconnected.replacedDraftThread(); source != "" && source == c.event.Frame.View.Main.ID && c.editors["main"] != nil {
+			delete(r.editors, [2]string{c.event.Frame.View.Info.Workspace, source})
+			next.editors = map[string]*composer.Editor{"main": c.editors["main"]}
+		}
+		next.renderer.terminal.Frame.Images = c.renderer.terminal.Frame.Images
+		r.previews.reset()
+		r.active = next
+		r.start(next, c.notifications.out)
+		next.ownedImages, next.unknown = c.ownedImages, c.unknown
 	case message.event != nil:
 		c.accept(*message.event)
 	case message.clipboard != nil:
@@ -120,7 +142,22 @@ func (r *nativeClientRuntime) deliver(message nativeClientMessage) error {
 		c.restorationResult(*message.restoration)
 	case message.err != nil:
 		err := message.err
-		if errors.Is(err, io.EOF) {
+		if !c.reconnecting && !c.quit && r.ctx.Err() == nil && sessionapi.NativeServerDisconnected(err) {
+			c.reconnecting = true
+			c.refresh(time.Now())
+			c.workers.Go(func() {
+				connection, err := c.connection.Reconnect(c.ctx)
+				select {
+				case r.messages <- nativeClientMessage{reconnected: connection, err: err}:
+				case <-c.ctx.Done():
+					if connection != nil {
+						connection.Close()
+					}
+				}
+			})
+			return nil
+		}
+		if !c.reconnecting && errors.Is(err, io.EOF) {
 			err = errors.New("native server connection closed")
 		}
 		if outcome, ok := errors.AsType[*sessionapi.NativeExit](err); ok && outcome.Code == 0 {
@@ -153,7 +190,7 @@ func (c *nativeClient) inputAvailable() bool {
 
 func (r *nativeClientRuntime) schedule() {
 	c := r.active
-	if c.closed {
+	if c.closed || c.reconnecting {
 		return
 	}
 	if c.request(nativeAcquisitionCall) == nil && !slices.ContainsFunc(c.calls, func(call *nativeClientCall) bool { return nativeCallLane(call.operation) == nativeAcquisitionCall }) {
@@ -246,8 +283,7 @@ func (r *nativeClientRuntime) settle() {
 	}
 }
 
-func (r *nativeClientRuntime) close() {
-	c := r.active
+func (c *nativeClient) retire() {
 	if c.closed {
 		return
 	}
@@ -259,7 +295,11 @@ func (r *nativeClientRuntime) close() {
 	c.renderer.terminal.Diff.Close()
 	c.renderer.terminal.Prompts.Secret = composer.Editor{}
 	c.secrets, c.prompts = nil, nativeClientPrompts{}
-	for path := range c.ownedImages {
+}
+
+func (r *nativeClientRuntime) close() {
+	r.active.retire()
+	for path := range r.active.ownedImages {
 		_ = os.Remove(path)
 	}
 }

@@ -6,3 +6,10 @@ exports[`native collaboration and reset outcomes render in the transcript 1`] = 
   "◉Context reset failed The selection could not be reloaded."
 ]
 `;
+
+exports[`sidebar shows machine restart and exhausted recovery states 1`] = `
+[
+  "<p class=\\"mt-0.5 px-3 py-1 text-small text-warning-ink\\">Reconnecting…</p>",
+  "<p class=\\"mt-0.5 px-3 py-1 text-small text-negative\\">Disconnected</p>"
+]
+`;

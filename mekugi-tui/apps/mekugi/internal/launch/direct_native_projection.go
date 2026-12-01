@@ -83,6 +83,7 @@ func (c *directNativeConnection) setActiveInputTurnLocked(threadID, turnID strin
 			c.sideFirstTurn = turnID
 		}
 	} else {
+		c.unsubmittedStart = nil
 		if c.activeTurn != turnID || !since.IsZero() {
 			c.activeTurnSince = since
 		}
@@ -432,6 +433,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				Cwd                     string                   `json:"cwd"`
 				ActivePermissionProfile *directPermissionProfile `json:"activePermissionProfile"`
 				ApprovalPolicy          jsontext.Value           `json:"approvalPolicy"`
+				ApprovalsReviewer       string                   `json:"approvalsReviewer"`
 				SandboxPolicy           directSandboxPolicy      `json:"sandboxPolicy"`
 				Model                   string                   `json:"model"`
 				ModelProvider           string                   `json:"modelProvider"`
@@ -468,6 +470,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			if s.ServiceTier != nil {
 				c.tier = *s.ServiceTier
 			}
+			c.rememberUnsubmittedSettingsLocked(s.ApprovalPolicy, s.ApprovalsReviewer)
 			c.publishLocked()
 		case c.sideThread:
 			c.sideModel = cmp.Or(s.Model, c.sideModel)

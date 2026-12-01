@@ -87,12 +87,14 @@ class FakeSocket extends EventTarget {
     this.receive({ jsonrpc: "2.0", id: request.id, error });
   }
 
-  close() {
+  close(code) {
     if (this.readyState === FakeSocket.CLOSED) return;
     this.readyState = FakeSocket.CLOSED;
-    this.dispatchEvent(new Event("close"));
+    this.dispatchEvent(Object.assign(new Event("close"), { code }));
   }
 }
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 const originalWebSocket = globalThis.WebSocket;
 const originalFetch = globalThis.fetch;
@@ -329,6 +331,49 @@ test("prompt replay ends on thread eviction or physical channel replacement", as
   connector.onServerRequest(({ id }) => ids.push(id))();
   assert.deepEqual(ids, []);
   connector.close();
+});
+
+test("server restart resumes on fresh initialization or stops after three unavailable replies", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  globalThis.WebSocket = FakeSocket;
+  const connector = new Connector("https://box.example", "token-1");
+  let available = true;
+  FakeSocket.onSend = (socket, message) => {
+    if (message.method !== "initialize") return;
+    if (available) socket.reply(message, initResponse);
+    else
+      socket.replyError(message, {
+        code: -32000,
+        message: "server unavailable",
+        data: { status: 502 },
+      });
+  };
+  const states = [];
+  const stop = connector.connect((state) => states.push(state));
+  try {
+    await flush();
+    FakeSocket.instances.at(-1).close(1012);
+    await flush();
+    assert.equal(states.at(-1), "reconnecting");
+    t.mock.timers.tick(1000);
+    await flush();
+    assert.equal(states.at(-1), "open");
+
+    FakeSocket.instances.at(-1).close(1012);
+    available = false;
+    await flush();
+    for (const delay of [1000, 2000, 4000]) {
+      t.mock.timers.tick(delay);
+      await flush();
+    }
+    assert.equal(states.at(-1), "disconnected");
+    t.mock.timers.tick(60_000);
+    await flush();
+    assert.equal(FakeSocket.instances.length, 5);
+  } finally {
+    stop();
+    connector.close();
+  }
 });
 
 test("401 refusal surfaces required state and mutations fail with unknownOutcome on disconnect", async () => {

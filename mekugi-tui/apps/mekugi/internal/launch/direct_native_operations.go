@@ -130,6 +130,7 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, in sessiona
 		}
 		c.mu.Lock()
 		threadID := c.mainThread
+		c.unsubmittedStart = nil
 		c.mu.Unlock()
 		if threadID == "" {
 			return errors.New("no active thread")
@@ -228,6 +229,11 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 			},
 		}
 		c.publishLocked()
+	}
+	// Once dispatched, the first turn may have been admitted even if its
+	// reply is lost. A missing rollout is no longer proof of an empty draft.
+	if threadID == c.mainThread {
+		c.unsubmittedStart = nil
 	}
 	c.inputTurnStarts = append(c.inputTurnStarts, start)
 	c.mu.Unlock()
@@ -474,9 +480,24 @@ func (c *directNativeConnection) clearThread(ctx context.Context) error {
 		return errors.New("wait for the session to be ready and idle before clearing")
 	}
 	previous := c.mainThread
-	params["cwd"] = c.workspace
 	params["sessionStartSource"] = "clear"
 	params["serviceTier"] = directServiceTierValue(c.tier)
+	c.applyCurrentStartSettingsLocked(params)
+	c.mu.Unlock()
+	if err := c.startFreshThread(ctx, params); err != nil {
+		return err
+	}
+	if err := c.wire.Call(ctx, "thread/unsubscribe", map[string]any{"threadId": previous}, nil); err != nil {
+		c.mu.Lock()
+		c.setFeedbackLocked("New thread started; could not release the previous thread: "+err.Error(), true)
+		c.publishLocked()
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+func (c *directNativeConnection) applyCurrentStartSettingsLocked(params map[string]any) {
+	params["cwd"] = c.workspace
 	if c.model != "" {
 		params["model"] = c.model
 	}
@@ -493,17 +514,6 @@ func (c *directNativeConnection) clearThread(ctx context.Context) error {
 	} else {
 		delete(config, "model_reasoning_effort")
 	}
-	c.mu.Unlock()
-	if err := c.startFreshThread(ctx, params); err != nil {
-		return err
-	}
-	if err := c.wire.Call(ctx, "thread/unsubscribe", map[string]any{"threadId": previous}, nil); err != nil {
-		c.mu.Lock()
-		c.setFeedbackLocked("New thread started; could not release the previous thread: "+err.Error(), true)
-		c.publishLocked()
-		c.mu.Unlock()
-	}
-	return nil
 }
 
 func (c *directNativeConnection) stepReasoningEffort(ctx context.Context, delta int) error {
@@ -916,7 +926,14 @@ func (c *directNativeConnection) syncDisplayedThread() {
 	}
 	switch {
 	case isChild && childLoaded && !alreadySubscribed:
-		c.subscribeChildThread(c.ctx, target, gen)
+		if err := c.subscribeChildThread(c.ctx, target, map[string]any{"threadId": target}); err != nil {
+			c.mu.Lock()
+			meta := c.threadMeta[target]
+			meta.loaded = false
+			c.threadMeta[target] = meta
+			c.mu.Unlock()
+			c.reloadThreadTranscriptIfCurrent(c.ctx, target, gen)
+		}
 	case isChild && alreadySubscribed:
 		// Already subscribed and receiving live notifications on c.wire.
 	case !activeInput:
@@ -931,20 +948,10 @@ func (c *directNativeConnection) releaseIdleChildSubscriptionLocked(threadID str
 	}
 }
 
-func (c *directNativeConnection) subscribeChildThread(ctx context.Context, threadID string, gen uint64) {
+func (c *directNativeConnection) subscribeChildThread(ctx context.Context, threadID string, params map[string]any) error {
 	var resp directThreadStartResponse
-	if err := c.wire.Call(ctx, "thread/resume", map[string]any{"threadId": threadID}, &resp); err != nil {
-		c.mu.Lock()
-		if meta, ok := c.threadMeta[threadID]; ok {
-			meta.loaded = false
-			c.threadMeta[threadID] = meta
-		}
-		current := c.displayedThread == threadID
-		c.mu.Unlock()
-		if current {
-			c.reloadThreadTranscriptIfCurrent(ctx, threadID, gen)
-		}
-		return
+	if err := c.wire.Call(ctx, "thread/resume", params, &resp); err != nil {
+		return err
 	}
 	c.mu.Lock()
 	if c.subscribedChildren == nil {
@@ -964,6 +971,7 @@ func (c *directNativeConnection) subscribeChildThread(ctx context.Context, threa
 		c.signalDisplayLocked()
 	}
 	c.mu.Unlock()
+	return nil
 }
 
 const resumeHyphenatedUUID = `[[:xdigit:]]{8}(?:-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}`

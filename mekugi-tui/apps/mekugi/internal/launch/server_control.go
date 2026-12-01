@@ -238,6 +238,8 @@ func waitForTargetExit(ctx context.Context, target *daemonTarget, timeout time.D
 type serverStopOptions struct {
 	force   bool
 	timeout time.Duration
+	// Only an explicit stop records its intent for reconnecting clients.
+	stopLock *os.File
 }
 
 type serverStopResult struct {
@@ -254,6 +256,11 @@ func stopNativeServerLocked(ctx context.Context, socket string, opts serverStopO
 		return serverStopResult{}, err
 	}
 	if target == nil {
+		if opts.stopLock != nil {
+			if err := opts.stopLock.Truncate(1); err != nil {
+				return serverStopResult{}, err
+			}
+		}
 		removeDaemonPIDRecordIfMatches(socket, 0)
 		return serverStopResult{alreadyStopped: true}, nil
 	}
@@ -262,6 +269,12 @@ func stopNativeServerLocked(ctx context.Context, socket string, opts serverStopO
 	// signaled this process. Only an explicit --force may escalate.
 	if err := signalVerifiedTarget(target, syscall.SIGHUP); err != nil {
 		return serverStopResult{}, fmt.Errorf("send SIGHUP to app-server %d: %w", target.pid, err)
+	}
+
+	if opts.stopLock != nil {
+		if err := opts.stopLock.Truncate(1); err != nil {
+			return serverStopResult{}, err
+		}
 	}
 
 	if opts.force {
@@ -504,14 +517,48 @@ func ensureNativeServerWithNotice(ctx context.Context, socket string) (string, e
 	if !filepath.IsAbs(socket) {
 		return "", errors.New("native app-server socket path must be absolute")
 	}
-	unlock, err := acquireNativeAppServerLock(ctx, socket)
+	lock, err := acquireNativeAppServerLock(ctx, socket)
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
+	defer lock.Close()
 
+	return ensureNativeServerLocked(ctx, socket, lock, interactiveLaunch)
+}
+
+type nativeStartupIntent uint8
+
+const (
+	interactiveLaunch nativeStartupIntent = iota
+	recoverConnection
+)
+
+func ensureNativeServerForReconnect(ctx context.Context, socket string) error {
+	lock, err := acquireNativeAppServerLock(ctx, socket)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	_, err = ensureNativeServerLocked(ctx, socket, lock, recoverConnection)
+	return err
+}
+
+func ensureNativeServerLocked(ctx context.Context, socket string, lock *os.File, intent nativeStartupIntent) (string, error) {
 	status, state, err := queryDaemonStatus(ctx, socket)
 	if err != nil {
+		return "", err
+	}
+	// The private startup lock survives daemon replacement. Empty permits
+	// recovery; one byte records an explicit stop (including a pending drain).
+	if intent == recoverConnection {
+		info, err := lock.Stat()
+		if err != nil {
+			return "", err
+		}
+		if info.Size() != 0 && (state == daemonStopped || state == daemonRunning && status.Draining) {
+			return "", errors.New("native server was explicitly stopped")
+		}
+	} else if err := lock.Truncate(0); err != nil {
 		return "", err
 	}
 	if state == daemonRunning && status.Draining {
@@ -694,16 +741,17 @@ func runServerStop(ctx context.Context, args []string, stdout, stderr io.Writer)
 		fmt.Fprintln(stderr, "mekugi server stop:", err)
 		return 1
 	}
-	unlock, err := acquireNativeAppServerLock(ctx, socket)
+	lock, err := acquireNativeAppServerLock(ctx, socket)
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi server stop:", err)
 		return 1
 	}
-	defer unlock()
+	defer lock.Close()
 
 	result, err := stopNativeServerLocked(ctx, socket, serverStopOptions{
-		force:   *force,
-		timeout: *timeout,
+		force:    *force,
+		stopLock: lock,
+		timeout:  *timeout,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi server stop:", err)
@@ -743,12 +791,12 @@ func runServerRestart(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintln(stderr, "mekugi server restart:", err)
 		return 1
 	}
-	unlock, err := acquireNativeAppServerLock(ctx, socket)
+	lock, err := acquireNativeAppServerLock(ctx, socket)
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi server restart:", err)
 		return 1
 	}
-	defer unlock()
+	defer lock.Close()
 
 	if *ifIdle {
 		status, state, err := queryDaemonStatus(ctx, socket)
@@ -801,6 +849,10 @@ func runServerRestart(ctx context.Context, args []string, stdout, stderr io.Writ
 	// can be launched. Startup resolves again after a potentially long drain.
 	if _, err := invocationExecutable("mekugi-app-server", os.Environ(), ""); err != nil {
 		fmt.Fprintln(stderr, "mekugi server restart: cannot locate replacement mekugi-app-server:", err)
+		return 1
+	}
+	if err := lock.Truncate(0); err != nil {
+		fmt.Fprintln(stderr, "mekugi server restart:", err)
 		return 1
 	}
 	stopResult, err := stopNativeServerLocked(ctx, socket, serverStopOptions{
