@@ -188,11 +188,15 @@ Run JavaScript code to orchestrate/compose tool calls
   returns early. Shorten waits for other work or input, not for polling.
   If the default cell wait is too short, headroom over the shell wait can
   avoid a cell-only yield.
-- Select the fields, lines or diff hunks needed before printing large results.
-  Print each shell result once with its exit code or running session ID. Fit
-  output and handles within each shell budget and the total within the cell
-  budget. Keep short commands inline; edit and run substantial reusable
-  scripts in `SESSION_TMP` in one call.
+- Let command stdout/stderr return through `exec_command`/`write_stdin` instead
+  of redirecting to `SESSION_TMP` logs; truncated output already spills to
+  `$SESSION_TMP/truncated_output/{id}`. Redirect to `SESSION_TMP` only for
+  required file inputs (patches, `--body-file`, scripts) or detached daemon
+  logs.
+- In JS, select needed fields, lines, or diff hunks before printing large
+  results; print each shell result once with its exit code or running session
+  ID, and fit total output within the cell budget. Keep short commands inline;
+  edit and run substantial reusable scripts in `SESSION_TMP` in one call.
 - Summarize or interpret visible command output without copying it into the
   reply unless the user asks for it there.
 - To cite a run, print its `ret.event_call_id` with the tool result and link to

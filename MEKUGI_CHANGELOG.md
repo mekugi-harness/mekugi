@@ -85,8 +85,7 @@ git diff rust-v0.172.0 HEAD
 - Tool, unified-exec, and code-mode output uses stock upstream middle
   truncation and spills the omitted portion to
   `$SESSION_TMP/truncated_output/{id}` (created on demand), adding only a short
-  `(id: {id})` marker inline and stating the directory once in session shell
-  helper guidance. The spill directory enforces a 64 MiB per-session
+  `(id: {id})` marker inline. The spill directory enforces a 64 MiB per-session
   oldest-first ring-buffer cap (keeping the newest spill intact) and is pruned
   automatically when a thread is archived or deleted.
 
@@ -101,7 +100,8 @@ git diff rust-v0.172.0 HEAD
   replies through `child_reply_summary`. Plugin discovery is explicit rather
   than advertised automatically in model context. The managed skills catalog
   uses concise base guidance. Code-mode batching lives in the exec description.
-- Exec guidance tells agents to summarize or interpret visible command output
+- Exec guidance directs agents to return command output through the shell
+  tools instead of redirecting it to scratch logs, and to summarize it
   without copying it into replies unless requested there.
 - Code-mode shell results expose `event_call_id` for linking to retained
   command output.
