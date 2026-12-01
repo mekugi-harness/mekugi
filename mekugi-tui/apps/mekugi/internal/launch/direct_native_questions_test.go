@@ -11,6 +11,8 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
@@ -177,21 +179,34 @@ func TestUISnapshotNativeAsyncQuestionTranscript(t *testing.T) {
 func TestNativeLegacyAsyncQuestionReplay(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	const legacy = `<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"ask-live\",1]","question":"What else?","answer":"Check the edge case"}]</send_user_message_question_reply>`
+	const changed = `<send_user_message_question_reply>[
+		{"questionItemId":"[\"request_user_input_async\",\"earlier-item-id\",2]","question":"Review later?","answer":"Yes, tomorrow"},
+		{"questionItemId":"[\"request_user_input_async\",\"earlier-item-id\",0]","question":"Which fixtures should I update?","answer":"Pending confirmation"}
+	]</send_user_message_question_reply>`
 	const malformed = `<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"ask-live\",0]","answer":"Everything"},{"questionItemId":"[\"request_user_input_async\",\"ask-live\",null]","answer":"Not a valid reply"}]</send_user_message_question_reply>`
-	item := func(id, message string) jsontext.Value {
+	const compact = `<question_answers>[{"id":"q8","choice":1}]</question_answers>`
+	item := func(id, message string, more ...map[string]string) jsontext.Value {
 		t.Helper()
 		raw, err := json.Marshal(map[string]any{
 			"id": id, "type": "userMessage",
-			"content": []map[string]string{{"type": "text", "text": message}},
+			"content": append([]map[string]string{{"type": "text", "text": message}}, more...),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return raw
 	}
+	duplicate := jsontext.Value(`{"id":"ask-again","type":"agentMessage","delivery":"async",
+		"questions":[{"id":"q20","question":"Which fixtures should I update?"}]}`)
+	ask := jsontext.Value(strings.ReplaceAll(questionBatch, "Review later?", `Review\nlater?`))
 	turns := []map[string]any{
-		{"id": "ask-turn", "items": []jsontext.Value{jsontext.Value(questionBatch)}},
-		{"id": "answer-turn", "items": []jsontext.Value{item("legacy", legacy), item("malformed", malformed)}},
+		{"id": "ask-turn", "items": []jsontext.Value{ask, duplicate}},
+		{"id": "answer-turn", "items": []jsontext.Value{
+			item("legacy", legacy),
+			item("renumbered", changed),
+			item("malformed", malformed),
+			item("with-skill", compact, map[string]string{"type": "skill", "name": "review"}),
+		}},
 	}
 	f.server.mu.Lock()
 	f.server.overrides["thread/read"] = func(jsontext.Value) any {
@@ -200,20 +215,118 @@ func TestNativeLegacyAsyncQuestionReplay(t *testing.T) {
 	f.server.mu.Unlock()
 	f.conn.reloadThreadTranscript(f.ctx, "thr-main")
 	ev := f.await(func(ev sessionapi.NativeEvent) bool {
-		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 3
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 6
 	})
 
 	entries := ev.Frame.Main.Entries
-	if entries[0].Kind != "question" || entries[1].Kind != "question_reply" || entries[1].Question != entries[0].Seq ||
-		entries[2].Kind != "user" || entries[2].Text != malformed {
+	if entries[0].Kind != "question" || entries[2].Kind != "question_reply" || entries[2].Question != entries[0].Seq ||
+		entries[3].Kind != "user" || entries[3].Text != "> Which fixtures should I update?\n\nPending confirmation" ||
+		entries[4].Kind != "user" || entries[4].Text != malformed || entries[5].Kind != "user" || entries[5].Text != compact {
 		t.Fatalf("legacy reply did not resolve inline or invalid text did not stay visible: %+v", entries)
 	}
-	if len(ev.Frame.Questions) != 1 {
+	if len(ev.Frame.Questions) != 2 {
 		t.Fatalf("expected the partly answered batch to stay open: %+v", ev.Frame.Questions)
 	}
 	questions := ev.Frame.Questions[0].Questions
 	if len(questions) != 3 || !questions[0].Pending || questions[1].ID != "q9" || questions[1].Pending ||
-		!slices.Equal(questions[1].Answer, []string{"Check the edge case"}) || !questions[2].Pending {
+		!slices.Equal(questions[1].Answer, []string{"Check the edge case"}) || questions[2].Pending ||
+		!slices.Equal(questions[2].Answer, []string{"Yes, tomorrow"}) || !ev.Frame.Questions[1].Questions[0].Pending {
 		t.Fatalf("legacy reply resolved the wrong questions: %+v", questions)
+	}
+}
+
+func TestNativeAsyncQuestionRoutesToDelegateTurn(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"main-turn"}}`)
+	f.notify("turn/started", `{"threadId":"thr-worker","turn":{"id":"old-worker-turn"}}`)
+	f.notify("turn/started", `{"threadId":"thr-worker","turn":{"id":"new-worker-turn"}}`)
+	f.notify("turn/completed", `{"threadId":"thr-worker","turn":{"id":"old-worker-turn","status":"completed"}}`)
+	f.notify("item/completed", `{"threadId":"thr-worker","turnId":"new-worker-turn","item":`+questionBatch+`}`)
+	open := f.await(func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.Questions) == 1 && ev.Frame.Questions[0].Thread == "thr-worker"
+	})
+	answer := func(in prompt.AnswerInput) {
+		f.send(sessionapi.NativeOperation{Answers: &sessionapi.NativeAnswers{
+			Call: open.Frame.Questions[0].ID, Answers: []sessionapi.NativeQuestionAnswer{{AnswerInput: in}},
+		}})
+	}
+	answer(prompt.AnswerInput{Question: "q8", Choice: 1})
+
+	f.notify("turn/completed", `{"threadId":"thr-worker","turn":{"id":"new-worker-turn","status":"completed"}}`)
+	f.await(func(sessionapi.NativeEvent) bool {
+		f.conn.mu.Lock()
+		defer f.conn.mu.Unlock()
+		return f.conn.activeTurnForLocked("thr-worker") == ""
+	})
+	answer(prompt.AnswerInput{Question: "q9", Choice: 1, Draft: composer.Draft{Text: "Check the edge case"}})
+
+	f.server.mu.Lock()
+	defer f.server.mu.Unlock()
+	steer, start := f.server.params["turn/steer"], f.server.params["turn/start"]
+	if len(steer) != 1 || !strings.Contains(string(steer[0]), `"threadId":"thr-worker"`) ||
+		!strings.Contains(string(steer[0]), `"expectedTurnId":"new-worker-turn"`) ||
+		len(start) != 1 || !strings.Contains(string(start[0]), `"threadId":"thr-worker"`) {
+		t.Fatalf("answers used the wrong thread or turn: steer=%s start=%s", steer, start)
+	}
+}
+
+func TestNativeRestoredAsyncQuestionRoutesToActiveDelegate(t *testing.T) {
+	for _, tc := range []struct {
+		name, liveTurn, wantTurn string
+	}{
+		{name: "retained", wantTurn: "retained-turn"},
+		{name: "live supersedes retained", liveTurn: "live-turn", wantTurn: "live-turn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeParitySnapshot(t)
+			readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+			f.server.mu.Lock()
+			f.server.overrides["thread/read"] = func(jsontext.Value) any {
+				close(readStarted)
+				select {
+				case <-releaseRead:
+				case <-f.ctx.Done():
+				}
+				return map[string]any{"thread": map[string]any{"id": "thr-worker", "turns": []map[string]any{{
+					"id": "retained-turn", "status": "inProgress", "items": []jsontext.Value{jsontext.Value(questionBatch)},
+				}}}}
+			}
+			f.server.mu.Unlock()
+			readDone := make(chan struct{})
+			go func() {
+				defer close(readDone)
+				f.conn.reloadThreadTranscript(f.ctx, "thr-worker")
+			}()
+			select {
+			case <-readStarted:
+			case <-f.ctx.Done():
+				t.Fatal(f.ctx.Err())
+			}
+			if tc.liveTurn != "" {
+				f.notify("turn/started", `{"threadId":"thr-worker","turn":{"id":"`+tc.liveTurn+`"}}`)
+				f.await(func(sessionapi.NativeEvent) bool {
+					f.conn.mu.Lock()
+					defer f.conn.mu.Unlock()
+					return f.conn.activeTurnForLocked("thr-worker") == tc.liveTurn
+				})
+			}
+			close(releaseRead)
+			<-readDone
+			open := f.await(func(ev sessionapi.NativeEvent) bool {
+				return len(ev.Frame.Questions) == 1 && ev.Frame.Questions[0].Thread == "thr-worker"
+			})
+			f.send(sessionapi.NativeOperation{Answers: &sessionapi.NativeAnswers{
+				Call: open.Frame.Questions[0].ID, Answers: []sessionapi.NativeQuestionAnswer{{
+					AnswerInput: prompt.AnswerInput{Question: "q8", Choice: 1},
+				}},
+			}})
+			f.server.mu.Lock()
+			defer f.server.mu.Unlock()
+			steer := f.server.params["turn/steer"]
+			if len(steer) != 1 || !strings.Contains(string(steer[0]), `"threadId":"thr-worker"`) ||
+				!strings.Contains(string(steer[0]), `"expectedTurnId":"`+tc.wantTurn+`"`) {
+				t.Fatalf("expected a steer to delegate turn %s, got %s", tc.wantTurn, steer)
+			}
+		})
 	}
 }

@@ -350,6 +350,8 @@ export type QuestionSummary = {
   skipped?: boolean;
 };
 
+export type QuestionAnswerImage = { itemId: string; index: number };
+
 export type WaitTarget = {
   name: string;
   status?: string;
@@ -397,6 +399,7 @@ export type Value = {
   from?: string;
   to?: string;
   questions?: Array<QuestionSummary>;
+  questionImages?: QuestionAnswerImage[];
   waits?: Array<WaitTarget>;
   waitReason?: string;
   waitTimeout?: string;

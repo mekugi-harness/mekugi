@@ -16,6 +16,7 @@
   import Path from "./Path.svelte";
   import type { Value } from "./protocol";
   import { streams } from "./stream.svelte";
+  import UserImage from "./UserImage.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Spinner } from "./ui/spinner";
@@ -471,6 +472,19 @@
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if value.questionImages?.length}
+        <div class="mt-2 flex flex-wrap items-start gap-2">
+          {#each value.questionImages as image, i (`${image.itemId}:${image.index}`)}
+            <UserImage
+              entry={image}
+              index={image.index}
+              image=""
+              label={`Answer image ${i + 1}`}
+              small
+            />
+          {/each}
+        </div>
       {/if}
       {#if value.waits?.length}
         <div class="flex flex-wrap items-center gap-2 text-muted">

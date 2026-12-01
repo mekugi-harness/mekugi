@@ -59,6 +59,10 @@ type directPendingServerRequest struct {
 // A fork retains item IDs from its source, but owns separate transcript rows.
 type directItemKey struct{ thread, item string }
 
+// Pointer identity fences retained reads against newer live turn observations.
+// An empty ID is a provisional read with no previously observed active turn.
+type directDelegateTurn struct{ id string }
+
 type directItemRecord struct {
 	id               string
 	threadID         string
@@ -232,6 +236,7 @@ type directNativeConnection struct {
 	busy               bool
 	activeTurn         string
 	sideActiveTurn     string
+	delegateTurns      map[string]*directDelegateTurn
 	inputTurnStarts    []*directInputTurnStart
 	firstInputs        map[string]directFirstInput
 	archived           bool
@@ -912,10 +917,26 @@ func (c *directNativeConnection) statusTextLocked() string {
 }
 
 func (c *directNativeConnection) activeTurnForLocked(threadID string) string {
-	if threadID != "" && threadID == c.sideThread {
+	switch threadID {
+	case "", c.mainThread:
+		return c.activeTurn
+	case c.sideThread:
 		return c.sideActiveTurn
+	default:
+		if turn := c.delegateTurns[threadID]; turn != nil {
+			return turn.id
+		}
+		return ""
 	}
-	return c.activeTurn
+}
+
+func (c *directNativeConnection) setDelegateTurnLocked(threadID, turnID string) *directDelegateTurn {
+	if c.delegateTurns == nil {
+		c.delegateTurns = make(map[string]*directDelegateTurn)
+	}
+	turn := &directDelegateTurn{id: turnID}
+	c.delegateTurns[threadID] = turn
+	return turn
 }
 
 func (c *directNativeConnection) publicationForThreadLocked(threadID string) *activity.Publication {

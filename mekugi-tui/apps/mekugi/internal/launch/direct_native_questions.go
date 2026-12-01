@@ -27,6 +27,7 @@ const (
 type legacyQuestionReply struct {
 	itemID string
 	index  int
+	text   string
 	answer string
 }
 
@@ -50,8 +51,9 @@ func parseLegacyQuestionReplies(text string) []legacyQuestionReply {
 		return nil
 	}
 	type wireReply struct {
-		ID     string  `json:"questionItemId"`
-		Answer *string `json:"answer"`
+		ID       string `json:"questionItemId"`
+		Question string `json:"question"`
+		Answer   string `json:"answer"`
 	}
 	var records []wireReply
 	if json.Unmarshal([]byte(payload), &records) != nil {
@@ -64,7 +66,7 @@ func parseLegacyQuestionReplies(text string) []legacyQuestionReply {
 	replies := make([]legacyQuestionReply, 0, len(records))
 	for _, record := range records {
 		var tuple [3]jsontext.Value
-		if record.Answer == nil || json.Unmarshal([]byte(record.ID), &tuple) != nil {
+		if record.Answer == "" || json.Unmarshal([]byte(record.ID), &tuple) != nil {
 			return nil
 		}
 		itemID := decodeJSONString(tuple[1])
@@ -73,7 +75,7 @@ func parseLegacyQuestionReplies(text string) []legacyQuestionReply {
 			tuple[2].Kind() != '0' || json.Unmarshal(tuple[2], &index) != nil || index < 0 {
 			return nil
 		}
-		replies = append(replies, legacyQuestionReply{itemID: itemID, index: index, answer: *record.Answer})
+		replies = append(replies, legacyQuestionReply{itemID: itemID, index: index, text: record.Question, answer: record.Answer})
 	}
 	return replies
 }
@@ -212,40 +214,75 @@ func (c *directNativeConnection) settleAsyncQuestionsLocked(thread string, repli
 
 // The reply envelope is in the first text part, before image placeholders.
 // Retained native user messages concatenate any selection text.
-func (c *directNativeConnection) observeQuestionReplyLocked(thread string, parts []directUserMessagePart) (anchor uint64, recognized bool) {
+func (c *directNativeConnection) observeQuestionReplyLocked(thread string, parts []directUserMessagePart) (anchor uint64, unmatched string, recognized bool) {
 	if len(parts) == 0 || parts[0].Type != "text" {
-		return 0, false
+		return 0, "", false
 	}
 	for _, part := range parts[1:] {
-		if part.Type == "text" && !strings.HasPrefix(part.Text, composer.UserSelectionsPrefix) {
-			return 0, false
+		if part.Type == "image" || part.Type == "localImage" ||
+			part.Type == "text" && strings.HasPrefix(part.Text, composer.UserSelectionsPrefix) {
+			continue
 		}
+		return 0, "", false
 	}
 	message := parts[0].Text
 	if before, _, ok := strings.Cut(message, binding.QuestionReplyEnd+composer.UserSelectionsPrefix); ok {
 		message = before + binding.QuestionReplyEnd
 	}
 	if replies := binding.QuestionReplies(message); len(replies) > 0 {
-		return c.settleAsyncQuestionsLocked(thread, replies), true
+		return c.settleAsyncQuestionsLocked(thread, replies), "", true
 	}
 	legacy := parseLegacyQuestionReplies(message)
 	if len(legacy) == 0 {
-		return 0, false
+		return 0, "", false
 	}
 	replies := make([]binding.QuestionAnswer, 0, len(legacy))
+	var saved []string
 	for _, reply := range legacy {
-		for _, rec := range slices.Backward(c.items[thread]) {
-			call := rec.asyncQuestion
-			if call == nil || call.Item != reply.itemID {
-				continue
-			}
-			if reply.index < len(call.Questions) {
-				replies = append(replies, binding.QuestionAnswer{ID: call.Questions[reply.index].ID, Other: reply.answer})
-			}
-			break
+		if id := legacyQuestionID(c.items[thread], reply); id != "" {
+			replies = append(replies, binding.QuestionAnswer{ID: id, Other: reply.answer})
+		} else if reply.text != "" {
+			saved = append(saved, "> "+reply.text+"\n\n"+reply.answer)
+		} else {
+			saved = append(saved, reply.answer)
 		}
 	}
-	return c.settleAsyncQuestionsLocked(thread, replies), true
+	return c.settleAsyncQuestionsLocked(thread, replies), strings.Join(saved, "\n\n"), true
+}
+
+func legacyQuestionID(items []*directItemRecord, reply legacyQuestionReply) string {
+	var fallback string
+	var ambiguous bool
+	for _, rec := range slices.Backward(items) {
+		call := rec.asyncQuestion
+		if call == nil {
+			continue
+		}
+		if reply.index >= len(call.Questions) {
+			if call.Item == reply.itemID {
+				return ""
+			}
+			continue
+		}
+		question := call.Questions[reply.index]
+		if call.Item == reply.itemID {
+			return question.ID
+		}
+		// Older history may synthesize an item ID. The old sender saved up to
+		// 512 bytes of question text, with line breaks replaced by spaces.
+		if reply.text != "" {
+			label := strings.ToValidUTF8(question.Text[:min(512, len(question.Text))], "")
+			label = strings.ReplaceAll(strings.ReplaceAll(label, "\n", " "), "\r", " ")
+			if reply.text == question.Text || reply.text == label {
+				ambiguous = ambiguous || fallback != ""
+				fallback = question.ID
+			}
+		}
+	}
+	if ambiguous {
+		return ""
+	}
+	return fallback
 }
 
 // Called with the connection lock held. Async answers are regular native user
@@ -265,10 +302,7 @@ func (c *directNativeConnection) answerAsyncQuestions(ctx context.Context, in se
 		return nil
 	}
 	thread := req.threadID
-	turn := ""
-	if thread == c.mainThread || thread == c.sideThread {
-		turn = c.activeTurnForLocked(thread)
-	}
+	turn := c.activeTurnForLocked(thread)
 	req.question.Sent = true
 	c.mu.Unlock()
 

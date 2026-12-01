@@ -4,7 +4,13 @@ import { roleColor } from "./agents";
 import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
-import { questionOptions, readQuestionReplies, type StoredQuestionReply } from "./questions";
+import {
+  questionOptions,
+  questionReplySummary,
+  readQuestionReplies,
+  type LegacyQuestionReply,
+  type StoredQuestionReply,
+} from "./questions";
 import type {
   Agent,
   AgentIdentity,
@@ -41,6 +47,7 @@ import type {
   TextSpan,
   Turn,
   TurnsPage,
+  UserInput,
   Value,
 } from "./protocol";
 
@@ -166,6 +173,14 @@ function threadStatusToAgentState(status: ThreadStatus): AgentState {
 
 type ProjectedEntry = Entry & { questionReplies?: StoredQuestionReply[] };
 
+function userMessageImages(content: UserInput[]): string[] {
+  return content.flatMap((input) => {
+    if (input.type === "localImage") return [input.path];
+    if (input.type === "image" && "url" in input) return [input.url];
+    return [];
+  });
+}
+
 export function itemToEntry(
   item: ThreadItem,
   seq: number,
@@ -187,9 +202,17 @@ export function itemToEntry(
   switch (item.type) {
     case "userMessage": {
       const questionReplies = readQuestionReplies(item.content);
-      if (questionReplies) return { ...base, kind: "question_reply", questionReplies };
+      const images = userMessageImages(item.content);
+      if (questionReplies) {
+        return {
+          ...base,
+          kind: "question_reply",
+          text: questionReplySummary(questionReplies),
+          questionReplies,
+          images,
+        };
+      }
       const parts: string[] = [];
-      const images: string[] = [];
       const spans: TextSpan[] = [];
       let offset = 0;
       for (const input of item.content) {
@@ -217,9 +240,7 @@ export function itemToEntry(
                 tail.slice(0, appendix).trimEnd();
           parts.push(display);
           offset += encoder.encode(display).length + 1;
-        } else if (input.type === "localImage") images.push(input.path);
-        else if (input.type === "image" && "url" in input) images.push(input.url);
-        else if (input.type === "skill" || input.type === "mention") {
+        } else if (input.type === "skill" || input.type === "mention") {
           const display = `${input.type === "skill" ? "$" : "@"}${input.name}`;
           parts.push(display);
           offset += encoder.encode(display).length + 1;
@@ -670,6 +691,26 @@ export function hookRunToEntry(
   };
 }
 
+function legacyQuestionId(reply: LegacyQuestionReply, calls: ReadonlyMap<string, QuestionCall>) {
+  const byItem = calls.get(reply.itemId);
+  if (byItem) return byItem.questions[reply.index]?.id;
+  if (!reply.question) return;
+  // Old terminals put at most 512 UTF-8 bytes of the original prompt on
+  // the wire, removing invalid bytes at the boundary and flattening newlines.
+  const bytes = new Uint8Array(512);
+  let id: string | undefined;
+  for (const call of calls.values()) {
+    const candidate = call.questions[reply.index];
+    if (!candidate) continue;
+    const { written } = encoder.encodeInto(candidate.question, bytes);
+    const question = decoder.decode(bytes.subarray(0, written)).replace(/[\r\n]/g, " ");
+    if (candidate.question !== reply.question && question !== reply.question) continue;
+    if (id !== undefined) return;
+    id = candidate.id;
+  }
+  return id;
+}
+
 export function buildFeed(
   turns: Turn[],
   attachment?: string,
@@ -679,7 +720,10 @@ export function buildFeed(
 ): Feed {
   const entries: Record<number, Entry> = {};
   const order: number[] = [];
-  const unsettled = new Map<string, { question: Question; summary: QuestionSummary }>();
+  const unsettled = new Map<
+    string,
+    { question: Question; summary: QuestionSummary; value: Value }
+  >();
   const calls = new Map<string, QuestionCall>();
   let seq = 0;
   const emittedHooks = new Set<string>();
@@ -723,9 +767,15 @@ export function buildFeed(
       );
       if (!entry) continue;
       if (entry.questionReplies) {
+        const unmatched: QuestionSummary[] = [];
+        let imageTarget: Value | undefined;
         for (const reply of entry.questionReplies) {
-          const id = "id" in reply ? reply.id : calls.get(reply.itemId)?.questions[reply.index]?.id;
-          if (!id) continue;
+          const id = "id" in reply ? reply.id : legacyQuestionId(reply, calls);
+          if (!id) {
+            if ("itemId" in reply)
+              unmatched.push({ question: reply.question ?? "", answer: reply.other });
+            continue;
+          }
           const pending = unsettled.get(id);
           if (!pending) continue;
           if ("choice" in reply) {
@@ -738,9 +788,27 @@ export function buildFeed(
           } else {
             pending.summary.skipped = true;
           }
+          imageTarget ??= pending.value;
           unsettled.delete(id);
         }
-        // Keep the item in turn history for replay, but do not publish a user row.
+        if (imageTarget && entry.images?.length) {
+          const images = entry.images.map((_, index) => ({ itemId: item.id, index }));
+          imageTarget.questionImages = [...(imageTarget.questionImages ?? []), ...images];
+        }
+        // A matched answer is rendered only at the original question. An old
+        // answer with no unique source still needs a readable transcript row.
+        if (!unmatched.length) continue;
+        entries[++seq] = {
+          seq,
+          position: entry.position,
+          itemId: item.id,
+          turnId: turn.id,
+          agent: entry.agent,
+          observed: entry.observed,
+          kind: "question",
+          values: [{ kind: "question", verb: "Answer", questions: unmatched }],
+        };
+        order.push(seq);
         continue;
       }
       if (
@@ -749,7 +817,8 @@ export function buildFeed(
         item.delivery === "async" &&
         item.questions?.length
       ) {
-        const summaries = entry.values![0].questions!;
+        const value = entry.values![0];
+        const summaries = value.questions!;
         const questions = item.questions.map((q, index) => {
           const question: Question = {
             id: q.id,
@@ -758,7 +827,7 @@ export function buildFeed(
             text: q.question,
             options: questionOptions(q.options),
           };
-          unsettled.set(q.id, { question, summary: summaries[index] });
+          unsettled.set(q.id, { question, summary: summaries[index], value });
           return question;
         });
         calls.set(item.id, {
@@ -2620,7 +2689,7 @@ export class Stream {
   }
 
   async image(
-    entry: Pick<Entry, "itemId" | "seq" | "agent">,
+    entry: Pick<Entry, "itemId">,
     index: number,
     image: string,
     signal: AbortSignal,

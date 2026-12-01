@@ -259,10 +259,14 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 	if threadID == c.sideThread && c.sideFirstTurn == "" {
 		c.sideFirstTurn = reply.Turn.ID
 	}
-	if threadID != "" && (threadID == c.mainThread || threadID == c.sideThread) &&
+	if threadID != "" && threadID != c.btwThread &&
 		reply.Turn.ID != "" && reply.Turn.Status == "inProgress" &&
 		c.activeTurnForLocked(threadID) == "" && !slices.Contains(start.completed, reply.Turn.ID) {
-		c.setActiveInputTurnLocked(threadID, reply.Turn.ID, reply.Turn.StartedAt)
+		if threadID == c.mainThread || threadID == c.sideThread {
+			c.setActiveInputTurnLocked(threadID, reply.Turn.ID, reply.Turn.StartedAt)
+		} else {
+			c.setDelegateTurnLocked(threadID, reply.Turn.ID)
+		}
 		c.publishLocked()
 	}
 	return nil

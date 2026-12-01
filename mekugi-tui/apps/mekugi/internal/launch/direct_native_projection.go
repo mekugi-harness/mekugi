@@ -121,18 +121,19 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil {
 			c.mu.Lock()
-			switch cmp.Or(p.ThreadID, c.mainThread) {
+			threadID := cmp.Or(p.ThreadID, c.mainThread)
+			switch threadID {
 			case c.btwThread:
 				c.btwRunning = true
 				c.btwRetrying = false
-			case c.sideThread:
-				c.setActiveInputTurnLocked(c.sideThread, p.Turn.ID, p.Turn.StartedAt)
+			case c.mainThread, c.sideThread:
+				c.setActiveInputTurnLocked(threadID, p.Turn.ID, p.Turn.StartedAt)
 			default:
-				if p.ThreadID == "" || p.ThreadID == c.mainThread {
-					c.setActiveInputTurnLocked(c.mainThread, p.Turn.ID, p.Turn.StartedAt)
+				if p.Turn.ID != "" {
+					c.setDelegateTurnLocked(threadID, p.Turn.ID)
 				}
 			}
-			c.clearRetryNoticeLocked(cmp.Or(p.ThreadID, c.mainThread), "")
+			c.clearRetryNoticeLocked(threadID, "")
 			c.publishLocked()
 			c.mu.Unlock()
 		}
@@ -215,6 +216,10 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					c.mainTurnStatus = directFinishedTurnStatus(p.Turn.Status, p.Turn.DurationMS)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
+			default:
+				if turn := c.delegateTurns[threadID]; turn != nil && (turn.id == "" || turn.id == p.Turn.ID) {
+					delete(c.delegateTurns, threadID)
+				}
 			}
 			if threadID != c.btwThread {
 				diagnostic := c.projectTurnErrorLocked(threadID, p.Turn.ID, p.Turn.Error)
@@ -648,6 +653,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.ThreadID != "" {
 			c.mu.Lock()
+			delete(c.delegateTurns, p.ThreadID)
 			c.invalidateProcessListLocked(p.ThreadID)
 			c.processes = slices.DeleteFunc(c.processes, func(process sessionpresentation.Process) bool {
 				return process.Thread == p.ThreadID
@@ -1186,10 +1192,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 		var parts []directUserMessagePart
 		if json.Unmarshal(fields["content"], &parts) == nil {
-			if anchor, recognized := c.observeQuestionReplyLocked(threadID, parts); recognized {
-				rec.entry.Kind = "question_reply"
-				rec.entry.Question = anchor
-				rec.entry.Text, rec.entry.Spans = "", nil
+			if anchor, unmatched, recognized := c.observeQuestionReplyLocked(threadID, parts); recognized {
+				rec.entry.Text, rec.entry.Spans = unmatched, nil
+				if unmatched == "" {
+					rec.entry.Kind = "question_reply"
+					rec.entry.Question = anchor
+				}
 			} else {
 				rec.entry.Text, rec.entry.Spans = projectUserMessage(parts)
 			}
@@ -2780,16 +2788,31 @@ func (c *directNativeConnection) refreshRateLimits(ctx context.Context) (*direct
 
 func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, threadID string) {
 	c.mu.Lock()
+	var previousDelegateTurn *directDelegateTurn
+	if threadID != c.mainThread && threadID != c.sideThread && threadID != c.btwThread {
+		previousDelegateTurn = c.delegateTurns[threadID]
+		if previousDelegateTurn == nil || previousDelegateTurn.id == "" {
+			previousDelegateTurn = c.setDelegateTurnLocked(threadID, "")
+		}
+	}
 	waitingForFirstInput := len(c.items[threadID]) == 0 || c.firstInputs[threadID].clientID != ""
 	c.mu.Unlock()
 	var resp struct {
 		Thread directWireThread `json:"thread"`
 	}
-	if err := c.wire.Call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true}, &resp); err != nil {
-		return
-	}
+	err := c.wire.Call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true}, &resp)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if previousDelegateTurn != nil && previousDelegateTurn.id == "" {
+		defer func() {
+			if c.delegateTurns[threadID] == previousDelegateTurn {
+				delete(c.delegateTurns, threadID)
+			}
+		}()
+	}
+	if err != nil {
+		return
+	}
 	records := c.items[threadID]
 	preserveFirstInput := waitingForFirstInput && len(records) > 0 &&
 		(threadID == c.mainThread || threadID == c.sideThread) && records[0].entry.Kind == "user"
@@ -2810,6 +2833,15 @@ func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, thr
 			return
 		}
 		turns = turns[first:]
+	}
+	if previousDelegateTurn != nil && c.delegateTurns[threadID] == previousDelegateTurn {
+		// A delegate may have started before this connection attached. Adopt
+		// its active turn only if no newer turn observation overtook the read.
+		if len(turns) > 0 && turns[len(turns)-1].Status == "inProgress" {
+			c.setDelegateTurnLocked(threadID, turns[len(turns)-1].ID)
+		} else {
+			delete(c.delegateTurns, threadID)
+		}
 	}
 	c.hydrateThreadTurnsLocked(threadID, turns)
 	c.publishLocked()

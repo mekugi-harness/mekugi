@@ -9,7 +9,7 @@ async (page) => {
   const envelope = (answer) =>
     `<question_answers>[${JSON.stringify(answer)}]</question_answers>`;
   const png =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNYmej7HwAFZQJXtCFT+wAAAABJRU5ErkJggg==";
   const thread = {
     id: "questions",
     cwd: "/workspace",
@@ -18,7 +18,13 @@ async (page) => {
     status: { type: "idle" },
     turns: [],
   };
-  const turn = { id: "turn-1", status: "inProgress", items: [] };
+  const turn = {
+    id: "turn-1",
+    status: "inProgress",
+    items: [
+      { id: "release", type: "userMessage", content: [text("Plan the release.")] },
+    ],
+  };
   const questionItem = {
     id: "ask",
     type: "agentMessage",
@@ -60,7 +66,9 @@ async (page) => {
   });
   let history = [];
   let firstSteer = true;
+  let rewindPreview;
   const mutations = [];
+  const imageReads = [];
   const emit = (method, params) =>
     control.send(
       JSON.stringify({
@@ -69,6 +77,13 @@ async (page) => {
         params: { threadId: thread.id, ...params },
       }),
     );
+  await page.route("**/api/resources/image", (route) => {
+    imageReads.push(route.request().postDataJSON());
+    return route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(png, "base64"),
+    });
+  });
   await page.routeWebSocket("**/api/control", (socket) => {
     socket.onMessage((raw) => {
       const { id, method, params } = JSON.parse(raw);
@@ -94,6 +109,13 @@ async (page) => {
           break;
         case "thread/subtree/list":
           send({ data: [thread] });
+          break;
+        case "thread/turns/list":
+          send({ data: history.slice().reverse() });
+          break;
+        case "thread/revert/preview":
+          rewindPreview = params;
+          send({ changeIds: [], reason: "No edits to restore." });
           break;
         case "turn/start":
         case "turn/steer": {
@@ -194,6 +216,8 @@ async (page) => {
   await submit.click();
   await prompt.getByText("Who should be notified?").waitFor();
   await row.getByText("Keep the rollout quiet.").waitFor();
+  const inlineImage = row.getByRole("img", { name: "Answer image 1" });
+  await inlineImage.evaluate((image) => image.decode());
   equal(
     mutations.slice(0, 2).map(({ method, params }) => ({
       method,
@@ -236,12 +260,46 @@ async (page) => {
       },
     ],
   );
-  equal(await page.locator("[data-entry]").count(), 1);
-  const resolved = await row.ariaSnapshot();
+  const userRows = page.locator('[data-kind="user"]');
+  equal(await userRows.count(), 1);
+  await userRows.getByText("Plan the release.", { exact: true }).waitFor();
+  const resolvedSnapshot = async () =>
+    (await row.ariaSnapshot()).replace(/\/url: blob:[^\n]+/g, "/url: blob:<image>");
+  const resolved = await resolvedSnapshot();
+  const imageReadCount = imageReads.length;
   await page.reload();
   await row.getByText("Skipped").waitFor();
-  equal(await row.ariaSnapshot(), resolved);
-  equal(await page.locator("[data-entry]").count(), 1);
+  await inlineImage.evaluate((image) => image.decode());
+  equal(await resolvedSnapshot(), resolved);
+  equal(await userRows.count(), 1);
+  await userRows.getByText("Plan the release.", { exact: true }).waitFor();
+  equal(imageReads.length > imageReadCount, true);
+  for (const read of imageReads) {
+    equal(read, {
+      thread: thread.id,
+      body: { itemId: "reply-2", index: 0, image: "" },
+    });
+  }
   equal(await prompt.count(), 0);
-  return `Pending picker\n${pending}\n\nResolved transcript and replay\n${resolved}\n`;
+  const composer = page.locator("#composer-text");
+  await composer.fill("/rewind");
+  await composer.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Rewind before a user message" });
+  const answer = dialog.getByRole("button", {
+    name: "Question answer: Option 1: Keep the rollout quiet.",
+  });
+  await answer.waitFor();
+  const rewind = await dialog.ariaSnapshot();
+  await answer.click();
+  await page.getByText("No edits to restore.").waitFor();
+  equal(rewindPreview, {
+    threadId: thread.id,
+    beforeTurnId: turn.id,
+    beforeItemId: "reply-2",
+  });
+  return [
+    `Pending picker\n${pending}`,
+    `Resolved transcript and replay\n${resolved}`,
+    `Rewind points\n${rewind}\n`,
+  ].join("\n\n");
 }

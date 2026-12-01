@@ -56,7 +56,6 @@
           const itemId = first ? null : item.id;
           first = false;
           const entry = itemToEntry(item, 0, 0, turn.id);
-          if (entry?.kind === "question_reply") continue;
           const label = (entry?.text ?? "").replace(/\s+/g, " ").trim();
           targets.push({
             turnId: turn.id,

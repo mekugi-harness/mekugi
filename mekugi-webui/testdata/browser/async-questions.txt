@@ -30,3 +30,22 @@ Resolved transcript and replay
       - paragraph: Keep the rollout quiet.
     - listitem: Who should be notified? Support and QA
     - listitem: Do you have a follow-up? Skipped
+  - figure:
+    - link "Open Answer image 1":
+      - /url: blob:<image>
+      - img "Answer image 1"
+
+Rewind points
+- dialog "Rewind before a user message":
+  - banner:
+    - heading "Rewind before a user message" [level=2]
+    - button "Close dialog"
+  - list:
+    - listitem:
+      - 'button "Question answer: Skipped"'
+    - listitem:
+      - 'button "Question answer: Support and QA"'
+    - listitem:
+      - button "Plan the release."
+    - listitem:
+      - 'button "Question answer: Option 1: Keep the rollout quiet."'

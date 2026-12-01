@@ -14,10 +14,28 @@ const legacyClose = "</send_user_message_question_reply>";
 const ideContext = "# Context from my IDE setup:\n";
 const ideRequest = "\n## My request for Codex:\n";
 
-export type StoredQuestionReply = QuestionReply | { itemId: string; index: number; other: string };
+export type LegacyQuestionReply = {
+  itemId: string;
+  index: number;
+  question?: string;
+  other: string;
+};
+export type StoredQuestionReply = QuestionReply | LegacyQuestionReply;
 
 export function questionReplyText(answers: QuestionReply[]): string {
   return `${open}${JSON.stringify(answers)}${close}`;
+}
+
+export function questionReplySummary(answers: StoredQuestionReply[]): string {
+  const parts = answers.map((answer) => {
+    if ("choice" in answer)
+      return `Option ${answer.choice}${answer.note ? `: ${answer.note}` : ""}`;
+    if ("skipped" in answer) return "Skipped";
+    return "question" in answer && answer.question
+      ? `${answer.question} ${answer.other}`
+      : answer.other;
+  });
+  return `Question answer: ${parts.join("; ")}`;
 }
 
 function isReply(value: unknown): value is QuestionReply {
@@ -41,7 +59,7 @@ function isReply(value: unknown): value is QuestionReply {
 }
 
 function legacyReplies(value: unknown): StoredQuestionReply[] | undefined {
-  const replies: StoredQuestionReply[] = [];
+  const replies: LegacyQuestionReply[] = [];
   const entries: unknown[] = Array.isArray(value) ? value : [value];
   for (const reply of entries) {
     if (
@@ -58,7 +76,9 @@ function legacyReplies(value: unknown): StoredQuestionReply[] | undefined {
     if (!Array.isArray(key) || key.length !== 3 || key[0] !== "request_user_input_async") return;
     const [, itemId, index] = key;
     if (typeof itemId !== "string" || !Number.isSafeInteger(index) || index < 0) return;
-    replies.push({ itemId, index, other: reply.answer });
+    const question =
+      "question" in reply && typeof reply.question === "string" ? reply.question : undefined;
+    replies.push({ itemId, index, question, other: reply.answer });
   }
   if (replies.length) return replies;
 }

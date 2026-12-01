@@ -49,7 +49,7 @@ const {
   skillsAfterEdit,
   toNativeUserInput,
 } = await import("./semantic.svelte.ts");
-const { Stream, ThreadStreams, itemToEntry } = await import("./stream.svelte.ts");
+const { Stream, ThreadStreams, buildFeed, itemToEntry } = await import("./stream.svelte.ts");
 const { TransportError } = await import("./transport.ts");
 
 function fakeMachine(handlers = {}) {
@@ -887,7 +887,7 @@ test("paging resolves an older question from compact replies in newer turns", as
     delivery: "async",
     questions: [
       { id: "q8", header: null, question: "Choose a channel.", options: [{ label: "Stable" }] },
-      { id: "q9", header: null, question: "Any caveats?", options: null },
+      { id: "q9", header: null, question: "Any\ncaveats?", options: null },
       { id: "q10", header: null, question: "Tell us more.", options: null },
       { id: "q11", header: null, question: "Any special steps?", options: null },
       { id: "q12", header: null, question: "Who should we notify?", options: null },
@@ -906,7 +906,7 @@ test("paging resolves an older question from compact replies in newer turns", as
   const embedded = '<question_answers>[{"id":"q12","other":"No one."}]</question_answers>';
   const legacyReply = `<send_user_message_question_reply>${JSON.stringify([
     {
-      questionItemId: '["request_user_input_async","ask",1]',
+      questionItemId: '["request_user_input_async","previous-item-id",1]',
       question: "Any caveats?",
       answer: "Beta workspace only.",
     },
@@ -977,6 +977,7 @@ test("paging resolves an older question from compact replies in newer turns", as
     stream.transcriptEntries.map(({ kind, text }) => ({ kind, text })),
     [
       { kind: "user", text: `Example: ${reply}` },
+      { kind: "question", text: undefined },
       { kind: "user", text: `${embedded}\nThis is an example.` },
       { kind: "assistant", text: "Separate update." },
     ],
@@ -1003,7 +1004,7 @@ test("paging resolves an older question from compact replies in newer turns", as
         skipped: undefined,
       },
       {
-        question: "Any caveats?",
+        question: "Any\ncaveats?",
         answer: "Beta workspace only.",
         note: undefined,
         skipped: undefined,
@@ -1013,7 +1014,60 @@ test("paging resolves an older question from compact replies in newer turns", as
       { question: "Who should we notify?", answer: undefined, note: undefined, skipped: undefined },
     ],
   );
+  assert.deepEqual(
+    stream.transcriptEntries.map(({ kind }) => kind),
+    ["question", "user", "user", "assistant"],
+  );
   await stream.close();
+});
+
+test("an ambiguous legacy question answer is readable without answering either question", () => {
+  const asks = ["q1", "q2"].map((id) => ({
+    id: `item-${id}`,
+    type: "agentMessage",
+    text: "Any caveats?",
+    delivery: "async",
+    questions: [{ id, question: "Any caveats?" }],
+  }));
+  const legacy = JSON.stringify({
+    questionItemId: '["request_user_input_async","previous-item-id",0]',
+    question: "Any caveats?",
+    answer: "Beta workspace only.",
+  });
+  const feed = buildFeed(
+    [
+      {
+        id: "turn",
+        items: [
+          ...asks,
+          {
+            id: "answer",
+            type: "userMessage",
+            content: [
+              {
+                type: "text",
+                text: `<send_user_message_question_reply>${legacy}</send_user_message_question_reply>`,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    "thread",
+  );
+  assert.deepEqual(
+    feed.questions.flatMap(({ questions }) => questions.map(({ id }) => id)),
+    ["q1", "q2"],
+  );
+  const answer = feed.entries[feed.order.at(-1)];
+  assert.equal(answer.kind, "question");
+  assert.deepEqual(answer.values, [
+    {
+      kind: "question",
+      verb: "Answer",
+      questions: [{ question: "Any caveats?", answer: "Beta workspace only." }],
+    },
+  ]);
 });
 
 test("secret user-input prompts are blocked from remote answering and shellGuard/requestSecret is ignored", async () => {
