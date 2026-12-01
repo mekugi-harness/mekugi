@@ -58,7 +58,8 @@ git diff rust-v0.172.0 HEAD
 - `mekugi-app-server` enables `tikv-jemallocator` with background arena decay on
   Linux glibc (matching musl), tears down `fuzzyFileSearch` sessions on client
   disconnect, skips over-subscribing unrelated connections on already-attached
-  threads, streams only usage-relevant rollout lines during detached
+  threads, caches usage summaries for unchanged detached rollouts, streams only
+  usage-relevant lines on a cache miss during detached
   `thread/read(includeTurns=false)`, and bounds `HostSkillsService::cache_by_cwd`
   to 64 entries.
 

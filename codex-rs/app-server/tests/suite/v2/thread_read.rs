@@ -199,15 +199,34 @@ async fn thread_read_returns_summary_without_turns() -> Result<()> {
             &response["thread"]
         };
         assert_eq!(observed["id"], conversation_id);
-        assert_eq!(
-            observed["contextTokens"],
-            if method == "thread/inspect" {
-                json!(123)
-            } else {
-                Value::Null
-            }
-        );
+        assert_eq!(observed["contextTokens"], json!(123));
         assert_eq!(observed["completedCompactions"], Value::Null);
+    }
+
+    // Keep the cache key unchanged while making a rescan distinguishable.
+    let path = thread.path.as_ref().unwrap();
+    let modified = rollout.metadata()?.modified()?;
+    let contents = std::fs::read_to_string(path)?;
+    let changed = contents.replace(r#""total_tokens":123"#, r#""total_tokens":456"#);
+    assert_ne!(changed, contents);
+    std::fs::write(path, changed)?;
+    for (mtime, expected) in [
+        (modified, 123),
+        (modified + std::time::Duration::from_secs(2), 456),
+    ] {
+        rollout.set_modified(mtime)?;
+        let id = mcp
+            .send_thread_read_request(ThreadReadParams {
+                thread_id: conversation_id.clone(),
+                include_turns: false,
+            })
+            .await?;
+        let response: Value = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+        assert_eq!(response["thread"]["contextTokens"], json!(expected));
+        assert_eq!(
+            response["thread"]["tokenUsage"]["last"]["totalTokens"],
+            json!(expected)
+        );
     }
 
     let list_id = mcp.send_raw_request("thread/list", Some(json!({}))).await?;
