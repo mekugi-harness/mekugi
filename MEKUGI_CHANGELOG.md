@@ -244,7 +244,8 @@ git diff rust-v0.172.0 HEAD
   filtered path list is returned when it fits; oversized captures return
   paths per page.
   `receiptItemIds` returns per-capture file metadata and counts without patch
-  text for the requested command items in the selected thread.
+  text for the requested command items in the selected thread. External and
+  ephemeral receipt metadata are available with the corresponding scope flags.
   Composed and caller-filtered pages keep their totals and continue at the
   next file when a reply would exceed the connector limit; the first composed
   page also returns `filePaths` for all files in that snapshot. An oversized

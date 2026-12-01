@@ -68,6 +68,7 @@ type Value struct {
 	ExitCode                                      int
 	Approval                                      string
 	BatchExit                                     bool
+	EditTarget                                    string `json:",omitempty"` // Original native target, including both move endpoints.
 	EditOutcome                                   string
 	Running, Requested, Segment, Skipped, Pending bool
 	Tail                                          []string
@@ -216,6 +217,9 @@ func (b Value) EditOperation() bool {
 // EditPath returns the unshortened target of an edit row, when known.
 // Source: modules/activity/terminalview/blocks.go:225:229@6d403a5a.
 func (b Value) EditPath() string {
+	if b.EditTarget != "" {
+		return b.EditTarget
+	}
 	path, _, _ := markdownsyntax.CodeSpan(b.Label, 0)
 	return path
 }

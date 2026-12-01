@@ -971,6 +971,12 @@ function previewId(thread: string, turn: string, item: string): string {
 const changesPageSize = 20;
 const receiptPageSize = 100;
 
+function externalReceiptLabel(count: number, ids: Set<string>): string {
+  const files = count === 1 ? "external file" : "external files";
+  const note = ids.size ? ` · mchanges ${[...ids].join(" ")} --summary` : "";
+  return `${count} ${files}${note}`;
+}
+
 function capturedEditValue(file: ThreadChangeFileDiff): Value {
   return {
     kind: "op",
@@ -1885,6 +1891,7 @@ export class Stream {
     const keys = new Set(commands.map(({ turnId, itemId }) => previewId(id, turnId, itemId)));
     const receipts = new Map<string, { sequence: number; value: Value }[]>();
     const published = new Map<string, Value[]>();
+    const external = new Map<string, { count: number; ids: Set<string> }>();
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     try {
@@ -1894,6 +1901,8 @@ export class Stream {
           {
             threadId: id,
             receiptItemIds: commands.map(({ itemId }) => itemId),
+            includeExternal: true,
+            includeEphemeral: true,
             limit: receiptPageSize,
             cursor,
           },
@@ -1903,14 +1912,21 @@ export class Stream {
         const origins = new Map(page.changes.map((origin) => [origin.changeId, origin]));
         const updated = new Set<string>();
         for (const file of page.files) {
-          if ((file.scope && file.scope !== "workspace") || file.changeIds?.length !== 1) continue;
+          if (file.changeIds?.length !== 1) continue;
           const origin = origins.get(file.changeIds[0]);
           if (origin?.threadId !== id || !origin.turnId || !origin.itemId) continue;
           const key = previewId(id, origin.turnId, origin.itemId);
           if (!keys.has(key)) continue;
           let rows = receipts.get(key);
           if (!rows) receipts.set(key, (rows = []));
-          rows.push({ sequence: origin.sequence, value: capturedEditValue(file) });
+          if (file.scope === "external" || file.scope === "ephemeral") {
+            const summary = external.get(key) ?? { count: 0, ids: new Set<string>() };
+            summary.count++;
+            summary.ids.add(origin.changeId);
+            external.set(key, summary);
+          } else {
+            rows.push({ sequence: origin.sequence, value: capturedEditValue(file) });
+          }
           updated.add(key);
         }
         for (const key of updated) {
@@ -1919,6 +1935,14 @@ export class Stream {
           const rows = receipts.get(key)!;
           rows.sort((a, b) => a.sequence - b.sequence);
           const values = rows.map(({ value }) => value);
+          const summary = external.get(key);
+          if (summary)
+            values.push({
+              kind: "op",
+              verb: "Captured",
+              effect: true,
+              label: externalReceiptLabel(summary.count, summary.ids),
+            });
           this.#editReceipts.set(key, values);
           published.set(key, values);
         }
@@ -2002,6 +2026,7 @@ export class Stream {
     item: string,
     id: string,
     machine: Machine,
+    itemType: "commandExecution" | "fileChange",
   ): Promise<void> {
     const key = previewId(thread, turn, item);
     const preview = this.live.find((edit) => edit.ID === key);
@@ -2025,7 +2050,7 @@ export class Stream {
         { signal },
       );
       const allReq =
-        preview.Tool === "Shell"
+        itemType === "commandExecution"
           ? machine
               .request<ThreadChangesReadResponse>(
                 "thread/changes/read",
@@ -2051,7 +2076,7 @@ export class Stream {
         savedPath = file?.absolutePath ?? file?.path;
         savedFiles = workspaceResp.files.map(changeFileReview);
         if (workspaceResp.nextCursor) status = "More in Saved Diff";
-      } else if (preview.Tool === "Shell") {
+      } else if (itemType === "commandExecution") {
         savedFiles = [];
       }
       if (allResp && matchesItem(allResp)) {
@@ -2059,15 +2084,12 @@ export class Stream {
           (f) => f.scope === "external" || f.scope === "ephemeral",
         );
         if (externalFiles.length > 0) {
-          const ids = [...new Set(externalFiles.flatMap((f) => f.changeIds ?? []))];
-          const noun = externalFiles.length === 1 ? "external file" : "external files";
-          externalSummary = ids.length
-            ? `Captured ${externalFiles.length} ${noun} · mchanges ${ids.join(" ")} --summary`
-            : `Captured ${externalFiles.length} ${noun}`;
+          const ids = new Set(externalFiles.flatMap((f) => f.changeIds ?? []));
+          externalSummary = `Captured ${externalReceiptLabel(externalFiles.length, ids)}`;
         }
       }
     } catch {
-      if (preview.Tool === "Shell") status = "Saved Diff could not be read";
+      if (itemType === "commandExecution") status = "Saved Diff could not be read";
     }
     if (signal.aborted) return;
     this.#settledPreviews.add(key);
@@ -2417,10 +2439,10 @@ export class Stream {
                   void this.#loadChanges(id, machine, this.#requests.signal);
                 }
               } else {
-                void this.#settlePreview(targetId, turnId, item.id, id, machine);
+                void this.#settlePreview(targetId, turnId, item.id, id, machine, item.type);
               }
             } else {
-              void this.#settlePreview(targetId, turnId, item.id, id, machine);
+              void this.#settlePreview(targetId, turnId, item.id, id, machine, item.type);
             }
           }
         }

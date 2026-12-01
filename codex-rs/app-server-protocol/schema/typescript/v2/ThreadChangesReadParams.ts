@@ -24,7 +24,7 @@ callerThreadId?: string | null,
 itemId?: string | null,
 /**
  * Read per-capture file metadata (no patch text) for these command items
- * in the selected thread only. External and ephemeral files are omitted.
+ * in the selected thread only. External and ephemeral files require opt-in.
  */
 receiptItemIds?: Array<string> | null,
 /**

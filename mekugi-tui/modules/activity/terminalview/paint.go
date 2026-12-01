@@ -425,6 +425,14 @@ func (p *Painter) Block(block Block, width int) []string {
 		}
 		block.Tail = tail
 	}
+	// The capture receipt is a command effect, not collapsible output.
+	if n := len(block.Changes); n > 0 && block.Changes[n-1].Verb == "Captured" {
+		summary := block.Changes[n-1:]
+		block.Changes = block.Changes[:n-1]
+		lines = outputRows(p.Theme, block, lines, width)
+		indent := block.cell(block.RowVerb())
+		return append(lines, changeRows(p.Theme, summary, strings.Repeat(" ", indent), width-indent)...)
+	}
 	return outputRows(p.Theme, block, lines, width)
 }
 

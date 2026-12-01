@@ -41,7 +41,11 @@ fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(
                     before: FileSnapshot::Missing,
                     after: FileSnapshot::Present(text.into_bytes()),
                     coverage: CoverageStatus::Complete,
-                    scope: ChangeScope::Workspace,
+                    scope: if Path::new(path).is_absolute() {
+                        ChangeScope::External
+                    } else {
+                        ChangeScope::Workspace
+                    },
                 })
                 .collect(),
         )
@@ -53,7 +57,7 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
     let workspace = tempfile::tempdir().expect("temp workspace");
     let dir = workspace.path().join("history");
     let store = ChangeHistoryStore::open(dir.clone()).expect("open history");
-    for (item, path) in [("first", "a"), ("omitted", "b"), ("last", "c")] {
+    for (item, path) in [("first", "a"), ("omitted", "b"), ("last", "/external/c")] {
         record(
             &store,
             workspace.path(),
@@ -63,7 +67,7 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
     }
     let params = ThreadChangesReadParams {
         thread_id: "thread".into(),
-        include_external: None,
+        include_external: Some(true),
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
@@ -73,7 +77,7 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
         cursor: None,
     };
     let mut cursor = None;
-    for (item, path) in [("last", "c"), ("first", "a")] {
+    for (item, path) in [("last", "/external/c"), ("first", "a")] {
         let page = read_changes(
             dir.clone(),
             None,

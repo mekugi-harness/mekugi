@@ -32,7 +32,7 @@
   let primed = false;
   $effect(() => {
     const withdrawn = new Set(previews.filter((p) => p.Withdrawn).map((p) => p.ID));
-    const mine = previews.filter((p) => !p.Withdrawn && p.Files.length > 0);
+    const mine = previews.filter((p) => !p.Withdrawn && (p.Files.length > 0 || p.ExternalSummary));
     untrack(() => {
       const now = Date.now();
       const current = new Map(mine.map((p) => [p.ID, p]));

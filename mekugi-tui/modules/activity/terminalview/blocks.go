@@ -111,7 +111,7 @@ func collapseCapturedEdits(blocks []Block) []Block {
 		if hidden := end - start - keep; hidden > 0 {
 			note := blocks[start+keep]
 			note.HiddenEdits = hidden
-			note.Label = "" // Empty edit path opens every retained file from this source.
+			note.Label, note.EditTarget = "", "" // Empty edit path opens every retained file from this source.
 			shown = append(shown, note)
 		}
 		start = end

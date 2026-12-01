@@ -1526,8 +1526,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		exited := status != "" && !running
 		vals := make([]activity.Value, 0, len(changeList))
 		for _, ch := range changeList {
-			verb, path := ch.Kind.operation(ch.Path)
-			label := activity.SourceCode(path)
+			verb, target := ch.Kind.operation(ch.Path)
+			displayPath := pathdisplay.ForWorkspace(c.workspace, ch.Path)
+			if verb == "Move" {
+				displayPath += " => " + pathdisplay.ForWorkspace(c.workspace, ch.Kind.MovePath)
+			}
+			label := activity.SourceCode(displayPath)
 			diff := ch.reviewFile()
 			if status == "completed" {
 				added, removed := diff.LineCounts()
@@ -1542,6 +1546,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			}
 			vals = append(vals, activity.Value{
 				Path:        ch.Path,
+				EditTarget:  target,
 				Effect:      true,
 				EditOutcome: editOutcome,
 				Content: activityfeed.Content{

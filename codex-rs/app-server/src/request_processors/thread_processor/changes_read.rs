@@ -172,8 +172,8 @@ fn read_changes(
     if patch_offset != 0 && (receipts || capture_page.is_none()) {
         return Err(invalid_request("invalid captured edit cursor"));
     }
-    let include_external = !receipts && params.include_external.unwrap_or(true);
-    let include_ephemeral = !receipts && params.include_ephemeral.unwrap_or(false);
+    let include_external = params.include_external.unwrap_or(!receipts);
+    let include_ephemeral = params.include_ephemeral.unwrap_or(false);
     let ids: Vec<_> = entries
         .into_iter()
         .filter(|entry| {
