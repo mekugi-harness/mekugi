@@ -3,36 +3,12 @@ import type { ThreadItem, Value } from "./protocol";
 
 type CommandItem = Extract<ThreadItem, { type: "commandExecution" }>;
 
-const KNOWN_EXTENSIONLESS_FILES = new Set([
-  "BUILD",
-  "Dockerfile",
-  "Gemfile",
-  "Justfile",
-  "LICENSE",
-  "Makefile",
-  "Procfile",
-  "README",
-  "Rakefile",
-  "Vagrantfile",
-  "WORKSPACE",
-  "justfile",
-]);
-
-const KNOWN_DOTFILES = new Set([
-  ".dockerignore",
-  ".editorconfig",
-  ".env",
-  ".eslintrc",
-  ".gitattributes",
-  ".gitignore",
-  ".gitmodules",
-  ".node-version",
-  ".npmrc",
-  ".nvmrc",
-  ".prettierrc",
-  ".python-version",
-  ".tool-versions",
-]);
+export const commandFileLookup = Symbol("command file lookup");
+export type CommandFileLookup = {
+  has(path: string): boolean;
+  check(paths: string[]): void;
+};
+const unsupportedPathControls = ["\0", "\r", "\n", "\x1b"];
 
 function normalizePosix(input: string): string {
   const absolute = input.startsWith("/");
@@ -63,8 +39,8 @@ export function parseCommandLineRange(raw: string): LineRange | undefined {
 export function resolveCommandPath(target: string, workdir?: string, workspace?: string): string {
   if (!target) return "";
   if (target.startsWith("/")) return normalizePosix(target);
-  const rawWorkdir = workdir?.trim() ?? "";
-  const rawWorkspace = workspace?.trim() ?? "";
+  const rawWorkdir = workdir ?? "";
+  const rawWorkspace = workspace ?? "";
   let base = "";
   if (rawWorkdir) {
     base =
@@ -75,42 +51,27 @@ export function resolveCommandPath(target: string, workdir?: string, workspace?:
   return base ? normalizePosix(`${base}/${target}`) : normalizePosix(target);
 }
 
-export function isAddressableCommandTarget(
+export function commandFileCandidate(
   target: string,
-  verb: string,
-  nonFile = false,
-  inSavedDiff = false,
-): boolean {
-  if (nonFile || verb === "Skill") return false;
-  if (!target || !target.trim() || /[\0\r\n]/.test(target)) return false;
+  value: Pick<Value, "verb" | "workdir">,
+  workspace?: string,
+  nonFile?: boolean,
+): string {
   if (
+    nonFile ||
+    value.verb === "Skill" ||
+    !target ||
+    unsupportedPathControls.some((character) => target.includes(character)) ||
     target === "-" ||
-    target.startsWith("-") ||
-    target.startsWith("#") ||
-    target.startsWith("?") ||
-    target.includes("://")
-  ) {
-    return false;
-  }
-  if (
     target === "." ||
     target === ".." ||
     target.endsWith("/") ||
     target.endsWith("/.") ||
     target.endsWith("/..")
   ) {
-    return false;
+    return "";
   }
-  if (/[*?]/.test(target) || /\[[^\]]+\]/.test(target)) return false;
-  if (inSavedDiff) return true;
-  if (verb === "Search" || verb === "List") {
-    const base = target.slice(target.lastIndexOf("/") + 1);
-    if (!base) return false;
-    if (KNOWN_EXTENSIONLESS_FILES.has(base) || KNOWN_DOTFILES.has(base)) return true;
-    const dot = base.lastIndexOf(".");
-    return dot > 0 && dot < base.length - 1;
-  }
-  return true;
+  return resolveCommandPath(target, value.workdir, workspace);
 }
 
 function isNonFileReadSegment(segment: string, verb: string): boolean {

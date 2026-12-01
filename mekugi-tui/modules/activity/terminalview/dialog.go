@@ -434,8 +434,19 @@ func (p *Painter) detailTargetLines(targets []presentation.DetailTargetAction, w
 	for _, target := range targets {
 		label := textsanitize.Safe(cmp.Or(target.Label, target.Path), false)
 		var parts []string
-		switch len(target.Ranges) {
-		case 0:
+		switch {
+		case !target.Preview:
+			selected := actionIdx == selectedTarget
+			prefix := "  "
+			if selected {
+				prefix = p.Theme.Accent() + "▸ " + terminalui.Reset
+			}
+			path := pathterminal.Truncate(label, max(12, width-18))
+			diff := p.dialogHyperlink(presentation.DetailSavedDiffLink(target.Path), "[Saved Diff]", selected)
+			lines = append(lines, terminalui.DialogLine{Text: prefix + path + "  " + diff, Wrap: true})
+			actionIdx++
+			continue
+		case len(target.Ranges) == 0:
 			selected := actionIdx == selectedTarget
 			prefix := "  "
 			if selected {
@@ -444,7 +455,7 @@ func (p *Painter) detailTargetLines(targets []presentation.DetailTargetAction, w
 			link := p.dialogHyperlink(presentation.DetailFileLink(target.Path, 0, 0), pathterminal.Truncate(label, max(12, width-18)), selected)
 			parts = append(parts, prefix+link)
 			actionIdx++
-		case 1:
+		case len(target.Ranges) == 1:
 			first, last, ok := presentation.ParseCommandRange(target.Ranges[0])
 			if !ok {
 				first, last = 0, 0

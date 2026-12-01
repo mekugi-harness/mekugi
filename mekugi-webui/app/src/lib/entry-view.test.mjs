@@ -41,7 +41,7 @@ globalThis.location ??= new URL("http://localhost/");
 globalThis.addEventListener ??= () => {};
 const { default: EntryView } = await import("./EntryView.svelte");
 const { default: Transcript } = await import("./Transcript.svelte");
-const { commandValues, isAddressableCommandTarget, parseCommandLineRange, resolveCommandPath } =
+const { commandValues, commandFileLookup, parseCommandLineRange, resolveCommandPath } =
   await import("./command.ts");
 const { editEntryPaths, isEditEntry, isView, responseText } = await import("./kinds.ts");
 const { preferences } = await import("./preferences.svelte.ts");
@@ -1178,7 +1178,16 @@ test("command step details restore Go-era read lines, search styling, and fallba
     { path: "src/my file.go", ranges: ["1:2"] },
     { path: "src/two.go", ranges: ["3:4"] },
   ]);
+  const files = new Set([
+    "/workspace/src/my file.go",
+    "/workspace/src/two.go",
+    "/workspace/src/a file.go",
+    "/workspace/src/one.go",
+    "/workspace/pkg/sub/rel.go",
+  ]);
+  const context = new Map([[commandFileLookup, { has: (path) => files.has(path) }]]);
   const readHtml = render(EntryView, {
+    context,
     props: {
       entry: multiRead,
       at: "",
@@ -1227,6 +1236,7 @@ test("command step details restore Go-era read lines, search styling, and fallba
     "t1",
   );
   const multiRangeHtml = render(ValueRow, {
+    context,
     props: {
       value: multiRange.values[0],
       workspace: "/workspace",
@@ -1282,6 +1292,7 @@ test("command step details restore Go-era read lines, search styling, and fallba
     targets: ["src/a file.go", "codex-rs/", "CONTEXT*"],
   });
   const searchHtml = render(ValueRow, {
+    context,
     props: {
       value: searchEntry.values[0],
       workspace: "/workspace",
@@ -1312,6 +1323,7 @@ test("command step details restore Go-era read lines, search styling, and fallba
     },
   });
   const subdirHtml = render(ValueRow, {
+    context,
     props: {
       value: subdirRead[0],
       workspace: "/workspace",
@@ -1349,7 +1361,10 @@ test("command step details restore Go-era read lines, search styling, and fallba
         effectiveCwd: "/workspace",
       },
     });
-    const html = render(ValueRow, { props: { value: vals[0], workspace: "/workspace" } }).body;
+    const html = render(ValueRow, {
+      context,
+      props: { value: vals[0], workspace: "/workspace" },
+    }).body;
     assert.doesNotMatch(html, /data-command-target/, `non-file ${id} should stay text`);
     assert.ok(text(html).includes(target), `non-file ${id} should remain readable`);
   }
@@ -1386,10 +1401,5 @@ test("command step details restore Go-era read lines, search styling, and fallba
   );
   assert.equal(resolveCommandPath("a.go", "pkg/sub", "/workspace"), "/workspace/pkg/sub/a.go");
   assert.equal(resolveCommandPath("/abs/x.go", "/workspace/pkg", "/workspace"), "/abs/x.go");
-  assert.equal(isAddressableCommandTarget("src/one.go", "Read"), true);
-  assert.equal(isAddressableCommandTarget("Makefile", "Search"), true);
-  assert.equal(isAddressableCommandTarget(".gitignore", "Search"), true);
-  assert.equal(isAddressableCommandTarget("codex-rs", "Search"), false);
-  assert.equal(isAddressableCommandTarget("codex-rs", "Search", false, true), true);
-  assert.equal(isAddressableCommandTarget("commit", "Skill"), false);
+  assert.equal(resolveCommandPath("a.go", "/workspace/pkg ", "/workspace"), "/workspace/pkg /a.go");
 });

@@ -285,6 +285,24 @@ func TestUISnapshotActivityOutputDialog(t *testing.T) {
 	}
 }
 
+func TestUISnapshotActivityCommandTargets(t *testing.T) {
+	const width = 64
+	p := Painter{Theme: diffrender.DarkTheme}
+	page := p.DetailDocument(presentation.DetailPage{
+		Value: presentation.Value{Kind: "reads", Verb: "Read"},
+		Targets: []presentation.DetailTargetAction{
+			{Label: "deleted.go", Path: "/workspace/deleted.go", SavedDiff: true},
+			{Label: "fixtures", Path: "/workspace/fixtures", Preview: true, Ranges: []string{"1:2", "4:5"}},
+		},
+	}, nil, nil, width-4, 0)
+	var rows []string
+	for i := range page.Lines {
+		rows = append(rows, page.Rows(i, width-4)...)
+	}
+	frame := terminalui.DialogFrame{Page: page, Total: len(rows), Rows: rows, Footer: "[/] target · d diff"}
+	uisnapshot.Assert(t, "testdata/snapshots/activity_dialog_command_targets.txt", strings.Join(p.Dialog(frame, width, 12), "\n")+"\n")
+}
+
 func TestUISnapshotTemporaryCapturedChanges(t *testing.T) {
 	values := []presentation.Value{{Kind: "op", Verb: "Edit", Label: "`project.go` +2 -1", EditSource: "git worktree add", EditHeader: true}}
 	for i := range 200 {

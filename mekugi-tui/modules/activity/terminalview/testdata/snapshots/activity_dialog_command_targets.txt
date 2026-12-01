@@ -1,0 +1,12 @@
+  ── Read ───────────────────────────────────────────── [×] ──  
+                                                                
+  ▸ deleted.go  [Saved Diff]                                    
+    fixtures  1:2  4:5                                          
+                                                                
+  No output                                                     
+                                                                
+                                                                
+                                                                
+                                                                
+                                                                
+  [/] target · d diff                                           

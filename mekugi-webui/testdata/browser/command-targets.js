@@ -17,6 +17,7 @@ async (page) => {
   const files = {
     "/workspace/src/my file.go": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n",
     "/workspace/src/two.go": "two 1\ntwo 2\ntwo 3\ntwo 4\n",
+    "/workspace/src/fixtures": "extensionless file\n",
     "/workspace/pkg/sub/rel.go": "rel 1\nrel 2\nrel 3\nrel 4\n",
   };
   const restoredTurn = {
@@ -117,6 +118,11 @@ async (page) => {
 
   await page.route("**/api/resources/file", (route) => {
     const req = route.request().postDataJSON();
+    if (req.body.paths) {
+      return route.fulfill({
+        json: { paths: req.body.paths.filter((path) => Object.hasOwn(files, path)) },
+      });
+    }
     fileRequests.push(req.body.path);
     const text = files[req.body.path];
     if (text === undefined) {
@@ -183,7 +189,7 @@ async (page) => {
               nextCursor: null,
               incomplete: false,
               callers: [],
-              totalAdditions: 2,
+              totalAdditions: 1,
               totalDeletions: 2,
             });
           } else {
@@ -197,9 +203,9 @@ async (page) => {
                   absolutePath: "/workspace/src/first.go",
                   changeIds: ["c1"],
                   movedFrom: null,
-                  status: "M",
-                  unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n",
-                  additions: 1,
+                  status: "D",
+                  unifiedDiff: "@@ -1 +0,0 @@\n-a\n",
+                  additions: 0,
                   deletions: 1,
                   isBinary: false,
                   coverageNotes: [],
@@ -211,7 +217,7 @@ async (page) => {
               nextCursor: "2:1",
               incomplete: false,
               callers: [],
-              totalAdditions: 2,
+              totalAdditions: 1,
               totalDeletions: 2,
             });
           }
@@ -233,39 +239,42 @@ async (page) => {
   await page.locator("#composer-text").waitFor();
   await resumed;
 
-  // Emit a live Search row to verify live parity + mixed file / non-file operands.
-  control.send(
-    JSON.stringify({
+  function search(id, targets) {
+    const script = `rg needle ${targets.join(" ")}`;
+    control.send(JSON.stringify({
       jsonrpc: "2.0",
       method: "item/completed",
       params: {
         threadId: thread.id,
         turnId: "turn-live",
         item: {
-          id: "cmd-search",
+          id,
           type: "commandExecution",
-          command: "rg needle src/two.go codex-rs/ CONTEXT*",
+          command: script,
           cwd: "/workspace",
           status: "completed",
           exitCode: 0,
           display: {
-            script: "rg needle src/two.go codex-rs/ CONTEXT*",
-            segments: ["rg needle src/two.go codex-rs/ CONTEXT*"],
+            script,
+            segments: [script],
             stepKinds: ["search"],
-            stepSubjects: ["needle src/two.go codex-rs/ CONTEXT*"],
+            stepSubjects: [`needle ${targets.join(" ")}`],
             stepDetails: [
               {
                 type: "search",
                 query: "needle",
-                targets: ["src/two.go", "codex-rs/", "CONTEXT*"],
+                targets,
               },
             ],
             effectiveCwd: "/workspace",
           },
         },
       },
-    }),
-  );
+    }));
+  }
+
+  // Emit a live Search row to verify live parity + mixed file / non-file operands.
+  search("cmd-search", ["src/fixtures", "logs.v2", "codex-rs/", "CONTEXT*", "src/first.go"]);
 
   // 1. Multi-path read renders on separate lines (different vertical offsets).
   const firstReadBtn = page.locator('button[data-command-target="/workspace/src/my file.go"][data-command-range="1:2"]');
@@ -331,13 +340,13 @@ async (page) => {
 
   // 5. Search row has distinct accent query, clickable file target, and non-file operands as text.
   const searchTarget = page.locator(
-    'button[data-command-target="/workspace/src/two.go"]:not([data-command-range])',
+    'button[data-command-target="/workspace/src/fixtures"]:not([data-command-range])',
   );
   await searchTarget.waitFor({ timeout: 5000 });
   equal(
     await page
       .locator(
-        'button[data-command-target*="codex-rs"], button[data-command-target*="CONTEXT"], button[data-command-target*="commit"]',
+        'button[data-command-target*="logs.v2"], button[data-command-target*="codex-rs"], button[data-command-target*="CONTEXT"], button[data-command-target*="commit"]',
       )
       .count(),
     0,
@@ -346,11 +355,23 @@ async (page) => {
   await searchTarget.click();
   await page.waitForFunction(
     () =>
-      document.querySelector("#activity-details")?.textContent?.includes("two 1") &&
+      document.querySelector("#activity-details")?.textContent?.includes("extensionless file") &&
       !document.querySelector("#activity-details mark"),
     undefined,
     { timeout: 5000 },
   );
+
+  // Deleted files still have a Saved Diff action but no workspace preview.
+  await page.locator('button[data-command-diff="/workspace/src/first.go"]').waitFor();
+  equal(
+    await page.locator('button[data-command-target="/workspace/src/first.go"]').count(),
+    0,
+    "a deleted file cannot open a workspace preview",
+  );
+
+  files["/workspace/src/first.go"] = "recreated file\n";
+  search("cmd-search-again", ["src/first.go"]);
+  await page.locator('button[data-command-target="/workspace/src/first.go"]').first().waitFor();
 
   // 6. Separate Saved Diff action finds and focuses pkg/sub/rel.go beyond page 1.
   const diffBtn = page.locator('button[data-command-diff="/workspace/pkg/sub/rel.go"]');

@@ -342,10 +342,7 @@ func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value)
 	}
 	var actions []activity.DetailTargetAction
 	add := func(rawPath string, rawRanges []string) {
-		if rawPath == "" || strings.TrimSpace(rawPath) == "" || strings.ContainsAny(rawPath, "\x00\r\n\x1b*?") {
-			return
-		}
-		if rawPath == "-" || strings.HasPrefix(rawPath, "-") || strings.HasPrefix(rawPath, "#") || strings.HasPrefix(rawPath, "?") || strings.Contains(rawPath, "://") {
+		if rawPath == "" || rawPath == "-" || strings.ContainsAny(rawPath, "\x00\r\n\x1b") {
 			return
 		}
 		if rawPath == "." || rawPath == ".." || strings.HasSuffix(rawPath, "/") || strings.HasSuffix(rawPath, "/.") || strings.HasSuffix(rawPath, "/..") {
@@ -360,7 +357,9 @@ func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value)
 		}
 		resolved = filepath.Clean(resolved)
 		info, err := os.Stat(resolved)
-		if err != nil || !info.Mode().IsRegular() {
+		preview := err == nil && info.Mode().IsRegular()
+		savedDiff := c.hasSavedDiffPathLocked(resolved)
+		if !preview && !savedDiff {
 			return
 		}
 		var ranges []string
@@ -374,7 +373,8 @@ func (c *directNativeConnection) resolveCommandTargetsLocked(val activity.Value)
 			Label:     label,
 			Path:      resolved,
 			Ranges:    ranges,
-			SavedDiff: c.hasSavedDiffPathLocked(resolved),
+			Preview:   preview,
+			SavedDiff: savedDiff,
 		}})
 	}
 	for _, read := range val.Reads {
@@ -400,6 +400,7 @@ func mergeDetailTargetActions(dst, src []activity.DetailTargetAction) []activity
 			dst = append(dst, cp)
 			continue
 		}
+		dst[idx].Preview = dst[idx].Preview || incoming.Preview
 		dst[idx].SavedDiff = dst[idx].SavedDiff || incoming.SavedDiff
 		for _, r := range incoming.Ranges {
 			if !slices.Contains(dst[idx].Ranges, r) {

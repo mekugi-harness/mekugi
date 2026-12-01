@@ -240,7 +240,7 @@ export type AttachmentImageResourceRequest = {
 
 export type ResourceRequest =
   | ContentResourceRequest
-  | { thread: string; body: { path: string } }
+  | { thread: string; body: { path: string } | { paths: string[] } }
   | ImageResourceRequest
   | AttachmentImageResourceRequest
   | { thread?: never; body?: never };

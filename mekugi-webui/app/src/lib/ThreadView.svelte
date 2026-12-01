@@ -1,6 +1,8 @@
 <script lang="ts">
   import { setContext, tick, untrack } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import type { InitialInput } from "./attachments";
+  import { commandFileLookup, type CommandFileLookup } from "./command";
   import Composer from "./Composer.svelte";
   import { detailLinks, type DetailLink } from "./detail-link";
   import DetailsPanel from "./DetailsPanel.svelte";
@@ -209,6 +211,73 @@
   function hasSavedChange(paths: string[]): boolean {
     return resolveChangePath(paths) !== undefined;
   }
+
+  const commandFiles = $derived.by(() => {
+    const active = stream;
+    const owner = machine;
+    const thread = displayed;
+    if (active.threadId !== thread || active.connection !== "open") return undefined;
+    const files = new SvelteSet<string>();
+    const lifetime = new AbortController();
+    const pending = new Set<string>();
+    const inFlight = new Set<string>();
+    let checking = false;
+
+    async function checkFiles() {
+      while (pending.size && !lifetime.signal.aborted) {
+        const paths: string[] = [];
+        for (const path of pending) {
+          paths.push(path);
+          pending.delete(path);
+          inFlight.add(path);
+          if (paths.length === 32) break;
+        }
+        try {
+          const result = await owner.resource<{ paths: string[] }>(
+            "file",
+            { thread, body: { paths } },
+            { signal: lifetime.signal },
+          );
+          if (!lifetime.signal.aborted) {
+            const found = new Set(result.paths);
+            for (const path of paths) {
+              if (found.has(path)) files.add(path);
+              else files.delete(path);
+            }
+          }
+        } catch {
+          // The transcript remains readable if the workspace is unavailable.
+        } finally {
+          for (const path of paths) inFlight.delete(path);
+        }
+      }
+      checking = false;
+    }
+
+    return {
+      has: (path: string) => files.has(path),
+      check(paths: string[]) {
+        for (const path of paths) {
+          if (!inFlight.has(path)) pending.add(path);
+        }
+        if (pending.size && !checking) {
+          checking = true;
+          queueMicrotask(() => void checkFiles());
+        }
+      },
+      stop: () => lifetime.abort(),
+    };
+  });
+
+  $effect(() => {
+    const files = commandFiles;
+    return () => files?.stop();
+  });
+
+  setContext<CommandFileLookup>(commandFileLookup, {
+    has: (path) => commandFiles?.has(path) ?? false,
+    check: (paths) => commandFiles?.check(paths),
+  });
 
   function openChanges(paths: string[] = []) {
     if (paths.length && stream.reviewCaller && !resolveChangePath(paths, true)) {

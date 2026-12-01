@@ -283,6 +283,9 @@ git diff rust-v0.172.0 HEAD
 - The private Unix control socket serves a restricted remote-human WebSocket
   endpoint (`/api/control`, negotiating `mekugi.control.v9`) alongside
   authenticated HTTP endpoints for version, content, files, and images.
+  `POST /api/resources/file` accepts a bounded batch of candidate paths and
+  returns those that are readable regular files in the selected thread's
+  workspace, without reading their contents.
   `POST /api/resources/attachment-image` confines reads and probes to canonical
   admitted workspaces: the target thread's workspace or an existing thread's
   workspace when no thread ID is supplied. Non-workspace and unreadable

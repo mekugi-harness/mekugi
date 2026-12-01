@@ -36,7 +36,8 @@ func TestDirectNativeIssue118CommandTargetNavigationAndSavedDiff(t *testing.T) {
 	onePath := mustWrite("src/one.go", "package src\n// line 2 current\n// line 3 current\n// line 4\n")
 	spacePath := mustWrite("src/my file.go", "l1\nl2\nl3\nl4\nl5\nl6\n")
 	subRelPath := mustWrite("pkg/sub/rel.go", "sub1\nsub2\nsub3\n")
-	if err := os.MkdirAll(filepath.Join(ws, "pkg/sub/dir"), 0o755); err != nil {
+	fixturesPath := mustWrite("src/fixtures", "extensionless file\n")
+	if err := os.MkdirAll(filepath.Join(ws, "pkg/sub/logs.v2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,20 +161,21 @@ func TestDirectNativeIssue118CommandTargetNavigationAndSavedDiff(t *testing.T) {
 		},
 	})
 	// 3. Search with mixed file, directory, and glob targets.
+	const searchCommand = "rg current src/one.go src/fixtures pkg/sub/logs.v2 CONTEXT*"
 	notifyCmd(map[string]any{
 		"id": "cmd-search", "type": "commandExecution",
-		"command": "rg current src/one.go pkg/sub/dir CONTEXT*", "cwd": ws,
+		"command": searchCommand, "cwd": ws,
 		"status": "completed", "exitCode": 0,
 		"aggregatedOutput": "src/one.go:2:// line 2 current\n",
 		"display": map[string]any{
-			"script":       "rg current src/one.go pkg/sub/dir CONTEXT*",
-			"segments":     []string{"rg current src/one.go pkg/sub/dir CONTEXT*"},
+			"script":       searchCommand,
+			"segments":     []string{searchCommand},
 			"stepKinds":    []string{"search"},
-			"stepSubjects": []string{"current src/one.go pkg/sub/dir CONTEXT*"},
+			"stepSubjects": []string{"current src/one.go src/fixtures pkg/sub/logs.v2 CONTEXT*"},
 			"stepDetails": []any{map[string]any{
 				"type":    "search",
 				"query":   "current",
-				"targets": []string{"src/one.go", "pkg/sub/dir", "CONTEXT*"},
+				"targets": []string{"src/one.go", "src/fixtures", "pkg/sub/logs.v2", "CONTEXT*"},
 			}},
 			"effectiveCwd": ws,
 		},
@@ -202,7 +204,7 @@ func TestDirectNativeIssue118CommandTargetNavigationAndSavedDiff(t *testing.T) {
 	entries := ev.Frame.Main.Entries
 
 	// Search entry preserves structured SearchTargets alongside Label.
-	if got := entries[2].Values[0].SearchTargets; len(got) != 3 || got[0] != "src/one.go" || got[1] != "pkg/sub/dir" || got[2] != "CONTEXT*" {
+	if got := entries[2].Values[0].SearchTargets; strings.Join(got, " ") != "src/one.go src/fixtures pkg/sub/logs.v2 CONTEXT*" {
 		t.Fatalf("expected preserved SearchTargets, got %#v", got)
 	}
 
@@ -323,10 +325,33 @@ func TestDirectNativeIssue118CommandTargetNavigationAndSavedDiff(t *testing.T) {
 		t.Fatalf("expected un-ranged file open for pkg/sub/rel.go, got %+v", ev.Frame.Details.File)
 	}
 
-	// Verify Search Activity Details admits only regular file src/one.go, excluding directory and glob.
+	// The file can disappear after the command while its saved patch remains.
+	if err := os.Remove(onePath); err != nil {
+		t.Fatal(err)
+	}
 	searchDetails := openEntry(entries[2].Seq)
-	if got := searchDetails.View.Pages[0].Targets; len(got) != 1 || got[0].Path != onePath || !got[0].SavedDiff {
-		t.Fatalf("expected only src/one.go admitted from search targets, got %#v", got)
+	if got := searchDetails.View.Pages[0].Targets; len(got) != 2 ||
+		got[0].Path != onePath || got[0].Preview || !got[0].SavedDiff ||
+		got[1].Path != fixturesPath || !got[1].Preview || got[1].SavedDiff {
+		t.Fatalf("expected diff-only src/one.go and preview-only src/fixtures, got %#v", got)
+	}
+	searchDialog := &terminalsession.ContentDialog{
+		ID: searchDetails.View.ID, View: &activityui.View{Painter: activityui.Painter{}},
+	}
+	searchDialog.Update(searchDetails.View)
+	searchDialog.Layout(88)
+	if searchDialog.TargetHint != "[/] target · d diff" {
+		t.Fatalf("unexpected hint for removed file: %q", searchDialog.TargetHint)
+	}
+	if intent := searchDialog.Key("f"); intent.Text != "" {
+		t.Fatalf("removed file must not open a preview: %+v", intent)
+	}
+	if intent := searchDialog.Key("d"); intent.Action != terminalsession.DialogOpenSavedDiff || intent.Text != onePath {
+		t.Fatalf("removed file must still open Saved Diff: %+v", intent)
+	}
+	searchDialog.Key("]")
+	if intent := searchDialog.Key("f"); intent.Action != terminalsession.DialogOpenLink || intent.Text != activity.DetailFileLink(fixturesPath, 0, 0) {
+		t.Fatalf("extensionless target must open a preview: %+v", intent)
 	}
 
 	// Verify Skill non-file operand produces no file targets.

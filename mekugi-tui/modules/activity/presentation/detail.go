@@ -9,11 +9,12 @@ import (
 
 const detailSavedDiffPrefix = "mekugi:diff/"
 
-// DetailTargetAction is an admitted local file target attached to a command detail page.
+// DetailTargetAction links a command operand to the workspace, Saved Diff, or both.
 type DetailTargetAction struct {
 	Label     string
 	Path      string
 	Ranges    []string
+	Preview   bool
 	SavedDiff bool
 }
 

@@ -3,6 +3,8 @@ package terminalsession
 // Source: apps/mekugi/internal/router/output_dialog.go:14:40,128:238,265:278@41b4b1af;
 // source ownership is supplied by sessionpresentation detail publications.
 import (
+	"strings"
+
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
@@ -116,6 +118,10 @@ func (d *ContentDialog) targetActions(detail activitypresentation.DetailPage) []
 		if target.SavedDiff {
 			savedDiffPath = target.Path
 		}
+		if !target.Preview {
+			actions = append(actions, contentTargetAction{savedDiffPath: savedDiffPath})
+			continue
+		}
 		if len(target.Ranges) == 0 {
 			actions = append(actions, contentTargetAction{
 				link:          activitypresentation.DetailFileLink(target.Path, 0, 0),
@@ -178,14 +184,17 @@ func (d *ContentDialog) Layout(width int) {
 			d.TargetHint = "d diff"
 		}
 	} else if selectedTarget >= 0 {
+		var hints []string
 		if len(actions) > 1 {
-			d.TargetHint = "[/] target · f open"
-		} else {
-			d.TargetHint = "f open"
+			hints = append(hints, "[/] target")
+		}
+		if actions[selectedTarget].link != "" {
+			hints = append(hints, "f open")
 		}
 		if actions[selectedTarget].savedDiffPath != "" {
-			d.TargetHint += " · d diff"
+			hints = append(hints, "d diff")
 		}
+		d.TargetHint = strings.Join(hints, " · ")
 	}
 	key := contentDialogKey{modelVisible: page.ModelVisible, targetIndex: selectedTarget, id: page.ID, revision: page.Revision, width: width, version: page.OutputVersion, retained: page.Retained, theme: d.View.Painter.Theme, file: d.File}
 	key.image = d.Image
@@ -352,7 +361,10 @@ func (d *ContentDialog) Key(key string) DialogIntent {
 					}
 					return DialogIntent{}
 				case "f":
-					return DialogIntent{Action: DialogOpenLink, Text: actions[sel].link}
+					if actions[sel].link != "" {
+						return DialogIntent{Action: DialogOpenLink, Text: actions[sel].link}
+					}
+					return DialogIntent{}
 				case "d":
 					if actions[sel].savedDiffPath != "" {
 						return DialogIntent{Action: DialogOpenSavedDiff, Text: actions[sel].savedDiffPath}
