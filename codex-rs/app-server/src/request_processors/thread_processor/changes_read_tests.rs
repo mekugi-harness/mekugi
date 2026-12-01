@@ -576,3 +576,74 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
         assert!(!resp.incomplete);
     }
 }
+
+#[test]
+fn composed_first_page_returns_all_file_paths_beyond_limit() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let dir = workspace.path().join("history");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open history");
+    record(
+        &store,
+        workspace.path(),
+        "c1",
+        vec![("a.rs", "one\n".into())],
+    );
+    record(
+        &store,
+        workspace.path(),
+        "c2",
+        vec![("b.rs", "two\n".into())],
+    );
+    record(
+        &store,
+        workspace.path(),
+        "c3",
+        vec![("sub/c.rs", "three\n".into())],
+    );
+    let params = ThreadChangesReadParams {
+        thread_id: "thread".into(),
+        include_external: None,
+        include_ephemeral: None,
+        caller_thread_id: None,
+        item_id: None,
+        receipt_item_ids: None,
+        per_capture: false,
+        limit: Some(1),
+        cursor: None,
+    };
+    let first = read_changes(
+        dir.clone(),
+        Some(workspace.path().display().to_string()),
+        None,
+        params.clone(),
+        None,
+    )
+    .expect("first page");
+    assert_eq!(first.file_count, 3);
+    assert_eq!(first.files.len(), 1);
+    assert_eq!(
+        first.file_paths,
+        vec![
+            workspace.path().join("sub/c.rs").display().to_string(),
+            workspace.path().join("b.rs").display().to_string(),
+            workspace.path().join("a.rs").display().to_string(),
+        ]
+    );
+    let cursor = first
+        .next_cursor
+        .as_deref()
+        .map(parse_cursor)
+        .transpose()
+        .expect("parse cursor");
+    assert!(cursor.is_some());
+    let second = read_changes(
+        dir,
+        Some(workspace.path().display().to_string()),
+        None,
+        params,
+        cursor,
+    )
+    .expect("second page");
+    assert_eq!(second.files.len(), 1);
+    assert!(second.file_paths.is_empty());
+}

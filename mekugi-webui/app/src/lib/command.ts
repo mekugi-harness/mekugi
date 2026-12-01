@@ -1,6 +1,85 @@
+import type { LineRange } from "./detail-link";
 import type { ThreadItem, Value } from "./protocol";
 
 type CommandItem = Extract<ThreadItem, { type: "commandExecution" }>;
+
+export const commandFileLookup = Symbol("command file lookup");
+export type CommandFileLookup = {
+  has(path: string): boolean;
+  check(paths: string[]): void;
+};
+const unsupportedPathControls = ["\0", "\r", "\n", "\x1b"];
+
+function normalizePosix(input: string): string {
+  const absolute = input.startsWith("/");
+  const parts: string[] = [];
+  for (const segment of input.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length && parts.at(-1) !== "..") parts.pop();
+      else if (!absolute) parts.push("..");
+    } else {
+      parts.push(segment);
+    }
+  }
+  return (absolute ? "/" : "") + parts.join("/") || (absolute ? "/" : ".");
+}
+
+export function parseCommandLineRange(raw: string): LineRange | undefined {
+  const match = /^([1-9]\d*)(?:[:-]([1-9]\d*))?$/.exec(raw.trim());
+  if (!match) return undefined;
+  const first = Number(match[1]);
+  const last = match[2] ? Number(match[2]) : first;
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) {
+    return undefined;
+  }
+  return { first, last };
+}
+
+export function resolveCommandPath(target: string, workdir?: string, workspace?: string): string {
+  if (!target) return "";
+  if (target.startsWith("/")) return normalizePosix(target);
+  const rawWorkdir = workdir ?? "";
+  const rawWorkspace = workspace ?? "";
+  let base = "";
+  if (rawWorkdir) {
+    base =
+      !rawWorkdir.startsWith("/") && rawWorkspace ? `${rawWorkspace}/${rawWorkdir}` : rawWorkdir;
+  } else if (rawWorkspace) {
+    base = rawWorkspace;
+  }
+  return base ? normalizePosix(`${base}/${target}`) : normalizePosix(target);
+}
+
+export function commandFileCandidate(
+  target: string,
+  value: Pick<Value, "verb" | "workdir">,
+  workspace?: string,
+  nonFile?: boolean,
+): string {
+  if (
+    nonFile ||
+    value.verb === "Skill" ||
+    !target ||
+    unsupportedPathControls.some((character) => target.includes(character)) ||
+    target === "-" ||
+    target === "." ||
+    target === ".." ||
+    target.endsWith("/") ||
+    target.endsWith("/.") ||
+    target.endsWith("/..")
+  ) {
+    return "";
+  }
+  return resolveCommandPath(target, value.workdir, workspace);
+}
+
+function isNonFileReadSegment(segment: string, verb: string): boolean {
+  if (verb === "Skill") return true;
+  if (verb === "Inspect" && /^\s*command\s+-v\b/.test(segment)) return true;
+  if (verb === "Read" && /^\s*(?:\S+\/)?msymbol\b/.test(segment)) return true;
+  return false;
+}
 
 // Inline previews retain the last five nonblank lines, up to 512 UTF-8 bytes
 // each. Details reads the complete aggregate, including lines clipped here.
@@ -68,19 +147,27 @@ function commandStepFields(
   item: CommandItem,
   index: number,
   fallbackCode: string,
-): Pick<Value, "code" | "lang" | "label"> {
+  verb: string,
+): Pick<Value, "kind" | "code" | "lang" | "label" | "reads" | "search"> {
   const detail = item.display?.stepDetails?.[index];
-  if (detail?.type === "search") {
-    const targets = detail.targets.length ? ` in ${detail.targets.join(" ")}` : "";
-    return { code: `${detail.query}${targets}`, lang: "text" };
+  if (detail?.type === "search" && detail.query) {
+    return {
+      search: {
+        query: detail.query,
+        targets: [...detail.targets],
+      },
+    };
   }
   if (detail?.type === "reads" && detail.targets.length) {
-    const formatted = detail.targets
-      .map((target) =>
-        target.ranges?.length ? `${target.path} ${target.ranges.join(" ")}` : target.path,
-      )
-      .join(" ");
-    return { code: formatted, lang: "text" };
+    const nonFile = isNonFileReadSegment(fallbackCode, verb);
+    return {
+      kind: "reads",
+      reads: detail.targets.map((target) => ({
+        path: target.path,
+        ...(target.ranges.length ? { ranges: [...target.ranges] } : {}),
+        ...(nonFile ? { nonFile: true } : {}),
+      })),
+    };
   }
   const subject = item.display?.stepSubjects?.[index];
   return {
@@ -95,11 +182,15 @@ export function commandValues(item: CommandItem): Value[] {
   const actions = item.commandActions ?? [];
   if (segments.length < 2) {
     const fallbackCode = item.display?.segments[0] ?? item.display?.script ?? item.command;
+    const verb = commandVerb(
+      item,
+      kinds?.[0] ?? (actions.length === 1 ? actions[0].type : undefined),
+    );
     return [
       {
         ...commandResult(item),
-        verb: commandVerb(item, kinds?.[0] ?? (actions.length === 1 ? actions[0].type : undefined)),
-        ...commandStepFields(item, 0, fallbackCode),
+        verb,
+        ...commandStepFields(item, 0, fallbackCode, verb),
         ...commandTail(item.aggregatedOutput ?? ""),
       },
     ];
@@ -107,12 +198,15 @@ export function commandValues(item: CommandItem): Value[] {
   const workdir = item.display?.effectiveCwd || item.cwd || undefined;
   // Source steps describe the script, not which steps ran; the trailing batchExit
   // row holds the invocation outcome, timing, and combined output.
-  const steps: Value[] = segments.map((code, i) => ({
-    kind: "op",
-    verb: commandVerb(item, kinds?.[i] ?? (!item.display ? actions[i]?.type : undefined)),
-    ...commandStepFields(item, i, code),
-    workdir,
-  }));
+  const steps: Value[] = segments.map((code, i) => {
+    const verb = commandVerb(item, kinds?.[i] ?? (!item.display ? actions[i]?.type : undefined));
+    return {
+      kind: "op",
+      verb,
+      ...commandStepFields(item, i, code, verb),
+      workdir,
+    };
+  });
   steps.push({
     ...commandResult(item),
     ...commandTail(item.aggregatedOutput ?? ""),

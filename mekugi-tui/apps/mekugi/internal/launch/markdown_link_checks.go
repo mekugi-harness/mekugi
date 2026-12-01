@@ -59,9 +59,9 @@ func (c *markdownLinkChecks) request(ctx context.Context, scope terminalsession.
 		c.pending[key] = true
 		results := c.results
 		go func() {
-			_, _, err := selection.stat()
+			_, info, err := selection.stat()
 			select {
-			case results <- markdownLinkResult{key, err == nil}:
+			case results <- markdownLinkResult{key, err == nil && info != nil && info.Mode().IsRegular()}:
 			case <-ctx.Done():
 			}
 		}()

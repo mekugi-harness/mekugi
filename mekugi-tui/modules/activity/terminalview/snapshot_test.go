@@ -60,7 +60,7 @@ func TestUISnapshotInterpreterRun(t *testing.T) {
 		rows = append(rows, p.Block(Block{Value: value}, 60)...)
 	}
 	pages := presentation.RefreshDetails(presentation.DetailPages(item.Values()[:1]), map[uint64]presentation.DetailSource{7: {Command: &command}})
-	for _, line := range p.DetailDocument(pages[0], nil, nil, 60).Lines {
+	for _, line := range p.DetailDocument(pages[0], nil, nil, 60, -1).Lines {
 		rows = append(rows, line.Text)
 	}
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/interpreter-run-ansi.txt", append(rows, "plain after interpreter rows"), 60)
@@ -283,6 +283,24 @@ func TestUISnapshotActivityOutputDialog(t *testing.T) {
 			uisnapshot.Assert(t, "testdata/snapshots/activity_dialog_"+tc.name+".txt", strings.Join(p.Dialog(frame, tc.width, tc.height), "\n")+"\n")
 		})
 	}
+}
+
+func TestUISnapshotActivityCommandTargets(t *testing.T) {
+	const width = 64
+	p := Painter{Theme: diffrender.DarkTheme}
+	page := p.DetailDocument(presentation.DetailPage{
+		Value: presentation.Value{Kind: "reads", Verb: "Read"},
+		Targets: []presentation.DetailTargetAction{
+			{Label: "deleted.go", Path: "/workspace/deleted.go", SavedDiff: true},
+			{Label: "fixtures", Path: "/workspace/fixtures", Preview: true, Ranges: []string{"1:2", "4:5"}},
+		},
+	}, nil, nil, width-4, 0)
+	var rows []string
+	for i := range page.Lines {
+		rows = append(rows, page.Rows(i, width-4)...)
+	}
+	frame := terminalui.DialogFrame{Page: page, Total: len(rows), Rows: rows, Footer: "[/] target · d diff"}
+	uisnapshot.Assert(t, "testdata/snapshots/activity_dialog_command_targets.txt", strings.Join(p.Dialog(frame, width, 12), "\n")+"\n")
 }
 
 func TestUISnapshotTemporaryCapturedChanges(t *testing.T) {

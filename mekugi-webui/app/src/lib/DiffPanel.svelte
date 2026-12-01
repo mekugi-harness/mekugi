@@ -154,6 +154,33 @@
       };
     };
 
+  let focusPageRequest: AbortController | undefined;
+  let focusPageCursor = "";
+  $effect(() => () => focusPageRequest?.abort());
+  $effect(() => {
+    const target = focusPath;
+    const found = focusIndex >= 0;
+    const nextCursor = cursor ?? "";
+    untrack(() => {
+      if (!target || found || (focusPageCursor && focusPageCursor !== nextCursor)) {
+        focusPageRequest?.abort();
+        focusPageRequest = undefined;
+        focusPageCursor = "";
+      }
+    });
+  });
+  $effect(() => {
+    if (!focusPath || focusIndex >= 0 || loading || error) return;
+    if (cursor) {
+      if (focusPageCursor === cursor) return;
+      focusPageCursor = cursor;
+      focusPageRequest = new AbortController();
+      untrack(() => onpage(focusPageRequest!.signal));
+    } else if (review) {
+      onfocused?.();
+    }
+  });
+
   $effect(() => {
     const viewport = scroller;
     if (focusIndex < 0 || !viewport) return;

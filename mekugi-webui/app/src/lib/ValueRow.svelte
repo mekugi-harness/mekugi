@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getContext, untrack } from "svelte";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import FilePenLineIcon from "@lucide/svelte/icons/file-pen-line";
   import FileTextIcon from "@lucide/svelte/icons/file-text";
@@ -8,6 +9,14 @@
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import Code from "./Code.svelte";
+  import {
+    commandFileCandidate,
+    commandFileLookup,
+    parseCommandLineRange,
+    type CommandFileLookup,
+  } from "./command";
+  import { detailLinks, type DetailLink, type LineRange } from "./detail-link";
+  import { workspacePath } from "./diff";
   import { duration } from "./format";
   import { breakable, highlightWithin } from "./highlight";
   import { annotates, failed, family } from "./kinds";
@@ -20,7 +29,7 @@
   import Dot from "./ui/Dot.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Spinner } from "./ui/spinner";
-  import { codeBlock } from "./ui/styles";
+  import { codeBlock, diffPill, rangePill, targetPill } from "./ui/styles";
   import Tag from "./ui/Tag.svelte";
   import * as Trace from "./ui/trace";
   import { editFullPath, editWithin, normalizeWorkdir, relativeEditLabel } from "./workdir";
@@ -32,13 +41,29 @@
     onload,
     groupWorkdir,
     workspace,
+    onchanges,
+    hasSavedChange,
   }: {
     value: Value;
     outputLang?: string;
     onload?: () => unknown;
     groupWorkdir?: string;
     workspace?: string;
+    onchanges?: (paths: string[]) => void;
+    hasSavedChange?: (paths: string[]) => boolean;
   } = $props();
+
+  const openDetails = getContext<((link: DetailLink) => void) | undefined>(detailLinks);
+  const commandFiles = getContext<CommandFileLookup | undefined>(commandFileLookup);
+
+  function openFileTarget(resolvedPath: string, displayTarget: string, range?: LineRange) {
+    if (!openDetails) return;
+    const shown = workspace ? workspacePath(resolvedPath, workspace) : displayTarget;
+    const label = range
+      ? `${shown}:${range.first === range.last ? range.first : `${range.first}-${range.last}`}`
+      : shown;
+    openDetails({ kind: "file", path: resolvedPath, label, range });
+  }
 
   const lines = (n: number) => `${n} ${n === 1 ? "line" : "lines"}`;
   const count = (sign: string, n: string) =>
@@ -150,10 +175,24 @@
       ? Array.from(code).slice(0, programExcerpt).join("").trimEnd()
       : undefined,
   );
+  const search = $derived(value.search?.query ? value.search : undefined);
+  const candidates = $derived(
+    [
+      ...reads.map((read) => commandFileCandidate(read.path, value, workspace, read.nonFile)),
+      ...(search?.targets ?? []).map((target) => commandFileCandidate(target, value, workspace)),
+    ].filter(Boolean),
+  );
+  // Ignore output-only updates to the same command row.
+  const candidateKey = $derived(candidates.join("\0"));
+  $effect(() => {
+    if (commandFiles && workspace && candidateKey) {
+      commandFiles.check(untrack(() => candidates));
+    }
+  });
   // A command with no label is its own subject: its first line takes the label,
   // followed by any label that annotates it.
   const headline = $derived(
-    (!value.label || annotates(value)) && !reads.length && code
+    (!value.label || annotates(value)) && !reads.length && !search && code
       ? (value.codePreview ?? excerpt ?? code.split("\n")[0])
       : undefined,
   );
@@ -298,12 +337,129 @@
   <div class={["min-w-0 wrap-break-word [&_code]:text-code", !status && "col-span-2"]}>
     {#if reads.length}
       {#each reads as read, i (i)}
-        <span class="flex min-w-0 font-mono text-code"
-          ><Path path={read.path} />{#if read.ranges?.length}<span
-              class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span
-            >{/if}</span
-        >
+        {@const resolvedPath = commandFileCandidate(read.path, value, workspace, read.nonFile)}
+        {@const inSavedDiff = resolvedPath && hasSavedChange?.([resolvedPath])}
+        {@const addressable = resolvedPath && commandFiles?.has(resolvedPath)}
+        {@const parsedRanges = (read.ranges ?? []).map((raw) => ({
+          raw,
+          parsed: parseCommandLineRange(raw),
+        }))}
+        {@const validRanges = parsedRanges.filter((entry) => entry.parsed !== undefined)}
+        <div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-code">
+          {#if addressable}
+            {#if parsedRanges.length === 1 && validRanges.length === 1}
+              {@const only = validRanges[0]}
+              <button
+                type="button"
+                class={targetPill}
+                data-command-target={resolvedPath}
+                data-command-range={only.raw}
+                title={`${resolvedPath}:${only.raw}`}
+                onclick={() => openFileTarget(resolvedPath, read.path, only.parsed)}
+              >
+                <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code><span
+                  class="shrink-0 whitespace-nowrap text-muted">:{only.raw}</span
+                >
+              </button>
+            {:else}
+              <button
+                type="button"
+                class={targetPill}
+                data-command-target={resolvedPath}
+                title={resolvedPath}
+                onclick={() => openFileTarget(resolvedPath, read.path)}
+              >
+                <code class="min-w-0"><Path path={read.path} title={resolvedPath} /></code>
+              </button>
+              {#if parsedRanges.length}
+                <span class="inline-flex flex-wrap items-baseline gap-1 text-muted">
+                  {#each parsedRanges as item, r (r)}
+                    {#if item.parsed}
+                      <button
+                        type="button"
+                        class={rangePill}
+                        data-command-target={resolvedPath}
+                        data-command-range={item.raw}
+                        aria-label={`${read.path} lines ${item.raw}`}
+                        title={`Open ${resolvedPath} lines ${item.raw}`}
+                        onclick={() => openFileTarget(resolvedPath, read.path, item.parsed)}
+                        >{item.raw}</button
+                      >
+                    {:else}
+                      <span class="shrink-0 whitespace-nowrap">{item.raw}</span>
+                    {/if}
+                  {/each}
+                </span>
+              {/if}
+            {/if}
+          {:else}
+            <span class="flex min-w-0 font-mono text-code"
+              ><Path path={read.path} />{#if read.ranges?.length}<span
+                  class="shrink-0 whitespace-nowrap text-muted">:{read.ranges.join(",")}</span
+                >{/if}</span
+            >
+          {/if}
+          {#if inSavedDiff && onchanges}
+            <button
+              type="button"
+              class={diffPill}
+              data-command-diff={resolvedPath}
+              aria-label={`Saved Diff for ${read.path}`}
+              title={`View Saved Diff for ${resolvedPath}`}
+              onclick={() => onchanges([resolvedPath])}
+            >
+              <Icon name="diff" size={12} />
+              <span>Diff</span>
+            </button>
+          {/if}
+        </div>
       {/each}
+    {:else if search}
+      <span class="inline-flex max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+        <code class="text-accent">{search.query}</code>
+        {#if search.targets.length}
+          <span class="text-muted">in</span>
+          {#each search.targets as target, i (i)}
+            {@const resolvedPath = commandFileCandidate(target, value, workspace)}
+            {@const inSavedDiff = resolvedPath && hasSavedChange?.([resolvedPath])}
+            {@const addressable = resolvedPath && commandFiles?.has(resolvedPath)}
+            {#if addressable || inSavedDiff}
+              <span class="inline-flex max-w-full min-w-0 items-baseline gap-1">
+                {#if addressable}
+                  <button
+                    type="button"
+                    class={targetPill}
+                    data-command-target={resolvedPath}
+                    title={resolvedPath}
+                    onclick={() => openFileTarget(resolvedPath, target)}
+                  >
+                    <code class="tool-operand min-w-0"
+                      ><Path path={target} title={resolvedPath} /></code
+                    >
+                  </button>
+                {:else}
+                  <code class="tool-operand">{target}</code>
+                {/if}
+                {#if inSavedDiff && onchanges}
+                  <button
+                    type="button"
+                    class={diffPill}
+                    data-command-diff={resolvedPath}
+                    aria-label={`Saved Diff for ${target}`}
+                    title={`View Saved Diff for ${resolvedPath}`}
+                    onclick={() => onchanges([resolvedPath])}
+                  >
+                    <Icon name="diff" size={12} />
+                    <span>Diff</span>
+                  </button>
+                {/if}
+              </span>
+            {:else}
+              <code class="tool-operand">{target}</code>
+            {/if}
+          {/each}
+        {/if}
+      </span>
     {:else if value.path}
       <div class="flex min-w-0 items-baseline gap-2">
         <span class="min-w-0 font-mono text-code"

@@ -41,6 +41,8 @@ globalThis.location ??= new URL("http://localhost/");
 globalThis.addEventListener ??= () => {};
 const { default: EntryView } = await import("./EntryView.svelte");
 const { default: Transcript } = await import("./Transcript.svelte");
+const { commandValues, commandFileLookup, parseCommandLineRange, resolveCommandPath } =
+  await import("./command.ts");
 const { editEntryPaths, isEditEntry, isView, responseText } = await import("./kinds.ts");
 const { preferences } = await import("./preferences.svelte.ts");
 const { buildFeed, hookRunToEntry, itemToEntry, streams } = await import("./stream.svelte.ts");
@@ -1139,4 +1141,265 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
     ),
     undefined,
   );
+});
+
+test("command step details restore Go-era read lines, search styling, and fallback text", () => {
+  const multiRead = itemToEntry(
+    {
+      id: "cmd-reads",
+      type: "commandExecution",
+      command: 'mcat "src/my file.go" 1:2 "src/two.go" 3:4',
+      cwd: "/workspace",
+      status: "completed",
+      exitCode: 0,
+      display: {
+        script: 'mcat "src/my file.go" 1:2 "src/two.go" 3:4',
+        segments: ['mcat "src/my file.go" 1:2 "src/two.go" 3:4'],
+        stepKinds: ["read"],
+        stepSubjects: ["src/my file.go 1:2 src/two.go 3:4"],
+        stepDetails: [
+          {
+            type: "reads",
+            targets: [
+              { path: "src/my file.go", ranges: ["1:2"] },
+              { path: "src/two.go", ranges: ["3:4"] },
+            ],
+          },
+        ],
+        effectiveCwd: "/workspace",
+      },
+    },
+    1,
+    1,
+    "t1",
+  );
+  assert.equal(multiRead.values[0].kind, "reads");
+  assert.deepEqual(multiRead.values[0].reads, [
+    { path: "src/my file.go", ranges: ["1:2"] },
+    { path: "src/two.go", ranges: ["3:4"] },
+  ]);
+  const files = new Set([
+    "/workspace/src/my file.go",
+    "/workspace/src/two.go",
+    "/workspace/src/a file.go",
+    "/workspace/src/one.go",
+    "/workspace/pkg/sub/rel.go",
+  ]);
+  const context = new Map([[commandFileLookup, { has: (path) => files.has(path) }]]);
+  const readHtml = render(EntryView, {
+    context,
+    props: {
+      entry: multiRead,
+      at: "",
+      stamp: "",
+      owner: "/root",
+      workspace: "/workspace",
+    },
+  }).body;
+  // Each file renders on its own line with muted range and clickable target.
+  assert.match(
+    readHtml,
+    /data-command-target="\/workspace\/src\/my file\.go"[^>]*data-command-range="1:2"/,
+  );
+  assert.match(
+    readHtml,
+    /data-command-target="\/workspace\/src\/two\.go"[^>]*data-command-range="3:4"/,
+  );
+  assert.match(readHtml, /<span[^>]*text-muted[^>]*>:1:2<\/span>/);
+  assert.match(readHtml, /<span[^>]*text-muted[^>]*>:3:4<\/span>/);
+
+  // Several ranges on one file expose each range independently alongside the file pill.
+  const multiRange = itemToEntry(
+    {
+      id: "cmd-multi-range",
+      type: "commandExecution",
+      command: "mcat src/one.go 1:2 10:15",
+      cwd: "/workspace",
+      status: "completed",
+      exitCode: 0,
+      display: {
+        script: "mcat src/one.go 1:2 10:15",
+        segments: ["mcat src/one.go 1:2 10:15"],
+        stepKinds: ["read"],
+        stepSubjects: ["src/one.go 1:2 10:15"],
+        stepDetails: [
+          {
+            type: "reads",
+            targets: [{ path: "src/one.go", ranges: ["1:2", "10:15"] }],
+          },
+        ],
+        effectiveCwd: "/workspace",
+      },
+    },
+    2,
+    1,
+    "t1",
+  );
+  const multiRangeHtml = render(ValueRow, {
+    context,
+    props: {
+      value: multiRange.values[0],
+      workspace: "/workspace",
+      hasSavedChange: (paths) => paths.includes("/workspace/src/one.go"),
+      onchanges: () => {},
+    },
+  }).body;
+  assert.match(
+    multiRangeHtml,
+    /data-command-target="\/workspace\/src\/one\.go"[^>]*title="\/workspace\/src\/one\.go"/,
+  );
+  assert.match(
+    multiRangeHtml,
+    /data-command-target="\/workspace\/src\/one\.go"[^>]*data-command-range="1:2"/,
+  );
+  assert.match(
+    multiRangeHtml,
+    /data-command-target="\/workspace\/src\/one\.go"[^>]*data-command-range="10:15"/,
+  );
+  // Saved Diff is offered as a separate button, never replacing the source range buttons.
+  assert.match(multiRangeHtml, /data-command-diff="\/workspace\/src\/one\.go"/);
+
+  // Search retains query and targets separately with distinct styling; directories and globs stay text.
+  const searchEntry = itemToEntry(
+    {
+      id: "cmd-search",
+      type: "commandExecution",
+      command: 'rg needle "src/a file.go" codex-rs/ CONTEXT*',
+      cwd: "/workspace",
+      status: "completed",
+      exitCode: 0,
+      display: {
+        script: 'rg needle "src/a file.go" codex-rs/ CONTEXT*',
+        segments: ['rg needle "src/a file.go" codex-rs/ CONTEXT*'],
+        stepKinds: ["search"],
+        stepSubjects: ['needle "src/a file.go" codex-rs/ CONTEXT*'],
+        stepDetails: [
+          {
+            type: "search",
+            query: "needle",
+            targets: ["src/a file.go", "codex-rs/", "CONTEXT*"],
+          },
+        ],
+        effectiveCwd: "/workspace",
+      },
+    },
+    3,
+    1,
+    "t1",
+  );
+  assert.deepEqual(searchEntry.values[0].search, {
+    query: "needle",
+    targets: ["src/a file.go", "codex-rs/", "CONTEXT*"],
+  });
+  const searchHtml = render(ValueRow, {
+    context,
+    props: {
+      value: searchEntry.values[0],
+      workspace: "/workspace",
+    },
+  }).body;
+  assert.match(searchHtml, /<code class="text-accent">needle<\/code>/);
+  assert.match(searchHtml, /data-command-target="\/workspace\/src\/a file\.go"/);
+  assert.match(searchHtml, /<code class="tool-operand">codex-rs\/<\/code>/);
+  assert.match(searchHtml, /<code class="tool-operand">CONTEXT\*<\/code>/);
+  assert.doesNotMatch(searchHtml, /data-command-target="[^"]*codex-rs/);
+  assert.doesNotMatch(searchHtml, /data-command-target="[^"]*CONTEXT/);
+
+  // Relative paths resolve against command effectiveCwd, not the workspace root.
+  const subdirRead = commandValues({
+    id: "cmd-sub",
+    type: "commandExecution",
+    command: "mcat rel.go 5:9",
+    cwd: "/workspace",
+    status: "completed",
+    exitCode: 0,
+    display: {
+      script: "mcat rel.go 5:9",
+      segments: ["mcat rel.go 5:9"],
+      stepKinds: ["read"],
+      stepSubjects: ["rel.go 5:9"],
+      stepDetails: [{ type: "reads", targets: [{ path: "rel.go", ranges: ["5:9"] }] }],
+      effectiveCwd: "/workspace/pkg/sub",
+    },
+  });
+  const subdirHtml = render(ValueRow, {
+    context,
+    props: {
+      value: subdirRead[0],
+      workspace: "/workspace",
+      hasSavedChange: (paths) => paths.includes("/workspace/pkg/sub/rel.go"),
+      onchanges: () => {},
+    },
+  }).body;
+  assert.match(
+    subdirHtml,
+    /data-command-target="\/workspace\/pkg\/sub\/rel\.go"[^>]*data-command-range="5:9"/,
+  );
+  assert.match(subdirHtml, /data-command-diff="\/workspace\/pkg\/sub\/rel\.go"/);
+
+  // Non-file operands (skills, directories, command -v, msymbol def) remain plain text.
+  for (const [id, script, kind, target] of [
+    ["skill", "skills-mgr get commit", "skill", "commit"],
+    ["list-dir", "ls src/", "list", "src/"],
+    ["list-dot", "ls", "list", "."],
+    ["cmd-v", "command -v rg", "inspect", "rg"],
+    ["msym", "msymbol def Foo src/a.go", "read", "Foo src/a.go"],
+  ]) {
+    const vals = commandValues({
+      id,
+      type: "commandExecution",
+      command: script,
+      cwd: "/workspace",
+      status: "completed",
+      exitCode: 0,
+      display: {
+        script,
+        segments: [script],
+        stepKinds: [kind],
+        stepSubjects: [target],
+        stepDetails: [{ type: "reads", targets: [{ path: target, ranges: [] }] }],
+        effectiveCwd: "/workspace",
+      },
+    });
+    const html = render(ValueRow, {
+      context,
+      props: { value: vals[0], workspace: "/workspace" },
+    }).body;
+    assert.doesNotMatch(html, /data-command-target/, `non-file ${id} should stay text`);
+    assert.ok(text(html).includes(target), `non-file ${id} should remain readable`);
+  }
+
+  // Fallback text without stepDetails remains readable.
+  const fallback = commandValues({
+    id: "cmd-fallback",
+    type: "commandExecution",
+    command: "cat legacy.go",
+    cwd: "/workspace",
+    status: "completed",
+    exitCode: 0,
+    display: {
+      script: "cat legacy.go",
+      segments: ["cat legacy.go"],
+      stepKinds: ["read"],
+      stepSubjects: ["legacy.go"],
+      effectiveCwd: "/workspace",
+    },
+  });
+  const fallbackHtml = render(ValueRow, {
+    props: { value: fallback[0], workspace: "/workspace" },
+  }).body;
+  assert.match(text(fallbackHtml), /legacy\.go/);
+
+  // Direct helper edge cases.
+  assert.deepEqual(parseCommandLineRange("1:20"), { first: 1, last: 20 });
+  assert.deepEqual(parseCommandLineRange("7"), { first: 7, last: 7 });
+  assert.equal(parseCommandLineRange("0:5"), undefined);
+  assert.equal(parseCommandLineRange("20:10"), undefined);
+  assert.equal(
+    resolveCommandPath("../shared.go", "/workspace/pkg/sub", "/workspace"),
+    "/workspace/pkg/shared.go",
+  );
+  assert.equal(resolveCommandPath("a.go", "pkg/sub", "/workspace"), "/workspace/pkg/sub/a.go");
+  assert.equal(resolveCommandPath("/abs/x.go", "/workspace/pkg", "/workspace"), "/abs/x.go");
+  assert.equal(resolveCommandPath("a.go", "/workspace/pkg ", "/workspace"), "/workspace/pkg /a.go");
 });

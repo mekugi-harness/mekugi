@@ -138,6 +138,7 @@ fn read_changes(
         workspace,
         changes: Vec::new(),
         files: Vec::new(),
+        file_paths: Vec::new(),
         file_count: 0,
         next_cursor: None,
         incomplete: false,
@@ -248,6 +249,14 @@ fn read_changes(
         });
     }
     response.file_count = composed.len() as u32;
+    if cursor.is_none() {
+        let mut seen_paths = HashSet::new();
+        response.file_paths = composed
+            .iter()
+            .map(|diff| diff.stats.abs_path.display().to_string())
+            .filter(|path| seen_paths.insert(path.clone()))
+            .collect();
+    }
     response.total_additions = composed
         .iter()
         .map(|diff| diff.stats.additions as i64)

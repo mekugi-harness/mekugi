@@ -1054,9 +1054,13 @@ function changesToReview(
     count: entry.fileCount,
     counts: { Added: entry.additions, Removed: entry.deletions },
   }));
+  const filePaths = response.filePaths?.length
+    ? [...response.filePaths]
+    : files.map((file) => file.path);
   return {
     caller,
     fileCount: response.fileCount ?? files.length,
+    filePaths,
     revision,
     workspace: response.workspace ?? "",
     coverage: response.incomplete ? "Partial capture" : "",
@@ -1189,10 +1193,12 @@ export class Stream {
   reviewLoading = $state(false);
   reviewOverview = $state.raw<{
     fileCount: number;
+    filePaths: string[];
     callers: SavedReview["callers"];
     counts: SavedReview["counts"];
   }>({
     fileCount: 0,
+    filePaths: [],
     callers: [],
     counts: { Callers: {}, Net: null },
   });
@@ -1761,7 +1767,17 @@ export class Stream {
       const page = changesToReview(response, revision, current.caller, (thread) =>
         this.#callerName(thread),
       );
-      this.review = { ...current, files: [...current.files, ...page.files] };
+      const mergedPaths = Array.from(
+        new Set([
+          ...(current.filePaths ?? current.files.map((file) => file.path)),
+          ...page.files.map((file) => file.path),
+        ]),
+      );
+      this.review = {
+        ...current,
+        filePaths: mergedPaths,
+        files: [...current.files, ...page.files],
+      };
       this.reviewCursor = response.nextCursor ?? undefined;
     } catch (error) {
       if (!demand?.aborted && revision === this.#reviewRevision)
@@ -1817,6 +1833,7 @@ export class Stream {
       if (!caller) {
         this.reviewOverview = {
           fileCount: review.fileCount,
+          filePaths: review.filePaths ?? [],
           callers: review.callers,
           counts: review.counts,
         };
@@ -1826,6 +1843,7 @@ export class Stream {
         );
         this.reviewOverview = {
           fileCount: overview.fileCount,
+          filePaths: overview.filePaths ?? [],
           callers: overview.callers,
           counts: overview.counts,
         };

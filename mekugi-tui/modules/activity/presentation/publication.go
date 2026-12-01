@@ -69,6 +69,7 @@ func CloneValues(values []Value) []Value {
 			v.Reads[j].Ranges = slices.Clone(v.Reads[j].Ranges)
 			v.Reads[j].RangeLines = slices.Clone(v.Reads[j].RangeLines)
 		}
+		v.SearchTargets = slices.Clone(v.SearchTargets)
 		v.Questions = slices.Clone(v.Questions)
 		v.WaitTargets = slices.Clone(v.WaitTargets)
 		v.Tail = slices.Clone(v.Tail)

@@ -3,6 +3,8 @@ package terminalsession
 // Source: apps/mekugi/internal/router/output_dialog.go:14:40,128:238,265:278@41b4b1af;
 // source ownership is supplied by sessionpresentation detail publications.
 import (
+	"strings"
+
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
@@ -31,6 +33,12 @@ type ContentDialog struct {
 	imageLine     int
 	laidKey       contentDialogKey
 	modelVisible  map[string]bool
+	targetIndex   map[string]int
+}
+
+type contentTargetAction struct {
+	link          string
+	savedDiffPath string
 }
 
 type contentDialogKey struct {
@@ -43,6 +51,7 @@ type contentDialogKey struct {
 	output       bool
 	runRange     sessionpresentation.RunOutputRange
 	modelVisible bool
+	targetIndex  int
 	theme        diffrender.Theme
 	file         *activitypresentation.DetailFile
 	image        *terminalui.ImagePreview
@@ -99,6 +108,52 @@ func (d *ContentDialog) Update(view sessionpresentation.DetailView) {
 	}
 }
 
+func (d *ContentDialog) targetActions(detail activitypresentation.DetailPage) []contentTargetAction {
+	if d.File != nil || len(detail.Targets) == 0 {
+		return nil
+	}
+	var actions []contentTargetAction
+	for _, target := range detail.Targets {
+		savedDiffPath := ""
+		if target.SavedDiff {
+			savedDiffPath = target.Path
+		}
+		if !target.Preview {
+			actions = append(actions, contentTargetAction{savedDiffPath: savedDiffPath})
+			continue
+		}
+		if len(target.Ranges) == 0 {
+			actions = append(actions, contentTargetAction{
+				link:          activitypresentation.DetailFileLink(target.Path, 0, 0),
+				savedDiffPath: savedDiffPath,
+			})
+			continue
+		}
+		for _, raw := range target.Ranges {
+			first, last, ok := activitypresentation.ParseCommandRange(raw)
+			if !ok {
+				first, last = 0, 0
+			}
+			actions = append(actions, contentTargetAction{
+				link:          activitypresentation.DetailFileLink(target.Path, first, last),
+				savedDiffPath: savedDiffPath,
+			})
+		}
+	}
+	return actions
+}
+
+func (d *ContentDialog) selectedTargetIndex(pageID string, count int) int {
+	if count <= 0 {
+		return -1
+	}
+	idx := d.targetIndex[pageID]
+	if idx < 0 || idx >= count {
+		return 0
+	}
+	return idx
+}
+
 // Layout renders the current retained snapshot without owning output lifetime.
 func (d *ContentDialog) Layout(width int) {
 	d.Mention = "output"
@@ -121,7 +176,27 @@ func (d *ContentDialog) Layout(width int) {
 			d.OutputToggle = "Original"
 		}
 	}
-	key := contentDialogKey{modelVisible: page.ModelVisible, id: page.ID, revision: page.Revision, width: width, version: page.OutputVersion, retained: page.Retained, theme: d.View.Painter.Theme, file: d.File}
+	actions := d.targetActions(page.DetailPage)
+	selectedTarget := d.selectedTargetIndex(page.ID, len(actions))
+	d.TargetHint = ""
+	if d.File != nil {
+		if d.File.SavedDiff && d.File.AbsPath != "" {
+			d.TargetHint = "d diff"
+		}
+	} else if selectedTarget >= 0 {
+		var hints []string
+		if len(actions) > 1 {
+			hints = append(hints, "[/] target")
+		}
+		if actions[selectedTarget].link != "" {
+			hints = append(hints, "f open")
+		}
+		if actions[selectedTarget].savedDiffPath != "" {
+			hints = append(hints, "d diff")
+		}
+		d.TargetHint = strings.Join(hints, " · ")
+	}
+	key := contentDialogKey{modelVisible: page.ModelVisible, targetIndex: selectedTarget, id: page.ID, revision: page.Revision, width: width, version: page.OutputVersion, retained: page.Retained, theme: d.View.Painter.Theme, file: d.File}
 	key.image = d.Image
 	key.imageColumns, key.imageRows = d.Image.Size(width, d.View.ImageProtocol, d.View.ImageCellWidth, d.View.ImageCellHeight)
 	if d.ImageSource().Path != "" {
@@ -160,7 +235,7 @@ func (d *ContentDialog) Layout(width int) {
 	if d.File != nil && d.File != d.laidKey.file {
 		d.RevealLine(d.File.First)
 	}
-	document := d.View.Painter.DetailDocument(page.DetailPage, output, d.File, width)
+	document := d.View.Painter.DetailDocument(page.DetailPage, output, d.File, width, selectedTarget)
 	if key.runRange.Available {
 		for i := range document.Lines {
 			line := &document.Lines[i]
@@ -258,6 +333,46 @@ func (d *ContentDialog) Key(key string) DialogIntent {
 	}
 	if d.Processes && d.Selection == nil && !d.Typing {
 		return d.processKey(key)
+	}
+	if !d.Typing && d.Selection == nil {
+		if d.File != nil && key == "d" && d.File.SavedDiff && d.File.AbsPath != "" {
+			return DialogIntent{Action: DialogOpenSavedDiff, Text: d.File.AbsPath}
+		}
+		if d.File == nil && len(d.Pages) > 0 {
+			page := d.Pages[d.Page]
+			actions := d.targetActions(page.DetailPage)
+			if len(actions) > 0 {
+				sel := d.selectedTargetIndex(page.ID, len(actions))
+				switch key {
+				case "[", "]":
+					if len(actions) > 1 {
+						if d.targetIndex == nil {
+							d.targetIndex = make(map[string]int)
+						}
+						step := 1
+						if key == "[" {
+							step = -1
+						}
+						d.targetIndex[page.ID] = (sel + step + len(actions)) % len(actions)
+						d.Invalidate()
+						if d.width > 0 {
+							d.Layout(d.width + d.bodyInset*2)
+						}
+					}
+					return DialogIntent{}
+				case "f":
+					if actions[sel].link != "" {
+						return DialogIntent{Action: DialogOpenLink, Text: actions[sel].link}
+					}
+					return DialogIntent{}
+				case "d":
+					if actions[sel].savedDiffPath != "" {
+						return DialogIntent{Action: DialogOpenSavedDiff, Text: actions[sel].savedDiffPath}
+					}
+					return DialogIntent{}
+				}
+			}
+		}
 	}
 	if !d.Typing && (key == "o" || !d.EventNav && left && len(d.Pages) > 0 && d.modelVisible[d.Pages[d.Page].ID]) {
 		if d.Selection == nil && len(d.Pages) > 0 {

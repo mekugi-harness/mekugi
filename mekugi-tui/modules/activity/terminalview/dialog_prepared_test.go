@@ -25,7 +25,7 @@ func TestUISnapshotPreparedOutputFormats(t *testing.T) {
 				{presentation.Value{Kind: "op", Verb: "Attached skill"}, "# Guide\n\nUse **retained** content.\n\n[same as O1]"},
 				{presentation.Value{Kind: "op", Verb: "Run"}, "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new"},
 			} {
-				prepared := p.DetailDocument(presentation.DetailPage{Value: tc.value, ModelVisible: true, Prepared: &presentation.PreparedContent{Text: tc.text, Altered: true}}, nil, nil, 64)
+				prepared := p.DetailDocument(presentation.DetailPage{Value: tc.value, ModelVisible: true, Prepared: &presentation.PreparedContent{Text: tc.text, Altered: true}}, nil, nil, 64, -1)
 				output := activitymodel.OutputView{Done: true, Lines: strings.Split(tc.text, "\n")}
 				original := p.DialogPage(Block{Value: tc.value, OutputSnapshot: &output}, 64)
 				if !reflect.DeepEqual(prepared.Lines, original.Lines) || prepared.Text != tc.text {
