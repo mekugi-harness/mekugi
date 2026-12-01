@@ -55,7 +55,6 @@ pub(super) async fn handle_message_string_tool(
     let ToolInvocation {
         session,
         turn,
-        call_id,
         source,
         ..
     } = invocation;
@@ -87,12 +86,12 @@ pub(super) async fn handle_message_string_tool(
     let receiver_agent_path = receipt.metadata.agent_path.ok_or_else(|| {
         FunctionCallError::RespondToModel("target agent is missing an agent_path".to_string())
     })?;
-    if let Some(text) = authored_mail {
+    if let Some(text) = authored_mail.as_ref() {
         let author = turn
             .session_source
             .get_agent_path()
             .unwrap_or_else(AgentPath::root);
-        let mut item = AgentMessage::Plaintext(text)
+        let mut item = AgentMessage::Plaintext(text.clone())
             .into_communication(author, receiver_agent_path.clone(), mode)
             .to_model_input_item();
         session.assign_missing_response_item_id(&mut item);
@@ -100,22 +99,21 @@ pub(super) async fn handle_message_string_tool(
         session
             .send_event(
                 &turn,
-                EventMsg::RawResponseItem(RawResponseItemEvent { item }),
+                EventMsg::RawResponseItem(RawResponseItemEvent {
+                    item,
+                    agent_mail_outcome: None,
+                }),
             )
             .await;
     }
-    emit_sub_agent_activity(
+    emit_collab_observation(
         &session,
         &turn,
-        SubAgentActivityItem {
-            assignment: None,
-            model: None,
-            reasoning_effort: None,
-            id: call_id,
-            agent_thread_id: receiver_thread_id,
-            agent_path: receiver_agent_path,
-            kind: SubAgentActivityKind::Interacted,
-        },
+        analytics.observation(
+            vec![String::from(receiver_agent_path)],
+            authored_mail,
+            CollabAgentToolCallStatus::Completed,
+        ),
     )
     .await;
 

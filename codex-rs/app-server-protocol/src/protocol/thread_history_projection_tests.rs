@@ -7,6 +7,7 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::AgentMailOutcome;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
@@ -60,6 +61,7 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
         payload: ThreadItemPayload::AgentMail {
             id: "amsg_reply".to_owned(),
             kind: AgentMailKind::Reply,
+            completion_activity_id: Some("subagent-completed-child-turn".to_string()),
             sender: "/root/worker".to_owned(),
             recipient: "/root".to_owned(),
             text: body.to_owned(),
@@ -67,8 +69,16 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
             details: Some("The worker verified the release gate.".to_owned()),
         },
     };
-    let record = RolloutItem::ResponseItem(item.clone().into());
-    let notification = EventMsg::RawResponseItem(RawResponseItemEvent { item });
+    let outcome = AgentMailOutcome::Completed {
+        activity_id: "subagent-completed-child-turn".to_string(),
+    };
+    let mut envelope = codex_history::ResponseItemEnvelope::new(item.clone());
+    envelope.metadata.get_or_insert_default().agent_mail_outcome = Some(outcome.clone());
+    let record = RolloutItem::ResponseItem(envelope);
+    let notification = EventMsg::RawResponseItem(RawResponseItemEvent {
+        item,
+        agent_mail_outcome: Some(outcome),
+    });
     assert_eq!(
         project(record.clone()).changed_items,
         vec![ThreadHistoryItemChange {
@@ -109,16 +119,17 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
     );
     message.id = Some(ResponseItemId::with_suffix("amsg", "message"));
     let mut item = message.to_model_input_item();
-    assert!(ThreadItem::from_delivered_agent_mail(&item).is_none());
+    assert!(ThreadItem::from_delivered_agent_mail(&item, /*outcome*/ None).is_none());
 
     item.set_turn_id_if_missing("receiving-turn");
     assert_eq!(
-        ThreadItem::from_delivered_agent_mail(&item),
+        ThreadItem::from_delivered_agent_mail(&item, /*outcome*/ None),
         Some((
             "receiving-turn",
             ThreadItem::untimed(ThreadItemPayload::AgentMail {
                 id: "amsg_message".to_owned(),
                 kind: AgentMailKind::Message,
+                completion_activity_id: None,
                 sender: "/root".to_owned(),
                 recipient: "/root/worker".to_owned(),
                 text: "First line.\nSecond line.".to_owned(),
@@ -133,7 +144,61 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
     content.push(AgentMessageInputContent::EncryptedContent {
         encrypted_content: "private".to_owned(),
     });
-    assert!(ThreadItem::from_delivered_agent_mail(&item).is_none());
+    assert!(ThreadItem::from_delivered_agent_mail(&item, /*outcome*/ None).is_none());
+}
+
+#[test]
+fn projects_native_failed_mail_and_unsuccessful_reset_after_reopening() {
+    use codex_protocol::protocol::ContextReset;
+    use codex_protocol::protocol::ContextResetStatus;
+
+    let mut message = InterAgentCommunication::new(
+        AgentPath::root().join("worker").unwrap(),
+        AgentPath::root(),
+        Vec::new(),
+        "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\nThe review did not finish.".to_owned(),
+        /*trigger_turn*/ false,
+    );
+    message.id = Some(ResponseItemId::with_suffix("amsg", "failed"));
+    let mut item = message.to_model_input_item();
+    item.set_turn_id_if_missing("receiving-turn");
+    let outcome = Some(AgentMailOutcome::Failed);
+    let live = ThreadItem::from_delivered_agent_mail(&item, outcome.as_ref())
+        .unwrap()
+        .1;
+    assert!(matches!(
+        live.payload,
+        ThreadItemPayload::AgentMail {
+            kind: AgentMailKind::Failed,
+            ..
+        }
+    ));
+    let mut record = codex_history::ResponseItemEnvelope::new(item);
+    record.metadata.get_or_insert_default().agent_mail_outcome = outcome;
+    assert_eq!(
+        project(RolloutItem::ResponseItem(record)).changed_items[0].item,
+        live
+    );
+
+    let mut receipt = ContextReset {
+        thread_id: "thread".to_owned(),
+        turn_id: "reset-turn".to_owned(),
+        request_id: "request".to_owned(),
+        status: ContextResetStatus::Failed,
+        diagnostic: Some("reload failed".to_owned()),
+    };
+    let expected = ThreadItem::from_context_reset_outcome(&receipt).unwrap();
+    let failure = RolloutItem::EventMsg(EventMsg::ContextReset(receipt.clone()));
+    let mut history = ThreadHistoryBuilder::new();
+    history.handle_rollout_item(&failure);
+    assert_eq!(history.finish()[0].items, vec![expected.clone()]);
+    assert_eq!(project(failure).changed_items[0].item, expected);
+    receipt.status = ContextResetStatus::Completed;
+    assert!(
+        project(RolloutItem::EventMsg(EventMsg::ContextReset(receipt)))
+            .changed_items
+            .is_empty()
+    );
 }
 
 #[test]

@@ -4508,6 +4508,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     assert_eq!(
         spawn_started,
         ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: SPAWN_CALL_ID.to_string(),
             tool: CollabAgentTool::SpawnAgent,
             status: CollabAgentToolCallStatus::InProgress,
@@ -4533,6 +4534,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     })
     .await??;
     let ThreadItemPayload::CollabAgentToolCall {
+        observation: None,
         id,
         tool,
         status,
@@ -5162,6 +5164,7 @@ config_file = "./custom-role.toml"
     })
     .await??;
     let ThreadItemPayload::CollabAgentToolCall {
+        observation: None,
         id,
         tool,
         status,

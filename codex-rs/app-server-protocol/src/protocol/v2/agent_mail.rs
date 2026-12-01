@@ -2,6 +2,7 @@
 
 use codex_protocol::models::AgentMessageInputContent;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::AgentMailOutcome;
 use pulldown_cmark::Event;
 use pulldown_cmark::Parser;
 use pulldown_cmark::Tag;
@@ -18,13 +19,19 @@ use crate::TS;
 #[ts(export_to = "v2/")]
 pub enum AgentMailKind {
     Message,
+    Assignment,
     Reply,
+    Failed,
+    Interrupted,
 }
 
 impl ThreadItem {
     /// Renders turn-scoped plaintext consumed by the recipient. Outgoing mail
     /// accepted by the send tool has no receiving turn metadata.
-    pub fn from_delivered_agent_mail(item: &ResponseItem) -> Option<(&str, Self)> {
+    pub fn from_delivered_agent_mail<'a>(
+        item: &'a ResponseItem,
+        outcome: Option<&AgentMailOutcome>,
+    ) -> Option<(&'a str, Self)> {
         let ResponseItem::AgentMessage {
             id: Some(id),
             author,
@@ -46,12 +53,17 @@ impl ThreadItem {
         let (kind, envelope) = text.strip_prefix("Message Type: ")?.split_once('\n')?;
         let kind = match kind {
             "MESSAGE" if attachments.is_empty() => AgentMailKind::Message,
+            "NEW_TASK" if attachments.is_empty() => AgentMailKind::Assignment,
             "FINAL_ANSWER"
                 if attachments
                     .iter()
                     .all(|part| matches!(part, AgentMessageInputContent::InputText { .. })) =>
             {
-                AgentMailKind::Reply
+                match outcome {
+                    Some(AgentMailOutcome::Failed) => AgentMailKind::Failed,
+                    Some(AgentMailOutcome::Interrupted) => AgentMailKind::Interrupted,
+                    Some(AgentMailOutcome::Completed { .. }) | None => AgentMailKind::Reply,
+                }
             }
             _ => return None,
         };
@@ -62,7 +74,13 @@ impl ThreadItem {
             .strip_prefix("\nSender: ")?
             .strip_prefix(author)?
             .strip_prefix("\nPayload:\n")?;
-        if body.trim().is_empty() {
+        let completion_activity_id = match (kind, outcome) {
+            (AgentMailKind::Reply, Some(AgentMailOutcome::Completed { activity_id })) => {
+                Some(activity_id.clone())
+            }
+            _ => None,
+        };
+        if body.trim().is_empty() && completion_activity_id.is_none() {
             return None;
         }
         let (summary, details) = if kind == AgentMailKind::Reply {
@@ -83,6 +101,7 @@ impl ThreadItem {
                 payload: ThreadItemPayload::AgentMail {
                     id: id.to_string(),
                     kind,
+                    completion_activity_id,
                     sender: author.clone(),
                     recipient: recipient.clone(),
                     text: body.to_owned(),

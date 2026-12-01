@@ -1,3 +1,4 @@
+use super::analytics::ToolCallAnalytics;
 use super::*;
 use crate::tools::handlers::multi_agents_spec::create_inspect_agent_tool;
 use codex_app_server_protocol::Thread;
@@ -22,23 +23,49 @@ impl ToolExecutor<ToolInvocation> for Handler {
         Box::pin(async move {
             let args: InspectAgentArgs =
                 parse_arguments(&function_arguments(invocation.payload.clone())?)?;
-            if let Some(recipient) = super::foreign::target(&invocation, &args.target).await? {
-                let thread = recipient
-                    .inspect()
-                    .await
-                    .map_err(|e| collab_v2_agent_error(recipient.id(), e))?;
-                return Ok(boxed_tool_output(InspectAgentResult { thread }));
+            let mut analytics = ToolCallAnalytics::new(&invocation, CollabAgentTool::InspectAgent);
+            let thread =
+                if let Some(recipient) = super::foreign::target(&invocation, &args.target).await? {
+                    analytics.set_receiver(recipient.id());
+                    recipient
+                        .inspect()
+                        .await
+                        .map_err(|e| collab_v2_agent_error(recipient.id(), e))
+                } else {
+                    let target =
+                        resolve_agent_target(&invocation.session, &invocation.turn, &args.target)
+                            .await?;
+                    analytics.set_receiver(target);
+                    invocation
+                        .session
+                        .services
+                        .local_agent_runtime
+                        .read_thread_details(target)
+                        .await
+                        .map_err(|error| collab_v2_agent_error(target, error))
+                };
+            if let Ok(thread) = &thread {
+                let name = codex_protocol::ThreadId::from_string(&thread.id)
+                    .ok()
+                    .and_then(|id| {
+                        invocation
+                            .session
+                            .services
+                            .local_agent_runtime
+                            .ensure_agent_known(id)
+                            .ok()
+                            .and_then(|metadata| metadata.agent_path)
+                    })
+                    .map_or_else(|| args.target.clone(), String::from);
+                emit_collab_observation(
+                    &invocation.session,
+                    &invocation.turn,
+                    analytics.observation(vec![name], None, CollabAgentToolCallStatus::Completed),
+                )
+                .await;
             }
-            let target =
-                resolve_agent_target(&invocation.session, &invocation.turn, &args.target).await?;
-            let thread = invocation
-                .session
-                .services
-                .local_agent_runtime
-                .read_thread_details(target)
-                .await
-                .map_err(|error| collab_v2_agent_error(target, error))?;
-            Ok(boxed_tool_output(InspectAgentResult { thread }))
+            analytics.finish(&thread);
+            thread.map(|thread| boxed_tool_output(InspectAgentResult { thread }))
         })
     }
 }

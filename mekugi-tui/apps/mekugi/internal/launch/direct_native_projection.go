@@ -6,7 +6,6 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,11 +19,11 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
-	"mvdan.cc/sh/v3/syntax"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/livepreview/preview"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const directCommandTailLimit = 3
@@ -180,6 +179,11 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.mu.Lock()
 			threadID := cmp.Or(p.ThreadID, c.mainThread)
 			c.finishSteerTurnLocked(directSteerTurnID{thread: threadID, turn: p.Turn.ID})
+			wait := c.finishAgentWaitsLocked(threadID, p.Turn.ID, p.Turn.Status)
+			elapsed := p.Turn.DurationMS
+			if elapsed != nil && wait.Elapsed > 0 {
+				elapsed = new(max(0, *elapsed-wait.Elapsed.Milliseconds()))
+			}
 			if first, ok := c.firstInputs[threadID]; ok && first.turnID == p.Turn.ID {
 				delete(c.firstInputs, threadID)
 			}
@@ -206,13 +210,13 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			case c.sideThread:
 				if c.sideActiveTurn == "" || c.sideActiveTurn == p.Turn.ID {
 					c.sideActiveTurn = ""
-					c.sideTurnStatus = directFinishedTurnStatus(p.Turn.Status, p.Turn.DurationMS)
+					c.sideTurnStatus = directFinishedTurnStatus(p.Turn.Status, elapsed)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
 			case c.mainThread:
 				if c.activeTurn == "" || c.activeTurn == p.Turn.ID {
 					c.activeTurn = ""
-					c.mainTurnStatus = directFinishedTurnStatus(p.Turn.Status, p.Turn.DurationMS)
+					c.mainTurnStatus = directFinishedTurnStatus(p.Turn.Status, elapsed)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
 			}
@@ -555,9 +559,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "hook/started", "hook/completed":
 		var p struct {
-			ThreadID string          `json:"threadId"`
-			TurnID   string          `json:"turnId"`
-			Run      directHookRun   `json:"run"`
+			ThreadID string        `json:"threadId"`
+			TurnID   string        `json:"turnId"`
+			Run      directHookRun `json:"run"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.Run.ID != "" {
 			c.mu.Lock()
@@ -967,6 +971,7 @@ func (c *directNativeConnection) ensureItemLocked(threadID, turnID, itemID, item
 
 func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns []directWireTurn) {
 	delete(c.threadSkillReads, threadID)
+	delete(c.agentWaits, threadID)
 	preservedSeq := make(map[string]uint64, len(c.items[threadID]))
 	for _, rec := range c.items[threadID] {
 		if rec.id != "" {
@@ -978,6 +983,9 @@ func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns
 	for _, turn := range turns {
 		for _, rawItem := range turn.Items {
 			c.upsertWireItemLocked(threadID, turn.ID, rawItem, true)
+		}
+		if turn.Status != "inProgress" {
+			c.finishAgentWaitsLocked(threadID, turn.ID, turn.Status)
 		}
 		c.projectTurnErrorLocked(threadID, turn.ID, turn.Error)
 	}
@@ -1112,7 +1120,9 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		switch decodeJSONString(fields["kind"]) {
 		case "message":
 			kind = "reply"
-		case "reply":
+		case "assignment":
+			kind = "assignment"
+		case "reply", "failed", "interrupted":
 			kind = "final"
 		default:
 			return itemType
@@ -1121,8 +1131,10 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		kind = "reasoning"
 	case "plan":
 		kind = "plan"
-	case "contextCompaction":
+	case "contextCompaction", "contextResetOutcome":
 		kind = "compaction"
+	case "agentSideQuestion":
+		kind = "progress"
 	case "functionCallOutput":
 		if decodeJSONString(fields["namespace"]) == "functions" &&
 			decodeJSONString(fields["name"]) == "exec" && strings.HasPrefix(itemID, "code-mode-error:") {
@@ -1133,6 +1145,9 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	}
 
 	rec := c.ensureItemLocked(threadID, turnID, itemID, itemType, kind)
+	if itemType == "collabAgentToolCall" && !complete && !rec.waitCompleted.IsZero() {
+		return itemType // A delayed start cannot replace a settled wait.
+	}
 	rec.entry.Kind = kind
 	rec.entry.Live = !complete
 	rec.entry.Running = !complete
@@ -1179,13 +1194,24 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 		refreshProjectedValues(rec)
 	case "agentMail":
+		rec.completionActivityID = decodeJSONString(fields["completionActivityId"])
 		sender := decodeJSONString(fields["sender"])
 		rec.entry.Agent = sender
 		rec.entry.Delivered = true
 		rec.entry.Text = decodeJSONString(fields["text"])
+		recipient := decodeJSONString(fields["recipient"])
+		if kind == "assignment" {
+			rec.entry.Assignment = rec.entry.Text != ""
+			rec.entry.AssignmentTo = recipient
+			rec.entry.AssignmentText = rec.entry.Text
+		}
 		valueKind := "message"
 		if kind == "final" {
 			valueKind = "final"
+			switch mailKind := decodeJSONString(fields["kind"]); mailKind {
+			case "failed", "interrupted":
+				rec.entry.Outcome = mailKind
+			}
 		}
 		rec.entry.Values = []activity.Value{{
 			Content: activityfeed.Content{
@@ -1193,7 +1219,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				Body: textsanitize.MarkdownSource(rec.entry.Text),
 			},
 			From:         sender,
-			To:           decodeJSONString(fields["recipient"]),
+			To:           recipient,
 			Owner:        sender,
 			ReplySummary: textsanitize.MarkdownSource(decodeJSONString(fields["summary"])),
 			ReplyDetails: textsanitize.MarkdownSource(decodeJSONString(fields["details"])),
@@ -1222,12 +1248,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	case "commandExecution":
 		command := decodeJSONString(fields["command"])
 		var display *struct {
-			Script       string                   `json:"script"`
-			Segments     []string                 `json:"segments"`
-			StepKinds    []string                 `json:"stepKinds"`
-			StepSubjects []*string                `json:"stepSubjects"`
+			Script       string                     `json:"script"`
+			Segments     []string                   `json:"segments"`
+			StepKinds    []string                   `json:"stepKinds"`
+			StepSubjects []*string                  `json:"stepSubjects"`
 			StepDetails  []*directCommandStepDetail `json:"stepDetails"`
-			EffectiveCwd string                   `json:"effectiveCwd"`
+			EffectiveCwd string                     `json:"effectiveCwd"`
 		}
 		if raw := fields["display"]; len(raw) > 0 {
 			_ = json.Unmarshal(raw, &display)
@@ -1600,52 +1626,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.entry.Completed = time.Now()
 		}
 	case "collabAgentToolCall":
-		tool := decodeJSONString(fields["tool"])
-		status := decodeJSONString(fields["status"])
-		promptText := decodeJSONString(fields["prompt"])
-		running := status == "inProgress"
-		exited := status != "" && !running
-		failed := status == "failed"
-		label := activity.SourceCode(cmp.Or(tool, "collab"))
-		if promptText != "" {
-			first, _, _ := strings.Cut(strings.TrimSpace(promptText), "\n")
-			if first != "" {
-				label += " · " + textsanitize.Safe(first, false)
-			}
-		}
-		output := formatDirectCollabOutput(promptText, fields["agentsStates"])
-		if output != "" {
-			rec.output = output
-		}
-		tail, tailOmitted := directCommandTail(rec.output)
-		val := activity.Value{
-			Content: activityfeed.Content{
-				Kind:  "op",
-				Verb:  "Tool",
-				Label: label,
-			},
-			Running:     running,
-			Exited:      exited,
-			Failed:      failed,
-			Tail:        tail,
-			TailOmitted: tailOmitted,
-		}
-		if rec.output != "" {
-			val.Output = 1
-			if rec.entry.Outputs == nil {
-				rec.entry.Outputs = map[int]int{}
-			}
-			rec.entry.Outputs[1]++
-		}
-		rec.entry.Values = []activity.Value{val}
-		activity.Identify(rec.entry.Values, rec.entry.Seq)
-		rec.entry.Outcome = status
-		rec.entry.Live = running
-		rec.entry.Running = running
-		rec.entry.OutputComplete = exited
-		if exited && rec.entry.Completed.IsZero() {
-			rec.entry.Completed = time.Now()
-		}
+		c.projectCollabCallLocked(rec, raw, fields)
 	case "webSearch":
 		query := decodeJSONString(fields["query"])
 		var action *struct {
@@ -1732,27 +1713,13 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.entry.Completed = time.Now()
 		}
 	case "subAgentActivity":
-		agentPath := decodeJSONString(fields["agentPath"])
-		assignment := decodeJSONString(fields["assignment"])
-		rec.entry.Assignment = assignment != ""
-		rec.entry.AssignmentTo = agentPath
-		rec.entry.AssignmentText = assignment
-		rec.entry.Text = assignment
-		rec.entry.Values = []activity.Value{{
-			To: agentPath,
-			Content: activityfeed.Content{
-				Kind: "message",
-				Body: assignment,
-			},
-		}}
-		activity.Identify(rec.entry.Values, rec.entry.Seq)
+		c.projectSubAgentLocked(rec, fields)
+	case "agentSideQuestion":
+		c.projectAgentSideQuestionLocked(rec, fields)
 	case "contextCompaction":
-		if complete {
-			delete(c.threadSkillReads, threadID)
-		}
-		rec.entry.ContextBoundary = true
-		rec.entry.Text = "Context compacted"
-		refreshProjectedValues(rec)
+		c.projectCompactionLocked(rec, fields)
+	case "contextResetOutcome":
+		c.projectResetOutcomeLocked(rec, decodeJSONString(fields["status"]), decodeJSONString(fields["diagnostic"]))
 	default:
 		// Render server-owned inline cards and future ThreadItem models directly
 		// from their server-published fields without adding Go backend state.
@@ -2050,9 +2017,9 @@ type directCommandReadTarget struct {
 }
 
 type directCommandStepDetail struct {
-	Type    string                    `json:"type"`
-	Targets jsontext.Value            `json:"targets"`
-	Query   string                    `json:"query"`
+	Type    string         `json:"type"`
+	Targets jsontext.Value `json:"targets"`
+	Query   string         `json:"query"`
 }
 
 func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, workDir string, subject *string, detail *directCommandStepDetail) {
@@ -2328,30 +2295,6 @@ func formatDirectDynamicToolOutput(itemsRaw jsontext.Value) string {
 	for _, item := range items {
 		if item.Text != "" {
 			parts = append(parts, item.Text)
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-func formatDirectCollabOutput(promptText string, statesRaw jsontext.Value) string {
-	var parts []string
-	if trimmed := strings.TrimSpace(promptText); strings.Contains(trimmed, "\n") {
-		parts = append(parts, trimmed)
-	}
-	if len(statesRaw) > 0 && string(statesRaw) != "null" {
-		var states map[string]struct {
-			Status  string `json:"status"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(statesRaw, &states) == nil && len(states) > 0 {
-			for _, id := range slices.Sorted(maps.Keys(states)) {
-				st := states[id]
-				line := id + ": " + cmp.Or(st.Status, "unknown")
-				if st.Message != "" {
-					line += " — " + st.Message
-				}
-				parts = append(parts, line)
-			}
 		}
 	}
 	return strings.Join(parts, "\n")

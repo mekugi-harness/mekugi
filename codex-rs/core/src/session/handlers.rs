@@ -709,8 +709,8 @@ pub(super) async fn submission_loop(
                 }
                 SubmissionOp::Compact { admission, reply } => {
                     let result = match admission {
-                        CompactAdmission::ReplaceAndContinue => {
-                            compact(&sess, sub.id.clone(), None, None, CompactMode::ContinueInterrupted).await
+                        CompactAdmission::ReplaceAndContinue { request_id } => {
+                            compact(&sess, sub.id.clone(), None, request_id, CompactMode::ContinueInterrupted).await
                         }
                         CompactAdmission::IfIdle => {
                             turn_input::start_compact_if_idle(&sess, sub.id.clone()).await

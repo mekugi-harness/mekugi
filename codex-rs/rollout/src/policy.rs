@@ -192,9 +192,16 @@ fn persisted_event_msg(
             && event.kind != SubAgentActivityKind::Completed)
             .then_some(Cow::Borrowed(ev)),
 
+        // A failed manual reset may never produce a compaction item.
+        EventMsg::ContextReset(receipt) => matches!(
+            receipt.status,
+            codex_protocol::protocol::ContextResetStatus::Failed
+                | codex_protocol::protocol::ContextResetStatus::Canceled
+        )
+        .then_some(Cow::Borrowed(ev)),
+
         // Transient, non-durable events.
-        EventMsg::ContextReset(_)
-        | EventMsg::Error(_)
+        EventMsg::Error(_)
         | EventMsg::ThreadQueueChanged(_)
         | EventMsg::GuardianAssessment(_)
         | EventMsg::ExecCommandEnd(_)

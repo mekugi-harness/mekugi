@@ -23,7 +23,17 @@ impl ToolExecutor<ToolInvocation> for Handler {
         Box::pin(async move {
             let mut analytics =
                 ToolCallAnalytics::new(&invocation, CollabAgentTool::InterruptAgent);
+            let session = invocation.session.clone();
+            let turn = invocation.turn.clone();
             let result = handle_interrupt_agent(invocation, &mut analytics).await;
+            if result.is_err() {
+                emit_collab_observation(
+                    &session,
+                    &turn,
+                    analytics.observation(Vec::new(), None, CollabAgentToolCallStatus::Failed),
+                )
+                .await;
+            }
             analytics.finish(&result);
             result.map(boxed_tool_output)
         })

@@ -200,6 +200,10 @@ git diff rust-v0.172.0 HEAD
   preserves inbound plaintext mail for live and resumed transcripts. Progress
   and final replies can attach retained change ranges; delivery receipts
   distinguish what was rendered and sampled in the recipient's context.
+  Collaboration items expose accepted plaintext and assignment direction,
+  wait modes and wake evidence, passive inspection, and delivered result
+  outcomes. Failed or canceled manual resets are retained as outcomes;
+  successful resets continue to use the context compaction item.
 - The [JSON-RPC protocol](codex-rs/app-server-protocol/src/protocol/common.rs)
   adds thread inspection and subtree listing, agent end,
   context-reset cancellation and events, mid-turn `beforeItemId` revert targets

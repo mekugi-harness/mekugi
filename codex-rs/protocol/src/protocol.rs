@@ -2337,9 +2337,21 @@ pub enum AcquiredSource {
     Selection,
 }
 
+/// Harness-only outcome of a terminal message delivered to another agent.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentMailOutcome {
+    Completed { activity_id: String },
+    Failed,
+    Interrupted,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct RawResponseItemEvent {
     pub item: ResponseItem,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_mail_outcome: Option<AgentMailOutcome>,
 }
 
 /// Observer events that a private session forwards without modifying its parent's history.

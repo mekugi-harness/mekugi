@@ -3860,6 +3860,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
     let sender_thread_id = codex_protocol::ThreadId::default();
     let receiver_thread_id = codex_protocol::ThreadId::default();
     let collab_item = TurnItem::CollabAgentToolCall(CollabAgentToolCallItem {
+        observation: None,
         id: "collab-1".to_string(),
         tool: CoreCollabAgentTool::SendInput,
         status: CoreCollabAgentToolCallStatus::Completed,
@@ -3877,6 +3878,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
     assert_eq!(
         ThreadItemPayload::from(collab_item),
         ThreadItemPayload::CollabAgentToolCall {
+            observation: None,
             id: "collab-1".to_string(),
             tool: CollabAgentTool::SendInput,
             status: CollabAgentToolCallStatus::Completed,

@@ -226,6 +226,7 @@ fn without_thread_item_media(mut item: ThreadItemPayload) -> ThreadItemPayload {
         | ThreadItemPayload::Sleep(_)
         | ThreadItemPayload::EnteredReviewMode { .. }
         | ThreadItemPayload::ExitedReviewMode { .. }
+        | ThreadItemPayload::ContextResetOutcome { .. }
         | ThreadItemPayload::ContextCompaction { .. } => {}
     }
     item

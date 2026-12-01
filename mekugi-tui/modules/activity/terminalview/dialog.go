@@ -313,7 +313,7 @@ func (p *Painter) DialogPageTitle(block Block, now time.Time, width int) string 
 	}
 	verb := block.RowVerb()
 	if block.Kind == "compaction" {
-		block.Verb, verb = "", "Context compacted"
+		block.Verb, verb = "", cmp.Or(block.Label, "Context compacted")
 		block.Label = ""
 	}
 	if verb == "" {

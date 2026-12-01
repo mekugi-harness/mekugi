@@ -435,9 +435,9 @@ export function itemToEntry(
       const owner = threadId ?? agent;
       const traffic = {
         started: { kind: "start", from: owner, to: target, detail: "Started" },
-        interacted: { kind: "message", from: owner, to: target, detail: "Messaged" },
+        interacted: { kind: "message", from: owner, to: target, detail: "Contacted" },
+        completed: { kind: "final", from: target, to: owner, detail: "Completed" },
         interrupted: { kind: "interrupted", from: owner, to: target, detail: "Interrupted" },
-        completed: { kind: "final", from: target, to: owner, detail: "Finished" },
       }[item.kind];
       const assignment = item.assignment ?? undefined;
       return {
@@ -457,15 +457,21 @@ export function itemToEntry(
       };
     }
     case "agentMail": {
-      const reply = item.kind === "reply";
+      const traffic = {
+        message: { kind: "message", detail: "Message received" },
+        assignment: { kind: "message", detail: "Assignment received" },
+        reply: { kind: "final", detail: "Reply delivered" },
+        failed: { kind: "error", detail: "Failed" },
+        interrupted: { kind: "interrupted", detail: "Interrupted" },
+      }[item.kind];
       return {
         ...base,
-        kind: reply ? "reply" : "agent",
+        kind: item.kind === "reply" ? "reply" : "agent",
+        outcome: item.kind === "failed" ? "error" : undefined,
         traffic: {
-          kind: reply ? "final" : "message",
+          ...traffic,
           from: item.sender,
           to: item.recipient,
-          detail: reply ? "Reply delivered" : "Message received",
           incoming: true,
         },
         values: [
@@ -480,9 +486,36 @@ export function itemToEntry(
     }
     case "collabAgentToolCall": {
       const from = item.senderThreadId;
-      const [to, ...otherRecipients] = item.receiverThreadIds;
+      const names = item.observation?.agentNames;
+      const recipients = item.receiverThreadIds.map((id, index) => names?.[index] || id);
+      const [to, ...otherRecipients] = recipients;
       const status = item.status;
+      if (item.tool === "listAgents" || item.tool === "inspectAgent") {
+        const count = names?.length;
+        const label =
+          item.tool === "inspectAgent"
+            ? `Inspected ${to ?? "agent"}`
+            : count === undefined
+              ? "Listed agents"
+              : `Listed ${count} ${count === 1 ? "agent" : "agents"}`;
+        return { ...base, kind: "progress", values: [{ kind: "progress", from, body: label }] };
+      }
       if (item.tool === "wait") {
+        const wait = item.observation?.wait;
+        const phase = status === "inProgress" ? "Waiting for" : "Waited for";
+        const label = recipients.length
+          ? wait
+            ? `${phase} ${wait.mode} of`
+            : phase
+          : `${phase} agent activity`;
+        const wake = wait?.wakeReason;
+        const reason = wake
+          ? {
+              agentsReady: "agent results ready",
+              message: "message received",
+              progress: "progress available",
+            }[wake]
+          : undefined;
         return {
           ...base,
           kind: "agent",
@@ -490,13 +523,20 @@ export function itemToEntry(
             {
               kind: "progress",
               from,
-              label: status === "inProgress" ? "Waiting for" : "Waited for",
+              label,
               live: status === "inProgress",
-              waitReason: status === "interrupted" || status === "failed" ? status : undefined,
-              waits: item.receiverThreadIds.map((name) => ({
-                name,
-                status: item.agentsStates[name]?.status,
-              })),
+              waitReason: status === "interrupted" || status === "failed" ? status : reason,
+              waits: item.receiverThreadIds.map((id, index) => {
+                const state = item.agentsStates[id]?.status;
+                const ready = wait?.readyThreadIds.includes(id);
+                return {
+                  name: recipients[index] ?? id,
+                  status:
+                    ready && (!state || state === "running" || state === "pendingInit")
+                      ? "result ready"
+                      : state,
+                };
+              }),
             },
             ...Object.entries(item.agentsStates).flatMap(([name, state]) =>
               state?.message
@@ -522,7 +562,6 @@ export function itemToEntry(
         followupTask: "Follow up",
         closeAgent: "Close",
         interruptAgent: "Interrupt",
-        listAgents: "List agents",
       }[item.tool];
       const body = item.prompt ?? undefined;
       return {
@@ -533,6 +572,21 @@ export function itemToEntry(
         traffic: { kind, from, to, otherRecipients, detail },
       };
     }
+    case "contextResetOutcome":
+      return {
+        ...base,
+        kind: "compaction",
+        text: `Context reset ${item.status}`,
+        outcome: item.status === "failed" ? "error" : undefined,
+        values: [
+          {
+            kind: "compaction",
+            label: `Context reset ${item.status}`,
+            body: item.diagnostic ?? undefined,
+            detailsAvailable: item.diagnostic ? {} : undefined,
+          },
+        ],
+      };
     case "contextCompaction": {
       const reset = item.summaryFree || item.sourceAcquisition?.purpose === "reload";
       const label = live
@@ -654,6 +708,13 @@ export function buildFeed(
   const entries: Record<number, Entry> = {};
   const order: number[] = [];
   let seq = 0;
+  const delivered = new Set<string>();
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      if (item.type === "agentMail" && item.completionActivityId)
+        delivered.add(item.completionActivityId);
+    }
+  }
   const emittedHooks = new Set<string>();
   const emitHook = (record: HookRecord) => {
     if (emittedHooks.has(record.key)) return;
@@ -684,6 +745,7 @@ export function buildFeed(
         emitHook(turnHooks[hookIdx++]);
       }
       const item = turn.items[i];
+      if (item.type === "subAgentActivity" && delivered.has(item.id)) continue;
       const entry = itemToEntry(
         item,
         seq + 1,
@@ -2448,6 +2510,14 @@ export class Stream {
       };
       this.#turns.push(created);
       turn = created;
+    }
+    if (item.type === "contextResetOutcome") {
+      turn.items = turn.items.filter((existing) => {
+        if (existing.type !== "contextCompaction" || !this.#liveItemIds.has(existing.id))
+          return true;
+        this.#liveItemIds.delete(existing.id);
+        return false;
+      });
     }
     const index = turn.items.findIndex((existing) => existing.id === item.id);
     if (index >= 0) turn.items[index] = item;

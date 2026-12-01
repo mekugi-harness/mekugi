@@ -60,16 +60,19 @@ type directPendingServerRequest struct {
 type directItemKey struct{ thread, item string }
 
 type directItemRecord struct {
-	id               string
-	threadID         string
-	turnID           string
-	itemType         string
-	seq              uint64
-	entry            activity.Entry
-	output           string
-	processID        string
-	started          time.Time
-	reasoningSummary []string
+	id                   string
+	threadID             string
+	turnID               string
+	itemType             string
+	seq                  uint64
+	entry                activity.Entry
+	output               string
+	processID            string
+	started              time.Time
+	reasoningSummary     []string
+	waitStarted          time.Time
+	waitCompleted        time.Time
+	completionActivityID string
 }
 
 type directThreadUsage struct {
@@ -261,6 +264,7 @@ type directNativeConnection struct {
 
 	items       map[string][]*directItemRecord
 	itemsByID   map[directItemKey]*directItemRecord
+	agentWaits  map[string]directAgentWaitTurn
 	mainOutput  []activity.OutputResult
 	agentOutput []activity.OutputResult
 
@@ -727,8 +731,13 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 	if input == c.sideThread && c.sideThread != "" {
 		composerStatus, since = c.sideTurnStatus, c.sideTurnSince
 	}
-	if c.activeTurnForLocked(input) != "" {
-		composerStatus = sessionpresentation.Label{Text: "Working", Running: true, Started: since}
+	if turnID := c.activeTurnForLocked(input); turnID != "" {
+		wait := c.agentWaitTimingLocked(input, turnID, since)
+		label := "Working"
+		if !wait.Since.IsZero() {
+			label = "Waiting for agents"
+		}
+		composerStatus = sessionpresentation.Label{Text: label, Running: true, Started: since, Wait: wait}
 	}
 	pending := conversation.PendingView{
 		CanSteer: c.activeTurnForLocked(input) != "" && len(queue.waiting) > 0,
@@ -930,6 +939,7 @@ func (c *directNativeConnection) activeTurnForLocked(threadID string) string {
 
 func (c *directNativeConnection) publicationForThreadLocked(threadID string) *activity.Publication {
 	records := c.items[threadID]
+	delivered := agentActivitiesWithReplies(records)
 	entries := make([]activity.Entry, 0, len(records))
 	var lastSeq uint64
 	if pending, ok := c.firstInputs[threadID]; ok {
@@ -938,6 +948,9 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	}
 	for _, rec := range records {
 		entry := rec.entry
+		if rec.itemType == "subAgentActivity" && delivered[rec.id] {
+			entry.Suppressed = true
+		}
 		entry.Spans = slices.Clone(entry.Spans)
 		entry.Images = slices.Clone(entry.Images)
 		entry.Outputs = maps.Clone(entry.Outputs)
@@ -1000,6 +1013,13 @@ func (c *directNativeConnection) rosterLocked() []activity.AgentRow {
 		agent := &rows[i].Agent
 		if agent.Thread == c.mainThread && c.activeTurn != "" {
 			agent.Responding = true
+		}
+		for _, rec := range slices.Backward(c.agentWaits[agent.Thread].records) {
+			if rec.waitCompleted.IsZero() && rec.entry.Live {
+				wait := rec.entry.Values[0]
+				agent.Waiting, agent.Wait = true, &wait
+				break
+			}
 		}
 		if c.hasPendingRequestForThreadLocked(agent.Thread) {
 			agent.Waiting = true

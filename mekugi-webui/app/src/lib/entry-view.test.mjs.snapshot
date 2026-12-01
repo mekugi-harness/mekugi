@@ -1,0 +1,8 @@
+exports[`native collaboration and reset outcomes render in the transcript 1`] = `
+[
+  "Waited for all of worker: completed, contract · message received",
+  "✉ contract → main Assignment received Review the retained transcript.",
+  "✗ worker → main Failed The review did not finish.",
+  "◉Context reset failed The selection could not be reloaded."
+]
+`;

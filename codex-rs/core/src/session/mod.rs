@@ -5179,7 +5179,14 @@ impl Session {
             .delivery
             .as_ref()
             .and_then(|delivery| delivery.final_capture());
+        let agent_mail_outcome = communication
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.result_outcome());
         let mut envelope = ResponseItemEnvelope::new(response_item);
+        if let Some(outcome) = agent_mail_outcome.clone() {
+            envelope.metadata.get_or_insert_default().agent_mail_outcome = Some(outcome);
+        }
         if let Some(capture) = capture {
             let (context_id, seen) = self.capture_context().await;
             let (text, intervals) = capture.project(&seen).await;
@@ -5272,7 +5279,15 @@ impl Session {
             write.confirm();
         }
         drop(boundary);
-        self.send_raw_response_items(turn_context, &items).await;
+        let [item] = items;
+        self.send_event(
+            turn_context,
+            EventMsg::RawResponseItem(RawResponseItemEvent {
+                item,
+                agent_mail_outcome,
+            }),
+        )
+        .await;
     }
 
     async fn maybe_warn_on_server_model_mismatch(
@@ -5587,7 +5602,10 @@ impl Session {
         for item in items {
             self.send_event(
                 turn_context,
-                EventMsg::RawResponseItem(RawResponseItemEvent { item: item.clone() }),
+                EventMsg::RawResponseItem(RawResponseItemEvent {
+                    item: item.clone(),
+                    agent_mail_outcome: None,
+                }),
             )
             .await;
         }

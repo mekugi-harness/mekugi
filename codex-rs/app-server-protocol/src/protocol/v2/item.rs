@@ -332,6 +332,23 @@ pub struct ThreadItem {
 }
 
 impl ThreadItem {
+    /// Only unsuccessful manual resets need a separate history item.
+    pub fn from_context_reset_outcome(
+        receipt: &codex_protocol::protocol::ContextReset,
+    ) -> Option<Self> {
+        use codex_protocol::protocol::ContextResetStatus;
+        match receipt.status {
+            ContextResetStatus::Accepted | ContextResetStatus::Completed => None,
+            ContextResetStatus::Canceled | ContextResetStatus::Failed => {
+                Some(Self::untimed(ThreadItemPayload::ContextResetOutcome {
+                    id: format!("context-reset:{}", receipt.turn_id),
+                    status: receipt.status,
+                    diagnostic: receipt.diagnostic.clone(),
+                }))
+            }
+        }
+    }
+
     /// Creates an item with no recorded start or completion time.
     pub fn untimed(payload: ThreadItemPayload) -> Self {
         Self {
@@ -545,6 +562,8 @@ pub enum ThreadItemPayload {
         reasoning_effort: Option<ReasoningEffort>,
         /// Last known status of the target agents, when available.
         agents_states: HashMap<String, CollabAgentState>,
+        #[serde(default)]
+        observation: Option<codex_protocol::items::CollabAgentObservation>,
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
@@ -565,6 +584,8 @@ pub enum ThreadItemPayload {
     AgentMail {
         id: String,
         kind: super::AgentMailKind,
+        /// Lifecycle marker superseded by this reply, if the transcript contains it.
+        completion_activity_id: Option<String>,
         sender: String,
         recipient: String,
         /// The retained plaintext, excluding the envelope and attached model context.
@@ -610,6 +631,14 @@ pub enum ThreadItemPayload {
         #[ts(optional)]
         source_acquisition: Option<codex_protocol::protocol::SourceAcquisition>,
     },
+    /// A manual reset that did not complete. Successful resets use ContextCompaction.
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
+    ContextResetOutcome {
+        id: String,
+        status: codex_protocol::protocol::ContextResetStatus,
+        diagnostic: Option<String>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -650,6 +679,7 @@ impl ThreadItemPayload {
             | Self::ImageView { id, .. }
             | Self::EnteredReviewMode { id, .. }
             | Self::ExitedReviewMode { id, .. }
+            | Self::ContextResetOutcome { id, .. }
             | Self::ContextCompaction { id, .. } => id,
             Self::WebSearch(item) => &item.id,
             Self::AgentSideQuestion(item) => &item.id,
@@ -1166,6 +1196,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                     .into_iter()
                     .map(|(thread_id, status)| (thread_id.to_string(), status.into()))
                     .collect(),
+                observation: call.observation,
             },
             CoreTurnItem::SubAgentActivity(activity) => Self::SubAgentActivity {
                 assignment: activity.assignment,
@@ -1331,6 +1362,7 @@ pub enum CollabAgentTool {
     FollowupTask,
     InterruptAgent,
     ListAgents,
+    InspectAgent,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
@@ -1419,6 +1451,7 @@ impl From<CoreCollabAgentTool> for CollabAgentTool {
             CoreCollabAgentTool::FollowupTask => Self::FollowupTask,
             CoreCollabAgentTool::InterruptAgent => Self::InterruptAgent,
             CoreCollabAgentTool::ListAgents => Self::ListAgents,
+            CoreCollabAgentTool::InspectAgent => Self::InspectAgent,
         }
     }
 }

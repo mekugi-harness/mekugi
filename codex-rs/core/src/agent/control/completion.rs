@@ -14,6 +14,7 @@ use crate::session_prefix::format_inter_agent_completion_message;
 use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
 use codex_protocol::items::SubAgentActivityItem;
+use codex_protocol::protocol::AgentMailOutcome;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::InterAgentCommunication;
@@ -50,6 +51,7 @@ impl LocalAgentControl {
             return;
         };
 
+        let activity_id = format!("subagent-completed-{}", outcome.turn_id);
         if matches!(status, AgentStatus::Completed(_))
             && let Some(parent_turn_id) = outcome.parent_turn_id
         {
@@ -79,7 +81,7 @@ impl LocalAgentControl {
                             assignment: None,
                             model: None,
                             reasoning_effort: None,
-                            id: format!("subagent-completed-{}", outcome.turn_id),
+                            id: activity_id.clone(),
                             kind: SubAgentActivityKind::Completed,
                             agent_thread_id: outcome.thread_id,
                             agent_path: child_agent_path.clone(),
@@ -93,7 +95,7 @@ impl LocalAgentControl {
             }
         }
 
-        let message = match (&status, outcome.error_info) {
+        let message = match (&status, &outcome.error_info) {
             (AgentStatus::Errored(error), Some(CodexErrorInfo::TooManyDenials)) => {
                 Some(format_guardian_interruption_message(
                     parent_agent_path.clone(),
@@ -112,6 +114,13 @@ impl LocalAgentControl {
         };
         let mut context =
             AgentCommunicationContext::new(AgentCommunicationKind::Result, outcome.thread_id);
+        context.result_outcome = match (&status, &outcome.error_info) {
+            (AgentStatus::Completed(_), _) => Some(AgentMailOutcome::Completed { activity_id }),
+            (AgentStatus::Errored(_), Some(CodexErrorInfo::TooManyDenials))
+            | (AgentStatus::Shutdown, _) => Some(AgentMailOutcome::Interrupted),
+            (AgentStatus::Errored(_) | AgentStatus::NotFound, _) => Some(AgentMailOutcome::Failed),
+            (AgentStatus::Interrupted | AgentStatus::PendingInit | AgentStatus::Running, _) => None,
+        };
         if let AgentStatus::Completed(answer) = &status {
             context.result_operation = Some(outcome.turn_id.clone());
             let sources = answer

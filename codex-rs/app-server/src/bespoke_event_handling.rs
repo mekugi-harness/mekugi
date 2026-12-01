@@ -1167,9 +1167,24 @@ pub(crate) async fn apply_bespoke_event_handling(
             outgoing.send_server_notification(notification).await;
         }
         EventMsg::ContextReset(receipt) => {
+            let outcome = codex_app_server_protocol::ThreadItem::from_context_reset_outcome(
+                &receipt,
+            )
+            .map(|item| ItemCompletedNotification {
+                thread_id: receipt.thread_id.clone(),
+                turn_id: receipt.turn_id.clone(),
+                completed_at_ms: now_unix_timestamp_ms(),
+                content_token_count: None,
+                item,
+            });
             outgoing
                 .send_server_notification(ServerNotification::ContextReset(receipt))
                 .await;
+            if let Some(outcome) = outcome {
+                outgoing
+                    .send_server_notification(ServerNotification::ItemCompleted(outcome))
+                    .await;
+            }
         }
         EventMsg::ContextCompacted(..) => {
             // Core still fans out this deprecated event for raw-event and rollout compatibility
@@ -1400,6 +1415,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             if let Some((turn_id, item)) =
                 codex_app_server_protocol::ThreadItem::from_delivered_agent_mail(
                     &raw_response_item_event.item,
+                    raw_response_item_event.agent_mail_outcome.as_ref(),
                 )
             {
                 let notification = ItemCompletedNotification {

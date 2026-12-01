@@ -812,6 +812,7 @@ func TestUISnapshotNativeFileChangeDetails(t *testing.T) {
 
 type nativeParitySnapshot struct {
 	t      *testing.T
+	socket string
 	ctx    context.Context
 	server *mockNativeAppServer
 	conn   *directNativeConnection
@@ -827,9 +828,14 @@ func newNativeParitySnapshot(t *testing.T) *nativeParitySnapshot {
 		return jsontext.Value(`{"workspace":"/tmp/ws","changes":[],"files":[]}`)
 	}
 	server.mu.Unlock()
+	return openNativeParitySnapshot(t, server, socket, "")
+}
+
+func openNativeParitySnapshot(t *testing.T, server *mockNativeAppServer, socket, resume string) *nativeParitySnapshot {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
-	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, resume, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -839,7 +845,7 @@ func newNativeParitySnapshot(t *testing.T) *nativeParitySnapshot {
 		t.Fatal(err)
 	}
 	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
-	return &nativeParitySnapshot{t: t, ctx: ctx, server: server, conn: conn, client: nativeClient{
+	return &nativeParitySnapshot{t: t, socket: socket, ctx: ctx, server: server, conn: conn, client: nativeClient{
 		connection: conn, renderer: nativeClientRenderer{views: views, terminal: terminal},
 	}}
 }

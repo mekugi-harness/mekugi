@@ -72,15 +72,31 @@ pub fn project_rollout_line(line: &RolloutLine) -> ThreadHistoryChangeSet {
             }],
             ..Default::default()
         },
-        RolloutItem::ResponseItem(item) => ThreadItem::from_delivered_agent_mail(&item.item)
-            .map(|(turn_id, item)| ThreadHistoryChangeSet {
-                changed_items: vec![ThreadHistoryItemChange {
-                    turn_id: turn_id.to_owned(),
-                    item,
-                }],
-                ..Default::default()
-            })
-            .unwrap_or_default(),
+        RolloutItem::EventMsg(EventMsg::ContextReset(receipt)) => {
+            ThreadItem::from_context_reset_outcome(receipt)
+                .map(|item| ThreadHistoryChangeSet {
+                    changed_items: vec![ThreadHistoryItemChange {
+                        turn_id: receipt.turn_id.clone(),
+                        item,
+                    }],
+                    ..Default::default()
+                })
+                .unwrap_or_default()
+        }
+        RolloutItem::ResponseItem(item) => ThreadItem::from_delivered_agent_mail(
+            &item.item,
+            item.metadata
+                .as_ref()
+                .and_then(|metadata| metadata.agent_mail_outcome.as_ref()),
+        )
+        .map(|(turn_id, item)| ThreadHistoryChangeSet {
+            changed_items: vec![ThreadHistoryItemChange {
+                turn_id: turn_id.to_owned(),
+                item,
+            }],
+            ..Default::default()
+        })
+        .unwrap_or_default(),
         RolloutItem::DynamicToolsUpdated { .. }
         | RolloutItem::SessionMeta(_)
         | RolloutItem::InterAgentCommunication(_)

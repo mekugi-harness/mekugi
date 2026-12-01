@@ -90,6 +90,7 @@ async fn forward_events_filters_private_events_before_blocked_send_is_cancelled(
             .unwrap();
     }
     let visible_msg = EventMsg::RawResponseItem(RawResponseItemEvent {
+        agent_mail_outcome: None,
         item: ResponseItem::CustomToolCall {
             encrypted_content: None,
             id: None,

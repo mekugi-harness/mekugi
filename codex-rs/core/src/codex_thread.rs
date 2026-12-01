@@ -695,11 +695,12 @@ impl CodexThread {
     /// Replaces active work with compaction and permits a successful compact to continue.
     pub async fn compact_and_continue(
         &self,
+        request_id: Option<String>,
         trace: Option<W3cTraceContext>,
     ) -> CodexResult<StartIfIdleSubmission> {
         self.io
             .submit_compact(
-                crate::session::submission::CompactAdmission::ReplaceAndContinue,
+                crate::session::submission::CompactAdmission::ReplaceAndContinue { request_id },
                 trace,
             )
             .await
