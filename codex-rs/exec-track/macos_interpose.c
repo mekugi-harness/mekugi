@@ -90,14 +90,14 @@ static bool git_is_query_or_diagnostic(char *const args[], bool spawn_changes_fd
         // Unlike checkout, these operations confer provenance on descendants.
         return true;
     }
+    if (strcmp(subcommand, "branch") == 0) {
+        return *args && !args[1] && strcmp(*args, "--show-current") == 0;
+    }
     // Even a listing can launch a configured pager on a terminal. Spawn
     // actions can replace stdout before Git inspects it.
     if (!no_pager && (spawn_changes_fds || isatty(STDOUT_FILENO))) return false;
     if (strcmp(subcommand, "clean") == 0) return true;
     if (strcmp(subcommand, "worktree") == 0) return *args && strcmp(*args, "list") == 0;
-    if (strcmp(subcommand, "branch") == 0) {
-        return *args && !args[1] && strcmp(*args, "--show-current") == 0;
-    }
     if (strcmp(subcommand, "config") == 0 && *args) {
         if (in_list(*args, (const char *const[]){"list", "--list", "-l", NULL})) return !args[1];
         return in_list(*args, (const char *const[]){"get", "--get", "--get-all", NULL}) &&

@@ -962,6 +962,9 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
             // A path checkout runs post-checkout even before the first commit.
             for args in [&["init", "-q"][..], &["add", "input"]] {
                 let status = Command::new("/usr/bin/git")
+                    .env_clear()
+                    .env("HOME", &ws)
+                    .env("PATH", "/usr/bin:/bin")
                     .args(args)
                     .current_dir(&ws)
                     .env("GIT_CONFIG_NOSYSTEM", "1")
