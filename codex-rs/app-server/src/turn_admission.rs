@@ -65,6 +65,20 @@ impl TurnAdmission {
             .closed = true;
     }
 
+    pub(crate) fn begin_drain_if_idle(&self, turns_idle: impl FnOnce() -> bool) -> bool {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Check core turn slots with admission held: a new automatic turn cannot
+        // reserve a slot between the inspection and closing the gate.
+        if state.closed || state.active != 0 || !turns_idle() {
+            return false;
+        }
+        state.closed = true;
+        true
+    }
+
     pub(crate) fn subscribe_active(&self) -> watch::Receiver<usize> {
         self.active_tx.subscribe()
     }

@@ -45,7 +45,8 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
     ])
     .await;
     create_config_toml(home.path(), mock.uri(), "never")?;
-    let socket_path = home.path().join("control/server.sock");
+    let socket_path =
+        codex_app_server_transport::app_server_control_socket_path(home.path())?.into_path_buf();
     let recovery_file = daemon_recovery_file_path(home.path());
     std::fs::create_dir_all(recovery_file.parent().context("snapshot parent")?)?;
     std::fs::write(&recovery_file, "invalid JSON")?;
@@ -189,6 +190,145 @@ async fn managed_restart_resumes_loaded_threads_and_goal_without_client() -> Res
 }
 
 #[tokio::test]
+async fn managed_restart_recovers_only_its_socket() -> Result<()> {
+    let home = TempDir::new()?;
+    create_config_toml(home.path(), "http://127.0.0.1:1", "never")?;
+    let legacy = daemon_recovery_file_path(home.path());
+    std::fs::create_dir_all(legacy.parent().context("snapshot parent")?)?;
+    std::fs::write(&legacy, "[]")?;
+    let socket_a = home.path().join("control/a.sock");
+    let socket_b = home.path().join("control/b.sock");
+    let mut server = spawn_server(home.path(), &socket_a)?;
+    let mut client = connect_default_daemon_client(&socket_a).await?;
+    let thread = start_thread(&mut client, /*id*/ 2, json!({})).await?;
+    assert!(legacy.exists());
+    request_shutdown(&server, &socket_a).await?;
+    wait_success(&mut server).await?;
+
+    let mut server = spawn_server(home.path(), &socket_b)?;
+    let mut client = connect_default_daemon_client(&socket_b).await?;
+    let loaded = request(&mut client, /*id*/ 2, "thread/loaded/list", json!({})).await?;
+    assert_eq!(loaded["data"], json!([]));
+    request_shutdown(&server, &socket_b).await?;
+    wait_success(&mut server).await?;
+    assert_eq!(std::fs::read(&legacy)?, b"[]");
+
+    // A different spelling of the same rendezvous directory still owns A.
+    #[cfg(unix)]
+    let socket_a = {
+        let alias = home.path().join("alias");
+        std::os::unix::fs::symlink(home.path().join("control"), &alias)?;
+        alias.join("a.sock")
+    };
+    let mut server = spawn_server(home.path(), &socket_a)?;
+    let mut client = connect_default_daemon_client(&socket_a).await?;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let loaded = request(&mut client, /*id*/ 2, "thread/loaded/list", json!({})).await?;
+            if loaded["data"] == json!([thread.thread.id]) {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    request_shutdown(&server, &socket_a).await?;
+    wait_success(&mut server).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn managed_restart_defers_family_reattachment_to_the_client() -> Result<()> {
+    let home = TempDir::new()?;
+    create_config_toml(home.path(), "http://127.0.0.1:1", "never")?;
+    let socket = home.path().join("control/server.sock");
+    let mut server = spawn_server(home.path(), &socket)?;
+    let mut client = connect_default_daemon_client(&socket).await?;
+    let caller = TempDir::new()?;
+    std::fs::write(
+        caller.path().join("work.config.toml"),
+        "model = 'work-model'",
+    )?;
+    let family = json!({"profile":"work","environment":{"CODEX_HOME":caller.path()}});
+    let profiled = start_thread(
+        &mut client,
+        /*id*/ 2,
+        json!({"cwd":caller.path(),"family":family}),
+    )
+    .await?;
+    assert_eq!(profiled.model, "work-model");
+    let ordinary = start_thread(&mut client, /*id*/ 3, json!({})).await?;
+    request_shutdown(&server, &socket).await?;
+    wait_success(&mut server).await?;
+    let mut successor = spawn_server(home.path(), &socket)?;
+    let mut client = connect_default_daemon_client(&socket).await?;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let loaded = request(&mut client, /*id*/ 4, "thread/loaded/list", json!({})).await?;
+            let ids = loaded["data"].as_array().context("loaded IDs")?;
+            if ids.contains(&json!(ordinary.thread.id)) {
+                assert_eq!(ids, &[json!(ordinary.thread.id)]);
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    let attached = request(
+        &mut client,
+        /*id*/ 5,
+        "thread/resume",
+        json!({"threadId":profiled.thread.id,"family":family}),
+    )
+    .await?;
+    assert_eq!(attached["thread"]["id"], profiled.thread.id);
+    assert_eq!(attached["model"], "work-model");
+    request_shutdown(&successor, &socket).await?;
+    wait_success(&mut successor).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn idle_drain_leaves_connected_clients_usable_then_exits_when_idle() -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    use tokio::io::AsyncWriteExt;
+
+    let home = TempDir::new()?;
+    create_config_toml(home.path(), "http://127.0.0.1:1", "never")?;
+    let socket = home.path().join("control/server.sock");
+    let mut server = spawn_server(home.path(), &socket)?;
+    let mut client = connect_default_daemon_client(&socket).await?;
+    let pid = server.id().context("server pid")?;
+    let drain = async || -> Result<String> {
+        let mut stream = UnixStream::connect(&socket).await?;
+        let request = format!(
+            "POST /daemon/drain-if-idle/{pid} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await?;
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await?;
+        Ok(response)
+    };
+    assert!(drain().await?.starts_with("HTTP/1.1 409"));
+    start_thread(&mut client, /*id*/ 2, json!({})).await?;
+    client.close(None).await?;
+    drop(client);
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let response = drain().await?;
+            if response.starts_with("HTTP/1.1 204") {
+                return Ok::<(), anyhow::Error>(());
+            }
+            anyhow::ensure!(response.starts_with("HTTP/1.1 409"), "{response}");
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    wait_success(&mut server).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn managed_force_shutdown_exits_with_active_work() -> Result<()> {
     let home = TempDir::new()?;
     let (_release_response, response_gate) = oneshot::channel();
@@ -263,7 +403,8 @@ async fn managed_shutdown_skips_nonpersistent_threads_and_tolerates_save_failure
             source,
         )?
     };
-    let socket_path = home.path().join("control/server.sock");
+    let socket_path =
+        codex_app_server_transport::app_server_control_socket_path(home.path())?.into_path_buf();
     let mut server = spawn_server(home.path(), &socket_path)?;
     let mut client = connect_default_daemon_client(&socket_path).await?;
     if matches!(scenario, SnapshotScenario::Ephemeral) {
@@ -331,7 +472,8 @@ async fn managed_shutdown_preserves_admitted_resume() -> Result<()> {
         Some("mock_provider"),
         /*git_info*/ None,
     )?;
-    let socket = home.path().join("control/server.sock");
+    let socket =
+        codex_app_server_transport::app_server_control_socket_path(home.path())?.into_path_buf();
     let mut server = spawn_server(home.path(), &socket)?;
     let mut client = connect_default_daemon_client(&socket).await?;
     client
@@ -481,7 +623,8 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     ])
     .await;
     create_config_toml(home.path(), mock.uri(), "never")?;
-    let socket = home.path().join("control/server.sock");
+    let socket =
+        codex_app_server_transport::app_server_control_socket_path(home.path())?.into_path_buf();
     let mut server = spawn_server(home.path(), &socket)?;
     let mut client = connect_daemon_client(
         &socket,

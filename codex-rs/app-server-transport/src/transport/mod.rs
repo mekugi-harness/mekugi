@@ -67,6 +67,48 @@ pub fn daemon_recovery_file_path(codex_home: &Path) -> PathBuf {
         .join(DAEMON_RECOVERY_FILE_NAME)
 }
 
+/// The default socket retains the home-wide handoff used by earlier daemons.
+pub fn socket_recovery_file_path(
+    codex_home: &Path,
+    socket_path: &Path,
+) -> std::io::Result<PathBuf> {
+    let path = canonical_rendezvous_path(socket_path)?;
+    let default_socket = app_server_control_socket_path(codex_home)?;
+    let default_file = daemon_recovery_file_path(codex_home);
+    if path == canonical_rendezvous_path(default_socket.as_path())? {
+        return Ok(default_file);
+    }
+    Ok(default_file.with_file_name(format!("loaded-threads-{}.json", socket_identity(&path))))
+}
+
+// The advertised socket is a removable symlink on Unix. Its parent and name,
+// not the current symlink target, identify the daemon across restarts.
+fn canonical_rendezvous_path(path: &Path) -> std::io::Result<PathBuf> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "socket path must have a parent",
+        )
+    })?;
+    let name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "socket path must have a filename",
+        )
+    })?;
+    Ok(std::fs::canonicalize(parent)?.join(name))
+}
+
+fn socket_identity(canonical_path: &Path) -> String {
+    use sha2::Digest;
+    use sha2::Sha256;
+
+    format!(
+        "{:x}",
+        Sha256::digest(canonical_path.as_os_str().as_encoded_bytes())
+    )
+}
+
 pub fn app_server_control_socket_path(codex_home: &Path) -> std::io::Result<AbsolutePathBuf> {
     AbsolutePathBuf::from_absolute_path(
         codex_home
@@ -184,6 +226,10 @@ impl FromStr for AppServerTransport {
 pub enum TransportEvent {
     /// Accepted on the managed local control socket, outside JSON-RPC.
     DaemonShutdown,
+    /// Ordered with connection admission so idle-only replacement cannot drain a busy daemon.
+    DrainIfIdle {
+        reply: tokio::sync::oneshot::Sender<bool>,
+    },
     ConnectionOpened {
         connection_id: ConnectionId,
         origin: ConnectionOrigin,

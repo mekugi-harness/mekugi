@@ -773,3 +773,32 @@ func TestConnectorNativeSocketPathUsesCodexHome(t *testing.T) {
 		t.Fatalf("NativeSocketPath() = %q, want %q", got, want)
 	}
 }
+
+func TestConnectorRejectsLocalDaemonStatusEndpoint(t *testing.T) {
+	socket, _ := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/daemon/status" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"pid":1234}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	c, tokenPath := connect(t, socket, "https://ui.example")
+	remote := httptest.NewServer(c)
+	defer remote.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, remote.URL+"/daemon/status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", "https://ui.example")
+	req.Header.Set("Authorization", "Bearer "+readToken(t, tokenPath))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /daemon/status via connector = %d, want 404", resp.StatusCode)
+	}
+}
