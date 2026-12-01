@@ -1,6 +1,6 @@
-└   Created /tmp/ws/new.go                        +3    ━━━━━━━━
-    Deleted /tmp/ws/old.go                        -2    ━━━━━━━━
-    Moved   /tmp/ws/parser.go => /tmp/ws/next.go  +2 -1 ━━━━━━━━
+└   Created new.go                +3    ━━━━━━━━
+    Deleted old.go                -2    ━━━━━━━━
+    Moved   parser.go => next.go  +2 -1 ━━━━━━━━
 
 
 
