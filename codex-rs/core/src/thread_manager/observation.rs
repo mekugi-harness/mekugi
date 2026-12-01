@@ -6,6 +6,56 @@ use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::AgentStatus;
 use futures::StreamExt;
 
+#[derive(PartialEq, Eq)]
+pub(super) struct RolloutVersion {
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    file_id: (u64, u64),
+}
+
+#[tracing::instrument(skip_all)]
+async fn rollout_version(path: &std::path::Path) -> Option<RolloutVersion> {
+    let (selected, metadata) = codex_rollout::existing_rollout_with_metadata(path).await?;
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(RolloutVersion {
+        path: selected,
+        modified: metadata.modified().ok()?,
+        len: metadata.len(),
+        // Migration atomically replaces a rollout while preserving its mtime.
+        #[cfg(unix)]
+        file_id: (metadata.dev(), metadata.ino()),
+    })
+}
+
+pub(super) type RetainedUsageCache =
+    std::sync::Mutex<indexmap::IndexMap<ThreadId, (RolloutVersion, RetainedUsage)>>;
+
+#[derive(Clone)]
+pub(super) struct RetainedUsage {
+    context: Option<(Option<u64>, Option<u64>)>,
+    tokens: Option<codex_app_server_protocol::ThreadTokenUsage>,
+    skills: Vec<String>,
+}
+
+impl RetainedUsage {
+    fn apply(self, view: &mut Thread) {
+        if let Some((tokens, window)) = self.context {
+            view.context_tokens = tokens;
+            view.context_window = window;
+        }
+        view.token_usage = self.tokens;
+        if !self.skills.is_empty() {
+            view.extra = Some(codex_app_server_protocol::ThreadExtra {
+                skills: self.skills,
+                background_terminal_count: None,
+            });
+        }
+    }
+}
+
 /// A live foreign target. Resolving it grants only messages, private questions
 /// and passive inspection, never enrollment, restore or lifecycle control.
 pub(crate) struct ForeignAgent {
@@ -62,9 +112,38 @@ impl ThreadManager {
         if thread.token_usage.is_some() || self.state.get_thread(target).await.is_ok() {
             return;
         }
+        let version = rollout_version(&path).await;
+        if let Some(key) = &version
+            && let Some(summary) = self
+                .state
+                .retained_usage
+                .lock()
+                .expect("retained usage lock")
+                .get(&target)
+                .filter(|(stored, _)| stored == key)
+                .map(|(_, summary)| summary.clone())
+        {
+            summary.apply(thread);
+            return;
+        }
         match codex_rollout::RolloutRecorder::load_usage_rollout_items(&path).await {
             Ok(items) => {
-                apply_retained_usage(thread, target, &items);
+                let (summary, _) = retained_usage(target, &items);
+                if let Some(key) = version
+                    && rollout_version(&path).await.as_ref() == Some(&key)
+                {
+                    const CAPACITY: usize = 256;
+                    let mut cache = self
+                        .state
+                        .retained_usage
+                        .lock()
+                        .expect("retained usage lock");
+                    if cache.len() == CAPACITY && !cache.contains_key(&target) {
+                        cache.shift_remove_index(0);
+                    }
+                    cache.insert(target, (key, summary.clone()));
+                }
+                summary.apply(thread);
                 return;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -445,19 +524,32 @@ fn apply_retained_usage<'a>(
     target: ThreadId,
     items: &'a [codex_history::RolloutItem],
 ) -> Option<&'a codex_protocol::protocol::ThreadSettingsSnapshot> {
+    let (summary, settings) = retained_usage(target, items);
+    summary.apply(view);
+    settings
+}
+
+fn retained_usage(
+    target: ThreadId,
+    items: &[codex_history::RolloutItem],
+) -> (
+    RetainedUsage,
+    Option<&codex_protocol::protocol::ThreadSettingsSnapshot>,
+) {
     let observation = crate::session::usage_metrics::ThreadUsageMetrics::restore(target, items);
-    if let Some(info) = observation.token_info {
-        view.context_tokens = info.last_token_usage.total_tokens.try_into().ok();
-        view.context_window = info
-            .model_context_window
-            .and_then(|window| window.try_into().ok());
-    }
-    view.token_usage = observation.usage.snapshot(observation.token_info.cloned());
-    if !observation.skills.is_empty() {
-        view.extra = Some(codex_app_server_protocol::ThreadExtra {
+    let context = observation.token_info.map(|info| {
+        (
+            info.last_token_usage.total_tokens.try_into().ok(),
+            info.model_context_window
+                .and_then(|window| window.try_into().ok()),
+        )
+    });
+    (
+        RetainedUsage {
+            context,
+            tokens: observation.usage.snapshot(observation.token_info.cloned()),
             skills: observation.skills.into_iter().collect(),
-            background_terminal_count: None,
-        });
-    }
-    observation.settings
+        },
+        observation.settings,
+    )
 }

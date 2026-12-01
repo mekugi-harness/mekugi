@@ -1330,6 +1330,8 @@ pub async fn existing_rollout_path(path: &Path) -> Option<PathBuf> {
     path::existing_rollout_path(path).await
 }
 
+pub use path::existing_rollout_with_metadata;
+
 mod path {
     use std::ffi::OsStr;
     use std::fs::Metadata;
@@ -1379,7 +1381,7 @@ mod path {
     /// Resolves the plain rollout before its compressed sibling and retains the lookup metadata.
     ///
     /// Returning the metadata lets callers inspect the selected file without a second stat.
-    pub(super) async fn existing_rollout_with_metadata(path: &Path) -> Option<(PathBuf, Metadata)> {
+    pub async fn existing_rollout_with_metadata(path: &Path) -> Option<(PathBuf, Metadata)> {
         let path = path.to_path_buf();
         tokio::task::spawn_blocking(move || super::existing_rollout_with_metadata_sync(&path))
             .await
