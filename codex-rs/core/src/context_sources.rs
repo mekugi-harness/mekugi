@@ -14,6 +14,7 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::{AcquiredSource, ReloadSelection, SourceAcquisitionResult};
 use codex_skills_extension::HostSkillsSnapshot;
+use codex_skills_extension::SkillsThreadState;
 use codex_utils_path_uri::PathUri;
 use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
@@ -737,10 +738,29 @@ pub(crate) fn record_user_sources<'a>(
         let selection = ReloadSelection {
             sources: references(message),
         };
-        if let Some(body) =
-            acquire_selection(session, &step, &selection, &cancellation, None).await?
+        let mut acquisitions = Vec::new();
+        if let Some(body) = acquire_selection(
+            session,
+            &step,
+            &selection,
+            &cancellation,
+            Some(&mut acquisitions),
+        )
+        .await?
         {
             record_source_output(session, &step, "attachments", body).await;
+            if let Some(skills) = session
+                .services
+                .thread_extension_data
+                .get::<SkillsThreadState>()
+            {
+                for source in acquisitions.into_iter().filter(|source| source.success) {
+                    if let AcquiredSource::Skill { name } = source.target {
+                        let name = name.split_once('/').map_or(name.as_str(), |(name, _)| name);
+                        skills.record_skill_use(name);
+                    }
+                }
+            }
         }
         Ok(())
     })

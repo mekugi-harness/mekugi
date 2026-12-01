@@ -483,6 +483,14 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         // `base_command` already carries the requested login mode; keep it if setup is unavailable.
         // `hook_command` is the raw script the helper needs to prepend setup inside that same shell.
         let mut command = base_command.to_vec();
+        // Use the same image for PATH and explicit dispatch. The guard may pin
+        // a copy on another filesystem rather than hard-link the app-server.
+        let skill_helper = guard.as_ref().map(|guard| guard.helper.as_path()).or(ctx
+            .step_context
+            .turn
+            .config
+            .codex_self_exe
+            .as_deref());
         let prepared_exec_track = if !environment_is_remote
             && let [_, flag, _, ..] = command.as_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
@@ -491,6 +499,17 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             Some(
                 crate::unified_exec::exec_track::ExecTrackAttachment::prepare_for_shell(
                     &prepared.hook_command,
+                    (cfg!(unix)
+                        && requested_shell.is_posix()
+                        && prepared.hook_command.contains("skills-mgr"))
+                    .then(|| {
+                        ctx.session
+                            .services
+                            .thread_extension_data
+                            .get::<codex_skills_extension::SkillsThreadState>()
+                            .zip(skill_helper)
+                    })
+                    .flatten(),
                     Some(crate::exec_env::session_tmp_path(ctx.session.session_id())),
                     prepared
                         .turn_environment
@@ -516,17 +535,43 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             None
         };
         #[cfg(unix)]
-        let effective_hook_command = if let (Some(guard), [_, flag, script, ..]) =
-            (&guard, command.as_mut_slice())
+        let effective_hook_command = if let [_, flag, script, ..] = command.as_mut_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
         {
-            *script = guard.rewrite(
-                &prepared.hook_command,
-                &ctx.session.thread_id.to_string(),
-                &ctx.call_id,
-                prepared.resolved.shell.is_posix_login(),
-            );
-            script.clone()
+            let receipt = prepared_exec_track
+                .as_ref()
+                .and_then(|track| track.skill_read_receipt_path());
+            let rewritten = if let Some(guard) = &guard {
+                Some(guard.rewrite(
+                    &prepared.hook_command,
+                    &ctx.session.thread_id.to_string(),
+                    &ctx.call_id,
+                    prepared.resolved.shell.is_posix_login(),
+                    receipt,
+                ))
+            } else if let (Some(receipt), Some(helper)) = (receipt, skill_helper) {
+                Some(codex_shell_guard::rewrite_script(
+                    &prepared.hook_command,
+                    &codex_shell_guard::RewriteConfig {
+                        helper_exe: helper,
+                        socket_path: None,
+                        skill_read_receipt: Some(receipt),
+                        vcs_dir: None,
+                        sudo_dir: None,
+                        thread_id: "",
+                        item_id: "",
+                        force_rewrite_bare: false,
+                    },
+                ))
+            } else {
+                None
+            };
+            if let Some(rewritten) = rewritten {
+                *script = rewritten;
+                script.clone()
+            } else {
+                prepared.hook_command.clone()
+            }
         } else {
             prepared.hook_command.clone()
         };

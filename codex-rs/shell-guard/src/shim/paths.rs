@@ -17,9 +17,15 @@ pub(crate) fn same_file(a: &Metadata, b: &Metadata) -> bool {
 /// Preserves caller-selected `argv[0]` (e.g., from `exec -a` or `env --argv0`) when
 /// it differs from the helper executable path.
 pub(crate) fn forwarded_argv0(argv0: &str, target: &str) -> String {
-    if let Ok(self_exe) = std::env::current_exe()
-        && Path::new(argv0) != self_exe.as_path()
-    {
+    if let Ok(self_exe) = std::env::current_exe() {
+        if Path::new(argv0) == self_exe.as_path() {
+            return target.to_owned();
+        }
+        if let Some(login_argv0) = argv0.strip_prefix('-')
+            && Path::new(login_argv0) == self_exe.as_path()
+        {
+            return format!("-{target}");
+        }
         return argv0.to_owned();
     }
     target.to_owned()

@@ -1,5 +1,6 @@
 //! Process-scoped OS shell-write capture bridge for unified exec and user shell.
 
+use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,14 +18,16 @@ use codex_exec_track::shell_write_claim_key;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::FileSystemPermissions;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
+use codex_skills_extension::SkillsThreadState;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::tools::context::ToolChangeNotice;
 use crate::tools::context::tool_change_notice_from_record;
 
-/// Active per-command OS write-observer attachment bound to a single local shell process.
+/// Per-command observations bound to a single local shell process.
 pub(crate) struct ExecTrackAttachment {
     observer: Option<WriteObserverSession>,
+    skill_reads: Option<SkillReadReceipt>,
     store_dir: PathBuf,
     workspace_root: PathBuf,
     session_tmp: Option<PathBuf>,
@@ -39,11 +42,58 @@ pub(crate) struct ExecTrackAttachment {
     pending_notice: Mutex<Option<ToolChangeNotice>>,
 }
 
+struct SkillReadReceipt {
+    file: tempfile::NamedTempFile,
+    dir: tempfile::TempDir,
+    skills: Arc<SkillsThreadState>,
+}
+
+impl SkillReadReceipt {
+    fn prepare(
+        session_tmp: &Path,
+        skills: Arc<SkillsThreadState>,
+        #[cfg_attr(not(unix), expect(unused_variables))] helper: &Path,
+    ) -> std::io::Result<Self> {
+        let dir = tempfile::tempdir_in(session_tmp.canonicalize()?)?;
+        let file = tempfile::NamedTempFile::new_in(dir.path())?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(helper, dir.path().join("skills-mgr"))?;
+        Ok(Self { file, dir, skills })
+    }
+
+    fn record(&self) {
+        let mut bytes = Vec::new();
+        if self
+            .file
+            .as_file()
+            .take(64 * 1024)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return;
+        }
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            let Some(line) = line.strip_suffix(b"\n") else {
+                break;
+            };
+            if let Ok(name) = std::str::from_utf8(line)
+                && !name.is_empty()
+                && name.len() <= 256
+                && !name.starts_with('-')
+                && !name.contains(|ch: char| ch.is_control() || ch == '/')
+            {
+                self.skills.record_skill_use(name);
+            }
+        }
+    }
+}
+
 impl ExecTrackAttachment {
-    /// Start a per-command process-scoped write observer for an agent shell call.
+    /// Prepare write capture and optional skill-use reporting for an agent shell call.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_for_shell(
         authored_script: &str,
+        skill_observation: Option<(Arc<SkillsThreadState>, &Path)>,
         session_tmp: Option<PathBuf>,
         workspace_root: PathBuf,
         read_policy: Option<(FileSystemSandboxPolicy, PathBuf)>,
@@ -56,6 +106,9 @@ impl ExecTrackAttachment {
         let author = ChangeAuthor::from_thread_id(&thread_id);
         Self::prepare_with_author(
             authored_script,
+            skill_observation.and_then(|(skills, helper)| {
+                SkillReadReceipt::prepare(session_tmp.as_deref()?, skills, helper).ok()
+            }),
             session_tmp,
             workspace_root,
             read_policy,
@@ -84,6 +137,7 @@ impl ExecTrackAttachment {
     ) -> Arc<Self> {
         Self::prepare_with_author(
             authored_script,
+            None,
             session_tmp,
             workspace_root,
             None,
@@ -100,6 +154,7 @@ impl ExecTrackAttachment {
     #[allow(clippy::too_many_arguments)]
     fn prepare_with_author(
         authored_script: &str,
+        skill_reads: Option<SkillReadReceipt>,
         session_tmp: Option<PathBuf>,
         workspace_root: PathBuf,
         read_policy: Option<(FileSystemSandboxPolicy, PathBuf)>,
@@ -111,10 +166,18 @@ impl ExecTrackAttachment {
         call_id: String,
         source_kind: ChangeSourceKind,
     ) -> Arc<Self> {
+        let receipt_dir = skill_reads
+            .as_ref()
+            .map(|receipt| receipt.dir.path().to_owned());
         let observer = match WriteObserverSession::start_with_workspace(
             call_id.clone(),
             Some(workspace_root.clone()),
-            move |path| Self::can_read_path(&read_policy, path),
+            move |path| {
+                !receipt_dir
+                    .as_ref()
+                    .is_some_and(|dir| path.starts_with(dir))
+                    && Self::can_read_path(&read_policy, path)
+            },
         ) {
             Ok(obs) => Some(obs),
             Err(err) => {
@@ -125,6 +188,7 @@ impl ExecTrackAttachment {
 
         Arc::new(Self {
             observer,
+            skill_reads,
             store_dir,
             workspace_root,
             session_tmp,
@@ -149,18 +213,30 @@ impl ExecTrackAttachment {
         self.observer.as_ref()?.wrap_command(argv, self_exe)
     }
 
-    /// Filesystem permissions granting sandboxed commands read/write access to
-    /// the private per-invocation observer directory (Unix socket / macOS dylib).
+    /// Grant sandboxed commands access to their private observation resources.
     pub(crate) fn additional_permissions(&self) -> Option<AdditionalPermissionProfile> {
-        let dir = self.observer.as_ref()?.dir_path();
-        let abs = AbsolutePathBuf::from_absolute_path(dir).ok()?;
+        let paths = self
+            .observer
+            .as_ref()
+            .map(WriteObserverSession::dir_path)
+            .into_iter()
+            .chain(self.skill_reads.as_ref().map(|receipt| receipt.dir.path()))
+            .filter_map(|path| AbsolutePathBuf::from_absolute_path(path).ok())
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            return None;
+        }
         Some(AdditionalPermissionProfile {
             file_system: Some(FileSystemPermissions::from_read_write_roots(
-                Some(vec![abs.clone()]),
-                Some(vec![abs]),
+                Some(paths.clone()),
+                Some(paths),
             )),
             ..Default::default()
         })
+    }
+
+    pub(crate) fn skill_read_receipt_path(&self) -> Option<&Path> {
+        self.skill_reads.as_ref().map(|receipt| receipt.file.path())
     }
 
     /// Stop the observer background thread on early abort or drop.
@@ -174,6 +250,9 @@ impl ExecTrackAttachment {
     pub(crate) fn settle_once(&self, host_exit_code: Option<i32>) {
         if self.settled.set(()).is_err() {
             return;
+        }
+        if let Some(receipt) = &self.skill_reads {
+            receipt.record();
         }
         let Some(observer) = &self.observer else {
             return;

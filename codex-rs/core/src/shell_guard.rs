@@ -49,7 +49,7 @@ pub(crate) struct GuardLaunch {
     pub(crate) socket: PathBuf,
     pub(crate) vcs_dir: PathBuf,
     pub(crate) sudo_dir: PathBuf,
-    helper: PathBuf,
+    pub(crate) helper: PathBuf,
 }
 
 impl GuardLaunch {
@@ -87,12 +87,14 @@ impl GuardLaunch {
         thread_id: &str,
         item_id: &str,
         login: bool,
+        skill_read_receipt: Option<&Path>,
     ) -> String {
         let script = codex_shell_guard::rewrite_script(
             script,
             &codex_shell_guard::RewriteConfig {
                 helper_exe: &self.helper,
-                socket_path: &self.socket,
+                socket_path: Some(&self.socket),
+                skill_read_receipt,
                 vcs_dir: Some(&self.vcs_dir),
                 sudo_dir: Some(&self.sudo_dir),
                 thread_id,

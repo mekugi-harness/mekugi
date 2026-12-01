@@ -61,6 +61,13 @@ impl From<DetectedShell> for Shell {
 }
 
 impl Shell {
+    pub(crate) fn is_posix(&self) -> bool {
+        matches!(
+            self.shell_type,
+            ShellType::Bash | ShellType::Zsh | ShellType::Sh
+        )
+    }
+
     pub(crate) fn from_environment_shell_info(shell_info: ShellInfo) -> anyhow::Result<Self> {
         let shell_type = match shell_info.name.as_str() {
             "zsh" => ShellType::Zsh,
@@ -87,11 +94,7 @@ pub(crate) struct ShellInvocation {
 
 impl ShellInvocation {
     pub(crate) fn is_posix_login(&self) -> bool {
-        self.use_login_shell
-            && matches!(
-                self.shell.shell_type,
-                ShellType::Bash | ShellType::Zsh | ShellType::Sh
-            )
+        self.use_login_shell && self.shell.is_posix()
     }
 
     /// Builds launch arguments that try to restore the executor's directories to `PATH`

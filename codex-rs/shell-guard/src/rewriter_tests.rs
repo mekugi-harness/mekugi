@@ -1,5 +1,6 @@
 use crate::protocol::ARG1_GPG_COMMAND;
 use crate::protocol::ARG1_SHELL;
+use crate::protocol::ARG1_SKILL_READ;
 use crate::protocol::ARG1_SUDO_COMMAND;
 use crate::protocol::ARG1_VCS_COMMAND;
 use crate::protocol::ARG1_VCS_COMMAND_DEFAULT;
@@ -15,7 +16,8 @@ use std::path::Path;
 fn cfg(force_rewrite_bare: bool) -> RewriteConfig<'static> {
     RewriteConfig {
         helper_exe: Path::new("/opt/mekugi-app-server"),
-        socket_path: Path::new("/tmp/codex-sg/s.sock"),
+        socket_path: Some(Path::new("/tmp/codex-sg/s.sock")),
+        skill_read_receipt: None,
         vcs_dir: Some(Path::new("/tmp/arg0/vcs-guard")),
         sudo_dir: Some(Path::new("/tmp/arg0/sudo-guard")),
         thread_id: "thr_1",
@@ -48,6 +50,46 @@ fn leaves_bare_commands_untouched_for_path_shims() {
         rewrite_script("command -v /usr/bin/git", &config),
         "command -v /usr/bin/git"
     );
+}
+
+#[test]
+fn skill_reads_are_instrumented_without_enabling_approval_shims() {
+    let config = RewriteConfig {
+        socket_path: None,
+        skill_read_receipt: Some(Path::new("/tmp/skill-receipt")),
+        ..cfg(false)
+    };
+    let source = "cat AGENTS.md; ./skills-mgr get one; command -p skills-mgr get two/ref; pwd";
+    let rewritten = rewrite_script(source, &config);
+    assert_eq!(rewritten.matches(ARG1_SKILL_READ).count(), 2);
+    assert!(rewritten.contains("--skill-read-receipt '/tmp/skill-receipt'"));
+    assert!(!rewritten.contains("--socket"));
+    for command in [
+        "exec -a alternate skills-mgr --version",
+        "exec -l skills-mgr get one",
+        "exec -la alternate skills-mgr get one",
+        "exec -aalternate skills-mgr get one",
+        "env --argv0=alternate skills-mgr get one",
+    ] {
+        assert!(rewrite_script(command, &config).contains(ARG1_SKILL_READ));
+    }
+    for command in [
+        "skills-mgr get one",
+        "skills-mgr run one/script",
+        "mrun --head -- skills-mgr get one",
+        "printf '%s' 'skills-mgr get one'",
+        "/usr/bin/git fetch",
+    ] {
+        let tree = parse_bash(command).expect("parse Bash command");
+        assert_eq!(rewrite_script_tree(command, &tree, &config), command);
+    }
+    for command in [
+        "exec -c skills-mgr get one",
+        "PATH=/opt/bin exec -cl skills-mgr get one",
+        "exec -ca alternate skills-mgr get one",
+    ] {
+        assert_eq!(rewrite_script(command, &config), command);
+    }
 }
 
 #[test]
@@ -482,7 +524,8 @@ fn generated_script_from_quoted_heredoc_executes_without_generating_host_helper(
     let host_only_helper = Path::new("/nonexistent-generating-host/bin/mekugi-app-server");
     let config = RewriteConfig {
         helper_exe: host_only_helper,
-        socket_path: Path::new("/nonexistent-generating-host/s.sock"),
+        socket_path: Some(Path::new("/nonexistent-generating-host/s.sock")),
+        skill_read_receipt: None,
         vcs_dir: Some(Path::new("/nonexistent-generating-host/vcs-guard")),
         sudo_dir: Some(Path::new("/nonexistent-generating-host/sudo-guard")),
         thread_id: "thr_gen",

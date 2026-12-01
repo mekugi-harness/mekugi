@@ -135,6 +135,7 @@ test-host:
     {{ just }} _test-env mekugi-app-server --version
     set -- TestAppServerSteerAndQueueNativeCodex \
         TestAppServerNativeMRunAndPTY \
+        TestAppServerNativeLoadedSkills \
         TestMChangesNestedNativeCodexE2E \
         TestAppServerExecTrackNativeCodex \
         TestAppServerExecTrackNativeCodexDash \

@@ -2,6 +2,7 @@ mod client;
 mod gpg;
 mod paths;
 mod shell;
+mod skill_read;
 mod sudo;
 mod vcs;
 
@@ -10,12 +11,15 @@ use crate::protocol::ARG1_GPG_COMMAND_DEFAULT;
 use crate::protocol::ARG1_GPG_RUN;
 use crate::protocol::ARG1_SHELL;
 use crate::protocol::ARG1_SHELL_DEFAULT;
+use crate::protocol::ARG1_SKILL_READ;
+use crate::protocol::ARG1_SKILL_READ_DEFAULT;
 use crate::protocol::ARG1_SUDO_COMMAND;
 use crate::protocol::ARG1_SUDO_COMMAND_DEFAULT;
 use crate::protocol::ARG1_VCS_COMMAND;
 use crate::protocol::ARG1_VCS_COMMAND_DEFAULT;
 use crate::protocol::ASKPASS_NAME;
 use crate::protocol::ITEM_ID_ENV_VAR;
+use crate::protocol::SKILL_READ_RECEIPT_ENV_VAR;
 use crate::protocol::SOCKET_ENV_VAR;
 use crate::protocol::SUDO_DIR_ENV_VAR;
 use crate::protocol::THREAD_ID_ENV_VAR;
@@ -33,6 +37,7 @@ pub(crate) struct ShimContext {
     pub sudo_dir: Option<PathBuf>,
     pub thread_id: String,
     pub item_id: String,
+    pub skill_read_receipt: Option<PathBuf>,
 }
 
 impl ShimContext {
@@ -49,6 +54,9 @@ impl ShimContext {
                 .map(PathBuf::from),
             thread_id: std::env::var(THREAD_ID_ENV_VAR).unwrap_or_default(),
             item_id: std::env::var(ITEM_ID_ENV_VAR).unwrap_or_default(),
+            skill_read_receipt: std::env::var_os(SKILL_READ_RECEIPT_ENV_VAR)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
         }
     }
 }
@@ -102,6 +110,15 @@ pub fn try_dispatch_arg0() -> Option<i32> {
                 ExplicitMode::Shell { default_path },
             ));
         }
+        ARG1_SKILL_READ | ARG1_SKILL_READ_DEFAULT => {
+            return Some(dispatch_explicit(
+                &argv0,
+                &args[2..],
+                ExplicitMode::SkillRead {
+                    default_path: argv1 == ARG1_SKILL_READ_DEFAULT,
+                },
+            ));
+        }
         _ => {}
     }
 
@@ -111,6 +128,15 @@ pub fn try_dispatch_arg0() -> Option<i32> {
         .unwrap_or("");
     let rest = &args[1..];
 
+    if exe_name == "skills-mgr" {
+        return Some(skill_read::run_skill_read(
+            &ShimContext::from_env(),
+            "skills-mgr",
+            &argv0,
+            /*default_path*/ false,
+            rest,
+        ));
+    }
     if exe_name == ASKPASS_NAME {
         return Some(sudo::run_askpass());
     }
@@ -150,6 +176,7 @@ enum ExplicitMode {
     Sudo { default_path: bool },
     Gpg { default_path: bool },
     Shell { default_path: bool },
+    SkillRead { default_path: bool },
 }
 
 fn dispatch_explicit(argv0: &str, raw_args: &[OsString], mode: ExplicitMode) -> i32 {
@@ -158,6 +185,10 @@ fn dispatch_explicit(argv0: &str, raw_args: &[OsString], mode: ExplicitMode) -> 
     while i < raw_args.len() {
         let flag = raw_args[i].to_string_lossy();
         match flag.as_ref() {
+            "--skill-read-receipt" if i + 1 < raw_args.len() => {
+                ctx.skill_read_receipt = Some(PathBuf::from(&raw_args[i + 1]));
+                i += 2;
+            }
             "--" => {
                 i += 1;
                 break;
@@ -209,6 +240,9 @@ fn dispatch_explicit(argv0: &str, raw_args: &[OsString], mode: ExplicitMode) -> 
         }
         ExplicitMode::Shell { default_path } => {
             shell::run_shell(&ctx, target, &forwarded, default_path, target_args)
+        }
+        ExplicitMode::SkillRead { default_path } => {
+            skill_read::run_skill_read(&ctx, target, &forwarded, default_path, target_args)
         }
     }
 }

@@ -5,6 +5,8 @@ use crate::rewriter::shell_payload;
 use crate::shim::ShimContext;
 use crate::shim::paths::guard_environment;
 use crate::shim::paths::guard_paths;
+use crate::shim::skill_read::path_without_shim;
+use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -41,7 +43,7 @@ pub(crate) fn run_shell(
 
     let mut forwarded_args = args.to_vec();
     if let Some(idx) = shell_payload(args)
-        && let Some(socket_path) = ctx.socket_path.as_deref()
+        && (ctx.socket_path.is_some() || ctx.skill_read_receipt.is_some())
     {
         // If guard dirs are not currently on PATH (e.g., inside `env -i sh -c '...'`),
         // force rewriting bare guarded commands inside the nested payload without
@@ -50,7 +52,8 @@ pub(crate) fn run_shell(
             !path_has_guard_dirs(ctx.vcs_dir.as_deref(), ctx.sudo_dir.as_deref());
         let rewrite_cfg = RewriteConfig {
             helper_exe: &helper,
-            socket_path,
+            socket_path: ctx.socket_path.as_deref(),
+            skill_read_receipt: ctx.skill_read_receipt.as_deref(),
             vcs_dir: ctx.vcs_dir.as_deref(),
             sudo_dir: ctx.sudo_dir.as_deref(),
             thread_id: &ctx.thread_id,
@@ -64,7 +67,15 @@ pub(crate) fn run_shell(
         forwarded_args[idx] = rewrite_script(script, &rewrite_cfg).into();
     }
 
-    let environment = guard_environment(&real);
+    let mut environment = guard_environment(&real);
+    // The nested payload decides whether its own PATH can carry the shim.
+    if let Some((_, path)) = environment
+        .iter_mut()
+        .find(|(key, _)| key == OsStr::new("PATH"))
+        && let Some(without_shim) = path_without_shim(ctx, path)
+    {
+        *path = without_shim;
+    }
     let mut cmd = Command::new(&real);
     cmd.arg0(argv0)
         .args(&forwarded_args)

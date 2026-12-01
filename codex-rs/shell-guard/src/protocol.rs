@@ -38,6 +38,7 @@ pub const VCS_DIR_ENV_VAR: &str = "CODEX_SHELL_GUARD_VCS_DIR";
 pub const SUDO_COMMAND_ENV_VAR: &str = "CODEX_SHELL_GUARD_SUDO_COMMAND";
 pub const THREAD_ID_ENV_VAR: &str = "CODEX_THREAD_ID";
 pub const ITEM_ID_ENV_VAR: &str = "CODEX_TOOL_CALL_ID";
+pub const SKILL_READ_RECEIPT_ENV_VAR: &str = "CODEX_SKILL_READ_RECEIPT";
 
 /// Internal `argv[1]` flags used by the minimal AST rewriter and GPG supervisor.
 pub const ARG1_VCS_COMMAND: &str = "--codex-shell-guard-vcs";
@@ -49,6 +50,8 @@ pub const ARG1_GPG_COMMAND_DEFAULT: &str = "--codex-shell-guard-gpg-default";
 pub const ARG1_GPG_RUN: &str = "--codex-shell-guard-gpg-run";
 pub const ARG1_SHELL: &str = "--codex-shell-guard-shell";
 pub const ARG1_SHELL_DEFAULT: &str = "--codex-shell-guard-shell-default";
+pub const ARG1_SKILL_READ: &str = "--codex-shell-skill-read";
+pub const ARG1_SKILL_READ_DEFAULT: &str = "--codex-shell-skill-read-default";
 
 /// Classification of a shim request sent over the session-private Unix socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

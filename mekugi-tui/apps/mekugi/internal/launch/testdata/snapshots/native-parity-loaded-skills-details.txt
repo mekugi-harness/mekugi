@@ -1,9 +1,9 @@
-├ Skill review-pr/references/check.md
-│       checker
-├ Skill missing · exit 1
-└ Skill run only-script/example.sh
-
-
+├ Read    /installed/checker/SKILL.md
+├ Ran     pwd
+├ Skill   missing · exit 1
+├ Skill   run only-script/example.sh
+├ Ran     skills-mgr get masked; pwd
+└ Ran     exit 0 && skills-mgr get skipped
   ── Skills ───────────────────────────────────────────────────────────────────────────────────────── [×] ──  
                                                                                                               
   • review-pr                                                                                                 

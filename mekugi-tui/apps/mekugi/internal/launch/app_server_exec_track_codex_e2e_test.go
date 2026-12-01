@@ -3,11 +3,13 @@
 package launch
 
 import (
+	"bytes"
 	"crypto/sha256"
 	json "encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,6 +49,112 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(
 		codexArgs:      []string{"-c", `sandbox_mode="danger-full-access"`},
 		completedText:  provider.finalText,
 	})
+}
+
+func TestAppServerNativeLoadedSkills(t *testing.T) {
+	bash := execTrackShellExecutable(t, "bash")
+	workspace := t.TempDir()
+	writeHostFixture(t, filepath.Join(workspace, "AGENTS.md"), "Fixture guidance.\n", 0600)
+	typedSkill := filepath.Join(workspace, ".agents", "skills", "typed-fixture")
+	if err := os.MkdirAll(typedSkill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostFixture(t, filepath.Join(typedSkill, "SKILL.md"),
+		"---\nname: typed-fixture\ndescription: Fixture skill\n---\nInstructions\n", 0600)
+	writeHostFixture(t, filepath.Join(typedSkill, "guide.md"), "retained fixture reference", 0600)
+	writeHostFixture(t, filepath.Join(workspace, ".skills-mgr.json"),
+		`{"schema_revision":1,"skills":{"typed-fixture":true}}`, 0600)
+	bashEnv := filepath.Join(workspace, "bash-env")
+	writeHostFixture(t, bashEnv, "if shopt -q login_shell; then export PATH="+
+		quoteShellWord(workspace)+":\"$PATH\"; fi\n", 0600)
+	argv0Bin := filepath.Join(workspace, "argv0-bin")
+	if err := os.Mkdir(argv0Bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bash, filepath.Join(argv0Bin, "skills-mgr")); err != nil {
+		t.Fatal(err)
+	}
+	nameProbe := ` skills-mgr --noprofile --norc -c 'printf "manager argv0: %s, probe: %s\n" "$0" "${MEKUGI_ARGV0_PROBE-unset}"'`
+	argv0Path := "PATH=" + quoteShellWord(argv0Bin)
+	customArgv0 := argv0Path + " exec -a alternate" + nameProbe
+	cleanArgv0 := "MEKUGI_ARGV0_PROBE=present " + argv0Path + " exec -cl" + nameProbe
+	writeHostFixture(t, filepath.Join(workspace, "skills-mgr"), `#!/bin/sh
+case "$1:$2" in
+    --version:) printf 'skill manager version reached\n' ;;
+    get:middle|get:tail) printf 'loaded fixture %s\n' "$2" ;;
+    get:skipped) printf 'unexpected skipped read\n' ;;
+    get:interrupted) printf 'interrupt ready\n'; read -r value ;;
+    *) printf 'missing fixture %s\n' "$2" >&2; exit 1 ;;
+esac
+`, 0700)
+	var typedReferenceSeen bool
+	provider := &toolFrontendCodexProvider{
+		program: fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
+for (const [index, cmd] of [
+  "cat AGENTS.md; skills-mgr get middle; pwd",
+  "cd .; cat AGENTS.md; mrun -n 12 --head -- skills-mgr get tail",
+  "./skills-mgr get missing; pwd",
+  "mrun -n 12 --head -- skills-mgr get wrapped-missing; pwd",
+  "exit 0 && skills-mgr get skipped",
+  "PATH=/nonexistent; skills-mgr() { printf 'shell function reached\\n'; }; skills-mgr get function-only; pwd",
+].entries()) {
+  const result = await tools.exec_command({cmd,shell:%s,login:index===0});
+  if (result.exit_code !== 0) throw new Error(JSON.stringify(result));
+  text(result.output);
+}
+for (const [cmd, expected] of [
+  ["exec -a alternate skills-mgr --version", "skill manager version reached"],
+  ["exec -c skills-mgr --version", "skill manager version reached"],
+  ["bash -c 'exec -c skills-mgr --version'", "skill manager version reached"],
+  [%s, "manager argv0: alternate, probe: unset"],
+  [%s, "manager argv0: -skills-mgr, probe: unset"],
+]) {
+  const result = await tools.exec_command({cmd,shell:%s,login:false});
+  if (result.exit_code !== 0 || !result.output.includes(expected)) {
+    throw new Error("unexpected dispatch for " + cmd + ": " + JSON.stringify(result));
+  }
+}
+const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true,yield_time_ms:1000});
+if (typeof running.session_id !== "number" || !running.output.includes("interrupt ready")) {
+  throw new Error(JSON.stringify(running));
+}
+const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003",yield_time_ms:5000});
+if (typeof stopped.session_id === "number" || stopped.exit_code === 0) throw new Error(JSON.stringify(stopped));
+text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(customArgv0),
+			e2eMustMarshalJSON(cleanArgv0), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
+		expected: []string{"loaded fixture middle", "loaded fixture tail", "missing fixture missing",
+			"missing fixture wrapped-missing", "shell function reached", "skill read interrupted"},
+		finalText: "Both managed skill reads completed.",
+		observeRequest: func(body []byte, _ http.Header) error {
+			typedReferenceSeen = typedReferenceSeen ||
+				bytes.Contains(body, []byte("Read $typed-fixture/guide.md")) &&
+					bytes.Contains(body, []byte("retained fixture reference"))
+			return nil
+		},
+	}
+	runAppServerPreviewWith(t, provider, nil, appServerPreview{
+		managedRuntime: true,
+		workspace:      workspace,
+		environment:    []string{"SHELL=" + bash},
+		codexArgs: []string{"-c", `sandbox_mode="workspace-write"`,
+			"-c", `approval_policy="never"`,
+			"-c", fmt.Sprintf(`shell_environment_policy.set.BASH_ENV=%q`, bashEnv),
+			"-c", fmt.Sprintf(`shell_environment_policy.set.PATH=%q`, workspace+":"+execTrackPath()),
+			"-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, workspace)},
+		completedText: provider.finalText,
+		afterPrompt: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {
+			await("2 loaded skills")
+			if _, err := io.WriteString(outer, "Read $typed-fixture/guide.md and $missing-fixture.\r"); err != nil {
+				t.Fatal(err)
+			}
+			await("3 loaded skills")
+		},
+	})
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if !typedReferenceSeen {
+		t.Fatal("typed skill reference missing from model input")
+	}
 }
 
 func TestAppServerExecTrackNativeCodex(t *testing.T) {
