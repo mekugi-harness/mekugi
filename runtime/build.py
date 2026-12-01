@@ -2,6 +2,7 @@
 """Check, build, test and package the native runtime without installing it."""
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -14,6 +15,38 @@ import tarfile
 
 CODEX = Path(__file__).resolve().parent.parent
 RUST = CODEX / "codex-rs"
+STAGED_IDENTITY_FILE = ".staged-identity"
+STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "third_party/v8", "runtime/build.py")
+
+
+def staging_identity(profile: str, target: str) -> str:
+    digest = hashlib.sha256()
+    digest.update(f"{profile}\0{target}\0".encode())
+    digest.update(
+        subprocess.check_output(
+            ["git", "ls-tree", "-rz", "HEAD", "--", *STAGED_IDENTITY_ROOTS], cwd=CODEX
+        )
+    )
+    digest.update(b"\0diff\0")
+    digest.update(
+        subprocess.check_output(
+            ["git", "diff", "--binary", "HEAD", "--", *STAGED_IDENTITY_ROOTS], cwd=CODEX
+        )
+    )
+    untracked = subprocess.check_output(
+        [
+            "git", "ls-files", "--others", "--exclude-standard", "-z", "--",
+            *STAGED_IDENTITY_ROOTS,
+        ],
+        cwd=CODEX,
+    ).split(b"\0")[:-1]
+    digest.update(b"\0untracked\0")
+    for rel in sorted(untracked):
+        digest.update(rel + b"\0")
+        path = CODEX / rel.decode("utf-8", errors="surrogateescape")
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def run(args, env):
@@ -85,6 +118,13 @@ def main():
             raise RuntimeError(
                 f"cannot reuse staged native runtime in {output}: missing {', '.join(missing)}"
             )
+        stamp_path = output / STAGED_IDENTITY_FILE
+        expected_identity = staging_identity(profile, target)
+        actual_identity = stamp_path.read_text().strip() if stamp_path.is_file() else ""
+        if actual_identity != expected_identity:
+            raise RuntimeError(
+                f"cannot reuse staged native runtime in {output}: staged identity does not match current checkout/profile"
+            )
         package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
         return
     env = dict(os.environ)
@@ -147,6 +187,7 @@ def main():
     for _, binary in binaries:
         shutil.copy2(target_dir / profile_dir / binary, output / binary)
     shutil.copy2(RUST / "models-manager/models.json", output / "mekugi-models.json")
+    (output / STAGED_IDENTITY_FILE).write_text(staging_identity(profile, target) + "\n")
     if args.action == "test":
         use_nextest = shutil.which("cargo-nextest") is not None
         test_cmd = (
