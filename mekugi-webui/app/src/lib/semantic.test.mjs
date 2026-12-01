@@ -2106,22 +2106,52 @@ test("shell preview settlement distinguishes missing from failed and empty patch
 });
 
 test("edit receipts follow visible transcript pages and publish before the final capture page", async () => {
-  const [older, recent, live] = ["older", "recent", "live"].map((id) => ({
+  const [older, recent, paged, live] = ["older", "recent", "paged", "live"].map((id) => ({
     id,
     type: "commandExecution",
     command: "make",
     status: "completed",
   }));
+  const question = "Any caveats?";
+  const savedReply = JSON.stringify({
+    questionItemId: '["request_user_input_async","previous-item-id",0]',
+    question,
+    answer: "Beta workspace only.",
+  });
+  const earlierTurn = {
+    id: "earlier-turn",
+    status: "completed",
+    items: [
+      {
+        id: "question",
+        type: "agentMessage",
+        delivery: "async",
+        text: question,
+        questions: [{ id: "q1", question, options: null }],
+      },
+      paged,
+    ],
+  };
   const turn = {
     id: "turn",
     status: "completed",
     items: [
       older,
-      ...Array.from({ length: 39 }, (_, i) => ({
+      ...Array.from({ length: 38 }, (_, i) => ({
         id: `m${i}`,
         type: "agentMessage",
         text: "filler",
       })),
+      {
+        id: "reply",
+        type: "userMessage",
+        content: [
+          {
+            type: "text",
+            text: `<send_user_message_question_reply>${savedReply}</send_user_message_question_reply>`,
+          },
+        ],
+      },
       recent,
     ],
   };
@@ -2129,11 +2159,20 @@ test("edit receipts follow visible transcript pages and publish before the final
   const continuation = Promise.withResolvers();
   const page = (itemId, path, sequence, nextCursor) => ({
     nextCursor,
-    changes: [{ threadId, turnId: turn.id, itemId, changeId: path, sequence }],
+    changes: [
+      {
+        threadId,
+        turnId: itemId === paged.id ? earlierTurn.id : turn.id,
+        itemId,
+        changeId: path,
+        sequence,
+      },
+    ],
     files: [{ path, status: "A", changeIds: [path], scope: "workspace", additions: 2 }],
   });
   const machine = fakeMachine({
-    "thread/resume": () => resumedThread(threadId, { data: [turn] }),
+    "thread/resume": () => resumedThread(threadId, { data: [turn], nextCursor: "earlier" }),
+    "thread/turns/list": () => ({ data: [earlierTurn] }),
     "thread/subtree/list": () => ({ data: [] }),
     "thread/changes/read": ({ receiptItemIds, cursor }) => {
       if (!receiptItemIds) return { files: [], changes: [] };
@@ -2165,13 +2204,24 @@ test("edit receipts follow visible transcript pages and publish before the final
   await new Promise(setImmediate);
   assert.deepEqual(paths(recent.id), ["first.txt", "recent.txt"]);
   assert.deepEqual(paths(older.id), ["older.txt"]);
+  assert.equal(
+    stream.transcriptEntries.some(({ itemId }) => itemId === "reply"),
+    true,
+  );
+  assert.equal(await stream.earlier(), true);
+  await new Promise(setImmediate);
+  assert.equal(
+    stream.transcriptEntries.some(({ itemId }) => itemId === "reply"),
+    false,
+  );
+  assert.deepEqual(paths(paged.id), ["paged.txt"]);
   machine.emitNotification({
     method: "item/completed",
     params: { threadId, turnId: turn.id, item: live },
   });
   await new Promise(setImmediate);
   assert.deepEqual(paths(live.id), ["live.txt"]);
-  assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [live.id]]);
+  assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [paged.id], [live.id]]);
   stream.close();
 });
 

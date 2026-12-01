@@ -1354,10 +1354,15 @@ export class Stream {
         if (!this.#turnsBackwardsCursor) this.#rebuildMain();
         return false;
       }
-      const retainedCount = this.main.order.length;
       this.#turns = [...older, ...this.#turns];
       this.#rebuildMain();
-      const addedCount = Math.max(0, this.main.order.length - retainedCount);
+      // Resolving legacy replies can remove retained rows as the page is added.
+      const olderIds = new Set(older.map((turn) => turn.id));
+      const pageEnd = this.main.order.findIndex((seq) => {
+        const { turnId } = this.main.entries[seq];
+        return !turnId || !olderIds.has(turnId);
+      });
+      const addedCount = pageEnd < 0 ? this.main.order.length : pageEnd;
       this.#hiddenEntries = Math.max(0, addedCount - transcriptPageSize);
       this.#loadRowReceipts(this.#hiddenEntries, addedCount);
       return true;
