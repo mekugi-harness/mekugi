@@ -502,52 +502,10 @@ fn is_vcs_diagnostic_git_process(pid: u32, ancestor: bool) -> bool {
     let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
         return false;
     };
-    let mut args = cmdline
-        .split(|&b| b == 0)
-        .filter(|s| !s.is_empty())
-        .map(String::from_utf8_lossy);
-    let _ = args.next();
-    let mut skip_next = false;
-    while let Some(arg) = args.next() {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        if matches!(
-            arg.as_ref(),
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace"
-        ) {
-            skip_next = true;
-            continue;
-        }
-        if arg.starts_with('-') {
-            continue;
-        }
-        if arg == "worktree" {
-            return args.next().is_some_and(|op| {
-                matches!(
-                    op.as_ref(),
-                    "add" | "remove" | "move" | "repair" | "prune" | "lock" | "unlock"
-                )
-            });
-        }
-        return !ancestor
-            && matches!(
-                arg.as_ref(),
-                "checkout"
-                    | "switch"
-                    | "restore"
-                    | "reset"
-                    | "merge"
-                    | "rebase"
-                    | "pull"
-                    | "stash"
-                    | "cherry-pick"
-                    | "revert"
-                    | "clean"
-            );
-    }
-    false
+    crate::git_argv::is_vcs_diagnostic_git_argv(
+        cmdline.split(|&b| b == 0).filter(|arg| !arg.is_empty()),
+        ancestor,
+    )
 }
 
 fn read_open_how_is_write(pid: u32, how_ptr: u64) -> bool {

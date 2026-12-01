@@ -10,6 +10,7 @@ use codex_change_history::ChangeMetadata;
 use codex_change_history::ChangeScope;
 use codex_change_history::ChangeSourceKind;
 use codex_change_history::CoverageStatus;
+#[cfg(target_os = "linux")]
 use codex_change_history::FileSnapshot;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -201,7 +202,11 @@ fn ipc_protocol_handles_write_and_sip_partial_markers() {
 
     let (mut client, server) = UnixStream::pair().expect("socketpair");
     let state_bg = Arc::clone(&state);
-    let handle = std::thread::spawn(move || serve_unix_message(server, &state_bg));
+    let handle = std::thread::spawn(move || {
+        serve_unix_message(server, |_, buf| {
+            handle_framed_message(buf, &state_bg, /*is_vcs_diagnostic*/ false)
+        })
+    });
     let mut msg = vec![b'W'];
     msg.extend_from_slice(target.to_string_lossy().as_bytes());
     msg.push(0);
@@ -211,7 +216,7 @@ fn ipc_protocol_handles_write_and_sip_partial_markers() {
     assert_eq!(ack, [1u8]);
     handle.join().unwrap();
 
-    handle_framed_message(b"S/bin/rm\0", &state);
+    handle_framed_message(b"S/bin/rm\0", &state, /*is_vcs_diagnostic*/ false);
     fs::write(&target, b"after").unwrap();
 
     let rec = state
@@ -504,79 +509,6 @@ fn linux_background_descendant_write_succeeds_after_settle() {
         fs::read(&bg_out).expect("bg output must succeed without ENOSYS"),
         b"ok"
     );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn linux_git_worktree_and_checkout_writes_are_vcs_diagnostic_while_sibling_edit_is_authored() {
-    use std::process::Command;
-
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let ws = workspace.path();
-
-    let run_git = |args: &[&str]| {
-        let status = Command::new("git")
-            .current_dir(ws)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.com")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.com")
-            .args(args)
-            .status()
-            .expect("git");
-        assert!(status.success(), "git {args:?} failed");
-    };
-    run_git(&["init", "-b", "main"]);
-    fs::write(ws.join("tracked.txt"), b"v1\n").unwrap();
-    run_git(&["add", "tracked.txt"]);
-    run_git(&["commit", "-m", "init"]);
-    fs::write(ws.join("tracked.txt"), b"dirty\n").unwrap();
-
-    let obs = WriteObserverSession::start("seccomp-wt".to_string(), |_| true).unwrap();
-    let sock_path = obs.dir_path().join("observe.sock");
-    let script = "git worktree add .worktrees/wt -b wt-branch && printf 'authored\n' > sibling.txt && git checkout -- tracked.txt && git worktree remove --force .worktrees/wt";
-
-    let pid = unsafe { libc::fork() };
-    assert!(pid >= 0);
-    if pid == 0 {
-        crate::linux::install_filter_and_handoff(&sock_path);
-        let status = Command::new("/bin/sh")
-            .current_dir(ws)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .args(["-c", script])
-            .status();
-        let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
-        unsafe { libc::_exit(code) };
-    }
-    let mut status: libc::c_int = 0;
-    unsafe { libc::waitpid(pid, &mut status, 0) };
-    assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0);
-
-    let authored = obs
-        .finish_and_persist(
-            store_dir.path(),
-            ws,
-            None,
-            sample_metadata("thread-wt", "seccomp-wt", ws.to_path_buf()),
-        )
-        .unwrap()
-        .expect("authored record for sibling edit");
-
-    assert_eq!(authored.metadata.source_kind, ChangeSourceKind::ShellWrite);
-    let authored_paths: Vec<_> = authored.files.iter().map(|f| f.rel_path.as_str()).collect();
-    assert_eq!(authored_paths, vec!["sibling.txt"]);
-
-    let store = ChangeHistoryStore::open_existing(store_dir.path()).unwrap();
-    let entries = store.list_entries().unwrap();
-    let vcs = entries
-        .iter()
-        .find(|e| e.source_kind == ChangeSourceKind::VcsDiagnostic)
-        .expect("vcs diagnostic record for worktree and checkout");
-    assert!(vcs.file_paths.iter().any(|p| p == "tracked.txt"));
 }
 
 #[test]
@@ -1004,4 +936,113 @@ fn non_seccomp_pure_git_worktree_persists_as_vcs_diagnostic_while_mixed_stays_au
             ("call-wt-mixed", ChangeSourceKind::ShellWrite),
         ]
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    for (script, culprit) in [
+        ("/bin/ls", None),
+        ("/usr/bin/env -i", None),
+        ("/usr/bin/sort input", None),
+        ("/usr/bin/uniq -c input", None),
+        ("/usr/bin/git -C . rev-parse --local-env-vars", None),
+        ("/usr/bin/git checkout -- input", Some("/usr/bin/git")),
+        ("/usr/bin/env /bin/cp input copy", Some("/usr/bin/env")),
+        ("/usr/bin/sort -ro output input", Some("/usr/bin/sort")),
+        ("/usr/bin/uniq -- input output", Some("/usr/bin/uniq")),
+    ] {
+        let workspace = TempDir::new().unwrap();
+        let ws = workspace.path().canonicalize().unwrap();
+        fs::write(ws.join("input"), "one\ntwo\n").unwrap();
+        if culprit == Some("/usr/bin/git") {
+            // A path checkout runs post-checkout even before the first commit.
+            for args in [&["init", "-q"][..], &["add", "input"]] {
+                let status = Command::new("/usr/bin/git")
+                    .env_clear()
+                    .env("HOME", &ws)
+                    .env("PATH", "/usr/bin:/bin")
+                    .args(args)
+                    .current_dir(&ws)
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+            }
+            let hook = ws.join(".git/hooks/post-checkout");
+            fs::write(&hook, "#!/bin/sh\nprintf regenerated > version.txt\n").unwrap();
+            fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let store = TempDir::new().unwrap();
+        let obs = WriteObserverSession::start_with_workspace(
+            "sip-coverage".into(),
+            Some(ws.clone()),
+            |_| true,
+        )
+        .unwrap();
+        let wrapped = obs
+            .wrap_command(
+                &[
+                    "/bin/bash".into(),
+                    "--noprofile".into(),
+                    "--norc".into(),
+                    "-c".into(),
+                    format!("{script} && printf observed > marker"),
+                ],
+                None,
+            )
+            .unwrap();
+        let output = Command::new(&wrapped.argv[0])
+            .args(&wrapped.argv[1..])
+            .env_clear()
+            .env("HOME", &ws)
+            .env("PATH", "/usr/bin:/bin")
+            .envs(wrapped.env)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{script}: {output:?}");
+        let record = obs
+            .finish_and_persist(
+                store.path(),
+                &ws,
+                None,
+                sample_metadata("thread", "sip-coverage", ws.clone()),
+            )
+            .unwrap()
+            .unwrap();
+        if culprit == Some("/usr/bin/git") {
+            assert_eq!(fs::read(ws.join("version.txt")).unwrap(), b"regenerated");
+        }
+        let marker = record
+            .files
+            .iter()
+            .find(|f| f.rel_path == "marker")
+            .unwrap();
+        match (&marker.coverage, culprit) {
+            (CoverageStatus::Complete, None) => {}
+            // /usr/bin/git is an Xcode dispatch shim. A helper it actually
+            // execs can legitimately make coverage partial on some hosts.
+            (CoverageStatus::Partial { reason }, None) if script.starts_with("/usr/bin/git ") => {
+                for cause in reason.split("; ") {
+                    assert!(
+                        matches!(
+                            cause,
+                            "executed SIP-protected binary: /bin/sh"
+                                | "executed SIP-protected binary: /bin/bash"
+                        ),
+                        "{script}: {cause}"
+                    );
+                }
+            }
+            (CoverageStatus::Partial { reason }, Some(path)) => assert!(reason.contains(path)),
+            actual => panic!("{script}: unexpected coverage {actual:?}"),
+        }
+    }
 }

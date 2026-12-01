@@ -23,6 +23,7 @@ use std::os::unix::ffi::OsStrExt;
 use crate::CODEX_EXEC_OBSERVE_ARG1;
 use crate::WrappedCommand;
 use crate::ipc::serve_unix_message;
+use crate::macos_provenance::ProcessProvenance;
 use crate::persist::ObservationState;
 
 const INTERPOSE_DYLIB: &[u8] =
@@ -52,11 +53,14 @@ impl MacosObserver {
         let handle = thread::Builder::new()
             .name("mekugi-macos-observer".to_string())
             .spawn(move || {
+                let mut provenance = ProcessProvenance::default();
                 while !stop_bg.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             let _ = stream.set_nonblocking(false);
-                            serve_unix_message(stream, &state_bg);
+                            serve_unix_message(stream, |peer, frame| {
+                                provenance.handle_message(peer, frame, &state_bg);
+                            });
                         }
                         Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                             let mut pfd = libc::pollfd {
@@ -184,6 +188,7 @@ pub fn run_observe_wrapper_main() -> ! {
         std::process::exit(126);
     }
     if let (Some(sock), Some(dylib)) = (args.get(2), args.get(3)) {
+        let _ = crate::macos_provenance::register_wrapper(Path::new(sock));
         let existing = std::env::var_os("DYLD_INSERT_LIBRARIES").unwrap_or_default();
         let mut dyld_val = dylib.clone();
         if !existing.is_empty() {

@@ -19,4 +19,5 @@ tempfile = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+ctor = { workspace = true }
 pretty_assertions = { workspace = true }
