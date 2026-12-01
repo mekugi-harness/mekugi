@@ -80,7 +80,7 @@ func (c *nativeClient) openTranscriptDetail(version sessionpresentation.Version,
 				c.failTranscriptDetail(prev)
 			}
 		}
-	} else if c.attachOperation == nil {
+	} else {
 		c.failTranscriptDetail(prev)
 	}
 }

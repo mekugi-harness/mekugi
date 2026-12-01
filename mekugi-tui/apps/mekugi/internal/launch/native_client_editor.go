@@ -193,9 +193,6 @@ func (c *nativeClient) applyEffects() {
 		if notification := effect.Notification; notification != nil {
 			c.notifications.notify(&c.feedback, nil, notification.Event, notification.Message)
 		}
-		if effect.Reattach != nil {
-			c.reattach = *effect.Reattach
-		}
 		c.effect = effect.ID
 	}
 	// Earlier semantic effects must settle before a compacted activity watermark
@@ -216,13 +213,6 @@ func (c *nativeClient) clipboard() {
 	if c.clipboardPending {
 		return
 	}
-	if c.runtime != nil {
-		if c.runtime.clipboardOwner != nil {
-			c.notice = "Clipboard image acquisition is still pending"
-			return
-		}
-		c.runtime.clipboardOwner = c
-	}
 	editor, target := c.selectedEditor()
 	result := nativeClipboardResult{stream: c.event.Attachment, attachment: c.event.Frame.View.Version.Attachment, editor: editor, target: target}
 	c.clipboardPending = true
@@ -235,7 +225,7 @@ func (c *nativeClient) clipboard() {
 			return
 		}
 		select {
-		case c.runtime.messages <- nativeClientMessage{owner: c, clipboard: &result}:
+		case c.runtime.messages <- nativeClientMessage{clipboard: &result}:
 		case <-c.ctx.Done():
 			if result.path != "" {
 				_ = os.Remove(result.path)
@@ -246,9 +236,6 @@ func (c *nativeClient) clipboard() {
 
 func (c *nativeClient) clipboardResult(result nativeClipboardResult) {
 	c.clipboardPending = false
-	if c.runtime != nil && c.runtime.clipboardOwner == c {
-		c.runtime.clipboardOwner = nil
-	}
 	if result.err != nil {
 		c.notice = result.err.Error()
 		c.refresh(time.Now())
@@ -316,8 +303,6 @@ wait:
 		case call := <-runtime.results:
 			call.complete = true
 			runtime.settle()
-		case result := <-runtime.reattached:
-			runtime.reattach(result, stdout)
 		case err = <-done:
 			break wait
 		case <-ctx.Done():
@@ -328,7 +313,6 @@ wait:
 			break wait
 		}
 		runtime.settle()
-		runtime.retire()
 	}
 	c.renderer.terminal.Frame.Rows = nil
 	if handoff.menu != nil {

@@ -229,7 +229,6 @@ type NativeEffect struct {
 	Presentation *NativePresentationEffect
 	Deliveries   []sessionpresentation.ActivityDelivery
 	Notification *NativeDesktopNotification
-	Reattach     *string
 }
 
 type NativeDesktopNotification struct{ Event, Message string }

@@ -104,7 +104,7 @@ func (c *nativeClient) restoreEffectImages(effect sessionapi.NativeEffect) (sess
 		result := copyRestoredEffect(c.ctx, effect)
 		result.attachment = source
 		select {
-		case c.runtime.messages <- nativeClientMessage{owner: c, restoration: &result}:
+		case c.runtime.messages <- nativeClientMessage{restoration: &result}:
 		case <-c.ctx.Done():
 			result.cleanup()
 		}

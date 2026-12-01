@@ -27,6 +27,9 @@ func TestUISnapshotDirectNativeErrorDetails(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "errors.sock")
 	server := startMockNativeAppServer(t, socket)
 	server.mu.Lock()
+	server.overrides["thread/changes/read"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"workspace":"/tmp/ws","changes":[],"files":[]}`)
+	}
 	server.overrides["thread/resume"] = func(jsontext.Value) any {
 		return map[string]any{"thread": map[string]any{
 			"id": "thr-main", "cwd": "/tmp/ws", "name": "Error details",
@@ -46,7 +49,9 @@ func TestUISnapshotDirectNativeErrorDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool { return ev.Frame.Main != nil })
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && ev.Frame.Family != nil && len(ev.Frame.View.Caption.Limits) == 2
+	})
 	now := time.Date(2026, 10, 2, 12, 40, 21, 0, time.Local)
 	conn.mu.Lock()
 	for _, rec := range conn.items["thr-main"] {
@@ -160,6 +165,7 @@ func TestDirectNativeErrorHistoryScopesLiveNotifications(t *testing.T) {
 			map[string]any{"id": "other", "status": "failed", "error": map[string]any{"message": childError}},
 		}}}
 	}
+	server.overrides["thread/resume"] = server.overrides["thread/read"]
 	server.mu.Unlock()
 	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, nil, "", "")
 	if err != nil {

@@ -275,11 +275,26 @@ func TestNativeRetainedDelegateAsyncQuestionsAreReadOnly(t *testing.T) {
 		{"type":"text","text":"<question_answers>[{\"id\":\"q8\",\"choice\":2}]</question_answers>"}
 	]}`
 	f.server.mu.Lock()
+	f.server.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		return map[string]any{
+			"data": []map[string]any{
+				{"id": "thr-main", "agentRole": "root", "status": map[string]any{"type": "idle"}},
+				{
+					"id": "thr-worker", "parentThreadId": "thr-main", "agentRole": "explorer",
+					"source": map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{
+						"parent_thread_id": "thr-main", "depth": 1, "agent_path": "/root/worker",
+					}}},
+					"status": map[string]any{"type": "notLoaded"},
+				},
+			},
+		}
+	}
 	f.server.overrides["thread/read"] = func(jsontext.Value) any {
 		return jsontext.Value(`{"thread":{"id":"thr-worker","canAcceptDirectInput":false,
 			"turns":[{"id":"retained-turn","items":[` + questionBatch + "," + reply + `]}]}}`)
 	}
 	f.server.mu.Unlock()
+	f.conn.refreshSubtree(f.ctx, "thr-main")
 	f.send(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{
 		Thread: sessionpresentation.Thread{ID: "thr-worker", Caller: "/root/worker"},
 	}})

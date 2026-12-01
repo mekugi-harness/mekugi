@@ -77,7 +77,7 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 	terminal, _ := views.NewAttachment(diffrender.EnvironmentTheme(os.Getenv("COLORFGBG")))
 	terminal.Faint = faint
 	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor)}
-	c, err = c.run(ctx, stdin, stdout)
+	err = c.run(ctx, stdin, stdout)
 	if diagnostic := c.event.Frame.Facts.Diagnostics; diagnostic != "" {
 		fmt.Fprintln(stdout, textsanitize.Safe(diagnostic, false))
 	}
@@ -118,7 +118,6 @@ type nativeUnknownInput struct {
 }
 
 type nativeClientCall struct {
-	owner      *nativeClient
 	target     sessionapi.NativeTarget
 	operation  sessionapi.NativeOperation
 	next       *terminalsession.KeyContinuation
@@ -188,8 +187,6 @@ type nativeClient struct {
 	ownedImages            map[string]bool
 	clipboardPending       bool
 	restoration            *nativeRestoredEffect
-	reattach, attaching    string
-	attachOperation        *sessionapi.NativeOperation
 	quit, dirty, hydrating bool
 }
 
@@ -309,7 +306,7 @@ func (c *nativeClient) enqueue(operation sessionapi.NativeOperation, next *termi
 			operation.Editor.Draft = editor.Draft.Clone()
 		}
 	}
-	call := &nativeClientCall{owner: c, target: c.event.Target(), operation: operation, next: next, nextInput: c.event.Frame.View.Input, nextView: c.event.Frame.View.Displayed, nextEditor: nextEditor, after: after}
+	call := &nativeClientCall{target: c.event.Target(), operation: operation, next: next, nextInput: c.event.Frame.View.Input, nextView: c.event.Frame.View.Displayed, nextEditor: nextEditor, after: after}
 	if menu := c.event.Frame.View.Menu; menu != nil && menu.Kind == sessionpresentation.MenuCompletion {
 		call.acceptingCompletion = operation.Menu != nil && operation.Menu.Kind == sessionpresentation.MenuAccept && operation.Menu.Menu == menu.ID
 	}
@@ -319,13 +316,13 @@ func (c *nativeClient) enqueue(operation sessionapi.NativeOperation, next *termi
 	c.calls = append(c.calls, call)
 }
 
-func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*nativeClient, error) {
+func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	runtime := &nativeClientRuntime{
 		ctx: ctx, active: c, messages: make(chan nativeClientMessage),
-		results: make(chan *nativeClientCall, nativeCallLanes), reattached: make(chan nativeClientReattached, 1),
-		editors: make(map[[2]string]*composer.Editor), images: make(map[string]bool),
+		results: make(chan *nativeClientCall, nativeCallLanes),
+		editors: make(map[[2]string]*composer.Editor),
 	}
 	runtime.start(c, stdout)
 	c.renderer.terminal.Frame.Images = new(terminalui.ImageFrame)
@@ -339,7 +336,7 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*native
 			signal.Notify(suspensions, syscall.SIGTSTP)
 			defer signal.Stop(suspensions)
 			defer func() {
-				if images := runtime.active.renderer.terminal.Frame.Images; images != nil {
+				if images := c.renderer.terminal.Frame.Images; images != nil {
 					_, clearErr := io.WriteString(stdout, images.Clear())
 					runErr = errors.Join(runErr, clearErr)
 					*images = terminalui.ImageFrame{}
@@ -348,12 +345,8 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*native
 			tick := time.NewTicker(33 * time.Millisecond)
 			defer tick.Stop()
 			paint := func(now time.Time) error {
-				c := runtime.active
 				c.stagePreferences(false)
 				c.writeTerminalStatus(now)
-				if switching := c.reattach != "" || c.attaching != ""; switching != c.renderer.switchingAgent {
-					c.renderer.switchingAgent, c.dirty = switching, true
-				}
 				width, height, err := term.GetSize(int(stdout.Fd()))
 				if err != nil {
 					return err
@@ -396,9 +389,8 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*native
 				}
 				return nil
 			}
-			for !runtime.active.quit && runtime.active.handoff == nil {
+			for !c.quit && c.handoff == nil {
 				runtime.schedule()
-				c := runtime.active
 				select {
 				case <-suspensions:
 					suspended = true
@@ -408,13 +400,6 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*native
 				case message := <-runtime.messages:
 					if err := runtime.deliver(message); err != nil {
 						return err
-					}
-				case result := <-runtime.reattached:
-					runtime.reattach(result, stdout)
-					if runtime.active.dirty {
-						if err := paint(time.Now()); err != nil {
-							return err
-						}
 					}
 				case call := <-runtime.results:
 					call.complete = true
@@ -442,20 +427,16 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*native
 					}
 				}
 				runtime.settle()
-				for _, owner := range runtime.owners {
-					owner.drainInput()
-				}
-				runtime.retire()
+				c.drainInput()
 			}
 			return nil
 		})
-		c := runtime.active
 		c.notifications.clearTerminalStatus(&c.feedback)
 		if suspended && err == nil {
 			// Raw mode and terminal signals are restored before stopping. SIGCONT
 			// resumes here and the next pane publishes the current live state.
 			if err := syscall.Kill(os.Getpid(), syscall.SIGSTOP); err != nil {
-				return c, err
+				return err
 			}
 			c.renderer.terminal.Frame.Rows = nil
 			c.refresh(time.Now())
@@ -463,16 +444,16 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) (*native
 		}
 		if c.handoff == nil {
 			c.flushNativeView()
-			return c, err
+			return err
 		}
 		handoff := c.handoff
 		c.handoff = nil
 		if err := c.external(ctx, stdin, stdout, handoff, runtime); err != nil {
 			if outcome, ok := errors.AsType[*sessionapi.NativeExit](err); ok && outcome.Code == 0 {
-				return runtime.active, nil
+				return nil
 			}
-			return runtime.active, err
+			return err
 		}
-		runtime.active.refresh(time.Now())
+		c.refresh(time.Now())
 	}
 }

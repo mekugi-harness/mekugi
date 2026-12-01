@@ -215,8 +215,8 @@ func (c *directNativeConnection) entryDetailValuesLocked(rec *directItemRecord, 
 
 func (c *directNativeConnection) openFileDetails(ctx context.Context, req sessionapi.NativeDetailRequest) error {
 	c.mu.Lock()
-	workspace := c.workspace
 	threadID := cmp.Or(req.Displayed.ID, c.mainThread)
+	workspace := c.workspaceForThreadLocked(threadID)
 	caller := cmp.Or(c.threadCallers[threadID], "/root")
 	attachment := c.attachID
 	c.mu.Unlock()
@@ -329,8 +329,8 @@ func readDetailFile(ctx context.Context, path string) (string, bool, error) {
 
 func (c *directNativeConnection) openSkillDetails(ctx context.Context, req sessionapi.NativeDetailRequest) error {
 	c.mu.Lock()
-	cwd := c.workspace
 	threadID := cmp.Or(req.Displayed.ID, c.displayedThread, c.mainThread)
+	cwd := c.workspaceForThreadLocked(threadID)
 	caller := cmp.Or(c.threadCallers[threadID], req.Displayed.Caller, "/root")
 	names := c.loadedSkillsLocked(threadID)
 	c.mu.Unlock()
@@ -972,8 +972,7 @@ func (c *directNativeConnection) forkAndSwitchThread(ctx context.Context, prompt
 	c.setFeedbackLocked("Switched to forked thread", false)
 	c.publishLocked()
 	c.mu.Unlock()
-	c.refreshInputHistory(ctx, resp.Thread.ID)
-	c.refreshAuxiliary(ctx, resp.Thread.ID)
+	c.scheduleThreadAuxiliary(resp.Thread.ID)
 	if promptText != "" {
 		return c.startInputTurn(ctx, resp.Thread.ID, appserver.Input(promptText))
 	}

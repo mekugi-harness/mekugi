@@ -639,6 +639,9 @@ func TestUISnapshotNativeShellComposer(t *testing.T) {
 			terminal, _ := f.client.renderer.views.NewAttachment(tc.theme)
 			f.client.renderer.terminal = terminal
 			ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID == "thr-main" })
+			ev.Frame.Family = nil
+			ev.Frame.Agents = nil
+			ev.Frame.View.Caption.Limits = nil
 			const width = 44
 			const script = "printf '%s\\n' \"你好\n$HOME\" | cat\n# comment"
 			f.client.editor("main").Replace(composer.Draft{Text: "!" + script})
@@ -862,6 +865,14 @@ func openNativeParitySnapshot(t *testing.T, server *mockNativeAppServer, socket,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	if resume == "" {
+		awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+			return ev.Frame.Family != nil && len(ev.Frame.View.Caption.Limits) == 2
+		})
+		conn.mu.Lock()
+		conn.publishLocked()
+		conn.mu.Unlock()
+	}
 	views, err := composition.NativeRenderer(false)
 	if err != nil {
 		t.Fatal(err)

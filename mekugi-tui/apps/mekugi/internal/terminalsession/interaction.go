@@ -372,7 +372,7 @@ func (in FrameInput) arrowAction(key string) byte {
 	switch key {
 	case keyUp, "\x1bOA":
 		v := in.Main.session
-		if shell.Focus == 0 && (v.Displayed.ID != v.Main.ID || in.FamilyRoot != "" && v.Main.ID != in.FamilyRoot) {
+		if shell.Focus == 0 && v.Displayed.ID != v.Main.ID {
 			return statParent
 		}
 	case "\x1b[B", "\x1bOB":

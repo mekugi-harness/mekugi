@@ -31,7 +31,9 @@
   throughput/remaining `5h` and `Weekly` rate limits on line 1; thread, `Main • One-off` tabs when
   open, subagent counts, title, workspace, `▼ N below` scroll count, and empty-composer arrow /
   `ctrl+e view` hints on line 2). `Ctrl-B 1/2/3` or empty-composer arrows switch Main, split Diff,
-  and bottom-docked Agents sheet; live subagents and `/oneoff` keep independent composers/settings.
+  and bottom-docked Agents sheet; `/oneoff` keeps an independent editable composer and settings,
+  while displayed subagents are read-only in-place views with their own caption settings and
+  workspace.
 - **Composer & controls**: Enter steers, Tab queues, Esc interrupts (or closes overlays/docks),
   leading `!` enters Shell Mode, `/`, `@`, `@!`, `$` open completions, `?` opens shortcuts,
   `/presets` manages Codex `tui.presets` slots, `/lock`/`/unlock` guards interrupt keys,

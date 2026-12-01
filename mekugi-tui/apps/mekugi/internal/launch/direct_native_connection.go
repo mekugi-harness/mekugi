@@ -39,7 +39,6 @@ type nativeSessionConnection interface {
 	Next() (sessionapi.NativeEvent, error)
 	Send(ctx context.Context, target sessionapi.NativeTarget, operation sessionapi.NativeOperation) (sessionapi.NativeResult, error)
 	requestPrediction(thread, turn string, revision uint64)
-	Attach(ctx context.Context, thread string) (nativeSessionConnection, error)
 	Close() error
 }
 
@@ -271,6 +270,10 @@ type directNativeConnection struct {
 
 	family              *sessionapi.Family
 	threadCallers       map[string]string
+	threadMeta          map[string]directThreadMeta
+	subscribedChildren  map[string]bool
+	displayGen          uint64
+	displayPending      chan struct{}
 	review              *changes.ReviewView
 	reviewRev           uint64
 	reviewThread        string
@@ -342,10 +345,10 @@ func openDirectNativeConnection(ctx context.Context, socket, workspace string, r
 		yolo:                  yolo,
 		configArgs:            nativeAppServerArgs(configArgs),
 	}
-	return newDirectNativeConnection(ctx, opts, "")
+	return newDirectNativeConnection(ctx, opts)
 }
 
-func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, attachThread string) (*directNativeConnection, error) {
+func newDirectNativeConnection(ctx context.Context, opts directNativeOptions) (*directNativeConnection, error) {
 	wire, err := dialNativeAppServer(ctx, opts.socket)
 	if err != nil {
 		return nil, err
@@ -353,42 +356,45 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, at
 	connCtx, cancel := context.WithCancel(context.Background())
 	attachID := directAttachmentSeq.Add(1)
 	c := &directNativeConnection{
-		opts:          opts,
-		wire:          wire,
-		attachment:    fmt.Sprintf("direct-%d", attachID),
-		attachID:      attachID,
-		ctx:           connCtx,
-		cancel:        cancel,
-		events:        make(chan sessionapi.NativeEvent, 64),
-		errCh:         make(chan error, 1),
-		reviewPending: make(chan struct{}, 1),
-		workspace:     opts.workspace,
-		items:         make(map[string][]*directItemRecord),
-		itemsByID:     make(map[directItemKey]*directItemRecord),
-		firstInputs:   make(map[string]directFirstInput),
-		threadCallers: make(map[string]string),
-		threadUsage:   make(map[string]directThreadUsage),
-		requests:      make(map[string]*directPendingServerRequest),
-		focused:       true,
+		opts:               opts,
+		wire:               wire,
+		attachment:         fmt.Sprintf("direct-%d", attachID),
+		attachID:           attachID,
+		ctx:                connCtx,
+		cancel:             cancel,
+		events:             make(chan sessionapi.NativeEvent, 64),
+		errCh:              make(chan error, 1),
+		displayPending:     make(chan struct{}, 1),
+		reviewPending:      make(chan struct{}, 1),
+		workspace:          opts.workspace,
+		items:              make(map[string][]*directItemRecord),
+		itemsByID:          make(map[directItemKey]*directItemRecord),
+		firstInputs:        make(map[string]directFirstInput),
+		threadCallers:      make(map[string]string),
+		threadMeta:         make(map[string]directThreadMeta),
+		subscribedChildren: make(map[string]bool),
+		threadUsage:        make(map[string]directThreadUsage),
+		requests:           make(map[string]*directPendingServerRequest),
+		focused:            true,
 	}
 
-	if err := c.bootstrap(ctx, attachThread); err != nil {
+	if err := c.bootstrap(ctx); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
 	c.mu.Lock()
-	c.publishLocked()
+	if c.revision == 0 {
+		c.publishLocked()
+	}
 	c.mu.Unlock()
 	go c.eventLoop()
 	go c.reviewLoop()
+	go c.displayLoop()
 	return c, nil
 }
 
-func (c *directNativeConnection) bootstrap(ctx context.Context, attachThread string) error {
-	targetResume := attachThread
-	if targetResume == "" {
-		targetResume = c.opts.resume
-	}
+func (c *directNativeConnection) bootstrap(ctx context.Context) error {
+	targetResume := c.opts.resume
 	switch targetResume {
 	case "--pick":
 		return c.openResumePicker(ctx)
@@ -468,8 +474,7 @@ func (c *directNativeConnection) startFreshThread(ctx context.Context, params ma
 	c.applyThreadBootstrapLocked(resp)
 	c.publishLocked()
 	c.mu.Unlock()
-	c.refreshInputHistory(ctx, resp.Thread.ID)
-	c.refreshAuxiliary(ctx, resp.Thread.ID)
+	c.scheduleThreadAuxiliary(resp.Thread.ID)
 	return nil
 }
 
@@ -505,10 +510,74 @@ func (c *directNativeConnection) resumeThread(ctx context.Context, threadID stri
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
 	c.hydrateThreadTurnsLocked(resp.Thread.ID, resp.Thread.Turns)
+	c.publishLocked()
 	c.mu.Unlock()
-	c.refreshInputHistory(ctx, resp.Thread.ID)
-	c.refreshAuxiliary(ctx, resp.Thread.ID)
+	c.scheduleThreadAuxiliary(resp.Thread.ID)
 	return nil
+}
+
+func (c *directNativeConnection) scheduleThreadAuxiliary(threadID string) {
+	if threadID == "" {
+		return
+	}
+	go func() {
+		c.refreshInputHistory(c.ctx, threadID)
+		c.refreshAuxiliary(c.ctx, threadID)
+	}()
+}
+
+type directThreadMeta struct {
+	cwd         string
+	model       string
+	effort      string
+	tier        string
+	loaded      bool
+	hasSettings bool
+}
+
+func (c *directNativeConnection) observeThreadMetaLocked(threadID string, th directWireThread, model, effort, tier, cwd string, markLoaded bool) {
+	if threadID == "" {
+		return
+	}
+	if c.threadMeta == nil {
+		c.threadMeta = make(map[string]directThreadMeta)
+	}
+	meta := c.threadMeta[threadID]
+	if resolvedCwd := cmp.Or(cwd, th.Cwd); resolvedCwd != "" {
+		meta.cwd = resolvedCwd
+	}
+	resolvedModel := cmp.Or(model, th.Model)
+	resolvedEffort := cmp.Or(effort, th.ReasoningEffort)
+	resolvedTier := cmp.Or(tier, th.ServiceTier)
+	if resolvedModel != "" || resolvedEffort != "" || resolvedTier != "" {
+		meta.model = cmp.Or(resolvedModel, meta.model)
+		meta.effort = resolvedEffort
+		meta.tier = resolvedTier
+		meta.hasSettings = true
+	}
+	if markLoaded {
+		meta.loaded = true
+	}
+	c.threadMeta[threadID] = meta
+}
+
+func (c *directNativeConnection) workspaceForThreadLocked(threadID string) string {
+	if threadID != "" && threadID != c.mainThread {
+		if cwd := c.threadMeta[threadID].cwd; cwd != "" {
+			return cwd
+		}
+	}
+	return c.workspace
+}
+
+func (c *directNativeConnection) signalDisplayLocked() {
+	if c.displayPending == nil {
+		return
+	}
+	select {
+	case c.displayPending <- struct{}{}:
+	default:
+	}
 }
 
 func (c *directNativeConnection) applyThreadBootstrapLocked(response directThreadStartResponse) {
@@ -537,10 +606,16 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.presetCatalog = nil
 		c.clearMenuLocked()
 		c.dismissedComp = completion.Target{}
+		c.displayGen++
+		clear(c.threadMeta)
+		if len(c.subscribedChildren) > 0 {
+			c.signalDisplayLocked()
+		}
 	}
 	c.mainThread = threadID
 	c.displayedThread = threadID
 	c.inputThread = threadID
+	c.observeThreadMetaLocked(threadID, response.Thread, model, effort, tier, cwd, true)
 	c.applyThreadUsageLocked(threadID, response.Thread.TokenUsage)
 	c.observeThreadSkillsLocked(threadID, response.Thread.Extra.Skills)
 	if cwd != "" {
@@ -611,10 +686,6 @@ func (c *directNativeConnection) Next() (sessionapi.NativeEvent, error) {
 	case err := <-c.errCh:
 		return sessionapi.NativeEvent{}, err
 	}
-}
-
-func (c *directNativeConnection) Attach(ctx context.Context, thread string) (nativeSessionConnection, error) {
-	return newDirectNativeConnection(ctx, c.opts, thread)
 }
 
 func (c *directNativeConnection) Close() error {
@@ -717,9 +788,17 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		captionCtxWindow = displayedUsage.ContextWindow
 	}
 	var captionItems []presentation.Item
-	captionModel, captionEffort := c.model, c.effort
-	if displayed == c.sideThread && c.sideThread != "" {
+	captionModel, captionEffort, captionTier := c.model, c.effort, c.tier
+	displayedWorkspace := c.workspaceForThreadLocked(displayed)
+	switch {
+	case displayed == c.sideThread && c.sideThread != "":
 		captionModel, captionEffort = c.sideModel, c.sideEffort
+	case displayed != "" && displayed != c.mainThread:
+		if meta, ok := c.threadMeta[displayed]; ok && meta.hasSettings {
+			captionModel = cmp.Or(meta.model, c.model)
+			captionEffort = meta.effort
+			captionTier = meta.tier
+		}
 	}
 	if label := displayedUsage.throughputLabel(); label != "" {
 		captionItems = append(captionItems, presentation.Item{
@@ -750,7 +829,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		pending.Reason = conversation.Steering
 	}
 	view := sessionpresentation.View{
-		DisplayedWorkspace: c.workspace,
+		DisplayedWorkspace: displayedWorkspace,
 		Info: sessionpresentation.MainInfo{
 			Workspace:      c.workspace,
 			Skills:         c.loadedSkillsLocked(c.mainThread),
@@ -778,7 +857,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		Caption: sessionpresentation.Caption{
 			Model:         captionModel,
 			Effort:        captionEffort,
-			Tier:          c.tier,
+			Tier:          captionTier,
 			ContextTokens: captionCtxTokens,
 			ContextWindow: captionCtxWindow,
 			ContextKnown:  captionCtxWindow > 0,
@@ -856,7 +935,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 	}
 
 	var liveScope preview.Scope
-	if c.liveDirty && c.workspace != "" {
+	if c.liveDirty && displayedWorkspace != "" {
 		threads := map[string]bool{displayed: true}
 		if family != nil && family.Root == displayed {
 			for _, thread := range family.Threads {
@@ -864,7 +943,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			}
 		}
 		liveScope = preview.Scope{
-			Workspaces: map[string]map[string]bool{c.workspace: threads},
+			Workspaces: map[string]map[string]bool{displayedWorkspace: threads},
 		}
 	}
 
@@ -1114,11 +1193,14 @@ func directApprovalLabel(policy jsontext.Value) string {
 }
 
 type directWireThread struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Preview   string `json:"preview"`
-	Cwd       string `json:"cwd"`
-	UpdatedAt int64  `json:"updatedAt"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Preview         string `json:"preview"`
+	Cwd             string `json:"cwd"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoningEffort"`
+	ServiceTier     string `json:"serviceTier"`
+	UpdatedAt       int64  `json:"updatedAt"`
 	GitInfo   struct {
 		Branch string `json:"branch"`
 	} `json:"gitInfo"`

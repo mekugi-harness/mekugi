@@ -476,6 +476,28 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.sideEffort = *s.Effort
 			}
 			c.publishLocked()
+		default:
+			if p.ThreadID != "" {
+				if c.threadMeta == nil {
+					c.threadMeta = make(map[string]directThreadMeta)
+				}
+				meta := c.threadMeta[p.ThreadID]
+				meta.cwd = cmp.Or(s.Cwd, meta.cwd)
+				meta.model = cmp.Or(s.Model, meta.model)
+				meta.effort = ""
+				if s.Effort != nil {
+					meta.effort = *s.Effort
+				}
+				meta.tier = ""
+				if s.ServiceTier != nil {
+					meta.tier = *s.ServiceTier
+				}
+				meta.hasSettings = true
+				c.threadMeta[p.ThreadID] = meta
+				if p.ThreadID == c.displayedThread {
+					c.publishLocked()
+				}
+			}
 		}
 		c.mu.Unlock()
 
@@ -649,6 +671,11 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.ThreadID != "" {
 			c.mu.Lock()
+			if meta, ok := c.threadMeta[p.ThreadID]; ok {
+				meta.loaded = false
+				c.threadMeta[p.ThreadID] = meta
+			}
+			delete(c.subscribedChildren, p.ThreadID)
 			c.invalidateProcessListLocked(p.ThreadID)
 			c.processes = slices.DeleteFunc(c.processes, func(process sessionpresentation.Process) bool {
 				if process.Thread != p.ThreadID {
@@ -666,9 +693,10 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		if resolved, err := binding.DecodeResolvedRequest(msg.Params); err == nil {
 			key := string(resolved.RequestID)
 			c.mu.Lock()
-			if _, exists := c.requests[key]; exists {
+			if req, exists := c.requests[key]; exists {
 				delete(c.requests, key)
 				c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return id == key })
+				c.releaseIdleChildSubscriptionLocked(req.threadID)
 				c.publishLocked()
 			}
 			c.mu.Unlock()
@@ -2591,6 +2619,14 @@ func (c *directNativeConnection) refreshSubtree(ctx context.Context, rootThread 
 		}
 		_ = json.Unmarshal(th.Status, &statusObj)
 		agentState := (binding.ThreadInfo{AgentStatus: th.AgentStatus}).AgentState()
+		loaded := ((statusObj.Type != "" && statusObj.Type != "notLoaded") || (statusObj.Type == "" && agentState == "running")) && agentState != "shutdown"
+		c.observeThreadMetaLocked(th.ID, th, "", "", "", "", false)
+		meta := c.threadMeta[th.ID]
+		meta.loaded = loaded
+		c.threadMeta[th.ID] = meta
+		if th.ID == c.displayedThread && th.ID != rootThread && th.ID != c.sideThread && loaded && !c.subscribedChildren[th.ID] {
+			c.signalDisplayLocked()
+		}
 		paused := agentState == "interrupted"
 		waiting := statusObj.Type == "active" &&
 			(slices.Contains(statusObj.ActiveFlags, "waitingOnApproval") ||
@@ -2743,6 +2779,10 @@ func (c *directNativeConnection) refreshRateLimits(ctx context.Context) (*direct
 }
 
 func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, threadID string) {
+	c.reloadThreadTranscriptIfCurrent(ctx, threadID, 0)
+}
+
+func (c *directNativeConnection) reloadThreadTranscriptIfCurrent(ctx context.Context, threadID string, gen uint64) {
 	c.mu.Lock()
 	waitingForFirstInput := len(c.items[threadID]) == 0 || c.firstInputs[threadID].clientID != ""
 	c.mu.Unlock()
@@ -2754,6 +2794,7 @@ func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, thr
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.observeThreadMetaLocked(threadID, resp.Thread, "", "", "", "", false)
 	records := c.items[threadID]
 	preserveFirstInput := waitingForFirstInput && len(records) > 0 &&
 		(threadID == c.mainThread || threadID == c.sideThread) && records[0].entry.Kind == "user"
@@ -2761,6 +2802,9 @@ func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, thr
 		c.applyThreadUsageLocked(threadID, resp.Thread.TokenUsage)
 	}
 	c.observeThreadSkillsLocked(threadID, resp.Thread.Extra.Skills)
+	if gen != 0 && (c.displayGen != gen || c.displayedThread != threadID) {
+		return
+	}
 	if preserveFirstInput {
 		// The first canonical user item arrived during this read. Do not replace
 		// the live initial transcript with a snapshot that may predate it.

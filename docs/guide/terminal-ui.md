@@ -3,8 +3,8 @@
 Panes, composer controls and dialogs of the native terminal UI.
 
 In a standalone terminal, Main starts at full width above two stat lines. Toggle Diff to split the view;
-close it to restore full width. Live subagents use their own composer, prompts and settings. Main,
-children and One-off retain separate drafts; historical views remain read-only. Narrow terminals show one pane.
+close it to restore full width. Main and One-off keep separate editable composers, settings and drafts;
+subagent and historical views remain read-only. Narrow terminals show one pane.
 
 The first stat line shows the displayed thread's model, context-window bar,
 estimated cost (plus the session total on Main), input (↑) and output (↓) tokens,
@@ -157,12 +157,12 @@ Down on an empty composer opens the Agents sheet at the bottom of Main when the
 session has subagents. Its heading shows the subagent counts and a color legend
 for their roles. Up/Down switch the displayed thread without closing the sheet.
 Up from the first subagent displays Main. `a` toggles between Main and the last
-child; Esc closes the sheet without switching threads. Click an
-attachable child to read its full transcript.
-With the sheet closed, Up on an empty child composer returns to its parent.
-Each runtime keeps its own composer draft, prompts and settings. The child stat line
-shows its model, reasoning effort and service tier. Historical views remain
-read-only. While One-off is open, the second stat line shows `Main • One-off`
+child; Esc closes the sheet without switching threads. Click a child in the
+sheet to read its full transcript.
+With the sheet closed, Up returns from a child view to its parent.
+Child views are read-only and stream live updates while the subagent is loaded; the child stat line
+shows its model, reasoning effort, service tier and working directory.
+While One-off is open, the second stat line shows `Main • One-off`
 tabs; click either to switch between Main and the separate editable conversation. In the transcript, Esc resumes following. Sheet rows show active time,
 round trips, throughput, usage, estimated API cost, and composed captured edits; Main's
 row is omitted because the stat lines carry its facts. Usage/rates survive resume while
