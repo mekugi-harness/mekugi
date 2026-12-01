@@ -228,6 +228,10 @@ class NativeCacheTest(unittest.TestCase):
             ),
             {"test": "true", "package": "false"},
         )
+        self.assertEqual(
+            self.plan(RUN_NATIVE_TESTS="false"),
+            {"test": "false", "package": "true"},
+        )
 
     def test_only_trusted_matching_run_artifacts_are_reused(self):
         self.prepare_gh(
@@ -251,6 +255,34 @@ class NativeCacheTest(unittest.TestCase):
             (self.root / "artifacts/mekugi-native_linux_amd64.tar.gz").read_bytes(),
             b"native",
         )
+
+    def test_reuse_staged_validates_staging_identity(self):
+        repo_root = SCRIPTS.parent.parent
+        build_py = repo_root / "runtime/build.py"
+        staged = self.root / "staged"
+        staged.mkdir()
+        archive = self.root / "native.tar.gz"
+        for name in ("mekugi-app-server", "codex-code-mode-host", "bwrap", "mekugi-models.json"):
+            (staged / name).write_bytes(b"fixture")
+        # Missing or mismatched staging identity must be rejected.
+        missing = subprocess.run(
+            [sys.executable, str(build_py), "package", "--profile", "dev-small", "--reuse-staged", "--output", str(staged), "--archive", str(archive)],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("staged identity", missing.stderr)
+
+        (staged / ".staged-identity").write_text("stale-identity\n")
+        stale = subprocess.run(
+            [sys.executable, str(build_py), "package", "--profile", "dev-small", "--reuse-staged", "--output", str(staged), "--archive", str(archive)],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("staged identity", stale.stderr)
 
 
 if __name__ == "__main__":
