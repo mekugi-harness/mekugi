@@ -286,6 +286,7 @@ impl ThreadRequestProcessor {
             .enumerate()
             .filter_map(|(index, record)| selected_indices.next_if_eq(&index).map(|_| record))
             .collect();
+        expand_rename_paths(&records, &mut binary_paths);
         records.retain_mut(|record| {
             record.files.retain(|file| {
                 !file.is_binary()
@@ -425,6 +426,29 @@ fn collect_binary_paths(record: &ChangeRecord, paths: &mut HashSet<PathBuf>) {
             paths.insert(normalize_abs_path(
                 &record.metadata.workspace_root.join(from),
             ));
+        }
+    }
+}
+
+fn expand_rename_paths(records: &[ChangeRecord], excluded: &mut HashSet<PathBuf>) {
+    loop {
+        let mut added = false;
+        for record in records {
+            for file in &record.files {
+                let Some(from) = file.moved_from.as_deref() else {
+                    continue;
+                };
+                let dest_abs = normalize_abs_path(&file.abs_path);
+                let src_abs = normalize_abs_path(&record.metadata.workspace_root.join(from));
+                if (excluded.contains(&dest_abs) && excluded.insert(src_abs.clone()))
+                    || (excluded.contains(&src_abs) && excluded.insert(dest_abs))
+                {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
         }
     }
 }
