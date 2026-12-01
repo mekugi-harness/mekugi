@@ -487,7 +487,7 @@ fn is_vcs_diagnostic_writer(writer: u32, wrapper: Option<u32>) -> bool {
             return false;
         }
         let Some(parent) = stat[end + 1..]
-            .split(|b| b.is_ascii_whitespace())
+            .split(u8::is_ascii_whitespace)
             .filter(|word| !word.is_empty())
             .nth(1)
             .and_then(|word| std::str::from_utf8(word).ok()?.parse().ok())

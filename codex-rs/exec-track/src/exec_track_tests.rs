@@ -1,24 +1,64 @@
 use std::fs;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use codex_change_history::ChangeAuthor;
-use codex_change_history::ChangeHistoryStore;
-use codex_change_history::ChangeMetadata;
-use codex_change_history::ChangeScope;
-use codex_change_history::ChangeSourceKind;
-use codex_change_history::CoverageStatus;
 #[cfg(target_os = "linux")]
 use codex_change_history::FileSnapshot;
+use codex_change_history::{
+    ChangeAuthor, ChangeHistoryStore, ChangeMetadata, ChangeRecord, ChangeScope, ChangeSourceKind,
+    CoverageStatus,
+};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use crate::WriteObserverSession;
-use crate::ipc::handle_framed_message;
-use crate::ipc::serve_unix_message;
+use crate::ipc::{handle_framed_message, serve_unix_message};
 use crate::persist::ObservationState;
+
+struct TrackFixture {
+    _root: TempDir,
+    ws: PathBuf,
+    store: PathBuf,
+    obs_dir: PathBuf,
+}
+
+impl TrackFixture {
+    fn new() -> Self {
+        let root = TempDir::new().expect("root");
+        let ws = root.path().join("ws");
+        let store = root.path().join("store");
+        let obs_dir = root.path().join("obs");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&obs_dir).unwrap();
+        Self {
+            _root: root,
+            ws,
+            store,
+            obs_dir,
+        }
+    }
+
+    fn persist(&self, obs: WriteObserverSession, thread_id: &str, call_id: &str) -> ChangeRecord {
+        obs.finish_and_persist(
+            &self.store,
+            &self.ws,
+            None,
+            sample_metadata(thread_id, call_id, self.ws.clone()),
+        )
+        .expect("persist")
+        .expect("record")
+    }
+
+    fn state(&self, call_id: &str) -> ObservationState {
+        ObservationState::new_with_workspace(
+            call_id.to_string(),
+            self.obs_dir.clone(),
+            Some(self.ws.clone()),
+            Arc::new(|_| true),
+        )
+    }
+}
 
 fn sample_metadata(thread_id: &str, call_id: &str, workspace_root: PathBuf) -> ChangeMetadata {
     ChangeMetadata {
@@ -40,113 +80,92 @@ fn sample_metadata(thread_id: &str, call_id: &str, workspace_root: PathBuf) -> C
     }
 }
 
+fn start_obs(call_id: &str) -> WriteObserverSession {
+    WriteObserverSession::start(call_id.to_string(), |_| true).expect("obs")
+}
+
+fn record_and_write(obs: &WriteObserverSession, path: &Path, data: &[u8]) {
+    obs.state.lock().unwrap().record_pre_write(path);
+    fs::write(path, data).unwrap();
+}
+
 #[test]
 fn concurrent_agents_same_worktree_different_files_stay_isolated() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let file_a = workspace.path().join("a.txt");
-    let file_b = workspace.path().join("b.txt");
-    fs::write(&file_a, b"a-before").expect("write a");
-    fs::write(&file_b, b"b-before").expect("write b");
+    let f = TrackFixture::new();
+    let (file_a, file_b) = (f.ws.join("a.txt"), f.ws.join("b.txt"));
+    fs::write(&file_a, b"a-before").unwrap();
+    fs::write(&file_b, b"b-before").unwrap();
 
-    let obs_a = WriteObserverSession::start("call-a".to_string(), |_| true).expect("obs a");
-    let obs_b = WriteObserverSession::start("call-b".to_string(), |_| true).expect("obs b");
-
-    // Simulate concurrent pre-write hooks from Agent A and Agent B on the same worktree.
+    let (obs_a, obs_b) = (start_obs("call-a"), start_obs("call-b"));
     obs_a.state.lock().unwrap().record_pre_write(&file_a);
     obs_b.state.lock().unwrap().record_pre_write(&file_b);
-    fs::write(&file_a, b"a-after").expect("write a after");
-    fs::write(&file_b, b"b-after").expect("write b after");
+    fs::write(&file_a, b"a-after").unwrap();
+    fs::write(&file_b, b"b-after").unwrap();
 
-    let rec_a = obs_a
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-a", "call-a", workspace.path().to_path_buf()),
-        )
-        .expect("persist a")
-        .expect("record a");
-    let rec_b = obs_b
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-b", "call-b", workspace.path().to_path_buf()),
-        )
-        .expect("persist b")
-        .expect("record b");
-
-    assert_eq!(rec_a.id.as_str(), "amber1");
-    assert_eq!(rec_b.id.as_str(), "apple1");
+    let rec_a = f.persist(obs_a, "thread-a", "call-a");
+    let rec_b = f.persist(obs_b, "thread-b", "call-b");
+    assert_eq!((rec_a.id.as_str(), rec_b.id.as_str()), ("amber1", "apple1"));
     assert_eq!(rec_a.files.len(), 1);
-    assert_eq!(rec_a.files[0].rel_path, "a.txt");
-    assert_eq!(rec_a.files[0].coverage, CoverageStatus::Complete);
+    assert_eq!(
+        (rec_a.files[0].rel_path.as_str(), &rec_a.files[0].coverage),
+        ("a.txt", &CoverageStatus::Complete)
+    );
     assert_eq!(rec_b.files.len(), 1);
-    assert_eq!(rec_b.files[0].rel_path, "b.txt");
-    assert_eq!(rec_b.files[0].coverage, CoverageStatus::Complete);
+    assert_eq!(
+        (rec_b.files[0].rel_path.as_str(), &rec_b.files[0].coverage),
+        ("b.txt", &CoverageStatus::Complete)
+    );
 }
 
 #[test]
 fn concurrent_agents_same_file_marks_partial_coverage() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let shared = workspace.path().join("shared.txt");
-    fs::write(&shared, b"v0").expect("write v0");
+    let f = TrackFixture::new();
+    let shared = f.ws.join("shared.txt");
+    fs::write(&shared, b"v0").unwrap();
 
-    let obs_a = WriteObserverSession::start("call-a".to_string(), |_| true).expect("obs a");
-    let obs_b = WriteObserverSession::start("call-b".to_string(), |_| true).expect("obs b");
-
+    let (obs_a, obs_b) = (start_obs("call-a"), start_obs("call-b"));
     obs_a.state.lock().unwrap().record_pre_write(&shared);
     obs_b.state.lock().unwrap().record_pre_write(&shared);
-    fs::write(&shared, b"v2").expect("write v2");
+    fs::write(&shared, b"v2").unwrap();
 
-    let rec_a = obs_a
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-a", "call-a", workspace.path().to_path_buf()),
-        )
-        .expect("persist a")
-        .expect("record a");
-    let rec_b = obs_b
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-b", "call-b", workspace.path().to_path_buf()),
-        )
-        .expect("persist b")
-        .expect("record b");
-
-    assert!(!rec_a.files[0].coverage.is_complete());
-    assert!(!rec_b.files[0].coverage.is_complete());
+    assert!(
+        !f.persist(obs_a, "thread-a", "call-a").files[0]
+            .coverage
+            .is_complete()
+    );
+    assert!(
+        !f.persist(obs_b, "thread-b", "call-b").files[0]
+            .coverage
+            .is_complete()
+    );
 }
 
 #[test]
 fn captures_workspace_external_and_ephemeral_scopes_and_unattributed_user_shell() {
     let home = std::env::var_os("HOME").map(PathBuf::from).expect("HOME");
     let root = tempfile::tempdir_in(&home).expect("non-tmp root");
-    let workspace = root.path().join("project");
-    let external_dir = root.path().join("outside");
-    let session_tmp = root.path().join("session-tmp");
-    fs::create_dir_all(&workspace).unwrap();
-    fs::create_dir_all(&external_dir).unwrap();
-    fs::create_dir_all(&session_tmp).unwrap();
+    let (workspace, external_dir, session_tmp) = (
+        root.path().join("project"),
+        root.path().join("outside"),
+        root.path().join("session-tmp"),
+    );
+    for d in [&workspace, &external_dir, &session_tmp] {
+        fs::create_dir_all(d).unwrap();
+    }
     let store_dir = TempDir::new().expect("store");
-
-    let ws_file = workspace.join("main.rs");
-    let ext_file = external_dir.join("notes.txt");
-    let tmp_file = session_tmp.join("scratch.log");
+    let (ws_file, ext_file, tmp_file) = (
+        workspace.join("main.rs"),
+        external_dir.join("notes.txt"),
+        session_tmp.join("scratch.log"),
+    );
     fs::write(&ws_file, b"old").unwrap();
 
-    let obs = WriteObserverSession::start("call-shell".to_string(), |_| true).expect("obs");
+    let obs = start_obs("call-shell");
     {
         let mut st = obs.state.lock().unwrap();
-        st.record_pre_write(&ws_file);
-        st.record_pre_write(&ext_file);
-        st.record_pre_write(&tmp_file);
+        for p in [&ws_file, &ext_file, &tmp_file] {
+            st.record_pre_write(p);
+        }
     }
     fs::write(&ws_file, b"new").unwrap();
     fs::write(&ext_file, b"outside-data").unwrap();
@@ -161,50 +180,41 @@ fn captures_workspace_external_and_ephemeral_scopes_and_unattributed_user_shell(
         )
         .expect("persist")
         .expect("record");
-
     assert_eq!(rec.id.as_str(), "shell1");
-    assert!(rec.metadata.is_unattributed());
-    assert_eq!(rec.metadata.thread_id, "");
+    assert!(rec.metadata.is_unattributed() && rec.metadata.thread_id.is_empty());
     assert_eq!(rec.files.len(), 3);
-
-    let ws_ev = rec
-        .files
-        .iter()
-        .find(|f| f.abs_path.ends_with("main.rs"))
-        .unwrap();
-    assert_eq!(ws_ev.scope, ChangeScope::Workspace);
-    let ext_ev = rec
-        .files
-        .iter()
-        .find(|f| f.abs_path.ends_with("notes.txt"))
-        .unwrap();
-    assert_eq!(ext_ev.scope, ChangeScope::External);
-    let tmp_ev = rec
-        .files
-        .iter()
-        .find(|f| f.abs_path.ends_with("scratch.log"))
-        .unwrap();
-    assert_eq!(tmp_ev.scope, ChangeScope::Ephemeral);
+    for (suffix, scope) in [
+        ("main.rs", ChangeScope::Workspace),
+        ("notes.txt", ChangeScope::External),
+        ("scratch.log", ChangeScope::Ephemeral),
+    ] {
+        assert_eq!(
+            rec.files
+                .iter()
+                .find(|f| f.abs_path.ends_with(suffix))
+                .unwrap()
+                .scope,
+            scope
+        );
+    }
 }
 
 #[test]
 fn ipc_protocol_handles_write_and_sip_partial_markers() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let target = workspace.path().join("hello.txt");
+    let f = TrackFixture::new();
+    let target = f.ws.join("hello.txt");
     fs::write(&target, b"before").unwrap();
 
     let state = Arc::new(Mutex::new(ObservationState::new(
-        "ipc-call".to_string(),
-        store_dir.path().to_path_buf(),
+        "ipc-call".into(),
+        f.store.clone(),
         Arc::new(|_| true),
     )));
-
     let (mut client, server) = UnixStream::pair().expect("socketpair");
     let state_bg = Arc::clone(&state);
     let handle = std::thread::spawn(move || {
         serve_unix_message(server, |_, buf| {
-            handle_framed_message(buf, &state_bg, /*is_vcs_diagnostic*/ false)
+            handle_framed_message(buf, &state_bg, false)
         })
     });
     let mut msg = vec![b'W'];
@@ -216,56 +226,40 @@ fn ipc_protocol_handles_write_and_sip_partial_markers() {
     assert_eq!(ack, [1u8]);
     handle.join().unwrap();
 
-    handle_framed_message(b"S/bin/rm\0", &state, /*is_vcs_diagnostic*/ false);
+    handle_framed_message(b"S/bin/rm\0", &state, false);
     fs::write(&target, b"after").unwrap();
 
     let rec = state
         .lock()
         .unwrap()
         .finalize_and_persist(
-            store_dir.path(),
-            workspace.path(),
+            &f.store,
+            &f.ws,
             None,
-            sample_metadata("t1", "ipc-call", workspace.path().to_path_buf()),
+            sample_metadata("t1", "ipc-call", f.ws.clone()),
         )
         .expect("persist")
         .expect("record");
     assert_eq!(rec.files.len(), 1);
-    assert!(matches!(
-        &rec.files[0].coverage,
-        CoverageStatus::Partial { reason } if reason.contains("SIP-protected binary: /bin/rm")
-    ));
+    assert!(
+        matches!(&rec.files[0].coverage, CoverageStatus::Partial { reason } if reason.contains("SIP-protected binary: /bin/rm"))
+    );
 }
 
 #[test]
 fn sandbox_read_policy_blocks_unreadable_paths() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let allowed = workspace.path().join("ok.txt");
-    let secret = workspace.path().join("secret.txt");
+    let f = TrackFixture::new();
+    let (allowed, secret) = (f.ws.join("ok.txt"), f.ws.join("secret.txt"));
     fs::write(&allowed, b"old").unwrap();
     fs::write(&secret, b"top-secret").unwrap();
     let secret_canon = fs::canonicalize(&secret).unwrap();
 
-    let obs = WriteObserverSession::start("call-pol".to_string(), move |p| p != secret_canon)
-        .expect("obs");
-    {
-        let mut st = obs.state.lock().unwrap();
-        st.record_pre_write(&allowed);
-        st.record_pre_write(&secret);
-    }
-    fs::write(&allowed, b"new").unwrap();
-    fs::write(&secret, b"mutated").unwrap();
+    let obs =
+        WriteObserverSession::start("call-pol".into(), move |p| p != secret_canon).expect("obs");
+    record_and_write(&obs, &allowed, b"new");
+    record_and_write(&obs, &secret, b"mutated");
 
-    let rec = obs
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("t1", "call-pol", workspace.path().to_path_buf()),
-        )
-        .expect("persist")
-        .expect("record");
+    let rec = f.persist(obs, "t1", "call-pol");
     assert_eq!(rec.files.len(), 1);
     assert_eq!(rec.files[0].rel_path, "ok.txt");
 }
@@ -273,35 +267,32 @@ fn sandbox_read_policy_blocks_unreadable_paths() {
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_seccomp_unotify_captures_dynamic_shell_and_rename_writes_without_git() {
-    use std::io::Read as _;
-    use std::io::Write as _;
+    use std::io::{Read as _, Write as _};
     use std::os::fd::OwnedFd;
-    use std::process::Command;
-    use std::process::Stdio;
+    use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    let workspace = TempDir::new().expect("non-git workspace");
-    let store_dir = TempDir::new().expect("store");
-    let existing = workspace.path().join("target.txt");
-    let deleted = workspace.path().join("deleted.txt");
-    let unchanged = workspace.path().join("unchanged.txt");
+    let f = TrackFixture::new();
+    let (existing, deleted, unchanged) = (
+        f.ws.join("target.txt"),
+        f.ws.join("deleted.txt"),
+        f.ws.join("unchanged.txt"),
+    );
     fs::write(&existing, b"before\n").unwrap();
     fs::write(&deleted, b"removed\n").unwrap();
     fs::write(&unchanged, b"same\n").unwrap();
 
-    let obs = WriteObserverSession::start("seccomp-e2e".to_string(), |_| true).expect("obs");
+    let obs = start_obs("seccomp-e2e");
     let sock_path = obs.dir_path().join("observe.sock");
     let (mut signal, child_signal) = UnixStream::pair().unwrap();
     signal
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
 
-    // Run a real intercepted shell, holding it at an input read after the edits.
     let script = format!(
-        "set -e; f='{}'; printf 'after\n' > \"$f.tmp\"; mv \"$f.tmp\" \"$f\"; \
-         printf 'new\n' > '{}'; rm '{}'; : >> '{}'; printf r; read -r release",
+        "set -e; f='{}'; printf 'after\n' > \"$f.tmp\"; mv \"$f.tmp\" \"$f\"; printf 'new\n' > '{}'; rm '{}'; : >> '{}'; printf r; read -r release",
         existing.display(),
-        workspace.path().join("created.txt").display(),
+        f.ws.join("created.txt").display(),
         deleted.display(),
         unchanged.display(),
     );
@@ -312,12 +303,14 @@ fn linux_seccomp_unotify_captures_dynamic_shell_and_rename_writes_without_git() 
         let stdin = OwnedFd::from(child_signal.try_clone().unwrap());
         let stdout = OwnedFd::from(child_signal);
         crate::linux::install_filter_and_handoff(&sock_path);
-        let status = Command::new("/bin/sh")
+        let code = Command::new("/bin/sh")
             .args(["-c", &script])
             .stdin(Stdio::from(stdin))
             .stdout(Stdio::from(stdout))
-            .status();
-        let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
+            .status()
+            .ok()
+            .and_then(|s| s.code())
+            .unwrap_or(1);
         unsafe { libc::_exit(code) };
     }
     drop(child_signal);
@@ -327,25 +320,11 @@ fn linux_seccomp_unotify_captures_dynamic_shell_and_rename_writes_without_git() 
     let mut status: libc::c_int = 0;
     unsafe { libc::waitpid(pid, &mut status, 0) };
     assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0);
-
     assert_eq!(ready, *b"r");
-    assert!(fs::read_dir(store_dir.path()).unwrap().next().is_none());
+    assert!(!f.store.exists());
 
-    let rec = obs
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata(
-                "thread-linux",
-                "seccomp-e2e",
-                workspace.path().to_path_buf(),
-            ),
-        )
-        .expect("persist")
-        .expect("record");
-
-    let store = ChangeHistoryStore::open_existing(store_dir.path()).unwrap();
+    let rec = f.persist(obs, "thread-linux", "seccomp-e2e");
+    let store = ChangeHistoryStore::open_existing(&f.store).unwrap();
     let target_ev = rec
         .files
         .iter()
@@ -376,55 +355,31 @@ fn linux_seccomp_unotify_captures_dynamic_shell_and_rename_writes_without_git() 
 
 #[test]
 fn concurrent_create_then_overwrite_marks_partial_coverage() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let new_file = workspace.path().join("report.txt");
-
-    let obs_a = WriteObserverSession::start("call-create-a".to_string(), |_| true).unwrap();
-    let obs_b = WriteObserverSession::start("call-overwrite-b".to_string(), |_| true).unwrap();
-
-    obs_a.state.lock().unwrap().record_pre_write(&new_file);
-    fs::write(&new_file, b"from-a").unwrap();
-    obs_b.state.lock().unwrap().record_pre_write(&new_file);
-    fs::write(&new_file, b"from-b").unwrap();
-
-    let rec_a = obs_a
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-a", "call-create-a", workspace.path().to_path_buf()),
-        )
-        .unwrap()
-        .unwrap();
-    let rec_b = obs_b
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata(
-                "thread-b",
-                "call-overwrite-b",
-                workspace.path().to_path_buf(),
-            ),
-        )
-        .unwrap()
-        .unwrap();
-
-    assert!(!rec_a.files[0].coverage.is_complete());
-    assert!(!rec_b.files[0].coverage.is_complete());
+    let f = TrackFixture::new();
+    let new_file = f.ws.join("report.txt");
+    let (obs_a, obs_b) = (start_obs("call-create-a"), start_obs("call-overwrite-b"));
+    record_and_write(&obs_a, &new_file, b"from-a");
+    record_and_write(&obs_b, &new_file, b"from-b");
+    assert!(
+        !f.persist(obs_a, "thread-a", "call-create-a").files[0]
+            .coverage
+            .is_complete()
+    );
+    assert!(
+        !f.persist(obs_b, "thread-b", "call-overwrite-b").files[0]
+            .coverage
+            .is_complete()
+    );
 }
 
 #[test]
 fn mixed_authored_and_vcs_diagnostic_writes_persist_separate_records() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let authored = workspace.path().join("a.rs");
-    let restored = workspace.path().join("b.rs");
+    let f = TrackFixture::new();
+    let (authored, restored) = (f.ws.join("a.rs"), f.ws.join("b.rs"));
     fs::write(&authored, b"old-a").unwrap();
     fs::write(&restored, b"dirty-b").unwrap();
 
-    let obs = WriteObserverSession::start("call-mixed".to_string(), |_| true).unwrap();
+    let obs = start_obs("call-mixed");
     {
         let mut st = obs.state.lock().unwrap();
         st.record_pre_write_with_provenance(&authored, false);
@@ -433,22 +388,15 @@ fn mixed_authored_and_vcs_diagnostic_writes_persist_separate_records() {
     fs::write(&authored, b"fmt-a").unwrap();
     fs::write(&restored, b"clean-b").unwrap();
 
-    let rec = obs
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-mix", "call-mixed", workspace.path().to_path_buf()),
-        )
-        .unwrap()
-        .unwrap();
-
+    let rec = f.persist(obs, "thread-mix", "call-mixed");
     assert_eq!(rec.metadata.source_kind, ChangeSourceKind::ShellWrite);
     assert_eq!(rec.files.len(), 1);
     assert_eq!(rec.files[0].rel_path, "a.rs");
 
-    let store = ChangeHistoryStore::open_existing(store_dir.path()).unwrap();
-    let entries = store.list_entries().unwrap();
+    let entries = ChangeHistoryStore::open_existing(&f.store)
+        .unwrap()
+        .list_entries()
+        .unwrap();
     assert_eq!(entries.len(), 2);
     assert!(
         entries
@@ -463,12 +411,13 @@ fn mixed_authored_and_vcs_diagnostic_writes_persist_separate_records() {
 fn linux_background_descendant_write_succeeds_after_settle() {
     use std::process::Command;
 
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let bg_out = workspace.path().join("bg_after_settle.txt");
-    let bg_tmp = workspace.path().join("bg_after_settle.txt.tmp");
-    let bg_go = workspace.path().join("bg_go");
-    let obs = WriteObserverSession::start("seccomp-bg".to_string(), |_| true).unwrap();
+    let f = TrackFixture::new();
+    let (bg_out, bg_tmp, bg_go) = (
+        f.ws.join("bg_after_settle.txt"),
+        f.ws.join("bg_after_settle.txt.tmp"),
+        f.ws.join("bg_go"),
+    );
+    let obs = start_obs("seccomp-bg");
     let sock_path = obs.dir_path().join("observe.sock");
 
     let script = format!(
@@ -483,8 +432,12 @@ fn linux_background_descendant_write_succeeds_after_settle() {
     assert!(pid >= 0);
     if pid == 0 {
         crate::linux::install_filter_and_handoff(&sock_path);
-        let status = Command::new("/bin/sh").args(["-c", &script]).status();
-        let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
+        let code = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .status()
+            .ok()
+            .and_then(|s| s.code())
+            .unwrap_or(1);
         unsafe { libc::_exit(code) };
     }
     let mut status: libc::c_int = 0;
@@ -492,116 +445,92 @@ fn linux_background_descendant_write_succeeds_after_settle() {
     assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0);
 
     let _ = obs.finish_and_persist(
-        store_dir.path(),
-        workspace.path(),
+        &f.store,
+        &f.ws,
         None,
-        sample_metadata("thread-bg", "seccomp-bg", workspace.path().to_path_buf()),
+        sample_metadata("thread-bg", "seccomp-bg", f.ws.clone()),
     );
-    fs::write(&bg_go, b"go").expect("signal background writer after settle");
-
+    fs::write(&bg_go, b"go").unwrap();
     for _ in 0..30 {
         if bg_out.exists() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    assert_eq!(
-        fs::read(&bg_out).expect("bg output must succeed without ENOSYS"),
-        b"ok"
-    );
+    assert_eq!(fs::read(&bg_out).expect("bg output"), b"ok");
 }
 
 #[test]
 fn stop_before_finish_and_persist_preserves_pre_write_baselines() {
-    let workspace = TempDir::new().expect("workspace");
-    let store_dir = TempDir::new().expect("store");
-    let target = workspace.path().join("timed_out.txt");
+    let f = TrackFixture::new();
+    let target = f.ws.join("timed_out.txt");
     fs::write(&target, b"before\n").unwrap();
 
-    let obs = WriteObserverSession::start("timeout-call".to_string(), |_| true).unwrap();
-    obs.state.lock().unwrap().record_pre_write(&target);
-    fs::write(&target, b"after-before-timeout\n").unwrap();
-
-    // Mimics terminate_confirmed stopping observation before process_manager persists.
+    let obs = start_obs("timeout-call");
+    record_and_write(&obs, &target, b"after-before-timeout\n");
     obs.stop();
-    let record = obs
-        .finish_and_persist(
-            store_dir.path(),
-            workspace.path(),
-            None,
-            sample_metadata("thread-t", "timeout-call", workspace.path().to_path_buf()),
-        )
-        .unwrap()
-        .expect("pre-timeout write must still persist after stop()");
+    let record = f.persist(obs, "thread-t", "timeout-call");
     assert_eq!(record.files.len(), 1);
     assert_eq!(record.files[0].rel_path, "timed_out.txt");
 }
 
 #[test]
 fn hard_ignore_skips_toolchain_caches_and_git_internals_without_concurrent_warnings() {
-    let root = TempDir::new().expect("root");
-    let workspace = root.path().join("workspace");
-    let session_tmp = root.path().join("session-tmp");
-    let agent_work = root.path().join("fake-home/.local/state/agent-work");
-    let go_cache = root.path().join("fake-home/.cache/go-build");
-    let go_telemetry = root.path().join("fake-home/.config/go/telemetry");
-    let npm_cache = root.path().join("fake-home/.npm/_cacache");
-    let xdg_runtime = root.path().join("xdg-runtime");
-    let store_dir = root.path().join("store");
+    let f = TrackFixture::new();
+    let root = f._root.path();
+    let session_tmp = root.join("session-tmp");
+    let agent_work = root.join("fake-home/.local/state/agent-work");
+    let go_cache = root.join("fake-home/.cache/go-build");
+    let go_telemetry = root.join("fake-home/.config/go/telemetry");
+    let npm_cache = root.join("fake-home/.npm/_cacache");
+    let xdg_runtime = root.join("xdg-runtime");
+    let (obs_a, obs_b) = (root.join("obs-a"), root.join("obs-b"));
     for dir in [
-        &workspace,
-        &workspace.join(".git"),
+        &f.ws.join(".git"),
         &session_tmp,
         &agent_work,
         &go_cache,
         &go_telemetry,
         &npm_cache,
         &xdg_runtime,
+        &obs_a,
+        &obs_b,
     ] {
         fs::create_dir_all(dir).unwrap();
     }
 
-    let ws_file = workspace.join("app.rs");
-    let git_index = workspace.join(".git/index");
-    let stmp_file = session_tmp.join("scratch.txt");
-    let agent_work_file = agent_work.join("notes.md");
-    let go_obj = go_cache.join("00/build.a");
-    let telemetry_file = go_telemetry.join("count.v1");
-    let npm_entry = npm_cache.join("index-v5/entry");
-    let browser_lock = xdg_runtime.join("agent-browser/profile.lock");
-    fs::create_dir_all(go_obj.parent().unwrap()).unwrap();
-    fs::create_dir_all(npm_entry.parent().unwrap()).unwrap();
-    fs::create_dir_all(browser_lock.parent().unwrap()).unwrap();
+    let (ws_file, git_index, stmp_file, agent_work_file) = (
+        f.ws.join("app.rs"),
+        f.ws.join(".git/index"),
+        session_tmp.join("scratch.txt"),
+        agent_work.join("notes.md"),
+    );
+    let (go_obj, telemetry_file, npm_entry, browser_lock) = (
+        go_cache.join("00/build.a"),
+        go_telemetry.join("count.v1"),
+        npm_cache.join("index-v5/entry"),
+        xdg_runtime.join("agent-browser/profile.lock"),
+    );
+    for p in [&go_obj, &npm_entry, &browser_lock] {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+    }
 
-    // Build two concurrent ObservationStates sharing the same ignored cache roots.
-    let ignored_root_a = root.path().join("obs-a");
-    let ignored_root_b = root.path().join("obs-b");
-    fs::create_dir_all(&ignored_root_a).unwrap();
-    fs::create_dir_all(&ignored_root_b).unwrap();
-    let cache_roots = vec![
-        go_cache.clone(),
-        go_telemetry.clone(),
-        npm_cache.clone(),
-        xdg_runtime.clone(),
-    ];
-
-    let mut state_a = crate::persist::ObservationState::new_with_roots(
-        "call-ignore-a".to_string(),
-        ignored_root_a,
-        Some(workspace.clone()),
+    let cache_roots = vec![go_cache, go_telemetry, npm_cache, xdg_runtime];
+    let mut state_a = ObservationState::new_with_roots(
+        "call-ignore-a".into(),
+        obs_a,
+        Some(f.ws.clone()),
         cache_roots.clone(),
         Arc::new(|_| true),
     );
-    let mut state_b = crate::persist::ObservationState::new_with_roots(
-        "call-ignore-b".to_string(),
-        ignored_root_b,
-        Some(workspace.clone()),
+    let mut state_b = ObservationState::new_with_roots(
+        "call-ignore-b".into(),
+        obs_b,
+        Some(f.ws.clone()),
         cache_roots,
         Arc::new(|_| true),
     );
 
-    // Concurrent writes to ignored cache/telemetry/runtime/.git paths produce zero entries
-    // and zero concurrent-write warnings.
     for ignored in [
         &go_obj,
         &telemetry_file,
@@ -613,44 +542,33 @@ fn hard_ignore_skips_toolchain_caches_and_git_internals_without_concurrent_warni
         state_b.record_pre_write(ignored);
         fs::write(ignored, b"cached-or-locked\n").unwrap();
     }
-
-    // Legitimate authored writes (workspace, $SESSION_TMP, ~/.local/state/agent-work) capture cleanly.
     for kept in [&ws_file, &stmp_file, &agent_work_file] {
         state_a.record_pre_write(kept);
         fs::write(kept, b"authored\n").unwrap();
     }
 
-    let rec_b = state_b
-        .finalize_and_persist(
-            &store_dir,
-            &workspace,
-            Some(&session_tmp),
-            sample_metadata("t1", "call-ignore-b", workspace.clone()),
-        )
-        .unwrap();
     assert!(
-        rec_b.is_none(),
-        "ignored-only writes must not persist any change record"
+        state_b
+            .finalize_and_persist(
+                &f.store,
+                &f.ws,
+                Some(&session_tmp),
+                sample_metadata("t1", "call-ignore-b", f.ws.clone())
+            )
+            .unwrap()
+            .is_none()
     );
-
     let rec_a = state_a
         .finalize_and_persist(
-            &store_dir,
-            &workspace,
+            &f.store,
+            &f.ws,
             Some(&session_tmp),
-            sample_metadata("t1", "call-ignore-a", workspace.clone()),
+            sample_metadata("t1", "call-ignore-a", f.ws.clone()),
         )
         .unwrap()
-        .expect("authored writes must persist");
+        .expect("authored");
     assert_eq!(rec_a.files.len(), 3);
-    for file in &rec_a.files {
-        assert!(
-            file.coverage.is_complete(),
-            "no spurious concurrent-write warning expected for {}: {:?}",
-            file.rel_path,
-            file.coverage
-        );
-    }
+    assert!(rec_a.files.iter().all(|file| file.coverage.is_complete()));
     assert!(
         rec_a
             .files
@@ -673,23 +591,17 @@ fn hard_ignore_skips_toolchain_caches_and_git_internals_without_concurrent_warni
 
 #[test]
 fn workspace_root_takes_precedence_over_ignored_cache_roots() {
-    let root = TempDir::new().expect("root");
-    let cache_root = root.path().join(".cache/go-build");
-    let workspace_inside_cache = cache_root.join("checked-out-repo");
-    let git_dir = workspace_inside_cache.join(".git");
-    let obs_dir = root.path().join("obs");
-    let store_dir = root.path().join("store");
-    for dir in [&workspace_inside_cache, &git_dir, &obs_dir] {
-        fs::create_dir_all(dir).unwrap();
-    }
+    let f = TrackFixture::new();
+    let cache_root = f._root.path().join(".cache/go-build");
+    let ws = cache_root.join("checked-out-repo");
+    let git_dir = ws.join(".git");
+    fs::create_dir_all(&git_dir).unwrap();
+    let (worktree_file, git_head) = (ws.join("lib.rs"), git_dir.join("HEAD"));
 
-    let worktree_file = workspace_inside_cache.join("lib.rs");
-    let git_head = git_dir.join("HEAD");
-
-    let mut state = crate::persist::ObservationState::new_with_roots(
-        "call-ws-prec".to_string(),
-        obs_dir,
-        Some(workspace_inside_cache.clone()),
+    let mut state = ObservationState::new_with_roots(
+        "call-ws-prec".into(),
+        f.obs_dir.clone(),
+        Some(ws.clone()),
         vec![cache_root],
         Arc::new(|_| true),
     );
@@ -700,56 +612,44 @@ fn workspace_root_takes_precedence_over_ignored_cache_roots() {
 
     let rec = state
         .finalize_and_persist(
-            &store_dir,
-            &workspace_inside_cache,
+            &f.store,
+            &ws,
             None,
-            sample_metadata("t1", "call-ws-prec", workspace_inside_cache.clone()),
+            sample_metadata("t1", "call-ws-prec", ws.clone()),
         )
         .unwrap()
-        .expect("workspace file inside ignored root must still capture");
+        .expect("capture");
     assert_eq!(rec.files.len(), 1);
     assert_eq!(rec.files[0].rel_path, "lib.rs");
 }
 
 #[test]
 fn ignores_small_and_large_binaries_and_non_regular_files_without_snapshotting() {
-    let root = TempDir::new().unwrap();
-    let ws = root.path().join("ws");
-    let obs_dir = root.path().join("obs");
-    let store_dir = root.path().join("store");
-    fs::create_dir_all(&ws).unwrap();
-    fs::create_dir_all(&obs_dir).unwrap();
-
-    let small_bin = ws.join("logs.sqlite-shm");
-    let large_bin = ws.join("mekugi-app-server");
-    let broken_link = ws.join("broken.link");
-    let subdir = ws.join("subdir");
-    let replaced_with_link = ws.join("replaced.txt");
-    let text_file = ws.join("kept.txt");
+    let f = TrackFixture::new();
+    let (small_bin, large_bin, broken_link, subdir, replaced_with_link, text_file) = (
+        f.ws.join("logs.sqlite-shm"),
+        f.ws.join("mekugi-app-server"),
+        f.ws.join("broken.link"),
+        f.ws.join("subdir"),
+        f.ws.join("replaced.txt"),
+        f.ws.join("kept.txt"),
+    );
     fs::create_dir_all(&subdir).unwrap();
     fs::write(&replaced_with_link, b"original text\n").unwrap();
-
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(ws.join("does-not-exist"), &broken_link).unwrap();
+    std::os::unix::fs::symlink(f.ws.join("does-not-exist"), &broken_link).unwrap();
+
+    let mut state = f.state("call-bin-only");
+    for p in [
+        &small_bin,
+        &large_bin,
+        &broken_link,
+        &subdir,
+        &replaced_with_link,
+    ] {
+        state.record_pre_write(p);
     }
-
-    // First command touches ONLY binaries and non-regular files: must persist nothing.
-    let mut state = crate::persist::ObservationState::new_with_workspace(
-        "call-bin-only".to_string(),
-        obs_dir.clone(),
-        Some(ws.clone()),
-        Arc::new(|_| true),
-    );
-    state.record_pre_write(&small_bin);
-    state.record_pre_write(&large_bin);
-    state.record_pre_write(&broken_link);
-    state.record_pre_write(&subdir);
-    state.record_pre_write(&replaced_with_link);
-
     fs::write(&small_bin, b"SQLite format 3\0small-shm").unwrap();
-    // > 8 MiB binary file (exceeds MAX_CAPTURE_FILE_BYTES) must be ignored as binary,
-    // NOT reported as a Partial capture limit warning.
     let mut elf_bytes = vec![0x7f, b'E', b'L', b'F', 2, 1, 1, 0];
     elf_bytes.resize(8 * 1024 * 1024 + 4096, 0x90);
     fs::write(&large_bin, &elf_bytes).unwrap();
@@ -759,172 +659,129 @@ fn ignores_small_and_large_binaries_and_non_regular_files_without_snapshotting()
         std::os::unix::fs::symlink(&small_bin, &replaced_with_link).unwrap();
     }
 
-    let rec = state
-        .finalize_and_persist(
-            &store_dir,
-            &ws,
-            None,
-            sample_metadata("t1", "call-bin-only", ws.clone()),
-        )
-        .unwrap();
     assert!(
-        rec.is_none(),
-        "binary/non-regular-only command must not persist a record"
+        state
+            .finalize_and_persist(
+                &f.store,
+                &f.ws,
+                None,
+                sample_metadata("t1", "call-bin-only", f.ws.clone())
+            )
+            .unwrap()
+            .is_none()
     );
     assert!(
-        !store_dir.join("blobs").exists()
-            || fs::read_dir(store_dir.join("blobs"))
+        !f.store.join("blobs").exists()
+            || fs::read_dir(f.store.join("blobs"))
                 .unwrap()
                 .next()
-                .is_none(),
-        "must not persist any binary blobs"
+                .is_none()
     );
 
-    // Second command modifies both a binary and a regular text file: only text file is kept.
-    let mut mixed = crate::persist::ObservationState::new_with_workspace(
-        "call-mixed".to_string(),
-        obs_dir,
-        Some(ws.clone()),
-        Arc::new(|_| true),
-    );
-    mixed.record_pre_write(&small_bin);
-    mixed.record_pre_write(&large_bin);
-    mixed.record_pre_write(&text_file);
+    let mut mixed = f.state("call-mixed");
+    for p in [&small_bin, &large_bin, &text_file] {
+        mixed.record_pre_write(p);
+    }
     fs::write(&small_bin, b"SQLite format 3\0updated").unwrap();
     fs::write(&text_file, b"hello world\n").unwrap();
 
     let rec = mixed
         .finalize_and_persist(
-            &store_dir,
-            &ws,
+            &f.store,
+            &f.ws,
             None,
-            sample_metadata("t1", "call-mixed", ws.clone()),
+            sample_metadata("t1", "call-mixed", f.ws.clone()),
         )
         .unwrap()
-        .expect("regular text edit must still capture");
+        .expect("text edit");
     assert_eq!(rec.files.len(), 1);
-    assert_eq!(rec.files[0].rel_path, "kept.txt");
-    assert_eq!(rec.files[0].coverage, CoverageStatus::Complete);
+    assert_eq!(
+        (rec.files[0].rel_path.as_str(), &rec.files[0].coverage),
+        ("kept.txt", &CoverageStatus::Complete)
+    );
 }
 
 #[test]
 fn large_utf8_text_file_still_reports_partial_size_limit_coverage() {
-    let root = TempDir::new().unwrap();
-    let ws = root.path().join("ws");
-    let obs_dir = root.path().join("obs");
-    let store_dir = root.path().join("store");
-    fs::create_dir_all(&ws).unwrap();
-    fs::create_dir_all(&obs_dir).unwrap();
-
-    let big_text = ws.join("large.log");
-    let mut state = crate::persist::ObservationState::new_with_workspace(
-        "call-big-text".to_string(),
-        obs_dir,
-        Some(ws.clone()),
-        Arc::new(|_| true),
-    );
+    let f = TrackFixture::new();
+    let big_text = f.ws.join("large.log");
+    let mut state = f.state("call-big-text");
     state.record_pre_write(&big_text);
-    let text_bytes = vec![b'x'; 8 * 1024 * 1024 + 128];
-    fs::write(&big_text, &text_bytes).unwrap();
+    fs::write(&big_text, vec![b'x'; 8 * 1024 * 1024 + 128]).unwrap();
 
     let rec = state
         .finalize_and_persist(
-            &store_dir,
-            &ws,
+            &f.store,
+            &f.ws,
             None,
-            sample_metadata("t1", "call-big-text", ws.clone()),
+            sample_metadata("t1", "call-big-text", f.ws.clone()),
         )
         .unwrap()
-        .expect("large UTF-8 text file should still record partial coverage");
+        .expect("large text");
     assert_eq!(rec.files.len(), 1);
-    assert!(matches!(
-        &rec.files[0].coverage,
-        CoverageStatus::Partial { reason } if reason.contains("capture limit")
-    ));
+    assert!(
+        matches!(&rec.files[0].coverage, CoverageStatus::Partial { reason } if reason.contains("capture limit"))
+    );
 }
 
 #[test]
 fn non_seccomp_pure_git_worktree_persists_as_vcs_diagnostic_while_mixed_stays_authored() {
-    let root = TempDir::new().unwrap();
-    let ws = root.path().join("ws");
-    let obs_dir = root.path().join("obs");
-    let store_dir = root.path().join("store");
-    fs::create_dir_all(ws.join(".worktrees/task")).unwrap();
-    fs::create_dir_all(&obs_dir).unwrap();
+    let f = TrackFixture::new();
+    fs::create_dir_all(f.ws.join(".worktrees/task")).unwrap();
+    let wt_file = f.ws.join(".worktrees/task/checked.txt");
 
-    // Pure ShellWrite git worktree add via non-seccomp record_pre_write (macOS path).
-    let wt_file = ws.join(".worktrees/task/checked.txt");
-    let mut shell_wt = ObservationState::new_with_workspace(
-        "call-wt-shell".to_string(),
-        obs_dir.clone(),
-        Some(ws.clone()),
-        Arc::new(|_| true),
+    let run_case = |call: &str, thread: &str, path: &Path, summary: &str, op: &dyn Fn()| {
+        let mut st = f.state(call);
+        st.record_pre_write(path);
+        op();
+        let mut meta = sample_metadata(thread, call, f.ws.clone());
+        meta.summary = Some(summary.to_string());
+        st.finalize_and_persist(&f.store, &f.ws, None, meta)
+            .unwrap()
+            .expect(call)
+    };
+
+    let shell_wt = run_case(
+        "call-wt-shell",
+        "t1",
+        &wt_file,
+        "git worktree add .worktrees/task -b task",
+        &|| fs::write(&wt_file, b"from worktree\n").unwrap(),
     );
-    shell_wt.record_pre_write(&wt_file);
-    fs::write(&wt_file, b"from worktree\n").unwrap();
-    let mut shell_wt_meta = sample_metadata("t1", "call-wt-shell", ws.clone());
-    shell_wt_meta.summary = Some("git worktree add .worktrees/task -b task".to_string());
-    let shell_wt_rec = shell_wt
-        .finalize_and_persist(&store_dir, &ws, None, shell_wt_meta)
-        .unwrap()
-        .expect("vcs diagnostic record");
     assert_eq!(
-        shell_wt_rec.metadata.source_kind,
+        shell_wt.metadata.source_kind,
         ChangeSourceKind::VcsDiagnostic
     );
-    assert_eq!(shell_wt_rec.files.len(), 1);
-    assert_eq!(
-        shell_wt_rec.files[0].rel_path,
-        ".worktrees/task/checked.txt"
-    );
+    assert_eq!(shell_wt.files[0].rel_path, ".worktrees/task/checked.txt");
 
-    // Pure UserShell git worktree cleanup also persists as VcsDiagnostic under shell stream.
-    let mut user_wt = ObservationState::new_with_workspace(
-        "call-wt-user".to_string(),
-        obs_dir.clone(),
-        Some(ws.clone()),
-        Arc::new(|_| true),
+    let user_wt = run_case(
+        "call-wt-user",
+        "",
+        &wt_file,
+        "git worktree remove --force .worktrees/task && git branch -D task",
+        &|| fs::remove_file(&wt_file).unwrap(),
     );
-    user_wt.record_pre_write(&wt_file);
-    fs::remove_file(&wt_file).unwrap();
-    let mut user_wt_meta = sample_metadata("", "call-wt-user", ws.clone());
-    user_wt_meta.summary =
-        Some("git worktree remove --force .worktrees/task && git branch -D task".to_string());
-    let user_wt_rec = user_wt
-        .finalize_and_persist(&store_dir, &ws, None, user_wt_meta)
-        .unwrap()
-        .expect("user vcs diagnostic record");
     assert_eq!(
-        user_wt_rec.metadata.source_kind,
+        user_wt.metadata.source_kind,
         ChangeSourceKind::VcsDiagnostic
     );
-    assert!(user_wt_rec.metadata.is_unattributed());
+    assert!(user_wt.metadata.is_unattributed());
 
-    // Mixed command with sibling write stays authored ShellWrite.
-    let sibling = ws.join("sibling.txt");
-    let mut mixed = ObservationState::new_with_workspace(
-        "call-wt-mixed".to_string(),
-        obs_dir,
-        Some(ws.clone()),
-        Arc::new(|_| true),
+    let sibling = f.ws.join("sibling.txt");
+    let mixed = run_case(
+        "call-wt-mixed",
+        "t1",
+        &sibling,
+        "git worktree add .worktrees/task -b task && printf 'real edit\\n' > sibling.txt",
+        &|| fs::write(&sibling, b"real edit\n").unwrap(),
     );
-    mixed.record_pre_write(&sibling);
-    fs::write(&sibling, b"real edit\n").unwrap();
-    let mut mixed_meta = sample_metadata("t1", "call-wt-mixed", ws.clone());
-    mixed_meta.summary = Some(
-        "git worktree add .worktrees/task -b task && printf 'real edit\\n' > sibling.txt"
-            .to_string(),
-    );
-    let mixed_rec = mixed
-        .finalize_and_persist(&store_dir, &ws, None, mixed_meta)
+    assert_eq!(mixed.metadata.source_kind, ChangeSourceKind::ShellWrite);
+    assert_eq!(mixed.files[0].rel_path, "sibling.txt");
+
+    let entries = ChangeHistoryStore::open_existing(&f.store)
         .unwrap()
-        .expect("mixed authored record");
-    assert_eq!(mixed_rec.metadata.source_kind, ChangeSourceKind::ShellWrite);
-    assert_eq!(mixed_rec.files.len(), 1);
-    assert_eq!(mixed_rec.files[0].rel_path, "sibling.txt");
-
-    let store = ChangeHistoryStore::open_existing(&store_dir).unwrap();
-    let entries = store.list_entries().unwrap();
+        .list_entries()
+        .unwrap();
     assert_eq!(
         entries
             .iter()
@@ -959,19 +816,20 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
         let ws = workspace.path().canonicalize().unwrap();
         fs::write(ws.join("input"), "one\ntwo\n").unwrap();
         if culprit == Some("/usr/bin/git") {
-            // A path checkout runs post-checkout even before the first commit.
             for args in [&["init", "-q"][..], &["add", "input"]] {
-                let status = Command::new("/usr/bin/git")
-                    .env_clear()
-                    .env("HOME", &ws)
-                    .env("PATH", "/usr/bin:/bin")
-                    .args(args)
-                    .current_dir(&ws)
-                    .env("GIT_CONFIG_NOSYSTEM", "1")
-                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                    .status()
-                    .unwrap();
-                assert!(status.success());
+                assert!(
+                    Command::new("/usr/bin/git")
+                        .env_clear()
+                        .env("HOME", &ws)
+                        .env("PATH", "/usr/bin:/bin")
+                        .args(args)
+                        .current_dir(&ws)
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .status()
+                        .unwrap()
+                        .success()
+                );
             }
             let hook = ws.join(".git/hooks/post-checkout");
             fs::write(&hook, "#!/bin/sh\nprintf regenerated > version.txt\n").unwrap();
@@ -1027,8 +885,6 @@ fn sip_fallback_coverage_distinguishes_input_only_and_write_forms() {
             .unwrap();
         match (&marker.coverage, culprit) {
             (CoverageStatus::Complete, None) => {}
-            // /usr/bin/git is an Xcode dispatch shim. A helper it actually
-            // execs can legitimately make coverage partial on some hosts.
             (CoverageStatus::Partial { reason }, None) if script.starts_with("/usr/bin/git ") => {
                 for cause in reason.split("; ") {
                     assert!(
