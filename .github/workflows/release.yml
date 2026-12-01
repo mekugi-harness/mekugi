@@ -49,7 +49,7 @@ jobs:
       webui_only: ${{ steps.scope.outputs.webui_only }}
       reused: ${{ steps.approve_archive.outcome == 'success' }}
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -98,7 +98,7 @@ jobs:
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: '*'
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
       - name: Check and build browser assets
@@ -139,7 +139,7 @@ jobs:
       SCCACHE_GHA_ENABLED: 'true'
       SCCACHE_IDLE_TIMEOUT: '0'
     steps:
-      - uses: useblacksmith/checkout@v1 # v7.0.1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         with:
           persist-credentials: false
       - name: Test offline suite
@@ -389,7 +389,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: &native_mac_runner blacksmith-6vcpu-macos-26
+    runs-on: &native_mac_runner blacksmith-6vcpu-macos-15
     env:
       CGO_ENABLED: '1'
       PLATFORM: darwin_arm64
