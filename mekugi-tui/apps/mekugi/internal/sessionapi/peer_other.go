@@ -11,3 +11,7 @@ import (
 func peer(net.Conn) (uid int, err error) {
 	return 0, errors.New("terminal sessions need peer credentials, which this system does not provide")
 }
+
+func peerCreds(net.Conn) (uid, pid int, err error) {
+	return 0, 0, errors.New("terminal sessions need peer credentials, which this system does not provide")
+}

@@ -23,3 +23,7 @@
 - Listens on loopback by default, negotiates per-message WS compression without context takeover
   (limits enforced on decompressed payloads, supporting the 32 MiB upload budget), and never
   retries mutations after transport loss.
+- When a previously attached server disconnects unexpectedly, reports
+  WebSocket close status 1012. For a short period an authenticated control
+  connection can restore the configured daemon if its socket is absent.
+  Fresh attachments and browser disconnects do not start a server.

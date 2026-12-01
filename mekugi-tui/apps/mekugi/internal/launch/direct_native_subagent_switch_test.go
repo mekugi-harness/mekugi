@@ -93,7 +93,7 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 			},
 		}
 	}
-	childResumeCount := 0
+	childResumes := 0
 	server.overrides["thread/resume"] = func(raw jsontext.Value) any {
 		var req struct {
 			ThreadID string `json:"threadId"`
@@ -101,7 +101,7 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 		_ = json.Unmarshal(raw, &req)
 		switch req.ThreadID {
 		case "thr-child":
-			childResumeCount++
+			childResumes++
 			return map[string]any{
 				"thread": map[string]any{
 					"id": "thr-child", "cwd": childWorkspace,
@@ -111,7 +111,7 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 						"items": []any{
 							map[string]any{"id": "exec-12345678-1234-1234-1234-123456789abc", "type": "commandExecution", "command": "echo child-run", "status": "completed", "exitCode": 0, "aggregatedOutput": "child-run\n"},
 							map[string]any{"id": "code-mode-error:child-err-1", "type": "functionCallOutput", "namespace": "functions", "name": "exec", "output": "child script failure"},
-							map[string]any{"id": "child-msg-1", "type": "agentMessage", "text": fmt.Sprintf("Hydrated child turn %d", childResumeCount)},
+							map[string]any{"id": "child-msg-1", "type": "agentMessage", "text": fmt.Sprintf("Hydrated child turn %d", childResumes)},
 						},
 					}},
 				},
@@ -376,25 +376,24 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 		t.Fatalf("grandchild DisplayedWorkspace = %q, want %q", ev.Frame.View.DisplayedWorkspace, grandWorkspace)
 	}
 
-	// Revisiting a child publishes its cached frame before thread/resume
-	// completes. Only an established subscription can be released on exit.
-	awaitChildResume := func(visit int) sessionapi.NativeEvent {
+	// ↑ from grandchild returns to parent subagent explorer-1.
+	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x1b[A"})
+	flushCalls()
+	awaitChildHydration := func(text string) sessionapi.NativeEvent {
+		t.Helper()
 		return awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
-			if ev.Frame.View.Displayed.ID == "thr-child" && ev.Frame.Agents != nil {
-				for _, entry := range ev.Frame.Agents.Entries {
-					if entry.Text == fmt.Sprintf("Hydrated child turn %d", visit) {
-						return true
-					}
+			if ev.Frame.View.Displayed.ID != "thr-child" || ev.Frame.Agents == nil {
+				return false
+			}
+			for _, entry := range ev.Frame.Agents.Entries {
+				if entry.Text == text {
+					return true
 				}
 			}
 			return false
 		})
 	}
-
-	// ↑ from grandchild returns to parent subagent explorer-1.
-	client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: "\x1b[A"})
-	flushCalls()
-	ev = awaitChildResume(2)
+	ev = awaitChildHydration("Hydrated child turn 2")
 	client.accept(ev)
 	awaitUnsubscribe("thr-grandchild")
 
@@ -415,7 +414,7 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 	// Keep the child subscribed while it has a pending approval, then unsubscribe once resolved.
 	client.displayThread(sessionpresentation.Thread{ID: "thr-child", Caller: "/root/explorer-1"})
 	flushCalls()
-	ev = awaitChildResume(3)
+	ev = awaitChildHydration("Hydrated child turn 3")
 	client.accept(ev)
 	server.send(t, map[string]any{
 		"jsonrpc": "2.0", "id": "req-child-approval", "method": "item/commandExecution/requestApproval",

@@ -29,6 +29,14 @@ func (c *nativeClient) readStream(connection nativeSessionConnection) {
 	})
 }
 
+func (c *nativeClient) clientForConnection(connection nativeSessionConnection) *nativeClient {
+	terminal, _ := c.renderer.views.NewAttachment(c.renderer.terminal.Transcript.Painter.Theme)
+	terminal.Faint = c.renderer.terminal.Faint
+	terminal.Frame.Clipboard = c.renderer.terminal.Frame.Clipboard
+	terminal.Width, terminal.Height = c.renderer.terminal.Width, c.renderer.terminal.Height
+	return &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: c.renderer.views}}
+}
+
 func (c *nativeClient) displayThread(thread sessionpresentation.Thread) {
 	c.enqueue(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{Version: c.event.Frame.View.Version, Thread: thread}}, nil, nil)
 }

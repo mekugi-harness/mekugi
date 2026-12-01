@@ -317,7 +317,7 @@ wait:
 	c.renderer.terminal.Frame.Rows = nil
 	if handoff.menu != nil {
 		menu := c.event.Frame.View.Menu
-		if err == nil && (c.event.Attachment != handoff.stream || c.event.Frame.View.Version.Attachment != handoff.menu.Version.Attachment || menu == nil || menu.ID != handoff.menu.Menu || menu.Kind != "preset-edit") {
+		if err == nil && (c.closed || c.event.Attachment != handoff.stream || c.event.Frame.View.Version.Attachment != handoff.menu.Version.Attachment || menu == nil || menu.ID != handoff.menu.Menu || menu.Kind != "preset-edit") {
 			err = errors.New("the original preset menu changed")
 		}
 		var data []byte
@@ -328,7 +328,7 @@ wait:
 			err = presets.Validate(string(data))
 		}
 		if err != nil {
-			c.notice = fmt.Sprintf("Editor: %v · preset preserved at %s", err, path)
+			runtime.active.notice = fmt.Sprintf("Editor: %v · preset preserved at %s", err, path)
 			return connectionError
 		}
 		action := *handoff.menu
@@ -354,7 +354,7 @@ wait:
 	}
 	if err == nil {
 		editor := handoff.editor
-		if !c.retainsEditor(editor) || editor.Revision() != handoff.target.Revision || c.event.Frame.View.Version.Attachment != handoff.attachment {
+		if c.closed || !c.retainsEditor(editor) || editor.Revision() != handoff.target.Revision || c.event.Frame.View.Version.Attachment != handoff.attachment {
 			err = errors.New("the original editor changed")
 		} else {
 			var data []byte
@@ -365,7 +365,7 @@ wait:
 		}
 	}
 	if err != nil {
-		c.notice = fmt.Sprintf("Editor: %v · draft preserved at %s", err, path)
+		runtime.active.notice = fmt.Sprintf("Editor: %v · draft preserved at %s", err, path)
 		return connectionError
 	}
 	_ = os.Remove(path)

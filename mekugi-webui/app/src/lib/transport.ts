@@ -15,7 +15,14 @@ import {
 
 export type { RemoteHumanMethod, ServerNotification, ServerRequest } from "./protocol";
 
-export type Connection = "connecting" | "open" | "lost" | "required" | "incompatible";
+export type Connection =
+  | "connecting"
+  | "open"
+  | "reconnecting"
+  | "disconnected"
+  | "lost"
+  | "required"
+  | "incompatible";
 export interface RequestOptions {
   signal?: AbortSignal;
 }
@@ -170,8 +177,8 @@ function isThreadPromptRequest(request: ServerRequest): request is ThreadPromptR
 // through mekugi connector (/api/control, subprotocol mekugi.control.v9).
 class Channel {
   readonly ready: Promise<InitializeResponse>;
-  readonly closedPromise: Promise<void>;
-  #resolveClosed!: () => void;
+  readonly closedPromise: Promise<number | undefined>;
+  #resolveClosed!: (code?: number) => void;
   #initialized = false;
   #socket: WebSocket;
   #closed = false;
@@ -194,7 +201,7 @@ class Channel {
   ) {
     this.#onNotification = onNotification;
     this.#onServerRequest = onServerRequest;
-    this.closedPromise = new Promise<void>((resolve) => {
+    this.closedPromise = new Promise<number | undefined>((resolve) => {
       this.#resolveClosed = resolve;
     });
     const url = new URL(endpoint + "/api/control");
@@ -261,11 +268,11 @@ class Channel {
       );
     });
     this.#socket.addEventListener("error", () => this.close());
-    this.#socket.addEventListener("close", () => this.close());
+    this.#socket.addEventListener("close", (event) => this.close(event.code));
     void this.ready.catch(() => {});
   }
 
-  close(): void {
+  close(code?: number): void {
     if (this.#closed) return;
     this.#closed = true;
     this.#socket.close();
@@ -279,7 +286,7 @@ class Channel {
     this.#pending.clear();
     this.#pendingPrompts.clear();
     this.#retiringPromptThreads.clear();
-    this.#resolveClosed();
+    this.#resolveClosed(code);
   }
 
   async request<T>(method: RemoteHumanMethod, params?: unknown, signal?: AbortSignal): Promise<T> {
@@ -557,21 +564,25 @@ export class Connector {
     const controller = new AbortController();
     const run = async () => {
       let attempt = 0;
+      let restart = false;
       while (!controller.signal.aborted && !this.#disposed) {
         const lifetime = this.#lifetime.signal;
         const signal = AbortSignal.any([controller.signal, lifetime]);
-        state("connecting");
+        if (!restart) state("connecting");
         try {
           const channel = this.#channel();
           const info = await waitFor(channel.ready, signal);
           if (signal.aborted) continue;
           attempt = 0;
+          restart = false;
           state("open");
           onOpen?.(info);
-          await waitFor(channel.closedPromise, signal);
+          const closeCode = await waitFor(channel.closedPromise, signal);
           if (controller.signal.aborted || this.#disposed) return;
           if (lifetime !== this.#lifetime.signal) continue;
-          state("lost", new TransportError(unreachable, "network"));
+          restart = closeCode === 1012;
+          if (restart) state("reconnecting");
+          else state("lost", new TransportError(unreachable, "network"));
           await pause(backoff(attempt++), signal);
         } catch (error) {
           if (controller.signal.aborted || this.#disposed) return;
@@ -579,6 +590,16 @@ export class Connector {
           const failure =
             error instanceof TransportError ? error : new TransportError(unreachable, "network");
           const blocked = failure.kind === "required" || failure.kind === "incompatible";
+          if (restart && (failure.kind === "network" || failure.status === 502)) {
+            if (attempt >= 3) {
+              state("disconnected", failure);
+              await pause(undefined, signal);
+              restart = false;
+              attempt = 0;
+            } else await pause(backoff(attempt++), signal);
+            continue;
+          }
+          restart = false;
           state(blocked ? (failure.kind as "required" | "incompatible") : "lost", failure);
           await pause(blocked ? undefined : backoff(attempt++), signal);
         }

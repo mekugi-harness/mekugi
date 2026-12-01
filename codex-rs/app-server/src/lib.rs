@@ -55,7 +55,7 @@ use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::TextPosition as AppTextPosition;
 use codex_app_server_protocol::TextRange as AppTextRange;
 use codex_app_server_transport::WebSocketCompression;
-use codex_app_server_transport::daemon_recovery_file_path;
+use codex_app_server_transport::socket_recovery_file_path;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLoadError;
 use codex_config::TextRange as CoreTextRange;
@@ -111,6 +111,7 @@ mod config_manager;
 mod config_manager_service;
 mod connection_cleanup;
 mod connection_rpc_gate;
+mod daemon_status;
 mod daemon_thread_recovery;
 mod dynamic_tools;
 mod effective_plugin_change;
@@ -812,7 +813,10 @@ pub async fn run_main_with_transport_options(
     let http_resource_thread_processor = Arc::new(std::sync::OnceLock::<
         Arc<crate::request_processors::ThreadRequestProcessor>,
     >::new());
+    let daemon_runtime_status =
+        Arc::new(daemon_status::DaemonRuntimeStatus::capture(managed_daemon));
 
+    let mut recovery_file = None;
     match &transport {
         AppServerTransport::Stdio => {
             let (stdio_client_name_tx, stdio_client_name_rx) = oneshot::channel::<String>();
@@ -839,12 +843,19 @@ pub async fn run_main_with_transport_options(
                     DaemonShutdownAccess::Disabled
                 },
                 websocket_compression,
-                Some(http_resources::router(Arc::clone(
-                    &http_resource_thread_processor,
-                ))),
+                Some(http_resources::router(
+                    Arc::clone(&http_resource_thread_processor),
+                    Arc::clone(&daemon_runtime_status),
+                )),
             )
             .await?;
             transport_accept_handles.push(accept_handle);
+            if managed_daemon {
+                recovery_file = Some(socket_recovery_file_path(
+                    &config.codex_home,
+                    socket_path.as_path(),
+                )?);
+            }
         }
         AppServerTransport::WebSocket { bind_address } => {
             let accept_handle = start_websocket_acceptor(
@@ -986,7 +997,6 @@ pub async fn run_main_with_transport_options(
         info!("outbound router task exited (channel closed)");
     });
 
-    let recovery_file = daemon_recovery_file_path(&config.codex_home);
     let daemon_settings_file = managed_daemon.then(|| {
         config
             .codex_home
@@ -1034,6 +1044,8 @@ pub async fn run_main_with_transport_options(
         let mut thread_created_rx = processor.thread_created_receiver();
         let mut running_turn_count_rx = processor.subscribe_running_assistant_turn_count();
         let mut active_admissions_rx = processor.turn_admission.subscribe_active();
+        daemon_runtime_status
+            .attach_turn_watchers(running_turn_count_rx.clone(), active_admissions_rx.clone());
         let mut connections = HashMap::<ConnectionId, ConnectionState>::new();
         let mut connection_cleanup_tasks = ConnectionCleanupTasks::new();
         let mut thread_listener_tasks = tokio::task::JoinSet::new();
@@ -1041,12 +1053,9 @@ pub async fn run_main_with_transport_options(
         let mut remote_control_status = remote_control_status_rx.borrow().clone();
         let transport_shutdown_token = transport_shutdown_token.clone();
         async move {
-            let recovery_task = if managed_daemon {
-                match daemon_thread_recovery::start_recovery(
-                    recovery_file.clone(),
-                    Arc::clone(&processor),
-                )
-                .await
+            let recovery_task = if let Some(path) = &recovery_file {
+                match daemon_thread_recovery::start_recovery(path.clone(), Arc::clone(&processor))
+                    .await
                 {
                     Ok(task) => Some(task),
                     Err(err) => {
@@ -1061,7 +1070,9 @@ pub async fn run_main_with_transport_options(
             // Keep force signals and daemon control events responsive while saving.
             let mut snapshot = Box::pin(async {
                 let processor = Arc::clone(&processor);
-                let recovery_file = recovery_file.clone();
+                let Some(recovery_file) = recovery_file else {
+                    return;
+                };
                 // Run independently: snapshot locks can require the event loop to make progress.
                 let task = tokio::spawn(async move {
                     let saved = processor.daemon_recovery_snapshot().await;
@@ -1121,6 +1132,7 @@ pub async fn run_main_with_transport_options(
                         };
                         let running_turn_count = *running_turn_count_rx.borrow();
                         shutdown_state.on_signal(signal, connections.len(), running_turn_count, &processor.turn_admission);
+                        daemon_runtime_status.mark_draining();
                     }
                     changed = running_turn_count_rx.changed(), if shutdown_state.requested() => {
                         if changed.is_err() {
@@ -1136,15 +1148,30 @@ pub async fn run_main_with_transport_options(
                         let Some(event) = event else {
                             break "transport_channel_closed";
                         };
-                        if ready_to_exit && !matches!(event, TransportEvent::DaemonShutdown) {
+                        if ready_to_exit && !matches!(event, TransportEvent::DaemonShutdown | TransportEvent::DrainIfIdle { .. }) {
                             if let TransportEvent::ConnectionOpened { disconnect_sender: Some(token), .. } = event {
                                 token.cancel();
                             }
                             continue;
                         }
                         match event {
+                            TransportEvent::DrainIfIdle { reply } => {
+                                let accepted = managed_daemon
+                                    && recovery_task.as_ref().is_none_or(tokio::task::JoinHandle::is_finished)
+                                    && !reply.is_closed()
+                                    && connections.is_empty()
+                                    && processor.turn_admission.begin_drain_if_idle(|| {
+                                        *running_turn_count_rx.borrow() == 0 && processor.thread_processor().thread_manager.all_turn_slots_idle()
+                                    });
+                                if accepted {
+                                    shutdown_state.requested = true;
+                                    daemon_runtime_status.mark_draining();
+                                }
+                                let _ = reply.send(accepted);
+                            }
                             TransportEvent::DaemonShutdown => {
                                 shutdown_state.on_signal(ShutdownSignal::Forceable, connections.len(), *running_turn_count_rx.borrow(), &processor.turn_admission);
+                                daemon_runtime_status.mark_draining();
                             }
                             TransportEvent::ConnectionOpened {
                                 connection_id,
@@ -1193,11 +1220,13 @@ pub async fn run_main_with_transport_options(
                                         outbound_opted_out_notification_methods,
                                     ),
                                 );
+                                daemon_runtime_status.set_connections(connections.len());
                             }
                             TransportEvent::ConnectionClosed { connection_id } => {
                                 let Some(connection_state) = connections.remove(&connection_id) else {
                                     continue;
                                 };
+                                daemon_runtime_status.set_connections(connections.len());
                                 let stdio_closed = connection_state.origin == ConnectionOrigin::Stdio;
                                 connection_state.session.rpc_gate.close().await;
                                 let outbound_closed = outbound_control_tx

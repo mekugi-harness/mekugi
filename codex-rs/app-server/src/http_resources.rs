@@ -34,6 +34,7 @@ use sha2::Digest;
 use sha2::Sha256;
 use tokio::io::AsyncReadExt;
 
+use crate::daemon_status::DaemonRuntimeStatus;
 use crate::request_processors::ThreadRequestProcessor;
 
 const PROTOCOL_HEADER: &str = "Mekugi-Protocol";
@@ -47,6 +48,7 @@ const ENVELOPE_OVERHEAD: usize = 64 << 10;
 #[derive(Clone)]
 struct ResourceState {
     thread_processor: Arc<OnceLock<Arc<ThreadRequestProcessor>>>,
+    daemon_status: Arc<DaemonRuntimeStatus>,
 }
 
 #[derive(Serialize)]
@@ -115,11 +117,18 @@ enum FileBody {
     Check { paths: Vec<PathBuf> },
 }
 
-pub(crate) fn router(thread_processor: Arc<OnceLock<Arc<ThreadRequestProcessor>>>) -> Router {
+pub(crate) fn router(
+    thread_processor: Arc<OnceLock<Arc<ThreadRequestProcessor>>>,
+    daemon_status: Arc<DaemonRuntimeStatus>,
+) -> Router {
     Router::new()
+        .route("/daemon/status", get(daemon_status_handler))
         .route("/api/version", get(version_handler))
         .route("/api/resources/{kind}", post(resource_handler))
-        .with_state(ResourceState { thread_processor })
+        .with_state(ResourceState {
+            thread_processor,
+            daemon_status,
+        })
 }
 
 fn base_headers() -> HeaderMap {
@@ -186,6 +195,11 @@ fn check_protocol_header(headers: &HeaderMap) -> Result<(), Response> {
         ));
     }
     Ok(())
+}
+
+#[tracing::instrument(skip_all)]
+async fn daemon_status_handler(State(state): State<ResourceState>) -> Response {
+    json_response(&state.daemon_status.snapshot())
 }
 
 #[tracing::instrument(skip_all)]

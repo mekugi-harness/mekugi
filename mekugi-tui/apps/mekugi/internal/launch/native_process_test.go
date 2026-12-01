@@ -228,7 +228,10 @@ func TestNativeServerProcessStartupRaceAndIndependentLifetime(t *testing.T) {
 	errs := make(chan error, 6)
 	var callers sync.WaitGroup
 	for range cap(errs) {
-		callers.Go(func() { errs <- ensureNativeServer(ctx, socket) })
+		callers.Go(func() {
+			_, callErr := ensureNativeServer(ctx, socket)
+			errs <- callErr
+		})
 	}
 	callers.Wait()
 	close(errs)

@@ -26,66 +26,46 @@ func nativeAppServerSocketPath() (string, error) {
 	return connector.NativeSocketPath()
 }
 
-// ensureNativeAppServer coordinates single-instance startup of mekugi-app-server
-// on a private Unix domain socket using a separate startup lock and WebSocket
-// readiness probe.
-func ensureNativeAppServer(ctx context.Context, path string, start func() error) error {
+// acquireNativeAppServerLock acquires the exclusive startup/lifecycle lock
+// (`path + ".startup.lock"`) for a native app-server Unix socket.
+func acquireNativeAppServerLock(ctx context.Context, path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
-		return errors.New("native app-server socket path must be absolute")
-	}
-	if ready, err := probeNativeAppServer(ctx, path); ready || err != nil {
-		return err
+		return nil, errors.New("native app-server socket path must be absolute")
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	lock, err := os.OpenFile(path+".startup.lock", os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() {
-		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-		_ = lock.Close()
-	}()
 	info, err := lock.Stat()
 	if err != nil {
-		return err
+		_ = lock.Close()
+		return nil, err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() || !ok || int(stat.Uid) != os.Geteuid() || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("native app-server startup lock must be a private regular file owned by this user")
+		_ = lock.Close()
+		return nil, errors.New("native app-server startup lock must be a private regular file owned by this user")
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			_ = lock.Close()
+			return nil, err
 		}
 		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			break
+			return lock, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return err
+			_ = lock.Close()
+			return nil, err
 		}
 		if err := waitNativeAppServer(ctx); err != nil {
-			return err
-		}
-	}
-	if ready, err := probeNativeAppServer(ctx, path); ready || err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := start(); err != nil {
-		return fmt.Errorf("start mekugi-app-server: %w", err)
-	}
-	for {
-		if ready, err := probeNativeAppServer(ctx, path); ready || err != nil {
-			return err
-		}
-		if err := waitNativeAppServer(ctx); err != nil {
-			return err
+			_ = lock.Close()
+			return nil, err
 		}
 	}
 }
@@ -242,6 +222,9 @@ func (w *nativeAppServerWire) UserAgent() string { return w.userAgent }
 func (w *nativeAppServerWire) readLoop() {
 	defer func() {
 		w.mu.Lock()
+		if w.closeErr == nil {
+			w.closeErr = w.ctx.Err()
+		}
 		for id, pending := range w.pending {
 			close(pending.done)
 			delete(w.pending, id)
@@ -314,7 +297,7 @@ func (w *nativeAppServerWire) Call(ctx context.Context, method string, params an
 	select {
 	case <-w.closed:
 		w.mu.Unlock()
-		return errors.New("mekugi-app-server connection closed")
+		return fmt.Errorf("mekugi-app-server connection closed: %w", w.readError())
 	default:
 		w.pending[key] = pending
 	}
@@ -341,7 +324,7 @@ func (w *nativeAppServerWire) Call(ctx context.Context, method string, params an
 	select {
 	case reply, ok := <-pending.done:
 		if !ok {
-			return errors.New("mekugi-app-server connection closed")
+			return fmt.Errorf("mekugi-app-server connection closed: %w", w.readError())
 		}
 		if reply.Error != nil {
 			return &nativeAppServerRPCError{

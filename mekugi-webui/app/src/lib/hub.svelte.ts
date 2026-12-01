@@ -537,6 +537,10 @@ export class Machine {
     switch (this.connection) {
       case "open":
         return { text: "Connected", tone: "open" };
+      case "reconnecting":
+        return { text: "Reconnecting…", tone: "warn" };
+      case "disconnected":
+        return { text: "Disconnected", tone: "alert" };
       case "lost":
         return { text: "Unreachable, retrying", tone: "warn" };
       case "required":

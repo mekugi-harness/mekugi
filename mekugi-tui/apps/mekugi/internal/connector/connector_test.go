@@ -183,6 +183,63 @@ func echo(t *testing.T, conn *websocket.Conn) {
 	}
 }
 
+func TestConnectorRestoresPreviouslyAttachedServerAfterEOF(t *testing.T) {
+	t.Parallel()
+	lost := make(chan struct{})
+	var connections atomic.Int32
+	socket := rpcUpstream(t, func(conn *websocket.Conn) {
+		if connections.Add(1) == 1 {
+			<-lost
+			return // No WebSocket close frame, as when a daemon exits.
+		}
+		echo(t, conn)
+	})
+	configured := filepath.Join(filepath.Dir(socket), "control")
+	c, path := connect(t, configured)
+	var attempts atomic.Int32
+	c.ensureServer = func(context.Context) error {
+		attempts.Add(1)
+		return os.Symlink(socket, configured)
+	}
+	server := httptest.NewServer(c)
+	defer server.Close()
+	token := readToken(t, path)
+	initializeFailure(t, c, token, http.StatusBadGateway)
+	if attempts.Load() != 0 {
+		t.Fatal("a fresh attachment started a server")
+	}
+	if err := os.Symlink(socket, configured); err != nil {
+		t.Fatal(err)
+	}
+	client := dial(t, server.URL, nil)
+	if reply := initialize(t, client, token); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	if err := os.Remove(configured); err != nil {
+		t.Fatal(err)
+	}
+	close(lost)
+	if _, _, err := client.Read(t.Context()); websocket.CloseStatus(err) != websocket.StatusServiceRestart {
+		t.Fatalf("upstream EOF: %v", err)
+	}
+	initializeFailure(t, c, "incorrect", http.StatusUnauthorized)
+	if attempts.Load() != 0 {
+		t.Fatal("unauthenticated recovery started a server")
+	}
+	replacement := dial(t, server.URL, nil)
+	if reply := initialize(t, replacement, token); reply.Error != nil || attempts.Load() != 1 {
+		t.Fatalf("reconnect: %v, ensure attempts %d", reply.Error, attempts.Load())
+	}
+	_ = replacement.Close(websocket.StatusGoingAway, "leaving")
+	if err := os.Remove(configured); err != nil {
+		t.Fatal(err)
+	}
+	initializeFailure(t, c, token, http.StatusBadGateway)
+	if attempts.Load() != 1 {
+		t.Fatal("closing a browser left server recovery armed")
+	}
+}
+
 func TestConnectorCompressionNegotiation(t *testing.T) {
 	for _, mode := range []websocket.CompressionMode{websocket.CompressionDisabled, websocket.CompressionNoContextTakeover} {
 		t.Run(map[websocket.CompressionMode]string{websocket.CompressionDisabled: "uncompressed", websocket.CompressionNoContextTakeover: "no-context-takeover"}[mode], func(t *testing.T) {
@@ -771,5 +828,34 @@ func TestConnectorNativeSocketPathUsesCodexHome(t *testing.T) {
 	want := filepath.Join(codexHome, "app-server-control", "app-server-control.sock")
 	if got != want {
 		t.Fatalf("NativeSocketPath() = %q, want %q", got, want)
+	}
+}
+
+func TestConnectorRejectsLocalDaemonStatusEndpoint(t *testing.T) {
+	socket, _ := upstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/daemon/status" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"pid":1234}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	c, tokenPath := connect(t, socket, "https://ui.example")
+	remote := httptest.NewServer(c)
+	defer remote.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, remote.URL+"/daemon/status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", "https://ui.example")
+	req.Header.Set("Authorization", "Bearer "+readToken(t, tokenPath))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /daemon/status via connector = %d, want 404", resp.StatusCode)
 	}
 }

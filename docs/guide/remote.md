@@ -4,18 +4,30 @@ Keep threads on an execution machine and control them from terminals or browsers
 
 ## Server and remote control
 
-Native launches start the local server automatically. To keep a machine available
-for remote clients without opening a terminal UI, start it explicitly:
+Interactive launches start the local daemon when needed. To check whether
+it is running the installed binaries, or to replace it after an upgrade:
 
 ```sh
-mekugi server
+mekugi server status
+mekugi server restart
 ```
 
-It runs in the foreground and prints its private Unix socket path. By default,
-the socket is under the user cache at `mekugi/server/control.sock`; `--socket PATH`
-selects another private location. Local clients use the same-user socket and the
-versioned [Session API](../../mekugi-tui/apps/mekugi/internal/sessionapi/CONTRACT.md). Workspaces,
-models and host attachment paths belong to this execution machine.
+Restart waits for active turns to finish before starting the replacement.
+Draining rejects new turns and disconnects clients when it finishes.
+Restart also starts the daemon if it was stopped. Use `mekugi server stop` to
+shut it down without a replacement. Attached clients do not relaunch a
+server you explicitly stopped. Both commands accept `--timeout`
+(default: 30s). If a turn is wedged, `--force` can interrupt it.
+
+The default socket is `$CODEX_HOME/app-server-control/app-server-control.sock`,
+with `CODEX_HOME` defaulting to `~/.codex`. Pass `--socket PATH` to manage
+another private socket. Run stop and restart on the daemon’s machine: a
+forwarded socket is not a local process target. Workspaces, models and
+attachment paths also belong to the execution machine.
+
+`just install` replaces the binaries and restarts a stale managed daemon
+only if it is idle. If clients are connected or turns are active, use
+`mekugi server restart` when ready.
 
 For remote clients, run a connector on that same machine:
 
@@ -41,8 +53,13 @@ Clients authenticate in the first control message; credentials stay out of URLs
 and upgrade headers. Send SIGHUP to the connector process to rotate its token.
 Rotation closes connections using the old credential; clients need the new token. Closing the
 connector or a client leaves server-owned work running. Stopping the server ends
-its active work; saved threads remain resumable. Restart never automatically
-replays requests or restarts work. See the [connector contract](../../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
+its active work; saved threads remain resumable. If the server connection drops,
+the browser shows “Reconnecting…” and tries to resume the selected thread.
+The connector can relaunch its configured server on the execution machine.
+A socket-only container needs the host to bring the server back. If recovery
+ends at “Disconnected”, bring the server up and reload the page.
+Restart never automatically replays requests or restarts work. See the
+[connector contract](../../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
 for admission and deployment details.
 
 ## Browser UI

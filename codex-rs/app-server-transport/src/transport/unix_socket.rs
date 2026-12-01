@@ -23,6 +23,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::any;
 use axum::routing::get;
+use axum::routing::post;
 use codex_uds::UnixListener;
 use codex_uds::UnixStream;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -237,6 +238,30 @@ async fn daemon_shutdown_handler(
         .into_response()
 }
 
+#[tracing::instrument(skip_all)]
+async fn drain_if_idle_handler(
+    axum::extract::Path(pid): axum::extract::Path<u32>,
+    State(state): State<ControlSocketState>,
+) -> StatusCode {
+    if pid != std::process::id() {
+        return StatusCode::CONFLICT;
+    }
+    let (reply, result) = tokio::sync::oneshot::channel();
+    if state
+        .transport_event_tx
+        .send(TransportEvent::DrainIfIdle { reply })
+        .await
+        .is_err()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    match result.await {
+        Ok(true) => StatusCode::NO_CONTENT,
+        Ok(false) => StatusCode::CONFLICT,
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
 fn negotiate_compression(
     configured: WebSocketCompression,
     headers: &HeaderMap,
@@ -345,6 +370,7 @@ async fn run_control_socket_acceptor(
     };
     let mut router = Router::new()
         .route("/daemon/shutdown", get(daemon_shutdown_handler))
+        .route("/daemon/drain-if-idle/{pid}", post(drain_if_idle_handler))
         .route(
             REMOTE_HUMAN_CONTROL_PATH,
             get(remote_human_websocket_handler),
@@ -473,19 +499,8 @@ pub fn verified_local_daemon_socket(socket_path: &Path) -> IoResult<Option<Absol
 
 #[cfg(unix)]
 fn protected_socket_path(rendezvous_path: &Path) -> IoResult<std::path::PathBuf> {
-    use sha2::Digest;
-    use sha2::Sha256;
-    use std::os::unix::ffi::OsStrExt;
-
-    let parent = rendezvous_path.parent().ok_or_else(|| {
-        std::io::Error::new(ErrorKind::InvalidInput, "socket path must have a parent")
-    })?;
-    let name = rendezvous_path.file_name().ok_or_else(|| {
-        std::io::Error::new(ErrorKind::InvalidInput, "socket path must have a filename")
-    })?;
-    let path = std::fs::canonicalize(parent)?.join(name);
-    let hash = Sha256::digest(path.as_os_str().as_bytes());
-    Ok(codex_uds::shared_daemon_socket_directory()?.join(format!("{hash:x}")))
+    let path = super::canonical_rendezvous_path(rendezvous_path)?;
+    Ok(codex_uds::shared_daemon_socket_directory()?.join(super::socket_identity(&path)))
 }
 
 pub struct AppServerStartupLock {

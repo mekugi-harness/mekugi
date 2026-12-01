@@ -28,9 +28,27 @@ build-binaries: webui build
     go build -trimpath -ldflags='-s -w' -o bin/ {{ go_commands }}
     python3 runtime/build.py build --output bin
 
-install: workspace-check webui build-native
+[private]
+[script('bash')]
+_install-files: workspace-check webui build-native
+    set -eu
     go install -trimpath {{ go_commands }}
-    {{ go_bin }}; (cd bin/native && install -m 755 {{ native_files }} "$dir/" && install -m 644 mekugi-models.json "$dir/")
+    {{ go_bin }}
+    stage=$(mktemp -d "$dir/.mekugi-install.XXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    for file in {{ native_files }}; do
+        install -m 755 "bin/native/$file" "$stage/$file"
+    done
+    install -m 644 bin/native/mekugi-models.json "$stage/"
+    for file in {{ native_files }} mekugi-models.json; do
+        mv -f "$stage/$file" "$dir/$file"
+    done
+
+install: _install-files
+    {{ go_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart --if-idle
+
+install-restart: _install-files
+    {{ go_bin }}; PATH="$dir:$PATH" "$dir/mekugi" server restart
 
 uninstall:
     go clean -i {{ go_commands }}
