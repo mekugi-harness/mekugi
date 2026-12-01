@@ -25161,7 +25161,7 @@
             "type": "boolean"
           },
           "receiptItemIds": {
-            "description": "Read per-capture file metadata (no patch text) for these command items in the selected thread only. External and ephemeral files are omitted.",
+            "description": "Read per-capture file metadata (no patch text) for these command items in the selected thread only. External and ephemeral files require opt-in.",
             "items": {
               "type": "string"
             },
