@@ -6,8 +6,8 @@ workload kit (`schemaVersion: "3"`, `kind: workload`) providing a pinned Ubuntu
 **Mekugi** (`mekugi-tui`, `mekugi-webui`, and the native Rust runtime in
 `codex-rs`).
 
-Published multi-architecture (`linux/amd64`, `linux/arm64`) to GitHub Container
-Registry at `ghcr.io/mekugi-harness/mekugi-dev` by
+Published multi-architecture (`linux/amd64`, `linux/arm64`) to Docker Hub at
+`docker.io/yusing/mekugi-dev` by
 [`.github/workflows/sandbox-kit.yml`](../.github/workflows/sandbox-kit.yml).
 
 ## What is included
@@ -30,29 +30,29 @@ Browser-based WebUI tests (`MEKUGI_TEST_WEBUI_BROWSER=1`) require Chrome and
 
 Requires the [`sbx` CLI](https://docs.docker.com/ai/sandboxes/install/).
 
-Run the published GHCR kit against the current repository checkout (`.`):
+Run the published Docker Hub kit against the current repository checkout (`.`):
 
 ```sh
-sbx run ghcr.io/mekugi-harness/mekugi-dev:latest .
+sbx run docker.io/yusing/mekugi-dev:latest .
 ```
 
 Or run on Docker Agentic Platform cloud sandboxes:
 
 ```sh
-sbx --cloud run ghcr.io/mekugi-harness/mekugi-dev:latest
+sbx --cloud run docker.io/yusing/mekugi-dev:latest
 ```
 
 Compose with a v3 agent mixin (which brings the coding agent binary, credentials,
 and provider egress):
 
 ```sh
-sbx run ghcr.io/mekugi-harness/mekugi-dev:latest --kit sbx/codex-mixin:latest .
+sbx run docker.io/yusing/mekugi-dev:latest --kit sbx/codex-mixin:latest .
 ```
 
 Increase compute when compiling the native Rust runtime:
 
 ```sh
-sbx run ghcr.io/mekugi-harness/mekugi-dev:latest --cpus 8 --memory 16g .
+sbx run docker.io/yusing/mekugi-dev:latest --cpus 8 --memory 16g .
 ```
 
 Or override the kit's `memory` argument directly with `--kit-arg memory=16g`.
@@ -68,7 +68,7 @@ sbx run ./sandbox-kit .
 
 [`.github/workflows/sandbox-kit.yml`](../.github/workflows/sandbox-kit.yml)
 validates `linux/amd64` and `linux/arm64` builds on pull requests and publishes
-`ghcr.io/mekugi-harness/mekugi-dev` (`latest`, the `version` in
+`docker.io/yusing/mekugi-dev` (`latest`, the `version` in
 `mekugi-dev.yaml`, and `sha-<commit>`) on pushes to `main` and manual workflow
 dispatches.
 
@@ -78,18 +78,18 @@ annotation (the classic `docker` driver can drop manifest annotations):
 
 ```sh
 docker buildx create --name kit-builder --driver docker-container --bootstrap
-gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
+docker login
 docker buildx build --builder kit-builder ./sandbox-kit \
   --file ./sandbox-kit/mekugi-dev.yaml \
   --platform linux/amd64,linux/arm64 \
   --provenance=mode=min \
-  --tag ghcr.io/mekugi-harness/mekugi-dev:1.0.0 \
-  --tag ghcr.io/mekugi-harness/mekugi-dev:latest \
+  --tag docker.io/yusing/mekugi-dev:1.0.0 \
+  --tag docker.io/yusing/mekugi-dev:latest \
   --push
 ```
 
 Validate a published OCI artifact with
-`kit-tck validate ghcr.io/mekugi-harness/mekugi-dev:latest`.
+`kit-tck validate docker.io/yusing/mekugi-dev:latest`.
 
 Override any pinned toolchain version at build time with `--build-arg`, using
 the kit argument name declared in `mekugi-dev.yaml`:
@@ -101,7 +101,7 @@ docker buildx build --builder kit-builder ./sandbox-kit \
   --provenance=mode=min \
   --build-arg goVersion=1.27.3 \
   --build-arg rustToolchain=1.99.1 \
-  --tag ghcr.io/mekugi-harness/mekugi-dev:1.0.0 \
+  --tag docker.io/yusing/mekugi-dev:1.0.0 \
   --push
 ```
 
