@@ -15,7 +15,7 @@ lifecycle. Each module's specification owns its behavior and acceptance.
 
 ## [changehistory](../../mekugi-tui/modules/changehistory/SPEC.md)
 
-- Passively capture observed edits from stock `apply_patch` and shell writes under durable short change IDs, supporting cross-agent review across each record's authored workspace. - Support surgical reversal (`revert`) and reapplication (`apply`) of selected captured edits (including path-scoped and `/rewind` reversals) without discarding unrelated or uncommitted work. - Keep model-authored rewind scoped to the caller's own captured edits.
+- Passively capture observed edits from stock `apply_patch` and shell writes under durable short change IDs, supporting cross-agent review across each record's authored workspace. - Across all `mchanges` read modes, attempt every independently selected ID. Keep readable results on stdout, including the readable portion of a range. Report unavailable IDs on stderr by target and exit nonzero if any read fails. - Support surgical reversal (`revert`) and reapplication (`apply`) of selected captured edits (including path-scoped and `/rewind` reversals) without discarding unrelated or uncommitted work. - Keep model-authored rewind scoped to the caller's own captured edits.
 
 - Packages: `presentation`, `terminalview`.
 
