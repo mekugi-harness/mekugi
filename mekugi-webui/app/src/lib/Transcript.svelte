@@ -352,6 +352,8 @@
       {owner}
       {groupWorkdir}
       {workspace}
+      {onchanges}
+      {hasSavedChange}
       ondetails={openChanges
         ? () => onchanges?.(editPaths)
         : details

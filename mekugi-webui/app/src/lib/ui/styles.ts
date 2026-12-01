@@ -56,3 +56,11 @@ export const caretButton = `${triangle} before:rotate-90 aria-expanded:before:-r
 export const composerText =
   "block max-h-[40dvh] w-full resize-none border-0 bg-transparent px-4 leading-[22px] text-ink field-sizing-content focus-visible:outline-none max-sm:px-3.5 max-sm:text-base";
 export const composerTools = "flex items-center px-2.5 pt-1 pb-2 max-sm:px-2";
+
+// Inline clickable operand pills inside command rows (reads and search targets).
+export const targetPill =
+  "inline-flex max-w-full min-w-0 items-baseline rounded-chip bg-raised/75 px-1.5 py-px font-mono text-code text-ink transition-colors hover:bg-active hover:text-accent-ink max-sm:min-h-8 max-sm:items-center";
+export const rangePill =
+  "inline-flex shrink-0 items-baseline rounded-chip bg-raised/75 px-1.5 py-px font-mono text-code whitespace-nowrap text-muted transition-colors hover:bg-active hover:text-ink max-sm:min-h-8 max-sm:items-center";
+export const diffPill =
+  "inline-flex shrink-0 items-center gap-1 rounded-chip bg-raised/75 px-1.5 py-px font-sans text-small whitespace-nowrap text-muted transition-colors hover:bg-active hover:text-ink max-sm:min-h-8";

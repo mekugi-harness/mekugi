@@ -25,6 +25,8 @@
     thread,
     onclose,
     onreference,
+    onchanges,
+    hasSavedChange,
   }: {
     entry?: Entry;
     link?: DetailLink;
@@ -32,10 +34,13 @@
     thread: string;
     onclose: () => void;
     onreference?: (text: string, description: string, source: string) => boolean;
+    onchanges?: (paths: string[]) => void;
+    hasSavedChange?: (paths: string[]) => boolean;
   } = $props();
 
   let snapshot = $state.raw<ThreadItem | undefined>();
   let file = $state<string>();
+  let loadedFileKey = $state<string>();
   let loading = $state(false);
   let error = $state<string | undefined>();
   let content = $state<HTMLDivElement>();
@@ -57,12 +62,18 @@
     const owner = machine;
     const id = thread;
     const ref = entry?.content;
+    const fileKey =
+      target?.kind === "file" ? JSON.stringify([owner.id, id, target.path]) : undefined;
+    const keepFile = fileKey !== undefined && fileKey === loadedFileKey && file !== undefined;
     snapshot = undefined;
-    file = undefined;
+    if (!keepFile) {
+      file = undefined;
+      loadedFileKey = undefined;
+    }
     error = undefined;
     loading = false;
     if (hasCommand || (!target && !ref?.itemId)) return;
-    loading = true;
+    if (!keepFile) loading = true;
     const signal = getAbortSignal();
     const request =
       target?.kind === "file"
@@ -78,8 +89,10 @@
     void request
       .then((res) => {
         if (signal.aborted) return;
-        if ("text" in res) file = res.text;
-        else if (target?.kind !== "run" || res.item?.type === "commandExecution")
+        if ("text" in res) {
+          file = res.text;
+          loadedFileKey = fileKey;
+        } else if (target?.kind !== "run" || res.item?.type === "commandExecution")
           snapshot = res.item;
         else error = "The referenced command output is unavailable.";
       })
@@ -93,6 +106,9 @@
 
   $effect(() => {
     const target = mark;
+    void link?.range?.first;
+    void link?.range?.last;
+    void file;
     if (target)
       void tick().then(() => {
         if (target.isConnected) target.scrollIntoView({ block: "center", inline: "nearest" });
@@ -135,7 +151,20 @@
           ? "Command output"
           : (entry?.kind ?? "Details")}
     </h2>
-    <Button variant="quiet" size="sm" icon="close" label="Close details" onclick={onclose} />
+    <div class="flex flex-none items-center gap-1">
+      {#if link?.kind === "file" && hasSavedChange?.([link.path]) && onchanges}
+        <Button
+          variant="quiet"
+          size="sm"
+          icon="diff"
+          label={`Saved Diff for ${link.label}`}
+          onclick={() => onchanges([link.path])}
+        >
+          Saved Diff
+        </Button>
+      {/if}
+      <Button variant="quiet" size="sm" icon="close" label="Close details" onclick={onclose} />
+    </div>
   </div>
   {#if onreference}
     <ReferenceSelection

@@ -42,6 +42,8 @@
     onload,
     onclip,
     ondetails,
+    onchanges,
+    hasSavedChange,
   }: {
     entry: Entry;
     at: string;
@@ -57,6 +59,8 @@
     onload?: () => unknown;
     onclip?: (clipped?: boolean) => void;
     ondetails?: () => unknown;
+    onchanges?: (paths: string[]) => void;
+    hasSavedChange?: (paths: string[]) => boolean;
   } = $props();
 
   const user = $derived(isUser(entry));
@@ -419,7 +423,13 @@
           class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
         >
           {#if views.length === 1}
-            <ValueRow value={entry.values![0]} {groupWorkdir} {workspace} />
+            <ValueRow
+              value={entry.values![0]}
+              {groupWorkdir}
+              {workspace}
+              {onchanges}
+              {hasSavedChange}
+            />
           {:else}
             <div class="col-span-full grid grid-cols-subgrid items-baseline py-[5px]">
               <Trace.Line
@@ -523,7 +533,14 @@
                 >
                   {#each entry.content ? [] : hidden as file, i (i)}{#if i && edits.via.has(index + i)}{@render via(
                         index + i,
-                      )}{/if}<ValueRow value={file} {onload} {groupWorkdir} {workspace} />{/each}
+                      )}{/if}<ValueRow
+                      value={file}
+                      {onload}
+                      {groupWorkdir}
+                      {workspace}
+                      {onchanges}
+                      {hasSavedChange}
+                    />{/each}
                 </div>
               </details>
             {:else if value.kind === "attachments"}
@@ -533,6 +550,8 @@
                   {onload}
                   {groupWorkdir}
                   {workspace}
+                  {onchanges}
+                  {hasSavedChange}
                   outputLang={outputLanguage(value.params ?? [], parameter)}
                 />
               {/each}
@@ -542,6 +561,8 @@
                 {onload}
                 {groupWorkdir}
                 {workspace}
+                {onchanges}
+                {hasSavedChange}
                 outputLang={outputLanguage(entry.values, index)}
               />
             {/if}

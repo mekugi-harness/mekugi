@@ -1,0 +1,372 @@
+async (page) => {
+  const equal = (actual, expected, label = "") => {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(
+        `${label ? label + ": " : ""}got ${JSON.stringify(actual)}; want ${JSON.stringify(expected)}`,
+      );
+    }
+  };
+  const thread = {
+    id: "cmd-targets",
+    cwd: "/workspace",
+    name: "Command target fixture",
+    preview: "Command target fixture",
+    status: { type: "idle" },
+    turns: [],
+  };
+  const files = {
+    "/workspace/src/my file.go": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\n",
+    "/workspace/src/two.go": "two 1\ntwo 2\ntwo 3\ntwo 4\n",
+    "/workspace/pkg/sub/rel.go": "rel 1\nrel 2\nrel 3\nrel 4\n",
+  };
+  const restoredTurn = {
+    id: "turn-restored",
+    status: "completed",
+    items: [
+      {
+        id: "cmd-reads",
+        type: "commandExecution",
+        command: 'mcat "src/my file.go" 1:2 5:6 src/two.go 3:4',
+        cwd: "/workspace",
+        status: "completed",
+        exitCode: 0,
+        display: {
+          script: 'mcat "src/my file.go" 1:2 5:6 src/two.go 3:4',
+          segments: ['mcat "src/my file.go" 1:2 5:6 src/two.go 3:4'],
+          stepKinds: ["read"],
+          stepSubjects: ['src/my file.go 1:2 5:6 src/two.go 3:4'],
+          stepDetails: [
+            {
+              type: "reads",
+              targets: [
+                { path: "src/my file.go", ranges: ["1:2", "5:6"] },
+                { path: "src/two.go", ranges: ["3:4"] },
+              ],
+            },
+          ],
+          effectiveCwd: "/workspace",
+        },
+      },
+      {
+        id: "cmd-subdir",
+        type: "commandExecution",
+        command: "mcat rel.go 2:3",
+        cwd: "/workspace",
+        status: "completed",
+        exitCode: 0,
+        display: {
+          script: "mcat rel.go 2:3",
+          segments: ["mcat rel.go 2:3"],
+          stepKinds: ["read"],
+          stepSubjects: ["rel.go 2:3"],
+          stepDetails: [
+            {
+              type: "reads",
+              targets: [{ path: "rel.go", ranges: ["2:3"] }],
+            },
+          ],
+          effectiveCwd: "/workspace/pkg/sub",
+        },
+      },
+      {
+        id: "cmd-skill",
+        type: "commandExecution",
+        command: "skills-mgr get commit",
+        cwd: "/workspace",
+        status: "completed",
+        exitCode: 0,
+        display: {
+          script: "skills-mgr get commit",
+          segments: ["skills-mgr get commit"],
+          stepKinds: ["skill"],
+          stepSubjects: ["commit"],
+          stepDetails: [
+            {
+              type: "reads",
+              targets: [{ path: "commit", ranges: [] }],
+            },
+          ],
+          effectiveCwd: "/workspace",
+        },
+      },
+      {
+        id: "cmd-fallback",
+        type: "commandExecution",
+        command: "cat legacy.go",
+        cwd: "/workspace",
+        status: "completed",
+        exitCode: 0,
+        display: {
+          script: "cat legacy.go",
+          segments: ["cat legacy.go"],
+          stepKinds: ["read"],
+          stepSubjects: ["legacy.go"],
+          effectiveCwd: "/workspace",
+        },
+      },
+    ],
+  };
+
+  const fileRequests = [];
+  const changesCursors = [];
+  let control;
+  let controlReady;
+  const resumed = new Promise((resolve) => {
+    controlReady = resolve;
+  });
+
+  await page.route("**/api/resources/file", (route) => {
+    const req = route.request().postDataJSON();
+    fileRequests.push(req.body.path);
+    const text = files[req.body.path];
+    if (text === undefined) {
+      return route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ message: "Not found" }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ text }),
+    });
+  });
+
+  await page.routeWebSocket("**/api/control", (socket) => {
+    socket.onMessage((raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      if (id === undefined) return;
+      const send = (result) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      switch (method) {
+        case "initialize":
+          send({ userAgent: "Command target fixture" });
+          break;
+        case "thread/list":
+          send({ data: params.archived || params.parentThreadId ? [] : [thread] });
+          break;
+        case "thread/resume":
+          control = socket;
+          send({ thread, initialTurnsPage: { data: [restoredTurn] } });
+          controlReady();
+          break;
+        case "thread/subtree/list":
+          send({ data: [thread] });
+          break;
+        case "thread/turns/list":
+          send({ data: [restoredTurn] });
+          break;
+        case "thread/changes/read": {
+          changesCursors.push(params.cursor ?? null);
+          if (params.cursor === "2:1") {
+            send({
+              threadId: thread.id,
+              workspace: "/workspace",
+              changes: [],
+              files: [
+                {
+                  path: "pkg/sub/rel.go",
+                  absolutePath: "/workspace/pkg/sub/rel.go",
+                  changeIds: ["c2"],
+                  movedFrom: null,
+                  status: "M",
+                  unifiedDiff: "@@ -1,2 +1,2 @@\n rel 1\n-rel old\n+rel 2\n",
+                  additions: 1,
+                  deletions: 1,
+                  isBinary: false,
+                  coverageNotes: [],
+                  scope: "workspace",
+                },
+              ],
+              filePaths: [],
+              fileCount: 2,
+              nextCursor: null,
+              incomplete: false,
+              callers: [],
+              totalAdditions: 2,
+              totalDeletions: 2,
+            });
+          } else {
+            send({
+              threadId: thread.id,
+              workspace: "/workspace",
+              changes: [],
+              files: [
+                {
+                  path: "src/first.go",
+                  absolutePath: "/workspace/src/first.go",
+                  changeIds: ["c1"],
+                  movedFrom: null,
+                  status: "M",
+                  unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n",
+                  additions: 1,
+                  deletions: 1,
+                  isBinary: false,
+                  coverageNotes: [],
+                  scope: "workspace",
+                },
+              ],
+              filePaths: ["/workspace/src/first.go", "/workspace/pkg/sub/rel.go"],
+              fileCount: 2,
+              nextCursor: "2:1",
+              incomplete: false,
+              callers: [],
+              totalAdditions: 2,
+              totalDeletions: 2,
+            });
+          }
+          break;
+        }
+        default:
+          send({ data: [] });
+      }
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.getByLabel("Machine name").fill("Targets");
+  await page.getByLabel("Connector URL").fill(page.url());
+  await page.getByLabel("Access token").fill("a".repeat(64));
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("navigation", { name: "Threads" }).getByRole("link").first().click();
+  await page.locator("#composer-text").waitFor();
+  await resumed;
+
+  // Emit a live Search row to verify live parity + mixed file / non-file operands.
+  control.send(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "item/completed",
+      params: {
+        threadId: thread.id,
+        turnId: "turn-live",
+        item: {
+          id: "cmd-search",
+          type: "commandExecution",
+          command: "rg needle src/two.go codex-rs/ CONTEXT*",
+          cwd: "/workspace",
+          status: "completed",
+          exitCode: 0,
+          display: {
+            script: "rg needle src/two.go codex-rs/ CONTEXT*",
+            segments: ["rg needle src/two.go codex-rs/ CONTEXT*"],
+            stepKinds: ["search"],
+            stepSubjects: ["needle src/two.go codex-rs/ CONTEXT*"],
+            stepDetails: [
+              {
+                type: "search",
+                query: "needle",
+                targets: ["src/two.go", "codex-rs/", "CONTEXT*"],
+              },
+            ],
+            effectiveCwd: "/workspace",
+          },
+        },
+      },
+    }),
+  );
+
+  // 1. Multi-path read renders on separate lines (different vertical offsets).
+  const firstReadBtn = page.locator('button[data-command-target="/workspace/src/my file.go"][data-command-range="1:2"]');
+  const secondReadBtn = page.locator('button[data-command-target="/workspace/src/two.go"][data-command-range="3:4"]');
+  await firstReadBtn.waitFor();
+  await secondReadBtn.waitFor();
+  const y1 = (await firstReadBtn.boundingBox()).y;
+  const y2 = (await secondReadBtn.boundingBox()).y;
+  if (!(y2 > y1 + 10)) {
+    throw new Error(`expected separate lines for multi-file reads, got y1=${y1} y2=${y2}`);
+  }
+
+  // 2. Selecting range 1:2 and then range 5:6 on the same file highlights each range cleanly.
+  await firstReadBtn.click();
+  await page.locator("#activity-details mark").waitFor({ timeout: 5000 });
+  equal(
+    (await page.locator("#activity-details mark").innerText()).trim(),
+    "line 1\nline 2",
+    "range 1:2 mark",
+  );
+  await page
+    .locator('button[data-command-target="/workspace/src/my file.go"][data-command-range="5:6"]')
+    .click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#activity-details mark")?.getAttribute("aria-label") ===
+        "Lines 5–6" &&
+      document.querySelector("#activity-details mark")?.innerText?.trim() === "line 5\nline 6",
+    undefined,
+    { timeout: 5000 },
+  );
+
+  // 3. Clicking the file pill without a range opens the file without a line jump (<mark>).
+  await page
+    .locator('button[data-command-target="/workspace/src/my file.go"]:not([data-command-range])')
+    .click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#activity-details")?.textContent?.includes("line 1") &&
+      !document.querySelector("#activity-details mark"),
+    undefined,
+    { timeout: 5000 },
+  );
+
+  // 4. Relative path under different effectiveCwd resolves against /workspace/pkg/sub.
+  const relBtn = page.locator(
+    'button[data-command-target="/workspace/pkg/sub/rel.go"][data-command-range="2:3"]',
+  );
+  await relBtn.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#activity-details mark")?.getAttribute("aria-label") ===
+        "Lines 2–3" &&
+      document.querySelector("#activity-details mark")?.innerText?.trim() === "rel 2\nrel 3",
+    undefined,
+    { timeout: 5000 },
+  );
+  if (!fileRequests.includes("/workspace/pkg/sub/rel.go")) {
+    throw new Error(
+      `expected /api/resources/file for /workspace/pkg/sub/rel.go, got ${JSON.stringify(fileRequests)}`,
+    );
+  }
+
+  // 5. Search row has distinct accent query, clickable file target, and non-file operands as text.
+  const searchTarget = page.locator(
+    'button[data-command-target="/workspace/src/two.go"]:not([data-command-range])',
+  );
+  await searchTarget.waitFor({ timeout: 5000 });
+  equal(
+    await page
+      .locator(
+        'button[data-command-target*="codex-rs"], button[data-command-target*="CONTEXT"], button[data-command-target*="commit"]',
+      )
+      .count(),
+    0,
+    "non-file operands must not render as buttons",
+  );
+  await searchTarget.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#activity-details")?.textContent?.includes("two 1") &&
+      !document.querySelector("#activity-details mark"),
+    undefined,
+    { timeout: 5000 },
+  );
+
+  // 6. Separate Saved Diff action finds and focuses pkg/sub/rel.go beyond page 1.
+  const diffBtn = page.locator('button[data-command-diff="/workspace/pkg/sub/rel.go"]');
+  await diffBtn.waitFor();
+  await diffBtn.click();
+  await page.locator('li[data-file="/workspace/pkg/sub/rel.go"] details[open]').waitFor();
+  if (!changesCursors.includes("2:1")) {
+    throw new Error(`expected DiffPanel to page to cursor 2:1, got ${JSON.stringify(changesCursors)}`);
+  }
+
+  // 7. Verify dark theme and narrow mobile viewport have no horizontal overflow.
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+  );
+  equal(overflow, false, "mobile horizontal overflow");
+  return "ok";
+}
