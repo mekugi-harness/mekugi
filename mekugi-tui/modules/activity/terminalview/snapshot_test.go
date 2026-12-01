@@ -15,6 +15,16 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
+func TestUISnapshotCompactExternalReceipt(t *testing.T) {
+	p := Painter{Theme: diffrender.DarkTheme}
+	block := Block{Kind: "op", Verb: "Run", Code: "update-notes", Exited: true,
+		Compact: true, Collapsed: true, Changes: []ChangeRow{
+			{Verb: "Captured", Label: "1 external file", Note: "mchanges amber1 --summary"},
+		},
+	}
+	uisnapshot.Assert(t, "testdata/snapshots/compact-external-receipt.txt", strings.Join(p.Block(block, 80), "\n")+"\n")
+}
+
 func TestUISnapshotSkillRosterIdentity(t *testing.T) {
 	p := Painter{Theme: diffrender.DarkTheme}
 	values := presentation.Operations(presentation.ShellSource("skills-mgr get commit/references/fix.md", ""))

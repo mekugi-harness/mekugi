@@ -1947,7 +1947,12 @@ test("shell preview settlement distinguishes missing from failed and empty patch
   const machine = fakeMachine({
     "thread/resume": () => ({ thread: main }),
     "thread/subtree/list": () => ({ data: [main] }),
-    "thread/changes/read": ({ itemId }) => {
+    "thread/changes/read": ({ itemId, includeExternal }) => {
+      if (itemId === "external" && includeExternal)
+        return {
+          changes: [{ threadId: main.id, turnId: "turn-1", itemId }],
+          files: [{ scope: "external", changeIds: ["amber1"] }],
+        };
       if (itemId === failed.itemId) throw new Error("capture store unavailable");
       if (itemId === "complete-call") {
         return {
@@ -2020,6 +2025,35 @@ test("shell preview settlement distinguishes missing from failed and empty patch
     },
   });
   assert.equal(find({ itemId: "complete-call" })?.Complete, true);
+  machine.emitNotification({
+    method: "item/fileChange/patchUpdated",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      itemId: "external",
+      complete: true,
+      changes: [{ path: "/outside/note", kind: { type: "add" }, diff: "note" }],
+    },
+  });
+  machine.emitNotification({
+    method: "item/completed",
+    params: {
+      threadId: main.id,
+      turnId: "turn-1",
+      item: {
+        id: "external",
+        type: "commandExecution",
+        status: "completed",
+        command: "update-notes",
+      },
+    },
+  });
+  await new Promise(setImmediate);
+  assert.equal(
+    find({ itemId: "external" })?.ExternalSummary,
+    "Captured 1 external file · mchanges amber1 --summary",
+  );
+  assert.deepEqual(find({ itemId: "external" })?.Files, []);
   // A second nested edit completing in one delta with changed files must update the preview.
   machine.emitNotification({
     method: "item/fileChange/patchUpdated",
@@ -2174,12 +2208,19 @@ test("edit receipts follow visible transcript pages and publish before the final
     "thread/resume": () => resumedThread(threadId, { data: [turn], nextCursor: "earlier" }),
     "thread/turns/list": () => ({ data: [earlierTurn] }),
     "thread/subtree/list": () => ({ data: [] }),
-    "thread/changes/read": ({ receiptItemIds, cursor }) => {
+    "thread/changes/read": ({ receiptItemIds, cursor, includeExternal, includeEphemeral }) => {
       if (!receiptItemIds) return { files: [], changes: [] };
+      assert.equal(includeExternal, true);
+      assert.equal(includeEphemeral, true);
       assert.equal(receiptItemIds.length, 1);
       const [itemId] = receiptItemIds;
       if (cursor) return continuation.promise;
-      return page(itemId, `${itemId}.txt`, 2, itemId === recent.id ? "2:1" : undefined);
+      const result = page(itemId, `${itemId}.txt`, 2, itemId === recent.id ? "2:1" : undefined);
+      if (itemId === live.id) {
+        result.files[0].scope = "external";
+        result.files.push({ ...result.files[0], path: "/tmp/scratch", scope: "ephemeral" });
+      }
+      return result;
     },
   });
   const stream = new Stream();
@@ -2220,7 +2261,18 @@ test("edit receipts follow visible transcript pages and publish before the final
     params: { threadId, turnId: turn.id, item: live },
   });
   await new Promise(setImmediate);
-  assert.deepEqual(paths(live.id), ["live.txt"]);
+  const liveSeq = stream.transcriptEntries.find((entry) => entry.itemId === live.id).seq;
+  assert.deepEqual(
+    stream.entry(liveSeq).values.filter((value) => value.effect),
+    [
+      {
+        kind: "op",
+        verb: "Captured",
+        effect: true,
+        label: "2 external files · mchanges live.txt --summary",
+      },
+    ],
+  );
   assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [paged.id], [live.id]]);
   stream.close();
 });

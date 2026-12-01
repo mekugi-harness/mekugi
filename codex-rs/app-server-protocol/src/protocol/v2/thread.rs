@@ -2762,7 +2762,7 @@ pub struct ThreadChangesReadParams {
     #[ts(optional = nullable)]
     pub item_id: Option<String>,
     /// Read per-capture file metadata (no patch text) for these command items
-    /// in the selected thread only. External and ephemeral files are omitted.
+    /// in the selected thread only. External and ephemeral files require opt-in.
     #[ts(optional = nullable)]
     pub receipt_item_ids: Option<Vec<String>>,
     /// Return individual captures, rather than composing them by file.
