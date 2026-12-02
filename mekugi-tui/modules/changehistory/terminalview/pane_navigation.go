@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/presentation"
 )
@@ -250,12 +251,39 @@ func (c *Pane) refreshChanges() {
 	}
 	// Coverage and availability revisions can republish identical content.
 	// Compare at replacement, so paint reuses layout and resize anchors.
-	c.layoutDirty = c.layoutDirty || !reflect.DeepEqual(c.files, files)
-	c.files, c.dirty = files, true
+	if !reflect.DeepEqual(c.files, files) {
+		c.files = files
+		c.layoutDirty = true
+		c.refreshFileStats()
+	}
+	c.dirty = true
 	c.navigation.Rebuild(c.files, c.workspace)
 	c.navigation.Changes.Rebuild(&c.view.View, c.workspace)
 	c.navigation.Dots = c.callerDots()
 	c.navigation.Caller = c.view.Caller
+}
+
+// File ordinals and counts follow the effective projection, not the viewport.
+func (c *Pane) refreshFileStats() {
+	c.fileCounts = slices.Grow(c.fileCounts[:0], len(c.files))[:len(c.files)]
+	c.visibleBefore = slices.Grow(c.visibleBefore[:0], len(c.files))[:len(c.files)]
+	c.visibleFiles = 0
+	c.totalCounts = diffmodel.Counts{}
+	for i, file := range c.files {
+		count := file.NetCounts()
+		c.fileCounts[i] = count
+		c.visibleBefore[i] = c.visibleFiles
+		if len(file.Chunks) == 0 {
+			continue
+		}
+		c.visibleFiles++
+		if count.Added < 0 || count.Removed < 0 {
+			c.totalCounts = diffmodel.Counts{Added: -1, Removed: -1}
+		} else if c.totalCounts.Added >= 0 {
+			c.totalCounts.Added += count.Added
+			c.totalCounts.Removed += count.Removed
+		}
+	}
 }
 
 // cycleCaller steps the caller filter through all, then each caller.

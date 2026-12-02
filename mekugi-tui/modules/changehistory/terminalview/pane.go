@@ -37,6 +37,10 @@ type Pane struct {
 	navigationFile                   string
 	help, dirty                      bool
 	files                            []presentation.File
+	fileCounts                       []diffmodel.Counts
+	visibleBefore                    []int
+	visibleFiles                     int
+	totalCounts                      diffmodel.Counts
 	lines                            []string
 	offset, rows, navRows, stack     int
 	selection                        terminalui.SelectionSource
@@ -159,7 +163,7 @@ func (c *Pane) Paint(ctx context.Context, out io.Writer, width, height int) erro
 		previous := c.rendering
 		c.renderer.Caller = CallerStyle(c.theme)
 		c.renderer.LayoutOnly = true
-		if c.catalog {
+		if c.catalog && len(files) > 0 {
 			c.rendering, err = c.renderWindow(ctx, files, diffWidth, height)
 		} else {
 			c.rendering, err = c.renderer.Render(ctx, c.theme, files, c.workspace, diffWidth)
@@ -361,34 +365,16 @@ func (c *Pane) Title() (string, string) {
 		return "saved · unavailable", ""
 	}
 	left := "no captured edits yet"
-	visible, position := 0, 0
-	for i, file := range c.files {
-		if len(file.Chunks) > 0 {
-			visible++
-			if i == c.view.Selected {
-				position = visible
-			}
-		}
+	visible, position := c.visibleFiles, 0
+	if i := c.view.Selected; i >= 0 && i < len(c.files) && len(c.files[i].Chunks) > 0 {
+		position = c.visibleBefore[i] + 1
 	}
 	if len(c.files) > 0 {
-		var total diffmodel.Counts
-		for _, file := range c.files {
-			if len(file.Chunks) == 0 {
-				continue
-			}
-			count := file.NetCounts()
-			if count.Added < 0 || count.Removed < 0 {
-				total = diffmodel.Counts{Added: -1, Removed: -1}
-				break
-			}
-			total.Added += count.Added
-			total.Removed += count.Removed
-		}
 		left = fmt.Sprintf("%d files", visible)
 		if visible == 1 {
 			left = "1 file"
 		}
-		left += diffrender.CountStats(total, c.theme)
+		left += diffrender.CountStats(c.totalCounts, c.theme)
 	}
 	var right []string
 	if c.navigation.Focused {

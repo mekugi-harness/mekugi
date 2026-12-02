@@ -28,21 +28,10 @@ func (c *Pane) renderWindow(ctx context.Context, files []presentation.File, widt
 	if c.isolatedKey != "" && c.isolatedKey != files[c.view.Selected].Key() {
 		c.isolatedKey = ""
 	}
-	number, total := 0, 0
-	counts := make([]diffmodel.Counts, len(files))
-	for i, file := range files {
-		counts[i] = file.NetCounts()
-		if len(file.Chunks) > 0 {
-			total++
-			if i < start {
-				number++
-			}
-		}
-	}
 	var r Render
 	for {
 		var err error
-		r, err = c.renderer.renderFiles(ctx, c.theme, files[start:end], c.workspace, width, number, total)
+		r, err = c.renderer.renderFiles(ctx, c.theme, files[start:end], c.workspace, width, c.visibleBefore[start], c.visibleFiles)
 		if err == nil {
 			break
 		}
@@ -65,6 +54,7 @@ func (c *Pane) renderWindow(ctx context.Context, files []presentation.File, widt
 					files[i] = c.view.Visible[key]
 				}
 			}
+			c.refreshFileStats()
 			continue
 		}
 		key := files[index].Key()
@@ -73,14 +63,14 @@ func (c *Pane) renderWindow(ctx context.Context, files []presentation.File, widt
 		}
 		f := unavailablePatch(files[index], err)
 		c.loaded[key], files[index] = f, f
-		counts[index] = f.NetCounts()
+		c.refreshFileStats()
 	}
 	starts := make([]int, len(files))
 	copy(starts[start:end], r.Starts)
 	for i := end; i < len(files); i++ {
 		starts[i] = len(r.Lines)
 	}
-	r.Starts, r.Counts = starts, counts
+	r.Starts, r.Counts = starts, c.fileCounts
 	return r, nil
 }
 
