@@ -94,7 +94,13 @@ func (c *directNativeConnection) projectCompactionLocked(rec *directItemRecord, 
 	} else {
 		details.CompactionLabel = "Compacting context"
 	}
-	rec.entry.Values = append((activity.ItemContent{Facts: rec.entry.Facts, Details: details}).Values(), receipts...)
+	rec.entry.Values = (activity.ItemContent{Facts: rec.entry.Facts, Details: details}).Values()
+	if len(receipts) > 0 {
+		rec.entry.Values = append(rec.entry.Values, activity.Value{
+			Content: activityfeed.Content{Kind: "attachments", Verb: "Attach"},
+			Members: receipts,
+		})
+	}
 	activity.Identify(rec.entry.Values, rec.seq)
 }
 

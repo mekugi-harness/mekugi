@@ -88,7 +88,7 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	}
 
 	const compaction = `{"type":"contextCompaction","id":"compact","summary":"The native summary is retained.","startedAtMs":1700000091000,"completedAtMs":1700000092500}`
-	const reset = `{"type":"contextCompaction","id":"reset","summaryFree":true,"startedAtMs":1700000093000,"completedAtMs":1700000094120,"sourceAcquisition":{"purpose":"reload","sources":[{"reference":"@README.md","kind":"file","success":true},{"reference":"@missing.md","kind":"file","success":false,"diagnostic":"File not found."}]}}`
+	const reset = `{"type":"contextCompaction","id":"reset","summaryFree":true,"startedAtMs":1700000093000,"completedAtMs":1700000094120,"sourceAcquisition":{"purpose":"reload","sources":[{"reference":"@README.md","kind":"file","success":true},{"reference":"@go.mod","kind":"file","success":true},{"reference":"@missing.md","kind":"file","success":false,"diagnostic":"File not found."}]}}`
 	const failedReset = `{"type":"contextResetOutcome","id":"context-reset:failed-reset","status":"failed","diagnostic":"Reload selection could not be acquired."}`
 	const canceledReset = `{"type":"contextResetOutcome","id":"context-reset:canceled-reset","status":"canceled"}`
 	start("context")

@@ -68,11 +68,11 @@
 
 ◉ Context compacted • 1s
 ◉ Context reset • 1s
-Attached @README.md
-Not attached @missing.md · File not found. · failed
+├ Attach @README.md
+│        @go.mod
+│        @missing.md · File not found. · failed
 ◉ Context reset failed
 ◉ Context reset canceled
-
 
 
 Interrupted

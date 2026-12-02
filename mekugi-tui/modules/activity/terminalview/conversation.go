@@ -622,7 +622,13 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 			// Thinking and reset disclosures share the existing output dialog.
 			snippet := Snippet{Run: entry.Seq, Block: index}
 			toggle := v.ClickTarget(&block, snippet, width)
-			for _, row := range v.paintBlock(len(out.lines), 0, func() []string { return p.Block(v.outputContext(block), width) }) {
+			for _, row := range v.paintBlock(len(out.lines), 0, func() []string {
+				if block.Kind == "attachments" {
+					rows := p.Block(block, width-2)
+					return Tree([][]string{rows, nil})
+				}
+				return p.Block(v.outputContext(block), width)
+			}) {
 				out.add(0, row)
 				if toggle {
 					out.snippets[len(out.snippets)-1] = snippet

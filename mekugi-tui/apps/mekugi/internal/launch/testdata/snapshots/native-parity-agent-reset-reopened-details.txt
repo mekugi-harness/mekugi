@@ -1,12 +1,11 @@
-↔ Finished waiting for contract: completed
-
 ✉ main → contract resumed                                                          22:15:01
 ├─■ main → contract closed                                                         22:15:01
 
 ◉ Context compacted • 1s
 ◉ Context reset • 1s
-Attached @README.md
-Not attached @missing.md · File not found. · failed
+├ Attach @README.md
+│        @go.mod
+│        @missing.md · File not found. · failed
 ◉ Context reset failed
 ◉ Context reset canceled
   ── Context reset • 1s ─────────────────────────────────────────────────────────── [×] ──  
@@ -14,6 +13,7 @@ Not attached @missing.md · File not found. · failed
   Reloaded sources                                                                          
                                                                                             
   • @README.md: reloaded                                                                    
+  • @go.mod: reloaded                                                                       
   • @missing.md: not reloaded: File not found.                                              
   ↑↓ PgUp/PgDn g/G scroll · / find · y copy · ← back · esc close                            
   5h 88% left · Weekly 79% left
