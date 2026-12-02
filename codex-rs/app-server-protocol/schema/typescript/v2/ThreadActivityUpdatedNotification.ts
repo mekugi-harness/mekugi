@@ -8,6 +8,7 @@ export type ThreadActivityUpdatedNotification = {
  */
 rootThreadId: string, threadId: string, activity: string | null,
 /**
- * A command or patch has settled; captured line counts may have changed.
+ * At least one new capture was persisted for this thread. Refresh its
+ * edit counts; the capture need not belong to the displayed activity.
  */
 editsSettled: boolean, };
