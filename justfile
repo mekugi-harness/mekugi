@@ -20,7 +20,7 @@ default:
 
 # Check imports and build the Go workspace, without building browser assets.
 build: workspace-check
-    go build -trimpath ./...
+    go build -trimpath -ldflags='-s -w' ./...
 
 # Stage the client, embedded browser UI and native runtime in bin/.
 build-binaries: webui build
@@ -31,7 +31,7 @@ build-binaries: webui build
 [script('bash')]
 _install-files: workspace-check webui build-native
     set -eu
-    go install -trimpath {{ go_commands }}
+    go install -trimpath -ldflags='-s -w' {{ go_commands }}
     {{ go_bin }}
     stage=$(mktemp -d "$dir/.mekugi-install.XXXXXX")
     trap 'rm -rf "$stage"' EXIT
@@ -120,7 +120,7 @@ preview-native-ui:
         END { if (line != "") print line }' docs/contributing/development.md)
     test -n "$preview_welcome"
     {{ just }} _test-env go build -trimpath \
-        -ldflags="-X \"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession.previewWelcome=$preview_welcome\"" \
+        -ldflags="-s -w -X \"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession.previewWelcome=$preview_welcome\"" \
         -o "$preview_bin/" {{ go_commands }}
     {{ just }} _test-env go test -trimpath -c -o "$preview_bin/walkthrough" {{ launch }}
     preview_test=TestNativeUIWalkthrough
