@@ -19,6 +19,8 @@ pub use diff::captured_diff_range_by;
 pub use diff::captured_file_stats;
 pub use diff::compose_diff;
 pub use diff::compose_file_stats;
+pub use diff::compose_review_diff;
+pub use diff::compose_review_summary;
 pub use diff::compose_summary;
 pub use diff::normalize_abs_path;
 pub use diff::render_history;

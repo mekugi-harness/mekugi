@@ -161,6 +161,163 @@ fn list_summary_diff_history_and_path_scoped_revert_apply() {
 }
 
 #[test]
+fn reads_keep_valid_ids_and_report_unavailable_ids() {
+    let f = Fixture::new();
+    for path in ["AGENTS.md", "missing.txt", "corrupt.txt", "later.txt"] {
+        f.record(
+            "thread-1",
+            path,
+            None,
+            ChangeSourceKind::ApplyPatch,
+            None,
+            vec![f.file(path, Some(b"before\n"), Some(b"after\n"))],
+        );
+    }
+    let records = f.store_dir.join("records");
+    fs::remove_file(records.join("amber2.json")).expect("remove record");
+    fs::write(records.join("amber3.json"), b"{").expect("corrupt record");
+
+    let unknown = "mchanges: unknown change ID `amber999999`\n";
+    for mut args in [
+        vec![],
+        vec!["--summary"],
+        vec!["--list"],
+        vec!["--history"],
+        vec!["--list", "--history"],
+    ] {
+        let read = |selection: &[&str]| {
+            let mut invocation = args.clone();
+            invocation.extend_from_slice(selection);
+            invocation.extend(["AGENTS.md", "later.txt"]);
+            f.run(&invocation)
+        };
+        let expected = read(&["amber1", "amber4"]);
+        assert_eq!(expected.exit_code, 0, "{args:?}");
+        assert!(expected.stdout.contains("AGENTS.md"), "{args:?}");
+        assert!(expected.stdout.contains("later.txt"), "{args:?}");
+        let mixed = read(&["amber999999", "amber1", "amber4"]);
+        assert_eq!(mixed.stdout, expected.stdout, "{args:?}");
+        assert_eq!(mixed.stderr, unknown, "{args:?}");
+        assert_eq!(mixed.exit_code, 1, "{args:?}");
+
+        let range = read(&["amber1..5"]);
+        assert_eq!(range.stdout, expected.stdout, "{args:?}");
+        assert_eq!(range.exit_code, 1, "{args:?}");
+        let diagnostics: Vec<_> = range.stderr.lines().collect();
+        assert_eq!(diagnostics.len(), 3, "{args:?}: {}", range.stderr);
+        for expected in [
+            "mchanges: missing change evidence for `amber2`:",
+            "mchanges: corrupt change evidence for `amber3`:",
+            "mchanges: unknown change ID `amber5`",
+        ] {
+            assert!(
+                diagnostics.iter().any(|line| line.starts_with(expected)),
+                "{args:?}: {diagnostics:?}"
+            );
+        }
+
+        args.push("amber999999");
+        assert_eq!(
+            f.run(&args),
+            crate::ToolOutput {
+                stdout: String::new(),
+                stderr: unknown.to_string(),
+                exit_code: 1,
+            },
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn diff_and_summary_keep_readable_files_when_a_blob_is_missing() {
+    let f = Fixture::new();
+    f.record(
+        "thread-1",
+        "before",
+        None,
+        ChangeSourceKind::ApplyPatch,
+        None,
+        vec![f.file("before.txt", None, Some(b"first record\n"))],
+    );
+    let record = f.record(
+        "thread-1",
+        "partial",
+        None,
+        ChangeSourceKind::ApplyPatch,
+        None,
+        vec![
+            f.file("missing.txt", None, Some(b"lost contents\n")),
+            f.file("readable.txt", None, Some(b"kept contents\n")),
+        ],
+    );
+    let missing = record
+        .files
+        .iter()
+        .find(|f| f.rel_path == "missing.txt")
+        .expect("missing file evidence");
+    let FileState::Present { blob_hash, .. } = &missing.after else {
+        panic!("expected blob");
+    };
+    fs::remove_file(f.store_dir.join("blobs").join(blob_hash)).expect("delete blob");
+
+    for mut args in [vec![], vec!["--summary"]] {
+        args.push("amber1..2");
+        let partial = f.run(&args);
+        assert_eq!(partial.exit_code, 1, "{args:?}");
+        assert_eq!(
+            partial.stderr,
+            format!("mchanges: missing change evidence for `amber2`: missing blob {blob_hash}\n")
+        );
+
+        args.extend(["before.txt", "readable.txt"]);
+        let filtered = f.run(&args);
+        assert_eq!(filtered.exit_code, 0, "{args:?}");
+        assert!(filtered.stderr.is_empty(), "{args:?}");
+        assert!(filtered.stdout.contains("before.txt"), "{args:?}");
+        assert!(filtered.stdout.contains("readable.txt"), "{args:?}");
+        assert_eq!(partial.stdout, filtered.stdout, "{args:?}");
+    }
+}
+
+#[test]
+fn apply_and_revert_reject_a_mixed_selection_without_writes() {
+    let f = Fixture::new();
+    let path = f.ws.join("AGENTS.md");
+    f.record(
+        "thread-1",
+        "edit",
+        None,
+        ChangeSourceKind::ApplyPatch,
+        None,
+        vec![f.file("AGENTS.md", Some(b"before\n"), Some(b"after\n"))],
+    );
+    let entries = f.store.list_entries().expect("entries before");
+    for (operation, live) in [
+        ("apply", b"before\n".as_slice()),
+        ("revert", b"after\n".as_slice()),
+    ] {
+        fs::write(&path, live).expect("set live file");
+        let result = f.run(&[operation, "amber1", "amber999999", "AGENTS.md"]);
+        assert_eq!(
+            result,
+            crate::ToolOutput {
+                stdout: String::new(),
+                stderr: "mchanges: unknown change ID `amber999999`\n".to_string(),
+                exit_code: 1,
+            },
+            "{operation}"
+        );
+        assert_eq!(fs::read(&path).expect("live file"), live, "{operation}");
+        assert_eq!(
+            f.store.list_entries().expect("entries after"),
+            entries,
+            "{operation}"
+        );
+    }
+}
+
+#[test]
 fn range_summary_omits_reverted_files_and_flags_external_write_gaps() {
     let f = Fixture::new();
     f.record(

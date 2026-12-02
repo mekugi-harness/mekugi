@@ -55,8 +55,10 @@ git diff rust-v0.173.0 HEAD
   notes / 512 bytes with an explicit overflow count.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
-  net-zero edits. Its path-scoped revert and apply preserve unrelated edits and
-  fail on drift or invalid evidence without inserting conflict markers.
+  net-zero edits. Reads keep readable results on stdout, report unavailable
+  evidence by change ID on stderr, and exit nonzero. Path-scoped revert and
+  apply preserve unrelated edits and fail on drift or invalid evidence without
+  inserting conflict markers.
 - `mekugi-app-server` enables `tikv-jemallocator` with background arena decay on
   Linux glibc (matching musl), tears down `fuzzyFileSearch` sessions on client
   disconnect, skips over-subscribing unrelated connections on already-attached

@@ -260,6 +260,20 @@ impl ChangeHistoryStore {
         Ok(records)
     }
 
+    /// Read already-indexed IDs under one shared lock, preserving selection order
+    /// and each individual result without re-reading `index.json`.
+    pub fn read_selected_records<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a ChangeId>,
+    ) -> Result<Vec<Result<ChangeRecord, ChangeHistoryError>>, ChangeHistoryError> {
+        let mut ids = ids.into_iter().peekable();
+        if ids.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let _lock = self.acquire_shared_lock()?;
+        Ok(ids.map(|id| self.read_record_unlocked(id)).collect())
+    }
+
     /// Load records for already-known IDs under a single shared lock without re-reading
     /// `index.json`, omitting any individual record that is missing or corrupt.
     pub fn read_records_best_effort(
@@ -326,7 +340,10 @@ impl ChangeHistoryStore {
                     detail: format!("missing blob {blob_hash}"),
                 }
             } else {
-                ChangeHistoryError::Storage(format!("read blob {}: {err}", path.display()))
+                ChangeHistoryError::Storage(format!(
+                    "read blob {} for `{record_id}`: {err}",
+                    path.display()
+                ))
             }
         })?;
         let actual = sha256_hex(&bytes);

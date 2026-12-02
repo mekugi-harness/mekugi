@@ -1,15 +1,20 @@
 //! Native `mchanges` CLI backed by `codex-change-history`.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use codex_change_history::ChangeHistoryError;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
+use codex_change_history::ChangeIndexEntry;
+use codex_change_history::ChangeRecord;
 use codex_change_history::ChangeScope;
+use codex_change_history::ComposedSummary;
 use codex_change_history::MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR;
 use codex_change_history::MutationDirection;
-use codex_change_history::compose_diff;
-use codex_change_history::compose_summary;
+use codex_change_history::compose_review_diff;
+use codex_change_history::compose_review_summary;
 use codex_change_history::expand_id_spec;
 use codex_change_history::render_history;
 
@@ -99,14 +104,10 @@ pub(crate) fn execute(args: &[String]) -> ToolOutput {
     let session_id = std::env::var("CODEX_SESSION_ID").unwrap_or_default();
 
     match parsed.mode {
-        CommandMode::List => run_list(&store, &parsed, thread_id.as_deref()),
-        CommandMode::Diff => run_review(&store, &parsed, thread_id.as_deref(), ReviewView::Diff),
-        CommandMode::Summary => {
-            run_review(&store, &parsed, thread_id.as_deref(), ReviewView::Summary)
-        }
-        CommandMode::History => {
-            run_review(&store, &parsed, thread_id.as_deref(), ReviewView::History)
-        }
+        CommandMode::List => run_read(&store, &parsed, thread_id.as_deref(), ReadView::List),
+        CommandMode::Diff => run_read(&store, &parsed, thread_id.as_deref(), ReadView::Diff),
+        CommandMode::Summary => run_read(&store, &parsed, thread_id.as_deref(), ReadView::Summary),
+        CommandMode::History => run_read(&store, &parsed, thread_id.as_deref(), ReadView::History),
         CommandMode::Revert => run_mutate(
             &store,
             MutationDirection::Revert,
@@ -127,7 +128,8 @@ pub(crate) fn execute(args: &[String]) -> ToolOutput {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReviewView {
+enum ReadView {
+    List,
     Diff,
     Summary,
     History,
@@ -273,238 +275,180 @@ fn looks_like_change_id_or_range(arg: &str) -> bool {
     expand_id_spec(arg).is_ok()
 }
 
-fn run_list(
+fn run_read(
     store: &ChangeHistoryStore,
     parsed: &ParsedArgs,
     thread_id: Option<&str>,
+    view: ReadView,
 ) -> ToolOutput {
     let entries = match store.list_entries() {
         Ok(entries) => entries,
         Err(err) => return err_output(err),
     };
-
-    if !parsed.ids.is_empty() {
+    let mut output = ToolOutput::default();
+    let explicit_ids = !parsed.ids.is_empty();
+    let mut requested = HashSet::new();
+    if explicit_ids {
+        let indexed: HashSet<_> = entries.iter().map(|entry| &entry.id).collect();
         for id in &parsed.ids {
-            if !entries.iter().any(|e| &e.id == id) {
-                return err_output(format!("unknown change ID `{id}`"));
+            if requested.insert(id) && !indexed.contains(id) {
+                report_error(
+                    &mut output,
+                    ChangeHistoryError::UnknownChangeId(id.to_string()),
+                );
             }
         }
     }
 
-    let mut stdout = String::new();
-    let explicit_ids = !parsed.ids.is_empty();
-    let eligible: Vec<_> = entries
-        .into_iter()
+    let include_diagnostics = match view {
+        ReadView::List => parsed.include_history_in_list,
+        ReadView::History => true,
+        ReadView::Diff | ReadView::Summary => explicit_ids,
+    };
+    let restrict_thread = match view {
+        ReadView::List => parsed.mine,
+        ReadView::Diff | ReadView::Summary | ReadView::History => {
+            !explicit_ids && thread_id.is_some()
+        }
+    };
+    let visible = |entry: &ChangeIndexEntry| {
+        (include_diagnostics || entry.source_kind.is_authored())
+            && (explicit_ids || !entry.ephemeral_only)
+            && (!restrict_thread
+                || (!entry.is_unattributed() && thread_id.is_none_or(|id| entry.thread_id == id)))
+    };
+    let selected: Vec<_> = entries
+        .iter()
         .filter(|entry| {
-            if !parsed.include_history_in_list && !entry.source_kind.is_authored() {
-                return false;
+            if explicit_ids {
+                requested.contains(&entry.id)
+            } else {
+                visible(entry)
             }
-            if explicit_ids && !parsed.ids.contains(&entry.id) {
-                return false;
-            }
-            if !explicit_ids && entry.ephemeral_only {
-                return false;
-            }
-            if parsed.mine {
-                if entry.is_unattributed() {
-                    return false;
-                }
-                if let Some(tid) = thread_id
-                    && entry.thread_id != tid
-                {
-                    return false;
-                }
-            }
-            true
         })
         .collect();
-    let eligible_ids: Vec<_> = eligible.iter().map(|entry| entry.id.clone()).collect();
-    let loaded_records = store
-        .read_records_best_effort(&eligible_ids)
-        .unwrap_or_default();
-    for entry in eligible {
-        let file_paths = match loaded_records.get(&entry.id) {
-            Some(record) => {
-                if !parsed.include_history_in_list && record.is_retained_vcs_diagnostic() {
-                    continue;
-                }
-                let paths: Vec<String> = record
-                    .files
-                    .iter()
-                    .filter(|file| !file.is_binary())
-                    .map(|file| file.rel_path.clone())
-                    .collect();
-                if paths.is_empty() {
-                    continue;
-                }
-                paths
+    let loaded = match store.read_selected_records(selected.iter().map(|entry| &entry.id)) {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            report_error(&mut output, err);
+            return output;
+        }
+    };
+    let has_selection = !selected.is_empty();
+    let mut records = Vec::new();
+    for (entry, result) in selected.into_iter().zip(loaded) {
+        let mut record = match result {
+            Ok(record) => record,
+            Err(err) => {
+                report_error(&mut output, err);
+                continue;
             }
-            None => entry.file_paths,
         };
-        let exit_suffix = match entry.exit_code {
-            Some(code) if code != 0 => format!(" exit={code}"),
-            _ => String::new(),
-        };
-        let incomplete = if entry.has_incomplete_coverage {
-            " [incomplete]"
+        if (explicit_ids && !visible(entry))
+            || (!include_diagnostics && record.is_retained_vcs_diagnostic())
+        {
+            continue;
+        }
+        record.files.retain(|file| {
+            !file.is_binary()
+                && (view == ReadView::List || explicit_ids || file.scope != ChangeScope::Ephemeral)
+        });
+        if record.files.is_empty() {
+            continue;
+        }
+        if view == ReadView::List {
+            render_list_entry(&mut output.stdout, entry, &record);
         } else {
-            ""
-        };
-        let _ = writeln!(
-            &mut stdout,
-            "{}\t{}\t{} files{exit_suffix}{incomplete}\t{}",
-            entry.id,
-            entry.source_kind.label(),
-            file_paths.len(),
-            file_paths.join(", ")
-        );
-    }
-    if stdout.is_empty() {
-        stdout.push_str("No captured changes.\n");
-    }
-    ToolOutput {
-        stdout,
-        stderr: String::new(),
-        exit_code: 0,
-    }
-}
-
-fn run_review(
-    store: &ChangeHistoryStore,
-    parsed: &ParsedArgs,
-    thread_id: Option<&str>,
-    view: ReviewView,
-) -> ToolOutput {
-    let explicit_ids = !parsed.ids.is_empty();
-    let ids = if !parsed.ids.is_empty() {
-        parsed.ids.clone()
-    } else {
-        let entries = match store.list_entries() {
-            Ok(entries) => entries,
-            Err(err) => return err_output(err),
-        };
-        entries
-            .into_iter()
-            .filter(|entry| {
-                let provenance_ok = view == ReviewView::History || entry.source_kind.is_authored();
-                let scope_ok = !entry.ephemeral_only;
-                let thread_ok = match thread_id {
-                    Some(tid) => !entry.is_unattributed() && entry.thread_id == tid,
-                    None => true,
-                };
-                provenance_ok && scope_ok && thread_ok
-            })
-            .map(|entry| entry.id)
-            .collect()
-    };
-
-    if ids.is_empty() {
-        return ToolOutput {
-            stdout: "No captured changes.\n".to_string(),
-            stderr: String::new(),
-            exit_code: 0,
-        };
-    }
-
-    let mut records = match store.load_records(&ids) {
-        Ok(records) => records,
-        Err(err) => return err_output(err),
-    };
-    if view != ReviewView::History && !explicit_ids {
-        records.retain(|r| !r.is_retained_vcs_diagnostic());
-    }
-    // Default history/diff excludes ephemeral (/tmp) files; explicit ID selection
-    // (e.g. clicking a transcript change ID) shows all files including ephemeral ones.
-    // Binary file changes are always excluded from counting and display.
-    for record in &mut records {
-        record
-            .files
-            .retain(|f| !f.is_binary() && (explicit_ids || f.scope != ChangeScope::Ephemeral));
-    }
-    records.retain(|r| !r.files.is_empty());
-    if records.is_empty() {
-        return ToolOutput {
-            stdout: "No matching changes.\n".to_string(),
-            stderr: String::new(),
-            exit_code: 0,
-        };
+            records.push(record);
+        }
     }
 
     match view {
-        ReviewView::Diff => match compose_diff(store, &records, &parsed.paths) {
-            Ok(diffs) => {
-                if diffs.is_empty() {
-                    return ToolOutput {
-                        stdout: "No matching changes.\n".to_string(),
-                        stderr: String::new(),
-                        exit_code: 0,
-                    };
-                }
-                let mut stdout = String::new();
-                for diff in diffs {
-                    stdout.push_str(&diff.unified_diff);
-                }
-                ToolOutput {
-                    stdout,
-                    stderr: String::new(),
-                    exit_code: 0,
-                }
-            }
-            Err(err) => err_output(err),
-        },
-        ReviewView::Summary => match compose_summary(store, &records, &parsed.paths) {
-            Ok(summary) => {
-                if summary.files.is_empty() {
-                    return ToolOutput {
-                        stdout: "No matching changes.\n".to_string(),
-                        stderr: String::new(),
-                        exit_code: 0,
-                    };
-                }
-                let mut stdout = String::new();
-                for file in &summary.files {
-                    if file.is_binary {
-                        let _ =
-                            writeln!(&mut stdout, "{} {}\t(binary)", file.status, file.rel_path);
-                    } else {
-                        let _ = writeln!(
-                            &mut stdout,
-                            "{} {}\t(+{}/-{})",
-                            file.status, file.rel_path, file.additions, file.deletions
-                        );
-                    }
-                    for note in &file.coverage_notes {
-                        let _ = writeln!(&mut stdout, "  coverage: {note}");
+        ReadView::List => {}
+        ReadView::History => output.stdout = render_history(&records, &parsed.paths),
+        ReadView::Diff => {
+            let result = compose_review_diff(store, &records, &parsed.paths, &mut |err| {
+                report_error(&mut output, err);
+            });
+            match result {
+                Ok(diffs) => {
+                    for diff in diffs {
+                        output.stdout.push_str(&diff.unified_diff);
                     }
                 }
-                let _ = writeln!(
-                    &mut stdout,
-                    "Total: {} files (+{}/-{})",
-                    summary.files.len(),
-                    summary.total_additions,
-                    summary.total_deletions
-                );
-                ToolOutput {
-                    stdout,
-                    stderr: String::new(),
-                    exit_code: 0,
-                }
+                Err(err) => report_error(&mut output, err),
             }
-            Err(err) => err_output(err),
-        },
-        ReviewView::History => {
-            let stdout = render_history(&records, &parsed.paths);
-            ToolOutput {
-                stdout: if stdout.is_empty() {
-                    "No matching changes.\n".to_string()
-                } else {
-                    stdout
-                },
-                stderr: String::new(),
-                exit_code: 0,
+        }
+        ReadView::Summary => {
+            let result = compose_review_summary(store, &records, &parsed.paths, &mut |err| {
+                report_error(&mut output, err);
+            });
+            match result {
+                Ok(summary) => render_summary(&mut output.stdout, &summary),
+                Err(err) => report_error(&mut output, err),
             }
         }
     }
+    if output.stdout.is_empty() && output.exit_code == 0 {
+        output.stdout = if view == ReadView::List || !has_selection {
+            "No captured changes.\n".to_string()
+        } else {
+            "No matching changes.\n".to_string()
+        };
+    }
+    output
+}
+
+fn render_list_entry(stdout: &mut String, entry: &ChangeIndexEntry, record: &ChangeRecord) {
+    let file_paths: Vec<&str> = record
+        .files
+        .iter()
+        .map(|file| file.rel_path.as_str())
+        .collect();
+    let exit_suffix = match entry.exit_code {
+        Some(code) if code != 0 => format!(" exit={code}"),
+        _ => String::new(),
+    };
+    let incomplete = if entry.has_incomplete_coverage {
+        " [incomplete]"
+    } else {
+        ""
+    };
+    let _ = writeln!(
+        stdout,
+        "{}\t{}\t{} files{exit_suffix}{incomplete}\t{}",
+        entry.id,
+        entry.source_kind.label(),
+        file_paths.len(),
+        file_paths.join(", ")
+    );
+}
+
+fn render_summary(stdout: &mut String, summary: &ComposedSummary) {
+    if summary.files.is_empty() {
+        return;
+    }
+    for file in &summary.files {
+        if file.is_binary {
+            let _ = writeln!(stdout, "{} {}\t(binary)", file.status, file.rel_path);
+        } else {
+            let _ = writeln!(
+                stdout,
+                "{} {}\t(+{}/-{})",
+                file.status, file.rel_path, file.additions, file.deletions
+            );
+        }
+        for note in &file.coverage_notes {
+            let _ = writeln!(stdout, "  coverage: {note}");
+        }
+    }
+    let _ = writeln!(
+        stdout,
+        "Total: {} files (+{}/-{})",
+        summary.files.len(),
+        summary.total_additions,
+        summary.total_deletions
+    );
 }
 
 fn run_mutate(
@@ -540,12 +484,15 @@ fn run_mutate(
     }
 }
 
+fn report_error(output: &mut ToolOutput, err: impl std::fmt::Display) {
+    let _ = writeln!(&mut output.stderr, "mchanges: {err}");
+    output.exit_code = 1;
+}
+
 fn err_output(err: impl std::fmt::Display) -> ToolOutput {
-    ToolOutput {
-        stdout: String::new(),
-        stderr: format!("mchanges: {err}\n"),
-        exit_code: 1,
-    }
+    let mut output = ToolOutput::default();
+    report_error(&mut output, err);
+    output
 }
 
 #[cfg(test)]

@@ -133,20 +133,27 @@ fn select_matching_abs_paths(
     Some(matched)
 }
 
-pub(crate) fn compose_transitions(
-    store: &ChangeHistoryStore,
-    records: &[ChangeRecord],
-    path_filters: &[String],
-) -> Result<Vec<ComposedFileTransition>, ChangeHistoryError> {
-    compose_transitions_with_continuity(store, records, path_filters, false)
+enum CompositionMode<'a> {
+    StrictRead,
+    Review(&'a mut dyn FnMut(ChangeHistoryError)),
+    Mutation,
 }
 
-pub(crate) fn compose_transitions_with_continuity(
+pub(crate) fn compose_mutation_transitions(
     store: &ChangeHistoryStore,
     records: &[ChangeRecord],
     path_filters: &[String],
-    require_continuity: bool,
 ) -> Result<Vec<ComposedFileTransition>, ChangeHistoryError> {
+    compose_transitions(store, records, path_filters, CompositionMode::Mutation)
+}
+
+fn compose_transitions(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+    path_filters: &[String],
+    mut mode: CompositionMode<'_>,
+) -> Result<Vec<ComposedFileTransition>, ChangeHistoryError> {
+    let require_continuity = matches!(mode, CompositionMode::Mutation);
     let mut ordered: Vec<&ChangeRecord> = records.iter().collect();
     ordered.sort_by_key(|r| r.sequence);
     let matched_abs = select_matching_abs_paths(&ordered, path_filters);
@@ -163,8 +170,23 @@ pub(crate) fn compose_transitions_with_continuity(
             {
                 continue;
             }
-            let before = store.read_file_state(&record.id, &file.before)?;
-            let after = store.read_file_state(&record.id, &file.after)?;
+            let snapshots = store
+                .read_file_state(&record.id, &file.before)
+                .and_then(|before| {
+                    store
+                        .read_file_state(&record.id, &file.after)
+                        .map(|after| (before, after))
+                });
+            let (before, after) = match snapshots {
+                Ok(snapshots) => snapshots,
+                Err(err) => match &mut mode {
+                    CompositionMode::Review(report) => {
+                        report(err);
+                        continue;
+                    }
+                    CompositionMode::StrictRead | CompositionMode::Mutation => return Err(err),
+                },
+            };
             if !require_continuity && (before.is_binary_snapshot() || after.is_binary_snapshot()) {
                 continue;
             }
@@ -246,7 +268,31 @@ pub fn compose_diff(
     records: &[ChangeRecord],
     path_filters: &[String],
 ) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
-    Ok(compose_changed_files(store, records, path_filters)?
+    compose_diffs(store, records, path_filters, CompositionMode::StrictRead)
+}
+
+/// Compose diffs with the readable file evidence, reporting each unreadable transition.
+pub fn compose_review_diff(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+    path_filters: &[String],
+    report: &mut dyn FnMut(ChangeHistoryError),
+) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
+    compose_diffs(
+        store,
+        records,
+        path_filters,
+        CompositionMode::Review(report),
+    )
+}
+
+fn compose_diffs(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+    path_filters: &[String],
+    mode: CompositionMode<'_>,
+) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
+    Ok(compose_changed_files(store, records, path_filters, mode)?
         .map(|tr| {
             let diff = tr.text_diff();
             let unified_diff = render_transition_diff(&tr, diff.as_ref());
@@ -343,7 +389,13 @@ fn captured_file_transition(
         metadata: record.metadata.clone(),
         files: files.iter().map(|file| (*file).clone()).collect(),
     };
-    let transition = compose_changed_files(store, std::slice::from_ref(&selected), &[])?.next();
+    let transition = compose_changed_files(
+        store,
+        std::slice::from_ref(&selected),
+        &[],
+        CompositionMode::StrictRead,
+    )?
+    .next();
     Ok(transition)
 }
 
@@ -353,7 +405,16 @@ pub fn compose_file_stats(
     records: &[ChangeRecord],
     path_filters: &[String],
 ) -> Result<Vec<FileDiffStats>, ChangeHistoryError> {
-    Ok(compose_changed_files(store, records, path_filters)?
+    compose_stats(store, records, path_filters, CompositionMode::StrictRead)
+}
+
+fn compose_stats(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+    path_filters: &[String],
+    mode: CompositionMode<'_>,
+) -> Result<Vec<FileDiffStats>, ChangeHistoryError> {
+    Ok(compose_changed_files(store, records, path_filters, mode)?
         .map(|tr| {
             let text_counts = tr.text_diff().as_ref().map(count_lines);
             tr.into_stats(text_counts)
@@ -367,7 +428,31 @@ pub fn compose_summary(
     records: &[ChangeRecord],
     path_filters: &[String],
 ) -> Result<ComposedSummary, ChangeHistoryError> {
-    let files = compose_file_stats(store, records, path_filters)?;
+    compose_summary_with_mode(store, records, path_filters, CompositionMode::StrictRead)
+}
+
+/// Summarize readable file evidence, reporting each unreadable transition.
+pub fn compose_review_summary(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+    path_filters: &[String],
+    report: &mut dyn FnMut(ChangeHistoryError),
+) -> Result<ComposedSummary, ChangeHistoryError> {
+    compose_summary_with_mode(
+        store,
+        records,
+        path_filters,
+        CompositionMode::Review(report),
+    )
+}
+
+fn compose_summary_with_mode(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+    path_filters: &[String],
+    mode: CompositionMode<'_>,
+) -> Result<ComposedSummary, ChangeHistoryError> {
+    let files = compose_stats(store, records, path_filters, mode)?;
     let total_additions = files.iter().map(|file| file.additions).sum();
     let total_deletions = files.iter().map(|file| file.deletions).sum();
     let ids = records.iter().map(|r| r.id.clone()).collect();
@@ -383,8 +468,9 @@ fn compose_changed_files(
     store: &ChangeHistoryStore,
     records: &[ChangeRecord],
     path_filters: &[String],
+    mode: CompositionMode<'_>,
 ) -> Result<impl Iterator<Item = ComposedFileTransition>, ChangeHistoryError> {
-    Ok(compose_transitions(store, records, path_filters)?
+    Ok(compose_transitions(store, records, path_filters, mode)?
         .into_iter()
         .filter(|tr| {
             tr.before != tr.after || tr.moved_from.is_some() || !tr.coverage_notes.is_empty()

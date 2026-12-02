@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use crate::diff::compose_transitions_with_continuity;
+use crate::diff::compose_mutation_transitions;
 use crate::error::ChangeHistoryError;
 use crate::identity::ChangeId;
 use crate::model::ChangeMetadata;
@@ -204,7 +204,7 @@ impl ChangeHistoryStore {
         records: &[ChangeRecord],
         path_filters: &[String],
     ) -> Result<Vec<PlannedWrite>, ChangeHistoryError> {
-        let transitions = compose_transitions_with_continuity(self, records, path_filters, true)?;
+        let transitions = compose_mutation_transitions(self, records, path_filters)?;
         if transitions.is_empty() {
             return Err(ChangeHistoryError::NoMatchingPaths);
         }
