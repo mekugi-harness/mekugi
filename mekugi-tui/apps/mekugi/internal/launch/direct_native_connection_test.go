@@ -907,7 +907,7 @@ func TestDirectNativeReadChangesMergesOriginPathsAcrossPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	resp, err := conn.readChanges(ctx, "thr-main")
+	resp, err := conn.readChanges(ctx, "thr-main", nil)
 	if err != nil {
 		t.Fatalf("readChanges failed: %v", err)
 	}
@@ -1678,6 +1678,47 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 		!strings.Contains(details.View.Pages[1].Code, "+more") ||
 		details.View.Pages[1].Path != "/tmp/ws/main.go" {
 		t.Fatalf("Details did not preserve one retained output and the actual edit: %+v", details)
+	}
+}
+
+func TestDirectNativeEditReceiptWithUnavailableSavedDiff(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "app-server.sock")
+	mock := startMockNativeAppServer(t, socket)
+	mock.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var params struct {
+			ItemIDs []string `json:"receiptItemIds"`
+		}
+		if err := json.Unmarshal(raw, &params); err != nil || !slices.Equal(params.ItemIDs, []string{"captured-command"}) {
+			return mockRPCError("saved diff exceeds the terminal renderer's source limit")
+		}
+		return map[string]any{
+			"changes": []map[string]any{{"changeId": "amber1", "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "Shell", "workspace": "/tmp/ws"}},
+			"files":   []map[string]any{{"path": "main.go", "changeIds": []string{"amber1"}, "additions": 2, "deletions": 1}},
+		}
+	}
+	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	mock.send(t, map[string]any{
+		"jsonrpc": "2.0", "method": "item/completed",
+		"params": map[string]any{
+			"threadId": "thr-main", "turnId": "turn-1",
+			"item": map[string]any{"type": "commandExecution", "id": "captured-command",
+				"command": "update main.go", "status": "failed", "exitCode": 1,
+				"aggregatedOutput": "updated\nthen failed\n"},
+		},
+	})
+	ev := awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool {
+		return event.Frame.Review != nil && event.Frame.Review.Failure != "" && event.Frame.Main != nil && len(event.Frame.Main.Entries) > 0 &&
+			len(event.Frame.Main.Entries[0].Values[0].Changes) > 0
+	})
+	entry := ev.Frame.Main.Entries[0]
+	rows := entry.Values[0].Changes
+	if len(rows) != 1 || rows[0].Label != "main.go" || rows[0].Added != 2 ||
+		rows[0].Removed != 1 || rows[0].Note != "Shell · amber1" {
+		t.Fatalf("native execution did not retain its captured edit: %+v", rows)
 	}
 }
 

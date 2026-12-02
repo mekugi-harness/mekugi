@@ -173,7 +173,7 @@ func (c *directNativeConnection) reviewLoop() {
 	}
 }
 
-func (c *directNativeConnection) readChanges(ctx context.Context, threadID string) (directThreadChangesResponse, error) {
+func (c *directNativeConnection) readChanges(ctx context.Context, threadID string, receiptItemIDs []string) (directThreadChangesResponse, error) {
 	var response directThreadChangesResponse
 	var cursor string
 	var patchBytes int
@@ -186,6 +186,9 @@ func (c *directNativeConnection) readChanges(ctx context.Context, threadID strin
 			"includeExternal":  true,
 			"includeEphemeral": true,
 			"limit":            100,
+		}
+		if receiptItemIDs != nil {
+			params["receiptItemIds"] = receiptItemIDs
 		}
 		if cursor != "" {
 			params["cursor"] = cursor
@@ -229,23 +232,39 @@ func (c *directNativeConnection) readChanges(ctx context.Context, threadID strin
 }
 
 func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
-	resp, err := c.readChanges(c.ctx, threadID)
+	resp, reviewErr := c.readChanges(c.ctx, threadID, nil)
 	c.mu.Lock()
 	if c.closed || c.ctx.Err() != nil || threadID != cmp.Or(c.displayedThread, c.mainThread) {
 		c.mu.Unlock()
 		return
 	}
-	if err != nil {
+	// Saved Diff is a family-wide patch read. A failed review must not
+	// prevent Activity from reading this thread's patch-free command receipts.
+	if reviewErr != nil {
+		var itemIDs []string
+		for _, rec := range c.items[threadID] {
+			if rec.itemType == "commandExecution" && len(c.editReceipts[nativeEditItem{threadID, rec.turnID, rec.id}]) == 0 {
+				itemIDs = append(itemIDs, rec.id)
+			}
+		}
 		if c.review == nil || c.reviewThread != threadID {
 			c.review = &changes.ReviewView{Workspace: c.workspace}
 		}
 		failed := *c.review
-		failed.Failure = err.Error()
+		failed.Failure = reviewErr.Error()
 		failed.Revision = rev
 		c.review, c.reviewThread = &failed, threadID
 		c.publishLocked()
 		c.mu.Unlock()
-		return
+		if len(itemIDs) == 0 {
+			return
+		}
+		var err error
+		resp, err = c.readChanges(c.ctx, threadID, itemIDs)
+		if err != nil {
+			return
+		}
+		c.mu.Lock()
 	}
 
 	var pub changes.Publication
@@ -309,7 +328,7 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 		}
 		// Saved Diff defaults to Workspace edits; External/Ephemeral remain in
 		// ChangeHistoryStore for mchanges and compact transcript summaries.
-		if isWorkspaceScope(f.Scope) {
+		if reviewErr == nil && isWorkspaceScope(f.Scope) {
 			captures = append(captures, chunk)
 		}
 		if origin.ItemID != "" {
@@ -320,13 +339,16 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 		}
 	}
 
-	review := &changes.ReviewView{
-		Publication: pub.With(changes.GroupCaptures(captures)),
-		Workspace:   ws,
-		Revision:    rev,
-	}
-	if resp.Incomplete {
-		review.Coverage = "Partial capture"
+	var review *changes.ReviewView
+	if reviewErr == nil {
+		review = &changes.ReviewView{
+			Publication: pub.With(changes.GroupCaptures(captures)),
+			Workspace:   ws,
+			Revision:    rev,
+		}
+		if resp.Incomplete {
+			review.Coverage = "Partial capture"
+		}
 	}
 	for _, captures := range receipts {
 		slices.SortStableFunc(captures, func(a, b nativeCapturedFile) int {
@@ -339,16 +361,24 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 	if c.closed || c.ctx.Err() != nil || threadID != cmp.Or(c.displayedThread, c.mainThread) {
 		return
 	}
-	c.reviewThread, c.review = threadID, review
-
-	for key := range c.editReceipts {
-		if _, exists := receipts[key]; !exists {
-			if rec := c.itemsByID[directItemKey{key.thread, key.item}]; rec != nil && rec.turnID == key.turn {
-				c.setEditReceiptLocked(rec, nil)
+	if review != nil {
+		c.reviewThread, c.review = threadID, review
+		for key := range c.editReceipts {
+			if _, exists := receipts[key]; !exists {
+				if rec := c.itemsByID[directItemKey{key.thread, key.item}]; rec != nil && rec.turnID == key.turn {
+					c.setEditReceiptLocked(rec, nil)
+				}
 			}
 		}
+
+		c.editReceipts = receipts
+	} else {
+		// The lookup selected only commands missing from the saved review.
+		if c.editReceipts == nil {
+			c.editReceipts = make(map[nativeEditItem][]nativeCapturedFile)
+		}
+		maps.Copy(c.editReceipts, receipts)
 	}
-	c.editReceipts = receipts
 	for key, captures := range receipts {
 		if rec := c.itemsByID[directItemKey{key.thread, key.item}]; rec != nil && rec.turnID == key.turn {
 			c.setEditReceiptLocked(rec, captures)
