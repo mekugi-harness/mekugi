@@ -54,7 +54,7 @@ func TestDirectNativeSetEditReceiptCollapsesExternalAndEphemeralFiles(t *testing
 	if len(got) != 2 {
 		t.Fatalf("expected 1 workspace row + 1 collapsed external summary row, got %d: %+v", len(got), got)
 	}
-	if got[0].Label != "main.go" || got[0].Added != 3 || got[0].Removed != 1 {
+	if got[0].CapturePath != files[0].path || got[0].Label != "main.go" || got[0].Added != 3 || got[0].Removed != 1 {
 		t.Fatalf("unexpected workspace row: %+v", got[0])
 	}
 	if got[1].Verb != "Captured" || got[1].Label != "2 external files" || got[1].Note != "mchanges amber1 --summary" {

@@ -373,10 +373,15 @@ func (c *directNativeConnection) setEditReceiptLocked(rec *directItemRecord, fil
 			}
 			continue
 		}
+		capturePath := file.path
+		if !filepath.IsAbs(capturePath) {
+			capturePath = filepath.Join(chunk.Workspace, capturePath)
+		}
 		rows = append(rows, activity.ChangeRow{
-			Verb:  chunk.Review.Action().Title(),
-			Label: pathdisplay.ForWorkspace(chunk.Workspace, file.path),
-			Added: file.added, Removed: file.removed,
+			Verb:        chunk.Review.Action().Title(),
+			CapturePath: capturePath,
+			Label:       pathdisplay.ForWorkspace(chunk.Workspace, file.path),
+			Added:       file.added, Removed: file.removed,
 			Note: capturedFileNote(chunk),
 		})
 	}

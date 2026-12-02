@@ -152,7 +152,8 @@ type HookDetails struct {
 func (h HookDetails) Failed() bool { return h.HasError || h.Status == "failed" }
 
 type ChangeRow struct {
-	OmittedLines            int // Source rows omitted before the retained change summary.
+	CapturePath             string `json:"-"` // Original file path for directory-relative terminal labels.
+	OmittedLines            int    // Source rows omitted before the retained change summary.
 	Verb, Code, From, Label string
 	Added, Removed          int
 	Note                    string

@@ -15,6 +15,21 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
+func TestUISnapshotGroupedCapturePaths(t *testing.T) {
+	const dir = "/repo/.worktrees/topic"
+	v := NewView()
+	v.Conversation = true
+	v.Update(&presentation.Publication{Entries: []presentation.Entry{
+		{Seq: 1, Agent: "Main", Kind: "tool", Values: []presentation.Value{{Kind: "op", Verb: "Read", Label: "`doc.md`", Workdir: dir, Exited: true}}},
+		{Seq: 2, Agent: "Main", Kind: "tool", Values: []presentation.Value{{Kind: "op", Verb: "Run", Code: "just check", Workdir: dir, Exited: true, ExitCode: 1, Changes: []ChangeRow{
+			{Verb: "Edit", Label: ".worktrees/topic/src/main.go", CapturePath: dir + "/src/main.go", Added: 2},
+			{Verb: "Edit", Label: ".worktrees/topic-old/doc.md", CapturePath: dir + "-old/doc.md", Added: 1},
+		}}}},
+	}}, Display{})
+	feed := v.RenderConversation(100)
+	uisnapshot.Assert(t, "testdata/snapshots/grouped-capture-paths.txt", strings.Join(feed.Lines, "\n")+"\n")
+}
+
 func TestUISnapshotCompactExternalReceipt(t *testing.T) {
 	p := Painter{Theme: diffrender.DarkTheme}
 	block := Block{Kind: "op", Verb: "Run", Code: "update-notes", Exited: true,

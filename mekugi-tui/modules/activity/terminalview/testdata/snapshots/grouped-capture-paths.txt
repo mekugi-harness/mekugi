@@ -1,0 +1,5 @@
+In /repo/.worktrees/topic
+├ Read    doc.md
+└ Ran     just check · exit 1
+          Edit src/main.go                  +2 ━━━━━━━━
+          Edit .worktrees/topic-old/doc.md  +1 ━━━━━━━━

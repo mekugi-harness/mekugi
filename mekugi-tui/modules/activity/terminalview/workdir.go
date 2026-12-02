@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	pathterminal "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay/terminal"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/markdownsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
@@ -130,6 +131,20 @@ func workdirHeading(dir string, width int) string {
 func paintInWorkdir(block Block, dir string) Block {
 	if dir != "" {
 		block.ShowWorkdir = false
+		cloned := false
+		for i, row := range block.Changes {
+			if row.CapturePath == "" {
+				continue
+			}
+			label := pathdisplay.ForWorkspace(dir, row.CapturePath)
+			if label != row.CapturePath && label != row.Label {
+				if !cloned {
+					block.Changes = slices.Clone(block.Changes)
+					cloned = true
+				}
+				block.Changes[i].Label = label
+			}
+		}
 		if path := editWithin(block, dir); path != "" {
 			_, end, _ := markdownsyntax.CodeSpan(block.Label, 0)
 			block.Label = markdownsyntax.QuoteCode(path) + block.Label[end:]
