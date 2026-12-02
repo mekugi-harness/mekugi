@@ -9,7 +9,7 @@
 
 We audited Mekugi's five core subsystems for implicit invariants — safety, confinement, attribution, budget, and cross-client parity assumptions relied upon by callers but not enforced by the type system alone — and encoded **18 invariants** as executable Z3 SMT-LIB2 proofs under `formal/invariants/`.
 
-- **13 invariants formally proved (`unsat`)** under their stated model assumptions.
+- **13 invariants proved at the SMT model level (`unsat`)** under their stated model assumptions. *(Scope note: these SMT-LIB2 scripts are manually authored abstractions of the production logic, not automatically extracted from Rust/Go/TypeScript source; `unsat` establishes soundness of the abstract model, whereas the 5 `sat` counterexamples were independently reproduced against the live implementations.)*
 - **5 counterexamples discovered (`sat`)** and **100% empirically reproduced** against live Rust, Go, and TypeScript code.
 - **3 confirmed production bugs fixed + regression-tested** in this branch:
   1. `codex-rs/shell-guard/src/classifier/wrapper.rs`: GNU `env` bundled short-flag bypass (`env -vu PATH git push`, `env -vC /tmp /usr/bin/git push`, `env -va custom /usr/bin/git push`).
