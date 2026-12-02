@@ -6531,7 +6531,7 @@ async fn end_agent_validates_tree_and_joins_only_selected_subtree() {
 #[tokio::test]
 async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::Result<()> {
     use crate::session::capture_delivery::{ProgressActor, interval};
-    use crate::tools::handlers::apply_patch_capture::ApplyPatchCapture;
+    use crate::tools::handlers::apply_patch_capture::persist_delta_to_dir;
     use crate::tools::handlers::multi_agents_v2::WaitAgentHandler;
     use codex_change_history::{ChangeMetadata, ChangeSourceKind};
     use codex_exec_server::LOCAL_FS;
@@ -6575,55 +6575,63 @@ async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::
     let thread = harness.manager.get_thread(child.thread_id).await?;
     let workspace = tempfile::tempdir()?;
     let path = workspace.path().join("delegated.txt");
-    let candidates = vec![PathUri::from(
-        codex_utils_absolute_path::AbsolutePathBuf::try_from(path.clone())?,
-    )];
+    let cwd = PathUri::from(codex_utils_absolute_path::AbsolutePathBuf::try_from(
+        workspace.path().to_path_buf(),
+    )?);
     let child_turn = thread.session.new_default_turn().await;
     let mut records = Vec::new();
-    for (author_id, author, turn, contents) in [
+    for (author_id, author, turn, patch) in [
         (
             child.thread_id,
             &thread,
             child_turn.sub_id.clone(),
-            "delegated bytes\n",
+            "*** Begin Patch\n*** Add File: delegated.txt\n+delegated bytes\n*** End Patch",
         ),
         (
             root_id,
             &root,
             root.session.new_default_turn().await.sub_id.clone(),
-            "delegated bytes\nrecipient bytes\n",
+            "*** Begin Patch\n*** Update File: delegated.txt\n@@\n delegated bytes\n+recipient bytes\n*** End Patch",
         ),
         (
             child.thread_id,
             &thread,
             child_turn.sub_id.clone(),
-            "delegated bytes\nrecipient bytes\nmore delegated bytes\n",
+            "*** Begin Patch\n*** Update File: delegated.txt\n@@\n delegated bytes\n recipient bytes\n+more delegated bytes\n*** End Patch",
         ),
     ] {
-        let capture = ApplyPatchCapture::capture_baselines(LOCAL_FS.as_ref(), &candidates).await;
-        std::fs::write(&path, contents)?;
-        let record = capture
-            .persist_to_dir(
+        let delta = Box::pin(async {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            codex_apply_patch::apply_patch(
+                patch,
+                &cwd,
+                &mut stdout,
+                &mut stderr,
                 LOCAL_FS.as_ref(),
-                &crate::exec_env::change_history_dir(author.session.session_id()),
-                &candidates,
-                None,
-                ChangeMetadata {
-                    thread_id: author_id.to_string(),
-                    session_id: author.session.session_id().to_string(),
-                    turn_id: turn,
-                    call_id: format!("patch-{}", records.len()),
-                    author: None,
-                    source_kind: ChangeSourceKind::ApplyPatch,
-                    workspace_root: workspace.path().into(),
-                    created_at: 1,
-                    exit_code: Some(0),
-                    summary: None,
-                    claim_key: None,
-                },
+                /*sandbox*/ None,
             )
-            .await?
-            .expect("published native change");
+            .await
+        })
+        .await?;
+        let record = persist_delta_to_dir(
+            &crate::exec_env::change_history_dir(author.session.session_id()),
+            &delta,
+            ChangeMetadata {
+                thread_id: author_id.to_string(),
+                session_id: author.session.session_id().to_string(),
+                turn_id: turn,
+                call_id: format!("patch-{}", records.len()),
+                author: None,
+                source_kind: ChangeSourceKind::ApplyPatch,
+                workspace_root: workspace.path().into(),
+                created_at: 1,
+                exit_code: Some(0),
+                summary: None,
+                claim_key: None,
+            },
+        )?
+        .expect("published native change");
         records.push(record);
     }
     let [first, recipient, last] = &records[..] else {

@@ -22,7 +22,7 @@ use crate::tools::context::tool_change_notice_from_record;
 use crate::tools::events::ToolEmitter;
 use crate::tools::events::ToolEventCtx;
 use crate::tools::handlers::apply_granted_turn_permissions;
-use crate::tools::handlers::apply_patch_capture::ApplyPatchCapture;
+use crate::tools::handlers::apply_patch_capture::persist_applied_patch_delta;
 use crate::tools::handlers::apply_patch_spec::create_apply_patch_freeform_tool;
 use crate::tools::handlers::file_system_sandbox_policy_context_for_cwd;
 use crate::tools::handlers::resolve_tool_environment;
@@ -547,9 +547,6 @@ async fn execute_prepared_patch(
     );
     emitter.begin(event_ctx).await;
 
-    let fs = request.turn_environment.environment().get_filesystem();
-    let capture = ApplyPatchCapture::capture_baselines(fs.as_ref(), &request.file_paths).await;
-
     let mut orchestrator = ToolOrchestrator::new();
     let mut runtime = ApplyPatchRuntime::new();
     let result = orchestrator
@@ -559,13 +556,11 @@ async fn execute_prepared_patch(
     let (result, delta, exit_code) = match result {
         Ok(output) => {
             let exit_code = Some(output.exec_output.exit_code);
-            (Ok(output.exec_output), Some(output.delta), exit_code)
+            (Ok(output.exec_output), output.delta, exit_code)
         }
-        Err(error) => (Err(error), Some(runtime.committed_delta().clone()), Some(1)),
+        Err(error) => (Err(error), runtime.committed_delta().clone(), Some(1)),
     };
-    let persist_result = capture
-        .persist_for_request(fs.as_ref(), &request, delta.as_ref(), exit_code, &tool_ctx)
-        .await;
+    let persist_result = persist_applied_patch_delta(&request, &delta, exit_code, &tool_ctx);
     let event_ctx = ToolEventCtx::new(
         tool_ctx.session.as_ref(),
         tool_ctx.step_context.turn.as_ref(),
@@ -581,7 +576,7 @@ async fn execute_prepared_patch(
         }
     };
     let finish_result = emitter
-        .finish(event_ctx, finish_input, delta.as_ref())
+        .finish(event_ctx, finish_input, Some(&delta))
         .await;
     if let Some(msg) = persist_error {
         return Err(FunctionCallError::RespondToModel(msg));
