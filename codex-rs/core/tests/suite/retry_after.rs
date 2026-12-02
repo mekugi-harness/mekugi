@@ -1951,7 +1951,7 @@ async fn websocket_upgrade_rejection_uses_retry_after() -> Result<()> {
     Ok(())
 }
 
-/// Wrapped websocket rate limits honor nested advice.
+/// Wrapped websocket rate limits show the first wait and honor nested advice.
 #[tokio::test(flavor = "current_thread")]
 async fn websocket_error_uses_nested_retry_after() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -1996,6 +1996,22 @@ async fn websocket_error_uses_nested_retry_after() -> Result<()> {
         .await;
     assert_eq!(warmup.body_json()["generate"].as_bool(), Some(false));
     submit_user_input(&test, "recover from the websocket error").await?;
+
+    let EventMsg::StreamError(notice) = wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::StreamError(_))
+    })
+    .await
+    else {
+        unreachable!("expected rate-limit retry notice");
+    };
+    assert_eq!(notice.message, "Retrying in 1s (1/1)");
+    assert_eq!(
+        notice.codex_error_info,
+        Some(CodexErrorInfo::ResponseStreamDisconnected {
+            http_status_code: Some(429),
+        })
+    );
+
     let retry = telemetry.next_retry().await;
     assert!(retry.delay <= Duration::from_secs(1));
     assert_eq!(

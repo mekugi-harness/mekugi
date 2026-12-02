@@ -19,6 +19,7 @@ export class SideAnswer {
   busy = $state(false);
   closing = $state(false);
   error = $state<string>();
+  retryNotice = $state<string>();
   #fork?: Promise<ThreadForkResponse>;
   #thread?: string;
   #turn?: string;
@@ -93,6 +94,7 @@ export class SideAnswer {
     this.#listen = undefined;
     this.#turn = undefined;
     this.busy = false;
+    this.retryNotice = undefined;
   }
 
   #observe(event: ServerNotification) {
@@ -100,6 +102,24 @@ export class SideAnswer {
       case "turn/started":
         if (event.params.threadId === this.#thread) this.#turn = event.params.turn.id;
         break;
+      case "error": {
+        const { threadId, turnId, error, willRetry } = event.params;
+        if (threadId === this.#thread && turnId === this.#turn) {
+          this.retryNotice = willRetry ? error.message : undefined;
+        }
+        break;
+      }
+      case "item/started": {
+        const { threadId, turnId, item } = event.params;
+        if (
+          threadId === this.#thread &&
+          turnId === this.#turn &&
+          (item.type === "agentMessage" || item.type === "reasoning")
+        ) {
+          this.retryNotice = undefined;
+        }
+        break;
+      }
       case "item/agentMessage/delta":
       case "item/completed": {
         const { params } = event;
@@ -115,6 +135,7 @@ export class SideAnswer {
           if (item.type !== "agentMessage") return;
           messages.set(item.id, item.text);
         }
+        this.retryNotice = undefined;
         this.exchanges = [...this.exchanges.slice(0, -1), { ...current, messages }];
         break;
       }

@@ -159,6 +159,7 @@
 
   const disabled = $derived(!!unavailable || sending || semantic.connection !== "open");
   const stoppable = $derived(!!input?.stoppable || !!stream.activeTurnId);
+  const notice = $derived(unavailable ? undefined : (stream.retryNotice ?? stream.notice));
   const prediction = $derived(
     !inOneOff && !text && !disabled && !asking && !stoppable ? semantic.prediction : undefined,
   );
@@ -944,9 +945,10 @@
   {#if settingsError}<Alert class="mt-2 wrap-anywhere">{settingsError}</Alert>{/if}
   {#if unavailable}
     <p class="mt-1.5 px-1 text-small text-muted">{unavailable}</p>
-  {:else if stream.notice}
-    <p class="mt-1.5 px-1 text-small text-muted" role="status">{stream.notice}</p>
   {/if}
+  <p class="mt-1.5 px-1 text-small text-muted" class:sr-only={!notice} role="status">
+    {notice}
+  </p>
 </div>
 
 {#if rewindThread === thread}

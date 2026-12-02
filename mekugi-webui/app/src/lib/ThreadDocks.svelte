@@ -108,7 +108,7 @@
           <Alert class="mt-1">{answer.error}</Alert>
         {:else if answer.closing || answer.busy}
           <p class="mt-1 text-small text-muted" role="status">
-            {answer.closing ? "Closing…" : "Answering…"}
+            {answer.closing ? "Closing…" : (answer.retryNotice ?? "Answering…")}
           </p>
         {/if}
       </section>

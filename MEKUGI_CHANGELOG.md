@@ -121,10 +121,11 @@ git diff rust-v0.173.0 HEAD
   from stream heartbeats. Instant-interrupt steering defers stream preemption
   until an in-progress assistant message completes and suppresses streaming of
   partial items while draining a steered response, preventing mid-truncated
-  assistant messages. Provider retry changes surface the first capacity wait,
-  can resume a usage-limited turn after reset or retry advice, format multi-hour
-  and multi-day waits in hours/days, and fall back to default `x-codex-*` window
-  headers when `x-codex-active-limit` has no dedicated window prefix.
+  assistant messages. Provider retry changes surface the first capacity or
+  server-directed HTTP 429 wait, can resume a usage-limited turn after reset or
+  retry advice, format multi-hour and multi-day waits in hours/days, and fall
+  back to default `x-codex-*` window headers when `x-codex-active-limit` has no
+  dedicated window prefix.
 
 ## Context and retained sessions
 

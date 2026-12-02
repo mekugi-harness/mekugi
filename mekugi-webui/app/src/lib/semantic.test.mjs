@@ -21,6 +21,7 @@ const {
   toNativeUserInput,
 } = await import("./semantic.svelte.ts");
 const { Stream, ThreadStreams, itemToEntry } = await import("./stream.svelte.ts");
+const { SideAnswer } = await import("./side-answer.svelte.ts");
 const { TransportError } = await import("./transport.ts");
 
 function fakeMachine(handlers = {}) {
@@ -1582,6 +1583,71 @@ test("a tool-heavy turn reveals older retained items without requesting a native
   assert.equal(await stream.earlier(), false);
   assert.ok(!machine.requests.some(({ method }) => method === "thread/turns/list"));
   await stream.close();
+});
+
+test("a retry notice belongs to the active turn and clears on model progress", async () => {
+  const thread = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread }),
+    "thread/subtree/list": () => ({ data: [] }),
+  });
+  const stream = new Stream();
+  stream.connect(thread.id, machine);
+  await stream.refresh();
+  const turn = { id: "turn-1", status: "inProgress", itemsView: "full", items: [] };
+  machine.emitNotification({ method: "turn/started", params: { threadId: thread.id, turn } });
+  const message = "Retrying in 5m 00s (1/5)";
+  const retry = (threadId, turnId = turn.id) =>
+    machine.emitNotification({
+      method: "error",
+      params: { threadId, turnId, willRetry: true, error: { message } },
+    });
+  retry("other");
+  retry(thread.id, "old");
+  assert.equal(stream.retryNotice, undefined);
+  retry(thread.id);
+  assert.equal(stream.retryNotice, message);
+  const itemStarted = (item) =>
+    machine.emitNotification({
+      method: "item/started",
+      params: { threadId: thread.id, turnId: turn.id, item },
+    });
+  itemStarted({ type: "commandExecution", id: "shell", source: "userShell" });
+  assert.equal(stream.retryNotice, message);
+  itemStarted({ type: "agentMessage", id: "reply", text: "" });
+  assert.equal(stream.retryNotice, undefined);
+  retry(thread.id);
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: thread.id, turn: { ...turn, status: "interrupted" } },
+  });
+  assert.equal(stream.retryNotice, undefined);
+  await stream.close();
+});
+
+test("the side-answer dock receives only its own retry notice", async () => {
+  const machine = fakeMachine({
+    "thread/fork": () => ({ thread: { id: "side" } }),
+    "turn/start": () => ({ turn: { id: "turn" } }),
+  });
+  const answer = new SideAnswer(machine, "main");
+  await answer.ask("A question", []);
+  const message = "Retrying in 5m 00s (1/5)";
+  const retry = (threadId) =>
+    machine.emitNotification({
+      method: "error",
+      params: { threadId, turnId: "turn", willRetry: true, error: { message } },
+    });
+  retry("main");
+  assert.equal(answer.retryNotice, undefined);
+  retry("side");
+  assert.equal(answer.retryNotice, message);
+  machine.emitNotification({
+    method: "item/agentMessage/delta",
+    params: { threadId: "side", turnId: "turn", itemId: "reply", delta: "Ready" },
+  });
+  assert.equal(answer.retryNotice, undefined);
+  await answer.close();
 });
 
 test("live edits follow patch notifications independently of saved changes", async () => {

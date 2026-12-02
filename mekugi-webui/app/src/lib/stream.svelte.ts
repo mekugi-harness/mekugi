@@ -1277,6 +1277,7 @@ export class Stream {
   roles = $state.raw<string[]>([]);
   error = $state<string | undefined>();
   notice = $state<string | undefined>();
+  retryNotice = $state<string>();
   gone = $state.raw<Gone | undefined>();
   jumps = $state(0);
 
@@ -1698,6 +1699,7 @@ export class Stream {
         break;
       }
     }
+    if (this.activeTurnId !== activeTurn?.id) this.retryNotice = undefined;
     this.activeTurnId = activeTurn?.id;
     const status = threadStatusToStatus(thread.status);
     if (activeTurn) status.running = true;
@@ -2460,6 +2462,13 @@ export class Stream {
         };
         break;
       }
+      case "error": {
+        const { threadId, turnId, error, willRetry } = notification.params;
+        if (threadId === id && turnId === this.activeTurnId) {
+          this.retryNotice = willRetry ? error.message : undefined;
+        }
+        break;
+      }
       case "turn/started": {
         const targetId = notification.params.threadId;
         const matchesMain = targetId === id;
@@ -2469,6 +2478,7 @@ export class Stream {
         this.live = this.live.filter((edit) => edit.Thread !== targetId || !edit.Complete);
         const startedAt = turn.startedAt == null ? undefined : turn.startedAt * 1000;
         if (matchesMain) {
+          this.retryNotice = undefined;
           this.activeTurnId = turn.id;
           this.status = {
             ...this.status,
@@ -2517,7 +2527,10 @@ export class Stream {
               : undefined;
         const failed = turn.status === "failed";
         if (matchesMain) {
-          if (this.activeTurnId === turn.id) this.activeTurnId = undefined;
+          if (this.activeTurnId === turn.id) {
+            this.activeTurnId = undefined;
+            this.retryNotice = undefined;
+          }
           this.status = {
             running: false,
             alert: failed,
@@ -2598,6 +2611,25 @@ export class Stream {
           }
         }
         if (targetId !== id) return;
+        if (
+          this.retryNotice &&
+          turnId === this.activeTurnId &&
+          (item.type === "agentMessage" ||
+            item.type === "reasoning" ||
+            (started &&
+              ([
+                "webSearch",
+                "fileChange",
+                "imageView",
+                "imageGeneration",
+                "mcpToolCall",
+                "collabAgentToolCall",
+                "dynamicToolCall",
+              ].includes(item.type) ||
+                (item.type === "commandExecution" && item.source !== "userShell"))))
+        ) {
+          this.retryNotice = undefined;
+        }
         const agent = this.roster.agents.find((a) => a.thread === targetId);
         if (!itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId)) return;
         if (started) {
@@ -2627,6 +2659,7 @@ export class Stream {
       }
       case "item/agentMessage/delta": {
         if (notification.params.threadId !== id) return;
+        if (notification.params.turnId === this.activeTurnId) this.retryNotice = undefined;
         this.#appendItemDelta(notification.params.turnId, notification.params.itemId, (item) => {
           if (item.type === "agentMessage")
             return { ...item, text: item.text + notification.params.delta };
@@ -2891,6 +2924,7 @@ export class Stream {
     const maySubscribe = this.#maySubscribe;
     this.#id = undefined;
     this.#machine = undefined;
+    this.retryNotice = undefined;
     this.#liveItemIds.clear();
     this.#settledPreviews.clear();
     this.#hooks = [];

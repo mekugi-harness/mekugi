@@ -19,6 +19,7 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::WarningEvent;
+use http::StatusCode;
 use tokio::time::Instant;
 use tracing::warn;
 
@@ -170,6 +171,8 @@ pub(crate) async fn handle_response_stream_error(
         return Err(err);
     };
     let advised_retry_at = err.retry_after().map(RetryAfter::deadline);
+    let wait_to_report = capacity_retry_at.or(advised_retry_at
+        .filter(|_| err.http_status_code_value() == Some(StatusCode::TOO_MANY_REQUESTS.as_u16())));
 
     if turn_context
         .config
@@ -208,7 +211,7 @@ pub(crate) async fn handle_response_stream_error(
     if switched || requires_http_fallback {
         if switched {
             let message = format!("Falling back from WebSockets to HTTPS transport. {err:#}");
-            if let Some(retry_at) = capacity_retry_at {
+            if let Some(retry_at) = wait_to_report {
                 sess.notify_stream_error(turn_context, retry_wait_message(retry_at), err)
                     .await;
             }
@@ -228,13 +231,13 @@ pub(crate) async fn handle_response_stream_error(
         log_retry(request, turn_context, &err, retry_count, max_retries, delay);
 
         // Keep the first transient WebSocket reconnect quiet in release builds, but
-        // show capacity waits from the first attempt.
-        let report_error = capacity_retry_at.is_some()
+        // show capacity waits and server-directed rate-limit waits from the first attempt.
+        let report_error = wait_to_report.is_some()
             || retry_count > 1
             || cfg!(debug_assertions)
             || !sess.services.model_client.responses_websocket_enabled();
         if report_error {
-            let message = match capacity_retry_at {
+            let message = match wait_to_report {
                 Some(retry_at) => format!(
                     "{} ({retry_count}/{max_retries})",
                     retry_wait_message(retry_at)
