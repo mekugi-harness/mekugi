@@ -43,7 +43,7 @@ func (c *nativeClientRenderer) update(frame sessionapi.NativeFrame, draft conver
 	view.ProjectComposerStatus(draft.Draft.Text != "")
 	u.Prompts.Update(view)
 	u.Main.Update(view)
-	display := activityui.Display{MainCaller: view.Info.Caller, Caller: view.Displayed.Caller, SideCaller: view.SideThread.Caller, Attachment: view.Version.Attachment, Revision: view.Version.Revision}
+	display := activityui.Display{MainCaller: view.Info.Caller, Caller: view.Displayed.Caller, SideCaller: view.SideThread.Caller, Thread: view.Main.ID, Attachment: view.Version.Attachment, Revision: view.Version.Revision}
 	u.Transcript.StatusLabel = terminalsession.StatusText(view.Status.State)
 	main, agents := frame.Main, frame.Agents
 	if c.frame.Main != main || c.frame.Agents != agents {
@@ -85,6 +85,7 @@ func (c *nativeClientRenderer) update(frame sessionapi.NativeFrame, draft conver
 	}
 	u.Agents.MainStatus = u.Transcript.StatusLabel
 	agentDisplay := display
+	agentDisplay.Thread = view.Displayed.ID
 	if view.Displayed.ID == view.Main.ID && view.Info.Caller != "" {
 		agentDisplay.Caller = view.Info.Caller
 	}

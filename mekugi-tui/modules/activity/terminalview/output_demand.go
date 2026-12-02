@@ -59,6 +59,11 @@ func (v *View) outputContext(block Block) Block {
 	if v.Painter.LayoutOnly || block.Collapsed || len(block.Tail) == 0 || len(block.Changes) > 0 {
 		return block
 	}
+	// The retained output is newer than this frame. Paint the bounded tail
+	// without waiting for whole-output highlighting while it is revealing.
+	if _, revealing := v.reveals[block.Source]; revealing {
+		return block
+	}
 	if result, exists := v.output(block, OutputContextBytes); exists {
 		block.OutputSnapshot, block.OutputContextLimited = &result.View, result.Limited
 	}

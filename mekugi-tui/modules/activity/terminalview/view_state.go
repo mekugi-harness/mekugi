@@ -16,6 +16,7 @@ type Display struct {
 	MainCaller           string // Canonical endpoint of this runtime's Main transcript.
 	SideCaller           string
 	Caller               string
+	Thread               string // Identity of this view's feed, independent of display names.
 	Attachment, Revision uint64
 }
 type DisplayIntent struct {
@@ -49,6 +50,7 @@ func (v *View) FreezeTranscript() *View {
 	frozen.outputVersions, frozen.outputCache = maps.Clone(v.outputVersions), maps.Clone(v.outputCache)
 	frozen.completed, frozen.collapsed = maps.Clone(v.completed), maps.Clone(v.collapsed)
 	frozen.Paced, frozen.Passed, frozen.Events = maps.Clone(v.Paced), maps.Clone(v.Passed), maps.Clone(v.Events)
+	frozen.reveals = maps.Clone(v.reveals)
 	frozen.RoleColors = maps.Clone(v.RoleColors)
 	frozen.Disclosure = maps.Clone(v.Disclosure)
 	for source, annotations := range frozen.Disclosure {
@@ -83,6 +85,10 @@ func (v *View) Update(publication *presentation.Publication, display Display) {
 	if v.Display.MainCaller != display.MainCaller {
 		v.Runs = nil
 	}
+	sameFeed := v.publication != nil && v.Display.Attachment == display.Attachment && v.Display.Thread == display.Thread
+	if !sameFeed && len(v.reveals) > 0 {
+		v.reveals, v.Runs = nil, nil
+	}
 	v.Display = display
 	v.Painter.MainCaller = display.MainCaller
 	if v.publication == publication {
@@ -90,13 +96,20 @@ func (v *View) Update(publication *presentation.Publication, display Display) {
 	}
 	v.publication = publication
 	entries := publication.Entries
-	previous := make(map[uint64]uint64, len(v.entries))
-	for _, entry := range v.entries {
-		previous[entry.Seq] = entry.Revision
+	previous := make(map[uint64]int, len(v.entries))
+	for i, entry := range v.entries {
+		previous[entry.Seq] = i
 	}
 	for _, entry := range entries {
-		revision, exists := previous[entry.Seq]
-		if !exists || revision != entry.Revision {
+		i, exists := previous[entry.Seq]
+		if !exists || v.entries[i].Revision != entry.Revision {
+			if sameFeed {
+				var shown []presentation.Value
+				if exists {
+					shown = v.entries[i].Values
+				}
+				v.queueReveal(entry, shown)
+			}
 			v.observe(entry, !exists)
 		}
 		delete(previous, entry.Seq)
@@ -150,7 +163,7 @@ func (v *View) runRevision(first, last int) (revision uint64) {
 }
 func (v *View) blocks(index int) []Block {
 	entry := v.entries[index]
-	blocks := v.Disclosure.Blocks(entry.Values)
+	blocks := v.Disclosure.Blocks(v.revealValues(entry))
 	if v.collapsed[entry.Seq] {
 		for i := range blocks {
 			if blocks[i].Collapsible() {
@@ -209,6 +222,7 @@ func (v *View) forget(seq uint64) {
 	delete(v.collapsed, seq)
 	delete(v.Passed, seq)
 	delete(v.Paced, seq)
+	delete(v.reveals, seq)
 	v.Disclosure.Remove(seq)
 	v.InvalidateRuns(seq)
 }

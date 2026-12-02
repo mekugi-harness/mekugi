@@ -771,6 +771,12 @@ func TestUISnapshotNativeReasoningLive(t *testing.T) {
 	live := f.await(func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2
 	})
+	f.client.accept(live)
+	// Settle the short reasoning burst while keeping the command batch at its
+	// first operation for this snapshot.
+	for range 4 {
+		f.client.advancePresentation(time.Time{})
+	}
 	f.assert("reasoning-and-commands-live", live, 76, 16)
 }
 

@@ -87,6 +87,8 @@ type View struct {
 	Events          map[string]Event          // Each agent's latest standalone event, which settles its output.
 	pacedSeq        uint64                    // Entries up to this sequence have been considered for pacing.
 
+	reveals map[uint64]streamReveal // Live command tails and reasoning text being painted.
+
 	conversationItems   []conversationItem
 	conversationOrdered []conversationItem
 	conversationHeld    []conversationItem
@@ -198,9 +200,9 @@ func (v *View) trackPace(now time.Time) {
 	v.pacedSeq = max(v.pacedSeq, v.lastSeq)
 }
 
-// Pace reveals the next operation of each paced invocation that is due.
+// Pace advances live text and output once per frame and reveals due operations.
 func (v *View) Pace(now time.Time) bool {
-	changed := false
+	changed := v.advanceReveals()
 	for seq, pace := range v.Paced {
 		i := slices.IndexFunc(v.entries, func(entry activitypresentation.Entry) bool { return entry.Seq == seq })
 		if i >= 0 && now.Before(pace.Next) {
@@ -239,7 +241,7 @@ func (v *View) tailRows() int {
 }
 
 func (v *View) shownValues(i int) []activitypresentation.Value {
-	values := v.entries[i].Values
+	values := v.revealValues(v.entries[i])
 	if pace, ok := v.Paced[v.entries[i].Seq]; ok && pace.Shown < len(values) {
 		return values[:pace.Shown]
 	}
