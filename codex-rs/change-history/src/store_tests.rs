@@ -106,6 +106,118 @@ fn pending_at(
 }
 
 #[test]
+fn workspace_totals_follow_a_reverted_edit_through_a_rename_and_across_callers() {
+    let fixture = Fixture::new();
+    let first = fixture.record(
+        "root",
+        "edit",
+        ChangeSourceKind::ShellWrite,
+        vec![pending(
+            &fixture.ws,
+            "old",
+            Some(b"red\n"),
+            Some(b"blue\nmore\n"),
+        )],
+    );
+    let mut renamed = pending(&fixture.ws, "new", Some(b"blue\nmore\n"), Some(b"red\n"));
+    renamed.moved_from = Some("old".into());
+    let second = fixture.record(
+        "child",
+        "rename",
+        ChangeSourceKind::ShellWrite,
+        vec![renamed],
+    );
+    let counts = crate::workspace_line_totals(&fixture.store, &[first, second]).unwrap();
+    assert_eq!(
+        (
+            counts.files,
+            counts.additions,
+            counts.deletions,
+            counts.incomplete
+        ),
+        (1, 0, 0, false)
+    );
+}
+
+#[test]
+fn endpoint_review_follows_move_and_path_reuse_without_loading_intermediate_contents() {
+    let fixture = Fixture::new();
+    let large = "bulk intermediate\n".repeat(1 << 17);
+    let edit = fixture.record(
+        "root",
+        "edit",
+        ChangeSourceKind::ShellWrite,
+        vec![pending(
+            &fixture.ws,
+            "a",
+            Some(b"old\n"),
+            Some(large.as_bytes()),
+        )],
+    );
+    let mut moved = pending(&fixture.ws, "b", Some(large.as_bytes()), Some(b"new\n"));
+    moved.moved_from = Some("a".into());
+    let rename = fixture.record("child", "rename", ChangeSourceKind::ShellWrite, vec![moved]);
+    let reuse = fixture.record(
+        "root",
+        "recreate",
+        ChangeSourceKind::ShellWrite,
+        vec![pending(
+            &fixture.ws,
+            "a",
+            None,
+            Some(b"unrelated new file\n"),
+        )],
+    );
+    let FileState::Present { blob_hash, .. } = &edit.files[0].after else {
+        panic!("expected intermediate blob")
+    };
+    std::fs::remove_file(fixture.store.root().join("blobs").join(blob_hash)).unwrap();
+    let patches = crate::compose_endpoint_diff(
+        &fixture.store,
+        &[edit.clone(), rename.clone(), reuse.clone()],
+    )
+    .unwrap();
+    assert_eq!(patches.len(), 2);
+    assert_eq!(patches[0].stats.change_ids, [edit.id, rename.id]);
+    assert_eq!(patches[0].stats.moved_from.as_deref(), Some("a"));
+    assert_eq!(patches[0].stats.rel_path, "b");
+    assert!(patches[0].unified_diff.contains("-old\n+new\n"));
+    assert_eq!(patches[1].stats.change_ids, [reuse.id]);
+    assert_eq!(patches[1].stats.status, 'A');
+}
+#[test]
+fn patch_move_pairs_follow_original_source_independent_of_lexical_order() {
+    let fixture = Fixture::new();
+    let before = Some(b"retained text\n".as_slice());
+    let after = Some(b"edited text\n".as_slice());
+    let mut destination = pending(&fixture.ws, "a", None, after);
+    destination.moved_from = Some("z".into());
+    let source = pending(&fixture.ws, "z", before, None);
+    let mut record = fixture.record(
+        "agent",
+        "patch",
+        ChangeSourceKind::ApplyPatch,
+        vec![destination, source],
+    );
+    let counts =
+        crate::workspace_line_totals(&fixture.store, std::slice::from_ref(&record)).unwrap();
+    assert_eq!(
+        (counts.files, counts.additions, counts.deletions),
+        (1, 1, 1)
+    );
+    crate::normalize_review_moves(&mut record);
+    let patches = crate::compose_endpoint_diff(&fixture.store, &[record]).unwrap();
+    assert_eq!(patches.len(), 1);
+    assert_eq!(patches[0].stats.status, 'R');
+    assert_eq!(patches[0].stats.moved_from.as_deref(), Some("z"));
+    assert!(
+        patches[0]
+            .unified_diff
+            .contains("-retained text\n+edited text")
+    );
+}
+
+#[test]
 fn identity_parsing_and_range_expansion() {
     for (idx, name) in [(0, "a"), (1, "b"), (25, "z"), (26, "aa")] {
         assert_eq!(stream_name_from_index(idx), name);

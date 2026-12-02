@@ -184,6 +184,7 @@ func (c *Pane) stepChange(direction int) {
 
 // filterCaller shows only one caller's changes; an empty caller shows all.
 func (c *Pane) filterCaller(caller string) {
+	c.loaded = nil
 	c.view.FilterCaller(caller)
 	c.navigation.Changes.Target = presentation.ChangeTarget{}
 	c.refreshChanges()
@@ -243,6 +244,9 @@ func (c *Pane) refreshChanges() {
 	files := make([]presentation.File, len(c.view.Files))
 	for i, file := range c.view.Files {
 		files[i] = c.view.Visible[file.Key()]
+		if loaded, ok := c.loaded[file.Key()]; ok {
+			files[i] = loaded
+		}
 	}
 	// Coverage and availability revisions can republish identical content.
 	// Compare at replacement, so paint reuses layout and resize anchors.

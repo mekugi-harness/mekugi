@@ -233,6 +233,12 @@ func (render *Layout) PaintViewport(ctx context.Context, start, end int) error {
 			continue
 		}
 		before, after, err := h.renderer.ColorHunk(ctx, h.theme, h.review, h.rows)
+		if errors.Is(err, errDecorationLimit) {
+			// The exact plain rows already fit. Optional syntax coloring must
+			// not make the whole file unavailable.
+			h.painted = true
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -257,7 +263,8 @@ func (render *Layout) PaintViewport(ctx context.Context, start, end int) error {
 			delta += len(lines[n]) - len(render.Lines[h.start+n])
 		}
 		if render.renderedBytes+delta > MaxSourceBytes {
-			return errors.New("live diff rendering exceeds 64 MiB; use mchanges with a narrower range")
+			h.painted = true
+			continue
 		}
 		copy(render.Lines[h.start:h.end], lines)
 		render.renderedBytes += delta

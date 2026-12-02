@@ -28,8 +28,11 @@ import (
 )
 
 func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.NativeTarget, op sessionapi.NativeOperation) (sessionapi.NativeResult, error) {
+	var result sessionapi.NativeResult
 	var err error
 	switch {
+	case op.ReviewFile != nil:
+		result.ReviewPatch, err = c.readReviewFile(ctx, *op.ReviewFile)
 	case op.Composer != nil:
 		err = c.handleComposer(ctx, *op.Composer)
 	case op.Command != nil:
@@ -59,7 +62,7 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 	case op.Output != nil:
 		c.handleOutputDemand(*op.Output)
 	case op.DetailOutput != nil:
-		c.handleDetailOutput(*op.DetailOutput)
+		c.handleDetailOutput(ctx, *op.DetailOutput)
 	case op.CloseDetails != nil:
 		c.mu.Lock()
 		if c.details != nil && c.details.View.ID == *op.CloseDetails {
@@ -95,7 +98,8 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 	c.mu.Lock()
 	ver := sessionpresentation.Version{Attachment: c.attachID, Revision: c.revision}
 	c.mu.Unlock()
-	return sessionapi.NativeResult{Version: ver}, err
+	result.Version = ver
+	return result, err
 }
 
 func (c *directNativeConnection) handleComposer(ctx context.Context, in sessionapi.NativeComposerInput) error {
@@ -949,6 +953,7 @@ func (c *directNativeConnection) syncDisplayedThread() {
 		c.reloadThreadTranscriptIfCurrent(c.ctx, target, gen)
 	}
 	c.requestChanges(target)
+	c.requestRosterCounts()
 }
 
 func (c *directNativeConnection) releaseIdleChildSubscriptionLocked(threadID string) {

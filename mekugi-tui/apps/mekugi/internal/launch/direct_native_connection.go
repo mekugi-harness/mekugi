@@ -297,8 +297,11 @@ type directNativeConnection struct {
 	reviewThread        string
 	reviewPending       chan struct{}
 	rosterCountsPending chan struct{}
+	threadNetCounts     map[string]diffmodel.Counts
 	rosterCounts        map[string]diffmodel.Counts // Native author thread IDs, independent of the selected transcript.
 	editReceipts        map[nativeEditItem][]nativeCapturedFile
+	receiptQueue        map[nativeEditItem]struct{}
+	receiptPending      chan struct{}
 	mainQueue           directQueueState
 	away                directAwayState
 	sideQueue           directQueueState
@@ -392,6 +395,7 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, re
 		errCh:               make(chan error, 1),
 		displayPending:      make(chan struct{}, 1),
 		reviewPending:       make(chan struct{}, 1),
+		receiptPending:      make(chan struct{}, 1),
 		rosterCountsPending: make(chan struct{}, 1),
 		workspace:           opts.workspace,
 		items:               make(map[string][]*directItemRecord),
@@ -429,6 +433,7 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, re
 	}
 	go c.eventLoop(pending)
 	go c.reviewLoop()
+	go c.receiptLoop()
 	go c.rosterCountsLoop()
 	go c.displayLoop()
 	return c, nil
@@ -712,6 +717,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.tier = ""
 		c.family, c.review = nil, nil
 		c.reviewThread, c.editReceipts, c.rosterCounts = "", nil, nil
+		c.threadNetCounts = nil
 		c.mainQueue = directQueueState{}
 		c.away = directAwayState{}
 		c.processes = nil
@@ -1233,6 +1239,9 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	}
 	if c.review != nil && c.reviewThread == threadID {
 		pub.LineCounts, pub.NetCounts = c.review.Counts.Callers, c.review.Counts.Net
+	}
+	if counts, ok := c.threadNetCounts[threadID]; ok {
+		pub.NetCounts = &counts
 	}
 	return pub
 }

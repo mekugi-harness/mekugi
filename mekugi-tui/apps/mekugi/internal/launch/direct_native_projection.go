@@ -1907,10 +1907,17 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		rec.entry.Outcome = decodeJSONString(fields["status"])
 	}
 	rec.entry.Revision++
-	if itemType == "commandExecution" {
-		if files := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]; len(files) > 0 {
-			c.setEditReceiptLocked(rec, files)
+	if (itemType == "commandExecution" || itemType == "fileChange") && complete && rec.entry.OutputComplete {
+		key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
+		if files, known := c.editReceipts[key]; known {
+			if len(files) > 0 {
+				c.setEditReceiptLocked(rec, files)
+			}
+		} else {
+			c.queueReceiptLocked(key)
 		}
+	}
+	if itemType == "commandExecution" {
 		c.refreshCommandDetailsLocked(rec)
 		if processID := decodeJSONString(fields["processId"]); rec.entry.OutputComplete && processID != "" {
 			c.removeLiveProcessLocked(sessionpresentation.Process{Thread: threadID, Turn: turnID, Item: itemID, ID: processID})

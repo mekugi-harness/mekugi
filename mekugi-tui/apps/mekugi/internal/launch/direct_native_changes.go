@@ -87,17 +87,18 @@ type directThreadChangesResponse struct {
 }
 
 type directChangeFile struct {
-	Path          string   `json:"path"`
-	AbsolutePath  string   `json:"absolutePath"`
-	ChangeIDs     []string `json:"changeIds"`
-	MovedFrom     string   `json:"movedFrom"`
-	Status        string   `json:"status"`
-	UnifiedDiff   string   `json:"unifiedDiff"`
-	Additions     int      `json:"additions"`
-	Deletions     int      `json:"deletions"`
-	IsBinary      bool     `json:"isBinary"`
-	CoverageNotes []string `json:"coverageNotes"`
-	Scope         string   `json:"scope"`
+	CatalogState  *changes.CatalogState `json:"catalogState"`
+	Path          string                `json:"path"`
+	AbsolutePath  string                `json:"absolutePath"`
+	ChangeIDs     []string              `json:"changeIds"`
+	MovedFrom     string                `json:"movedFrom"`
+	Status        string                `json:"status"`
+	UnifiedDiff   string                `json:"unifiedDiff"`
+	Additions     int                   `json:"additions"`
+	Deletions     int                   `json:"deletions"`
+	IsBinary      bool                  `json:"isBinary"`
+	CoverageNotes []string              `json:"coverageNotes"`
+	Scope         string                `json:"scope"`
 }
 
 func (c *directNativeConnection) requestChanges(threadID string) {
@@ -130,31 +131,55 @@ func (c *directNativeConnection) rosterCountsLoop() {
 		case <-c.rosterCountsPending:
 		}
 		c.mu.Lock()
-		root := c.mainThread
+		root, displayed := c.mainThread, c.displayedThread
 		c.mu.Unlock()
-		var response struct {
-			Callers []struct {
-				Thread  string `json:"threadId"`
-				Added   int    `json:"additions"`
-				Removed int    `json:"deletions"`
-			} `json:"callers"`
+		if root != "" {
+			c.refreshLineCounts(root, root)
+			if displayed != "" && displayed != root {
+				c.refreshLineCounts(root, displayed)
+			}
 		}
-		if root == "" || c.wire.Call(c.ctx, "thread/changes/read", map[string]any{
-			"threadId": root, "callerCountsOnly": true,
-		}, &response) != nil {
-			continue
-		}
-		counts := make(map[string]diffmodel.Counts, len(response.Callers))
-		for _, row := range response.Callers {
-			counts[row.Thread] = diffmodel.Counts{Added: row.Added, Removed: row.Removed}
-		}
-		c.mu.Lock()
-		if c.mainThread == root {
-			c.rosterCounts = counts
-			c.publishLocked()
-		}
-		c.mu.Unlock()
 	}
+}
+
+// Scope the overall net to the selected thread (the whole family at Main).
+// Summing caller rows would double count edits one caller undid for another.
+func (c *directNativeConnection) refreshLineCounts(root, thread string) {
+	var response struct {
+		FileCount int `json:"fileCount"`
+		Added     int `json:"totalAdditions"`
+		Removed   int `json:"totalDeletions"`
+		Callers   []struct {
+			Thread  string `json:"threadId"`
+			Added   int    `json:"additions"`
+			Removed int    `json:"deletions"`
+		} `json:"callers"`
+	}
+	if c.wire.Call(c.ctx, "thread/changes/read", map[string]any{
+		"threadId": thread, "callerCountsOnly": true, "includeExternal": false,
+	}, &response) != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.mainThread != root {
+		return
+	}
+	if response.FileCount == 0 {
+		delete(c.threadNetCounts, thread)
+	} else {
+		if c.threadNetCounts == nil {
+			c.threadNetCounts = make(map[string]diffmodel.Counts)
+		}
+		c.threadNetCounts[thread] = diffmodel.Counts{Added: response.Added, Removed: response.Removed}
+	}
+	if thread == root {
+		c.rosterCounts = make(map[string]diffmodel.Counts, len(response.Callers))
+		for _, row := range response.Callers {
+			c.rosterCounts[row.Thread] = diffmodel.Counts{Added: row.Added, Removed: row.Removed}
+		}
+	}
+	c.publishLocked()
 }
 
 func (c *directNativeConnection) reviewLoop() {
@@ -173,30 +198,13 @@ func (c *directNativeConnection) reviewLoop() {
 	}
 }
 
-func (c *directNativeConnection) readChanges(ctx context.Context, threadID string, receiptItemIDs []string) (directThreadChangesResponse, error) {
+var errChangePatchLimit = errors.New("patch exceeds the terminal renderer's source limit; use mchanges for the captured patch")
+
+func (c *directNativeConnection) readChangePages(ctx context.Context, params map[string]any) (directThreadChangesResponse, error) {
 	var response directThreadChangesResponse
-	var cursor string
 	var patchBytes int
-	seen := make(map[string]bool)
 	originIndex := make(map[string]int)
-	for {
-		params := map[string]any{
-			"threadId":         threadID,
-			"perCapture":       true,
-			"includeExternal":  true,
-			"includeEphemeral": true,
-			"limit":            100,
-		}
-		if receiptItemIDs != nil {
-			params["receiptItemIds"] = receiptItemIDs
-		}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		var page directThreadChangesResponse
-		if err := c.wire.Call(ctx, "thread/changes/read", params, &page); err != nil {
-			return directThreadChangesResponse{}, err
-		}
+	err := c.walkChangePages(ctx, params, func(page directThreadChangesResponse) {
 		response.Workspace = cmp.Or(response.Workspace, page.Workspace)
 		response.Incomplete = response.Incomplete || page.Incomplete
 		for _, origin := range page.Changes {
@@ -207,184 +215,296 @@ func (c *directNativeConnection) readChanges(ctx context.Context, threadID strin
 				response.Changes = append(response.Changes, mergeDirectChangeOrigin(directChangeOrigin{}, origin))
 			}
 		}
+	}, func(file directChangeFile) error {
+		patchBytes += len(file.UnifiedDiff)
+		if patchBytes > diffrender.MaxSourceBytes {
+			return errChangePatchLimit
+		}
+		response.Files = append(response.Files, file)
+		return nil
+	})
+	return response, err
+}
+
+func (c *directNativeConnection) walkChangePages(ctx context.Context, params map[string]any, visitPage func(directThreadChangesResponse), visitFile func(directChangeFile) error) error {
+	var pending *directChangeFile
+	var fragments strings.Builder
+	flush := func() error {
+		if pending == nil {
+			return nil
+		}
+		pending.UnifiedDiff = fragments.String()
+		err := visitFile(*pending)
+		pending = nil
+		fragments.Reset()
+		return err
+	}
+	seen := make(map[string]bool)
+	for {
+		var page directThreadChangesResponse
+		if err := c.wire.Call(ctx, "thread/changes/read", params, &page); err != nil {
+			return err
+		}
+		if visitPage != nil {
+			visitPage(page)
+		}
 		for _, file := range page.Files {
-			patchBytes += len(file.UnifiedDiff)
-			if patchBytes > diffrender.MaxSourceBytes {
-				return directThreadChangesResponse{}, errors.New("saved diff exceeds the terminal renderer's source limit")
+			if pending == nil || pending.AbsolutePath != file.AbsolutePath || !slices.Equal(pending.ChangeIDs, file.ChangeIDs) {
+				if err := flush(); err != nil {
+					return err
+				}
+				pending = &file
 			}
-			if last := len(response.Files) - 1; last >= 0 &&
-				response.Files[last].AbsolutePath == file.AbsolutePath &&
-				slices.Equal(response.Files[last].ChangeIDs, file.ChangeIDs) {
-				response.Files[last].UnifiedDiff += file.UnifiedDiff
-			} else {
-				response.Files = append(response.Files, file)
+			if len(file.UnifiedDiff) > diffrender.MaxSourceBytes-fragments.Len() {
+				return errChangePatchLimit
 			}
+			fragments.WriteString(file.UnifiedDiff)
 		}
 		if page.NextCursor == "" {
-			return response, nil
+			return flush()
 		}
 		if seen[page.NextCursor] {
-			return directThreadChangesResponse{}, errors.New("saved diff cursor did not advance")
+			return errors.New("saved diff cursor did not advance")
 		}
 		seen[page.NextCursor] = true
-		cursor = page.NextCursor
+		params["cursor"] = page.NextCursor
 	}
 }
 
+func capturedFileFor(f directChangeFile, origin directChangeOrigin, workspace, caller string) nativeCapturedFile {
+	workspace = cmp.Or(origin.Workspace, workspace)
+	path := cmp.Or(f.AbsolutePath, f.Path)
+	beforePath, afterPath := path, path
+	if f.MovedFrom != "" {
+		beforePath = f.MovedFrom
+		if !filepath.IsAbs(beforePath) && filepath.IsAbs(workspace) {
+			beforePath = filepath.Join(workspace, beforePath)
+		}
+	}
+	switch f.Status {
+	case "A":
+		beforePath = ""
+	case "D":
+		afterPath = ""
+	}
+	chunk := changes.Chunk{
+		Key: origin.ChangeID + ":" + path, Workspace: workspace, CaptureOrder: origin.Sequence,
+		Review: diffmodel.ReviewFile{BeforePath: beforePath, AfterPath: afterPath, Diff: f.UnifiedDiff,
+			Binary: f.IsBinary, Incomplete: strings.Join(f.CoverageNotes, "; ")},
+		Origin: changes.Origin{Change: origin.ChangeID, Caller: caller, Source: origin.SourceLabel},
+	}
+	if f.CatalogState != nil {
+		chunk.Catalog = *f.CatalogState
+		chunk.Deferred = true
+	}
+	return nativeCapturedFile{chunk: chunk, path: path, scope: f.Scope, added: f.Additions, removed: f.Deletions}
+}
+
+func (r directThreadChangesResponse) workspaceChunks(workspace string, callers map[string]string) []changes.Chunk {
+	origins := make(map[string]directChangeOrigin, len(r.Changes))
+	for _, origin := range r.Changes {
+		origins[origin.ChangeID] = origin
+	}
+	chunks := make([]changes.Chunk, 0, len(r.Files))
+	for _, file := range r.Files {
+		if len(file.ChangeIDs) != 1 || !isWorkspaceScope(file.Scope) {
+			continue
+		}
+		origin, ok := origins[file.ChangeIDs[0]]
+		if !ok {
+			continue
+		}
+		caller := ""
+		if origin.AuthorThreadID != nil {
+			caller = cmp.Or(callers[*origin.AuthorThreadID], *origin.AuthorThreadID)
+		}
+		chunks = append(chunks, capturedFileFor(file, origin, workspace, caller).chunk)
+	}
+	return chunks
+}
+
 func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
-	resp, reviewErr := c.readChanges(c.ctx, threadID, nil)
+	resp, err := c.readChangePages(c.ctx, map[string]any{"threadId": threadID, "catalogOnly": true, "perCapture": true,
+		"includeExternal": false, "includeEphemeral": false, "limit": 4096})
 	c.mu.Lock()
 	if c.closed || c.ctx.Err() != nil || threadID != cmp.Or(c.displayedThread, c.mainThread) {
 		c.mu.Unlock()
 		return
 	}
-	// Saved Diff is a family-wide patch read. A failed review must not
-	// prevent Activity from reading this thread's patch-free command receipts.
-	if reviewErr != nil {
-		var itemIDs []string
-		for _, rec := range c.items[threadID] {
-			if rec.itemType == "commandExecution" && len(c.editReceipts[nativeEditItem{threadID, rec.turnID, rec.id}]) == 0 {
-				itemIDs = append(itemIDs, rec.id)
-			}
-		}
-		if c.review == nil || c.reviewThread != threadID {
-			c.review = &changes.ReviewView{Workspace: c.workspace}
-		}
-		failed := *c.review
-		failed.Failure = reviewErr.Error()
-		failed.Revision = rev
-		c.review, c.reviewThread = &failed, threadID
-		c.publishLocked()
-		c.mu.Unlock()
-		if len(itemIDs) == 0 {
-			return
-		}
-		var err error
-		resp, err = c.readChanges(c.ctx, threadID, itemIDs)
-		if err != nil {
-			return
-		}
-		c.mu.Lock()
-	}
-
-	var pub changes.Publication
+	var review changes.ReviewView
 	if c.review != nil && c.reviewThread == threadID {
-		pub = c.review.Publication
+		review = *c.review
 	}
-	ws := cmp.Or(resp.Workspace, c.workspace)
+	workspace := cmp.Or(resp.Workspace, c.workspace)
 	callers := maps.Clone(c.threadCallers)
 	c.mu.Unlock()
-
-	origins := make(map[string]directChangeOrigin, len(resp.Changes))
-	for _, origin := range resp.Changes {
-		if prev, exists := origins[origin.ChangeID]; exists {
-			origins[origin.ChangeID] = mergeDirectChangeOrigin(prev, origin)
-		} else {
-			origins[origin.ChangeID] = origin
+	if err != nil {
+		if review.Revision != 0 && review.Failure == err.Error() && review.Workspace == workspace {
+			return
 		}
-	}
-	captures := make([]changes.Chunk, 0, len(resp.Files))
-	receipts := make(map[nativeEditItem][]nativeCapturedFile)
-	for _, f := range resp.Files {
-		// Each file here is one capture. Composed results are not operation receipts.
-		if len(f.ChangeIDs) != 1 {
-			continue
-		}
-		origin, ok := origins[f.ChangeIDs[0]]
-		if !ok {
-			continue
-		}
-		workspace := cmp.Or(origin.Workspace, ws)
-		path := cmp.Or(f.AbsolutePath, f.Path)
-		beforePath, afterPath := path, path
-		if f.MovedFrom != "" {
-			beforePath = f.MovedFrom
-			if !filepath.IsAbs(beforePath) && filepath.IsAbs(workspace) {
-				beforePath = filepath.Join(workspace, beforePath)
-			}
-		}
-		switch f.Status {
-		case "A":
-			beforePath = ""
-		case "D":
-			afterPath = ""
-		}
-		caller := ""
-		if origin.AuthorThreadID != nil {
-			id := *origin.AuthorThreadID
-			caller = cmp.Or(callers[id], id)
-		}
-		chunk := changes.Chunk{
-			Key:          origin.ChangeID + ":" + path,
-			Workspace:    workspace,
-			CaptureOrder: origin.Sequence,
-			Review: diffmodel.ReviewFile{
-				BeforePath: beforePath, AfterPath: afterPath, Diff: f.UnifiedDiff,
-				Binary: f.IsBinary, Incomplete: strings.Join(f.CoverageNotes, "; "),
-			},
-			Origin: changes.Origin{
-				Change: origin.ChangeID, Caller: caller, Source: origin.SourceLabel,
-			},
-		}
-		// Saved Diff defaults to Workspace edits; External/Ephemeral remain in
-		// ChangeHistoryStore for mchanges and compact transcript summaries.
-		if reviewErr == nil && isWorkspaceScope(f.Scope) {
-			captures = append(captures, chunk)
-		}
-		if origin.ItemID != "" {
-			key := nativeEditItem{origin.ThreadID, origin.TurnID, origin.ItemID}
-			receipts[key] = append(receipts[key], nativeCapturedFile{
-				chunk: chunk, path: path, scope: f.Scope, added: f.Additions, removed: f.Deletions,
-			})
-		}
-	}
-
-	var review *changes.ReviewView
-	if reviewErr == nil {
-		review = &changes.ReviewView{
-			Publication: pub.With(changes.GroupCaptures(captures)),
-			Workspace:   ws,
-			Revision:    rev,
-		}
+		review.Failure = err.Error()
+	} else {
+		coverage := ""
 		if resp.Incomplete {
-			review.Coverage = "Partial capture"
+			coverage = "Partial capture"
 		}
+		files := changes.GroupCaptures(resp.workspaceChunks(workspace, callers))
+		if review.Revision != 0 && review.Failure == "" && review.Workspace == workspace && review.Coverage == coverage &&
+			slices.EqualFunc(review.Files, files, func(a, b changes.File) bool {
+				return a.Path == b.Path && slices.EqualFunc(a.Chunks, b.Chunks, func(prior, next changes.Chunk) bool {
+					prior.Highlighted = next.Highlighted
+					return prior == next
+				})
+			}) {
+			return
+		}
+		review.Failure, review.Coverage = "", coverage
+		review.Publication = review.Publication.With(files)
 	}
-	for _, captures := range receipts {
-		slices.SortStableFunc(captures, func(a, b nativeCapturedFile) int {
-			return cmp.Compare(a.chunk.CaptureOrder, b.chunk.CaptureOrder)
-		})
-	}
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.ctx.Err() != nil || threadID != cmp.Or(c.displayedThread, c.mainThread) {
 		return
 	}
-	if review != nil {
-		c.reviewThread, c.review = threadID, review
-		for key := range c.editReceipts {
-			if _, exists := receipts[key]; !exists {
-				if rec := c.itemsByID[directItemKey{key.thread, key.item}]; rec != nil && rec.turnID == key.turn {
-					c.setEditReceiptLocked(rec, nil)
-				}
+	review.Revision, review.Workspace = rev, workspace
+	c.reviewThread, c.review = threadID, &review
+	c.publishLocked()
+}
+
+func (c *directNativeConnection) readReviewFile(ctx context.Context, req changes.FileRequest) (changes.FilePatch, error) {
+	c.mu.Lock()
+	if c.review == nil || c.reviewThread != req.Thread || c.review.Revision != req.Revision {
+		c.mu.Unlock()
+		return changes.FilePatch{}, nil
+	}
+	files := c.review.Files
+	ws, callers := c.review.Workspace, maps.Clone(c.threadCallers)
+	c.mu.Unlock()
+	index := slices.IndexFunc(files, func(f changes.File) bool { return f.Key() == req.Key })
+	if index < 0 {
+		return changes.FilePatch{}, nil
+	}
+	member := files[index]
+	// Catalog origins can span renames and independent reuse of old paths.
+	// Admit only capture identities from this immutable catalog group.
+	pathSet := make(map[string]bool)
+	keys := make(map[string]bool)
+	var sequence uint64
+	composed := len(member.Chunks) > 1
+	var previous string
+	for i, chunk := range member.Chunks {
+		keys[chunk.Key] = true
+		sequence = max(sequence, chunk.CaptureOrder)
+		for _, path := range []string{chunk.Review.BeforePath, chunk.Review.AfterPath} {
+			if path != "" {
+				pathSet[path] = true
 			}
 		}
+		if !chunk.Deferred || chunk.Review.Incomplete != "" || i > 0 && chunk.Catalog.Before != previous ||
+			req.Caller != "" && changes.CallerKey(chunk.Caller) != req.Caller {
+			composed = false
+		}
+		previous = chunk.Catalog.After
+	}
+	params := map[string]any{"threadId": req.Thread, "paths": slices.Sorted(maps.Keys(pathSet)), "cursor": fmt.Sprintf("%d:0", sequence), "limit": 100, "includeExternal": false, "includeEphemeral": false}
+	// A continuous history at one path needs only its endpoint patch when
+	// no caller edits are hidden. Intermediate churn is not a display cost.
+	if composed && len(pathSet) == 1 {
+		response, err := c.readChangePages(ctx, maps.Clone(params))
+		if err != nil {
+			return changes.FilePatch{}, err
+		}
+		if len(response.Files) == 1 {
+			f := response.Files[0]
+			path := cmp.Or(f.AbsolutePath, f.Path)
+			if len(f.ChangeIDs) == len(keys) && !slices.ContainsFunc(f.ChangeIDs, func(id string) bool { return !keys[id+":"+path] }) {
+				net := capturedFileFor(f, directChangeOrigin{}, ws, "").chunk.Review
+				return changes.FilePatch{Net: &net}, nil
+			}
+		}
+		// A reused path may include a different file identity. Fall through
+		// to the capture-key join rather than presenting its edits here.
+	}
+	params["perCapture"] = true
+	if len(member.Chunks) > 1 {
+		file, err := c.composeReviewFile(ctx, maps.Clone(params), member, req.Caller)
+		if file != nil || err != nil {
+			return changes.FilePatch{Composed: file}, err
+		}
+	}
+	resp, err := c.readChangePages(ctx, params)
+	if errors.Is(err, errChangePatchLimit) && len(member.Chunks) > 1 {
+		return changes.FilePatch{}, fmt.Errorf("selected capture history: %w", err)
+	}
+	if err != nil {
+		return changes.FilePatch{}, err
+	}
+	chunks := resp.workspaceChunks(ws, callers)
+	chunks = slices.DeleteFunc(chunks, func(chunk changes.Chunk) bool { return !keys[chunk.Key] })
+	if len(chunks) != len(keys) {
+		return changes.FilePatch{}, errors.New("saved patch unavailable for this capture")
+	}
+	highlights := make(map[string]bool, len(member.Chunks))
+	for _, chunk := range member.Chunks {
+		highlights[chunk.Key] = chunk.Highlighted
+	}
+	for i := range chunks {
+		chunks[i].Highlighted = highlights[chunks[i].Key]
+	}
+	return changes.FilePatch{Captures: chunks}, nil
+}
 
-		c.editReceipts = receipts
-	} else {
-		// The lookup selected only commands missing from the saved review.
-		if c.editReceipts == nil {
-			c.editReceipts = make(map[nativeEditItem][]nativeCapturedFile)
-		}
-		maps.Copy(c.editReceipts, receipts)
+// composeReviewFile joins chronological scoped patches to their catalog origins.
+func (c *directNativeConnection) composeReviewFile(ctx context.Context, params map[string]any, member changes.File, caller string) (*changes.File, error) {
+
+	catalog := make(map[string]changes.Chunk, len(member.Chunks))
+	for _, chunk := range member.Chunks {
+		catalog[chunk.Key] = chunk
 	}
-	for key, captures := range receipts {
-		if rec := c.itemsByID[directItemKey{key.thread, key.item}]; rec != nil && rec.turnID == key.turn {
-			c.setEditReceiptLocked(rec, captures)
-		}
+	var readErr error
+	var last uint64
+	stopped := errors.New("capture composition stopped")
+	visible, composeErr := member.Compose(caller, func(yield func(changes.Chunk) bool) {
+		readErr = c.walkChangePages(ctx, params, nil, func(f directChangeFile) error {
+			if len(f.ChangeIDs) != 1 {
+				return errors.New("missing saved capture identity")
+			}
+			key := f.ChangeIDs[0] + ":" + cmp.Or(f.AbsolutePath, f.Path)
+			chunk, ok := catalog[key]
+			if !ok {
+				return nil
+			}
+			if chunk.CaptureOrder < last {
+				return errors.New("saved capture order changed")
+			}
+			last = chunk.CaptureOrder
+			delete(catalog, key)
+			chunk.Review = capturedFileFor(f, directChangeOrigin{}, chunk.Workspace, chunk.Caller).chunk.Review
+			chunk.Deferred = false
+			if !yield(chunk) {
+				return stopped
+			}
+			return nil
+		})
+	})
+	if readErr != nil && !errors.Is(readErr, stopped) {
+		return nil, readErr
 	}
-	c.publishLocked()
+	if composeErr == nil {
+		if len(catalog) != 0 {
+			return nil, errors.New("saved patch unavailable for this capture")
+		}
+		var size int
+		for _, chunk := range visible.Chunks {
+			size += len(chunk.Review.Diff)
+			if size > diffrender.MaxSourceBytes {
+				return nil, errChangePatchLimit
+			}
+		}
+		return &visible, nil
+	}
+	// Inconsistent captures remain reviewable separately within the render budget.
+	return nil, nil
 }
 
 func (c *directNativeConnection) setEditReceiptLocked(rec *directItemRecord, files []nativeCapturedFile) {
@@ -460,7 +580,7 @@ func (c *directNativeConnection) capturedDetailValuesLocked(rec *directItemRecor
 	for _, file := range captures {
 		chunk := file.chunk
 		values = append(values, activity.Value{
-			Path: file.path, Workdir: chunk.Workspace, Effect: true, Exited: true,
+			Path: file.path, Workdir: chunk.Workspace, Effect: true, Exited: true, CaptureID: chunk.Change,
 			Content: activityfeed.Content{
 				Kind: "op", Verb: chunk.Review.Action().Title(),
 				Label: pathdisplay.ForWorkspace(chunk.Workspace, file.path),

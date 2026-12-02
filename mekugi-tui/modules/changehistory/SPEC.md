@@ -46,9 +46,14 @@ mchanges revert|apply ID[..ID] ... [PATH ...]
 Saved Diff shows native captures, including explicit user shell edits.
 Diagnostic VCS records do not contribute to authored totals.
 
-- Publishes an immutable composed review snapshot per attachment for the Diff pane, caller filters,
-  and Activity exact-operation dialogs (omitting pure `/tmp` captures outside the workspace and
-  net-empty, binary, and non-regular files while keeping moves, empty-file ops, and incomplete
-  evidence visible).
+- Saved Diff lists captured workspace files before requesting patch text. It
+  loads the selected file's captures together so the net diff and caller
+  filters use the same baseline. A patch too large to display affects only
+  that file. Moves, empty-file operations, and incomplete evidence remain
+  distinguishable from a confirmed net-empty edit.
+- Activity requests receipts for completed command items, including compact
+  summaries of external and temporary changes. Opening a captured file in
+  command Details requests that operation's patch, even when a later command
+  reverted it. Neither read depends on Saved Diff being open.
 - See [Terminal UI](../../../docs/guide/terminal-ui.md#live-diff-pane) and
   [Agent tools](../../../docs/guide/agent-tools.md#wrapped-session-helpers).

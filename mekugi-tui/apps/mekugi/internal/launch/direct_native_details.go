@@ -55,17 +55,15 @@ func (c *directNativeConnection) handleOpenDetails(ctx context.Context, req sess
 		c.openErrorDetailsLocked(req)
 		return nil
 	case sessionapi.NativeRunDetails:
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.openEntryDetailsLocked(req, true)
+		return c.openEntryDetails(ctx, req, true)
 	default:
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.openEntryDetailsLocked(req, false)
+		return c.openEntryDetails(ctx, req, false)
 	}
 }
 
-func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDetailRequest, combinedRun bool) error {
+func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessionapi.NativeDetailRequest, combinedRun bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	threadID := req.Displayed.ID
 	if threadID == "" {
 		if req.Agent && c.displayedThread != "" {
@@ -93,18 +91,53 @@ func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDet
 	if len(sources) == 0 && req.Source != 0 {
 		sources = []uint64{req.Source}
 	}
-	var values []activity.Value
+	var records []*directItemRecord
 	for _, seq := range sources {
-		rec := c.findRecordBySeqLocked(threadID, seq)
-		if rec == nil {
-			continue
+		if rec := c.findRecordBySeqLocked(threadID, seq); rec != nil {
+			records = append(records, rec)
+		}
+	}
+	if len(records) == 0 && req.Path != "" {
+		if rec := c.itemsByID[directItemKey{threadID, req.Path}]; rec != nil {
+			records = append(records, rec)
+		}
+	}
+
+	// A user can open Details between item completion and background receipt
+	// delivery. Resolve just the selected items before publishing tab membership.
+	var missing []nativeEditItem
+	if !combinedRun && c.receiptPending != nil {
+		for _, rec := range records {
+			if !rec.entry.OutputComplete || rec.itemType != "commandExecution" && rec.itemType != "fileChange" {
+				continue
+			}
+			key := nativeEditItem{threadID, rec.turnID, rec.id}
+			if _, ok := c.editReceipts[key]; !ok {
+				missing = append(missing, key)
+			}
+		}
+	}
+	var receiptErr error
+	if len(missing) != 0 {
+		c.mu.Unlock()
+		receiptErr = c.loadReceipts(ctx, threadID, missing)
+		c.mu.Lock()
+	}
+	var values []activity.Value
+	for _, rec := range records {
+		if len(missing) != 0 && rec.id != "" {
+			current := c.itemsByID[directItemKey{threadID, rec.id}]
+			if current == nil || current.turnID != rec.turnID {
+				return errors.New("the detail target is no longer available")
+			}
+			rec = current
 		}
 		values = append(values, c.entryDetailValuesLocked(rec, combinedRun)...)
 	}
-	if len(values) == 0 && req.Path != "" {
-		if rec, ok := c.itemsByID[directItemKey{threadID, req.Path}]; ok {
-			values = append(values, c.entryDetailValuesLocked(rec, combinedRun)...)
-		}
+	if receiptErr != nil {
+		values = append(values, activity.Value{Content: activityfeed.Content{
+			Kind: "op", Verb: "Captured edits unavailable", Body: receiptErr.Error(),
+		}})
 	}
 	if len(values) == 0 {
 		return errors.New("detail target not found")
@@ -135,6 +168,7 @@ func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDet
 			DetailPage:    page,
 			OutputVersion: outVer,
 			Retained:      retained,
+			PatchPending:  page.CaptureID != "" && page.Code == "",
 			OutputLive:    outputLive,
 		}
 		items = append(items, item)
@@ -699,13 +733,13 @@ func (c *directNativeConnection) buildDetailOutputLocked(id sessionpresentation.
 	}
 }
 
-func (c *directNativeConnection) handleDetailOutput(req sessionpresentation.DetailOutputRequest) {
+func (c *directNativeConnection) handleDetailOutput(ctx context.Context, req sessionpresentation.DetailOutputRequest) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.details == nil || c.details.View.ID != req.ID {
 		return
 	}
-	for _, p := range c.details.View.Pages {
+	for index, p := range c.details.View.Pages {
 		if p.ID != req.Page || p.OutputVersion != req.Version {
 			continue
 		}
@@ -714,6 +748,46 @@ func (c *directNativeConnection) handleDetailOutput(req sessionpresentation.Deta
 			rec = c.processRecordLocked(*p.Process)
 		} else {
 			rec = c.findRecordBySeqLocked(c.details.Source.ID, p.Source)
+		}
+		if p.PatchPending {
+			var code string
+			var err error
+			if rec == nil {
+				err = errors.New("command is no longer available in the transcript")
+			} else {
+				key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
+				c.mu.Unlock()
+				code, err = c.readDetailPatch(ctx, key, p.CaptureID, p.Path)
+				c.mu.Lock()
+			}
+			if c.details == nil || c.details.View.ID != req.ID || index >= len(c.details.View.Pages) || c.details.View.Pages[index].ID != p.ID {
+				return
+			}
+			details := *c.details
+			details.View.Pages = slices.Clone(details.View.Pages)
+			// Keep only the displayed patch. Revisiting a different tab can
+			// never accumulate the full operation's patches in memory.
+			for i := range details.View.Pages {
+				page := &details.View.Pages[i]
+				if page.CaptureID != "" && page.Code != "" && i != index {
+					page.Code = ""
+					page.PatchPending = true
+					page.Revision++
+				}
+			}
+			page := &details.View.Pages[index]
+			page.PatchPending = false
+			page.Code = code
+			if errors.Is(err, errChangePatchLimit) {
+				page.Body += "\nPatch not displayed: " + err.Error()
+			} else if err != nil {
+				page.Body += "\nPatch unavailable: " + err.Error()
+			}
+			page.Revision++
+			details.View.Revision++
+			c.details = &details
+			c.publishLocked()
+			return
 		}
 		details := *c.details
 		c.setDetailsOutputLocked(&details, req.Page, req.Version, rec, p.DetailPage)

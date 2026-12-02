@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"cmp"
+	"iter"
 	"slices"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
@@ -26,7 +27,29 @@ type File struct {
 	netCounts   diffmodel.Counts
 	countsValid bool
 }
+
+// CatalogState identifies retained file contents without loading their patch.
+type CatalogState struct {
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+type FileRequest struct {
+	Thread, Key, Caller string
+	Revision            uint64
+}
+
+// FilePatch carries an endpoint diff, a streamed result with caller baselines,
+// or individual captured edits if they cannot be composed.
+type FilePatch struct {
+	Composed *File
+	Net      *diffmodel.ReviewFile
+	Captures []Chunk
+}
+
 type Chunk struct {
+	Catalog      CatalogState
+	Deferred     bool
 	Key, Status  string
 	Stream       string
 	Workspace    string // The capturing workspace; empty when unknown.
@@ -160,72 +183,17 @@ func (v *View) RefreshVisible() {
 		if _, cached := v.Visible[file.Key()]; cached {
 			continue
 		}
-		visible := File{id: file.id, Path: file.Path}
-		var composition diffmodel.ReviewComposition
-		var failure error
+		if len(file.Chunks) > 0 && file.Chunks[0].Deferred {
+			v.Visible[file.Key()] = catalogFile(file, v.Caller)
+			continue
+		}
 		chunks := slices.Clone(file.Chunks)
 		slices.SortStableFunc(chunks, func(a, b Chunk) int {
 			return cmp.Compare(a.CaptureOrder, b.CaptureOrder)
 		})
-		baseline := make(map[string]bool)
-		directoryChunk := -1
-		for _, chunk := range chunks {
-			visible.incomplete = visible.incomplete || chunk.Review.Incomplete != "" || chunk.Review.Binary
-			baselineChunk := !v.Shows(chunk)
-			if baselineChunk {
-				// One change may hold several captures of this file.
-				if id := cmp.Or(chunk.Change, chunk.Key); !baseline[id] {
-					baseline[id] = true
-					visible.Baseline++
-				}
-			}
-			if !baselineChunk && chunk.Change != "" && !slices.ContainsFunc(visible.Origins, func(origin Origin) bool { return origin.Change == chunk.Change }) {
-				visible.Origins = append(visible.Origins, chunk.Origin)
-			}
-			visible.Highlighted = visible.Highlighted || chunk.Highlighted && !baselineChunk
-			if chunk.Review.Directory && failure == nil {
-				for _, region := range composition.FilesWithHighlights() {
-					visible.Chunks = append(visible.Chunks, Chunk{Review: region.ReviewFile, Highlighted: region.Highlighted})
-				}
-				composition = diffmodel.ReviewComposition{}
-				if !baselineChunk {
-					if directoryChunk < 0 {
-						directoryChunk = len(visible.Chunks)
-						visible.Chunks = append(visible.Chunks, Chunk{Review: chunk.Review, Status: "directory"})
-					}
-					summary := &visible.Chunks[directoryChunk]
-					summary.Review.AfterPath = chunk.Review.AfterPath
-					summary.Highlighted = summary.Highlighted || chunk.Highlighted
-				}
-				continue
-			}
-			directoryChunk = -1
-			if chunk.Review.Incomplete != "" && failure == nil {
-				// Unknown bytes end this composition epoch. Keep known captures
-				// on either side separate rather than hiding all later edits.
-				for _, region := range composition.FilesWithHighlights() {
-					visible.Chunks = append(visible.Chunks, Chunk{
-						Review: region.ReviewFile, Highlighted: region.Highlighted,
-					})
-				}
-				composition = diffmodel.ReviewComposition{}
-				if !baselineChunk {
-					status := "incomplete history: " + chunk.Review.Incomplete
-					if chunk.Review.Origin != "" || chunk.Review.Directory {
-						status = chunk.Review.Incomplete
-					}
-					visible.Chunks = append(visible.Chunks, Chunk{
-						Status: status,
-						Review: chunk.Review, Highlighted: chunk.Highlighted, Origin: chunk.Origin,
-					})
-				}
-				continue
-			}
-			if failure == nil {
-				failure = composition.ApplyWithHighlight(chunk.Review, baselineChunk, chunk.Highlighted)
-			}
-		}
-		if failure != nil {
+		visible, err := file.Compose(v.Caller, slices.Values(chunks))
+		if err != nil {
+			visible = catalogFile(file, v.Caller)
 			visible.incomplete = true
 			// A gap in retained history must not hide valid edits or invent a
 			// combined diff. Show each captured edit independently instead.
@@ -240,25 +208,145 @@ func (v *View) RefreshVisible() {
 				}
 				visible.Chunks = append(visible.Chunks, chunk)
 			}
-		} else {
+			visible.countsValid = false
+			visible.finish()
+		}
+		v.Visible[file.Key()] = visible
+	}
+}
+
+// Compose folds ordered captures without retaining their patch bodies.
+func (file File) Compose(caller string, captures iter.Seq[Chunk]) (File, error) {
+	visible := File{id: file.Key(), Path: file.Path}
+	filter := View{Caller: caller}
+	var composition diffmodel.ReviewComposition
+
+	baseline := make(map[string]bool)
+	directoryChunk := -1
+	for chunk := range captures {
+		visible.incomplete = visible.incomplete || chunk.Review.Incomplete != "" || chunk.Review.Binary
+		baselineChunk := !filter.Shows(chunk)
+		if baselineChunk {
+			// One change may hold several captures of this file.
+			if id := cmp.Or(chunk.Change, chunk.Key); !baseline[id] {
+				baseline[id] = true
+				visible.Baseline++
+			}
+		}
+		if !baselineChunk && chunk.Change != "" && !slices.ContainsFunc(visible.Origins, func(origin Origin) bool { return origin.Change == chunk.Change }) {
+			visible.Origins = append(visible.Origins, chunk.Origin)
+		}
+		visible.Highlighted = visible.Highlighted || chunk.Highlighted && !baselineChunk
+		if chunk.Review.Directory {
+			for _, region := range composition.FilesWithHighlights() {
+				visible.Chunks = append(visible.Chunks, Chunk{Review: region.ReviewFile, Highlighted: region.Highlighted})
+			}
+			composition = diffmodel.ReviewComposition{}
+			if !baselineChunk {
+				if directoryChunk < 0 {
+					directoryChunk = len(visible.Chunks)
+					visible.Chunks = append(visible.Chunks, Chunk{Review: chunk.Review, Status: "directory"})
+				}
+				summary := &visible.Chunks[directoryChunk]
+				summary.Review.AfterPath = chunk.Review.AfterPath
+				summary.Highlighted = summary.Highlighted || chunk.Highlighted
+			}
+			continue
+		}
+		directoryChunk = -1
+		if chunk.Review.Incomplete != "" {
+			// Unknown bytes end this composition epoch. Keep known captures
+			// on either side separate rather than hiding all later edits.
 			for _, region := range composition.FilesWithHighlights() {
 				visible.Chunks = append(visible.Chunks, Chunk{
 					Review: region.ReviewFile, Highlighted: region.Highlighted,
 				})
 			}
+			composition = diffmodel.ReviewComposition{}
+			if !baselineChunk {
+				status := "incomplete history: " + chunk.Review.Incomplete
+				if chunk.Review.Origin != "" || chunk.Review.Directory {
+					status = chunk.Review.Incomplete
+				}
+				visible.Chunks = append(visible.Chunks, Chunk{
+					Status: status,
+					Review: chunk.Review, Highlighted: chunk.Highlighted, Origin: chunk.Origin,
+				})
+			}
+			continue
 		}
-		visible.Chunks = slices.DeleteFunc(visible.Chunks, func(chunk Chunk) bool {
-			return chunk.Review.Directory && chunk.Review.BeforePath == "" && chunk.Review.AfterPath == ""
-		})
-		regions := make([]diffmodel.ReviewFile, len(visible.Chunks))
-		for i, chunk := range visible.Chunks {
-			regions[i] = chunk.Review
+		if err := composition.ApplyWithHighlight(chunk.Review, baselineChunk, chunk.Highlighted); err != nil {
+			return visible, err
 		}
-		visible.Status = diffmodel.StatusOf(regions...)
-		visible.netCounts = visible.NetCounts()
-		visible.countsValid = true
-		v.Visible[file.Key()] = visible
 	}
+
+	for _, region := range composition.FilesWithHighlights() {
+		visible.Chunks = append(visible.Chunks, Chunk{
+			Review: region.ReviewFile, Highlighted: region.Highlighted,
+		})
+	}
+
+	visible.finish()
+	return visible, nil
+}
+
+func (visible *File) finish() {
+	visible.Chunks = slices.DeleteFunc(visible.Chunks, func(chunk Chunk) bool {
+		return chunk.Review.Directory && chunk.Review.BeforePath == "" && chunk.Review.AfterPath == ""
+	})
+	regions := make([]diffmodel.ReviewFile, len(visible.Chunks))
+	for i, chunk := range visible.Chunks {
+		regions[i] = chunk.Review
+	}
+	visible.Status = diffmodel.StatusOf(regions...)
+	visible.netCounts = visible.NetCounts()
+	visible.countsValid = true
+}
+
+// catalogFile only claims a net no-op when the complete endpoint chain
+// returns to the same identity and path. Filtered interleavings need the
+// actual patches to distinguish a caller's edits from its baseline.
+func catalogFile(file File, caller string) File {
+	visible := File{id: file.Key(), Path: file.Path, countsValid: true, netCounts: diffmodel.Counts{Added: -1, Removed: -1}}
+	chunks := slices.Clone(file.Chunks)
+	slices.SortStableFunc(chunks, func(a, b Chunk) int { return cmp.Compare(a.CaptureOrder, b.CaptureOrder) })
+	first, last := chunks[0], chunks[len(chunks)-1]
+	continuous := true
+	var shown int
+	for i, chunk := range chunks {
+		if chunk.Review.Incomplete != "" || i > 0 && chunks[i-1].Catalog.After != chunk.Catalog.Before {
+			continuous = false
+		}
+		if caller != "" && CallerKey(chunk.Caller) != caller {
+			visible.Baseline++
+			continue
+		}
+		shown++
+		visible.Highlighted = visible.Highlighted || chunk.Highlighted
+		visible.Origins = append(visible.Origins, chunk.Origin)
+	}
+	if shown == 0 || continuous && first.Review.BeforePath == last.Review.AfterPath && first.Catalog.Before == last.Catalog.After {
+		visible.netCounts = diffmodel.Counts{}
+		return visible
+	}
+	placeholder := first
+	placeholder.Review.AfterPath = last.Review.AfterPath
+	placeholder.Status = "Patch not loaded"
+	visible.Chunks = []Chunk{placeholder}
+	visible.Status = diffmodel.StatusOf(placeholder.Review)
+	return visible
+}
+
+// WithNetChunk installs a native endpoint diff while retaining the original
+// catalog group identity, provenance, and selection key.
+func (file File) WithNetChunk(chunk Chunk) File {
+	file.Chunks = []Chunk{chunk}
+	file.Status = diffmodel.StatusOf(chunk.Review)
+	file.incomplete = chunk.Review.Incomplete != ""
+	file.countsValid = false
+	file.netCounts = file.NetCounts()
+	file.countsValid = true
+	return file
 }
 
 // NetCounts reports the line counts of an already composed visible file.

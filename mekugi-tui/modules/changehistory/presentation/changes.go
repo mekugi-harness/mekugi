@@ -64,6 +64,7 @@ func (l *Changes) Rebuild(view *View, workspace string, callerName func(string) 
 		l.Paths = append(l.Paths, path)
 	}
 	index := make(map[string]int)
+	positions := make(map[[2]int]int)
 	type capture struct {
 		chunk Chunk
 		file  int
@@ -100,12 +101,14 @@ func (l *Changes) Rebuild(view *View, workspace string, callerName func(string) 
 		}
 		node := &l.Nodes[n]
 		added, removed := chunk.Review.LineCounts()
-		incomplete := chunk.Review.Incomplete != ""
+		incomplete := chunk.Deferred || chunk.Review.Incomplete != ""
 		node.Unknown = node.Unknown || incomplete
 		node.Added, node.Removed = node.Added+added, node.Removed+removed
-		at := slices.IndexFunc(node.Files, func(file ChangeFile) bool { return file.File == capture.file })
-		if at < 0 {
+		key := [2]int{n, capture.file}
+		at, exists := positions[key]
+		if !exists {
 			at = len(node.Files)
+			positions[key] = at
 			node.Files = append(node.Files, ChangeFile{File: capture.file, Status: diffmodel.Status{Before: chunk.Review.BeforePath}})
 		}
 		file := &node.Files[at]

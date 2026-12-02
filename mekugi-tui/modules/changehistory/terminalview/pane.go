@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -18,7 +19,11 @@ import (
 // Pane owns saved-review interaction, layout and source attribution.
 // Source: apps/mekugi/internal/router/live_diff_terminal.go:27:695@[fc0514ff]
 type Pane struct {
+	isolatedKey                      string // only expand the selected file if its neighbors exceed the shared layout budget
 	publicationRevision              uint64
+	catalog                          bool
+	loaded                           map[string]presentation.File
+	windowSelection                  int
 	workspace                        string
 	coverage                         string
 	failure                          string
@@ -74,7 +79,18 @@ func (c *Pane) Invalidate() { c.dirty = true }
 // Update consumes retained presentation values without reading their source store.
 func (c *Pane) Update(publication presentation.Publication, coverage string) {
 	c.coverage = coverage
+	c.catalog = len(publication.Files) > 0 && len(publication.Files[0].Chunks) > 0 && publication.Files[0].Chunks[0].Deferred
+	previous := c.view.Files
 	c.view.Update(publication.ForDiff(c.workspace))
+	// An unrelated capture must not evict the visible patch and its scroll
+	// position. Any change in this file's provenance invalidates its body.
+	for key := range c.loaded {
+		old := slices.IndexFunc(previous, func(f presentation.File) bool { return f.Key() == key })
+		next := slices.IndexFunc(c.view.Files, func(f presentation.File) bool { return f.Key() == key })
+		if old < 0 || next < 0 || !slices.Equal(previous[old].Chunks, c.view.Files[next].Chunks) {
+			delete(c.loaded, key)
+		}
+	}
 	c.refreshChanges()
 	c.dirty = true
 }
@@ -82,6 +98,7 @@ func (c *Pane) Update(publication presentation.Publication, coverage string) {
 // Reset retires the selected review while retaining its tree/flat preference.
 func (c *Pane) Reset() {
 	c.publicationRevision, c.failure = 0, ""
+	c.catalog, c.loaded, c.isolatedKey = false, nil, ""
 	c.coverage = "CONNECTING"
 	c.view = View{Scroll: make(map[string]int)}
 	c.navigation = Navigation{Flat: c.navigation.Flat}
@@ -137,12 +154,17 @@ func (c *Pane) Paint(ctx context.Context, out io.Writer, width, height int) erro
 	if navWidth > 0 {
 		diffWidth -= navWidth + 1
 	}
-	sameFiles := !c.layoutDirty
+	sameFiles := !c.layoutDirty && (!c.catalog || c.windowSelection == c.view.Selected && height == c.lastHeight)
 	if !sameFiles || diffWidth != c.diffWidth || c.theme != c.renderedTheme {
 		previous := c.rendering
 		c.renderer.Caller = CallerStyle(c.theme)
 		c.renderer.LayoutOnly = true
-		c.rendering, err = c.renderer.Render(ctx, c.theme, files, c.workspace, diffWidth)
+		if c.catalog {
+			c.rendering, err = c.renderWindow(ctx, files, diffWidth, height)
+		} else {
+			c.rendering, err = c.renderer.Render(ctx, c.theme, files, c.workspace, diffWidth)
+		}
+		c.windowSelection = c.view.Selected
 		if err != nil {
 			return err
 		}

@@ -198,7 +198,7 @@ func (c *nativeClient) hydrateDetails() {
 		return
 	}
 	page := d.Pages[d.Page]
-	if !page.Retained || d.Output != nil && d.Output.Page == page.ID && d.Output.Version == page.OutputVersion {
+	if !page.PatchPending && (!page.Retained || d.Output != nil && d.Output.Page == page.ID && d.Output.Version == page.OutputVersion) {
 		return
 	}
 	c.detailHydrating = true

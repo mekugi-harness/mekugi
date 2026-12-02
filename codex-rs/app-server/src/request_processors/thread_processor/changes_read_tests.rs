@@ -89,6 +89,14 @@ fn family_roster_counts_are_scoped_to_each_author_without_patches() {
         serde_json::from_value(serde_json::json!({"threadId": "root", "callerCountsOnly": true}))
             .expect("family counter request");
     let counts = read_changes(dir, None, None, params, None).expect("read family counts");
+    assert_eq!(
+        (
+            counts.file_count,
+            counts.total_additions,
+            counts.total_deletions
+        ),
+        (2, 10, 7)
+    );
     assert!(counts.files.is_empty() && counts.changes.is_empty() && counts.file_paths.is_empty());
     assert_eq!(
         serde_json::to_value(counts.callers).expect("encode caller rows"),
@@ -118,6 +126,8 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
+        catalog_only: false,
+        paths: None,
         receipt_item_ids: Some(vec!["first".into(), "last".into()]),
         caller_counts_only: false,
         per_capture: false,
@@ -161,6 +171,103 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
 }
 
 #[test]
+fn catalog_and_selected_patch_do_not_open_unrelated_blobs() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let dir = workspace.path().join("history");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open history");
+    record(
+        &store,
+        workspace.path(),
+        "update",
+        vec![
+            ("a.txt", "selected\n".into()),
+            ("b.txt", "unrelated\n".into()),
+        ],
+    );
+    let request: ThreadChangesReadParams = serde_json::from_value(serde_json::json!({
+        "threadId": "thread", "perCapture": true, "catalogOnly": true, "limit": 1
+    }))
+    .expect("catalog request");
+    let first =
+        read_changes(dir.clone(), None, None, request.clone(), None).expect("catalog starts");
+    assert_eq!(first.changes[0].paths, ["a.txt"]);
+    assert_eq!((first.total_additions, first.total_deletions), (-1, -1));
+    let cursor = first
+        .next_cursor
+        .as_deref()
+        .map(parse_cursor)
+        .transpose()
+        .expect("parse catalog cursor");
+    let next =
+        read_changes(dir.clone(), None, None, request.clone(), cursor).expect("catalog continues");
+    let other = &next.files[0];
+    assert_eq!(next.changes[0].paths, ["b.txt"]);
+    assert_eq!((other.additions, other.deletions), (-1, -1));
+    assert!(other.unified_diff.is_empty());
+    let state = other
+        .catalog_state
+        .as_ref()
+        .expect("catalog endpoint identities");
+    assert!(state.before.is_none());
+    std::fs::remove_file(
+        dir.join("blobs")
+            .join(state.after.as_ref().expect("added content")),
+    )
+    .expect("remove unrelated blob");
+    assert_eq!(
+        read_changes(dir.clone(), None, None, request.clone(), cursor)
+            .expect("metadata needs no blobs"),
+        next
+    );
+    let patch = read_changes(
+        dir,
+        None,
+        None,
+        ThreadChangesReadParams {
+            paths: Some(vec![workspace.path().join("a.txt").display().to_string()]),
+            catalog_only: false,
+            ..request
+        },
+        None,
+    )
+    .expect("selected patch needs no unrelated blobs");
+    assert_eq!(patch.file_count, 1);
+    assert_eq!(patch.changes[0].paths, ["a.txt"]);
+    assert!(patch.files[0].catalog_state.is_none());
+    assert!(patch.files[0].unified_diff.contains("+selected"));
+    assert_eq!((patch.total_additions, patch.total_deletions), (1, 0));
+}
+
+#[test]
+fn selected_net_review_pages_only_matching_files() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let dir = workspace.path().join("history");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open history");
+    record(
+        &store,
+        workspace.path(),
+        "item",
+        vec![
+            ("a", "one\n".into()),
+            ("b", "two\n".into()),
+            ("c", "excluded\n".into()),
+        ],
+    );
+    let params = serde_json::from_value::<ThreadChangesReadParams>(serde_json::json!({
+        "threadId": "thread", "paths": [workspace.path().join("a"), workspace.path().join("b")], "limit": 1
+    })).expect("scoped net request");
+    let first = read_changes(dir.clone(), None, None, params.clone(), None).unwrap();
+    assert_eq!(first.file_count, 2);
+    assert_eq!(first.changes[0].paths, ["a", "b"]);
+    assert_eq!(first.total_additions, 2);
+    assert_eq!(first.files[0].path, "a");
+    let cursor = parse_cursor(first.next_cursor.as_deref().expect("continuation")).unwrap();
+    let last = read_changes(dir, None, None, params, Some(cursor)).unwrap();
+    assert_eq!(last.files[0].path, "b");
+    assert!(last.next_cursor.is_none());
+}
+
+#[test]
 fn capture_pages_bound_encoded_payload_and_resume_inside_a_patch() {
     let workspace = tempfile::tempdir().expect("temp workspace");
     let dir = workspace.path().join("history");
@@ -185,6 +292,8 @@ fn capture_pages_bound_encoded_payload_and_resume_inside_a_patch() {
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
+        catalog_only: false,
+        paths: None,
         receipt_item_ids: None,
         caller_counts_only: false,
         per_capture: true,
@@ -256,6 +365,8 @@ fn capture_pages_preserve_origin_paths_and_fill_page_budget_across_chunks() {
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
+        catalog_only: false,
+        paths: None,
         receipt_item_ids: None,
         caller_counts_only: false,
         per_capture: true,
@@ -344,6 +455,8 @@ fn capture_pages_fallback_when_origin_paths_exceed_page_budget() {
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
+        catalog_only: false,
+        paths: None,
         receipt_item_ids: None,
         caller_counts_only: false,
         per_capture: true,
@@ -407,6 +520,8 @@ fn capture_pages_paginate_large_rename_with_long_source_path() {
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
+        catalog_only: false,
+        paths: None,
         receipt_item_ids: None,
         caller_counts_only: false,
         per_capture: true,
@@ -471,6 +586,8 @@ fn composed_review_pages_keep_totals_and_provenance_under_the_connector_limit() 
             include_ephemeral: None,
             caller_thread_id: caller,
             item_id: None,
+            catalog_only: false,
+            paths: None,
             receipt_item_ids: None,
             caller_counts_only: false,
             per_capture: false,
@@ -615,6 +732,8 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 include_ephemeral: None,
                 caller_thread_id: None,
                 item_id: None,
+                catalog_only: false,
+                paths: None,
                 receipt_item_ids: None,
                 caller_counts_only: false,
                 per_capture,
@@ -664,6 +783,8 @@ fn composed_first_page_returns_all_file_paths_beyond_limit() {
         include_ephemeral: None,
         caller_thread_id: None,
         item_id: None,
+        catalog_only: false,
+        paths: None,
         receipt_item_ids: None,
         caller_counts_only: false,
         per_capture: false,

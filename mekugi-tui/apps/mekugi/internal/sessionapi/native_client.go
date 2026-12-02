@@ -1,6 +1,9 @@
 package sessionapi
 
-import "github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+import (
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	changes "github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/presentation"
+)
 
 type NativeFailure struct {
 	Status int
@@ -10,5 +13,6 @@ type NativeFailure struct {
 func (e *NativeFailure) Error() string { return e.Reason }
 
 type NativeResult struct {
-	Version sessionpresentation.Version `json:"version"`
+	ReviewPatch changes.FilePatch           `json:"reviewPatch,omitzero"`
+	Version     sessionpresentation.Version `json:"version"`
 }

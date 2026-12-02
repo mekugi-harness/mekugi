@@ -15,6 +15,7 @@ use crate::model::ChangeScope;
 use crate::model::CoverageStatus;
 use crate::model::FileEvidence;
 use crate::model::FileSnapshot;
+use crate::model::FileState;
 use crate::store::ChangeHistoryStore;
 
 /// Per-file statistics and provenance in a composed summary.
@@ -293,15 +294,7 @@ fn compose_diffs(
     mode: CompositionMode<'_>,
 ) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
     Ok(compose_changed_files(store, records, path_filters, mode)?
-        .map(|tr| {
-            let diff = tr.text_diff();
-            let unified_diff = render_transition_diff(&tr, diff.as_ref());
-            let text_counts = diff.as_ref().map(count_lines);
-            ComposedFileDiff {
-                unified_diff,
-                stats: tr.into_stats(text_counts),
-            }
-        })
+        .map(ComposedFileTransition::into_diff)
         .collect())
 }
 
@@ -533,19 +526,278 @@ pub fn render_history(records: &[ChangeRecord], path_filters: &[String]) -> Stri
     out
 }
 
-impl ComposedFileTransition {
-    fn text_diff(&self) -> Option<TextDiff<'_, '_, '_, str>> {
-        fn text(snapshot: &FileSnapshot) -> Option<&str> {
-            match snapshot {
-                FileSnapshot::Missing => Some(""),
-                FileSnapshot::Present(bytes) => FileSnapshot::decode_text(bytes),
+/// Project an apply-patch move's two durable path effects into a logical
+/// move for Saved Diff. Operation receipts and mutations keep the raw effects.
+pub fn normalize_review_moves(record: &mut ChangeRecord) {
+    if !record.files.iter().any(|file| file.moved_from.is_some()) {
+        return;
+    }
+    let mut deleted: BTreeMap<_, _> = record
+        .files
+        .iter()
+        .enumerate()
+        .filter_map(|(index, file)| {
+            matches!(
+                (&file.before, &file.after),
+                (FileState::Present { .. }, FileState::Missing)
+            )
+            .then(|| (normalize_abs_path(&file.abs_path), index))
+        })
+        .collect();
+    let mut consumed = BTreeSet::new();
+    for index in 0..record.files.len() {
+        let destination = &record.files[index];
+        let Some(from) = &destination.moved_from else {
+            continue;
+        };
+        let Some(source) = deleted.remove(&normalize_abs_path(
+            &record.metadata.workspace_root.join(from),
+        )) else {
+            continue;
+        };
+        let old = &record.files[source];
+        if !matches!(destination.before, FileState::Missing) || destination.scope != old.scope {
+            // Overwriting a destination changes its own baseline as well as
+            // deleting the source. Keep both effects, also across scopes.
+            let destination = &mut record.files[index];
+            destination.kind = if matches!(destination.before, FileState::Missing) {
+                crate::FileChangeKind::Add
+            } else {
+                crate::FileChangeKind::Modify
+            };
+            destination.moved_from = None;
+            continue;
+        }
+        let before = old.before.clone();
+        let coverage = old.coverage.clone().merge(destination.coverage.clone());
+        let destination = &mut record.files[index];
+        destination.before = before;
+        destination.coverage = coverage;
+        consumed.insert(source);
+    }
+    let mut index = 0;
+    record.files.retain(|_| {
+        let keep = !consumed.contains(&index);
+        index += 1;
+        keep
+    });
+}
+
+/// Net workspace line totals across callers. Follow moves before comparing each
+/// file's first and last captured endpoints; intermediate blobs and patch text
+/// are unnecessary. A missing baseline makes the overall total unknown.
+#[derive(Default)]
+pub struct WorkspaceLineTotals {
+    pub files: usize,
+    pub additions: usize,
+    pub deletions: usize,
+    pub incomplete: bool,
+}
+
+/// The earliest and latest endpoint for a logical file, plus the provenance
+/// and coverage of every selected capture between them. A move follows the
+/// live source, not another file that later reuses the same name.
+struct FileEndpoints<'a> {
+    first: &'a FileEvidence,
+    first_id: &'a ChangeId,
+    first_path: PathBuf,
+    first_rel_path: &'a str,
+    last: &'a FileEvidence,
+    last_id: &'a ChangeId,
+    change_ids: Vec<ChangeId>,
+    coverage_notes: Vec<String>,
+}
+
+impl FileEndpoints<'_> {
+    fn moved(&self) -> bool {
+        !matches!(self.first.before, FileState::Missing)
+            && !matches!(self.last.after, FileState::Missing)
+            && self.first_path != normalize_abs_path(&self.last.abs_path)
+    }
+
+    fn has_change(&self) -> bool {
+        self.first.before != self.last.after || self.moved() || !self.coverage_notes.is_empty()
+    }
+
+    fn load(
+        self,
+        store: &ChangeHistoryStore,
+    ) -> Result<ComposedFileTransition, ChangeHistoryError> {
+        let moved_from = self.moved().then(|| self.first_rel_path.to_owned());
+        let (rel_path, abs_path) = if matches!(self.last.after, FileState::Missing) {
+            (self.first_rel_path.to_owned(), self.first_path)
+        } else {
+            (self.last.rel_path.clone(), self.last.abs_path.clone())
+        };
+        Ok(ComposedFileTransition {
+            rel_path,
+            abs_path,
+            moved_from,
+            before: store.read_file_state(self.first_id, &self.first.before)?,
+            after: store.read_file_state(self.last_id, &self.last.after)?,
+            change_ids: self.change_ids,
+            coverage_notes: self.coverage_notes,
+            scope: self.last.scope,
+        })
+    }
+}
+
+fn file_endpoints<'a>(
+    records: impl IntoIterator<Item = &'a ChangeRecord>,
+    scope: Option<ChangeScope>,
+) -> Vec<FileEndpoints<'a>> {
+    let mut current = BTreeMap::<PathBuf, usize>::new();
+    let mut deleted = BTreeMap::<PathBuf, usize>::new();
+    let mut files = Vec::<FileEndpoints<'_>>::new();
+    // The store loads records in capture order. Match file-group navigation:
+    // a recreation continues a deletion; reusing a move source starts a file.
+    for record in records {
+        for evidence in captured_diff_files(record) {
+            let file = evidence[0];
+            if scope.is_some_and(|scope| file.scope != scope) {
+                continue;
+            }
+            let destination = normalize_abs_path(&file.abs_path);
+            let source = file.moved_from.as_ref().map_or_else(
+                || destination.clone(),
+                |from| normalize_abs_path(&record.metadata.workspace_root.join(from)),
+            );
+            let previous = if matches!(file.before, FileState::Missing) {
+                deleted.remove(&source).or_else(|| current.remove(&source))
+            } else {
+                current.remove(&source)
+            };
+            let index = if let Some(index) = previous {
+                if files[index].last.after != file.before {
+                    files[index].coverage_notes.push(format!(
+                        "{}: discontinuous baseline (unobserved write before this change)",
+                        record.id
+                    ));
+                }
+                files[index].last = file;
+                files[index].last_id = &record.id;
+                index
+            } else {
+                files.push(FileEndpoints {
+                    first: file,
+                    first_id: &record.id,
+                    first_path: source,
+                    first_rel_path: file.moved_from.as_deref().unwrap_or(&file.rel_path),
+                    last: file,
+                    last_id: &record.id,
+                    change_ids: Vec::new(),
+                    coverage_notes: Vec::new(),
+                });
+                files.len() - 1
+            };
+            let group = &mut files[index];
+            if group.change_ids.last() != Some(&record.id) {
+                group.change_ids.push(record.id.clone());
+            }
+            group
+                .coverage_notes
+                .extend(evidence.iter().filter_map(|file| match &file.coverage {
+                    CoverageStatus::Complete => None,
+                    CoverageStatus::MissingBaseline { reason } => {
+                        Some(format!("{}: missing baseline ({reason})", record.id))
+                    }
+                    CoverageStatus::Partial { reason } => {
+                        Some(format!("{}: partial ({reason})", record.id))
+                    }
+                }));
+            if matches!(file.after, FileState::Missing) {
+                deleted.insert(destination, index);
+            } else {
+                deleted.remove(&destination);
+                current.insert(destination, index);
             }
         }
+    }
+    files
+}
 
-        Some(TextDiff::from_lines(
-            text(&self.before)?,
-            text(&self.after)?,
-        ))
+/// Compose the net review of already-selected capture paths. Compare durable
+/// identities for continuity; load blob contents only for surviving endpoints.
+pub fn compose_endpoint_diff(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+) -> Result<Vec<ComposedFileDiff>, ChangeHistoryError> {
+    file_endpoints(records, None)
+        .into_iter()
+        .filter(FileEndpoints::has_change)
+        .map(|group| group.load(store).map(ComposedFileTransition::into_diff))
+        .collect()
+}
+
+pub fn workspace_line_totals(
+    store: &ChangeHistoryStore,
+    records: &[ChangeRecord],
+) -> Result<WorkspaceLineTotals, ChangeHistoryError> {
+    let normalized: Vec<_> = records
+        .iter()
+        .map(|record| {
+            if record.files.iter().any(|file| file.moved_from.is_some()) {
+                let mut logical = record.clone();
+                normalize_review_moves(&mut logical);
+                std::borrow::Cow::Owned(logical)
+            } else {
+                std::borrow::Cow::Borrowed(record)
+            }
+        })
+        .collect();
+    let files = file_endpoints(
+        normalized.iter().map(|record| record.as_ref()),
+        Some(ChangeScope::Workspace),
+    );
+    let mut totals = WorkspaceLineTotals {
+        files: files.iter().filter(|group| group.has_change()).count(),
+        incomplete: files.iter().any(|group| !group.coverage_notes.is_empty()),
+        ..Default::default()
+    };
+    if !totals.incomplete {
+        for file in files {
+            if file.first.before == file.last.after {
+                continue;
+            }
+            let transition = file.load(store)?;
+            let Some(diff) = transition.text_diff() else {
+                totals.incomplete = true;
+                break;
+            };
+            let (added, removed) = count_lines(&diff);
+            totals.additions += added;
+            totals.deletions += removed;
+        }
+    }
+    Ok(totals)
+}
+
+fn snapshot_text_diff<'a>(
+    before: &'a FileSnapshot,
+    after: &'a FileSnapshot,
+) -> Option<TextDiff<'a, 'a, 'a, str>> {
+    fn text(snapshot: &FileSnapshot) -> Option<&str> {
+        match snapshot {
+            FileSnapshot::Missing => Some(""),
+            FileSnapshot::Present(bytes) => FileSnapshot::decode_text(bytes),
+        }
+    }
+    Some(TextDiff::from_lines(text(before)?, text(after)?))
+}
+
+impl ComposedFileTransition {
+    fn text_diff(&self) -> Option<TextDiff<'_, '_, '_, str>> {
+        snapshot_text_diff(&self.before, &self.after)
+    }
+
+    fn into_diff(self) -> ComposedFileDiff {
+        let diff = self.text_diff();
+        let unified_diff = render_transition_diff(&self, diff.as_ref());
+        let counts = diff.as_ref().map(count_lines);
+        ComposedFileDiff {
+            unified_diff,
+            stats: self.into_stats(counts),
+        }
     }
 
     fn into_stats(self, text_counts: Option<(usize, usize)>) -> FileDiffStats {

@@ -96,7 +96,7 @@ func (p Publication) ForDiff(workspace string) Publication {
 	var visible map[string]File
 	for i, file := range p.Files {
 		composed, known := p.Unfiltered[file.Key()]
-		if known && !composed.incomplete && len(composed.Chunks) == 0 &&
+		if known && !slices.ContainsFunc(file.Chunks, func(c Chunk) bool { return c.Deferred }) && !composed.incomplete && len(composed.Chunks) == 0 &&
 			!slices.ContainsFunc(file.Chunks, func(chunk Chunk) bool { return chunk.Review.Link }) {
 			if visible == nil {
 				files = slices.Clone(p.Files[:i])

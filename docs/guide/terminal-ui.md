@@ -155,7 +155,11 @@ previews. Captured shell edits are available after the command settles.
 Open a patch or command in Activity for its details, or use `mchanges` to
 read the captured history.
 
-Saved Diff shows native captures for the selected thread. Press `s` for the
+Saved Diff lists workspace files and loads the selected file’s net patch.
+For example, if one command adds a line and another removes it, Saved Diff
+shows no net line change. Open either command in Activity to inspect its
+own edit. A file that is too large to display does not hide other files.
+Press `s` for the
 navigator, `/` to filter, `n`/`p` to change files, or `[`/`]` to jump hunks.
 Tab opens Changes by caller.
 See [saved-review controls](../../mekugi-tui/modules/changehistory/SPEC.md#saved-review-presentation).

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/coder/websocket"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
@@ -793,21 +794,60 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 	}
 	mock.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
 		var params struct {
-			Limit      int    `json:"limit"`
-			Cursor     string `json:"cursor"`
-			PerCapture bool   `json:"perCapture"`
+			Limit      int      `json:"limit"`
+			Cursor     string   `json:"cursor"`
+			PerCapture bool     `json:"perCapture"`
+			Catalog    bool     `json:"catalogOnly"`
+			Paths      []string `json:"paths"`
+			External   bool     `json:"includeExternal"`
+			Ephemeral  bool     `json:"includeEphemeral"`
 		}
-		if err := json.Unmarshal(raw, &params); err != nil || !params.PerCapture || params.Limit <= 0 {
+		if err := json.Unmarshal(raw, &params); err != nil || params.Limit <= 0 {
 			return mockRPCError("expected a bounded capture request")
 		}
-		switch params.Cursor {
-		case "":
+		if params.External || params.Ephemeral {
+			return mockRPCError("expected workspace scope")
+		}
+		if slices.Equal(params.Paths, []string{"/tmp/ws/repeated.go"}) {
+			if params.PerCapture {
+				middle := "intermediate"
+				var patch, id, next string
+				switch params.Cursor {
+				case "2:0":
+					id, next, patch = "amber1", "2:1", "@@ -1 +1 @@\n-before\n+"+middle+"\n"
+				case "2:1":
+					id, patch = "amber2", "@@ -1 +1 @@\n-"+middle+"\n+after\n"
+				default:
+					return mockRPCError("unexpected filtered capture cursor")
+				}
+				return map[string]any{"nextCursor": next, "files": []map[string]any{{"absolutePath": "/tmp/ws/repeated.go", "changeIds": []string{id}, "status": "M", "unifiedDiff": patch}}}
+			}
+			if params.Cursor != "2:0" {
+				return mockRPCError("expected a snapshot-pinned endpoint diff, not intermediate patches")
+			}
+			return jsontext.Value(`{"files":[{"absolutePath":"/tmp/ws/repeated.go","changeIds":["amber1","amber2"],"status":"M","unifiedDiff":"@@ -1 +1 @@\n-before\n+after\n"}]}`)
+		}
+		if !params.PerCapture {
+			return mockRPCError("expected per-capture page")
+		}
+		if params.Catalog {
 			started.Do(func() { close(reviewStarted) })
 			select {
 			case <-releaseReview:
 			case <-ctx.Done():
 				return mockRPCError("test canceled")
 			}
+			return jsontext.Value(`{"changes":[{"changeId":"amber1","sequence":1,"threadId":"thr-main"},{"changeId":"amber2","sequence":2,"threadId":"thr-main","authorThreadId":"worker"}],"files":[
+				{"path":"main.go","absolutePath":"/tmp/ws/main.go","changeIds":["amber1"],"status":"M","catalogState":{"before":"old","after":"hash"}},
+				{"absolutePath":"/tmp/ws/repeated.go","changeIds":["amber1"],"status":"M","catalogState":{"before":"before","after":"intermediate"}},
+				{"absolutePath":"/tmp/ws/repeated.go","changeIds":["amber2"],"status":"M","catalogState":{"before":"intermediate","after":"after"}}
+			]}`)
+		}
+		if !slices.Equal(params.Paths, []string{"/tmp/ws/main.go"}) {
+			return mockRPCError("expected selected file")
+		}
+		switch params.Cursor {
+		case "1:0":
 			return map[string]any{
 				"nextCursor": "1:0:20",
 				"files": []map[string]any{{"path": "main.go", "absolutePath": "/tmp/ws/main.go",
@@ -840,10 +880,37 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 	event := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.Review != nil
 	})
-	if review := event.Frame.Review; len(review.Files) != 1 ||
-		len(review.Files[0].Chunks) != 1 || review.Files[0].Chunks[0].Review.Diff != "@@ -1 +1 @@\n-old\n+new\n" {
-		t.Fatalf("expected one reassembled capture: %+v", review)
+	review := event.Frame.Review
+	if len(review.Files) != 2 || len(review.Files[0].Chunks) != 1 {
+		t.Fatalf("missing catalog file: %+v", review)
 	}
+	chunk := review.Files[0].Chunks[0]
+	if !chunk.Deferred || chunk.Catalog.After != "hash" || chunk.Review.Diff != "" {
+		t.Fatalf("catalog did not publish blob-free: %+v", chunk)
+	}
+	req := changes.FileRequest{Thread: "thr-main", Revision: review.Revision, Key: review.Files[0].Key()}
+	// A read-only command completed while this file request was queued.
+	conn.refreshChanges("thr-main", review.Revision+1)
+	res, err := conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
+	if err != nil || len(res.ReviewPatch.Captures) != 1 || res.ReviewPatch.Captures[0].Review.Diff != "@@ -1 +1 @@\n-old\n+new\n" {
+		t.Fatalf("selected file did not reassemble: %+v err=%v", res, err)
+	}
+	req.Key = review.Files[1].Key()
+	res, err = conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
+	if err != nil || res.ReviewPatch.Net == nil || res.ReviewPatch.Net.Diff != "@@ -1 +1 @@\n-before\n+after\n" {
+		t.Fatalf("selected multi-edit file did not load its endpoint patch: %+v err=%v", res, err)
+	}
+
+	req.Caller = "worker"
+	res, err = conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered := res.ReviewPatch.Composed
+	if filtered == nil || filtered.Baseline != 1 || len(filtered.Origins) != 1 || filtered.Origins[0].Caller != "worker" || len(filtered.Chunks) != 1 || !strings.Contains(filtered.Chunks[0].Review.Diff, "-before\n+after\n") {
+		t.Fatalf("caller diff lost family baseline: %+v", filtered)
+	}
+
 	mock.mu.Lock()
 	mock.overrides["thread/changes/read"] = func(jsontext.Value) any {
 		return mockRPCError("saved history unavailable")
@@ -907,7 +974,7 @@ func TestDirectNativeReadChangesMergesOriginPathsAcrossPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	resp, err := conn.readChanges(ctx, "thr-main", nil)
+	resp, err := conn.readChangePages(ctx, map[string]any{"threadId": "thr-main", "perCapture": true, "limit": 100})
 	if err != nil {
 		t.Fatalf("readChanges failed: %v", err)
 	}
@@ -1645,6 +1712,42 @@ func TestDirectNativeCommandDetailsFollowNativeExit(t *testing.T) {
 func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "app-server.sock")
 	mock := startMockNativeAppServer(t, socket)
+	// A metadata query must not carry the patch body. A path/operation query
+	// returns the original even when the family catalog has changed.
+	seen := make(chan string, 4)
+	mock.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var p struct {
+			ThreadID         string   `json:"threadId"`
+			ItemID           string   `json:"itemId"`
+			ReceiptItemIDs   []string `json:"receiptItemIds"`
+			Paths            []string `json:"paths"`
+			IncludeExternal  bool     `json:"includeExternal"`
+			IncludeEphemeral bool     `json:"includeEphemeral"`
+			PerCapture       bool     `json:"perCapture"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return mockRPCError("bad change request")
+		}
+		if p.ThreadID != "thr-main" || !p.IncludeExternal || !p.IncludeEphemeral {
+			return map[string]any{}
+		}
+		origin := map[string]any{"changeId": "amber1", "sequence": 1, "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "Shell", "workspace": "/tmp/ws"}
+		paths := []string{"/tmp/ws/main.go", "/external/note.txt", "/tmp/scratch.txt"}
+		scopes := []string{"workspace", "external", "ephemeral"}
+		var files []map[string]any
+		for i, path := range paths {
+			f := map[string]any{"path": path, "absolutePath": path, "scope": scopes[i], "status": "M", "changeIds": []string{"amber1"}, "additions": 2, "deletions": 1}
+			switch {
+			case slices.Equal(p.ReceiptItemIDs, []string{"captured-command"}):
+				files = append(files, f)
+			case p.ItemID == "captured-command" && p.PerCapture && slices.Equal(p.Paths, []string{path}):
+				f["unifiedDiff"] = "@@ -1 +1,2 @@\n-old\n+original\n+more\n"
+				seen <- path
+				files = append(files, f)
+			}
+		}
+		return map[string]any{"changes": []map[string]any{origin}, "files": files}
+	}
 	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1665,7 +1768,7 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 	})
 	entry := ev.Frame.Main.Entries[0]
 	rows := entry.Values[0].Changes
-	if len(rows) != 1 || rows[0].Label != "main.go" || rows[0].Added != 2 ||
+	if len(rows) != 2 || rows[1].Label != "2 external files" || rows[1].Note != "mchanges amber1 --summary" || rows[0].Label != "main.go" || rows[0].Added != 2 ||
 		rows[0].Removed != 1 || rows[0].Note != "Shell · amber1" {
 		t.Fatalf("native execution did not retain its captured edit: %+v", rows)
 	}
@@ -1673,11 +1776,40 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	details := conn.details
-	if len(details.View.Pages) != 2 || details.Output == nil ||
+	if len(details.View.Pages) != 4 || details.Output == nil ||
 		!slices.Equal(details.Output.View.Lines, []string{"updated", "then failed"}) ||
-		!strings.Contains(details.View.Pages[1].Code, "+more") ||
+		!details.View.Pages[1].PatchPending || details.View.Pages[1].Code != "" ||
 		details.View.Pages[1].Path != "/tmp/ws/main.go" {
 		t.Fatalf("Details did not preserve one retained output and the actual edit: %+v", details)
+	}
+	select {
+	case path := <-seen:
+		t.Fatalf("fetched %s before opening its patch", path)
+	default:
+	}
+	for i, path := range []string{"/tmp/ws/main.go", "/external/note.txt", "/tmp/scratch.txt"} {
+		page := details.View.Pages[1+i]
+		req := sessionpresentation.DetailOutputRequest{ID: details.View.ID, Page: page.ID, Version: page.OutputVersion}
+		if _, err := conn.Send(t.Context(), sessionapi.NativeTarget{}, sessionapi.NativeOperation{DetailOutput: &req}); err != nil {
+			t.Fatal(err)
+		}
+		ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+			d := ev.Frame.Details
+			return d != nil && d.View.ID == req.ID && !d.View.Pages[1+i].PatchPending
+		})
+		details = ev.Frame.Details
+		got := details.View.Pages[1+i]
+		doc := (&terminalview.Painter{}).DetailDocument(got.DetailPage, nil, nil, 80, -1)
+		var rendered []string
+		for _, line := range doc.Lines {
+			rendered = append(rendered, strings.TrimSpace(ansi.Strip(line.Text)))
+		}
+		if !slices.Contains(rendered, "+original") || !slices.Contains(rendered, "+more") || got.Path != path || <-seen != path {
+			t.Fatalf("wrong original patch for %s: %q", path, rendered)
+		}
+		if i > 0 && !details.View.Pages[i].PatchPending {
+			t.Fatal("changing tabs retained the previous patch")
+		}
 	}
 }
 
@@ -1696,25 +1828,26 @@ func TestDirectNativeEditReceiptWithUnavailableSavedDiff(t *testing.T) {
 			"files":   []map[string]any{{"path": "main.go", "changeIds": []string{"amber1"}, "additions": 2, "deletions": 1}},
 		}
 	}
-	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, nil, "", "")
+	mock.overrides["thread/resume"] = func(jsontext.Value) any {
+		return map[string]any{"thread": map[string]any{"id": "thr-main", "cwd": "/tmp/ws",
+			"turns": []map[string]any{{"id": "turn-1", "status": "completed", "items": []map[string]any{{
+				"type": "commandExecution", "id": "captured-command", "command": "update main.go", "status": "failed", "exitCode": 1,
+			}}}},
+		}}
+	}
+	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, nil, "thr-main", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	mock.send(t, map[string]any{
-		"jsonrpc": "2.0", "method": "item/completed",
-		"params": map[string]any{
-			"threadId": "thr-main", "turnId": "turn-1",
-			"item": map[string]any{"type": "commandExecution", "id": "captured-command",
-				"command": "update main.go", "status": "failed", "exitCode": 1,
-				"aggregatedOutput": "updated\nthen failed\n"},
-		},
-	})
 	ev := awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool {
 		return event.Frame.Review != nil && event.Frame.Review.Failure != "" && event.Frame.Main != nil && len(event.Frame.Main.Entries) > 0 &&
 			len(event.Frame.Main.Entries[0].Values[0].Changes) > 0
 	})
 	entry := ev.Frame.Main.Entries[0]
+	if !entry.Restored {
+		t.Fatal("expected restored Activity")
+	}
 	rows := entry.Values[0].Changes
 	if len(rows) != 1 || rows[0].Label != "main.go" || rows[0].Added != 2 ||
 		rows[0].Removed != 1 || rows[0].Note != "Shell · amber1" {

@@ -268,7 +268,12 @@ git diff rust-v0.173.0 HEAD
   filtered path list is returned when it fits; oversized captures return
   paths per page.
   `callerCountsOnly` returns composed per-author counts without patches,
-  paths, or capture rows.
+  paths, or capture rows. The response also reports the workspace net total
+  across callers, or unknown counts for an incomplete chain.
+  Per-capture catalog pages expose before/after content identities, scope,
+  coverage, and page-local provenance without opening blobs or computing line
+  counts. Composed and per-capture reads can filter absolute paths, including move
+  sources, to load a selected patch independently of other captured files.
   `receiptItemIds` returns per-capture file metadata and counts without patch
   text for the requested command items in the selected thread. External and
   ephemeral receipt metadata are available with the corresponding scope flags.

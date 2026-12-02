@@ -129,10 +129,12 @@ func (c *Pane) Key(input string) bool {
 	case 'p':
 		c.stepFile(-1)
 	case '[', ']':
+		jumped := false
 		if key == ']' {
 			for _, at := range c.rendering.Hunks {
 				if at > c.offset {
 					c.view.JumpTo(c.rendering, at)
+					jumped = true
 					break
 				}
 			}
@@ -140,8 +142,17 @@ func (c *Pane) Key(input string) bool {
 			for _, at := range slices.Backward(c.rendering.Hunks) {
 				if at < c.offset {
 					c.view.JumpTo(c.rendering, at)
+					jumped = true
 					break
 				}
+			}
+		}
+		if c.catalog && !jumped {
+			if key == ']' && c.view.Selected+1 < len(c.view.Files) {
+				c.stepFile(1)
+			}
+			if key == '[' && c.view.Selected > 0 {
+				c.stepFile(-1)
 			}
 		}
 
@@ -248,6 +259,18 @@ func (c *Pane) callerDots() []string {
 func (c *Pane) scroll(key byte) bool {
 	if key == 'r' {
 		return false
+	}
+	if c.catalog && len(c.navigation.Matches) > 0 && (key == 'g' || key == 'G') {
+		pos := 0
+		if key == 'G' {
+			pos = len(c.navigation.Matches) - 1
+		}
+		c.view.Open(c.navigation.Matches[pos])
+		if key == 'G' {
+			c.view.Scroll[c.view.Files[c.view.Selected].Key()] = int(^uint(0)>>1) / 2
+		}
+		c.dirty = true
+		return true
 	}
 	total := len(c.lines) + 1
 	next, _, ok := terminalui.PaneScroll(key, c.offset, c.rows, total)

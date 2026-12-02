@@ -60,6 +60,9 @@ func CallerCounts(files []File) map[string]diffmodel.Counts {
 }
 
 func addCallerCounts(counts map[string]diffmodel.Counts, chunk Chunk) {
+	if chunk.Deferred {
+		return
+	}
 	added, removed := chunk.Review.LineCounts()
 	if added < 0 || removed < 0 || !projectCapture(chunk) {
 		return

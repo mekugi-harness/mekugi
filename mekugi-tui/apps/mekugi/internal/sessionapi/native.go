@@ -90,6 +90,7 @@ func (e NativeEvent) Target() NativeTarget {
 // NativeOperation uses existing semantic intents, not terminal keys. Exactly
 // one operation is admitted by transport; its owner applies ordinary policy.
 type NativeOperation struct {
+	ReviewFile   *changes.FileRequest                     `json:"reviewFile,omitzero"`
 	StopProcess  *sessionpresentation.Process             `json:"stopProcess,omitzero"`
 	SaveDraft    *string                                  `json:"saveDraft,omitzero"`
 	Completion   *NativeEditorInput                       `json:"completion,omitzero"`

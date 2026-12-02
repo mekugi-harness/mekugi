@@ -88,34 +88,50 @@ func (r *Renderer) provenance(file presentation.File) string {
 // Rendering consumes the engine's validated rows. File and hunk offsets are
 // recorded as rows are emitted, never recovered from a subprocess's output.
 func (r *Renderer) Render(ctx context.Context, theme diffrender.Theme, files []presentation.File, workspace string, width int) (Render, error) {
+	count := 0
+	for _, f := range files {
+		if len(f.Chunks) > 0 {
+			count++
+		}
+	}
+	return r.renderFiles(ctx, theme, files, workspace, width, 0, count)
+}
+
+type sectionError struct {
+	index int
+	error
+}
+
+func (r *Renderer) renderFiles(ctx context.Context, theme diffrender.Theme, files []presentation.File, workspace string, width, fileNumber, fileCount int) (out Render, err error) {
+	section := 0
+	defer func() {
+		if err != nil {
+			err = &sectionError{section, err}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return Render{}, err
 	}
 	sourceBytes := 0
-	for _, file := range files {
+	for i, file := range files {
+		section = i
 		sourceBytes += len(file.Path)
 		for _, chunk := range file.Chunks {
 			sourceBytes += len(chunk.Review.Diff) + len(chunk.Status) + len(chunk.Review.BeforePath) + len(chunk.Review.AfterPath)
 		}
-	}
-	if sourceBytes > diffrender.MaxSourceBytes {
-		return Render{}, errors.New("live diff source exceeds 64 MiB; use mchanges with a narrower range")
+		if sourceBytes > diffrender.MaxSourceBytes {
+			return Render{}, errors.New("viewport exceeds the 64 MiB source limit")
+		}
 	}
 	render := Render{Starts: make([]int, len(files)), Counts: make([]diffmodel.Counts, len(files))}
 	var source diffrender.LineSource
 	appendLine := func(line string, highlighted, continuation bool) error {
 		return render.Layout.AppendLine(ctx, theme, width, line, highlighted, continuation, source)
 	}
-	fileCount := 0
-	for _, file := range files {
-		if len(file.Chunks) > 0 {
-			fileCount++
-		}
-	}
-	fileNumber := 0
 	for i, file := range files {
+		section = i
 		render.Starts[i] = len(render.Lines)
 		if len(file.Chunks) == 0 {
 			continue
@@ -126,7 +142,7 @@ func (r *Renderer) Render(ctx context.Context, theme diffrender.Theme, files []p
 		pathLabel, beforePath := pathdisplay.ForWorkspace(workspace, file.Path), ""
 		incomplete := false
 		for _, chunk := range file.Chunks {
-			incomplete = incomplete || chunk.Review.Incomplete != ""
+			incomplete = incomplete || chunk.Review.Incomplete != "" || chunk.Deferred
 			added, removed := chunk.Review.LineCounts()
 			render.Counts[i].Added += added
 			render.Counts[i].Removed += removed

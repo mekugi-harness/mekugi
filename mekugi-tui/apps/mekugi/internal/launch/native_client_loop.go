@@ -21,6 +21,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	changeui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/terminalview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 	noticepresentation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/notifications/presentation"
@@ -174,6 +175,7 @@ type nativeClient struct {
 	completionReady        bool
 	completionCatalog      uint64
 	detailHydrating        bool
+	reviewHydrating        bool
 	detailNav              transcriptDetailNav
 	resumePaging           bool
 	localDetails           sessionpresentation.Details
@@ -367,6 +369,14 @@ func (c *nativeClient) run(ctx context.Context, stdin, stdout *os.File) error {
 					painted, err := c.renderer.render(ctx, stdout, now, mekugiVersion())
 					if err != nil {
 						return err
+					}
+					if painted.DiffPainted && !c.reviewHydrating {
+						if pane, ok := c.renderer.terminal.Auxiliary.(*changeui.Pane); ok {
+							if demand := pane.PatchDemand(c.event.Frame.View.Displayed.ID); demand != nil {
+								c.reviewHydrating = true
+								c.enqueue(sessionapi.NativeOperation{ReviewFile: demand}, nil, func(error) { c.reviewHydrating = false })
+							}
+						}
 					}
 					if len(painted.Demands) > 0 && !c.hydrating {
 						c.hydrating = true

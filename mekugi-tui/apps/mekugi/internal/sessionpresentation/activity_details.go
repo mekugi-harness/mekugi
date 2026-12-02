@@ -16,6 +16,7 @@ type DetailItem struct {
 	Process              *Process `json:",omitzero"`
 	OutputVersion        uint64
 	Retained, OutputLive bool
+	PatchPending         bool `json:",omitempty"`
 }
 
 type DetailView struct {

@@ -13,6 +13,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
+	changeui "github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/terminalview"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 )
 
@@ -89,7 +90,7 @@ func nativeCallLane(operation sessionapi.NativeOperation) int {
 		return nativeInputCall
 	case operation.Output != nil:
 		return nativeObservationCall
-	case operation.DetailOutput != nil || operation.Completion != nil:
+	case operation.DetailOutput != nil || operation.Completion != nil || operation.ReviewFile != nil:
 		return nativeAcquisitionCall
 	case operation.Receipt != nil:
 		return nativeReceiptCall
@@ -263,6 +264,12 @@ func (r *nativeClientRuntime) settle() {
 		c.requests[lane] = nil
 		if call.discard {
 			call.err = nil
+		}
+		if req := call.operation.ReviewFile; req != nil && !call.discard && req.Thread == c.event.Frame.View.Displayed.ID {
+			if pane, ok := c.renderer.terminal.Auxiliary.(*changeui.Pane); ok {
+				pane.ApplyPatch(*req, call.result.ReviewPatch, call.err)
+				call.err = nil // The file section reports its own acquisition failure.
+			}
 		}
 		if call.after != nil {
 			call.after(call.err)

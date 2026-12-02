@@ -97,6 +97,9 @@ func (c *ReviewComposition) ApplyWithHighlight(file ReviewFile, hidden, highligh
 		position := hunk.BeforeStart
 		var edit *reviewEdit
 		for _, row := range hunk.Rows {
+			// Regions and learned context outlive this capture. A short
+			// surviving line must not pin the whole source patch.
+			row.Text = strings.Clone(row.Text)
 			if row.Kind != '+' {
 				if known, ok := next.current[position]; ok && known != row.Text {
 					// Overlapping observations can retain the same transition twice.

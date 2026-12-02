@@ -16,7 +16,7 @@ func TestUISnapshotNativeAgentDiffStats(t *testing.T) {
 	f.server.mu.Lock()
 	f.server.overrides["thread/changes/read"] = func(params jsontext.Value) any {
 		if strings.Contains(string(params), "callerCountsOnly") {
-			return jsontext.Value(`{"callers":[{"threadId":"thr-worker","additions":0,"deletions":2},{"threadId":"thr-main","additions":2,"deletions":1}]}`)
+			return jsontext.Value(`{"fileCount":2,"totalAdditions":2,"totalDeletions":3,"callers":[{"threadId":"thr-worker","additions":0,"deletions":2},{"threadId":"thr-main","additions":2,"deletions":1}]}`)
 		}
 		return jsontext.Value(`{"threadId":"thr-main","workspace":"/tmp/ws",
 			"changes":[

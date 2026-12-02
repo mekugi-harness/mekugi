@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io;
+use std::path::Path;
 use std::path::PathBuf;
 
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ThreadChangeCallerCounts;
+use codex_app_server_protocol::ThreadChangeCatalogState;
 use codex_app_server_protocol::ThreadChangeFileDiff;
 use codex_app_server_protocol::ThreadChangeOrigin;
 use codex_app_server_protocol::ThreadChangesLiveParams;
@@ -18,11 +20,14 @@ use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeRecord;
 use codex_change_history::ComposedFileDiff;
 use codex_change_history::CoverageStatus;
+use codex_change_history::FileChangeKind;
 use codex_change_history::FileEvidence;
+use codex_change_history::FileState;
 use codex_change_history::captured_diff_files;
 use codex_change_history::captured_diff_range_by;
 use codex_change_history::captured_file_stats;
 use codex_change_history::compose_diff;
+use codex_change_history::compose_endpoint_diff;
 use codex_change_history::compose_file_stats;
 use codex_protocol::ThreadId;
 
@@ -132,6 +137,26 @@ fn read_changes(
     params: ThreadChangesReadParams,
     cursor: Option<(u64, usize, usize)>,
 ) -> Result<ThreadChangesReadResponse, JSONRPCErrorError> {
+    if params.catalog_only && !params.per_capture {
+        return Err(invalid_request("catalogOnly requires a per-capture review"));
+    }
+    if (params.catalog_only || params.paths.is_some())
+        && (params.caller_counts_only || params.receipt_item_ids.is_some())
+    {
+        return Err(invalid_request(
+            "catalogOnly and paths require a capture review",
+        ));
+    }
+    let selected_paths: Option<HashSet<&Path>> = params
+        .paths
+        .as_ref()
+        .map(|paths| paths.iter().map(Path::new).collect());
+    if selected_paths
+        .as_ref()
+        .is_some_and(|paths| paths.iter().any(|path| !path.is_absolute()))
+    {
+        return Err(invalid_request("capture paths must be absolute"));
+    }
     let read_error = |error| internal_error(format!("could not read captured edits: {error}"));
     let mut response = ThreadChangesReadResponse {
         thread_id: params.thread_id,
@@ -143,8 +168,8 @@ fn read_changes(
         next_cursor: None,
         incomplete: false,
         callers: Vec::new(),
-        total_additions: 0,
-        total_deletions: 0,
+        total_additions: if params.catalog_only { -1 } else { 0 },
+        total_deletions: if params.catalog_only { -1 } else { 0 },
     };
     match std::fs::metadata(&dir) {
         Ok(_) => {}
@@ -163,16 +188,24 @@ fn read_changes(
         .receipt_item_ids
         .as_ref()
         .map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
-    let receipts = receipt_ids.is_some();
-    let capture_page = if receipts {
+    let mode = if params.catalog_only {
+        CapturePageMode::Catalog
+    } else if receipt_ids.is_some() {
+        CapturePageMode::Receipts
+    } else {
+        CapturePageMode::Patches
+    };
+    let capture_page = if mode != CapturePageMode::Patches {
         Some(params.limit.unwrap_or(100))
     } else {
         params.limit.filter(|_| params.per_capture)
     };
-    if patch_offset != 0 && (receipts || capture_page.is_none()) {
+    if patch_offset != 0 && (mode != CapturePageMode::Patches || capture_page.is_none()) {
         return Err(invalid_request("invalid captured edit cursor"));
     }
-    let include_external = params.include_external.unwrap_or(!receipts);
+    let include_external = params
+        .include_external
+        .unwrap_or(mode == CapturePageMode::Patches);
     let include_ephemeral = params.include_ephemeral.unwrap_or(false);
     let ids: Vec<_> = entries
         .into_iter()
@@ -201,8 +234,18 @@ fn read_changes(
         if record.is_retained_vcs_diagnostic() {
             return false;
         }
+        if params.item_id.is_none() && (params.catalog_only || selected_paths.is_some()) {
+            codex_change_history::normalize_review_moves(record);
+        }
         record.files.retain(|file| {
             !file.is_binary()
+                && selected_paths.as_ref().is_none_or(|paths| {
+                    paths.contains(file.abs_path.as_path())
+                        || (params.item_id.is_none()
+                            && file.moved_from.as_ref().is_some_and(|from| {
+                                paths.contains(record.metadata.workspace_root.join(from).as_path())
+                            }))
+                })
                 && match file.scope {
                     codex_change_history::ChangeScope::Workspace => true,
                     codex_change_history::ChangeScope::External => include_external,
@@ -215,17 +258,29 @@ fn read_changes(
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
     if params.caller_counts_only {
+        let totals =
+            codex_change_history::workspace_line_totals(&store, &records).map_err(read_error)?;
+        response.file_count = totals.files as u32;
+        response.incomplete = totals.incomplete;
+        (response.total_additions, response.total_deletions) = if totals.incomplete {
+            (-1, -1)
+        } else {
+            (totals.additions as i64, totals.deletions as i64)
+        };
         response.callers = caller_counts(&store, records)?;
         return Ok(response);
     }
     if let Some(limit) = capture_page {
+        if selected_paths.is_none() || params.catalog_only {
+            records.reverse();
+        }
         read_capture_page(
             &store,
             &records,
             &mut response,
             (sequence, offset, patch_offset),
-            limit.clamp(1, 100) as usize,
-            receipts,
+            limit.clamp(1, if params.catalog_only { 4096 } else { 100 }) as usize,
+            mode,
         )?;
         return Ok(response);
     }
@@ -238,7 +293,12 @@ fn read_changes(
             composed.extend(effects);
         }
     } else {
-        composed = compose_diff(&store, &records, &[]).map_err(read_error)?;
+        composed = if selected_paths.is_some() {
+            compose_endpoint_diff(&store, &records)
+        } else {
+            compose_diff(&store, &records, &[])
+        }
+        .map_err(read_error)?;
         let sequence_by_id: BTreeMap<_, _> = records
             .iter()
             .map(|record| (&record.id, record.sequence))
@@ -286,7 +346,8 @@ fn read_changes(
         response.files.push(wire_file(diff));
     }
     let all_origins = params.limit.is_none() && cursor.is_none();
-    let caller_index = cursor.is_none() && !separate && params.item_id.is_none();
+    let caller_index =
+        cursor.is_none() && !separate && params.item_id.is_none() && selected_paths.is_none();
     for record in &records {
         let show = all_origins || page_ids.contains(&record.id);
         if show {
@@ -364,6 +425,7 @@ fn bound_review_page(
 fn wire_file(diff: ComposedFileDiff) -> ThreadChangeFileDiff {
     let stats = diff.stats;
     ThreadChangeFileDiff {
+        catalog_state: None,
         path: stats.rel_path,
         absolute_path: stats.abs_path.display().to_string(),
         change_ids: stats
@@ -434,7 +496,25 @@ fn json_encoded_len<T: serde::Serialize>(value: &T) -> Option<usize> {
     Some(usize::MAX - counter.0)
 }
 
-fn estimate_file_metadata_json_len(record: &ChangeRecord, files: &[&FileEvidence]) -> usize {
+#[derive(PartialEq, Eq)]
+enum CapturePageMode {
+    Patches,
+    Receipts,
+    Catalog,
+}
+
+fn snapshot_identity(state: &FileState) -> Option<String> {
+    match state {
+        FileState::Missing => None,
+        FileState::Present { blob_hash, .. } => Some(blob_hash.clone()),
+    }
+}
+
+fn capture_metadata(
+    record: &ChangeRecord,
+    files: &[&FileEvidence],
+    mode: &CapturePageMode,
+) -> ThreadChangeFileDiff {
     let first = files[0];
     let coverage_notes = files
         .iter()
@@ -448,22 +528,29 @@ fn estimate_file_metadata_json_len(record: &ChangeRecord, files: &[&FileEvidence
             }
         })
         .collect();
-    let probe = ThreadChangeFileDiff {
+    ThreadChangeFileDiff {
+        catalog_state: (*mode == CapturePageMode::Catalog).then(|| ThreadChangeCatalogState {
+            before: snapshot_identity(&first.before),
+            after: snapshot_identity(&first.after),
+        }),
         path: first.rel_path.clone(),
         absolute_path: first.abs_path.display().to_string(),
         change_ids: vec![record.id.to_string()],
         moved_from: first.moved_from.clone(),
-        status: "R".to_string(),
+        status: match first.kind {
+            FileChangeKind::Add => "A",
+            FileChangeKind::Modify => "M",
+            FileChangeKind::Delete => "D",
+            FileChangeKind::Move { .. } => "R",
+        }
+        .to_string(),
         unified_diff: String::new(),
-        additions: i64::MAX,
-        deletions: i64::MAX,
+        additions: -1,
+        deletions: -1,
         is_binary: false,
         coverage_notes,
         scope: first.scope.as_str().to_string(),
-    };
-    json_encoded_len(&probe)
-        .unwrap_or(usize::MAX)
-        .saturating_add(64)
+    }
 }
 
 fn read_capture_page(
@@ -472,12 +559,11 @@ fn read_capture_page(
     response: &mut ThreadChangesReadResponse,
     cursor: (u64, usize, usize),
     limit: usize,
-    receipts: bool,
+    mode: CapturePageMode,
 ) -> Result<(), JSONRPCErrorError> {
     let (sequence, offset, patch_offset) = cursor;
     let captured_files: Vec<_> = records
         .iter()
-        .rev()
         .flat_map(|record| captured_diff_files(record).map(move |files| (record, files)))
         .collect();
     response.file_count = captured_files.len() as u32;
@@ -500,35 +586,43 @@ fn read_capture_page(
             .last()
             .filter(|previous| previous.change_id == record.id.as_str())
             .is_none();
-        let file_meta_reserve = estimate_file_metadata_json_len(record, &files);
-        let (origin, origin_is_full, origin_cost) = if need_origin {
-            let full = wire_origin(record, origin_paths(record));
-            let full_cost = json_encoded_len(&full).unwrap_or(usize::MAX);
-            if full_cost
-                .saturating_add(file_meta_reserve)
-                .saturating_add(64)
-                <= budget.0
-            {
-                (Some(full), true, full_cost)
-            } else if response.files.is_empty() {
-                // If a capture's complete path list alone exceeds the page budget on a fresh
-                // page, fall back to per-page paths so Saved Diff can still paginate and
-                // clients can merge origin.paths across pages.
-                let minimal = wire_origin(record, vec![files[0].rel_path.clone()]);
-                let minimal_cost = json_encoded_len(&minimal).unwrap_or(usize::MAX);
-                (Some(minimal), false, minimal_cost)
+        let metadata = capture_metadata(record, &files, &mode);
+        let file_meta_reserve = json_encoded_len(&metadata)
+            .unwrap_or(usize::MAX)
+            .saturating_add(64);
+        let (origin, origin_is_full, origin_cost) =
+            if need_origin && mode == CapturePageMode::Catalog {
+                let origin = wire_origin(record, vec![metadata.path.clone()]);
+                let cost = json_encoded_len(&origin).unwrap_or(usize::MAX);
+                (Some(origin), false, cost)
+            } else if need_origin {
+                let full = wire_origin(record, origin_paths(record));
+                let full_cost = json_encoded_len(&full).unwrap_or(usize::MAX);
+                if full_cost
+                    .saturating_add(file_meta_reserve)
+                    .saturating_add(64)
+                    <= budget.0
+                {
+                    (Some(full), true, full_cost)
+                } else if response.files.is_empty() {
+                    // If a capture's complete path list alone exceeds the page budget on a fresh
+                    // page, fall back to per-page paths so Saved Diff can still paginate and
+                    // clients can merge origin.paths across pages.
+                    let minimal = wire_origin(record, vec![files[0].rel_path.clone()]);
+                    let minimal_cost = json_encoded_len(&minimal).unwrap_or(usize::MAX);
+                    (Some(minimal), false, minimal_cost)
+                } else {
+                    response.next_cursor = Some(format_capture_cursor(sequence, index, start));
+                    break;
+                }
             } else {
-                response.next_cursor = Some(format_capture_cursor(sequence, index, start));
-                break;
-            }
-        } else {
-            let path_cost = if last_origin_is_full {
-                0
-            } else {
-                json_encoded_len(&files[0].rel_path).unwrap_or(usize::MAX) + 2
+                let path_cost = if last_origin_is_full {
+                    0
+                } else {
+                    json_encoded_len(&files[0].rel_path).unwrap_or(usize::MAX) + 2
+                };
+                (None, last_origin_is_full, path_cost)
             };
-            (None, last_origin_is_full, path_cost)
-        };
         let Some(available_diff_budget) = budget
             .0
             .checked_sub(origin_cost.saturating_add(file_meta_reserve))
@@ -545,35 +639,38 @@ fn read_capture_page(
             response.next_cursor = Some(format_capture_cursor(sequence, index, start));
             break;
         }
-        let capture = if receipts {
-            captured_file_stats(store, record, &files).map(|stats| {
-                stats.map(|stats| {
-                    (
-                        ComposedFileDiff {
-                            stats,
-                            unified_diff: String::new(),
-                        },
-                        None,
-                    )
-                })
-            })
-        } else {
-            captured_diff_range_by(
-                store,
-                record,
-                &files,
-                start,
-                available_diff_budget,
-                json_escaped_char_len,
-            )
-        };
-        let Some((diff, next_patch)) = capture
-            .map_err(|error| internal_error(format!("could not read captured edits: {error}")))?
-        else {
-            return Err(invalid_request("invalid captured edit cursor"));
+        let (file, next_patch) = match mode {
+            CapturePageMode::Catalog => (metadata, None),
+            CapturePageMode::Receipts => {
+                let stats = captured_file_stats(store, record, &files)
+                    .map_err(|error| {
+                        internal_error(format!("could not read captured edits: {error}"))
+                    })?
+                    .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
+                (
+                    wire_file(ComposedFileDiff {
+                        stats,
+                        unified_diff: String::new(),
+                    }),
+                    None,
+                )
+            }
+            CapturePageMode::Patches => {
+                let (diff, next) = captured_diff_range_by(
+                    store,
+                    record,
+                    &files,
+                    start,
+                    available_diff_budget,
+                    json_escaped_char_len,
+                )
+                .map_err(|error| internal_error(format!("could not read captured edits: {error}")))?
+                .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
+                (wire_file(diff), next)
+            }
         };
         if next_patch.is_some()
-            && diff.unified_diff.len() < CAPTURE_PATCH_BYTES
+            && file.unified_diff.len() < CAPTURE_PATCH_BYTES
             && !response.files.is_empty()
         {
             // Avoid splitting a small or escape-heavy file at the tail of a non-empty page
@@ -581,12 +678,11 @@ fn read_capture_page(
             response.next_cursor = Some(format_capture_cursor(sequence, index, start));
             break;
         }
-        if next_patch.is_some() && diff.unified_diff.is_empty() {
+        if next_patch.is_some() && file.unified_diff.is_empty() {
             return Err(invalid_request(
                 "captured edit metadata exceeds the response limit",
             ));
         }
-        let file = wire_file(diff);
         let mut next_budget = budget;
         // Reserve punctuation as well as the encoded file and its origin.
         let encoded = match origin.as_ref() {
@@ -609,12 +705,13 @@ fn read_capture_page(
             last_origin_is_full = origin_is_full;
         } else if !last_origin_is_full
             && let Some(previous) = response.changes.last_mut()
-            && !previous.paths.iter().any(|path| path == &file.path)
+            && (mode == CapturePageMode::Catalog
+                || !previous.paths.iter().any(|path| path == &file.path))
         {
             previous.paths.push(file.path.clone());
         }
         response.incomplete |= !file.coverage_notes.is_empty();
-        if start == 0 {
+        if start == 0 && mode != CapturePageMode::Catalog {
             response.total_additions += file.additions;
             response.total_deletions += file.deletions;
         }

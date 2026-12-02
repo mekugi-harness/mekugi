@@ -2811,6 +2811,13 @@ pub struct ThreadChangesReadParams {
     /// Return individual captures, rather than composing them by file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub per_capture: bool,
+    /// In perCapture reads, return endpoint identities without opening snapshot blobs.
+    /// Catalog rows omit patches; their line counts and page line totals are -1 (not computed).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_only: bool,
+    /// Exact absolute capture destinations or move sources to include in this review.
+    #[ts(optional = nullable)]
+    pub paths: Option<Vec<String>>,
     /// Page size for composed files. Omit to read a complete review.
     #[ts(optional = nullable)]
     pub limit: Option<u32>,
@@ -2847,7 +2854,20 @@ pub struct ThreadChangeOrigin {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct ThreadChangeCatalogState {
+    /// Opaque content identity; null means the captured endpoint did not exist.
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct ThreadChangeFileDiff {
+    /// Present only on catalog reads; no snapshot content was read to produce this row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub catalog_state: Option<ThreadChangeCatalogState>,
     pub path: String,
     pub absolute_path: String,
     pub change_ids: Vec<String>,

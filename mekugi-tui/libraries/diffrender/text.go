@@ -37,12 +37,14 @@ func Header(text string, width int, counts diffmodel.Counts, theme Theme) string
 
 const MaxSourceBytes = 64 << 20
 
+var errDecorationLimit = errors.New("rendered diff exceeds 64 MiB")
+
 type Output struct{ strings.Builder }
 
 // WriteString bounds rendered output without per-token byte-slice allocation.
 func (b *Output) WriteString(s string) (int, error) {
 	if b.Len()+len(s) > MaxSourceBytes {
-		return 0, errors.New("rendered diff exceeds 64 MiB")
+		return 0, errDecorationLimit
 	}
 	return b.Builder.WriteString(s)
 }

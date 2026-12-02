@@ -34,7 +34,8 @@ type Value struct {
 	// Subsumed marks original work represented by a later operation, such as staging before its commit.
 	Subsumed bool
 	// Effect rows belong beneath the preceding action in the same invocation.
-	Effect bool
+	Effect    bool
+	CaptureID string `json:",omitempty"` // Exact capture supplying a command Details patch.
 
 	// Output identifies the invocation aggregate (1), or a tracked segment (2+index).
 	// Zero has no retained output. The attached owner resolves it within Source.
