@@ -14,6 +14,8 @@ use ts_rs::TS;
 mod absolutize;
 mod system_aliases;
 
+pub use absolutize::lexically_normalize_path;
+
 /// A path that is guaranteed to be absolute and normalized (though it is not
 /// guaranteed to be canonicalized or exist on the filesystem).
 ///

@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 codex-change-history = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
 codex-utils-path-uri = { workspace = true }
 codex-utils-pty = { workspace = true }
 codex-utils-string = { workspace = true }

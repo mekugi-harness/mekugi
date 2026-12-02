@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 codex-change-history = { workspace = true }
+codex-shell-command = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

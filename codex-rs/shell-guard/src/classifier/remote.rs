@@ -45,7 +45,6 @@ fn in_list(list: &str, item: &str) -> bool {
 }
 
 struct Invocation<'a> {
-    globals: Vec<String>,
     command: &'a str,
     rest: &'a [String],
 }
@@ -57,20 +56,16 @@ fn scan_invocation<'a>(
     value_opts: &str,
     safe_flags: &str,
 ) -> Option<Invocation<'a>> {
-    let mut globals = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
         if in_list(value_opts, arg) {
-            let value = args.get(i + 1)?;
-            globals.push(arg.clone());
-            globals.push(value.clone());
+            args.get(i + 1)?;
             i += 2;
             continue;
         }
         if !arg.starts_with('-') || arg == "-" {
             return Some(Invocation {
-                globals,
                 command: arg.as_str(),
                 rest: &args[i + 1..],
             });
@@ -78,7 +73,6 @@ fn scan_invocation<'a>(
         if in_list(safe_flags, arg) {
             return None;
         }
-        globals.push(arg.clone());
         i += 1;
     }
     None
@@ -193,10 +187,16 @@ fn jj_writes(args: &[String]) -> bool {
 // Git classifier (built-ins, nested runners, alias expansion up to depth 8)
 // ---------------------------------------------------------------------------
 
-const GIT_VALUE_OPTS: &str =
-    "-C -c --git-dir --work-tree --namespace --config-env --super-prefix --attr-source";
-const GIT_SAFE_FLAGS: &str =
-    "--help -h --version -v --exec-path --html-path --man-path --info-path";
+const GIT_SAFE_FLAGS: &[&[u8]] = &[
+    b"--help",
+    b"-h",
+    b"--version",
+    b"-v",
+    b"--exec-path",
+    b"--html-path",
+    b"--man-path",
+    b"--info-path",
+];
 const GIT_PUSH_VALUE_OPTS: &[&str] = &[
     "--push-option",
     "--repo",
@@ -280,19 +280,20 @@ fn git_writes(args: &[String], lookup: Option<AliasLookup<'_>>, depth: usize) ->
     if depth > MAX_ALIAS_DEPTH {
         return true;
     }
-    let Some(inv) = scan_invocation(args, GIT_VALUE_OPTS, GIT_SAFE_FLAGS) else {
+    let Some(inv) = codex_shell_command::git_argv::scan_git_invocation(args, GIT_SAFE_FLAGS) else {
         return false;
     };
-    if inv.command == DYNAMIC {
+    let command = inv.command.as_str();
+    if command == DYNAMIC {
         return true;
     }
-    if inv.command == "push" {
+    if command == "push" {
         return git_push_writes(inv.rest);
     }
-    if has_help_flag(inv.rest) && !matches!(inv.command, "submodule" | "rebase" | "bisect") {
+    if has_help_flag(inv.rest) && !matches!(command, "submodule" | "rebase" | "bisect") {
         return false;
     }
-    match inv.command {
+    match command {
         "send-email" | "send-pack" => return !dry_run(inv.rest),
         "subtree" => return inv.rest.iter().any(|arg| arg == "push" || arg == DYNAMIC),
         "svn" => {
@@ -362,7 +363,8 @@ fn git_writes(args: &[String], lookup: Option<AliasLookup<'_>>, depth: usize) ->
         _ => {}
     }
 
-    let Some(expansion) = lookup.and_then(|f| f(&inv.globals, inv.command)) else {
+    let globals: Vec<String> = inv.globals.into_iter().cloned().collect();
+    let Some(expansion) = lookup.and_then(|f| f(&globals, command)) else {
         return true; // External git subcommand or unavailable alias lookup fails closed.
     };
     if let Some(shell_script) = expansion.strip_prefix('!') {
@@ -383,8 +385,8 @@ fn git_writes(args: &[String], lookup: Option<AliasLookup<'_>>, depth: usize) ->
     if words.is_empty() {
         return true;
     }
-    let mut expanded = Vec::with_capacity(inv.globals.len() + words.len() + inv.rest.len());
-    expanded.extend(inv.globals);
+    let mut expanded = Vec::with_capacity(globals.len() + words.len() + inv.rest.len());
+    expanded.extend(globals);
     expanded.extend(words);
     expanded.extend_from_slice(inv.rest);
     git_writes(&expanded, lookup, depth + 1)

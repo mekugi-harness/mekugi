@@ -13,25 +13,40 @@ use std::path::PathBuf;
 
 pub(super) fn absolutize(path: &Path) -> std::io::Result<PathBuf> {
     if path.is_absolute() {
-        return Ok(normalize_path(path));
+        return Ok(lexically_normalize_path(path));
     }
 
     Ok(absolutize_from(path, &std::env::current_dir()?))
 }
 
 pub(super) fn absolutize_from(path: &Path, base_path: &Path) -> PathBuf {
-    normalize_path(&path_with_base(path, base_path))
+    lexically_normalize_path(&path_with_base(path, base_path))
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
+/// Lexically normalizes `.` and `..` components without touching the filesystem.
+///
+/// For absolute paths, `..` above the root is clamped at the root. For relative
+/// paths, leading `..` components are preserved, and an empty result normalizes
+/// to `.`.
+pub fn lexically_normalize_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
+    let mut has_root_or_prefix = false;
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ if has_root_or_prefix => {}
+                _ => normalized.push(component.as_os_str()),
+            },
+            Component::Prefix(_) | Component::RootDir => {
+                has_root_or_prefix = true;
+                normalized.push(component.as_os_str());
             }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+            Component::Normal(_) => {
                 normalized.push(component.as_os_str());
             }
         }

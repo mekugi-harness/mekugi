@@ -37,37 +37,9 @@ pub fn open_nonblocking(path: &Path) -> io::Result<File> {
 
 /// Lexically clean a path like Go's `filepath.Clean` without touching the filesystem.
 pub fn clean_path(path: &str) -> String {
-    if path.is_empty() {
-        return ".".to_string();
-    }
-    let rooted = path.starts_with('/');
-    let mut stack: Vec<&str> = Vec::new();
-    for comp in path.split('/') {
-        match comp {
-            "" | "." => {}
-            ".." => {
-                if let Some(&last) = stack.last() {
-                    if last == ".." {
-                        stack.push("..");
-                    } else {
-                        stack.pop();
-                    }
-                } else if !rooted {
-                    stack.push("..");
-                }
-            }
-            part => stack.push(part),
-        }
-    }
-    if stack.is_empty() {
-        return if rooted {
-            "/".to_string()
-        } else {
-            ".".to_string()
-        };
-    }
-    let joined = stack.join("/");
-    if rooted { format!("/{joined}") } else { joined }
+    path_to_slash(&codex_utils_absolute_path::lexically_normalize_path(
+        Path::new(path),
+    ))
 }
 
 /// Convert a path to slash-separated UTF-8 representation.

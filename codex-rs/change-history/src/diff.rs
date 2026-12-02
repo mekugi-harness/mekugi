@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fmt::Write as _;
-use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -81,21 +80,7 @@ pub(crate) fn path_matches_filters(rel_path: &str, filters: &[String]) -> bool {
 }
 
 pub fn normalize_abs_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp.as_os_str());
-                }
-            }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                out.push(comp.as_os_str());
-            }
-        }
-    }
-    out
+    codex_utils_absolute_path::lexically_normalize_path(path)
 }
 
 /// Resolve user-supplied path_filters into exact normalized absolute paths,
