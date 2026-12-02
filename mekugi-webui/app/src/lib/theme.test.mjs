@@ -1,28 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks, stripTypeScriptTypes } from "node:module";
-import { test } from "node:test";
-import { compileModule } from "svelte/compiler";
-
-registerHooks({
-  load(url, context, nextLoad) {
-    if (!url.endsWith("/theme.svelte.ts")) return nextLoad(url, context);
-    return {
-      format: "module",
-      source: compileModule(stripTypeScriptTypes(readFileSync(new URL(url), "utf8")), {
-        filename: new URL(url).pathname,
-        generate: "client",
-      }).js.code,
-      shortCircuit: true,
-    };
-  },
-});
+import { afterAll, test } from "bun:test";
 
 let saved = null;
 let blocked = false;
 let changed;
 const media = { matches: false, addEventListener: (_name, listener) => (changed = listener) };
 globalThis.matchMedia = () => media;
+afterAll(() => {
+  delete globalThis.document;
+});
 globalThis.document = { documentElement: { dataset: {} } };
 globalThis.localStorage = {
   getItem: () => saved,

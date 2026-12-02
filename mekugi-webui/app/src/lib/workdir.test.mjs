@@ -1,9 +1,6 @@
+import { renderModules } from "../../test/render.mjs";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
-import { compile, compileModule } from "svelte/compiler";
-import { render } from "svelte/server";
 import {
   editWithin,
   normalizeWorkdir,
@@ -12,41 +9,12 @@ import {
   workdirGroups,
 } from "./workdir.ts";
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith("$lib/"))
-      specifier = new URL(specifier.slice(5), import.meta.url).href;
-    if (specifier.startsWith(".") || specifier.startsWith("file:")) {
-      const url = new URL(specifier, context.parentURL);
-      if (url.pathname.endsWith(".js") && !existsSync(url)) {
-        const source = new URL(url.href.replace(/\.js$/, ".ts"));
-        if (existsSync(source)) specifier = source.href;
-      } else if (!/\.(?:ts|mjs|js)$/.test(url.pathname)) {
-        const index = new URL(`${url.href}/index.ts`);
-        const source = new URL(`${url.href}.ts`);
-        if (existsSync(index)) specifier = index.href;
-        else if (existsSync(source)) specifier = source.href;
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-  load(url, context, nextLoad) {
-    if (url.endsWith(".svelte") || /\.svelte\.(?:ts|js)$/.test(url)) {
-      const source = readFileSync(new URL(url), "utf8");
-      const options = { filename: new URL(url).pathname, generate: "server" };
-      const result = url.endsWith(".svelte")
-        ? compile(source, options)
-        : compileModule(url.endsWith(".ts") ? stripTypeScriptTypes(source) : source, options);
-      return { format: "module", source: result.js.code, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
+const { load, render } = await renderModules();
 
 globalThis.location ??= new URL("http://localhost/");
 globalThis.addEventListener ??= () => {};
-const { default: Transcript } = await import("./Transcript.svelte");
-const { default: ValueRow } = await import("./ValueRow.svelte");
+const { default: Transcript } = await load("$lib/Transcript.svelte");
+const { default: ValueRow } = await load("$lib/ValueRow.svelte");
 
 const text = (html) => html.replace(/<!--[^]*?-->/g, "").replace(/<[^>]+>/g, "");
 

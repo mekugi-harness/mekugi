@@ -84,7 +84,7 @@ RUN set -eux; \
     rm -f /tmp/go.tar.gz; \
     /usr/local/go/bin/go version | grep -q "go${GO_VERSION}"
 
-# 3. Node.js LTS (required for Vite builds and node --test browser fixtures).
+# 3. Node.js LTS for interpreter and query fixtures.
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) nodearch="x64" ;; \

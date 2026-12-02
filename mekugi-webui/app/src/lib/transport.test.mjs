@@ -1,19 +1,5 @@
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { afterEach, test } from "node:test";
-
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (
-      specifier.startsWith("./") &&
-      context.parentURL?.includes("/app/src/lib/") &&
-      !/\.(?:ts|mjs|js)$/.test(specifier)
-    ) {
-      specifier += ".ts";
-    }
-    return nextResolve(specifier, context);
-  },
-});
 
 const { Connector, TransportError, endpointURL, parseSelection, selectionHash, unknownOutcome } =
   await import("./transport.ts");

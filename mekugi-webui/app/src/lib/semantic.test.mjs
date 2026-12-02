@@ -1,34 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
-import { compileModule } from "svelte/compiler";
-
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (
-      specifier.startsWith("./") &&
-      context.parentURL?.includes("/app/src/lib/") &&
-      !/\.(?:ts|mjs|js)$/.test(specifier)
-    ) {
-      specifier += ".ts";
-    }
-    return nextResolve(specifier, context);
-  },
-  load(url, context, nextLoad) {
-    if (url.endsWith(".svelte.ts")) {
-      return {
-        format: "module",
-        source: compileModule(stripTypeScriptTypes(readFileSync(new URL(url), "utf8")), {
-          filename: new URL(url).pathname,
-          generate: "client",
-        }).js.code,
-        shortCircuit: true,
-      };
-    }
-    return nextLoad(url, context);
-  },
-});
 
 globalThis.localStorage = {
   length: 0,

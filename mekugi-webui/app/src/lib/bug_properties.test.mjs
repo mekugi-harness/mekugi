@@ -1,20 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
-
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith(".") || specifier.startsWith("file:")) {
-      const url = new URL(specifier, context.parentURL);
-      if (!/\.(?:ts|mjs|js)$/.test(url.pathname)) {
-        const source = new URL(url.href + ".ts");
-        if (existsSync(source)) specifier = source.href;
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-});
 
 const {
   activeAttachments,

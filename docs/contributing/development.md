@@ -29,13 +29,11 @@ native diagnostics and exit status. Set `RTK=` for native Go package outcomes.
 `just build-binaries` and the release workflow include it. Plain `just build`
 builds and checks the Go workspace.
 Browser build and check recipes use **Bun 1.4.4+** on `PATH` to install pinned
-dependencies from `bun.lock` and run package scripts. Node.js remains required
-for the Vite build and browser binding tests.
+dependencies from `bun.lock` and run package scripts.
 `just webui-check` runs browser binding tests, `bun check` for TypeScript,
 `svelte-check` for Svelte script/template and CSS diagnostics, lint and formatting
-checks. Focused tests use `node --test` with
-the selected test file under
-`mekugi-webui/app/src/lib/`.
+checks. To run one file, use `bun test ./src/lib/theme.test.mjs` from
+`mekugi-webui/app/`.
 `just webui-fmt` formats the browser sources with `bun fmt`, using the existing
 `.oxfmtrc.json` configuration. The assets host returns 503 until assets are built.
 

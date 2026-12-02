@@ -1,52 +1,20 @@
+import { renderModules } from "../../test/render.mjs";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { registerHooks, stripTypeScriptTypes } from "node:module";
-import { test } from "node:test";
-import { compile, compileModule } from "svelte/compiler";
-import { render } from "svelte/server";
+import { expect, test } from "bun:test";
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith("$lib/"))
-      specifier = new URL(specifier.slice(5), import.meta.url).href;
-    if (specifier.startsWith(".") || specifier.startsWith("file:")) {
-      const url = new URL(specifier, context.parentURL);
-      if (url.pathname.endsWith(".js") && !existsSync(url)) {
-        const source = new URL(url.href.replace(/\.js$/, ".ts"));
-        if (existsSync(source)) specifier = source.href;
-      } else if (!/\.(?:ts|mjs|js)$/.test(url.pathname)) {
-        const index = new URL(`${url.href}/index.ts`);
-        const source = new URL(`${url.href}.ts`);
-        if (existsSync(index)) specifier = index.href;
-        else if (existsSync(source)) specifier = source.href;
-      }
-    }
-    return nextResolve(specifier, context);
-  },
-  load(url, context, nextLoad) {
-    if (url.endsWith(".svelte") || /\.svelte\.(?:ts|js)$/.test(url)) {
-      const source = readFileSync(new URL(url), "utf8");
-      const options = { filename: new URL(url).pathname, generate: "server" };
-      const result = url.endsWith(".svelte")
-        ? compile(source, options)
-        : compileModule(url.endsWith(".ts") ? stripTypeScriptTypes(source) : source, options);
-      return { format: "module", source: result.js.code, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
+const { load, render } = await renderModules();
 
 // The agent view follows the page address from the moment it loads.
 globalThis.location ??= new URL("http://localhost/");
 globalThis.addEventListener ??= () => {};
-const { default: EntryView } = await import("./EntryView.svelte");
-const { default: Transcript } = await import("./Transcript.svelte");
+const { default: EntryView } = await load("$lib/EntryView.svelte");
+const { default: Transcript } = await load("$lib/Transcript.svelte");
 const { commandValues, commandFileLookup, parseCommandLineRange, resolveCommandPath } =
-  await import("./command.ts");
-const { editEntryPaths, isEditEntry, isView, responseText } = await import("./kinds.ts");
-const { preferences } = await import("./preferences.svelte.ts");
-const { buildFeed, hookRunToEntry, itemToEntry, streams } = await import("./stream.svelte.ts");
-const { default: ValueRow } = await import("./ValueRow.svelte");
+  await load("$lib/command.ts");
+const { editEntryPaths, isEditEntry, isView, responseText } = await load("$lib/kinds.ts");
+const { preferences } = await load("$lib/preferences.svelte.ts");
+const { buildFeed, hookRunToEntry, itemToEntry, streams } = await load("$lib/stream.svelte.ts");
+const { default: ValueRow } = await load("$lib/ValueRow.svelte");
 
 const view = (values, kind = "tool") =>
   render(EntryView, {
@@ -58,18 +26,18 @@ const tags = (html, name) => html.split(`>${name}<`).length - 1;
 const text = (html) =>
   html.replace(/<!--[^]*?-->/g, "").replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, "");
 
-test("transcript shows approval independently of command completion", (t) => {
+test("transcript shows approval independently of command completion", () => {
   const rendered = ["pending", "approved", "approvedForSession", "denied", undefined].map(
     (approval) =>
       text(view([{ kind: "op", verb: "Run", code: "pwd", approval }]))
         .replace(/\s+/g, " ")
         .trim(),
   );
-  t.assert.snapshot(rendered);
+  expect(rendered).toMatchSnapshot();
 });
 
-test("roster renders the current action and edit counts for each agent", async (t) => {
-  const { default: Roster } = await import("./Roster.svelte");
+test("roster renders the current action and edit counts for each agent", async () => {
+  const { default: Roster } = await load("$lib/Roster.svelte");
   const agents = ["parser", "tests"].map((label, index) => ({
     thread: `child-${index}`,
     name: `/root/${label}`,
@@ -87,17 +55,17 @@ test("roster renders the current action and edit counts for each agent", async (
       onselect() {},
     },
   }).body;
-  t.assert.snapshot(
+  expect(
     Array.from(html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g), ([, row]) =>
       text(row).replace(/\s+/g, " ").trim(),
     ),
-  );
+  ).toMatchSnapshot();
 });
 
-test("sidebar shows machine restart and exhausted recovery states", async (t) => {
+test("sidebar shows machine restart and exhausted recovery states", async () => {
   globalThis.matchMedia ??= () => ({ matches: true, addEventListener() {} });
-  const { default: App } = await import("../App.svelte");
-  const { hub, Machine } = await import("./hub.svelte.ts");
+  const { default: App } = await load("/src/App.svelte");
+  const { hub, Machine } = await load("$lib/hub.svelte.ts");
   const machine = new Machine("Build machine", "https://machine.example", "fixture", "build");
   const previous = hub.machines;
   hub.machines = [machine];
@@ -109,7 +77,7 @@ test("sidebar shows machine restart and exhausted recovery states", async (t) =>
         .replace(/<!--[^]*?-->/g, "");
       return sidebar.match(/<p[^>]*>[^<]*<\/p>/)?.[0];
     });
-    t.assert.snapshot(rendered);
+    expect(rendered).toMatchSnapshot();
   } finally {
     hub.machines = previous;
     machine.close();
@@ -476,7 +444,7 @@ test("native collaboration uses published lifecycle, all recipients, and reporte
   assert.equal(feed.entries[1].traffic.detail, "Reply delivered");
 });
 
-test("native collaboration and reset outcomes render in the transcript", (t) => {
+test("native collaboration and reset outcomes render in the transcript", () => {
   const items = [
     {
       type: "collabAgentToolCall",
@@ -574,7 +542,7 @@ test("native collaboration and reset outcomes render in the transcript", (t) => 
     }).body;
     return text(body).replace(/\s+/g, " ").trim();
   });
-  t.assert.snapshot(rendered);
+  expect(rendered).toMatchSnapshot();
 });
 
 test("actual mailbox delivery shows the named participants and the authored reply", () => {
