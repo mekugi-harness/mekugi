@@ -28,6 +28,24 @@
       ],
       "type": "object"
     },
+    "ThreadChangeCatalogState": {
+      "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "description": "Opaque content identity; null means the captured endpoint did not exist.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ThreadChangeFileDiff": {
       "properties": {
         "absolutePath": {
@@ -36,6 +54,17 @@
         "additions": {
           "format": "int64",
           "type": "integer"
+        },
+        "catalogState": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadChangeCatalogState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present only on catalog reads; no snapshot content was read to produce this row."
         },
         "changeIds": {
           "items": {

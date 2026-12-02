@@ -5025,6 +5025,10 @@
             "null"
           ]
         },
+        "catalogOnly": {
+          "description": "In perCapture reads, return endpoint identities without opening snapshot blobs. Catalog rows omit patches; their line counts and page line totals are -1 (not computed).",
+          "type": "boolean"
+        },
         "cursor": {
           "type": [
             "string",
@@ -5058,6 +5062,16 @@
           "minimum": 0.0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "paths": {
+          "description": "Exact absolute capture destinations or move sources to include in this review.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

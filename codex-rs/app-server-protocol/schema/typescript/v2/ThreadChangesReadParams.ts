@@ -36,6 +36,15 @@ callerCountsOnly?: boolean,
  */
 perCapture?: boolean,
 /**
+ * In perCapture reads, return endpoint identities without opening snapshot blobs.
+ * Catalog rows omit patches; their line counts and page line totals are -1 (not computed).
+ */
+catalogOnly?: boolean,
+/**
+ * Exact absolute capture destinations or move sources to include in this review.
+ */
+paths?: Array<string> | null,
+/**
  * Page size for composed files. Omit to read a complete review.
  */
 limit?: number | null, cursor?: string | null, };

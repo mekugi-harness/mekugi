@@ -25268,6 +25268,24 @@
         ],
         "type": "object"
       },
+      "ThreadChangeCatalogState": {
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "description": "Opaque content identity; null means the captured endpoint did not exist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ThreadChangeFileDiff": {
         "properties": {
           "absolutePath": {
@@ -25276,6 +25294,17 @@
           "additions": {
             "format": "int64",
             "type": "integer"
+          },
+          "catalogState": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ThreadChangeCatalogState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present only on catalog reads; no snapshot content was read to produce this row."
           },
           "changeIds": {
             "items": {
@@ -25442,6 +25471,10 @@
               "null"
             ]
           },
+          "catalogOnly": {
+            "description": "In perCapture reads, return endpoint identities without opening snapshot blobs. Catalog rows omit patches; their line counts and page line totals are -1 (not computed).",
+            "type": "boolean"
+          },
           "cursor": {
             "type": [
               "string",
@@ -25475,6 +25508,16 @@
             "minimum": 0.0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "paths": {
+            "description": "Exact absolute capture destinations or move sources to include in this review.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
