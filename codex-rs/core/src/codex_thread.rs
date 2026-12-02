@@ -397,6 +397,20 @@ impl CodexThread {
             .await
     }
 
+    /// Returns a registered agent's display name without loading its thread.
+    pub fn known_agent_name(&self, target: ThreadId) -> Option<String> {
+        let metadata = self
+            .session
+            .services
+            .local_agent_runtime
+            .ensure_agent_known(target)
+            .ok()?;
+        metadata
+            .agent_path
+            .map(|path| path.name().to_owned())
+            .or(metadata.agent_nickname)
+    }
+
     /// Reads this thread's configured clock.
     pub fn current_time(&self) -> CodexResult<DateTime<Utc>> {
         self.session
@@ -1242,7 +1256,7 @@ impl CodexThread {
             .await
     }
 
-    /// Confirmed skill names and active background terminal count belonging to this thread.
+    /// Live activity, confirmed skills, and background terminals belonging to this thread.
     pub async fn observed_thread_extra(&self) -> Option<codex_app_server_protocol::ThreadExtra> {
         let skills = self
             .thread_extension_data()
@@ -1250,9 +1264,14 @@ impl CodexThread {
             .map(|state| state.used_skill_names())
             .unwrap_or_default();
         let background_terminal_count = u32::try_from(self.background_terminal_count().await).ok();
-        (!skills.is_empty() || background_terminal_count.is_some()).then_some(
+        let activity = self
+            .thread_extension_data()
+            .get::<codex_app_server_protocol::ThreadActivityUpdatedNotification>()
+            .and_then(|snapshot| snapshot.activity.clone());
+        (!skills.is_empty() || activity.is_some() || background_terminal_count.is_some()).then_some(
             codex_app_server_protocol::ThreadExtra {
                 skills,
+                activity,
                 background_terminal_count,
             },
         )

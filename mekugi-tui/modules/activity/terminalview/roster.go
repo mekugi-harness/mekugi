@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	activitypresentation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
@@ -103,11 +104,13 @@ func (v *View) ShowParent(parent string) {
 }
 
 // RosterSheet paints subagent rows and their hit targets below a heading row
-// the caller paints at index 0; hits count that row. Main is omitted because
-// the session stat lines carry its facts. At most limit rows follow the
-// heading, scrolled to keep the displayed agent.
+// the caller paints at index 0; hits count that row. Show Main here when it
+// has a live action. At most limit rows follow the heading, scrolled to keep
+// the displayed agent.
 func (v *View) RosterSheet(width, limit int, now time.Time) []string {
-	rows := slices.DeleteFunc(v.Roster(), func(row activitypresentation.AgentRow) bool { return row.Agent.Name == "/root" })
+	rows := slices.DeleteFunc(v.Roster(), func(row activitypresentation.AgentRow) bool {
+		return row.Agent.Name == "/root" && (row.Agent.Status != "responding" || row.Agent.CurrentAction == "")
+	})
 	v.Hits = v.Hits[:0]
 	if len(rows) == 0 || width < 20 || limit < 1 {
 		return nil
@@ -456,18 +459,17 @@ func (v *View) NativeGlyph(agent activitypresentation.Agent) string {
 	return color + "●" + terminalui.Reset
 }
 
-// AgentState preserves lifecycle states when idle, and shares the detailed
-// activity summary while an agent is working.
+// AgentState shows the live roster action or the agent's lifecycle state.
 func (v *View) AgentState(agent activitypresentation.Agent, width int, now time.Time) string {
 	switch agent.Status {
 	case "paused":
 		return terminalui.Dim + "paused" + terminalui.Undim
 	case "waiting":
-		wait := Block{Kind: "progress", Body: "Waiting for", Live: true}
 		if agent.Wait != nil {
-			wait.Value = *agent.Wait
+			return textsanitize.Safe(cmp.Or(agent.CurrentAction, "Waiting for agents"), false)
 		}
-		if len(wait.WaitTargets) == 0 && agent.WaitingFor != "" {
+		wait := Block{Kind: "progress", Body: "Waiting for", Live: true}
+		if agent.WaitingFor != "" {
 			wait.Body += " " + agent.WaitingFor
 		}
 		return v.Painter.Summary([]Block{wait}, width)
@@ -478,7 +480,7 @@ func (v *View) AgentState(agent activitypresentation.Agent, width int, now time.
 	case "":
 		return terminalui.Dim + "idle" + terminalui.Undim
 	case "responding":
-		if len(agent.Summary) == 0 && agent.Generating == "" {
+		if agent.CurrentAction == "" && len(agent.Summary) == 0 && agent.Generating == "" {
 			return "working"
 		}
 	default:

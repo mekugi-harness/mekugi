@@ -50,6 +50,7 @@ impl RetainedUsage {
         if !self.skills.is_empty() {
             view.extra = Some(codex_app_server_protocol::ThreadExtra {
                 skills: self.skills,
+                activity: None,
                 background_terminal_count: None,
             });
         }

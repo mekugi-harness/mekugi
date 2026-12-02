@@ -15,6 +15,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   model templates (`models-manager`), helper/child-reply guidance (`core/src/mekugi_guidance`),
   native helper tools (`mcat`, `mchanges`, `mfinspect`, `msymbol`, `mrun`), native shell guard
   (`codex-shell-guard`, `features.shell_guard`, `codex-arg0` guard shims, v2 `shellGuard/*`),
+  family Away state (`core/src/away_mode.rs`), live family roster actions
+  (`app-server/src/thread_activity.rs`), source receipt framing
+  (`protocol/src/source_frame.rs`),
   context usage milestones (`token_budget.rs`), source acquisition & reload
   (`context_sources*.rs`, `compact_token_budget.rs`, `ext/skills`), OS/Git environment facts
   (`environment_facts.rs`), `SESSION_TMP` (`exec_env.rs`), and detached model-input projection

@@ -2539,6 +2539,7 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
           parentThreadId: "t-root",
           agentNickname: "worker",
           agentRole: "explorer",
+          extra: { activity: "Reading 1 file" },
           cwd: "/repo",
           status: { type: "active", activeFlags: [] },
           turns: [],
@@ -2562,7 +2563,8 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
         backwardsCursor: "another-reverse-cursor",
       };
     },
-    "thread/changes/read": () => ({
+    "thread/changes/read": ({ callerCountsOnly }) => ({
+      callers: callerCountsOnly ? [{ threadId: "t-worker", additions: 7, deletions: 2 }] : [],
       threadId: "t-root",
       workspace: "/repo",
       totalAdditions: 0,
@@ -2584,6 +2586,18 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
   assert.equal(s.main.entries[s.main.order[0]].text, "Older turn");
   assert.equal(s.main.entries[s.main.order[1]].text, "Newer turn");
 
+  machine.emitNotification({
+    method: "item/started",
+    params: {
+      threadId: "t-worker",
+      turnId: "child-turn-1",
+      item: { id: "hook", type: "hookPrompt", fragments: [{ text: "Hook instruction" }] },
+    },
+  });
+  assert.equal(
+    s.roster.agents.find((row) => row.thread === "t-worker")?.activity,
+    "Reading 1 file",
+  );
   machine.emitNotification({
     method: "thread/tokenUsage/updated",
     params: {
@@ -2634,7 +2648,22 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
   assert.equal(worker?.cost, 0.012);
   assert.equal(worker?.costPartial, true);
   assert.equal(worker?.tps, 33.3);
-  assert.equal(worker?.activity?.values?.[0]?.code, "rg foo");
+  assert.equal(worker?.activity, "Reading 1 file");
+  machine.emitNotification({
+    method: "thread/activity/updated",
+    params: {
+      rootThreadId: "t-root",
+      threadId: "t-worker",
+      activity: "Spawning parser",
+      editsSettled: true,
+    },
+  });
+  assert.equal(
+    s.roster.agents.find((row) => row.thread === "t-worker")?.activity,
+    "Spawning parser",
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(s.rosterLines["t-worker"], { Added: 7, Removed: 2 });
 
   // Raw paths/URLs are omitted from body.image so http_resources matches by itemId + index;
   // SHA-256 hex identities pass through verbatim.

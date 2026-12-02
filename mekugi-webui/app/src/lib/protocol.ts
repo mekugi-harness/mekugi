@@ -445,7 +445,7 @@ export type Agent = {
   depth?: number;
   state: AgentState;
   wait?: Value | null;
-  activity?: Entry | null;
+  activity?: string | null;
   turns?: number;
   roundtrips?: number;
   roundtripsPartial?: boolean;

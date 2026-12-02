@@ -403,6 +403,27 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.mu.Unlock()
 		}
 
+	case "thread/activity/updated":
+		var p struct {
+			Root         string `json:"rootThreadId"`
+			Thread       string `json:"threadId"`
+			Activity     string `json:"activity"`
+			EditsSettled bool   `json:"editsSettled"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Thread != "" {
+			c.mu.Lock()
+			if p.Root == c.mainThread || p.Thread == c.mainThread {
+				meta := c.threadMeta[p.Thread]
+				meta.activity, meta.activityLive = p.Activity, true
+				c.threadMeta[p.Thread] = meta
+				if p.EditsSettled {
+					c.requestRosterCounts()
+				}
+				c.publishLocked()
+			}
+			c.mu.Unlock()
+		}
+
 	case "thread/skills/updated":
 		var p struct {
 			ThreadID string   `json:"threadId"`
@@ -686,6 +707,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.mu.Lock()
 			if meta, ok := c.threadMeta[p.ThreadID]; ok {
 				meta.loaded = false
+				meta.activity, meta.activityLive = "", false
 				c.threadMeta[p.ThreadID] = meta
 			}
 			delete(c.subscribedChildren, p.ThreadID)
@@ -2731,6 +2753,9 @@ func (c *directNativeConnection) refreshSubtree(ctx context.Context, rootThread 
 		loaded := ((statusObj.Type != "" && statusObj.Type != "notLoaded") || (statusObj.Type == "" && agentState == "running")) && agentState != "shutdown"
 		c.observeThreadMetaLocked(th.ID, th, "", "", "", "", false)
 		meta := c.threadMeta[th.ID]
+		if !meta.activityLive {
+			meta.activity = th.Extra.Activity
+		}
 		meta.loaded = loaded
 		c.threadMeta[th.ID] = meta
 		if th.ID == c.displayedThread && th.ID != rootThread && th.ID != c.sideThread && loaded && !c.subscribedChildren[th.ID] {

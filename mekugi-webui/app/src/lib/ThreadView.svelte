@@ -735,12 +735,11 @@
             <div class="h-full overflow-y-auto px-3 pb-4">
               <Roster
                 roster={stream.roster}
-                lines={stream.reviewOverview.counts.Callers}
+                lines={stream.rosterLines}
                 {net}
                 selected={view.agent ?? "/root"}
                 now={wall}
                 loading={stream.connection === "connecting"}
-                activity={(agent) => agent.activity ?? undefined}
                 onselect={(name) => show(name)}
               />
             </div>

@@ -2805,6 +2805,9 @@ pub struct ThreadChangesReadParams {
     /// in the selected thread only. External and ephemeral files require opt-in.
     #[ts(optional = nullable)]
     pub receipt_item_ids: Option<Vec<String>>,
+    /// Return just per-author workspace line counts, without patch text or paths.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caller_counts_only: bool,
     /// Return individual captures, rather than composing them by file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub per_capture: bool,

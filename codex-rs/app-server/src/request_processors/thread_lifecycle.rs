@@ -301,7 +301,8 @@ pub(super) async fn attach_created_thread_listener(
         }
         if connection_ids.is_empty()
             && (thread.multi_agent_version() != Some(MultiAgentVersion::V2)
-                || config_snapshot.ephemeral)
+                || (config_snapshot.ephemeral
+                    && !matches!(config_snapshot.session_source, SessionSource::SubAgent(_))))
         {
             return;
         }
@@ -451,6 +452,9 @@ async fn start_listener(
         .await;
     let is_v2_child = conversation.multi_agent_version() == Some(MultiAgentVersion::V2)
         && matches!(config_snapshot.session_source, SessionSource::SubAgent(_));
+    // A family can follow up with a memory-only child. There is no saved
+    // transcript from which an idle eviction could restore that child.
+    let memory_only_child = is_v2_child && config_snapshot.ephemeral;
     let thread_settings_baseline = thread_settings_from_config_snapshot(&config_snapshot).ok();
     let thread_state = Arc::clone(listener_state.state());
     let (mut listener_command_rx, listener_generation, mut unloading_state, attached) = {
@@ -526,6 +530,7 @@ async fn start_listener(
             .subscribe_and_install_listener(
                 conversation_id,
                 &listener_state,
+                conversation.agent_root_id(),
                 connection_ids,
                 subscription_policy,
                 |attached| {
@@ -621,6 +626,12 @@ async fn start_listener(
         == codex_protocol::protocol::ThreadHistoryMode::Paginated
         && conversation.rollout_path().is_some();
     tokio::spawn(async move {
+        let family_activity = (!config_snapshot.session_source.is_internal()).then(|| {
+            crate::thread_activity::FamilyActivity::new(
+                Arc::downgrade(&conversation),
+                conversation_id,
+            )
+        });
         let mut can_auto_title = conversation
             .thread_extension_data()
             .get::<AutoTitle>()
@@ -704,12 +715,14 @@ async fn start_listener(
                     // Track the event before emitting any typed translations
                     // so thread-local state such as raw event opt-in stays
                     // synchronized with the conversation.
-                    let (raw_events_enabled, terminal_summary) = {
+                    let (raw_events_enabled, terminal_summary, stale_terminal) = {
                         let mut thread_state = thread_state.lock().await;
                         thread_state.track_current_turn_event(&event.id, &event.msg);
                         let terminal = matches!(event.msg, EventMsg::TurnComplete(_) | EventMsg::TurnAborted(_))
                             .then(|| thread_state.turn_summaries.get(&event.id).cloned().unwrap_or_default());
-                        (thread_state.experimental_raw_events, terminal)
+                        let stale_terminal = terminal.is_some()
+                            && thread_state.last_started_turn_id.as_deref().is_some_and(|id| id != event.id);
+                        (thread_state.experimental_raw_events, terminal, stale_terminal)
                     };
                     // Plaintext agent mail is part of the standard transcript,
                     // not a request for the rest of the raw provider stream.
@@ -730,11 +743,15 @@ async fn start_listener(
                     let subscribed_connection_ids = thread_state_manager
                         .subscribed_connection_ids(conversation_id)
                         .await;
-                    let thread_outgoing = ThreadScopedOutgoingMessageSender::new(
+                    let mut thread_outgoing = ThreadScopedOutgoingMessageSender::new(
                         outgoing_for_task.clone(),
                         subscribed_connection_ids,
                         conversation_id,
                     );
+
+                    if !stale_terminal {
+                        thread_outgoing.family_activity.clone_from(&family_activity);
+                    }
 
                     // Publish the committed receipt before turn/completed so completion
                     // remains the last notification for this terminal result.
@@ -796,7 +813,7 @@ async fn start_listener(
                     } else {
                         None
                     }
-                } => {
+                }, if !memory_only_child => {
                     let Some(_idle_guard) = idle_guard else {
                         break false;
                     };

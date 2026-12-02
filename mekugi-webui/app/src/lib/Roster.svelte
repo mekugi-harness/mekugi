@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { doing, since, stateLabel, worked } from "./agents";
+  import { since, stateLabel, worked } from "./agents";
   import { atLeast, cost, duration, progressText, tokens, tps } from "./format";
   import { preferences } from "./preferences.svelte";
-  import type { Agent, Counts, Entry, Roster } from "./protocol";
+  import type { Agent, Counts, Roster } from "./protocol";
   import ContextCard from "./ui/ai/ContextCard.svelte";
   import Dot, { type Tone } from "./ui/Dot.svelte";
   import { Skeleton } from "./ui/skeleton";
@@ -22,7 +22,6 @@
     loading = false,
     selected,
     now,
-    activity,
     onselect,
   }: {
     roster: Roster;
@@ -31,7 +30,6 @@
     loading?: boolean;
     selected: string;
     now: number;
-    activity: (agent: Agent) => Entry | undefined;
     onselect: (name: string) => void;
   } = $props();
 
@@ -183,8 +181,6 @@
   <ul class="-mx-2.5 mt-2">
     {#each agents as agent (agent.name)}
       {@const time = worked(agent, now)}
-      {@const current = agent.state === "working" ? activity(agent) : undefined}
-      {@const what = current && doing(current, (name) => streams.current.label(name))}
       {@const waiting =
         agent.wait &&
         progressText(agent.wait, (name) => labels.get(name) ?? streams.current.label(name))}
@@ -238,12 +234,9 @@
                 owner={agent.name}
                 plain
               />
-            {:else if what}
+            {:else if agent.state === "working" && agent.activity}
               <span class="sr-only">Working:</span>
-              <span class={["font-medium", what.failed ? "text-negative" : "text-working-ink"]}
-                >{what.verb}</span
-              >
-              {#if what.html}<span>{@html what.html}</span>{/if}
+              <span class="font-medium text-working-ink">{agent.activity}</span>
             {:else}
               {stateLabel[agent.state]}{#if replied && agent.state !== "working"}<span
                   class="ml-2 text-muted">replied {replied}</span

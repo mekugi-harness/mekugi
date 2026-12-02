@@ -226,13 +226,19 @@ MCP_TEST_PID_FILE = {}
     Ok(())
 }
 
-#[test_case(0, false; "v2_zero_delay")]
-#[test_case(1, false; "v2_one_second_delay")]
-#[test_case(1, true; "ephemeral_v2_followup_after_idle_deadline")]
+#[test_case(0, false, false; "v2_zero_delay")]
+#[test_case(1, false, false; "v2_one_second_delay")]
+#[test_case(1, true, false; "ephemeral_v2_followup_after_idle_deadline")]
+#[test_case(1, true, true; "main_observes_unopened_child")]
 #[tokio::test]
-async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool) -> Result<()> {
+async fn disconnected_v2_child_lifecycle(
+    unload_delay_secs: u64,
+    ephemeral: bool,
+    observe_from_main: bool,
+) -> Result<()> {
     let (release_spawn, spawn_gate) = oneshot::channel();
     let (release_spawn_completion, spawn_completion_gate) = oneshot::channel();
+    let (release_reasoning, reasoning_gate) = oneshot::channel();
     let (release_first_completion, first_completion_gate) = oneshot::channel();
     let (release_second_completion, second_completion_gate) = oneshot::channel();
     let done = responses::sse(vec![
@@ -260,10 +266,30 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
                 body: responses::sse(vec![responses::ev_completed("spawn")]),
             },
         ],
-        vec![StreamingSseChunk {
-            gate: Some(first_completion_gate),
-            body: done.clone(),
-        }],
+        vec![
+            StreamingSseChunk {
+                gate: Some(reasoning_gate),
+                body: responses::sse(vec![
+                    responses::ev_response_created("child"),
+                    responses::ev_reasoning_item_added("reason", &[""]),
+                    responses::ev_reasoning_summary_text_delta("Reviewing parser"),
+                    json!({
+                        "type": "response.reasoning_summary_text.done",
+                        "item_id": "reason",
+                        "summary_index": 0,
+                        "text": "Reviewing parser",
+                    }),
+                ]),
+            },
+            StreamingSseChunk {
+                gate: Some(first_completion_gate),
+                body: responses::sse(vec![
+                    responses::ev_reasoning_item("reason", &["Reviewing parser"], &[]),
+                    responses::ev_assistant_message("done", "Done"),
+                    responses::ev_completed("child"),
+                ]),
+            },
+        ],
         vec![StreamingSseChunk {
             gate: Some(second_completion_gate),
             body: if ephemeral {
@@ -363,7 +389,9 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
 
         // Finish connection cleanup before the model can create a child. Dispatch the
         // core creation event exactly as the app-server does with no initialized clients.
-        processor.connection_closed(owner_id, &owner).await;
+        if !observe_from_main {
+            processor.connection_closed(owner_id, &owner).await;
+        }
         release_spawn.send(()).expect("parent response is waiting");
         let child_id = timeout(Duration::from_secs(/*secs*/ 10), created.recv()).await??;
         let child_runtime = Arc::downgrade(
@@ -373,7 +401,12 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
                 .get_thread(child_id)
                 .await?,
         );
-        let attach = processor.try_attach_thread_listener(child_id, Vec::new());
+        let subscribers = if observe_from_main {
+            vec![owner_id]
+        } else {
+            Vec::new()
+        };
+        let attach = processor.try_attach_thread_listener(child_id, subscribers);
         tokio::pin!(attach);
         // The old runtime has left core, but its app-server cleanup still owns the ID.
         let pending = &processor.thread_processor.pending_thread_unloads;
@@ -394,6 +427,55 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
             server.wait_for_request_count(/*count*/ 2),
         )
         .await?;
+        if observe_from_main {
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    if let OutgoingEnvelope::ToConnection {
+                        connection_id,
+                        message: OutgoingMessage::AppServerNotification(message),
+                        ..
+                    } = outgoing.recv().await.context("outgoing channel closed")?
+                        && connection_id == owner_id
+                        && let ServerNotification::ThreadActivityUpdated(update) =
+                            message.notification
+                        && update.thread_id == parent.thread.id
+                        && update.activity.as_deref() == Some("Spawning child")
+                    {
+                        break anyhow::Ok(());
+                    }
+                }
+            })
+            .await
+            .context("parent roster did not receive the bare child name")??;
+            verify_unopened_child_activity(
+                &processor,
+                &mut outgoing,
+                (owner_id, &owner),
+                &parent.thread.id,
+                child_id,
+                release_reasoning,
+            )
+            .await?;
+            processor.connection_closed(owner_id, &owner).await;
+        } else {
+            release_reasoning
+                .send(())
+                .expect("child reasoning is waiting");
+            let child = child_runtime.upgrade().context("live child")?;
+            timeout(Duration::from_secs(10), async {
+                while child
+                    .observed_thread_extra()
+                    .await
+                    .and_then(|extra| extra.activity)
+                    .as_deref()
+                    != Some("Thinking")
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .context("unsubscribed child activity was not recorded")?;
+        }
         release_spawn_completion
             .send(())
             .expect("spawn completion is waiting");
@@ -511,6 +593,74 @@ async fn disconnected_v2_child_lifecycle(unload_delay_secs: u64, ephemeral: bool
     processor.shutdown_threads().await;
     server.shutdown().await;
     result
+}
+
+async fn verify_unopened_child_activity(
+    processor: &Arc<MessageProcessor>,
+    outgoing: &mut tokio::sync::mpsc::Receiver<OutgoingEnvelope>,
+    (observer_id, observer): (ConnectionId, &Arc<ConnectionSessionState>),
+    parent_id: &str,
+    child_id: codex_protocol::ThreadId,
+    release_reasoning: oneshot::Sender<()>,
+) -> Result<()> {
+    // Stop observing the child's transcript while remaining subscribed to Main.
+    send_request(
+        processor,
+        observer_id,
+        observer,
+        json!({"id": 4, "method": "thread/unsubscribe", "params": {"threadId": child_id}}),
+    )
+    .await;
+    let unsubscribed: codex_app_server_protocol::ThreadUnsubscribeResponse =
+        read_response_from(outgoing, observer_id, 4).await;
+    assert_eq!(
+        unsubscribed.status,
+        codex_app_server_protocol::ThreadUnsubscribeStatus::Unsubscribed
+    );
+    release_reasoning
+        .send(())
+        .expect("child reasoning is waiting");
+    let update = timeout(Duration::from_secs(/*secs*/ 10), async {
+        loop {
+            if let OutgoingEnvelope::ToConnection {
+                connection_id,
+                message: OutgoingMessage::AppServerNotification(message),
+                ..
+            } = outgoing.recv().await.context("outgoing channel closed")?
+                && connection_id == observer_id
+                && let ServerNotification::ThreadActivityUpdated(update) = message.notification
+                && update.activity.as_deref() == Some("Thinking")
+            {
+                break anyhow::Ok(update);
+            }
+        }
+    })
+    .await
+    .context("root-only subscriber did not receive child activity")??;
+    assert_eq!(update.root_thread_id, parent_id);
+    assert_eq!(update.thread_id, child_id.to_string());
+    send_request(
+        processor,
+        observer_id,
+        observer,
+        json!({
+            "id": 5, "method": "thread/subtree/list", "params": {"threadId": parent_id}
+        }),
+    )
+    .await;
+    let tree: codex_app_server_protocol::ThreadListResponse =
+        read_response_from(outgoing, observer_id, 5).await;
+    let child = tree
+        .data
+        .into_iter()
+        .find(|row| row.id == update.thread_id)
+        .context("child roster row")?;
+    assert!(child.turns.is_empty());
+    assert_eq!(
+        child.extra.and_then(|extra| extra.activity),
+        update.activity
+    );
+    Ok(())
 }
 
 #[tokio::test]

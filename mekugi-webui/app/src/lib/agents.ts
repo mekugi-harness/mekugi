@@ -1,30 +1,5 @@
-import { duration, progressText } from "./format";
-import { inline, literal } from "./markdown";
-import type { Agent, Entry } from "./protocol";
-
-// What an entry shows its agent doing, as a verb and inline HTML without
-// links, since it is shown inside a control. A final answer is finished work.
-export function doing(
-  entry: Entry,
-  label: (name: string) => string,
-): { verb: string; html: string; failed?: boolean } | undefined {
-  const summary = entry.values?.at(-1);
-  if (!summary) return undefined;
-  let html: string;
-  if (summary.kind === "progress") html = inline(progressText(summary, label));
-  else if (summary.from || summary.to) {
-    const route = [summary.from, summary.to]
-      .flatMap((name) => (name ? [label(name)] : []))
-      .join(" → ");
-    html = literal(route) + (summary.label ? ` · ${inline(summary.label)}` : "");
-  } else {
-    const code = summary.code ? `<code>${literal(summary.code)}</code>` : "";
-    html = [code, inline(summary.label ?? "")].filter(Boolean).join(" ");
-  }
-  if (summary.failed) html = `<span class="text-negative">${html}</span>`;
-  const result = { verb: summary.verb ?? "", html: html.replace(/<\/?a\b[^>]*>/g, "") };
-  return summary.failed ? { ...result, failed: true } : result;
-}
+import { duration } from "./format";
+import type { Agent } from "./protocol";
 
 // Work time on the recorded clock, as the terminal's roster timer counts it.
 export function worked(agent: Agent, now: number): number | undefined {

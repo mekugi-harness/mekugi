@@ -474,6 +474,7 @@ async fn stop_replay(stop: Option<watch::Sender<()>>) {
 }
 
 struct ThreadEntry {
+    family_root: Option<ThreadId>,
     state: Arc<Mutex<ThreadState>>,
     subscriptions: HashMap<ConnectionId, Option<watch::Sender<()>>>,
     has_connections_watcher: watch::Sender<bool>,
@@ -489,6 +490,7 @@ impl ThreadEntry {
     fn new(state: Arc<Mutex<ThreadState>>) -> Self {
         Self {
             state,
+            family_root: None,
             subscriptions: HashMap::new(),
             has_connections_watcher: watch::channel(false).0,
         }
@@ -632,6 +634,27 @@ impl ThreadStateManager {
             .get(&thread_id)
             .map(|thread_entry| thread_entry.subscriptions.keys().copied().collect())
             .unwrap_or_default()
+    }
+
+    /// Include clients viewing any member without changing subscription or unload semantics.
+    pub(crate) async fn family_connections(&self, root: ThreadId) -> Vec<ConnectionId> {
+        let state = self.state.lock().await;
+        state
+            .thread_ids_by_connection
+            .iter()
+            .filter_map(|(client, threads)| {
+                threads
+                    .iter()
+                    .any(|id| {
+                        *id == root
+                            || state
+                                .threads
+                                .get(id)
+                                .is_some_and(|entry| entry.family_root == Some(root))
+                    })
+                    .then_some(*client)
+            })
+            .collect()
     }
 
     pub(crate) async fn thread_state(&self, thread_id: ThreadId) -> Arc<Mutex<ThreadState>> {
@@ -842,6 +865,7 @@ impl ThreadStateManager {
         &self,
         thread_id: ThreadId,
         candidate: &ListenerStateCandidate,
+        family_root: ThreadId,
         connection_ids: &[ConnectionId],
         subscription_policy: ListenerSubscriptionPolicy,
         install: impl FnOnce(bool) -> Result<Option<T>, E>,
@@ -867,6 +891,7 @@ impl ThreadStateManager {
             ListenerSubscriptionPolicy::OnlyWhenInstalling => installed.is_some(),
         };
         let entry = slot.or_insert_with(|| ThreadEntry::new(Arc::clone(candidate.state())));
+        entry.family_root = Some(family_root);
         if should_subscribe {
             for &connection_id in connection_ids {
                 if live_connections.contains_key(&connection_id) {

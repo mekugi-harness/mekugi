@@ -170,9 +170,24 @@ pub struct ThreadExtra {
     /// Skills confirmed by the native attachment or read paths for this thread.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Current bounded roster action from the live thread, without tool output.
+    #[serde(default)]
+    pub activity: Option<String>,
     /// Number of active background terminals on this loaded thread, when known.
     #[serde(default)]
     pub background_terminal_count: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadActivityUpdatedNotification {
+    /// Root of the observed agent family.
+    pub root_thread_id: String,
+    pub thread_id: String,
+    pub activity: Option<String>,
+    /// A command or patch has settled; captured line counts may have changed.
+    pub edits_settled: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

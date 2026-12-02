@@ -250,6 +250,12 @@ git diff rust-v0.173.0 HEAD
   sources and individual managed reads in local agent shell batches.
   A subtree read during child startup returns its readable members without
   waiting for the child or reporting the parent missing.
+  Live thread metadata includes a short roster action with no transcript
+  details. Agent-to-agent actions can include bare recipient names. Clients
+  subscribed to any family member receive `thread/activity/updated` without
+  opening child transcripts. Hooks do not replace the current action.
+  Memory-only V2 children publish activity without a transcript subscriber
+  and remain available for follow-up across the idle-unload deadline.
 - `thread/files/search` returns fuzzy matches in the selected thread's
   workspace without traversing directory symlinks. VCS metadata is
   excluded even when ignored files are requested. The explicit-root fuzzy
@@ -259,6 +265,8 @@ git diff rust-v0.173.0 HEAD
   continue inside a patch and report totals for the page. An origin's full
   filtered path list is returned when it fits; oversized captures return
   paths per page.
+  `callerCountsOnly` returns composed per-author counts without patches,
+  paths, or capture rows.
   `receiptItemIds` returns per-capture file metadata and counts without patch
   text for the requested command items in the selected thread. External and
   ephemeral receipt metadata are available with the corresponding scope flags.

@@ -717,6 +717,9 @@ func (v *View) Current(agent activitypresentation.Agent, now time.Time, widths .
 	if len(widths) > 0 {
 		width = max(1, widths[0])
 	}
+	if agent.Responding && agent.CurrentAction != "" && !agent.Waiting && !agent.Paused {
+		return textsanitize.Safe(agent.CurrentAction, false), agentTimer(agent, now)
+	}
 	if agent.Responding && agent.Generating != "" && !agent.Waiting && !agent.Paused {
 		clock := v.Painter.Clock
 		v.Painter.Clock = func() time.Time { return now }

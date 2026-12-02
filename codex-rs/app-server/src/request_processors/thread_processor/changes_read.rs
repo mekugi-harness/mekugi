@@ -214,6 +214,10 @@ fn read_changes(
     if let Some(caller) = params.caller_thread_id.as_ref() {
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
+    if params.caller_counts_only {
+        response.callers = caller_counts(&store, records)?;
+        return Ok(response);
+    }
     if let Some(limit) = capture_page {
         read_capture_page(
             &store,
@@ -283,44 +287,16 @@ fn read_changes(
     }
     let all_origins = params.limit.is_none() && cursor.is_none();
     let caller_index = cursor.is_none() && !separate && params.item_id.is_none();
-    let mut callers = BTreeMap::<String, Vec<ChangeRecord>>::new();
-    for record in records {
-        let author = author_thread(&record);
+    for record in &records {
         let show = all_origins || page_ids.contains(&record.id);
         if show {
             response
                 .changes
-                .push(wire_origin(&record, origin_paths(&record)));
-        }
-        if caller_index && let Some(author) = author {
-            callers.entry(author).or_default().push(record);
+                .push(wire_origin(record, origin_paths(record)));
         }
     }
-    for (thread_id, records) in callers {
-        let workspaces: BTreeMap<_, _> = records
-            .iter()
-            .map(|record| (&record.id, &record.metadata.workspace_root))
-            .collect();
-        let files = compose_file_stats(&store, &records, &[]).map_err(read_error)?;
-        let (mut additions, mut deletions) = (0, 0);
-        for file in &files {
-            if file.coverage_notes.is_empty()
-                && file
-                    .change_ids
-                    .last()
-                    .and_then(|id| workspaces.get(id))
-                    .is_some_and(|workspace| file.abs_path.starts_with(workspace))
-            {
-                additions += file.additions as i64;
-                deletions += file.deletions as i64;
-            }
-        }
-        response.callers.push(ThreadChangeCallerCounts {
-            thread_id,
-            file_count: files.len() as u32,
-            additions,
-            deletions,
-        });
+    if caller_index {
+        response.callers = caller_counts(&store, records)?;
     }
     if params.limit.is_some() {
         bound_review_page(&mut response, sequence, offset)?;
@@ -666,6 +642,47 @@ impl io::Write for JsonBudget {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+fn caller_counts(
+    store: &ChangeHistoryStore,
+    records: Vec<ChangeRecord>,
+) -> Result<Vec<ThreadChangeCallerCounts>, JSONRPCErrorError> {
+    let mut callers = BTreeMap::<String, Vec<ChangeRecord>>::new();
+    for record in records {
+        if let Some(author) = author_thread(&record) {
+            callers.entry(author).or_default().push(record);
+        }
+    }
+    let mut counts = Vec::new();
+    for (thread_id, records) in callers {
+        let workspaces: BTreeMap<_, _> = records
+            .iter()
+            .map(|record| (&record.id, &record.metadata.workspace_root))
+            .collect();
+        let files = compose_file_stats(store, &records, &[])
+            .map_err(|err| internal_error(format!("could not read captured edits: {err}")))?;
+        let (mut additions, mut deletions) = (0, 0);
+        for file in &files {
+            if file.coverage_notes.is_empty()
+                && file
+                    .change_ids
+                    .last()
+                    .and_then(|id| workspaces.get(id))
+                    .is_some_and(|workspace| file.abs_path.starts_with(workspace))
+            {
+                additions += file.additions as i64;
+                deletions += file.deletions as i64;
+            }
+        }
+        counts.push(ThreadChangeCallerCounts {
+            thread_id,
+            file_count: files.len() as u32,
+            additions,
+            deletions,
+        });
+    }
+    Ok(counts)
 }
 
 fn author_thread(record: &ChangeRecord) -> Option<String> {

@@ -53,6 +53,53 @@ fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(
 }
 
 #[test]
+fn family_roster_counts_are_scoped_to_each_author_without_patches() {
+    let workspace = tempfile::tempdir().expect("temp workspace");
+    let dir = workspace.path().join("history");
+    let store = ChangeHistoryStore::open(dir.clone()).expect("open history");
+    for (thread_id, removed, added) in [("parser", 2, 7), ("tests", 5, 3)] {
+        store
+            .record_change(
+                ChangeMetadata {
+                    thread_id: thread_id.into(),
+                    session_id: "root".into(),
+                    turn_id: "turn".into(),
+                    call_id: "edit".into(),
+                    author: None,
+                    source_kind: ChangeSourceKind::ShellWrite,
+                    workspace_root: workspace.path().to_owned(),
+                    created_at: 0,
+                    exit_code: Some(0),
+                    summary: None,
+                    claim_key: None,
+                },
+                vec![PendingFileChange {
+                    rel_path: thread_id.into(),
+                    abs_path: workspace.path().join(thread_id),
+                    moved_from: None,
+                    before: FileSnapshot::Present("removed\n".repeat(removed).into_bytes()),
+                    after: FileSnapshot::Present("added\n".repeat(added).into_bytes()),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+            )
+            .expect("record author capture");
+    }
+    let params =
+        serde_json::from_value(serde_json::json!({"threadId": "root", "callerCountsOnly": true}))
+            .expect("family counter request");
+    let counts = read_changes(dir, None, None, params, None).expect("read family counts");
+    assert!(counts.files.is_empty() && counts.changes.is_empty() && counts.file_paths.is_empty());
+    assert_eq!(
+        serde_json::to_value(counts.callers).expect("encode caller rows"),
+        serde_json::json!([
+            {"threadId": "parser", "fileCount": 1, "additions": 7, "deletions": 2},
+            {"threadId": "tests", "fileCount": 1, "additions": 3, "deletions": 5},
+        ])
+    );
+}
+
+#[test]
 fn command_receipts_page_only_requested_captures_without_patch_text() {
     let workspace = tempfile::tempdir().expect("temp workspace");
     let dir = workspace.path().join("history");
@@ -72,6 +119,7 @@ fn command_receipts_page_only_requested_captures_without_patch_text() {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: Some(vec!["first".into(), "last".into()]),
+        caller_counts_only: false,
         per_capture: false,
         limit: Some(1),
         cursor: None,
@@ -138,6 +186,7 @@ fn capture_pages_bound_encoded_payload_and_resume_inside_a_patch() {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: None,
+        caller_counts_only: false,
         per_capture: true,
         limit: None,
         cursor: None,
@@ -208,6 +257,7 @@ fn capture_pages_preserve_origin_paths_and_fill_page_budget_across_chunks() {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: None,
+        caller_counts_only: false,
         per_capture: true,
         limit: None,
         cursor: None,
@@ -295,6 +345,7 @@ fn capture_pages_fallback_when_origin_paths_exceed_page_budget() {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: None,
+        caller_counts_only: false,
         per_capture: true,
         limit: Some(100),
         cursor: None,
@@ -357,6 +408,7 @@ fn capture_pages_paginate_large_rename_with_long_source_path() {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: None,
+        caller_counts_only: false,
         per_capture: true,
         limit: None,
         cursor: None,
@@ -420,6 +472,7 @@ fn composed_review_pages_keep_totals_and_provenance_under_the_connector_limit() 
             caller_thread_id: caller,
             item_id: None,
             receipt_item_ids: None,
+            caller_counts_only: false,
             per_capture: false,
             limit: Some(20),
             cursor: None,
@@ -563,6 +616,7 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 caller_thread_id: None,
                 item_id: None,
                 receipt_item_ids: None,
+                caller_counts_only: false,
                 per_capture,
                 limit: Some(50),
                 cursor: None,
@@ -611,6 +665,7 @@ fn composed_first_page_returns_all_file_paths_beyond_limit() {
         caller_thread_id: None,
         item_id: None,
         receipt_item_ids: None,
+        caller_counts_only: false,
         per_capture: false,
         limit: Some(1),
         cursor: None,

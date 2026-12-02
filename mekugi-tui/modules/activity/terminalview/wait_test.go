@@ -123,18 +123,15 @@ func TestUISnapshotWaitTimeoutMuted(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/wait_timeout.txt", rows, 100)
 }
 
-func TestUISnapshotWaitingRosterMatchesTranscript(t *testing.T) {
+func TestUISnapshotWaitingRosterOmitsTranscriptDetails(t *testing.T) {
 	now := time.Unix(0, 0)
 	v := activityui.View{Painter: activityui.Painter{Clock: func() time.Time { return now }}}
 	var rows []string
-	for _, timeout := range []string{"", "10s"} {
-		block := activityui.Block{Kind: "progress", Body: "Waiting for", Live: true,
-			WaitTargets: []activitymodel.WaitTarget{{Name: "/root/backend-extraction/backend-extraction-review"}}, WaitTimeout: timeout}
-		agent := activitymodel.Agent{Status: "waiting", Waiting: true, Wait: &block.Value}
+	block := activityui.Block{Kind: "progress", Body: "Waiting for", Live: true,
+		WaitTargets: []activitymodel.WaitTarget{{Name: "/root/backend-extraction/backend-extraction-review"}}, WaitTimeout: "10s"}
+	for _, action := range []string{"", "Waiting for backend-extraction-review"} {
+		agent := activitymodel.Agent{Status: "waiting", Waiting: true, Wait: &block.Value, CurrentAction: action}
 		got := v.AgentState(agent, 120, now)
-		if want := v.Painter.Summary([]activityui.Block{block}, 120); got != want {
-			t.Fatalf("roster %q differs from transcript summary %q", got, want)
-		}
 		rows = append(rows, v.Painter.Block(block, 120)...)
 		rows = append(rows, got, "plain after wait")
 	}

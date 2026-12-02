@@ -2234,6 +2234,7 @@ server_notification_definitions! {
     RawResponseItemCompleted => "rawResponseItem/completed" (v2::RawResponseItemCompletedNotification),
     /// This event is internal-only. Used by clients that need exact upstream usage.
     RawResponseCompleted => "rawResponse/completed" (v2::RawResponseCompletedNotification),
+    ThreadActivityUpdated => "thread/activity/updated" (v2::ThreadActivityUpdatedNotification),
     ThreadSkillsUpdated => "thread/skills/updated" (v2::ThreadSkillsUpdatedNotification),
     AgentMessageDelta => "item/agentMessage/delta" (v2::AgentMessageDeltaNotification),
     #[experimental("item/codeMode/inputDelta")]

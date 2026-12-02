@@ -48,6 +48,7 @@ use tracing::warn;
 
 use crate::error_code::internal_error;
 use crate::server_request_error::TURN_TRANSITION_PENDING_REQUEST_ERROR_REASON;
+use crate::thread_state::ThreadStateManager;
 pub(crate) use codex_app_server_transport::ConnectionId;
 pub(crate) use codex_app_server_transport::OutgoingError;
 pub(crate) use codex_app_server_transport::OutgoingMessage;
@@ -157,9 +158,14 @@ pub(crate) enum NotificationTarget {
     Connection(ConnectionId),
 }
 
+struct FamilyRouting {
+    threads: Weak<ThreadManager>,
+    subscriptions: ThreadStateManager,
+}
+
 /// Sends messages to the client and manages request callbacks.
 pub(crate) struct OutgoingMessageSender {
-    away_threads: OnceLock<Weak<ThreadManager>>,
+    families: OnceLock<FamilyRouting>,
     verification_auth: OnceLock<Arc<codex_login::AuthManager>>,
     verification_connections: Mutex<HashSet<ConnectionId>>,
     human_approval_connections: Mutex<HashSet<ConnectionId>>,
@@ -224,6 +230,7 @@ pub(crate) struct ThreadScopedOutgoingMessageSender {
     outgoing: Arc<OutgoingMessageSender>,
     connection_ids: Arc<Vec<ConnectionId>>,
     thread_id: ThreadId,
+    pub(crate) family_activity: Option<crate::thread_activity::FamilyActivity>,
 }
 
 struct PendingCallbackEntry {
@@ -273,6 +280,7 @@ impl ThreadScopedOutgoingMessageSender {
             outgoing,
             connection_ids: Arc::new(connection_ids),
             thread_id,
+            family_activity: None,
         }
     }
 
@@ -310,6 +318,9 @@ impl ThreadScopedOutgoingMessageSender {
     }
 
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
+        if let Some(activity) = &self.family_activity {
+            activity.publish(&notification, &self.outgoing).await;
+        }
         self.outgoing
             .analytics_events_client
             .track_notification(&notification);
@@ -379,7 +390,7 @@ impl OutgoingMessageSender {
         analytics_events_client: AnalyticsEventsClient,
     ) -> Self {
         Self {
-            away_threads: OnceLock::new(),
+            families: OnceLock::new(),
             verification_auth: OnceLock::new(),
             verification_connections: Mutex::new(HashSet::new()),
             human_approval_connections: Mutex::new(HashSet::new()),
@@ -395,22 +406,46 @@ impl OutgoingMessageSender {
         }
     }
 
-    pub(crate) fn bind_away_mode(&self, thread_manager: Weak<ThreadManager>) {
-        let _ = self.away_threads.set(thread_manager);
+    pub(crate) fn bind_families(
+        &self,
+        threads: Weak<ThreadManager>,
+        subscriptions: ThreadStateManager,
+    ) {
+        let _ = self.families.set(FamilyRouting {
+            threads,
+            subscriptions,
+        });
     }
 
     async fn away_thread(&self, thread_id: Option<ThreadId>) -> Option<Arc<CodexThread>> {
-        let thread_manager = self.away_threads.get()?.upgrade()?;
+        let thread_manager = self.families.get()?.threads.upgrade()?;
         thread_manager.get_thread(thread_id?).await.ok()
     }
 
+    pub(crate) async fn send_family_notification(
+        &self,
+        root: ThreadId,
+        notification: ServerNotification,
+    ) {
+        if let Some(families) = self.families.get() {
+            let recipients = families.subscriptions.family_connections(root).await;
+            if !recipients.is_empty() {
+                self.send_server_notification_to_connections(&recipients, notification)
+                    .await;
+            }
+        }
+    }
+
     pub(crate) async fn publish_away_mode(&self, state: AwayModeState) {
-        self.send_server_notification(ServerNotification::ThreadAwayModeChanged(
-            ThreadAwayModeChangedNotification {
-                state: wire_away_state(state),
-            },
-        ))
-        .await;
+        if let Some(root) = state.root_thread_id {
+            self.send_family_notification(
+                root,
+                ServerNotification::ThreadAwayModeChanged(ThreadAwayModeChangedNotification {
+                    state: wire_away_state(state),
+                }),
+            )
+            .await;
+        }
     }
 
     pub(crate) async fn clear_away_mode(&self, thread: &CodexThread) {
@@ -2066,6 +2101,43 @@ mod tests {
             }
             other => panic!("expected targeted error envelope, got: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn away_changes_only_reach_connections_attached_to_the_family() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let outgoing = OutgoingMessageSender::new(tx, AnalyticsEventsClient::disabled());
+        let subscriptions = ThreadStateManager::new();
+        outgoing.bind_families(Weak::new(), subscriptions.clone());
+        let root = ThreadId::new();
+        let state = AwayModeState {
+            family_id: Uuid::new_v4(),
+            root_thread_id: Some(root),
+            enabled: true,
+            revision: 1,
+        };
+        for (connection, thread) in [(ConnectionId(1), ThreadId::new()), (ConnectionId(2), root)] {
+            subscriptions
+                .connection_initialized(connection, Default::default())
+                .await;
+            assert!(
+                subscriptions
+                    .try_add_connection_to_thread(thread, connection)
+                    .await
+            );
+            outgoing.publish_away_mode(state).await;
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(OutgoingEnvelope::ToConnection {
+                connection_id: ConnectionId(2),
+                ..
+            })
+        ));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
     }
 
     /// Empty target lists broadcast; explicit targets preserve order, payload, and one timestamp.

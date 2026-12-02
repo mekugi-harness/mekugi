@@ -113,6 +113,50 @@ func (c *directNativeConnection) requestChanges(threadID string) {
 	}
 }
 
+// Family counts are independent of the selected Saved Diff, and a burst of
+// command completions needs at most one additional native read.
+func (c *directNativeConnection) requestRosterCounts() {
+	select {
+	case c.rosterCountsPending <- struct{}{}:
+	default:
+	}
+}
+
+func (c *directNativeConnection) rosterCountsLoop() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.rosterCountsPending:
+		}
+		c.mu.Lock()
+		root := c.mainThread
+		c.mu.Unlock()
+		var response struct {
+			Callers []struct {
+				Thread  string `json:"threadId"`
+				Added   int    `json:"additions"`
+				Removed int    `json:"deletions"`
+			} `json:"callers"`
+		}
+		if root == "" || c.wire.Call(c.ctx, "thread/changes/read", map[string]any{
+			"threadId": root, "callerCountsOnly": true,
+		}, &response) != nil {
+			continue
+		}
+		counts := make(map[string]diffmodel.Counts, len(response.Callers))
+		for _, row := range response.Callers {
+			counts[row.Thread] = diffmodel.Counts{Added: row.Added, Removed: row.Removed}
+		}
+		c.mu.Lock()
+		if c.mainThread == root {
+			c.rosterCounts = counts
+			c.publishLocked()
+		}
+		c.mu.Unlock()
+	}
+}
+
 func (c *directNativeConnection) reviewLoop() {
 	for {
 		select {

@@ -36,6 +36,7 @@ func (e Entry) StatusAnimating() bool {
 
 type Agent struct {
 	AgentFacts
+	CurrentAction      string // Bounded native observation for the live roster.
 	StatusItems        []presentation.Item
 	Status, LatestKind string
 	Summary            []Entry

@@ -23,6 +23,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	changes "github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
@@ -292,6 +293,8 @@ type directNativeConnection struct {
 	reviewRev           uint64
 	reviewThread        string
 	reviewPending       chan struct{}
+	rosterCountsPending chan struct{}
+	rosterCounts        map[string]diffmodel.Counts // Native author thread IDs, independent of the selected transcript.
 	editReceipts        map[nativeEditItem][]nativeCapturedFile
 	mainQueue           directQueueState
 	away                directAwayState
@@ -371,25 +374,26 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, re
 	connCtx, cancel := context.WithCancel(context.Background())
 	attachID := directAttachmentSeq.Add(1)
 	c := &directNativeConnection{
-		opts:               opts,
-		wire:               wire,
-		attachment:         fmt.Sprintf("direct-%d", attachID),
-		attachID:           attachID,
-		ctx:                connCtx,
-		cancel:             cancel,
-		errCh:              make(chan error, 1),
-		displayPending:     make(chan struct{}, 1),
-		reviewPending:      make(chan struct{}, 1),
-		workspace:          opts.workspace,
-		items:              make(map[string][]*directItemRecord),
-		itemsByID:          make(map[directItemKey]*directItemRecord),
-		firstInputs:        make(map[string]directFirstInput),
-		threadCallers:      make(map[string]string),
-		threadMeta:         make(map[string]directThreadMeta),
-		subscribedChildren: make(map[string]bool),
-		threadUsage:        make(map[string]directThreadUsage),
-		requests:           make(map[string]*directPendingServerRequest),
-		focused:            true,
+		opts:                opts,
+		wire:                wire,
+		attachment:          fmt.Sprintf("direct-%d", attachID),
+		attachID:            attachID,
+		ctx:                 connCtx,
+		cancel:              cancel,
+		errCh:               make(chan error, 1),
+		displayPending:      make(chan struct{}, 1),
+		reviewPending:       make(chan struct{}, 1),
+		rosterCountsPending: make(chan struct{}, 1),
+		workspace:           opts.workspace,
+		items:               make(map[string][]*directItemRecord),
+		itemsByID:           make(map[directItemKey]*directItemRecord),
+		firstInputs:         make(map[string]directFirstInput),
+		threadCallers:       make(map[string]string),
+		threadMeta:          make(map[string]directThreadMeta),
+		subscribedChildren:  make(map[string]bool),
+		threadUsage:         make(map[string]directThreadUsage),
+		requests:            make(map[string]*directPendingServerRequest),
+		focused:             true,
 	}
 
 	var pending []appserver.Message
@@ -416,6 +420,7 @@ func newDirectNativeConnection(ctx context.Context, opts directNativeOptions, re
 	}
 	go c.eventLoop(pending)
 	go c.reviewLoop()
+	go c.rosterCountsLoop()
 	go c.displayLoop()
 	return c, nil
 }
@@ -583,13 +588,15 @@ func (c *directNativeConnection) scheduleThreadAuxiliary(threadID string) {
 }
 
 type directThreadMeta struct {
-	parent      string
-	cwd         string
-	model       string
-	effort      string
-	tier        string
-	loaded      bool
-	hasSettings bool
+	parent       string
+	cwd          string
+	model        string
+	effort       string
+	tier         string
+	loaded       bool
+	hasSettings  bool
+	activity     string
+	activityLive bool
 }
 
 func (c *directNativeConnection) observeThreadMetaLocked(threadID string, th directWireThread, model, effort, tier, cwd string, markLoaded bool) {
@@ -654,7 +661,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.effort = ""
 		c.tier = ""
 		c.family, c.review = nil, nil
-		c.reviewThread, c.editReceipts = "", nil
+		c.reviewThread, c.editReceipts, c.rosterCounts = "", nil, nil
 		c.mainQueue = directQueueState{}
 		c.away = directAwayState{}
 		c.processes = nil
@@ -732,6 +739,7 @@ func (c *directNativeConnection) refreshAuxiliary(ctx context.Context, threadID 
 	_ = c.requestAwayMode(ctx, threadID, "read")
 	c.refreshSubtree(ctx, threadID)
 	c.requestChanges("")
+	c.requestRosterCounts()
 	c.refreshQueue(ctx, threadID)
 	c.refreshRateLimits(ctx)
 }
@@ -885,7 +893,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 	}
 	if turnID := c.activeTurnForLocked(input); turnID != "" {
 		wait := c.agentWaitTimingLocked(input, turnID, since)
-		label := "Working"
+		label := cmp.Or(c.threadMeta[input].activity, "Working")
 		if !wait.Since.IsZero() {
 			label = "Waiting for agents"
 		}
@@ -1003,6 +1011,15 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			Roster: agentsPub.Roster, LineCounts: agentsPub.LineCounts, NetCounts: agentsPub.NetCounts,
 		}
 		cp.Status = sessionpresentation.Label{Text: c.statusTextLocked(), Running: c.busy}
+		if c.rosterCounts != nil {
+			counts := make(map[string]diffmodel.Counts, len(c.rosterCounts))
+			for _, row := range cp.Agents.Roster {
+				if count, ok := c.rosterCounts[row.Agent.Thread]; ok {
+					counts[row.Agent.Name] = count
+				}
+			}
+			cp.Agents.LineCounts = counts
+		}
 		family = &cp
 	}
 
@@ -1204,6 +1221,7 @@ func (c *directNativeConnection) rosterLocked() []activity.AgentRow {
 		if c.hasPendingRequestForThreadLocked(agent.Thread) {
 			agent.Waiting = true
 		}
+		agent.CurrentAction = c.threadMeta[agent.Thread].activity
 		agent.Status = agent.ObservedStatus(agent.LatestKind)
 		agent.Skills = c.loadedSkillsLocked(agent.Thread)
 		if u, ok := c.threadUsage[agent.Thread]; ok {
@@ -1312,7 +1330,8 @@ type directWireThread struct {
 	Turns                []directWireTurn `json:"turns"`
 	TokenUsage           *directWireUsage `json:"tokenUsage"`
 	Extra                struct {
-		Skills []string `json:"skills"`
+		Activity string   `json:"activity"`
+		Skills   []string `json:"skills"`
 	} `json:"extra"`
 }
 

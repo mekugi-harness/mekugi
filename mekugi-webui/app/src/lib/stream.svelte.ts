@@ -1155,6 +1155,7 @@ function threadToAgent(thread: Thread, depth: number): Agent {
     depth,
     state: threadStatusToAgentState(thread.status),
     skills: thread.extra?.skills?.length ? thread.extra.skills : undefined,
+    activity: thread.extra?.activity,
     ...usage,
     context: thread.contextTokens ?? usage?.context,
     window: thread.contextWindow ?? usage?.window,
@@ -1213,6 +1214,12 @@ export class Stream {
   main = $state.raw<Feed>(empty);
   roster = $state.raw<Roster>({ total: 0, agents: [] });
   family = $state.raw<{ root: string; threads: string[] } | undefined>();
+  rosterLines = $state.raw<SavedReview["counts"]["Callers"]>({});
+  // Preserve sparse pushes, including clears, across an in-flight subtree read.
+  #familyActions = new Map<string, string | null>();
+  #readingFamily?: string;
+  #rosterCountRead = false;
+  #rosterCountsDirty = false;
   review = $state.raw<SavedReview | null>(null);
   reviewCaller = $state("");
   reviewIncludeExternal = $state(false);
@@ -1397,6 +1404,7 @@ export class Stream {
     this.#predecessor = predecessor;
     if (familySource?.machine === machine && familySource.family?.threads.includes(id)) {
       this.roster = familySource.roster;
+      this.rosterLines = familySource.rosterLines;
       this.family = familySource.family;
       this.processes = familySource.processes;
       this.roles = familySource.roles;
@@ -1417,6 +1425,8 @@ export class Stream {
     this.#stopOpen = machine.onOpen(() => {
       this.#pendingApprovals.clear();
       this.#requests.abort();
+      this.#familyActions.clear();
+      this.#readingFamily = undefined;
       this.#requests = new AbortController();
       this.#hydration = this.#resumeRequest = undefined;
       this.#catchupNotifications = undefined;
@@ -1444,7 +1454,7 @@ export class Stream {
     this.#selected = selected;
     if (selected && !this.#subscribed && this.#machine?.connection === "open") {
       void this.refresh();
-    }
+    } else if (selected && this.#rosterCountsDirty) void this.#loadRosterCounts();
   }
 
   async refresh(keepEarlier = true): Promise<void> {
@@ -1732,6 +1742,7 @@ export class Stream {
     signal: AbortSignal,
     options: { refreshLoaded?: boolean; skipThreadId?: string } = {},
   ): Promise<void> {
+    this.#readingFamily = id;
     try {
       const response = await machine.request<ThreadListResponse>(
         "thread/subtree/list",
@@ -1744,6 +1755,7 @@ export class Stream {
       const root = threads.find((t) => !t.parentThreadId) ?? threads[0];
       const previous = new Set(this.family?.threads ?? [this.#id]);
       this.family = { root: root.id, threads: threads.map((t) => t.id) };
+      void this.#loadRosterCounts();
       this.#workspaces = new Map(threads.map((thread) => [thread.id, thread.cwd]));
       this.processes = this.processes.filter((process) => this.#inFamily(process.threadId));
       for (const thread of threads) {
@@ -1763,6 +1775,7 @@ export class Stream {
       );
       const agents = threads.map((t) => {
         const next = threadToAgent(t, t.id === root.id ? 0 : 1);
+        if (this.#familyActions.has(t.id)) next.activity = this.#familyActions.get(t.id);
         const prev = prevByThread.get(t.id);
         if (!prev) return next;
         return {
@@ -1786,7 +1799,6 @@ export class Stream {
           turns: prev.turns ?? next.turns,
           roundtrips: prev.roundtrips ?? next.roundtrips,
           roundtripsPartial: prev.roundtripsPartial ?? next.roundtripsPartial,
-          activity: prev.activity ?? next.activity,
           context: next.context ?? prev.context,
           window: next.window ?? prev.window,
         };
@@ -1795,6 +1807,39 @@ export class Stream {
       this.#observeRoles();
     } catch {
       // Subtree listing is optional for single-agent threads.
+    }
+  }
+
+  async #loadRosterCounts(): Promise<void> {
+    this.#rosterCountsDirty = true;
+    if (!this.#selected || this.#rosterCountRead) return;
+    this.#rosterCountRead = true;
+    try {
+      while (this.#selected && this.#rosterCountsDirty) {
+        this.#rosterCountsDirty = false;
+        const root = this.family?.root;
+        const signal = this.#requests.signal;
+        if (!root || !this.#machine || signal.aborted) continue;
+        try {
+          const response = await this.#machine.request<ThreadChangesReadResponse>(
+            "thread/changes/read",
+            { threadId: root, callerCountsOnly: true },
+            { signal },
+          );
+          if (!signal.aborted && this.family?.root === root) {
+            this.rosterLines = Object.fromEntries(
+              (response.callers ?? []).map((row) => [
+                row.threadId,
+                { Added: row.additions, Removed: row.deletions },
+              ]),
+            );
+          }
+        } catch {
+          // Keep the last confirmed counts when the change store is unavailable.
+        }
+      }
+    } finally {
+      this.#rosterCountRead = false;
     }
   }
 
@@ -2315,6 +2360,7 @@ export class Stream {
       case "thread/closed": {
         const { threadId } = notification.params;
         if (threadId === id) this.#subscribed = this.#maySubscribe = false;
+        this.#familyActions.delete(threadId);
         this.#processReads.delete(threadId);
         this.processes = this.processes.filter((process) => process.threadId !== threadId);
         break;
@@ -2382,6 +2428,19 @@ export class Stream {
                   window: usage.window ?? a.window,
                 }
               : a,
+          ),
+        };
+        break;
+      }
+      case "thread/activity/updated": {
+        const { rootThreadId, threadId, activity, editsSettled } = notification.params;
+        if (rootThreadId !== (this.family?.root ?? this.#readingFamily ?? id)) return;
+        this.#familyActions.set(threadId, activity);
+        if (editsSettled) void this.#loadRosterCounts();
+        this.roster = {
+          ...this.roster,
+          agents: this.roster.agents.map((agent) =>
+            agent.thread === threadId ? { ...agent, activity } : agent,
           ),
         };
         break;
@@ -2535,21 +2594,9 @@ export class Stream {
             }
           }
         }
+        if (targetId !== id) return;
         const agent = this.roster.agents.find((a) => a.thread === targetId);
-        const entry = itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId);
-        if (!entry) return;
-        const activity = entry.kind === "question_reply" ? undefined : entry;
-        if (targetId !== id) {
-          if (agent && activity) {
-            this.roster = {
-              ...this.roster,
-              agents: this.roster.agents.map((a) =>
-                a.thread === targetId ? { ...a, activity } : a,
-              ),
-            };
-          }
-          return;
-        }
+        if (!itemToEntry(item, 0, 0, turnId, agent?.name, started, targetId)) return;
         if (started) {
           this.#liveItemIds.add(notification.params.item.id);
         } else {
@@ -2565,14 +2612,6 @@ export class Stream {
             [{ turnId, itemId: item.id }],
             true,
           );
-        if (activity && this.roster.agents.some((a) => a.thread === id || a.name === "/root")) {
-          this.roster = {
-            ...this.roster,
-            agents: this.roster.agents.map((a) =>
-              a.thread === id || (!a.thread && a.name === "/root") ? { ...a, activity } : a,
-            ),
-          };
-        }
         if (
           notification.params.item.type === "collabAgentToolCall" &&
           (notification.params.item.tool === "spawnAgent" ||

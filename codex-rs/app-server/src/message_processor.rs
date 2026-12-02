@@ -398,7 +398,10 @@ impl MessageProcessor {
             }
         });
         let runtime_auth = thread_manager.runtime_auth_manager();
-        outgoing.bind_away_mode(Arc::downgrade(&thread_manager));
+        outgoing.bind_families(
+            Arc::downgrade(&thread_manager),
+            thread_state_manager.clone(),
+        );
         if let (Some(slot), Some(runtime)) = (runtime_auth_slot, &runtime_auth) {
             // Analytics starts before the harness. Bind its requests to the harness registration.
             slot.get_or_init(|| Arc::clone(runtime));
