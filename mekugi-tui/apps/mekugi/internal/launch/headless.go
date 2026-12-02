@@ -72,17 +72,17 @@ func parseHeadlessArgs(routerArgs, args []string, allowResume bool) (parsedHeadl
 	if allowResume {
 		target = headlessResumeArgs
 	}
-	overrides, resumeThread, yolo, err := adaptAppServerArgs(expandReasoningShortcuts(cliArgs), target)
+	launch, err := adaptAppServerArgs(expandReasoningShortcuts(cliArgs), target)
 	if err != nil {
 		return parsedHeadlessArgs{}, err
 	}
-	if err := validateProviderOverrides(overrides, options.Profile); err != nil {
+	if err := validateProviderOverrides(launch.args, options.Profile); err != nil {
 		return parsedHeadlessArgs{}, err
 	}
-	if !yolo {
+	if !launch.yolo {
 		return parsedHeadlessArgs{}, errors.New("headless cannot answer approvals; it requires explicit --yolo")
 	}
-	return parsedHeadlessArgs{options: options, overrides: overrides, resumeThread: resumeThread}, nil
+	return parsedHeadlessArgs{options: options, overrides: launch.args, resumeThread: launch.resume}, nil
 }
 
 // runHeadless runs a single-prompt noninteractive session directly against

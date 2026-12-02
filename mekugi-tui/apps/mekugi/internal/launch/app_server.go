@@ -39,14 +39,19 @@ func appServerResumeArgv(executable string, routerArgs, args []string) []string 
 	return argv
 }
 
-// The native client deliberately rejects unmapped TUI flags. Passing them
-// through to a different subcommand would silently change their meaning.
-// Without --yolo, Codex's configured approval and sandbox policy applies and
-// the UI answers its approval requests.
-func appServerArgs(args []string) ([]string, string, bool, error) {
+type appServerLaunch struct {
+	args    []string
+	resume  string
+	yolo    bool
+	cwd     string
+	addDirs []string
+}
+
+// Interactive launches use thread settings on the shared server, not startup flags.
+func appServerArgs(args []string) (appServerLaunch, error) {
 	_, args, err := launchoptions.ProfileSelector(args)
 	if err != nil {
-		return nil, "", false, err
+		return appServerLaunch{}, err
 	}
 	return adaptAppServerArgs(args, interactiveServerArgs)
 }
@@ -59,87 +64,110 @@ const (
 	headlessResumeArgs
 )
 
-func adaptAppServerArgs(args []string, target serverArgTarget) ([]string, string, bool, error) {
-	var out []string
-	yolo := false
-	resume := ""
+func adaptAppServerArgs(args []string, target serverArgTarget) (appServerLaunch, error) {
+	var launch appServerLaunch
 	resumeCommand := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if _, n := configOverrideArg(args[i:]); n != 0 {
 			if n == 1 && (arg == "-c" || arg == "--config") {
-				return nil, "", false, fmt.Errorf("%s requires a value", arg)
+				return appServerLaunch{}, fmt.Errorf("%s requires a value", arg)
 			}
-			out = append(out, args[i:i+n]...)
+			launch.args = append(launch.args, args[i:i+n]...)
 			i += n - 1
 			continue
 		}
 		if target != interactiveServerArgs && arg == "--" {
-			out = append(out, args[i:]...)
+			launch.args = append(launch.args, args[i:]...)
 			break
+		}
+		flag, value, inline := strings.Cut(arg, "=")
+		if target == interactiveServerArgs {
+			if path, attached := strings.CutPrefix(arg, "-C"); attached && path != "" {
+				flag, value, inline = "-C", strings.TrimPrefix(path, "="), true
+			}
+			switch flag {
+			case "-C", "--cd", "--add-dir":
+				if !inline && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+					i++
+					value = args[i]
+				}
+				if value == "" {
+					return appServerLaunch{}, fmt.Errorf("%s requires a directory", flag)
+				}
+				if flag == "--add-dir" {
+					launch.addDirs = append(launch.addDirs, value)
+				} else {
+					if launch.cwd != "" {
+						return appServerLaunch{}, fmt.Errorf("--cd may be supplied only once")
+					}
+					launch.cwd = value
+				}
+				continue
+			}
 		}
 		switch arg {
 		case "resume":
 			if target == headlessServerArgs {
-				out = append(out, arg)
+				launch.args = append(launch.args, arg)
 				continue
 			}
 			if resumeCommand {
-				return nil, "", false, fmt.Errorf("UI accepts only one resume command")
+				return appServerLaunch{}, fmt.Errorf("UI accepts only one resume command")
 			}
 			resumeCommand = true
 		case "--last":
 			if target == headlessServerArgs {
-				out = append(out, arg)
+				launch.args = append(launch.args, arg)
 				continue
 			}
-			if !resumeCommand || resume != "" {
-				return nil, "", false, fmt.Errorf("use resume --last without a thread ID")
+			if !resumeCommand || launch.resume != "" {
+				return appServerLaunch{}, fmt.Errorf("use resume --last without a thread ID")
 			}
-			resume = "--last"
+			launch.resume = "--last"
 		case "--yolo", "--dangerously-bypass-approvals-and-sandbox":
-			yolo = true
+			launch.yolo = true
 		case "--enable", "--disable":
 			if i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
-				return nil, "", false, fmt.Errorf("%s requires a feature", arg)
+				return appServerLaunch{}, fmt.Errorf("%s requires a feature", arg)
 			}
 			i++
 			// Retain toggles until the final native command is assembled so they
 			// keep precedence over all configuration overrides.
-			out = append(out, arg, args[i])
+			launch.args = append(launch.args, arg, args[i])
 		case "-m", "--model":
 			if i+1 == len(args) {
-				return nil, "", false, fmt.Errorf("%s requires a value", arg)
+				return appServerLaunch{}, fmt.Errorf("%s requires a value", arg)
 			}
 			i++
-			out = append(out, "-c", "model="+strconv.Quote(args[i]))
+			launch.args = append(launch.args, "-c", "model="+strconv.Quote(args[i]))
 		default:
-			if flag, feature, ok := strings.Cut(arg, "="); ok && (flag == "--enable" || flag == "--disable") {
-				if feature == "" {
-					return nil, "", false, fmt.Errorf("%s requires a feature", flag)
+			if inline && (flag == "--enable" || flag == "--disable") {
+				if value == "" {
+					return appServerLaunch{}, fmt.Errorf("%s requires a feature", flag)
 				}
-				out = append(out, arg)
-			} else if flag, model, ok := strings.Cut(arg, "="); ok && (flag == "-m" || flag == "--model") {
-				if model == "" {
-					return nil, "", false, fmt.Errorf("%s requires a value", flag)
+				launch.args = append(launch.args, arg)
+			} else if inline && (flag == "-m" || flag == "--model") {
+				if value == "" {
+					return appServerLaunch{}, fmt.Errorf("%s requires a value", flag)
 				}
-				out = append(out, "-c", "model="+strconv.Quote(model))
-			} else if resumeCommand && resume == "" && !strings.HasPrefix(arg, "-") && strings.TrimSpace(arg) != "" {
-				resume = arg
+				launch.args = append(launch.args, "-c", "model="+strconv.Quote(value))
+			} else if resumeCommand && launch.resume == "" && !strings.HasPrefix(arg, "-") && strings.TrimSpace(arg) != "" {
+				launch.resume = arg
 			} else if target != interactiveServerArgs {
-				out = append(out, arg)
+				launch.args = append(launch.args, arg)
 			} else {
-				return nil, "", false, fmt.Errorf("unsupported interactive argument %q; the UI uses per-thread settings on the shared app server", arg)
+				return appServerLaunch{}, fmt.Errorf("unsupported interactive argument %q; the UI uses per-thread settings on the shared app server", arg)
 			}
 		}
 	}
-	if resumeCommand && resume == "" {
-		resume = "--pick" // The UI opens its session picker.
+	if resumeCommand && launch.resume == "" {
+		launch.resume = "--pick" // The UI opens its session picker.
 	}
-	if !yolo {
-		return out, resume, false, nil
+	if launch.yolo {
+		launch.args = appendServerOptions(launch.args, "-c", `approval_policy="never"`, "-c", `sandbox_mode="danger-full-access"`)
 	}
-	return appendServerOptions(out, "-c", `approval_policy="never"`, "-c", `sandbox_mode="danger-full-access"`), resume, true, nil
+	return launch, nil
 }
 
 // The standalone server accepts configuration overrides, not the Codex CLI's

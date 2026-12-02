@@ -30,7 +30,7 @@ import (
 // runNativeClient attaches a renderer to server-owned execution. Closing this
 // client releases its view without canceling the admitted runtime.
 func runNativeClient(ctx context.Context, socket string, routerArgs, args []string, stdin, stdout *os.File) error {
-	_, resume, _, err := appServerArgs(expandReasoningShortcuts(args))
+	launch, err := appServerArgs(expandReasoningShortcuts(args))
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 	if err != nil {
 		return err
 	}
-	connection, err := openDirectNativeConnection(ctx, socket, workspace, routerArgs, args, resume, profile)
+	connection, err := openDirectNativeConnection(ctx, socket, workspace, routerArgs, args, launch.resume, profile)
 	if err != nil {
 		return err
 	}

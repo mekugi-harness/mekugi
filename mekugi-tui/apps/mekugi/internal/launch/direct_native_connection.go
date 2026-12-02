@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -191,6 +192,8 @@ func (u directThreadUsage) throughputLabel() string {
 type directNativeOptions struct {
 	socket                string
 	workspace             string
+	launchCwd             string
+	launchAddDirs         []string
 	routerArgs            []string
 	args                  []string
 	resume                string
@@ -348,20 +351,26 @@ func openDirectNativeConnection(ctx context.Context, socket, workspace string, r
 	if err != nil {
 		return nil, err
 	}
-	configArgs, _, yolo, err := appServerArgs(expandReasoningShortcuts(args))
+	launch, err := appServerArgs(expandReasoningShortcuts(args))
 	if err != nil {
 		return nil, err
+	}
+	if launch.cwd != "" {
+		workspace = resolveLaunchPath(workspace, launch.cwd)
+		launch.cwd = workspace
 	}
 	opts := directNativeOptions{
 		socket:                socket,
 		workspace:             workspace,
+		launchCwd:             launch.cwd,
+		launchAddDirs:         launch.addDirs,
 		routerArgs:            slices.Clone(routerArgs),
 		args:                  slices.Clone(args),
 		resume:                resume,
 		profile:               profile,
 		requireCustomProvider: parsedRouter.RequireCustomProvider,
-		yolo:                  yolo,
-		configArgs:            nativeAppServerArgs(configArgs),
+		yolo:                  launch.yolo,
+		configArgs:            nativeAppServerArgs(launch.args),
 	}
 	return newDirectNativeConnection(ctx, opts, nil)
 }
@@ -484,6 +493,9 @@ func (c *directNativeConnection) newThreadParams() map[string]any {
 	params := map[string]any{
 		"cwd": c.opts.workspace,
 	}
+	if len(c.opts.launchAddDirs) != 0 {
+		params["runtimeWorkspaceRoots"] = c.opts.workspaceRoots(c.opts.workspace)
+	}
 	if cfg := parseDirectConfigOverrides(c.opts.configArgs); len(cfg) > 0 {
 		params["config"] = cfg
 	}
@@ -539,6 +551,27 @@ func (c *directNativeConnection) resumeParams(threadID string) map[string]any {
 
 func (c *directNativeConnection) resumeThread(ctx context.Context, threadID string) error {
 	params := c.resumeParams(threadID)
+	workspace := c.opts.launchCwd
+	if workspace != "" {
+		params["cwd"] = workspace
+	}
+	if len(c.opts.launchAddDirs) != 0 {
+		if workspace == "" {
+			var read struct {
+				Thread struct {
+					Cwd string `json:"cwd"`
+				} `json:"thread"`
+			}
+			if err := c.wire.Call(ctx, "thread/read", map[string]string{"threadId": threadID}, &read); err != nil {
+				return fmt.Errorf("read workspace for thread %s: %w", threadID, err)
+			}
+			workspace = read.Thread.Cwd
+			if !filepath.IsAbs(workspace) {
+				return fmt.Errorf("cannot add workspace directories: thread %s has no absolute working directory", threadID)
+			}
+		}
+		params["runtimeWorkspaceRoots"] = c.opts.workspaceRoots(workspace)
+	}
 	// Forward only invocation overrides, not the launch workspace or resolved
 	// server defaults. Missing fields remain eligible for native restoration.
 	overrides := appServerResumeConfig(c.opts.configArgs, nil)
@@ -561,6 +594,22 @@ func (c *directNativeConnection) resumeThread(ctx context.Context, threadID stri
 		params["sandbox"] = "danger-full-access"
 	}
 	return c.attachResumedThread(ctx, threadID, params)
+}
+
+func (opts directNativeOptions) workspaceRoots(workspace string) []string {
+	roots := make([]string, 1, 1+len(opts.launchAddDirs))
+	roots[0] = workspace
+	for _, dir := range opts.launchAddDirs {
+		roots = append(roots, resolveLaunchPath(workspace, dir))
+	}
+	return roots
+}
+
+func resolveLaunchPath(workspace, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(workspace, path)
 }
 
 func (c *directNativeConnection) attachResumedThread(ctx context.Context, threadID string, params map[string]any) error {

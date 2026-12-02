@@ -89,6 +89,73 @@ func TestDirectNativeLaunchSendsTypedConfigOverrides(t *testing.T) {
 	}
 }
 
+func TestDirectNativeLaunchWorkspaceFlags(t *testing.T) {
+	invocation := t.TempDir()
+	workspace := filepath.Join(invocation, "project")
+	saved := t.TempDir()
+	external := t.TempDir()
+	for _, test := range []struct {
+		name, method, resume string
+		args                 []string
+		cwd                  string
+		roots                []string
+	}{
+		{
+			name: "new thread", method: "thread/start",
+			args: []string{"-C", "project", "--add-dir", "assets", "--add-dir=" + external},
+			cwd:  workspace, roots: []string{workspace, filepath.Join(workspace, "assets"), external},
+		},
+		{
+			name: "last in selected directory", method: "thread/resume", resume: "--last",
+			args: []string{"resume", "--last", "--cd=project", "--add-dir", "assets"},
+			cwd:  workspace, roots: []string{workspace, filepath.Join(workspace, "assets")},
+		},
+		{
+			name: "saved directory retained", method: "thread/resume", resume: "thr-saved",
+			args:  []string{"resume", "thr-saved", "--add-dir", "assets"},
+			roots: []string{saved, filepath.Join(saved, "assets")},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			socket := filepath.Join(shortTempDir(t), "native.sock")
+			server := startMockNativeAppServer(t, socket)
+			server.overrides["thread/read"] = func(jsontext.Value) any {
+				return map[string]any{"thread": map[string]string{"id": "thr-saved", "cwd": saved}}
+			}
+			conn, err := openDirectNativeConnection(t.Context(), socket, invocation, nil, test.args, test.resume, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			var got struct {
+				Cwd   *string  `json:"cwd"`
+				Roots []string `json:"runtimeWorkspaceRoots"`
+			}
+			calls := server.params[test.method]
+			var wantCwd *string
+			if test.cwd != "" {
+				wantCwd = &test.cwd
+			}
+			if len(calls) != 1 || json.Unmarshal(calls[0], &got) != nil ||
+				!reflect.DeepEqual(got.Cwd, wantCwd) || !slices.Equal(got.Roots, test.roots) {
+				t.Fatalf("%s = %s, want cwd %q and roots %q", test.method, calls, test.cwd, test.roots)
+			}
+			if test.resume == "--last" {
+				var list struct {
+					Cwd string `json:"cwd"`
+				}
+				calls := server.params["thread/list"]
+				if len(calls) != 1 || json.Unmarshal(calls[0], &list) != nil || list.Cwd != workspace {
+					t.Fatalf("resume --last list = %s, want cwd %q", calls, workspace)
+				}
+			}
+		})
+	}
+}
+
 func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "permissions.sock")
 	server := startMockNativeAppServer(t, socket)

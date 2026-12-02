@@ -25,6 +25,25 @@
   than falling back to stock `codex`.
 - Reasoning shortcuts (`--low`, `--medium`, `--high`, `--xhigh`, `--max`, `--ultra`) map to
   invocation-local reasoning-effort overrides.
+- Interactive `-C` / `--cd` sets the thread working directory and the initial
+  resume-list scope. `--add-dir` can be repeated. If supplied, the launch sends
+  the working directory and those extra directories as the thread's runtime
+  roots. Relative extra directories use the selected working directory, or the
+  saved directory when resuming without `--cd`. Omitted overrides keep the
+  native defaults or saved settings; live reattachment keeps running settings.
+
+### Deferred stock TUI flags
+
+The shared-daemon client does not add these interactive flags:
+
+- Permissions and hooks: `-s` / `--sandbox`, `-a` / `--ask-for-approval`,
+  `--approve-for-me` / `--not-so-yolo`, `--dangerously-bypass-hook-trust`.
+- Launch and input: `--worktree`, `-i` / `--image`, `--search`, `--oss`,
+  `--local-provider`.
+- Server selection and config: `--no-daemon`, `--remote`,
+  `--remote-auth-token-env`, `--strict-config` (still a server startup option).
+- Display and version: `--no-alt-screen`, `-V` / `--version`.
+- Resume filters: `--all`, `--include-non-interactive`.
 
 ### Codex profile overrides
 

@@ -21,7 +21,14 @@ remote-write/sudo guarding and GPG passphrase entry while retaining Codex policy
 ```sh
 mekugi codex
 mekugi -p work
+mekugi codex -C ./project --add-dir ../shared --add-dir ./assets
 ```
+
+Use `-C` or `--cd` to select the interactive workspace and `--add-dir` to
+include additional workspace roots under the current permission policy.
+Repeat `--add-dir` for multiple directories. Relative paths passed to
+`--add-dir` are resolved from the selected workspace. When resuming without
+`-C`, they are resolved from the saved thread's working directory.
 
 Interactive launches start the local server when absent and attach the [UI](terminal-ui.md).
 Closing the UI leaves its thread running.
