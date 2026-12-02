@@ -128,8 +128,10 @@ func TestAppServerOneoffNativeCodexE2E(t *testing.T) {
 	main := next()
 	mainMetadata, _ := fixtureTurnMetadata(main.headers)
 	terminal.await("MAIN_SEED_ANSWER")
+	terminal.await("completed")
 	terminal.awaitThreadIdle(mainMetadata.ThreadID)
 	terminal.send("/effort xhigh\r")
+	terminal.await("gpt-6-astra (xhigh)")
 	terminal.send("/oneoff ONEOFF_TASK_ONLY\r")
 	fork := next()
 	forkMetadata, _ := fixtureTurnMetadata(fork.headers)
@@ -138,6 +140,9 @@ func TestAppServerOneoffNativeCodexE2E(t *testing.T) {
 	}
 	if !bytes.Contains(fork.body, []byte("Main seed")) || btwLastUserPrompt(fork.body) != "ONEOFF_TASK_ONLY" {
 		t.Fatal("one-off omitted inherited history or altered the task")
+	}
+	if !bytes.Contains(fork.body, []byte("Perform only requests submitted in this one-off conversation")) {
+		t.Fatal("one-off omitted its scope boundary")
 	}
 	var mainFields, forkFields map[string]any
 	if err := json.Unmarshal(main.body, &mainFields); err != nil {
@@ -154,7 +159,8 @@ func TestAppServerOneoffNativeCodexE2E(t *testing.T) {
 	}
 	terminal.awaitMatch("one-off automatically selected", func(frame string) bool {
 		return statLineNames(frame, "One-off") && strings.Contains(frame, "❯ ONEOFF_TASK_ONLY") &&
-			!strings.Contains(frame, "Main seed") && !strings.Contains(frame, "MAIN_SEED_ANSWER")
+			!strings.Contains(frame, "Main seed") && !strings.Contains(frame, "MAIN_SEED_ANSWER") &&
+			!strings.Contains(frame, "Side fork boundary.")
 	})
 	result := next()
 	resultMetadata, _ := fixtureTurnMetadata(result.headers)
@@ -194,7 +200,7 @@ func TestAppServerOneoffNativeCodexE2E(t *testing.T) {
 	if afterMetadata.ThreadID != mainMetadata.ThreadID || after.key != main.key {
 		t.Fatal("Main continuation changed thread/cache identity")
 	}
-	for _, isolated := range []string{"ONEOFF_TASK_ONLY", "ONEOFF_ENV_INHERITED", "oneoff-written.txt", "frontend-call"} {
+	for _, isolated := range []string{"ONEOFF_TASK_ONLY", "ONEOFF_ENV_INHERITED", "oneoff-written.txt", "frontend-call", "Side fork boundary."} {
 		if bytes.Contains(after.body, []byte(isolated)) {
 			t.Fatalf("one-off injected %q into Main's continuation", isolated)
 		}
@@ -206,18 +212,21 @@ func TestAppServerOneoffNativeCodexE2E(t *testing.T) {
 	terminal.awaitMatch("One-off selected and finished", func(frame string) bool { return selected("One-off", 9) && strings.Contains(frame, "ONEOFF_FINISHED") })
 	terminal.awaitThreadIdle(forkMetadata.ThreadID)
 	expandHostActivity(t, terminal.outer)
+	const readRow = "Read    oneoff-written.txt"
 	terminal.awaitMatch("completed one-off retained", func(frame string) bool {
 		return statLineNames(frame, "One-off") &&
-			strings.Contains(frame, "printf") && strings.Contains(frame, "cat oneoff-written.txt") &&
+			hostRowsInOrder(frame, "printf", readRow) &&
 			!strings.Contains(frame, "combined output") && strings.Contains(frame, "↑ 20 ↓ 10")
 	})
-	openHostCommandDetails(t, terminal.outer, terminal.screen, "cat oneoff-written.txt")
-	terminal.await("ONEOFF_ENV_INHERITED")
-	terminal.send("\x1b")
-	terminal.awaitMatch("combined Output closed", func(frame string) bool {
-		return !strings.Contains(frame, "ONEOFF_ENV_INHERITED")
+	openHostCommandDetails(t, terminal.outer, terminal.screen, readRow)
+	terminal.awaitMatch("command details show the fork's output", func(frame string) bool {
+		_, details, ok := strings.Cut(frame, "── ")
+		return ok && hostRowsInOrder(details, "ONEOFF_ENV_INHERITED", "y copy")
 	})
-	terminal.await("Create oneoff-written.txt")
+	terminal.send("\x1b")
+	terminal.awaitMatch("command details closed", func(frame string) bool {
+		return statLineNames(frame, "One-off") && !strings.Contains(frame, "y copy")
+	})
 	terminal.send("\x1b[<0;4;30M\x1b[<0;4;30m")
 	terminal.awaitMatch("Main selected at end", func(frame string) bool {
 		return selected("Main", 2) && strings.Contains(frame, "MAIN_CONTINUATION_FINISHED")

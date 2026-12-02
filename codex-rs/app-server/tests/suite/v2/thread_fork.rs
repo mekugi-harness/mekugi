@@ -3508,6 +3508,8 @@ async fn mekugi_one_off_inherits_acknowledged_model_and_effort() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mekugi_side_forks_share_provider_affinity_and_cap_only_btw_effort() -> Result<()> {
+    const MAIN_REQUEST: &str = "Finish the remaining Main tasks";
+    const SIDE_REQUEST: &str = "Check why foo.rs fails to compile";
     let server = responses::start_mock_server().await;
     let mock = responses::mount_sse_sequence(
         &server,
@@ -3581,7 +3583,12 @@ async fn mekugi_side_forks_share_provider_affinity_and_cap_only_btw_effort() -> 
             thread_id,
             effort: Some(ReasoningEffort::High),
             input: vec![UserInput::Text {
-                text: "Continue".to_owned(),
+                text: if kind.is_some() {
+                    SIDE_REQUEST
+                } else {
+                    MAIN_REQUEST
+                }
+                .to_owned(),
                 text_elements: vec![],
             }],
             ..Default::default()
@@ -3604,6 +3611,7 @@ async fn mekugi_side_forks_share_provider_affinity_and_cap_only_btw_effort() -> 
     let requests = mock.requests();
     assert_eq!(requests.len(), 4);
     let parent_body = requests[0].body_json();
+    let parent_input = requests[0].input();
     for (index, request) in requests.iter().enumerate() {
         let body = request.body_json();
         assert_eq!(body["service_tier"], "priority");
@@ -3613,6 +3621,38 @@ async fn mekugi_side_forks_share_provider_affinity_and_cap_only_btw_effort() -> 
             requests[0].header("session-id")
         );
         assert_eq!(body["input"][0], parent_body["input"][0]);
+        let input = request.input();
+        let boundaries = input
+            .iter()
+            .enumerate()
+            .filter_map(|(position, item)| {
+                let text = item["content"][0]["text"].as_str()?;
+                text.starts_with("Side fork boundary.")
+                    .then_some((position, text))
+            })
+            .collect::<Vec<_>>();
+        let scope = match index {
+            1 => Some("Perform only requests submitted in this one-off conversation"),
+            3 => Some("Answer only questions submitted in this BTW conversation"),
+            _ => None,
+        };
+        if let Some(scope) = scope {
+            let [(position, boundary)] = boundaries.as_slice() else {
+                panic!("expected one side fork boundary, found {boundaries:?}");
+            };
+            assert!(input[..*position].starts_with(&parent_input));
+            assert_eq!(body["instructions"], parent_body["instructions"]);
+            assert_eq!(input[*position]["role"], "developer");
+            assert!(boundary.contains("Earlier conversation history is reference context only."));
+            assert!(boundary.contains("Do not resume Main's tasks, plans, or pending tool calls."));
+            assert!(boundary.contains(scope));
+            assert!(boundary.ends_with("Stop when the current request is complete."));
+            assert!(input[*position + 1..].iter().any(|item| {
+                item["role"] == "user" && item["content"][0]["text"] == SIDE_REQUEST
+            }));
+        } else {
+            assert!(boundaries.is_empty());
+        }
         let effort = body["input"]
             .as_array()
             .unwrap()

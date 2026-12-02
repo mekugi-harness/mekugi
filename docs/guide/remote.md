@@ -110,6 +110,7 @@ thread on the selected execution machine.
 reasoning effort and a separate draft. Switch between **Main** and **One-off**
 without submitting either draft. Closing One-off stops only that fork;
 starting another asks before replacing it.
+Both forks use Main's conversation as reference without continuing its work.
 
 Rejected submissions offer **Retry intact**, **Edit**, and **Discard**.
 Retry reuses the original attachment snapshots. Recovery belongs to the

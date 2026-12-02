@@ -86,7 +86,7 @@ native session naming, and
   Deeper or failed reads show omission notices. Directory trees are not expanded.
 - `/oneoff TASK` opens an isolated work-capable snapshot with a One-off tab beside
   Main. It inherits Main's tools, permissions, current model and reasoning
-  effort, and uses Main's context without showing Main's transcript. It selects
+  effort. Main's transcript is hidden and used only as reference. It selects
   One-off immediately, keeps completed results available, and reports its own
   usage and cost in the footer. Main stays usable and receives no one-off
   transcript; file edits and other external effects still affect the shared
@@ -99,6 +99,7 @@ native session naming, and
 - `/btw QUESTION` opens an independent temporary answer dock on Main. It stays
   alive but hidden while viewing One-off. Return to Main for `/oneoff`, `/fork`
   and `/btw`; repeat `/btw` for a follow-up. Esc on Main closes only that dock.
+  The dock answers your questions without picking up Main's work.
   If its answer requires compaction, close the dock, compact Main and ask again.
 - `/model` opens the model picker, without arguments. `/effort` (or
   `/reasoning`) and `/tier` open pickers or accept values.

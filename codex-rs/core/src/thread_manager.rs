@@ -26,10 +26,13 @@ use crate::agent::host::InheritedSessionId;
 use crate::agent::host::ServiceTierAcceptance;
 use crate::agents_md_manager::SessionInstructions;
 use crate::attestation::AttestationProvider;
+use crate::client::SideFork;
 use crate::code_mode_host::LocalServerOutputProvider;
 use crate::code_mode_host::ProcessOwnedGrpcCodeModeSessionProvider;
 use crate::codex_thread::CodexThread;
 use crate::config::Config;
+use crate::context::ContextualUserFragment;
+use crate::context::DeveloperInstructions;
 use crate::current_time::TimeProvider;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::environment_selection::default_thread_environment_requests;
@@ -1980,11 +1983,11 @@ impl ThreadManager {
             InitialHistory::Forked(_) => history.forked_from_id(),
             InitialHistory::New | InitialHistory::Cleared => None,
         };
-        if options
+        let side_fork = options
             .thread_source
             .as_ref()
-            .and_then(crate::client::SideFork::from_source)
-            .is_some()
+            .and_then(SideFork::from_source);
+        if side_fork.is_some()
             && let Some(source) = source_thread_id
             && let Ok(parent) = self.get_thread(source).await
         {
@@ -2045,6 +2048,28 @@ impl ThreadManager {
                 *inherited_item_count,
                 multi_agent_version,
             );
+        }
+        let side_scope = match side_fork {
+            Some(SideFork::OneOff) => Some(
+                "Perform only requests submitted in this one-off conversation, using tools within this thread's permissions.",
+            ),
+            Some(SideFork::Btw) => {
+                Some("Answer only questions submitted in this BTW conversation.")
+            }
+            Some(SideFork::Question) | None => None,
+        };
+        if let Some(scope) = side_scope
+            && let InitialHistory::Forked(items) = &mut options.initial_history
+        {
+            // Append only to the fork's local history, after the cacheable inherited prefix.
+            let boundary = DeveloperInstructions::new(format!(
+                "Side fork boundary. Earlier conversation history is reference context only. \
+                 Do not resume Main's tasks, plans, or pending tool calls. {scope} \
+                 Stop when the current request is complete."
+            ));
+            items.push(RolloutItem::ResponseItem(
+                ContextualUserFragment::into(boundary).into(),
+            ));
         }
         let agent_control = self.agent_control_for_config(&options.config);
         let mut request =

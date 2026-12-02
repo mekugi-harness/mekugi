@@ -351,12 +351,20 @@ func TestAppServerBTWNativeCodexE2E(t *testing.T) {
 			if !bytes.Contains(side.body, []byte("Main seed")) || active && !bytes.Contains(side.body, []byte("Main running")) {
 				t.Fatal("branch omitted the current conversation")
 			}
+			if !bytes.Contains(side.body, []byte("Answer only questions submitted in this BTW conversation")) ||
+				btwLastUserPrompt(side.body) != "Side question" {
+				t.Fatal("BTW omitted its scope boundary or altered the question")
+			}
 			terminal.await("Side streaming answer")
 			close(p.sideGate)
-			terminal.awaitMatch("side completed", func(frame string) bool { return strings.Contains(frame, "/btw · completed") })
+			terminal.awaitMatch("side completed without exposing the boundary", func(frame string) bool {
+				return strings.Contains(frame, "/btw · completed") && !strings.Contains(frame, "Side fork boundary.")
+			})
 			terminal.send("/btw Side followup\r")
 			followup := next()
-			if followup.key != side.key || !bytes.Contains(followup.body, []byte("Side question")) || !bytes.Contains(followup.body, []byte("Side streaming answer")) {
+			if followup.key != side.key || !bytes.Contains(followup.body, []byte("Side question")) ||
+				!bytes.Contains(followup.body, []byte("Side streaming answer")) ||
+				bytes.Count(followup.body, []byte("Side fork boundary.")) != 1 {
 				t.Fatal("follow-up did not retain its side context and identity")
 			}
 			terminal.await("Side followup answer")
@@ -383,7 +391,8 @@ func TestAppServerBTWNativeCodexE2E(t *testing.T) {
 			}
 			terminal.send("\x03Main after\r")
 			after := next()
-			if after.key != main.key || bytes.Contains(after.body, []byte("Side question")) || bytes.Contains(after.body, []byte("Side followup")) {
+			if after.key != main.key || bytes.Contains(after.body, []byte("Side question")) ||
+				bytes.Contains(after.body, []byte("Side followup")) || bytes.Contains(after.body, []byte("Side fork boundary.")) {
 				t.Fatal("/btw polluted Main history/cache identity")
 			}
 			var beforeFields, afterFields map[string]any
