@@ -23,7 +23,7 @@ async fn api_key_discovery_disabled_preserves_command_auth_discovery_and_merging
         ))),
     );
     let mut merged = load_remote_models_from_file().unwrap();
-    merged.extend(models.clone());
+    merged.extend(default_catalog_models(&models));
     assert_eq!(
         manager
             .raw_model_catalog(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
@@ -88,6 +88,7 @@ async fn api_key_discovery_flag_controls_fetches_and_cached_catalogs() {
     }
     assert_eq!(endpoint.fetch_count(), 0);
 
+    let expected_remote = default_catalog_models(&models);
     let manager =
         OpenAiModelsManager::new(home.path().into(), endpoint.clone(), Some(auth.clone()));
     manager.set_api_key_model_discovery_enabled(/*enabled*/ true);
@@ -96,13 +97,13 @@ async fn api_key_discovery_flag_controls_fetches_and_cached_catalogs() {
             .raw_model_catalog(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
             .await
             .models,
-        models
+        expected_remote
     );
     assert_eq!(endpoint.fetch_count(), 1);
     assert_eq!(
         manager.get_model_info("dynamic", &config).await,
         CatalogModel {
-            model: models[0].clone().into(),
+            model: expected_remote[0].clone().into(),
             origin: ModelOrigin::Provider
         }
     );
@@ -128,7 +129,7 @@ async fn api_key_discovery_flag_controls_fetches_and_cached_catalogs() {
         let restarted =
             OpenAiModelsManager::new(home.path().into(), endpoint.clone(), Some(auth.clone()));
         restarted.set_api_key_model_discovery_enabled(enabled);
-        let expected = if enabled { &models } else { &bundled };
+        let expected = if enabled { &expected_remote } else { &bundled };
         for strategy in [RefreshStrategy::Offline, RefreshStrategy::OnlineIfUncached] {
             assert_eq!(
                 &restarted

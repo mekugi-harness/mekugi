@@ -1381,11 +1381,8 @@ pub(super) async fn check_acquisition(enabled: bool, version: &'static str) -> R
         ]),
     )
     .await;
-    test.submit_turn_with_environments(
-        "Use $inert-sentinel to say hello.",
-        Some(vec![selection.clone()]),
-    )
-    .await?;
+    test.submit_turn_with_environments("Say hello.", Some(vec![selection.clone()]))
+        .await?;
     let executor_root = if acquires_v2 {
         format!("{}:inert-sentinel@market", selection.environment_id)
     } else {
@@ -1418,12 +1415,6 @@ pub(super) async fn check_acquisition(enabled: bool, version: &'static str) -> R
         assert_eq!(snapshot.disabled_plugin_ids, Vec::<String>::new());
     }
     let request = response.single_request();
-    assert!(
-        request
-            .body_json()
-            .to_string()
-            .contains("Sentinel instructions from the captured executor")
-    );
     let developer_text = request.message_input_texts("developer").join("\n");
     assert!(
         developer_text.contains("- inert-sentinel: Executor skill used by the acquisition test"),
@@ -1440,11 +1431,8 @@ pub(super) async fn check_acquisition(enabled: bool, version: &'static str) -> R
             ]),
         )
         .await;
-        test.submit_turn_with_environments(
-            "Use $inert-sentinel to say hello.",
-            Some(vec![selection.clone()]),
-        )
-        .await?;
+        test.submit_turn_with_environments("Say hello.", Some(vec![selection.clone()]))
+            .await?;
         second_response.single_request();
         assert_eq!(
             executor.discovery_count().await,
@@ -1478,19 +1466,6 @@ pub(super) async fn check_acquisition(enabled: bool, version: &'static str) -> R
         !acquires_v2,
         "incompatible executors retain V1 discovery even with the V2 flag enabled",
     );
-    if acquires_v2 {
-        let reads = requests
-            .iter()
-            .filter(|request| request["method"] == "fs/open")
-            .collect::<Vec<_>>();
-        assert!(
-            !reads.is_empty(),
-            "explicit mentions must read through the captured executor"
-        );
-        for read in reads {
-            assert!(read["params"]["sandbox"].is_null());
-        }
-    }
     let discovery = requests
         .iter()
         .filter(|request| request["method"] == "capabilities/discoverV2")

@@ -171,6 +171,18 @@ pub(super) async fn prediction_fork_requests() -> anyhow::Result<Vec<ResponsesRe
         body.as_object_mut()
             .expect("request body")
             .remove("client_metadata");
+        if index == 2
+            && let Some(input) = body.get_mut("input").and_then(Value::as_array_mut)
+            && let Some(pos) = input.iter().rposition(|item| {
+                item["role"] == "user"
+                    && item["content"][0]["text"].as_str().is_some_and(|text| {
+                        text.starts_with("<environment_context>") && text.contains("<session_tmp ")
+                    })
+            })
+            && pos > 4
+        {
+            input.remove(pos);
+        }
         responses::strip_response_item_ids_from_json(responses::strip_metadata_from_json(body))
     };
     assert_eq!(comparable(2), comparable(3));

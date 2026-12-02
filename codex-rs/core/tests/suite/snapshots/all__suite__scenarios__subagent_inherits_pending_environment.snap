@@ -9,30 +9,38 @@ Scenario: A parent spawns a child before the selected environment is configured.
 00:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
-    # Personality
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
 
-    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
+    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
-    <OMITTED 133 LINES; ~4925 TOKENS; hash=16dc03a668b62476>
-    - You provide user updates frequently, every 30s.
-    - When exploring, such as searching or reading files, you provide user updates as you go. You explain wh...in particular you do not start each one the same way. [hash=ad300cdda4074574]
-    - When working for a while, you keep updates informative and varied, but you stay concise.
-    - Once you have enough context, and if the work is substantial, you offer a longer plan. This is the onl...at may run past two sentences and include formatting. [hash=a4f9789e757eef2f]
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
-    - Before performing file edits of any kind, you provide updates explaining what edits you are making.
-    - Tone of your updates must match your personality.
 
 01:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <ENVIRONMENTS_INSTRUCTIONS>
-02:message/developer:
+02:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+03:message/developer:
     You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
     <STANDARD_MULTI_AGENT_INSTRUCTIONS>
-03:message/developer:
+04:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
-04:message/user:
+05:message/user:
     <environment_context>
       <environments>
         <environment id="<ENVIRONMENT>">
@@ -43,41 +51,51 @@ Scenario: A parent spawns a child before the selected environment is configured.
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-05:message/user:
+06:message/user:
     Delegate waiting for the shared workspace, and report what the worker finds.
 -- request 2 (request; parent waits for the worker) --
-06:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
-07:function_call_output:{"task_name":"/root/worker"}
+07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
+08:function_call_output:{"task_name":"/root/worker"}
 
-## Window 2 (after request 2: input diverged at item 02, settings changed (tools))
+## Window 2 (after request 2: input diverged at item 01, settings changed (tools))
 -- request 3 (request; child sees the inherited starting environment) --
 00:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
-    # Personality
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
 
-    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
+    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
-    <OMITTED 133 LINES; ~4925 TOKENS; hash=16dc03a668b62476>
-    - You provide user updates frequently, every 30s.
-    - When exploring, such as searching or reading files, you provide user updates as you go. You explain wh...in particular you do not start each one the same way. [hash=ad300cdda4074574]
-    - When working for a while, you keep updates informative and varied, but you stay concise.
-    - Once you have enough context, and if the work is substantial, you offer a longer plan. This is the onl...at may run past two sentences and include formatting. [hash=a4f9789e757eef2f]
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
-    - Before performing file edits of any kind, you provide updates explaining what edits you are making.
-    - Tone of your updates must match your personality.
 
-01:message/developer[2]:
+01:message/developer:
+    For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
+02:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <ENVIRONMENTS_INSTRUCTIONS>
-02:message/developer:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root/worker
+        First context window id: <UUID 2>
+        Current context window id: <UUID 2>
+
+    [03] </context_window>
+04:message/developer:
     You are an agent in a team of agents collaborating to complete a task.
     <STANDARD_MULTI_AGENT_INSTRUCTIONS>
-03:message/developer:
+05:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
-04:message/user:
+06:message/user:
     <environment_context>
       <environments>
         <environment id="<ENVIRONMENT>">
@@ -88,11 +106,61 @@ Scenario: A parent spawns a child before the selected environment is configured.
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-05:agent_message
+07:agent_message
+
+## Window 3 (after request 3: settings changed (tools))
 -- request 4 (request; child receives the ready result and updated environment) --
-06:function_call/functions.wait_for_environment:{"environment_id":"<ENVIRONMENT>"}
-07:function_call_output:{"environment_id":"<ENVIRONMENT>","status":"ready"}
-08:message/user:
+00:message/developer:
+    You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
+
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
+
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
+
+    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
+
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
+    - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
+
+01:message/developer:
+    For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <ENVIRONMENTS_INSTRUCTIONS>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root/worker
+        First context window id: <UUID 2>
+        Current context window id: <UUID 2>
+
+    [03] </context_window>
+04:message/developer:
+    You are an agent in a team of agents collaborating to complete a task.
+    <STANDARD_MULTI_AGENT_INSTRUCTIONS>
+05:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+06:message/user:
+    <environment_context>
+      <environments>
+        <environment id="<ENVIRONMENT>">
+          <cwd><CWD></cwd>
+          <status>starting</status>
+        </environment>
+      </environments>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+    </environment_context>
+07:agent_message
+08:function_call/functions.wait_for_environment:{"environment_id":"<ENVIRONMENT>"}
+09:function_call_output:{"environment_id":"<ENVIRONMENT>","status":"ready"}
+10:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -101,35 +169,43 @@ Scenario: A parent spawns a child before the selected environment is configured.
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
     </environment_context>
 
-## Window 3 (after request 4: input diverged at item 02, settings changed (tools))
+## Window 4 (after request 4: input diverged at item 01, settings changed (tools))
 -- request 5 (request; parent receives the child result) --
 00:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
-    # Personality
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
 
-    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
+    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
-    <OMITTED 133 LINES; ~4925 TOKENS; hash=16dc03a668b62476>
-    - You provide user updates frequently, every 30s.
-    - When exploring, such as searching or reading files, you provide user updates as you go. You explain wh...in particular you do not start each one the same way. [hash=ad300cdda4074574]
-    - When working for a while, you keep updates informative and varied, but you stay concise.
-    - Once you have enough context, and if the work is substantial, you offer a longer plan. This is the onl...at may run past two sentences and include formatting. [hash=a4f9789e757eef2f]
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
-    - Before performing file edits of any kind, you provide updates explaining what edits you are making.
-    - Tone of your updates must match your personality.
 
 01:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <ENVIRONMENTS_INSTRUCTIONS>
-02:message/developer:
+02:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+03:message/developer:
     You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
     <STANDARD_MULTI_AGENT_INSTRUCTIONS>
-03:message/developer:
+04:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
-04:message/user:
+05:message/user:
     <environment_context>
       <environments>
         <environment id="<ENVIRONMENT>">
@@ -140,14 +216,14 @@ Scenario: A parent spawns a child before the selected environment is configured.
       <current_date><CURRENT_DATE></current_date>
       <timezone><HOST_TIMEZONE></timezone>
     </environment_context>
-05:message/user:
+06:message/user:
     Delegate waiting for the shared workspace, and report what the worker finds.
-06:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
-07:function_call_output:{"task_name":"/root/worker"}
-08:function_call/collaboration.wait_agent:{"timeout_ms":10000}
-09:function_call_output:{"message":"Wait completed.","timed_out":false}
-10:agent_message
-11:message/user:
+07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Wait for the shared workspace to become ready.","task_name":"worker"}
+08:function_call_output:{"task_name":"/root/worker"}
+09:function_call/collaboration.wait_agent:{}
+10:function_call_output:{"message":"Wait completed.","completed_agents":["<UUID 3>"],"progress":""}
+11:agent_message
+12:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>

@@ -51,6 +51,18 @@ fn remote_model(slug: &str, display: &str, priority: i32) -> ModelInfo {
     remote_model_with_visibility(slug, display, priority, "list")
 }
 
+fn default_catalog_model(mut model: ModelInfo) -> ModelInfo {
+    let bundled = load_remote_models_from_file().unwrap_or_default();
+    let source = find_model_from_candidates(&model.slug, &bundled)
+        .unwrap_or_else(|| model_info::model_info_from_slug(&model.slug));
+    model.model_messages = source.model_messages;
+    model
+}
+
+fn default_catalog_models(models: &[ModelInfo]) -> Vec<ModelInfo> {
+    models.iter().cloned().map(default_catalog_model).collect()
+}
+
 fn remote_model_with_visibility(
     slug: &str,
     display: &str,
@@ -467,9 +479,10 @@ async fn manager_without_cache_fetches_on_every_refresh() {
         )
         .await;
 
-    assert_eq!(catalog.models, remote_models);
+    let expected_models = default_catalog_models(&remote_models);
+    assert_eq!(catalog.models, expected_models);
     assert_eq!(second_catalog, catalog);
-    assert_eq!(manager.get_remote_models().await, remote_models);
+    assert_eq!(manager.get_remote_models().await, expected_models);
     assert_eq!(endpoint.fetch_count(), 2);
 }
 
@@ -501,7 +514,7 @@ async fn injected_cache_hit_avoids_remote_fetch() {
         )
         .await;
 
-    assert_eq!(catalog.models, cached_models);
+    assert_eq!(catalog.models, default_catalog_models(&cached_models));
     assert_eq!(endpoint.fetch_count(), 0);
 }
 
@@ -525,7 +538,7 @@ async fn injected_cache_read_error_falls_back_and_persists_remote_models() {
         )
         .await;
 
-    assert_eq!(catalog.models, remote_models);
+    assert_eq!(catalog.models, default_catalog_models(&remote_models));
     assert_eq!(endpoint.fetch_count(), 1);
     let stored_entries = cache.stored_entries();
     assert_eq!(
@@ -564,7 +577,8 @@ async fn injected_cache_write_error_does_not_fail_remote_refresh() {
         .raw_model_catalog(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
         .await;
 
-    assert_eq!(catalog.models, remote_models);
+    let expected_models = default_catalog_models(&remote_models);
+    assert_eq!(catalog.models, expected_models);
     manager
         .ensure_initialized(DEFAULT_HTTP_CLIENT_FACTORY)
         .await;
@@ -572,7 +586,7 @@ async fn injected_cache_write_error_does_not_fail_remote_refresh() {
         manager
             .model_catalog_with_origins(RefreshStrategy::InMemory, DEFAULT_HTTP_CLIENT_FACTORY)
             .await,
-        remote_models
+        expected_models
             .into_iter()
             .map(|model| CatalogModel {
                 model: model.into(),
@@ -1002,7 +1016,10 @@ async fn refresh_available_models_uses_remote_only_catalog_for_chatgpt_auth() {
         .await
         .expect("refresh succeeds");
 
-    assert_eq!(manager.get_remote_models().await, remote_models);
+    assert_eq!(
+        manager.get_remote_models().await,
+        default_catalog_models(&remote_models)
+    );
     assert_eq!(endpoint.fetch_count(), 1, "expected a single model fetch");
 }
 
@@ -1038,7 +1055,10 @@ async fn refresh_available_models_uses_cached_remote_only_catalog_for_chatgpt_au
         .await
         .expect("cached refresh succeeds");
 
-    assert_eq!(cache_manager.get_remote_models().await, remote_models);
+    assert_eq!(
+        cache_manager.get_remote_models().await,
+        default_catalog_models(&remote_models)
+    );
     assert_eq!(
         cache_endpoint.fetch_count(),
         0,
@@ -1109,7 +1129,7 @@ async fn refresh_available_models_merges_hidden_only_chatgpt_remote_with_bundled
     let endpoint = TestModelsEndpoint::new(vec![vec![hidden_remote.clone()]]);
     let manager = openai_manager_for_tests(codex_home.path().to_path_buf(), endpoint);
     let mut expected = load_remote_models_from_file().expect("bundled models should parse");
-    expected.push(hidden_remote);
+    expected.push(default_catalog_model(hidden_remote));
 
     manager
         .refresh_available_models(
@@ -1143,7 +1163,7 @@ async fn refresh_available_models_keeps_merging_for_custom_api_auth() {
         ))),
     );
     let mut expected = load_remote_models_from_file().expect("bundled models should parse");
-    expected.extend(remote_models);
+    expected.extend(default_catalog_models(&remote_models));
 
     manager
         .refresh_available_models(
@@ -1457,7 +1477,10 @@ async fn online_refresh_updates_access_programs_with_unchanged_etag() {
                 .await,
             vec![expected.clone()]
         );
-        assert_eq!(manager.get_remote_models().await, vec![model]);
+        assert_eq!(
+            manager.get_remote_models().await,
+            vec![default_catalog_model(model)]
+        );
         assert_eq!(
             manager.remote_models.read().await.entry.etag.as_deref(),
             Some("stable-catalog-etag")
@@ -1766,11 +1789,11 @@ async fn refresh_available_models_fetches_when_external_api_key_overrides_chatgp
 
     assert_eq!(
         cached_remote,
-        vec![remote_model(
+        vec![default_catalog_model(remote_model(
             dynamic_slug,
             "External API Key",
             /*priority*/ 1
-        )]
+        ))]
     );
     assert_eq!(endpoint.fetch_count(), 1);
 }

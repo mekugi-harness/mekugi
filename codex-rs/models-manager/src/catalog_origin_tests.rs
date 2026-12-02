@@ -35,7 +35,7 @@ async fn catalog_origins_survive_reload_and_auth_change() {
         assert!(updates.has_changed().unwrap());
         updates.borrow_and_update();
         assert!(catalog.contains(&CatalogModel {
-            model: model.into(),
+            model: default_catalog_model(model).into(),
             origin: ModelOrigin::Provider
         }));
         assert_eq!(

@@ -20,6 +20,22 @@ pub(crate) enum PendingSpawnCase {
     ChildConfiguredFirst,
 }
 
+fn exposes_tool(body: &Value, name: &str) -> bool {
+    if tool_names(body).iter().any(|tool| tool == name) {
+        return true;
+    }
+    let heading = format!("### `{name}`");
+    body["tools"].as_array().is_some_and(|tools| {
+        tools.iter().any(|tool| {
+            tool.get("name").and_then(Value::as_str) == Some("exec")
+                && tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .is_some_and(|description| description.contains(&heading))
+        })
+    })
+}
+
 fn call_output<'a>(body: &'a Value, call_id: &str) -> Option<&'a str> {
     let output = body["input"]
         .as_array()?
@@ -125,13 +141,14 @@ pub(crate) async fn pending_subagent_scenario(
                 }
                 1 => {
                     notify_parent_request.notify_one();
-                    let mut args = json!({"timeout_ms": 10000});
-                    if v1 {
+                    let args = if v1 {
                         let output = call_output(&body, SPAWN).expect("spawn result");
                         let output: Value =
                             serde_json::from_str(output).expect("spawn result JSON");
-                        args["targets"] = json!([output["agent_id"]]);
-                    }
+                        json!({"timeout_ms": 10000, "targets": [output["agent_id"]]})
+                    } else {
+                        json!({})
+                    };
                     tool(WAIT_CHILD, namespace, "wait_agent", args)
                 }
                 2 => {
@@ -269,8 +286,7 @@ pub(crate) async fn pending_subagent_scenario(
     let [_, _, starting, resumed, _, ..] = requests.as_slice() else {
         anyhow::bail!("missing model request")
     };
-    let starting_tools = tool_names(starting);
-    assert!(starting_tools.contains(&"wait_for_environment".to_string()));
+    assert!(exposes_tool(starting, "wait_for_environment"));
     let output = call_output(resumed, WAIT_ENV).context("child wait result")?;
     if failed {
         assert!(output.contains(FAILURE));
@@ -279,7 +295,7 @@ pub(crate) async fn pending_subagent_scenario(
             serde_json::from_str::<Value>(output)?,
             json!({"environment_id": pending.environment_id, "status": "ready"})
         );
-        assert!(tool_names(resumed).contains(&"exec_command".to_string()));
+        assert!(exposes_tool(resumed, "exec_command"));
     }
     Ok(requests)
 }
