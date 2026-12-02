@@ -651,6 +651,7 @@ async fn migration_projects_explicit_and_implicit_legacy_completed_items() {
             json!({
                 "type": "subAgentActivity",
                 "id": if model.is_some() { "spawn" } else { "old-spawn" },
+                "assignment": null,
                 "kind": "started",
                 "agentThreadId": child_id,
                 "agentPath": "/root/worker",
