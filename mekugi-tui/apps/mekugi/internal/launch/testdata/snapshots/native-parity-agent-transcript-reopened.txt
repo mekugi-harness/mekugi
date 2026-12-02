@@ -76,5 +76,5 @@ Interrupted
 ────────────────────────────────────────────────────────────────────────────────────────────
 ❯  
 ────────────────────────────────────────────────────────────────────────────────────────────
-  
-  Main • Direct Session • /tmp/ws • → diff • ctrl+e view
+  5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

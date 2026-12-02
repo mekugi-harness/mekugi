@@ -131,7 +131,8 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	reopened := openNativeParitySnapshot(t, f.server, f.socket, "thr-main")
 	restored := reopened.await(func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == len(interactions)+4 &&
-			ev.Frame.Main.Entries[0].Restored
+			ev.Frame.Main.Entries[0].Restored &&
+			ev.Frame.Family != nil && len(ev.Frame.View.Caption.Limits) == 2
 	})
 	reopened.assert("agent-transcript-reopened", restored, width, height)
 	assertLegacyAgentWaitDetails(reopened, restored, "agent-legacy-wait-reopened-details")
