@@ -44,7 +44,7 @@ import type {
 
 const encoder = new TextEncoder();
 
-export type Editor = {
+type Editor = {
   text: string;
   items: PendingAttachment[];
   skills: SelectedSkill[];
@@ -152,7 +152,7 @@ export function skillsAfterEdit(
   });
 }
 
-export type QuestionDraft = {
+type QuestionDraft = {
   choice: number | "skip" | undefined;
   text: string;
   note: string;
@@ -170,7 +170,7 @@ type QuestionAnswer = {
   items?: PendingAttachment[];
 };
 
-export type PromptState = {
+type PromptState = {
   drafts: Record<string, QuestionDraft>;
   deny?: number;
   reason: string;
@@ -261,7 +261,7 @@ function newClientMessageId(): string {
   );
 }
 
-export function formatShellArg(arg: string): string {
+function formatShellArg(arg: string): string {
   if (arg === "") return "''";
   if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) return arg;
   for (let i = 0; i < arg.length; i++) {
@@ -623,36 +623,36 @@ export class ThreadControl {
 
   #onNotification(notification: ServerNotification): void {
     if (!this.#id) return;
-    if (notification.method === "turn/started" && notification.params.threadId === this.#id) {
-      this.#clearPrediction();
-    }
-    if (notification.method === "thread/reverted" && notification.params.threadId === this.#id) {
-      this.#clearPrediction();
-    }
-    if (notification.method === "turn/completed" && notification.params.threadId === this.#id) {
-      if (notification.params.turn.status === "completed")
-        this.#requestPrediction(notification.params.turn.id);
-    }
-    if (notification.method === "serverRequest/resolved") {
-      const { requestId, threadId } = notification.params;
-      if (threadId !== this.#id) return;
-      const prompt =
-        this.prompts.approvals.find((a) => a.requestId === requestId) ??
-        this.prompts.questions.find((q) => q.requestId === requestId);
-      if (prompt) this.#removePrompt(prompt.id);
-      return;
-    }
-    if (
-      notification.method === "thread/closed" ||
-      notification.method === "thread/archived" ||
-      notification.method === "thread/deleted"
-    ) {
-      if (notification.params.threadId === this.#id) this.#clearPrompts();
-      return;
-    }
-    if (notification.method === "thread/queue/changed") {
-      if (notification.params.threadId !== this.#id) return;
-      void this.#refreshQueue();
+    switch (notification.method) {
+      case "turn/started":
+      case "thread/reverted":
+        if (notification.params.threadId === this.#id) this.#clearPrediction();
+        break;
+      case "turn/completed":
+        if (
+          notification.params.threadId === this.#id &&
+          notification.params.turn.status === "completed"
+        ) {
+          this.#requestPrediction(notification.params.turn.id);
+        }
+        break;
+      case "serverRequest/resolved": {
+        const { requestId, threadId } = notification.params;
+        if (threadId !== this.#id) break;
+        const prompt =
+          this.prompts.approvals.find((a) => a.requestId === requestId) ??
+          this.prompts.questions.find((q) => q.requestId === requestId);
+        if (prompt) this.#removePrompt(prompt.id);
+        break;
+      }
+      case "thread/closed":
+      case "thread/archived":
+      case "thread/deleted":
+        if (notification.params.threadId === this.#id) this.#clearPrompts();
+        break;
+      case "thread/queue/changed":
+        if (notification.params.threadId === this.#id) void this.#refreshQueue();
+        break;
     }
   }
 

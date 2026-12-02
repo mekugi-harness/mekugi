@@ -138,7 +138,7 @@ function countDiffLines(
 
 export type { Connection } from "./transport";
 
-export interface Feed {
+interface Feed {
   attachment?: string;
   order: number[];
   entries: Record<number, Entry>;
@@ -146,7 +146,7 @@ export interface Feed {
   revision?: number;
 }
 
-export interface Gone {
+interface Gone {
   status: number;
   text: string;
 }
@@ -681,7 +681,7 @@ export function itemToEntry(
   }
 }
 
-export interface HookRecord {
+interface HookRecord {
   key: string;
   id: string;
   turnId: string | null;
@@ -696,7 +696,7 @@ export function hookRunToEntry(
   agent = "/root",
 ): Entry {
   const running = run.status === "running";
-  const failed = run.status === "failed" || run.status === "blocked" || run.status === "stopped";
+  const failed = isHookFailed(run);
   const sourceName = run.sourcePath ? run.sourcePath.split("/").at(-1) : undefined;
   const labelParts = [
     run.eventName,
