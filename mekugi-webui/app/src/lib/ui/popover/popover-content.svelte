@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Popover as PopoverPrimitive } from "bits-ui";
   import { cn, type WithoutChildrenOrChild } from "$lib/utils.js";
+  import PopoverPortal from "./popover-portal.svelte";
   import type { ComponentProps } from "svelte";
 
   let {
@@ -11,11 +12,11 @@
     portalProps,
     ...restProps
   }: PopoverPrimitive.ContentProps & {
-    portalProps?: WithoutChildrenOrChild<ComponentProps<typeof PopoverPrimitive.Portal>>;
+    portalProps?: WithoutChildrenOrChild<ComponentProps<typeof PopoverPortal>>;
   } = $props();
 </script>
 
-<PopoverPrimitive.Portal {...portalProps}>
+<PopoverPortal {...portalProps}>
   <PopoverPrimitive.Content
     bind:ref
     data-slot="popover-content"
@@ -27,4 +28,4 @@
     )}
     {...restProps}
   />
-</PopoverPrimitive.Portal>
+</PopoverPortal>

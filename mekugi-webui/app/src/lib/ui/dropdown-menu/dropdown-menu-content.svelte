@@ -1,6 +1,7 @@
 <script lang="ts">
   import { DropdownMenu as DropdownMenuPrimitive } from "bits-ui";
   import { cn, type WithoutChildrenOrChild } from "$lib/utils.js";
+  import DropdownMenuPortal from "./dropdown-menu-portal.svelte";
   import type { ComponentProps } from "svelte";
 
   let {
@@ -11,11 +12,11 @@
     class: className,
     ...restProps
   }: DropdownMenuPrimitive.ContentProps & {
-    portalProps?: WithoutChildrenOrChild<ComponentProps<typeof DropdownMenuPrimitive.Portal>>;
+    portalProps?: WithoutChildrenOrChild<ComponentProps<typeof DropdownMenuPortal>>;
   } = $props();
 </script>
 
-<DropdownMenuPrimitive.Portal {...portalProps}>
+<DropdownMenuPortal {...portalProps}>
   <DropdownMenuPrimitive.Content
     bind:ref
     data-slot="dropdown-menu-content"
@@ -27,4 +28,4 @@
     )}
     {...restProps}
   />
-</DropdownMenuPrimitive.Portal>
+</DropdownMenuPortal>
