@@ -8,7 +8,7 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 
-	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v3"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 )

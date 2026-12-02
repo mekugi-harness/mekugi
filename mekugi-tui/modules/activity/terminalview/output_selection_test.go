@@ -2,12 +2,13 @@ package terminalview
 
 import (
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	activitymodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
@@ -109,9 +110,9 @@ type searchTailCountingLexer struct {
 	sources []string
 }
 
-func (l *searchTailCountingLexer) Tokenise(options *chroma.TokeniseOptions, text string) (chroma.Iterator, error) {
+func (l *searchTailCountingLexer) Tokenise(text string, options ...chroma.TokeniseOption) (iter.Seq[chroma.Token], error) {
 	l.sources = append(l.sources, text)
-	return l.Lexer.Tokenise(options, text)
+	return l.Lexer.Tokenise(text, options...)
 }
 
 func TestSearchOutputSelectedTailSkipsOffscreenTokenization(t *testing.T) {

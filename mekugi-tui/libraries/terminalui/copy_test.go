@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
 )
 
 func TestExtractCopyUnannotatedRows(t *testing.T) {
@@ -235,9 +234,9 @@ func TestMarkdownSourceCopyInlineBoundaries(t *testing.T) {
 		{"partial code backtick", "before `` `x` `` after", "`` `x ``", "`x", 7, 9, ast.KindCodeSpan},
 		{"partial code space", "`x y`", "`  y `", " y", 1, 3, ast.KindCodeSpan},
 		{"code only space", "`x  y`", "`  `", "  ", 1, 3, ast.KindCodeSpan},
-		{"bold leading space", "**alpha beta**", " **beta**", "beta", 5, 10, ast.KindEmphasis},
-		{"bold trailing space", "**alpha beta**", "**alpha** ", "alpha", 0, 6, ast.KindEmphasis},
-		{"bold only space", "**alpha beta**", " ", "", 5, 6, ast.KindEmphasis},
+		{"bold leading space", "**alpha beta**", " **beta**", "beta", 5, 10, ast.KindStrong},
+		{"bold trailing space", "**alpha beta**", "**alpha** ", "alpha", 0, 6, ast.KindStrong},
+		{"bold only space", "**alpha beta**", " ", "", 5, 6, ast.KindStrong},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := Painter{CopySource: true}
@@ -253,7 +252,7 @@ func TestMarkdownSourceCopyInlineBoundaries(t *testing.T) {
 			// Parse copied Markdown independently: balanced-looking strings alone
 			// cannot establish that formatting and code content survive copying.
 			source := []byte(got)
-			doc := goldmark.DefaultParser().Parse(text.NewReader(source))
+			doc := parser.New().Parse(source)
 			var content []string
 			ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 				if entering && n.Kind() == tc.kind {
@@ -278,8 +277,7 @@ func TestMarkdownSourceCopyQuotedTables(t *testing.T) {
 			if got != want {
 				t.Fatalf("depth %d width %d copy=%q want=%q", depth, width, got, want)
 			}
-			md := goldmark.New(goldmark.WithExtensions(extension.Table))
-			doc := md.Parser().Parse(text.NewReader([]byte(got)))
+			doc := parser.New(parser.WithExtensions(extension.NewTableParser())).Parse([]byte(got))
 			n := doc.FirstChild()
 			for range depth {
 				if n == nil || n.Kind() != ast.KindBlockquote {
@@ -304,7 +302,7 @@ func TestMarkdownSourceCopyDistinctInlineSpans(t *testing.T) {
 		}
 	}
 	got := []byte(selectedMarkdown(t, "`a` `` `b` ``", 80))
-	doc := goldmark.DefaultParser().Parse(text.NewReader(got))
+	doc := parser.New().Parse(got)
 	n := doc.FirstChild().FirstChild()
 	if n == nil || n.Kind() != ast.KindCodeSpan || parsedInlineText(n, got) != "a" {
 		t.Fatal("first code span changed")
@@ -325,9 +323,9 @@ func parsedInlineText(node ast.Node, source []byte) string {
 		if entering {
 			switch n := n.(type) {
 			case *ast.Text:
-				out.Write(n.Value(source))
-			case *ast.String:
-				out.Write(n.Value)
+				out.WriteString(n.Value.Value(source))
+			case *ast.CodeSpan:
+				out.WriteString(n.Value.Value(source))
 			}
 		}
 		return ast.WalkContinue, nil

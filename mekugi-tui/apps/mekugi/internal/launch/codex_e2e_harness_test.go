@@ -26,7 +26,7 @@ import (
 	"time"
 
 	vt "github.com/charmbracelet/x/vt"
-	"github.com/creack/pty"
+	"github.com/creack/pty/v2"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"

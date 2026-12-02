@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
-	"html"
 	"io/fs"
 	"net/url"
 	"os"
@@ -14,11 +12,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	markdownHTML "github.com/yuin/goldmark/renderer/html"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 	htmlParser "golang.org/x/net/html"
 )
 
@@ -159,50 +156,42 @@ func parseMarkdown(source []byte) markdownDocument {
 	document := markdownDocument{anchors: make(map[string]bool)}
 	// Custom anchors do not participate in automatic heading numbering.
 	headingIDs := make(map[string]bool)
-	root := goldmark.DefaultParser().Parse(text.NewReader(source))
-	var title bytes.Buffer
-	writer := bufio.NewWriter(&title)
+	root := parser.New().Parse(source)
+	// Goldmark escapes URLs for HTML attributes; the link checker needs the URL itself.
+	recordLink := func(destination text.SingleLineValue) {
+		escaped := util.URLEscape([]byte(destination.Value(source)))
+		document.links = append(document.links, strings.ReplaceAll(string(escaped), "&amp;", "&"))
+	}
+	var title strings.Builder
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch node := node.(type) {
 		case *ast.Link:
-			document.links = append(document.links, string(util.URLEscape(node.Destination, true)))
+			recordLink(node.Destination)
 		case *ast.Image:
-			document.links = append(document.links, string(util.URLEscape(node.Destination, true)))
+			recordLink(node.Destination)
 		case *ast.RawHTML:
-			recordHTMLAnchors(node.Segments.Value(source), document.anchors)
+			recordHTMLAnchors(node.Value.Bytes(source), document.anchors)
 		case *ast.HTMLBlock:
-			recordHTMLAnchors(node.Lines().Value(source), document.anchors)
-			if node.HasClosure() {
-				recordHTMLAnchors(node.ClosureLine.Value(source), document.anchors)
-			}
+			recordHTMLAnchors(node.Value.Bytes(source), document.anchors)
 		case *ast.Heading:
 			title.Reset()
 			_ = ast.Walk(node, func(child ast.Node, entering bool) (ast.WalkStatus, error) {
 				if entering {
 					switch child := child.(type) {
 					case *ast.Text:
-						if child.Parent().Kind() == ast.KindCodeSpan {
-							markdownHTML.DefaultWriter.RawWrite(writer, child.Value(source))
-						} else {
-							markdownHTML.DefaultWriter.Write(writer, child.Value(source))
-						}
+						title.WriteString(child.Value.Value(source))
 						if child.SoftLineBreak() || child.HardLineBreak() {
-							_ = writer.WriteByte(' ')
+							title.WriteByte(' ')
 						}
-					case *ast.String:
-						if child.IsCode() || child.IsRaw() {
-							markdownHTML.DefaultWriter.RawWrite(writer, child.Value)
-						} else {
-							markdownHTML.DefaultWriter.Write(writer, child.Value)
-						}
+					case *ast.CodeSpan:
+						title.WriteString(child.Value.Value(source))
 					}
 				}
 				return ast.WalkContinue, nil
 			})
-			_ = writer.Flush()
 			base := strings.Map(func(r rune) rune {
 				switch {
 				case r == ' ':
@@ -212,7 +201,7 @@ func parseMarkdown(source []byte) markdownDocument {
 				default:
 					return -1
 				}
-			}, html.UnescapeString(title.String()))
+			}, title.String())
 			anchor := base
 			for suffix := 1; headingIDs[anchor]; suffix++ {
 				anchor = fmt.Sprintf("%s-%d", base, suffix)

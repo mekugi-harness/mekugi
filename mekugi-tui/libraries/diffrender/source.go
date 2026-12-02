@@ -10,8 +10,8 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
@@ -269,7 +269,7 @@ func colorSourceWithMatcher(ctx context.Context, theme Theme, path, source strin
 	if lexer == nil {
 		return plain, nil
 	}
-	iterator, err := lexer.Tokenise(nil, source)
+	iterator, err := lexer.Tokenise(source)
 	if err != nil {
 		return plain, nil
 	}
@@ -279,7 +279,7 @@ func colorSourceWithMatcher(ctx context.Context, theme Theme, path, source strin
 	}
 	var output Output
 	remaining := source
-	for token := iterator(); token != chroma.EOF; token = iterator() {
+	for token := range iterator {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 )
 
 func TestLiveDiffSyntaxCacheReuseAndBounds(t *testing.T) {
@@ -191,6 +191,7 @@ func TestLiveDiffLexerCacheSelections(t *testing.T) {
 
 	t.Run("match panic falls back without caching selection", func(t *testing.T) {
 		lexer.Lexer.Config().Filenames = []string{"["}
+		lexers.Register(lexer)
 		var renderer Renderer
 		for _, source := range []string{"first\n", "changed\n"} {
 			got, err := renderer.ColorSource(t.Context(), DarkTheme, "file.fixture", source)

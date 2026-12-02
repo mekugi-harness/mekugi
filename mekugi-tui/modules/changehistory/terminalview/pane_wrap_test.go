@@ -7,7 +7,7 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 
-	chroma "github.com/alecthomas/chroma/v2"
+	chroma "github.com/alecthomas/chroma/v3"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/presentation"
 )

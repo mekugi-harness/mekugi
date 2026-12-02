@@ -19,7 +19,7 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/creack/pty"
+	"github.com/creack/pty/v2"
 )
 
 type btwPrewarmRequest struct {

@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/styles"
 )
 
 // Subtle marks secondary text; unsupported terminals receive a fixed-color fallback.
@@ -35,6 +35,10 @@ func (theme Theme) Foreground(kind chroma.TokenType) string {
 	name := "github-dark"
 	if theme == LightTheme {
 		name = "github"
+	}
+	if theme == DarkTheme && kind == chroma.NameAttribute {
+		// Keep attributes in the same foreground as other identifiers.
+		kind = chroma.Name
 	}
 	color := styles.Get(name).Get(kind).Colour
 	// Distinguish common categories that GitHub otherwise renders blue or white.

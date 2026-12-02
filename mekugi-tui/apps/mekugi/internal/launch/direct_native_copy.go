@@ -9,11 +9,10 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 func (c *directNativeConnection) openCopyMenu() {
@@ -79,9 +78,8 @@ func responseCopyChoices(source string) []copyChoice {
 	add("Whole response", source)
 	data := []byte(source)
 	quotes := &copyQuoteParser{BlockParser: parser.NewBlockquoteParser(), spans: make(map[ast.Node][2]int)}
-	markdown := goldmark.DefaultParser()
-	markdown.AddOptions(parser.WithBlockParsers(util.Prioritized(quotes, 799)))
-	root := markdown.Parse(text.NewReader(data))
+	markdown := parser.New(parser.WithBlockParsers(util.Prioritized[parser.BlockParser](quotes, 799)))
+	root := markdown.Parse(data)
 	quoteDepth := 0
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		switch n := node.(type) {
@@ -96,17 +94,17 @@ func responseCopyChoices(source string) []copyChoice {
 			} else {
 				quoteDepth--
 			}
-		case *ast.FencedCodeBlock:
-			if entering {
+		case *ast.CodeBlock:
+			if entering && n.CodeBlockKind == ast.CodeBlockKindFenced {
 				label := "Code block"
-				language := string(n.Language(data))
+				language, _ := n.Language(data)
 				if end := strings.IndexAny(language, ", \t"); end >= 0 {
 					language = language[:end]
 				}
 				if language != "" {
 					label = language + " code"
 				}
-				add(label, string(n.Lines().Value(data)))
+				add(label, n.Value.Str(data))
 			}
 		}
 		return ast.WalkContinue, nil
@@ -148,20 +146,20 @@ func copyQuoteSource(quote *ast.Blockquote, source []byte, span [2]int) string {
 			return ast.WalkContinue, nil
 		}
 		// Lazy paragraph continuations need not carry another quote marker.
-		if n.Type() == ast.TypeBlock {
-			for i := 0; i < n.Lines().Len(); i++ {
-				span[1] = max(span[1], n.Lines().At(i).Stop)
+		if block, ok := n.(ast.BlockNode); ok {
+			for _, segment := range block.Source() {
+				span[1] = max(span[1], segment.Stop)
 			}
 		}
 		switch n := n.(type) {
-		case *ast.FencedCodeBlock, *ast.CodeBlock:
+		case *ast.CodeBlock:
 			return ast.WalkSkipChildren, nil
 		case *ast.Text:
-			if strings.TrimSpace(string(n.Value(source))) != "" {
+			if strings.TrimSpace(n.Value.Str(source)) != "" {
 				prose = true
 			}
-		case *ast.String:
-			if strings.TrimSpace(string(n.Value)) != "" {
+		case *ast.CodeSpan:
+			if strings.TrimSpace(n.Value.Value(source)) != "" {
 				prose = true
 			}
 		}
