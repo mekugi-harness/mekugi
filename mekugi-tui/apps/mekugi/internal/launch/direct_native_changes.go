@@ -414,7 +414,9 @@ func (c *directNativeConnection) readReviewFile(ctx context.Context, req changes
 		if err != nil {
 			return changes.FilePatch{}, err
 		}
-		if len(response.Files) == 1 {
+		// The native reply can omit a patch that exceeds its wire budget.
+		// Try paged captures before treating it as a terminal display limit.
+		if len(response.Files) == 1 && len(response.Files[0].CoverageNotes) == 0 {
 			f := response.Files[0]
 			path := cmp.Or(f.AbsolutePath, f.Path)
 			if len(f.ChangeIDs) == len(keys) && !slices.ContainsFunc(f.ChangeIDs, func(id string) bool { return !keys[id+":"+path] }) {
@@ -456,7 +458,6 @@ func (c *directNativeConnection) readReviewFile(ctx context.Context, req changes
 
 // composeReviewFile joins chronological scoped patches to their catalog origins.
 func (c *directNativeConnection) composeReviewFile(ctx context.Context, params map[string]any, member changes.File, caller string) (*changes.File, error) {
-
 	catalog := make(map[string]changes.Chunk, len(member.Chunks))
 	for _, chunk := range member.Chunks {
 		catalog[chunk.Key] = chunk
