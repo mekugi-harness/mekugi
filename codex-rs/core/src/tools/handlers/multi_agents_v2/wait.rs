@@ -74,6 +74,8 @@ impl Handler {
         // lose a completion arriving while its initial snapshot is being acquired.
         let (mut activity_rx, _) = subscribe_input_activity(&session, &turn.sub_id).await;
         let pending = pending_wait_activity(&session, &turn.sub_id).await;
+        let mut ready_thread_ids: Vec<_> = pending.results.iter().copied().collect();
+        ready_thread_ids.sort_by_key(|id| id.to_string());
         let mut selected = pending.results.clone();
         let mut completed = pending.results;
         let control = session
@@ -162,7 +164,7 @@ impl Handler {
                 wait: Some(CollabAgentWait {
                     mode: args.wait_mode,
                     wake_reason: None,
-                    ready_thread_ids: Vec::new(),
+                    ready_thread_ids,
                 }),
             }),
             id: call_id.clone(),

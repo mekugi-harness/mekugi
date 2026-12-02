@@ -260,18 +260,17 @@ async fn wait_rejects_retired_fields_invalid_mode_and_short_progress_interval() 
 #[tokio::test]
 async fn wait_notifications_identify_selected_agents() {
     let (_manager, session, turn, children, events) = fixture_with_events().await;
-    for child in &children {
-        mail(&session, *child, true).await;
-    }
-    WaitAgentHandlerV2::default()
-        .handle(invocation(
-            session,
-            turn,
-            "wait_agent",
-            function_payload(json!({"wait_mode":"all"})),
-        ))
-        .await
-        .unwrap();
+    mail(&session, children[0], true).await;
+    let handler = WaitAgentHandlerV2::default();
+    let mut pending = Box::pin(handler.handle(invocation(
+        session.clone(),
+        turn,
+        "wait_agent",
+        function_payload(json!({"wait_mode":"all"})),
+    )));
+    assert!(futures::poll!(&mut pending).is_pending());
+    mail(&session, children[1], true).await;
+    pending.await.unwrap();
     let mut observations = 0;
     while let Ok(event) = events.try_recv() {
         let (item, completed) = match event.msg {
@@ -301,7 +300,7 @@ async fn wait_notifications_identify_selected_agents() {
                 assert_eq!(wait.ready_thread_ids, item.receiver_thread_ids);
             } else {
                 assert_eq!(wait.wake_reason, None);
-                assert!(wait.ready_thread_ids.is_empty());
+                assert_eq!(wait.ready_thread_ids, vec![children[0]]);
             }
             observations += 1;
         }

@@ -454,6 +454,19 @@ test("native collaboration and reset outcomes render in the transcript", (t) => 
       },
     },
     {
+      type: "collabAgentToolCall",
+      id: "second-wait",
+      tool: "wait",
+      status: "inProgress",
+      senderThreadId: "/root",
+      receiverThreadIds: ["worker", "contract"],
+      agentsStates: {},
+      observation: {
+        agentNames: ["/root/worker", "/root/contract"],
+        wait: { mode: "all", readyThreadIds: ["worker"] },
+      },
+    },
+    {
       type: "agentMail",
       id: "assignment",
       kind: "assignment",
