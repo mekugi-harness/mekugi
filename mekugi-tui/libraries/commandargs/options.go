@@ -11,13 +11,13 @@ import (
 // Source: internal/router/toolplugin/frontend_options.go:11:128@[e702dffa] shared command options.
 const MaxOutputTokens = 15_500
 
-const MaxTokensArgumentError = "--max-tokens requires one positive integer and cannot repeat"
+const MaxTokensArgumentError = "--max-tokens requires one positive integer"
 
 func ParseMaxTokens(value string) (int, error) {
-	if value == "" || value[0] == '0' || strings.Trim(value, "0123456789") != "" {
+	if value == "" || strings.Trim(value, "0123456789") != "" || strings.TrimLeft(value, "0") == "" {
 		return 0, errors.New(MaxTokensArgumentError)
 	}
-	number, err := strconv.Atoi(value)
+	number, err := strconv.Atoi(strings.TrimLeft(value, "0"))
 	if err != nil { // Canonical positive integers exceeding int also exceed the budget.
 		return MaxOutputTokens, nil
 	}
@@ -63,10 +63,8 @@ func ParseReaderOptions(args []string, allowTail bool, defaultBudget int, takesV
 				args = args[1:]
 			}
 			maximum := MaxOutputTokens
-			repeated := seenBudget
 			if name == "-n" {
 				maximum = 9007199254740991
-				repeated = o.Lines != 0
 			}
 			var n int
 			var err error
@@ -74,18 +72,22 @@ func ParseReaderOptions(args []string, allowTail bool, defaultBudget int, takesV
 				if LineRangePattern.MatchString(raw) {
 					return o, nil, fmt.Errorf("-n takes a row count, not a range; retry: mcat PATH %s", strings.ReplaceAll(raw, "-", ":"))
 				}
-				n, err = strconv.Atoi(raw)
-				if err == nil && (n < 1 || n > maximum || raw != strconv.Itoa(n)) {
+				if raw == "" || strings.Trim(raw, "0123456789") != "" {
+					err = errors.New("invalid row count")
+				} else {
+					n, err = strconv.Atoi(raw)
+				}
+				if err == nil && (n < 1 || n > maximum) {
 					err = errors.New("invalid row count")
 				}
 			} else {
 				n, err = ParseMaxTokens(raw)
 			}
-			if err != nil || repeated {
+			if err != nil {
 				if name == "--max-tokens" {
 					return o, nil, errors.New(MaxTokensArgumentError)
 				}
-				return o, nil, fmt.Errorf("%s requires one integer from 1 to %d and cannot repeat", name, maximum)
+				return o, nil, fmt.Errorf("%s requires one integer from 1 to %d", name, maximum)
 			}
 			if name == "-n" {
 				o.Lines = n
@@ -100,9 +102,6 @@ func ParseReaderOptions(args []string, allowTail bool, defaultBudget int, takesV
 			if a == "--number" {
 				p = &o.Number
 			}
-			if *p {
-				return o, nil, fmt.Errorf("%s cannot repeat", a)
-			}
 			*p = true
 			continue
 		}
@@ -113,7 +112,7 @@ func ParseReaderOptions(args []string, allowTail bool, defaultBudget int, takesV
 		}
 	}
 	if o.Tail && o.Lines == 0 && !seenBudget {
-		return o, nil, errors.New("--tail requires -n or --max-tokens")
+		o.Lines = 10
 	}
 	return o, rest, nil
 }
@@ -125,10 +124,14 @@ var LineRangePattern = regexp.MustCompile(`^[0-9]+[:-][0-9]+$`)
 // numeric ceiling; zero starts remain available for mcat's first-row convention.
 func ParseLineRange(span string) (int, int, error) {
 	first, last, ok := strings.Cut(strings.ReplaceAll(span, "-", ":"), ":")
+	if !ok || first == "" || last == "" ||
+		strings.Trim(first, "0123456789") != "" ||
+		strings.Trim(last, "0123456789") != "" {
+		return 0, 0, errors.New("invalid inclusive line range")
+	}
 	start, startErr := strconv.Atoi(first)
 	end, endErr := strconv.Atoi(last)
-	if !ok || startErr != nil || endErr != nil || start < 0 || end < 1 ||
-		strconv.Itoa(start) != first || strconv.Itoa(end) != last || start > end {
+	if startErr != nil || endErr != nil || start < 0 || end < 1 || start > end {
 		return 0, 0, errors.New("invalid inclusive line range")
 	}
 	return start, end, nil

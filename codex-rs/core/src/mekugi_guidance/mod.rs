@@ -15,8 +15,8 @@ const HELPERS: &[(&str, &str)] = &[
         "mcat",
         "Read UTF-8 files or inclusive line ranges. Use `mcat [--number] \
          PATH [START:END ...] ...`, e.g. `mcat src/main.rs 100:150`. Batch up \
-         to 16 reads. `-n N` limits rows in a single-file read; `--tail` \
-         selects the last rows and requires `-n`.",
+         to 16 reads. `-n N` limits rows per read; `--tail` \
+         selects the last N (default 10).",
     ),
     (
         "msymbol",

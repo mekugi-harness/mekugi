@@ -8,9 +8,22 @@ import (
 )
 
 func TestReadBundleValidation(t *testing.T) {
-	for _, args := range [][]string{nil, {"--max-tokens", "0", "a"}, {"a", "2:1"}, {"a", "01:2"}, {"a", "1:9007199254740992"}, {"a", ""}, {"a", "--max-tokens", "2000", "--max-tokens", "2000"}, {"-n", "1", "a", "b"}, {"-n", "0", "a"}, {"-n", "1", "-n", "2", "a"}, {"--tail", "a"}, {"--tail", "--tail", "-n", "1", "a"}, {"--tail", "a", "b"}, {"--max-tokens"}, {"-n"}, slices.Repeat([]string{"a"}, 17)} {
+	for _, args := range [][]string{nil, {"--max-tokens", "0", "a"}, {"a", "2:1"}, {"a", "1:9007199254740992"}, {"a", ""}, {"-n", "0", "a"}, {"--max-tokens"}, {"-n"}, slices.Repeat([]string{"a"}, 17)} {
 		if _, _, err := ParseReadBundleSource(args); err == nil {
 			t.Fatalf("accepted %q", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"a", "01:2"},
+		{"a", "--max-tokens", "2000", "--max-tokens", "3000"},
+		{"-n", "1", "a", "b"},
+		{"-n", "1", "-n", "2", "a"},
+		{"--tail", "a"},
+		{"--tail", "--tail", "-n", "1", "a"},
+		{"--tail", "a", "b"},
+	} {
+		if _, _, err := ParseReadBundleSource(args); err != nil {
+			t.Fatalf("rejected %q: %v", args, err)
 		}
 	}
 	specs, options, err := ParseReadBundleSource([]string{"a b", "1:20", "--max-tokens", "2000", "other", "third", "200:300"})

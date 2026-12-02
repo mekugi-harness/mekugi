@@ -294,7 +294,6 @@ pub fn execute(args: &[String]) -> ToolOutput {
         }
     }
 
-    let mut seen_json = false;
     let mut ended = false;
     let mut paths: Vec<&str> = Vec::new();
 
@@ -304,21 +303,6 @@ pub fn execute(args: &[String]) -> ToolOutput {
             continue;
         }
         if !ended && arg == "--json" {
-            if seen_json {
-                return ToolOutput {
-                    stdout: String::new(),
-                    stderr: encode_failure(
-                        as_json,
-                        None,
-                        &InspectFailure {
-                            code: "usage",
-                            message: "--json cannot repeat".to_string(),
-                        },
-                    ),
-                    exit_code: 1,
-                };
-            }
-            seen_json = true;
             continue;
         }
         if !ended && arg.starts_with("--preview-bytes") {

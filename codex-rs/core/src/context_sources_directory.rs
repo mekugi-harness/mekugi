@@ -31,7 +31,7 @@ pub(super) async fn read(access: &dyn EnvironmentAccess, root: &PathUri) -> Resu
             break;
         };
         if ancestors.len() == 64 {
-            return Err("directory ignore ancestry exceeds 64 levels".to_string());
+            break;
         }
         ancestors.push(parent);
     }
@@ -156,16 +156,16 @@ async fn load_ignore(
         let chunk = chunk.map_err(|e| e.to_string())?;
         *total_bytes = total_bytes.saturating_add(chunk.len());
         if *total_bytes > MAX_IGNORE_BYTES {
-            return Err("directory ignore rules exceed 65536-byte limit".to_string());
+            return Ok(None);
         }
         bytes.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(None);
+    };
     let mut builder = GitignoreBuilder::new(directory.to_path_buf());
     for line in text.lines() {
-        builder
-            .add_line(Some(path.to_path_buf()), line)
-            .map_err(|e| e.to_string())?;
+        let _ = builder.add_line(Some(path.to_path_buf()), line);
     }
     builder.build().map(Some).map_err(|e| e.to_string())
 }

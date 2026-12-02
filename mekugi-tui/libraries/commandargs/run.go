@@ -19,12 +19,11 @@ const runUsageError = "expected -n N or --max-tokens N, optionally --head or --t
 // ParseRunOptions separates mrun options from the untouched child argv.
 func ParseRunOptions(arguments []string) (RunOptions, []string, error) {
 	options := RunOptions{Tail: true}
-	directionSet := false
 	for len(arguments) > 0 {
 		arguments = ExpandMaxTokensOption(arguments)
 		switch arguments[0] {
 		case "--max-tokens":
-			if len(arguments) < 2 || options.Tokens != 0 {
+			if len(arguments) < 2 {
 				return options, nil, errors.New(MaxTokensArgumentError)
 			}
 			value := arguments[1]
@@ -35,20 +34,20 @@ func ParseRunOptions(arguments []string) (RunOptions, []string, error) {
 			options.Tokens = number
 			arguments = arguments[2:]
 		case "-n":
-			if len(arguments) < 2 || options.Lines != 0 {
-				return options, nil, fmt.Errorf("-n requires one positive integer and cannot repeat")
+			if len(arguments) < 2 {
+				return options, nil, fmt.Errorf("-n requires one positive integer")
 			}
-			number, err := strconv.Atoi(arguments[1])
-			if err != nil || number < 1 || strconv.Itoa(number) != arguments[1] {
+			raw := arguments[1]
+			if raw == "" || strings.Trim(raw, "0123456789") != "" {
+				return options, nil, fmt.Errorf("-n requires one positive integer")
+			}
+			number, err := strconv.Atoi(raw)
+			if err != nil || number < 1 {
 				return options, nil, fmt.Errorf("-n requires one positive integer")
 			}
 			options.Lines = number
 			arguments = arguments[2:]
 		case "--head", "--tail":
-			if directionSet {
-				return options, nil, errors.New("specify --head or --tail at most once")
-			}
-			directionSet = true
 			options.Tail = arguments[0] == "--tail"
 			arguments = arguments[1:]
 		case "--":

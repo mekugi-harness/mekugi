@@ -14,12 +14,7 @@ fn argument_validation_and_exit_codes() {
     assert!(out.stderr.starts_with("mrun: "));
 
     // Invalid --max-tokens -> exit 2
-    for bad in [
-        "--max-tokens=",
-        "--max-tokens=0",
-        "--max-tokens=01",
-        "--max-tokens=abc",
-    ] {
+    for bad in ["--max-tokens=", "--max-tokens=0", "--max-tokens=abc"] {
         let out = execute(&s(&[bad, "echo", "hi"]));
         assert_eq!(out.exit_code, 2);
         assert!(
@@ -28,10 +23,22 @@ fn argument_validation_and_exit_codes() {
         );
     }
 
-    // Repeated --head/--tail -> exit 2
+    // Leading zeros and repeated --head/--tail/-n/--max-tokens use last-flag-wins
     let out = execute(&s(&["-n", "2", "--head", "--tail", "echo", "hi"]));
-    assert_eq!(out.exit_code, 2);
-    assert!(out.stderr.contains("specify --head or --tail at most once"));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "hi\n");
+
+    let out = execute(&s(&[
+        "--max-tokens=01",
+        "-n",
+        "1",
+        "-n",
+        "02",
+        "printf",
+        "a\nb\n",
+    ]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "a\nb\n");
 
     // Missing command -> exit 127
     let out = execute(&s(&["-n", "2", "definitely_nonexistent_mekugi_cmd_xyz"]));

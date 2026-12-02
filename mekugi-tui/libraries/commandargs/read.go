@@ -80,9 +80,6 @@ func ParseReadBundleSource(args []string) ([]ReadSelection, ReaderOptions, error
 		calls := (len(specs) + maxReadBundleReads - 1) / maxReadBundleReads
 		return nil, ReaderOptions{}, fmt.Errorf("received %d reads after argument expansion, exceeding the %d-read limit; split into %d mcat calls of at most %d reads each; repeat the path when splitting its ranges", len(specs), maxReadBundleReads, calls, maxReadBundleReads)
 	}
-	if len(specs) > 1 && (options.Lines != 0 || options.Tail) {
-		return nil, ReaderOptions{}, errors.New("-n and --tail require a single path")
-	}
 	return specs, options, nil
 }
 

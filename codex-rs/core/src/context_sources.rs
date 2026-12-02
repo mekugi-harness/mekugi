@@ -1,6 +1,7 @@
 //! Shared source acquisition for messages, preload and context reload. Files and skills use
 //! the selected native filesystem, and captured changes use the family's retained store.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -57,6 +58,7 @@ struct SourceBody {
 
 enum SourceReadError {
     NotFound(String),
+    TooLarge,
     Other(String),
 }
 
@@ -64,6 +66,7 @@ impl SourceReadError {
     fn message(&self) -> &str {
         match self {
             Self::NotFound(message) | Self::Other(message) => message,
+            Self::TooLarge => "source exceeds retained capture capacity",
         }
     }
 }
@@ -291,17 +294,32 @@ async fn read_sources(
                 entry.insert(result)
             }
         };
-        let acquired = match body {
-            Ok(body) => body,
-            Err(SourceReadError::NotFound(_)) if depth > 1 => {
-                continue;
+        let (selection, relative_to, expand_references) = match (body, &resolved) {
+            (Ok(acquired), _) => (
+                selected_lines(&acquired.text, &source.ranges).await,
+                acquired.relative_to.clone(),
+                acquired.expand_references,
+            ),
+            (Err(SourceReadError::TooLarge), ResolvedSource::File(path))
+                if !source.ranges.is_empty() =>
+            {
+                let selection = match access.read_file_stream(path).await {
+                    Ok(stream) => collect_ranges(stream, &source.ranges).await.map(Cow::Owned),
+                    Err(error) => Err(error.to_string()),
+                };
+                (
+                    selection,
+                    path.parent(),
+                    path.basename().as_deref().is_some_and(expands_references),
+                )
             }
-            Err(error) => {
+            (Err(SourceReadError::NotFound(_)), _) if depth > 1 => continue,
+            (Err(error), _) => {
                 append(Err(error.message()))?;
                 continue;
             }
         };
-        let body = match selected_lines(&acquired.text, &source.ranges) {
+        let body = match selection {
             Ok(body) => body,
             Err(error) => {
                 append(Err(&error))?;
@@ -309,8 +327,8 @@ async fn read_sources(
             }
         };
         append(Ok(&body))?;
-        let nested_base = acquired.relative_to.as_ref().unwrap_or(cwd);
-        for nested in if acquired.expand_references {
+        let nested_base = relative_to.as_ref().unwrap_or(cwd);
+        for nested in if expand_references {
             references(&body)
         } else {
             Vec::new()
@@ -372,9 +390,7 @@ async fn read_file_checked(
         ));
     }
     if metadata.size > MAX_SOURCE_BYTES as u64 {
-        return Err(SourceReadError::Other(
-            "source exceeds retained capture capacity".to_string(),
-        ));
+        return Err(SourceReadError::TooLarge);
     }
     let mut stream = access
         .read_file_stream(path)
@@ -384,9 +400,7 @@ async fn read_file_checked(
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|error| SourceReadError::Other(error.to_string()))?;
         if bytes.len().saturating_add(chunk.len()) > MAX_SOURCE_BYTES {
-            return Err(SourceReadError::Other(
-                "source exceeds retained capture capacity".to_string(),
-            ));
+            return Err(SourceReadError::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -399,48 +413,83 @@ async fn read_file_checked(
         .map_err(|error| SourceReadError::Other(error.to_string()))
 }
 
-fn selected_lines<'a>(
-    body: &'a str,
+async fn collect_ranges<B: AsRef<[u8]>, E: std::fmt::Display>(
+    mut stream: impl futures::Stream<Item = Result<B, E>> + Unpin,
     ranges: &[(usize, usize)],
-) -> Result<std::borrow::Cow<'a, str>, String> {
-    if ranges.is_empty() {
-        return Ok(std::borrow::Cow::Borrowed(body));
-    }
-    // Store only requested boundaries, not one pointer for every line in a large file.
-    let mut offsets = BTreeMap::new();
-    let mut last = 0;
+) -> Result<String, String> {
+    // At each requested line boundary, record an offset into the compact
+    // buffer. Overlapping ranges share bytes; skipped lines never enter it.
+    let mut boundaries = BTreeMap::<usize, isize>::new();
     for &(start, end) in ranges {
-        offsets.insert(start - 1, 0);
-        offsets.insert(end, 0);
-        last = last.max(end);
+        *boundaries.entry(start - 1).or_default() += 1;
+        *boundaries.entry(end).or_default() -= 1;
     }
-    let mut position = 0;
-    let mut lines = 0;
-    for line in body.split_inclusive('\n').take(last) {
-        position += line.len();
-        lines += 1;
-        if let Some(offset) = offsets.get_mut(&lines) {
-            *offset = position;
+    let mut active = boundaries.remove(&0).unwrap_or_default();
+    let mut boundaries = boundaries.into_iter().peekable();
+    let mut offsets = BTreeMap::from([(0, 0)]);
+    let mut bytes = Vec::new();
+    let mut completed = 0usize;
+    let mut partial = false;
+    'scan: while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| error.to_string())?;
+        for segment in chunk.as_ref().split_inclusive(|&byte| byte == b'\n') {
+            if active > 0 {
+                if bytes.len().saturating_add(segment.len()) > MAX_SOURCE_BYTES {
+                    return Err(
+                        "selected source ranges exceed retained capture capacity".to_string()
+                    );
+                }
+                bytes.extend_from_slice(segment);
+            }
+            partial = segment.last() != Some(&b'\n');
+            if !partial {
+                completed += 1;
+                if let Some((line, delta)) = boundaries.next_if(|&(line, _)| line == completed) {
+                    offsets.insert(line, bytes.len());
+                    active += delta;
+                    if boundaries.peek().is_none() {
+                        break 'scan;
+                    }
+                }
+            }
         }
     }
+    let lines = completed + usize::from(partial);
     let mut selected = String::new();
     for &(start, end) in ranges {
         if start > lines {
-            return Err(format!(
-                "requested lines {start}-{end}; source has {lines} lines"
-            ));
+            continue;
         }
+        let end_offset = offsets.get(&end).copied().unwrap_or(bytes.len());
+        let part = &bytes[offsets[&(start - 1)]..end_offset];
         if !selected.is_empty() && !selected.ends_with('\n') {
             selected.push('\n');
         }
-        let end_offset = if end > lines { position } else { offsets[&end] };
-        let slice = &body[offsets[&(start - 1)]..end_offset];
-        if selected.len().saturating_add(slice.len()) > MAX_SOURCE_BYTES {
+        if selected.len().saturating_add(part.len()) > MAX_SOURCE_BYTES {
             return Err("selected source ranges exceed retained capture capacity".to_string());
         }
-        selected.push_str(slice);
+        selected.push_str(std::str::from_utf8(part).map_err(|error| error.to_string())?);
     }
-    Ok(std::borrow::Cow::Owned(selected))
+    if selected.is_empty() {
+        let (start, end) = ranges[0];
+        return Err(format!(
+            "requested lines {start}-{end}; source has {lines} lines"
+        ));
+    }
+    Ok(selected)
+}
+
+async fn selected_lines<'a>(
+    body: &'a str,
+    ranges: &[(usize, usize)],
+) -> Result<Cow<'a, str>, String> {
+    if ranges.is_empty() {
+        return Ok(Cow::Borrowed(body));
+    }
+    let chunk = Ok::<_, std::convert::Infallible>(body.as_bytes());
+    collect_ranges(futures::stream::iter([chunk]), ranges)
+        .await
+        .map(Cow::Owned)
 }
 
 pub(crate) fn frame_source_body(source: &str, body: &str) -> CodexResult<String> {
@@ -536,13 +585,23 @@ fn parse_reference(reference: &str) -> Result<Source, String> {
     if !suffix.is_empty() {
         for span in suffix.strip_prefix('#').ok_or_else(invalid)?.split(',') {
             let span = span.strip_prefix('L').ok_or_else(invalid)?;
-            let (first, last) = span.split_once("-L").unwrap_or((span, span));
-            let start = first.parse::<usize>().map_err(|_| invalid())?;
-            let end = last.parse::<usize>().map_err(|_| invalid())?;
-            if start == 0 || end < start || start.to_string() != first || end.to_string() != last {
+            let (first, last) = match span.split_once('-') {
+                Some((first, last)) => (first, last.strip_prefix('L').unwrap_or(last)),
+                None => (span, span),
+            };
+            if first.is_empty()
+                || last.is_empty()
+                || !first.bytes().all(|b| b.is_ascii_digit())
+                || !last.bytes().all(|b| b.is_ascii_digit())
+            {
                 return Err(invalid());
             }
-            ranges.push((start, end));
+            let start = first.parse::<usize>().map_err(|_| invalid())?;
+            let end = last.parse::<usize>().map_err(|_| invalid())?;
+            if end == 0 || end < start {
+                return Err(invalid());
+            }
+            ranges.push((start.max(1), end));
         }
     }
     Ok(Source { target, ranges })
@@ -1099,27 +1158,67 @@ mod tests {
         assert!(!frozen.contains("DENIED_BYTES"));
     }
 
-    #[test]
-    fn selected_lines_clamps_partial_end_overflow_and_rejects_out_of_bounds_start() {
-        assert_eq!(selected_lines("a\nb\nc\n", &[(2, 10)]).unwrap(), "b\nc\n");
-        assert_eq!(selected_lines("a\nb\nc", &[(2, 10)]).unwrap(), "b\nc");
-        assert_eq!(selected_lines("a\nb\nc", &[(3, 10)]).unwrap(), "c");
+    #[tokio::test]
+    async fn selected_lines_clamps_partial_end_overflow_and_rejects_out_of_bounds_start() {
         assert_eq!(
-            selected_lines("a\nb\nc\nd\n", &[(1, 1), (3, 10)]).unwrap(),
+            selected_lines("a\nb\nc\n", &[(2, 10)]).await.unwrap(),
+            "b\nc\n"
+        );
+        assert_eq!(selected_lines("a\nb\nc", &[(2, 10)]).await.unwrap(), "b\nc");
+        assert_eq!(selected_lines("a\nb\nc", &[(3, 10)]).await.unwrap(), "c");
+        assert_eq!(
+            selected_lines("a\nb\nc\nd\n", &[(1, 1), (3, 10)])
+                .await
+                .unwrap(),
             "a\nc\nd\n"
         );
         assert_eq!(
-            selected_lines("a\nb\nc", &[(4, 10)]).unwrap_err(),
+            selected_lines("a\nb\nc", &[(4, 10)]).await.unwrap_err(),
             "requested lines 4-10; source has 3 lines"
         );
         assert_eq!(
-            selected_lines("", &[(1, 5)]).unwrap_err(),
+            selected_lines("", &[(1, 5)]).await.unwrap_err(),
             "requested lines 1-5; source has 0 lines"
         );
         assert_eq!(
-            selected_lines("a\nb\nc", &[(1, 2), (5, 8)]).unwrap_err(),
+            selected_lines("a\nb\nc", &[(1, 2), (5, 8)]).await.unwrap(),
+            "a\nb\n"
+        );
+        assert_eq!(
+            selected_lines("a\nb\nc", &[(5, 8), (10, 12)])
+                .await
+                .unwrap_err(),
             "requested lines 5-8; source has 3 lines"
         );
+    }
+
+    #[tokio::test]
+    async fn ranged_chunks_preserve_overlap_and_skip_unselected_bytes() {
+        let chunks = [b"skip".as_slice(), b"ped\n", b"a\n\xc3", b"\xa9\nc", b"\n"];
+        let stream = futures::stream::iter(chunks.map(Ok::<_, std::convert::Infallible>));
+        let selected = collect_ranges(stream, &[(3, 4), (2, 3), (9, 10)])
+            .await
+            .unwrap();
+        assert_eq!(selected, "é\nc\na\né\n");
+    }
+
+    #[test]
+    fn parse_reference_accepts_flexible_line_ranges() {
+        assert_eq!(
+            parse_reference("@foo.rs#L10-20").unwrap().ranges,
+            vec![(10, 20)]
+        );
+        assert_eq!(
+            parse_reference("@foo.rs#L01-L05").unwrap().ranges,
+            vec![(1, 5)]
+        );
+        assert_eq!(
+            parse_reference("@foo.rs#L0-L5").unwrap().ranges,
+            vec![(1, 5)]
+        );
+        assert!(parse_reference("@foo.rs#L0").is_err());
+        assert!(parse_reference("@foo.rs#L0-L0").is_err());
+        assert!(parse_reference("@foo.rs#L10-L5").is_err());
     }
 
     #[tokio::test]

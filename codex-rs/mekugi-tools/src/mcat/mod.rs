@@ -139,8 +139,8 @@ fn is_ascii_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn parse_canonical_u64(raw: &str) -> Option<u64> {
-    if !is_ascii_digits(raw) || (raw.len() > 1 && raw.starts_with('0')) {
+fn parse_u64_digits(raw: &str) -> Option<u64> {
+    if !is_ascii_digits(raw) {
         return None;
     }
     raw.parse::<u64>().ok()
@@ -153,9 +153,30 @@ fn split_range_shape(s: &str) -> Option<(&str, &str)> {
 
 fn parse_line_range(span: &str) -> Option<(u64, u64)> {
     let (first, last) = split_range_shape(span)?;
-    let start = parse_canonical_u64(first)?;
-    let end = parse_canonical_u64(last)?;
+    let start = parse_u64_digits(first)?;
+    let end = parse_u64_digits(last)?;
     (end >= 1 && start <= end && end <= MAX_SAFE_INT).then_some((start, end))
+}
+
+fn split_inline_path_range(operand: &str) -> Option<(&str, u64, u64)> {
+    if let Some((path, span)) = operand.rsplit_once(':') {
+        if !path.is_empty() {
+            if let Some((start, end)) = parse_line_range(span) {
+                return Some((path, start.max(1), end));
+            }
+            if let Some(end) = parse_u64_digits(span).filter(|&n| (1..=MAX_SAFE_INT).contains(&n)) {
+                if let Some((inner_path, start_raw)) = path.rsplit_once(':')
+                    && !inner_path.is_empty()
+                    && let Some(start) = parse_u64_digits(start_raw)
+                    && start <= end
+                {
+                    return Some((inner_path, start.max(1), end));
+                }
+                return Some((path, end, end));
+            }
+        }
+    }
+    None
 }
 
 fn is_malformed_range(s: &str) -> bool {
@@ -189,26 +210,18 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
             if split_range_shape(raw).is_some() {
                 return Err("-n takes a row count, not a range".to_string());
             }
-            let parsed = parse_canonical_u64(raw).filter(|&n| (1..=MAX_SAFE_INT).contains(&n));
-            if parsed.is_none() || options.lines.is_some() {
-                return Err(format!(
-                    "-n requires one integer from 1 to {MAX_SAFE_INT} and cannot repeat"
-                ));
+            let parsed = parse_u64_digits(raw).filter(|&n| (1..=MAX_SAFE_INT).contains(&n));
+            if parsed.is_none() {
+                return Err(format!("-n requires one integer from 1 to {MAX_SAFE_INT}"));
             }
             options.lines = parsed;
             continue;
         }
         if !ended && arg == "--tail" {
-            if options.tail {
-                return Err("--tail cannot repeat".to_string());
-            }
             options.tail = true;
             continue;
         }
         if !ended && arg == "--number" {
-            if options.number {
-                return Err("--number cannot repeat".to_string());
-            }
             options.number = true;
             continue;
         }
@@ -219,7 +232,7 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
     }
 
     if options.tail && options.lines.is_none() {
-        return Err("--tail requires -n".to_string());
+        options.lines = Some(10);
     }
 
     let mut specs: Vec<ReadSelection> = Vec::new();
@@ -230,7 +243,7 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
             };
             let Some((start, end)) = parse_line_range(operand) else {
                 return Err(format!(
-                    "invalid line range {operand:?}: expected START:END with canonical integers and START <= END"
+                    "invalid line range {operand:?}: expected START:END with START <= END"
                 ));
             };
             let normalized_start = start.max(1);
@@ -250,18 +263,22 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
             continue;
         }
 
-        if is_malformed_range(operand) {
+        if is_malformed_range(operand) && fs::metadata(operand).is_err() {
             return Err(format!(
                 "invalid line range {operand:?}: expected START:END"
             ));
         }
 
-        if let Some((path, row)) = operand.rsplit_once(':')
-            && !path.is_empty()
-            && is_ascii_digits(row)
+        if let Some((path, start, end)) = split_inline_path_range(operand)
             && matches!(fs::metadata(operand), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
         {
-            return Err("ranges must be separate START:END operands".to_string());
+            specs.push(ReadSelection {
+                path: path.to_string(),
+                has_range: true,
+                start,
+                end,
+            });
+            continue;
         }
 
         if operand.is_empty() {
@@ -286,10 +303,6 @@ fn parse_args(args: &[String]) -> Result<(Vec<ReadSelection>, McatOptions), Stri
             specs.len()
         ));
     }
-    if specs.len() > 1 && (options.lines.is_some() || options.tail) {
-        return Err("-n and --tail require a single path".to_string());
-    }
-
     Ok((specs, options))
 }
 

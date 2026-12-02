@@ -51,8 +51,24 @@ fn head_and_tail_line_options() {
     assert_eq!(out.stdout, "d\ne\n");
 
     let out = execute(&s(&["--tail", &path]));
-    assert_eq!(out.exit_code, 1);
-    assert!(out.stderr.contains("--tail requires -n"));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "a\nb\nc\nd\ne\n");
+
+    // Repeated idempotent flags and last -n wins
+    let out = execute(&s(&[
+        "-n", "5", "-n", "02", "--tail", "--tail", "--number", "--number", &path,
+    ]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "     4\td\n     5\te\n");
+
+    // -n and --tail work across multiple paths
+    let file2 = dir.path().join("lines2.txt");
+    fs::write(&file2, "x\ny\nz\n").unwrap();
+    let path2 = file2.to_string_lossy().into_owned();
+    let out = execute(&s(&["-n", "1", "--tail", &path, &path2]));
+    assert_eq!(out.exit_code, 0);
+    assert!(out.stdout.contains("e\n"));
+    assert!(out.stdout.contains("z\n"));
 }
 
 #[test]
@@ -62,8 +78,8 @@ fn strict_range_validation_and_disambiguation() {
     fs::write(&file, "one\ntwo\n").unwrap();
     let path = file.to_string_lossy().into_owned();
 
-    // Bare line numbers, A:+C, A,B, reversed, zero, and non-canonical ranges are rejected strictly
-    for bad_range in ["2", "10:+5", "1,3", "5:2", "0:0", "01:2"] {
+    // Bare line numbers (when not an existing file), A:+C, A,B, reversed, and zero-end ranges are rejected
+    for bad_range in ["2", "10:+5", "1,3", "5:2", "0:0"] {
         let out = execute(&s(&[&path, bad_range]));
         assert_eq!(out.exit_code, 1, "expected failure for {bad_range}");
         assert!(
@@ -72,6 +88,18 @@ fn strict_range_validation_and_disambiguation() {
             out.stderr
         );
     }
+
+    // Leading zeros in ranges are accepted
+    let out = execute(&s(&[&path, "01:02"]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "one\ntwo\n");
+
+    // Existing numeric filenames are read rather than rejected as malformed ranges
+    let numeric_file = dir.path().join("123");
+    fs::write(&numeric_file, "numeric\n").unwrap();
+    let out = execute(&s(&[&numeric_file.to_string_lossy()]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "numeric\n");
 
     // -n rejects ranges
     let out = execute(&s(&["-n", "1-5", &path]));
@@ -83,14 +111,16 @@ fn strict_range_validation_and_disambiguation() {
     assert_eq!(out.exit_code, 1);
     assert!(out.stderr.contains("requires ./ prefix"));
 
-    // PATH:ROW missing file rejected vs existing literal file
-    let missing_colon = format!("{path}:2");
-    let out = execute(&s(&[&missing_colon]));
-    assert_eq!(out.exit_code, 1);
-    assert!(
-        out.stderr
-            .contains("ranges must be separate START:END operands")
-    );
+    // Inline PATH:ROW and PATH:START:END ranges work when literal file does not exist
+    let inline_row = format!("{path}:2");
+    let out = execute(&s(&[&inline_row]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "two\n");
+
+    let inline_range = format!("{path}:1:2");
+    let out = execute(&s(&[&inline_range]));
+    assert_eq!(out.exit_code, 0);
+    assert_eq!(out.stdout, "one\ntwo\n");
 
     let literal_colon = dir.path().join("file:2");
     fs::write(&literal_colon, "literal\n").unwrap();

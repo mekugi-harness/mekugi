@@ -10,8 +10,7 @@ use crate::ToolOutput;
 use crate::common::to_valid_utf8_collapsed;
 
 const MAX_OUTPUT_TOKENS: usize = 15_500;
-const MAX_TOKENS_ARGUMENT_ERROR: &str =
-    "--max-tokens requires one positive integer and cannot repeat";
+const MAX_TOKENS_ARGUMENT_ERROR: &str = "--max-tokens requires one positive integer";
 const RUN_USAGE_ERROR: &str =
     "expected -n N or --max-tokens N, optionally --head or --tail, then [--] COMMAND [ARG...]";
 
@@ -22,12 +21,12 @@ struct RunOptions {
     tail: bool,
 }
 
-fn is_canonical_positive(raw: &str) -> bool {
-    !raw.is_empty() && !raw.starts_with('0') && raw.bytes().all(|b| b.is_ascii_digit())
+fn is_positive_digits(raw: &str) -> bool {
+    !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) && raw.bytes().any(|b| b != b'0')
 }
 
 fn parse_max_tokens(raw: &str) -> Result<usize, &'static str> {
-    if !is_canonical_positive(raw) {
+    if !is_positive_digits(raw) {
         return Err(MAX_TOKENS_ARGUMENT_ERROR);
     }
     let val = raw.parse::<usize>().unwrap_or(MAX_OUTPUT_TOKENS);
@@ -40,33 +39,29 @@ fn parse_options(args: &[String]) -> Result<(RunOptions, Vec<String>), String> {
         tokens: None,
         tail: true,
     };
-    let mut direction_set = false;
     let mut i = 0usize;
 
     while i < args.len() {
         let arg = args[i].as_str();
         if let Some(val) = arg.strip_prefix("--max-tokens=") {
-            if options.tokens.is_some() {
-                return Err(MAX_TOKENS_ARGUMENT_ERROR.to_string());
-            }
             options.tokens = Some(parse_max_tokens(val).map_err(str::to_string)?);
             i += 1;
             continue;
         }
         match arg {
             "--max-tokens" => {
-                if i + 1 >= args.len() || options.tokens.is_some() {
+                if i + 1 >= args.len() {
                     return Err(MAX_TOKENS_ARGUMENT_ERROR.to_string());
                 }
                 options.tokens = Some(parse_max_tokens(&args[i + 1]).map_err(str::to_string)?);
                 i += 2;
             }
             "-n" => {
-                if i + 1 >= args.len() || options.lines.is_some() {
-                    return Err("-n requires one positive integer and cannot repeat".to_string());
+                if i + 1 >= args.len() {
+                    return Err("-n requires one positive integer".to_string());
                 }
                 let raw = args[i + 1].as_str();
-                if !is_canonical_positive(raw) {
+                if !is_positive_digits(raw) {
                     return Err("-n requires one positive integer".to_string());
                 }
                 let parsed = raw
@@ -76,10 +71,6 @@ fn parse_options(args: &[String]) -> Result<(RunOptions, Vec<String>), String> {
                 i += 2;
             }
             "--head" | "--tail" => {
-                if direction_set {
-                    return Err("specify --head or --tail at most once".to_string());
-                }
-                direction_set = true;
                 options.tail = arg == "--tail";
                 i += 1;
             }
