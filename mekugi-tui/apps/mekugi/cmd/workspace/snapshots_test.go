@@ -9,7 +9,7 @@ import (
 )
 
 func TestWorkspaceSnapshotPackageDiscovery(t *testing.T) {
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/first"}, map[string]string{"mekugi-tui/libraries/first": prefix + "/mekugi-tui/libraries/first"})
+	workspaceFixture(t)
 	for path, source := range map[string]string{
 		"render/snapshot_test.go": "package render_test\nimport \"testing\"\nfunc TestUISnapshotFrame(t *testing.T) {}\nfunc TestUISnapshotOther(t *testing.T) {}\n",
 		"render/_ignored_test.go": "package render\nfunc TestUISnapshotIgnored(\n",
@@ -27,12 +27,8 @@ func TestWorkspaceSnapshotPackageDiscovery(t *testing.T) {
 	} {
 		writeWorkspaceSource(t, filepath.Join("mekugi-tui/libraries/first", path), source)
 	}
-	members, err := workspaceMembers()
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := []string{"./mekugi-tui/libraries/first/harness/...", "./mekugi-tui/libraries/first/render/...", "./mekugi-tui/libraries/first/tagged/..."}
-	got, err := expand([]string{"@snapshots"}, members)
+	got, err := expand([]string{"@snapshots"})
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("snapshot packages=%v error=%v, want %v", got, err, want)
 	}
@@ -42,13 +38,13 @@ func TestWorkspaceSnapshotPackageDiscovery(t *testing.T) {
 		t.Fatalf("run discovered snapshot packages: %v", err)
 	}
 	writeWorkspaceSource(t, "mekugi-tui/libraries/first/render/snapshot_test.go", "package render\nfunc TestUISnapshotBroken(\n")
-	if _, err := expand([]string{"@snapshots"}, members); err == nil {
+	if _, err := expand([]string{"@snapshots"}); err == nil {
 		t.Fatal("malformed snapshot declaration was ignored")
 	}
 }
 
 func TestWorkspaceSnapshotCoverageRejectsAnUnusedFileInATestedPackage(t *testing.T) {
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/first"}, map[string]string{"mekugi-tui/libraries/first": prefix + "/mekugi-tui/libraries/first"})
+	workspaceFixture(t)
 	const pkg = "./mekugi-tui/libraries/first/render"
 	good := filepath.Join(pkg, "testdata/snapshots/current.txt")
 	orphan := filepath.Join(pkg, "testdata/snapshots/unused.txt")
@@ -68,22 +64,18 @@ func TestWorkspaceSnapshotCoverageRejectsAnUnusedFileInATestedPackage(t *testing
 }
 
 func TestWorkspaceSnapshotPackageDiscoveryRejectsEmpty(t *testing.T) {
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/first"}, map[string]string{"mekugi-tui/libraries/first": prefix + "/mekugi-tui/libraries/first"})
+	workspaceFixture(t)
 	if err := run([]string{"run", "go", "test", "@snapshots"}); err == nil || !strings.Contains(err.Error(), "no snapshot test packages") {
 		t.Fatalf("empty selection error=%v", err)
 	}
 }
 
 func TestWorkspaceSnapshotPackageDiscoveryRejectsOrphans(t *testing.T) {
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/first"}, map[string]string{"mekugi-tui/libraries/first": prefix + "/mekugi-tui/libraries/first"})
+	workspaceFixture(t)
 	writeWorkspaceSource(t, "mekugi-tui/libraries/first/render/snapshot_test.go", "package render\nimport \"testing\"\nfunc TestUISnapshotFrame(t *testing.T) {}\n")
 	writeWorkspaceSource(t, "mekugi-tui/libraries/first/orphan/plain_test.go", "package orphan\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n")
 	writeWorkspaceSource(t, "mekugi-tui/libraries/first/orphan/testdata/snapshots/stale.txt", "stale baseline\n")
-	members, err := workspaceMembers()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := expand([]string{"@snapshots"}, members); err == nil || !strings.Contains(err.Error(), "orphan/testdata/snapshots") {
+	if _, err := expand([]string{"@snapshots"}); err == nil || !strings.Contains(err.Error(), "orphan/testdata/snapshots") {
 		t.Fatalf("expected orphaned snapshot error, got %v", err)
 	}
 }

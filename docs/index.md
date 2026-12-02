@@ -49,8 +49,12 @@ documented by their code and tests rather than standalone specs.
 
 ## Feature modules
 
-The [generated module reference](reference/modules.md) indexes every feature module's `SPEC.md`,
-dependencies, lifetime, records, and Codex connections.
+- [Activity](../mekugi-tui/modules/activity/SPEC.md)
+- [Changehistory](../mekugi-tui/modules/changehistory/SPEC.md)
+- [Conversation](../mekugi-tui/modules/conversation/SPEC.md)
+- [Livepreview](../mekugi-tui/modules/livepreview/SPEC.md)
+- [Notifications](../mekugi-tui/modules/notifications/SPEC.md)
+- [Usage](../mekugi-tui/modules/usage/SPEC.md)
 
 ## Measurement and host evidence
 

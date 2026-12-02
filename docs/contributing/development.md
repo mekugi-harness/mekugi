@@ -63,21 +63,12 @@ approval across clients. They do not replace the
 [rendered UI checks](../../mekugi-webui/DESIGN.md#rendered-verification),
 live-provider checks, or deployed TLS checks.
 
-The build, test, lint, generation, and snapshot recipes load
-`mekugi-tui/go.work`. For raw Go commands, run inside `mekugi-tui/` or set
-`GOWORK="$PWD/mekugi-tui/go.work"` at the repository root. `just build-binaries`
-writes the Go executables and native runtime to `bin/` without installing them. Run member tests from
-that member with the workspace enabled. Local modules are released together and
-resolved by `go.work`, not unpublished version requirements or local replacements.
-See [workspace ownership](../contracts/composition.md).
-
-The [module reference](../reference/modules.md) is generated from workspace
-descriptors, binding declarations and composition. `just generate` refreshes
-the reference. `just check-generated` checks it without rewriting; CI runs the
-same check.
+Run Go commands from the repository root, for example `go list ./...`.
+`just build-binaries` stages the client and native runtime in `bin/`.
+See [package boundaries](../contracts/composition.md).
 
 Interpreter and query fixtures use Node.js/ripgrep; lint needs `golangci-lint`/`deadcode` and installs neither.
-Pass package paths and `go test` flags to focus tests. Use `@workspace` to
+Pass package paths and `go test` flags to focus tests. Use `./...` to
 include all workspace packages when passing flags; `-count=1` bypasses caching.
 
 ```sh

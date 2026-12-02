@@ -32,9 +32,6 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 		{"mekugi-tui/modules/activity", "presentation", "mekugi-tui/libraries/textsanitize", true},
 		{"mekugi-tui/libraries/pathdisplay", ".", "mekugi-tui/libraries/persistence", false},
 		{"mekugi-tui/backends/codex", "binding", "mekugi-tui/contracts/observation", true},
-		{"mekugi-tui/backends/codex", "binding", "mekugi-tui/providers/openai", false},
-		{"mekugi-tui/providers/openai", ".", "mekugi-tui/libraries/persistence", true},
-		{"mekugi-tui/providers/openai", ".", "mekugi-tui/backends/codex/binding", false},
 		{"mekugi-tui/contracts", "observation", "mekugi-tui/modules/reader", false},
 		{"mekugi-tui/testsupport/uisnapshot", ".", "mekugi-tui/backends/codex/binding", true},
 		{"mekugi-tui/apps/mekugi", "internal/composition", "mekugi-tui/testsupport/uisnapshot", false},
@@ -72,10 +69,10 @@ func TestWorkspaceImportBoundaries(t *testing.T) {
 			if err := allowedImport(tt.owner, tt.pkg, target); (err == nil) != tt.allowed {
 				t.Fatalf("allowedImport error=%v want allowed=%v", err, tt.allowed)
 			}
-			workspaceFixture(t, []string{"./" + tt.owner}, map[string]string{tt.owner: prefix + "/" + tt.owner})
+			workspaceFixture(t)
 			path := filepath.Join(tt.owner, tt.pkg, "source.go")
 			writeWorkspaceSource(t, path, fmt.Sprintf("package fixture\nimport _ %q\n", target))
-			err := checkImports([]member{{tt.owner, prefix + "/" + tt.owner}})
+			err := checkImports()
 			if (err == nil) != tt.allowed {
 				t.Fatalf("checkImports error=%v want allowed=%v", err, tt.allowed)
 			}
@@ -128,16 +125,16 @@ func TestAllowedModulePublicAndRendererImports(t *testing.T) {
 
 func TestWorkspaceChecksAllProductionPlatformsButNotTests(t *testing.T) {
 	const owner = "mekugi-tui/libraries/pathdisplay"
-	workspaceFixture(t, []string{"./" + owner}, map[string]string{owner: prefix + "/" + owner})
+	workspaceFixture(t)
 	forbidden := prefix + "/mekugi-tui/backends/codex/binding"
 	source := fmt.Sprintf("package fixture\nimport _ %q\n", forbidden)
 	writeWorkspaceSource(t, filepath.Join(owner, "source_test.go"), source)
-	if err := checkImports([]member{{owner, prefix + "/" + owner}}); err != nil {
+	if err := checkImports(); err != nil {
 		t.Fatalf("test-only import rejected: %v", err)
 	}
 	tagged := filepath.Join(owner, "source_plan9.go")
 	writeWorkspaceSource(t, tagged, "//go:build plan9\n\n"+source)
-	if err := checkImports([]member{{owner, prefix + "/" + owner}}); err == nil || !strings.Contains(err.Error(), tagged) {
+	if err := checkImports(); err == nil || !strings.Contains(err.Error(), tagged) {
 		t.Fatalf("platform-specific production import escaped: %v", err)
 	}
 }

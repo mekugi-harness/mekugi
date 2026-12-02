@@ -8,14 +8,13 @@ means, not proof of better cost or quality.
 
 ## Boundary contract
 
-- **Single workspace**: `mekugi-tui/go.work` is the membership authority. It lists the
-  terminal client modules and the sibling `mekugi-webui` asset host module.
-  The repository root has no Go module. Members ship together (`GOWORK=off` builds are unsupported).
+- **Single Go module**: the terminal client and WebUI asset host share the
+  repository root’s `go.mod` and ship together.
 - **Import boundaries** (enforced by `just workspace-check`):
   - `contracts` imports no local implementation.
-  - `libraries` imports no application, feature, backend, or provider.
-  - `backends` and `providers` stay mutually independent; production code never imports
-    `testsupport`.
+  - `libraries` imports no application, feature, or backend.
+  - Backends import only contracts, libraries, and their own packages locally.
+    Production code never imports `testsupport`.
   - Feature modules import only `contracts`, `libraries`, and public packages of sibling
     feature modules (never another module's root, `internal`, `codexbinding`,
     `terminalview`, or `presentation`). Only a feature's `codexbinding` imports
@@ -25,10 +24,6 @@ means, not proof of better cost or quality.
     Web UI asset host does not depend on Go application code. `sessionapi` does
     not depend on the asset host; `frontends` never depends on `launch` or
     `composition`.
-- **Generated module reference**: `docs/reference/modules.md` is derived from workspace
-  membership in `mekugi-tui/go.work`, each module's `SPEC.md` summary, and its Go
-  packages. `just check-generated` detects drift;
-  `just generate` refreshes the reference.
 
 ## Current approach (replaceable)
 

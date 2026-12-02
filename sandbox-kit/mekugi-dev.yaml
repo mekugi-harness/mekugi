@@ -17,7 +17,7 @@ args:
   goVersion:
     default: "1.27.3"
     pattern: '^[0-9]+\.[0-9]+(\.[0-9]+)?$'
-    description: Go toolchain version (matches Dockerfile and satisfies mekugi-tui/go.work)
+    description: Go toolchain version (matches Dockerfile and satisfies go.mod)
     buildArg: GO_VERSION
   rustToolchain:
     default: "1.99.1"
@@ -224,8 +224,8 @@ capabilities:
 
         Run `just --list` from the repository root for recipes (`just build`,
         `just test`, `just lint`, `just fmt`, `just affected`, `just docs-check`,
-        `just check-generated`, `just webui-check`, `just check-native`,
-        `just test-native`). For raw Go commands, set `GOWORK="$PWD/mekugi-tui/go.work"`.
+        `just webui-check`, `just check-native`,
+        `just test-native`).
         Read `AGENTS.md` and `docs/contributing/development.md` before editing.
 
   - type: com.docker.sandbox/agent-context@2

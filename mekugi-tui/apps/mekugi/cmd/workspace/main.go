@@ -1,9 +1,8 @@
-// Command workspace runs contributor tools over the members declared in go.work.
+// Command workspace runs contributor tools for the root Go module.
 package main
 
 import (
 	"bufio"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -22,7 +21,7 @@ import (
 const prefix = "github.com/mekugi-harness/mekugi"
 const tuiPrefix = prefix + "/mekugi-tui"
 
-type member struct{ directory, path string }
+var goRoots = []string{"mekugi-tui", "mekugi-webui"}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -39,7 +38,7 @@ func run(args []string) error {
 		return integrate(args[1:])
 	}
 	if len(args) == 0 {
-		return errors.New("expected check, docs-check, index-write, index-check, run or test COMMAND [ARGS]; @workspace expands to member package patterns")
+		return errors.New("expected check, docs-check, integrate, run or test COMMAND [ARGS]")
 	}
 	if args[0] == "docs-check" {
 		if len(args) != 1 {
@@ -47,23 +46,14 @@ func run(args []string) error {
 		}
 		return checkDocs(".")
 	}
-	members, err := workspaceMembers()
-	if err != nil {
-		return err
-	}
+
 	if args[0] == "check" {
-		return checkImports(members)
-	}
-	if args[0] == "index-write" || args[0] == "index-check" {
-		if len(args) != 1 {
-			return errors.New("index-write and index-check accept no arguments")
-		}
-		return moduleIndex(members, args[0] == "index-check")
+		return checkImports()
 	}
 	if (args[0] != "run" && args[0] != "test") || len(args) < 2 {
-		return errors.New("expected check, docs-check, index-write, index-check, run or test COMMAND [ARGS]")
+		return errors.New("expected check, docs-check, integrate, run or test COMMAND [ARGS]")
 	}
-	expanded, err := expand(args[2:], members)
+	expanded, err := expand(args[2:])
 	if err != nil {
 		return err
 	}
@@ -126,67 +116,14 @@ func compactTests(command *exec.Cmd) error {
 	return nil
 }
 
-func workspaceMembers() ([]member, error) {
-	data, err := exec.Command("go", "work", "edit", "-json").Output()
-	if err != nil {
-		return nil, fmt.Errorf("read go.work: %w", err)
-	}
-	var work struct{ Use []struct{ DiskPath string } }
-	if err := json.Unmarshal(data, &work); err != nil {
-		return nil, err
-	}
-	if len(work.Use) == 0 {
-		return nil, errors.New("go.work has no members")
-	}
-	workspace, err := exec.Command("go", "env", "GOWORK").Output()
-	if err != nil {
-		return nil, fmt.Errorf("locate go.work: %w", err)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, err
-	}
-	base := filepath.Dir(strings.TrimSpace(string(workspace)))
-	members := make([]member, 0, len(work.Use))
-	for _, use := range work.Use {
-		if filepath.IsAbs(use.DiskPath) {
-			return nil, fmt.Errorf("workspace member outside repository: %s", use.DiskPath)
-		}
-		directory, err := filepath.Rel(cwd, filepath.Join(base, use.DiskPath))
-		if err != nil {
-			return nil, err
-		}
-		if directory == ".." || strings.HasPrefix(directory, ".."+string(filepath.Separator)) {
-			return nil, fmt.Errorf("workspace member outside repository: %s", directory)
-		}
-		data, err := os.ReadFile(filepath.Join(directory, "go.mod"))
-		if err != nil {
-			return nil, err
-		}
-		path := ""
-		for line := range strings.SplitSeq(string(data), "\n") {
-			if fields := strings.Fields(line); len(fields) == 2 && fields[0] == "module" {
-				path = strings.Trim(fields[1], `"`)
-				break
-			}
-		}
-		want := prefix + "/" + filepath.ToSlash(directory)
-		if path != want {
-			return nil, fmt.Errorf("%s: module path %q, want %q", directory, path, want)
-		}
-		members = append(members, member{directory, path})
-	}
-	return members, nil
-}
-
-func expand(args []string, members []member) ([]string, error) {
+func expand(args []string) ([]string, error) {
 	var result []string
 	var snapshots []string
 	for _, arg := range args {
 		if arg == "@snapshots" {
 			if snapshots == nil {
 				var err error
-				snapshots, err = snapshotPackages(members)
+				snapshots, err = snapshotPackages()
 				if err != nil {
 					return nil, err
 				}
@@ -197,7 +134,7 @@ func expand(args []string, members []member) ([]string, error) {
 				if err != nil {
 					return nil, err
 				}
-				selected, err = affectedSnapshotPackages(members, snapshots, changed)
+				selected, err = affectedSnapshotPackages(snapshots, changed)
 				if err != nil {
 					return nil, err
 				}
@@ -206,26 +143,20 @@ func expand(args []string, members []member) ([]string, error) {
 			result = append(result, selected...)
 			continue
 		}
-		if arg != "@workspace" {
-			result = append(result, arg)
-			continue
-		}
-		for _, m := range members {
-			result = append(result, "./"+filepath.ToSlash(m.directory)+"/...")
-		}
+		result = append(result, arg)
 	}
 	return result, nil
 }
 
-func checkImports(members []member) error {
+func checkImports() error {
 	var failures []error
-	for _, m := range members {
-		err := filepath.WalkDir(m.directory, func(path string, entry fs.DirEntry, err error) error {
+	for _, root := range goRoots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if entry.IsDir() {
-				if path != m.directory {
+				if path != root {
 					if strings.HasPrefix(entry.Name(), ".") || entry.Name() == "testdata" || entry.Name() == "vendor" || entry.Name() == "node_modules" || entry.Name() == "dist" {
 						return filepath.SkipDir
 					}
@@ -247,8 +178,17 @@ func checkImports(members []member) error {
 				if err != nil {
 					return err
 				}
-				owner, _ := filepath.Rel(m.directory, filepath.Dir(path))
-				if err := allowedImport(m.directory, filepath.ToSlash(owner), name); err != nil {
+				parts := strings.Split(filepath.ToSlash(filepath.Dir(path)), "/")
+				count := 1
+				if root == "mekugi-tui" && len(parts) >= 2 {
+					count = 2
+					if parts[1] != "contracts" && len(parts) >= 3 {
+						count = 3
+					}
+				}
+				owner := strings.Join(parts[:count], "/")
+				pkg, _ := filepath.Rel(owner, filepath.Dir(path))
+				if err := allowedImport(owner, filepath.ToSlash(pkg), name); err != nil {
 					failures = append(failures, fmt.Errorf("%s: %w", path, err))
 				}
 			}
@@ -320,7 +260,7 @@ func allowedImport(directory, pkg, imported string) error {
 		}
 		return deny()
 	}
-	if strings.HasPrefix(owner, "backends/") || strings.HasPrefix(owner, "providers/") {
+	if strings.HasPrefix(owner, "backends/") {
 		if local && target != owner && !strings.HasPrefix(target, owner+"/") && !strings.HasPrefix(target, "contracts/") && !strings.HasPrefix(target, "libraries/") {
 			return deny()
 		}

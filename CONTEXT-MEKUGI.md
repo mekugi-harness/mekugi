@@ -1,6 +1,6 @@
 # Owner map
 
-Use `docs/reference/modules.md` (generated) for feature modules, `docs/index.md` for specs and
+Use feature specs in `mekugi-tui/modules/*/SPEC.md`, `docs/index.md` for specs and
 contracts, and `graphify` or source search for file-level lookup. Native Rust runtime owners live in
 `AGENTS.md#native-runtime` (built/tested via `runtime/build.py`; see
 `docs/contributing/development.md#native-app-server`).
@@ -50,8 +50,8 @@ Go owner paths below are relative to `mekugi-tui/`; shared contracts are at root
   owns Codex app-server RPC transport and protocol decoding.
 - `apps/mekugi/internal/launch/direct_native_preferences.go` persists terminal
   pane layout per workspace and thread; native Codex owns inference settings.
-- `apps/mekugi/cmd/workspace` owns workspace enumeration and import checks,
-  plus `just docs-check`, the module index, and `just integrate`
+- `apps/mekugi/cmd/workspace` owns snapshot discovery and import checks,
+  plus `just docs-check` and `just integrate`
   (`docs/contributing/development.md#integrate-reviewed-work`).
 - Shared cross-boundary contracts live in `docs/contracts/`: `coordination.md`, `composition.md`,
   `change-evidence.md`, `record-publication.md`, `responses-transport.md`, `provider-routing.md`.

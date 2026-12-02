@@ -13,5 +13,4 @@ reconnection, and token rotation. Start with the
 [native browser fixtures](development.md#build-and-test); check paths they do
 not exercise separately. Connector tests alone do not prove browser behavior.
 
-`just check-generated` checks the module index; `just generate` refreshes it.
 Browser types come from `codex-rs/app-server-protocol/schema/typescript/`.

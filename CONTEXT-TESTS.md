@@ -13,15 +13,15 @@ Load a specialized guide only when that operation applies:
 
 ## Runner
 
-Use `just test` from the repository root (root has no Go module):
+Use `just test` from the repository root:
 
 ```sh
 just test ./mekugi-tui/backends/codex/appserver \
   ./mekugi-tui/apps/mekugi/internal/launch -run AppServer
 ```
 
-- Bare `just test` checks all `go.work` members. With arguments, pass package
-  paths or `@workspace` and ordinary `go test` flags. Set `RTK=` for raw output.
+- Bare `just test` checks all Go packages. With arguments, pass package
+  paths or `./...` and ordinary `go test` flags. Set `RTK=` for raw output.
   The default `-parallel=32` overlaps process/PTY waits; keep env/cwd-mutating
   tests serial.
 - Use `just affected` (optionally `just affected <base>` or `just affected --dry-run`)
@@ -48,8 +48,6 @@ just test ./mekugi-tui/backends/codex/appserver \
 - **Static checks**:
   - `just docs-check`: checks Markdown links and anchors (also in pre-commit).
   - `just lint`: runs `golangci-lint` and `deadcode` before committing Go changes.
-  - `just check-generated`: checks the module reference (`docs/reference/modules.md`).
-    Run `just generate` to refresh it.
   - `just preview-native-ui`: runs Mekugi against a scripted local provider.
     See [Preview the terminal UI](docs/contributing/development.md#preview-the-terminal-ui).
 - **Opt-in focused checks** (never install missing tools):

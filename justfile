@@ -1,7 +1,6 @@
 set quiet
 set positional-arguments
 export CODEX_REPO_ROOT := justfile_directory()
-export GOWORK := justfile_directory() / 'mekugi-tui/go.work'
 
 just := quote(just_executable())
 workspace := 'go run -trimpath ./mekugi-tui/apps/mekugi/cmd/workspace'
@@ -21,7 +20,7 @@ default:
 
 # Check imports and build the Go workspace, without building browser assets.
 build: workspace-check
-    {{ workspace }} run go build -trimpath @workspace
+    go build -trimpath ./...
 
 # Stage the client, embedded browser UI and native runtime in bin/.
 build-binaries: webui build
@@ -97,12 +96,6 @@ webui-fmt: _webui-deps
 _webui-deps:
     {{ rtk }} bun install --frozen-lockfile --no-progress --no-summary
 
-generate: workspace-check
-    {{ workspace }} index-write
-
-check-generated:
-    {{ workspace }} index-check
-
 # Diagnostic build, with symbols and the same optimized code as production.
 mekugi-pprof:
     go build -trimpath -tags pprof -o bin/mekugi-pprof ./mekugi-tui/apps/mekugi/cmd/mekugi
@@ -143,7 +136,7 @@ affected base='origin/main' *args:
     python3 scripts/affected.py --just {{ just }} "$@"
 
 # Defaults to all workspace packages. Otherwise pass packages and go test flags.
-test *args='@workspace': workspace-check
+test *args='./...': workspace-check
     MEKUGI_E2E_MODEL="${MEKUGI_E2E_MODEL-gpt-6-luna}" {{ just }} _test-env {{ go_test }} -parallel=32 "$@"
 
 # Managed runtime against isolated local mocks.
@@ -179,11 +172,11 @@ test-host:
 lint: workspace-check
     set -eu
     unset BASH_ENV
-    {{ workspace }} run golangci-lint run --allow-serial-runners @workspace
-    findings=$({{ workspace }} run deadcode -f='{{{{range .Funcs}}{{{{printf "%s.%s\n" $.Path .Name}}{{{{end}}' @workspace)
+    golangci-lint run --allow-serial-runners ./...
+    findings=$(deadcode -f='{{{{range .Funcs}}{{{{printf "%s.%s\n" $.Path .Name}}{{{{end}}' ./...)
     findings=$(printf '%s\n' "$findings" | awk 'FILENAME == ARGV[1] { allowed[$0] = 1; next } /^github.com\/mekugi-harness\/mekugi\/mekugi-tui\/testsupport\// { next } NF && !($0 in allowed)' .deadcode-allowlist -)
     if [ -n "$findings" ]; then printf '%s\n' "$findings"; exit 1; fi
-    findings=$({{ workspace }} run deadcode -test @workspace)
+    findings=$(deadcode -test ./...)
     if [ -n "$findings" ]; then printf '%s\n' "$findings"; exit 1; fi
 
 # Compare rendered output. Mismatches leave .txt.new candidates.

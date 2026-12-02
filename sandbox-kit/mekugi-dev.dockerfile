@@ -72,7 +72,7 @@ RUN set -eux; \
       docker-compose-plugin; \
     rm -rf /var/lib/apt/lists/*
 
-# 2. Go toolchain (CGO-enabled, matches Dockerfile and satisfies mekugi-tui/go.work).
+# 2. Go toolchain (CGO-enabled, matches Dockerfile and satisfies go.mod).
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64|arm64) goarch="${TARGETARCH}" ;; \

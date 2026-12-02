@@ -32,16 +32,13 @@ AFFECTED = load_affected()
 def make_fixture_repo(root: Path) -> None:
     (root / "mekugi-webui/app/src").mkdir(parents=True)
     (root / "mekugi-webui/app/src/App.svelte").write_text("<div/>\n")
-    (root / "mekugi-webui/go.mod").write_text("module example.com/webui\n")
     (root / "mekugi-webui/assets.go").write_text("package webui\n")
 
     (root / "mekugi-tui").mkdir(parents=True)
-    (root / "mekugi-tui/go.work").write_text("go 1.27.0\n")
+    (root / "go.mod").write_text("module example.com/mekugi\n\ngo 1.27.0\n")
     (root / "mekugi-tui/modules/usage").mkdir(parents=True)
-    (root / "mekugi-tui/modules/usage/go.mod").write_text("module example.com/usage\n")
     (root / "mekugi-tui/modules/usage/usage.go").write_text("package usage\n")
     (root / "mekugi-tui/apps/mekugi/internal/launch/testdata").mkdir(parents=True)
-    (root / "mekugi-tui/apps/mekugi/go.mod").write_text("module example.com/mekugi\n")
     (root / "mekugi-tui/apps/mekugi/internal/launch/launch.go").write_text(
         "package launch\n"
     )
@@ -116,29 +113,15 @@ class AffectedPlanTests(unittest.TestCase):
             ],
         )
 
-    def test_tui_module_wildcard_prunes_redundant_subpackages(self):
-        (self.repo / "mekugi-tui/apps/mekugi/README.md").write_text("# app\n")
-        plan = AFFECTED.plan_affected(
-            [
-                "mekugi-tui/apps/mekugi/README.md",
-                "mekugi-tui/apps/mekugi/internal/launch/launch.go",
-            ],
-            self.repo,
-        )
-        self.assertEqual(
-            plan.commands(),
-            [["just", "test", "./mekugi-tui/apps/mekugi/..."]],
-        )
-
-    def test_tui_go_work_or_go_mod_falls_back_to_workspace(self):
+    def test_module_changes_select_all_go_packages(self):
         for changed in (
-            ["mekugi-tui/go.work"],
-            ["mekugi-tui/modules/usage/go.mod", "mekugi-tui/modules/usage/usage.go"],
+            ["go.sum"],
+            ["go.mod", "mekugi-tui/modules/usage/usage.go"],
             ["mekugi-tui/README.md"],
         ):
             with self.subTest(changed=changed):
                 plan = AFFECTED.plan_affected(changed, self.repo)
-                self.assertEqual(plan.commands(), [["just", "test", "@workspace"]])
+                self.assertEqual(plan.commands(), [["just", "test", "./..."]])
 
     def test_rust_single_and_multiple_crates(self):
         single = AFFECTED.plan_affected(["codex-rs/protocol/src/lib.rs"], self.repo)
@@ -298,14 +281,14 @@ class AffectedPlanTests(unittest.TestCase):
             [
                 "codex-rs/core/src/lib.rs",
                 "codex-rs/app-server/src/main.rs",
-                "mekugi-tui/modules/usage/usage.go",
+                "mekugi-tui/modules/usage/presentation/status.go",
             ],
             ROOT,
         )
         self.assertEqual(
             plan.commands(),
             [
-                ["just", "test", "./mekugi-tui/modules/usage"],
+                ["just", "test", "./mekugi-tui/modules/usage/presentation"],
                 [
                     "just",
                     "test-rust",

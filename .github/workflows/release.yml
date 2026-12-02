@@ -145,16 +145,16 @@ jobs:
           persist-credentials: false
       - name: Test offline suite
         if: matrix.platform == 'linux_amd64'
-        run: just test @workspace -count=1
+        run: just test ./... -count=1
       - name: Compile-check codex_e2e suite
         if: matrix.platform == 'linux_amd64'
-        run: just test @workspace -tags=codex_e2e -run '^$'
+        run: just test ./... -tags=codex_e2e -run '^$'
       - name: Check UI snapshots
         if: matrix.platform == 'linux_amd64'
         run: just test-ui-snapshots
       - name: Check documentation and generated references
         if: matrix.platform == 'linux_amd64'
-        run: just docs-check check-generated
+        run: just docs-check
       - name: Check formatting
         if: matrix.platform == 'linux_amd64'
         run: just fmt-check
@@ -295,7 +295,7 @@ jobs:
           package_dir="$RUNNER_TEMP/package"
           mkdir -p "$package_dir" "$RUNNER_TEMP/artifacts"
           just webui build
-          GOWORK="$PWD/mekugi-tui/go.work" go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
+          go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
           native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json)
           if [ "$RUNNER_OS" = Linux ]; then
             native_files+=(bwrap)
@@ -427,10 +427,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: mekugi-tui/go.work
-          cache-dependency-path: |
-            mekugi-tui/go.work.sum
-            **/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -508,7 +506,7 @@ jobs:
           package_dir="$RUNNER_TEMP/package"
           mkdir -p "$package_dir" "$RUNNER_TEMP/artifacts"
           just webui build
-          GOWORK="$PWD/mekugi-tui/go.work" go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
+          go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
           native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json)
           tar -xzf "$RUNNER_TEMP/artifacts/mekugi-native_${PLATFORM}.tar.gz" -C "$package_dir" "${native_files[@]}"
           cp LICENSE-MEKUGI "$package_dir/LICENSE"

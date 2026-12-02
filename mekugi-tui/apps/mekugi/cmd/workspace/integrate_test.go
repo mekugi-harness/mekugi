@@ -52,7 +52,7 @@ func newIntegrationFixture(t *testing.T) integrationFixture {
 	for path, content := range ignoreFiles {
 		writeWorkspaceSource(t, path, content)
 	}
-	for _, path := range []string{"tracked", "go.work.sum", "docs/design.md"} {
+	for _, path := range []string{"tracked", "go.sum", "docs/design.md"} {
 		writeWorkspaceSource(t, path, "base\n")
 	}
 	f.git(t, "add", ".")
@@ -117,7 +117,7 @@ func TestIntegrationDirtyRootChecksAndStatusChoices(t *testing.T) {
 	} {
 		writeWorkspaceSource(t, filepath.Join(f.source, path), "generated\n")
 	}
-	for _, path := range []string{"go.work.sum", "docs/design.md", "untracked"} {
+	for _, path := range []string{"go.sum", "docs/design.md", "untracked"} {
 		writeWorkspaceSource(t, path, "unrelated work\n")
 	}
 	before := f.git(t, "diff", "HEAD")
@@ -146,7 +146,7 @@ func TestIntegrationDirtyRootChecksAndStatusChoices(t *testing.T) {
 	if f.git(t, "diff", "HEAD") != before {
 		t.Fatal("unrelated tracked dirt changed")
 	}
-	for _, path := range []string{"go.work.sum", "docs/design.md", "untracked"} {
+	for _, path := range []string{"go.sum", "docs/design.md", "untracked"} {
 		data, err := os.ReadFile(path)
 		if err != nil || string(data) != "unrelated work\n" {
 			t.Fatalf("discarded %s: %v", path, err)

@@ -15,7 +15,7 @@ Both `just test-ui-snapshots` and `just update-ui-snapshots` accept a package
 selector followed by an optional test name pattern. The default selector,
 `@snapshots`, discovers packages declaring `TestUISnapshot` or harness
 `TestSnapshot` tests, including platform-tagged files. Go selects which can run.
-An explicit package path bypasses discovery; `@workspace` compiles every member
+An explicit package path bypasses discovery; `./...` compiles every Go
 package. Omit the pattern to select all UI snapshot cases in those packages.
 
 An unfiltered `just test-ui-snapshots` also fails if a checked-in baseline

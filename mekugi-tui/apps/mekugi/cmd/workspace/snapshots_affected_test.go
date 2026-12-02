@@ -9,10 +9,7 @@ import (
 
 func TestAffectedSnapshotPackages(t *testing.T) {
 	t.Setenv("MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS", "changed")
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/render", "./mekugi-tui/apps/view", "./mekugi-tui/apps/mekugi"}, map[string]string{
-		"mekugi-tui/libraries/render": prefix + "/mekugi-tui/libraries/render", "mekugi-tui/apps/view": prefix + "/mekugi-tui/apps/view",
-		"mekugi-tui/apps/mekugi": prefix + "/mekugi-tui/apps/mekugi",
-	})
+	workspaceFixture(t)
 	for path, source := range map[string]string{
 		"mekugi-tui/libraries/render/shared/source.go": "package shared\n",
 		"mekugi-tui/libraries/render/snapshot_test.go": "package render_test\nimport (\"testing\"; _ \"" + prefix + "/mekugi-tui/libraries/render/shared\")\nfunc TestUISnapshotRender(t *testing.T) {}\n",
@@ -25,10 +22,6 @@ func TestAffectedSnapshotPackages(t *testing.T) {
 		"mekugi-tui/libraries/render/other/other.go":    "package other\n",
 	} {
 		writeWorkspaceSource(t, path, source)
-	}
-	members, err := workspaceMembers()
-	if err != nil {
-		t.Fatal(err)
 	}
 	all := []string{"./mekugi-tui/apps/view/...", "./mekugi-tui/libraries/render/..."}
 	for _, tc := range []struct {
@@ -43,8 +36,8 @@ func TestAffectedSnapshotPackages(t *testing.T) {
 		{"fixture only", []string{"mekugi-tui/libraries/render/testdata/snapshots/a name\nwith newline.txt"}, all[1:]},
 		{"fixture and source", []string{"mekugi-tui/libraries/render/testdata/snapshots/a.txt", "mekugi-tui/apps/view/view.go"}, all},
 		{"new or renamed source", []string{"mekugi-tui/apps/view/old.go", "mekugi-tui/apps/view/new.go"}, all[:1]},
-		{"module dependency", []string{"mekugi-tui/libraries/render/go.mod"}, all},
-		{"workspace dependency", []string{"go.work.sum"}, all},
+		{"module dependency", []string{"go.mod"}, all},
+		{"workspace dependency", []string{"go.sum"}, all},
 		{"tooling", []string{".githooks/pre-commit"}, all},
 		{"runner source", []string{"mekugi-tui/apps/mekugi/cmd/workspace/main.go"}, all},
 		{"embedded resource", []string{"mekugi-tui/apps/view/assets/page.html"}, all},
@@ -59,48 +52,44 @@ func TestAffectedSnapshotPackages(t *testing.T) {
 				changed += "\x00"
 			}
 			writeWorkspaceSource(t, "changed", changed)
-			got, err := expand([]string{"@snapshots"}, members)
+			got, err := expand([]string{"@snapshots"})
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("packages=%v, err=%v; want %v", got, err, tc.want)
 			}
 		})
 	}
 	// Unknown ownership cannot narrow the gate.
-	writeWorkspaceSource(t, "mekugi-tui/apps/viewtool/source.go", "package viewtool\n")
-	if got, err := affectedSnapshotPackages(members, all, []byte("mekugi-tui/apps/viewtool/source.go\x00")); err != nil || !slices.Equal(got, all) {
+	writeWorkspaceSource(t, "outside/source.go", "package viewtool\n")
+	if got, err := affectedSnapshotPackages(all, []byte("outside/source.go\x00")); err != nil || !slices.Equal(got, all) {
 		t.Fatalf("outside member must retain full gate: %v, %v", got, err)
 	}
 	writeWorkspaceSource(t, "changed", "mekugi-tui/apps/view/view.go")
-	if _, err := expand([]string{"@snapshots"}, members); err == nil {
+	if _, err := expand([]string{"@snapshots"}); err == nil {
 		t.Fatal("accepted incomplete changed-path list")
 	}
 	if err := os.Remove("changed"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := expand([]string{"@snapshots"}, members); err == nil {
+	if _, err := expand([]string{"@snapshots"}); err == nil {
 		t.Fatal("accepted missing changed-path list")
 	}
 	// Explicit packages do not consume the opt-in path, even if it is invalid.
-	if got, err := expand(all, members); err != nil || !slices.Equal(got, all) {
+	if got, err := expand(all); err != nil || !slices.Equal(got, all) {
 		t.Fatalf("explicit selection=%v, err=%v", got, err)
 	}
 	t.Setenv("MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS", "")
-	if got, err := expand([]string{"@snapshots"}, members); err != nil || !slices.Equal(got, all) {
+	if got, err := expand([]string{"@snapshots"}); err != nil || !slices.Equal(got, all) {
 		t.Fatalf("default selection=%v, err=%v; want %v", got, err, all)
 	}
 }
 
 func TestAffectedSnapshotsExcludeUnrelatedPackages(t *testing.T) {
 	t.Setenv("MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS", "changed")
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/render"}, map[string]string{"mekugi-tui/libraries/render": prefix + "/mekugi-tui/libraries/render"})
+	workspaceFixture(t)
 	writeWorkspaceSource(t, "mekugi-tui/libraries/render/view/snapshot_test.go", "package view\nimport \"testing\"\nfunc TestUISnapshotView(t *testing.T) {}\n")
 	writeWorkspaceSource(t, "mekugi-tui/libraries/render/tool/source.go", "package tool\n")
-	members, err := workspaceMembers()
-	if err != nil {
-		t.Fatal(err)
-	}
 	writeWorkspaceSource(t, "changed", "mekugi-tui/libraries/render/tool/source.go\x00")
-	got, err := expand([]string{"@snapshots"}, members)
+	got, err := expand([]string{"@snapshots"})
 	// The make recipe still runs the snapshot harness explicitly.
 	if err != nil || len(got) != 0 {
 		t.Fatalf("unrelated selection=%v, err=%v", got, err)

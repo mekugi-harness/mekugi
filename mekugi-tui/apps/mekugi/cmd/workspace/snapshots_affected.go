@@ -16,7 +16,7 @@ import (
 // Other resources, build configuration and tooling retain the full gate. Import
 // discovery includes tests and every platform, so a shared renderer change also
 // checks downstream snapshots, not just the renderer's own fixtures.
-func affectedSnapshotPackages(members []member, packages []string, changed []byte) ([]string, error) {
+func affectedSnapshotPackages(packages []string, changed []byte) ([]string, error) {
 	if len(changed) == 0 {
 		return packages, nil
 	}
@@ -31,8 +31,8 @@ func affectedSnapshotPackages(members []member, packages []string, changed []byt
 			return packages, nil
 		}
 		owned := false
-		for _, m := range members {
-			if strings.HasPrefix(path, filepath.ToSlash(m.directory)+"/") {
+		for _, root := range goRoots {
+			if strings.HasPrefix(path, filepath.ToSlash(root)+"/") {
 				owned = true
 				break
 			}
@@ -65,7 +65,7 @@ func affectedSnapshotPackages(members []member, packages []string, changed []byt
 		}
 	}
 	if len(sources) != 0 {
-		importers, err := snapshotImporters(members)
+		importers, err := snapshotImporters()
 		if err != nil {
 			return nil, err
 		}
@@ -98,15 +98,15 @@ nextPackage:
 	return selected, nil
 }
 
-func snapshotImporters(members []member) (map[string][]string, error) {
+func snapshotImporters() (map[string][]string, error) {
 	importers := map[string][]string{}
-	for _, m := range members {
-		err := filepath.WalkDir(m.directory, func(path string, entry fs.DirEntry, err error) error {
+	for _, root := range goRoots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if entry.IsDir() {
-				if path != m.directory {
+				if path != root {
 					if strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_") || entry.Name() == "testdata" || entry.Name() == "vendor" || entry.Name() == "node_modules" || entry.Name() == "dist" {
 						return filepath.SkipDir
 					}

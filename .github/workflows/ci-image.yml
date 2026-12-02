@@ -8,8 +8,8 @@ on:
       - .github/workflows/ci-image.yml
       - codex-rs/rust-toolchain.toml
       - codex-rs/Cargo.lock
-      - mekugi-tui/go.work
-      - mekugi-tui/go.work.sum
+      - go.mod
+      - go.sum
       - mekugi-webui/app/bun.lock
       - third_party/v8/rusty_v8_*_release_manifests.sha256
   pull_request:

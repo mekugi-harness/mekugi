@@ -19,7 +19,6 @@ except ModuleNotFoundError:  # Python 3.10 fallback
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GO_WORKSPACE_FILES = frozenset({"go.work", "go.work.sum", "go.mod", "go.sum"})
 # Crates whose integration tests spawn companion workspace binaries via cargo_bin().
 RUST_COMPANION_PACKAGES: dict[str, tuple[str, ...]] = {
     "codex-core": ("codex-code-mode-host",),
@@ -178,19 +177,11 @@ def resolve_go_package(
     root = Path(root_dir)
     if rel == root or root not in rel.parents:
         return None
-    if rel.name in GO_WORKSPACE_FILES:
-        return None
-    # Files directly under mekugi-tui/ have no enclosing Go module.
-    if root_dir == "mekugi-tui" and rel.parent == root:
-        return None
-
     cur = rel.parent
     while True:
         full_dir = repo_root / cur
         if _dir_has_go_files(full_dir):
             return f"./{cur.as_posix()}"
-        if (full_dir / "go.mod").is_file():
-            return f"./{cur.as_posix()}/..."
         if cur == root or cur.parent == cur:
             return None
         cur = cur.parent
@@ -241,23 +232,14 @@ def plan_affected(
     excluded_rust_dirs: frozenset[str] | None = None
 
     for rel_path in normalized:
+        if rel_path in {"go.mod", "go.sum"}:
+            go_workspace = True
+            continue
         if rel_path.startswith("mekugi-webui/"):
             webui = True
             rel = Path(rel_path)
-            is_webui_go = len(rel.parts) == 2 and (
-                rel.name in GO_WORKSPACE_FILES or rel.suffix == ".go"
-            )
-            if is_webui_go:
-                if rel.name in GO_WORKSPACE_FILES:
-                    go_workspace = True
-                else:
-                    pkg = resolve_go_package(
-                        rel_path, repo_root, root_dir="mekugi-webui"
-                    )
-                    if pkg is None:
-                        go_workspace = True
-                    else:
-                        go_packages.add(pkg)
+            if len(rel.parts) == 2 and rel.suffix == ".go":
+                go_packages.add("./mekugi-webui")
             continue
 
         if rel_path.startswith("mekugi-tui/"):
@@ -288,16 +270,7 @@ def plan_affected(
             if rel_path.startswith("codex-rs/app-server-protocol/schema/typescript/"):
                 webui = True
 
-    resolved_go = ("@workspace",) if go_workspace else tuple(sorted(go_packages))
-    if resolved_go and resolved_go != ("@workspace",):
-        wildcards = [pkg[:-3] for pkg in resolved_go if pkg.endswith("/...")]
-        if wildcards:
-            resolved_go = tuple(
-                pkg
-                for pkg in resolved_go
-                if pkg.endswith("/...")
-                or not any(pkg.startswith(prefix) for prefix in wildcards)
-            )
+    resolved_go = ("./...",) if go_workspace else tuple(sorted(go_packages))
     resolved_rust = tuple(sorted(rust_packages))
     return VerificationPlan(
         changed_files=normalized,

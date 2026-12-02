@@ -17,16 +17,16 @@ import (
 
 // snapshotPackages finds snapshot declarations before go test compiles packages.
 // Scan all platforms conservatively; Go still selects runnable files and tests.
-func snapshotPackages(members []member) ([]string, error) {
+func snapshotPackages() ([]string, error) {
 	packages := map[string]bool{}
 	baselineDirs := map[string]bool{}
-	for _, m := range members {
-		err := filepath.WalkDir(m.directory, func(path string, entry fs.DirEntry, err error) error {
+	for _, root := range goRoots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if entry.IsDir() {
-				if path != m.directory {
+				if path != root {
 					if entry.Name() == "testdata" {
 						snapDir := filepath.Join(path, "snapshots")
 						if entries, err := os.ReadDir(snapDir); err == nil {

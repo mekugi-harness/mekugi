@@ -45,12 +45,8 @@ exec "$MEKUGI_JUST_REAL_GO" "$@"
 
 func TestJustValidationOutput(t *testing.T) {
 	recipes := installJustFixture(t)
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/fixture", "./mekugi-tui/testsupport/uisnapshot"}, map[string]string{
-		"mekugi-tui/libraries/fixture":      prefix + "/mekugi-tui/libraries/fixture",
-		"mekugi-tui/testsupport/uisnapshot": prefix + "/mekugi-tui/testsupport/uisnapshot",
-	})
+	workspaceFixture(t)
 	writeWorkspaceSource(t, "justfile", recipes)
-	writeWorkspaceSource(t, "mekugi-tui/go.work", "go 1.27.0\nuse (\n./libraries/fixture\n./testsupport/uisnapshot\n)\n")
 	writeWorkspaceSource(t, ".deadcode-allowlist", "")
 	writeWorkspaceSource(t, "mekugi-tui/testsupport/uisnapshot/fixture.go", "package uisnapshot\n")
 	writeWorkspaceSource(t, "mekugi-tui/libraries/fixture/empty/fixture.go", "package empty\n")
@@ -145,12 +141,8 @@ func TestJustTestArguments(t *testing.T) {
 
 func TestJustSnapshotCoverage(t *testing.T) {
 	recipes := installJustFixture(t)
-	workspaceFixture(t, []string{"./mekugi-tui/libraries/fixture", "./mekugi-tui/testsupport/uisnapshot"}, map[string]string{
-		"mekugi-tui/libraries/fixture":      prefix + "/mekugi-tui/libraries/fixture",
-		"mekugi-tui/testsupport/uisnapshot": prefix + "/mekugi-tui/testsupport/uisnapshot",
-	})
+	workspaceFixture(t)
 	writeWorkspaceSource(t, "justfile", recipes)
-	writeWorkspaceSource(t, "mekugi-tui/go.work", "go 1.27.0\nuse (\n./libraries/fixture\n./testsupport/uisnapshot\n)\n")
 	writeWorkspaceSource(t, "mekugi-tui/testsupport/uisnapshot/fixture.go", "package uisnapshot\n")
 	writeWorkspaceSource(t, "mekugi-tui/libraries/fixture/testdata/snapshots/covered.txt", "covered\n")
 	orphan := "mekugi-tui/libraries/fixture/testdata/snapshots/orphan.txt"
