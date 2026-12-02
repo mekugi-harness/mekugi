@@ -34,6 +34,51 @@ use crate::protocol::v2::ThreadItemPayload;
 use crate::protocol::v2::TurnError;
 
 #[test]
+fn projects_context_source_receipts_without_reading_headers_inside_bodies() {
+    use codex_protocol::items::FunctionCallOutputItem;
+    use codex_protocol::models::FunctionCallOutputBody;
+    use codex_protocol::source_frame::{SourceReceipt, envelope};
+
+    let header = "\nSource \"@guide\":\n";
+    let body = "Source \"$fake\": CONTENT NOT ATTACHED: \"not a receipt\"";
+    let failure = "\nSource \"@missing\": CONTENT NOT ATTACHED: \"File not found.\"\n";
+    let text = envelope(
+        &format!("{header}{body}\n{failure}"),
+        &[(header.len(), header.len() + body.len())],
+    );
+    for name in ["attachments", "preload"] {
+        let item = ThreadItemPayload::from(TurnItem::FunctionCallOutput(FunctionCallOutputItem {
+            id: "context-1".to_owned(),
+            name: name.to_owned(),
+            namespace: Some("context".to_owned()),
+            output: FunctionCallOutputBody::Text(text.clone()),
+        }));
+        let ThreadItemPayload::FunctionCallOutput {
+            source_receipts,
+            output,
+            ..
+        } = item
+        else {
+            panic!("expected context output")
+        };
+        assert_eq!(
+            source_receipts,
+            vec![
+                SourceReceipt {
+                    reference: "@guide".to_owned(),
+                    diagnostic: None
+                },
+                SourceReceipt {
+                    reference: "@missing".to_owned(),
+                    diagnostic: Some("File not found.".to_owned())
+                }
+            ]
+        );
+        assert_eq!(output, FunctionCallOutputBody::Text(text.clone()));
+    }
+}
+
+#[test]
 fn projects_one_authored_reply_from_live_and_persisted_mail() {
     let body = "## Summary\nFound the cause.\n\n~~~markdown\n## Not a boundary\n~~~\n\n\
                 ## Details\nThe worker verified the release gate.";
@@ -54,7 +99,10 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
         panic!("expected a retained mail item");
     };
     content.push(AgentMessageInputContent::InputText {
-        text: "Attached model context, not the authored reply.".to_owned(),
+        text: codex_protocol::source_frame::envelope(
+            "\nSource \"mchanges:amber1\":\nDIFF\n",
+            &[(27, 31)],
+        ),
     });
 
     let expected = ThreadItem {
@@ -64,6 +112,10 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
         payload: ThreadItemPayload::AgentMail {
             id: "amsg_reply".to_owned(),
             kind: AgentMailKind::Reply,
+            source_receipts: vec![codex_protocol::source_frame::SourceReceipt {
+                reference: "mchanges:amber1".to_owned(),
+                diagnostic: None,
+            }],
             completion_activity_id: Some("subagent-completed-child-turn".to_string()),
             sender: "/root/worker".to_owned(),
             recipient: "/root".to_owned(),
@@ -135,6 +187,7 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
             ThreadItem::untimed(ThreadItemPayload::AgentMail {
                 id: "amsg_message".to_owned(),
                 kind: AgentMailKind::Message,
+                source_receipts: Vec::new(),
                 completion_activity_id: None,
                 sender: "/root".to_owned(),
                 recipient: "/root/worker".to_owned(),
@@ -164,7 +217,9 @@ fn projects_authored_assignment_without_model_source_expansion() {
         /*trigger_turn*/ true,
     );
     message.id = Some(ResponseItemId::with_suffix("amsg", "assignment"));
-    message.append_acquired_sources("Expanded README for the model.");
+    let acquired =
+        codex_protocol::source_frame::envelope("\nSource \"@README.md\":\nprivate\n", &[(22, 29)]);
+    message.append_acquired_sources(&acquired);
     let mut item = message.to_model_input_item();
     item.set_turn_id_if_missing("receiving-turn");
     let ResponseItem::AgentMessage { content, .. } = &item else {
@@ -173,8 +228,9 @@ fn projects_authored_assignment_without_model_source_expansion() {
     assert_eq!(
         *content,
         vec![AgentMessageInputContent::InputText {
-            text: "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\nReview café @README.md.\n\nExpanded README for the model."
-                .to_owned(),
+            text: format!(
+                "Message Type: NEW_TASK\nTask name: /root/worker\nSender: /root\nPayload:\nReview café @README.md.\n\n{acquired}"
+            ),
         }]
     );
     let metadata = AgentMailMetadata {
@@ -184,6 +240,10 @@ fn projects_authored_assignment_without_model_source_expansion() {
     let expected = ThreadItem::untimed(ThreadItemPayload::AgentMail {
         id: "amsg_assignment".to_owned(),
         kind: AgentMailKind::Assignment,
+        source_receipts: vec![codex_protocol::source_frame::SourceReceipt {
+            reference: "@README.md".to_owned(),
+            diagnostic: None,
+        }],
         completion_activity_id: None,
         sender: "/root".to_owned(),
         recipient: "/root/worker".to_owned(),

@@ -305,6 +305,7 @@ pub struct ThreadHistoryBuilder {
     // finished turn's item index without adding it to the public Turn type.
     turns: Vec<PendingTurn>,
     current_turn: Option<PendingTurn>,
+    pending_preloads: Vec<ThreadItem>,
     next_item_index: i64,
     current_rollout_index: usize,
     next_rollout_index: usize,
@@ -322,6 +323,7 @@ impl ThreadHistoryBuilder {
         Self {
             turns: Vec::new(),
             current_turn: None,
+            pending_preloads: Vec::new(),
             next_item_index: 1,
             current_rollout_index: 0,
             next_rollout_index: 0,
@@ -825,6 +827,14 @@ impl ThreadHistoryBuilder {
     }
 
     fn handle_item_completed(&mut self, payload: &ItemCompletedEvent, mode: ThreadHistoryMode) {
+        // A fresh child acquires its preload before it has a receiving turn.
+        if matches!(&payload.item, codex_protocol::items::TurnItem::FunctionCallOutput(output)
+            if output.namespace.as_deref() == Some("context") && output.name == "preload")
+            && self.turn_mut(&payload.turn_id).is_none()
+        {
+            self.pending_preloads.push(ThreadItem::from(payload));
+            return;
+        }
         if matches!(
             payload.item,
             codex_protocol::items::TurnItem::ContextCompaction(_)
@@ -1602,6 +1612,16 @@ impl ThreadHistoryBuilder {
         turn.root_turn_id = payload.root_turn_id.clone();
         self.record_changed_pending_turn(&turn);
         self.current_turn = Some(turn);
+        for item in std::mem::take(&mut self.pending_preloads) {
+            self.upsert_item(
+                Some(&payload.turn_id),
+                item.payload,
+                ItemTimes {
+                    started_at_ms: item.started_at_ms,
+                    completed_at_ms: item.completed_at_ms,
+                },
+            );
+        }
     }
 
     fn handle_turn_complete(&mut self, payload: &TurnCompleteEvent) {

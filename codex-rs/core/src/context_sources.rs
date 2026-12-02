@@ -26,8 +26,7 @@ use crate::tools::handlers::resolve_tool_environment;
 #[path = "context_sources_directory.rs"]
 mod directory;
 
-#[path = "context_sources_framing.rs"]
-mod framing;
+use codex_protocol::source_frame as framing;
 pub(crate) use framing::contains_envelope as contains_source_envelope;
 pub(crate) use framing::project as project_source_bodies;
 

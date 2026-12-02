@@ -66,7 +66,7 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 		workerCompletion,
 		`{"type":"subAgentActivity","id":"independent-completion","kind":"completed","agentThreadId":"nested","agentPath":"/root/worker/nested"}`,
 		`{"type":"subAgentActivity","id":"completion-without-mail","kind":"completed","agentThreadId":"other","agentPath":"/root/other"}`,
-		`{"type":"agentMail","id":"reply","kind":"reply","completionActivityId":"completion","sender":"/root/worker","recipient":"/root","text":"## Summary\nReopen passed.\n\n## Details\nThe exact transcript was checked.","summary":"Reopen passed.","details":"The exact transcript was checked."}`,
+		`{"type":"agentMail","id":"reply","kind":"reply","completionActivityId":"completion","sender":"/root/worker","recipient":"/root","text":"## Summary\nReopen passed.\n\n## Details\nThe exact transcript was checked.","summary":"Reopen passed.","details":"The exact transcript was checked.","sourceReceipts":[{"reference":"mchanges:amber1","diagnostic":null}]}`,
 		`{"type":"agentMail","id":"failure","kind":"failed","sender":"/root/contract","recipient":"/root","text":"The agent could not finish the contract review."}`,
 		`{"type":"subAgentActivity","id":"interrupt","kind":"interrupted","agentThreadId":"worker","agentPath":"/root/worker"}`,
 		`{"type":"collabAgentToolCall","id":"interrupt-failed","tool":"interruptAgent","status":"failed","senderThreadId":"thr-main","receiverThreadIds":["gone"],"observation":{"agentNames":["/root/gone"]}}`,
@@ -103,7 +103,7 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	item("completed", "canceled-reset", canceledReset)
 	finish("canceled-reset", "interrupted")
 
-	const width, height = 92, 80
+	const width, height = 92, 83
 	live := f.await(func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.View.Status.Composer.Text == "Interrupted" && !ev.Frame.Facts.Busy
 	})

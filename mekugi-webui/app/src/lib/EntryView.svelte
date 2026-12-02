@@ -590,6 +590,15 @@
       {:else if entry.text}
         <Markdown text={entry.text} />
       {/if}
+      {#if entry.sourceReceipts?.length}
+        <Trace.Root
+          class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
+        >
+          {#each entry.sourceReceipts as receipt, i (i)}
+            <ValueRow value={receipt} {workspace} />
+          {/each}
+        </Trace.Root>
+      {/if}
     </div>
   {/if}
 </article>

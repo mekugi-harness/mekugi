@@ -47,3 +47,12 @@ func TestUISnapshotNativeLoadedSkills(t *testing.T) {
 	details := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.Details != nil })
 	f.assert("loaded-skills-details", details, 110, 14)
 }
+
+func TestUISnapshotNativePromptAttachments(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn","item":{"id":"prompt","type":"userMessage","content":[{"type":"text","text":"Use $review and $commit."}]}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn","item":{"id":"sources","type":"functionCallOutput","namespace":"context","name":"attachments","output":"Private source bodies.","sourceReceipts":[{"reference":"$review","diagnostic":null},{"reference":"$commit","diagnostic":null}]}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn","item":{"id":"reply","type":"agentMessage","text":"I’ll review the change."}}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 3 })
+	f.assert("prompt-attachments", ev, 80, 17)
+}

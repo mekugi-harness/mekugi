@@ -402,6 +402,7 @@ export type ContentReference = {
 };
 
 export type Entry = {
+  sourceReceipts?: Value[];
   rowKey?: string;
   itemId?: string;
   turnId?: string;

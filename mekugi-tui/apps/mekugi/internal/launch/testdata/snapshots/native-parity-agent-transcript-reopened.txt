@@ -42,7 +42,8 @@
 │ ───────
 │ Reopen passed.
 │ Details…
-╰─↩ Open reply · +2 lines
+│ ↩ Open reply · +2 lines
+╰─Attached mchanges:amber1
 
 ✗ contract → main failed                                                           22:15:01
 │ The agent could not finish the contract review.
@@ -67,6 +68,8 @@
 
 ◉ Context compacted • 1s
 ◉ Context reset • 1s
+Attached @README.md
+Not attached @missing.md · File not found. · failed
 ◉ Context reset failed
 ◉ Context reset canceled
 

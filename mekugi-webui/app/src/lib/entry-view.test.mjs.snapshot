@@ -2,6 +2,10 @@ exports[`native collaboration and reset outcomes render in the transcript 1`] = 
 [
   "Waited for all of worker: completed, contract · message received",
   "Waiting for all of worker: result ready, contract",
+  "Attached $review Attached $commit",
+  "Attached @guide.md",
+  "◉Context reset Compaction summary unavailable. Attached @guide.md Not attached @missing File not found. failed",
+  "✓ worker → main Reply delivered Fixed the bug. Attached mchanges:amber1",
   "✉ contract → main Assignment received Review the retained transcript.",
   "✗ worker → main Failed The review did not finish.",
   "◉Context reset failed The selection could not be reloaded."

@@ -239,6 +239,8 @@ git diff rust-v0.173.0 HEAD
   measurement times from retained history.
   A fork retains its inherited context size without claiming its source
   thread's cumulative usage.
+  Context source outputs and delivered agent mail expose source receipts
+  separately from model-visible content, including on saved thread reads.
   Per-thread skills used are available on saved reads and via
   `thread/skills/updated` while attached, including successful typed skill
   sources and individual managed reads in local agent shell batches.

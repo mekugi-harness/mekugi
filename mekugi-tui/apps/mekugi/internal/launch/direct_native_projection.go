@@ -1236,6 +1236,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	case "agentSideQuestion":
 		kind = "progress"
 	case "functionCallOutput":
+		if decodeJSONString(fields["namespace"]) == "context" && slices.Contains([]string{"attachments", "preload"}, decodeJSONString(fields["name"])) {
+			if len(fields["sourceReceipts"]) == 0 {
+				return itemType
+			}
+			kind = "attachments"
+		}
 		if decodeJSONString(fields["namespace"]) == "functions" &&
 			decodeJSONString(fields["name"]) == "exec" && strings.HasPrefix(itemID, "code-mode-error:") {
 			kind = "error"
@@ -1260,6 +1266,12 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		rec.entry.OutputComplete = true
 	}
 
+	if kind == "attachments" {
+		rec.entry.Values = directSourceValues(fields["sourceReceipts"])
+		activity.Identify(rec.entry.Values, rec.seq)
+		rec.entry.Revision++
+		return itemType
+	}
 	if kind == "error" {
 		diagnostic := "exec script failed"
 		if errorText := decodeJSONString(fields["output"]); strings.TrimSpace(errorText) != "" {
@@ -1334,6 +1346,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			ReplySummary: textsanitize.MarkdownSource(decodeJSONString(fields["summary"])),
 			ReplyDetails: textsanitize.MarkdownSource(decodeJSONString(fields["details"])),
 		}}
+		rec.entry.Values = append(rec.entry.Values, directSourceValues(fields["sourceReceipts"])...)
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
 	case "plan":
 		rec.entry.Text = decodeJSONString(fields["text"])

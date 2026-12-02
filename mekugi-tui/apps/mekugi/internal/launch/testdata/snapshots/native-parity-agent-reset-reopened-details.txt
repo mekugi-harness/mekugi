@@ -1,5 +1,3 @@
-│ Retained input.
-
 ↔ Finished waiting for contract: completed
 
 ✉ main → contract resumed                                                          22:15:01
@@ -7,6 +5,8 @@
 
 ◉ Context compacted • 1s
 ◉ Context reset • 1s
+Attached @README.md
+Not attached @missing.md · File not found. · failed
 ◉ Context reset failed
 ◉ Context reset canceled
   ── Context reset • 1s ─────────────────────────────────────────────────────────── [×] ──  

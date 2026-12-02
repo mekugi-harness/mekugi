@@ -108,6 +108,7 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 					"turns": []any{map[string]any{
 						"id": "child-turn-1", "status": "completed",
 						"items": []any{
+							map[string]any{"id": "context-preload", "type": "functionCallOutput", "namespace": "context", "name": "preload", "output": "Private context.", "sourceReceipts": []any{map[string]any{"reference": "@guide.md", "diagnostic": nil}}},
 							map[string]any{"id": "exec-12345678-1234-1234-1234-123456789abc", "type": "commandExecution", "command": "echo child-run", "status": "completed", "exitCode": 0, "aggregatedOutput": "child-run\n"},
 							map[string]any{"id": "code-mode-error:child-err-1", "type": "functionCallOutput", "namespace": "functions", "name": "exec", "output": "child script failure"},
 							map[string]any{"id": "child-msg-1", "type": "agentMessage", "text": fmt.Sprintf("Hydrated child turn %d", childResumes)},
@@ -277,7 +278,7 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 	if ev.Frame.View.Caption.Model != "gpt-5-mini" || ev.Frame.View.Caption.Effort != "low" || ev.Frame.View.Caption.Tier != "" {
 		t.Fatalf("child caption leaked Main settings: %+v", ev.Frame.View.Caption)
 	}
-	for _, want := range []string{"Main", "explorer-1", "↓ roster", "↑ back to parent Main", "Hydrated child turn", "gpt-5-mini (low)"} {
+	for _, want := range []string{"Main", "explorer-1", "↓ roster", "↑ back to parent Main", "Attached @guide.md", "Hydrated child turn", "gpt-5-mini (low)"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("child frame missing %q:\n%s", want, screen)
 		}

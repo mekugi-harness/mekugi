@@ -196,6 +196,11 @@ func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDet
 }
 
 func (c *directNativeConnection) entryDetailValuesLocked(rec *directItemRecord, combinedRun bool) []activity.Value {
+	// Source receipts accompany these items in the transcript; their named
+	// outcomes have no independent detail page.
+	if (rec.itemType == "agentMail" || rec.itemType == "contextCompaction") && len(rec.entry.Values) > 1 {
+		return activity.CloneValues(rec.entry.Values[:1])
+	}
 	values := activity.CloneValues(rec.entry.Values)
 	if combinedRun && len(values) > 1 && values[len(values)-1].BatchExit {
 		values = values[len(values)-1:]

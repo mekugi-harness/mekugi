@@ -2348,6 +2348,104 @@ async fn catch_up_preserves_trailing_partial_line_boundaries() {
 }
 
 #[tokio::test]
+async fn child_preload_before_turn_admission_survives_paging_and_reprojection() {
+    let home = TempDir::new().expect("temp dir");
+    let store = projection_store(home.path()).await;
+    let thread_id = ThreadId::new();
+    create_paginated_thread(&store, thread_id).await;
+    store
+        .persist_thread(thread_id, PersistContext::Standard)
+        .await
+        .unwrap();
+    let path = store.live_rollout_path(thread_id).await.unwrap();
+    // The public paging API admits only threads registered in the state index.
+    let metadata = codex_state::ThreadMetadataBuilder::new(
+        thread_id,
+        path.clone(),
+        Utc::now(),
+        SessionSource::Exec,
+    )
+    .with_history_mode(ThreadHistoryMode::Paginated)
+    .build("test-provider");
+    store
+        .state_db()
+        .await
+        .unwrap()
+        .upsert_thread(&metadata)
+        .await
+        .unwrap();
+    let text = codex_protocol::source_frame::envelope("\nSource \"@guide\":\nbody\n", &[(18, 22)]);
+    let preload = RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+        thread_id,
+        turn_id: "auto-compact-0".to_owned(),
+        item: TurnItem::FunctionCallOutput(codex_protocol::items::FunctionCallOutputItem {
+            id: "context-1".to_owned(),
+            name: "preload".to_owned(),
+            namespace: Some("context".to_owned()),
+            output: FunctionCallOutputBody::Text(text),
+        }),
+        started_at_ms: Some(1200),
+        completed_at_ms: 1234,
+        content_token_count: None,
+    }));
+    append_suffix(
+        &path,
+        &format!("{}\n", rollout_line(Some(1), preload.clone())),
+    );
+    super::materialize_to_sqlite(&store, thread_id, &path)
+        .await
+        .unwrap();
+    let start = turn_started("receiving-turn");
+    append_suffix(
+        &path,
+        &format!("{}\n", rollout_line(Some(2), start.clone())),
+    );
+    let legacy = codex_app_server_protocol::build_turns_from_rollout_items(&[preload, start]);
+    assert_eq!(legacy.len(), 1);
+    assert_eq!(legacy[0].id, "receiving-turn");
+    assert_eq!(legacy[0].items.len(), 1);
+    let expected = &legacy[0].items[0];
+    assert!(
+        matches!(&expected.payload, ThreadItemPayload::FunctionCallOutput {source_receipts,..}
+        if source_receipts.len()==1 && source_receipts[0].reference=="@guide")
+    );
+    let pool = store.thread_history_db().await.unwrap();
+    for attempt in 0..2 {
+        super::materialize_to_sqlite(&store, thread_id, &path)
+            .await
+            .unwrap();
+        let items = store
+            .list_items(crate::ListItemsParams {
+                thread_id,
+                turn_id: Some("receiving-turn".to_owned()),
+                item_ids: None,
+                include_archived: false,
+                position: None,
+                page_size: 10,
+                sort_direction: SortDirection::Asc,
+                sort_key: crate::ItemSortKey::CreatedAtOrdinal,
+                after_updated_at_ordinal: None,
+                before_updated_at_ordinal: None,
+            })
+            .await
+            .unwrap()
+            .items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            serde_json::from_slice::<ThreadItemPayload>(&items[0].item_json).unwrap(),
+            expected.payload
+        );
+        if attempt == 0 {
+            sqlx::query("DELETE FROM thread_history_projection_state WHERE thread_id = ?")
+                .bind(thread_id.to_string())
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
 async fn old_paginated_exec_failure_crosses_a_durable_projection_checkpoint() {
     let home = TempDir::new().expect("temp dir");
     let store = projection_store(home.path()).await;

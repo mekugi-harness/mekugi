@@ -186,6 +186,19 @@ function userMessageImages(content: UserInput[]): string[] {
   });
 }
 
+function sourceValue(
+  reference: string,
+  diagnostic?: string | null,
+  success = diagnostic == null,
+): Value {
+  return {
+    kind: "op",
+    verb: success ? "Attached" : "Not attached",
+    label: diagnostic ? `${reference} · ${diagnostic}` : reference,
+    failed: !success,
+  };
+}
+
 export function itemToEntry(
   item: ThreadItem,
   seq: number,
@@ -290,7 +303,20 @@ export function itemToEntry(
         text: item.text,
       };
     case "functionCallOutput": {
-      // Only the canonical exec diagnostic is a user-facing transcript item.
+      if (
+        item.namespace === "context" &&
+        (item.name === "attachments" || item.name === "preload")
+      ) {
+        if (!item.sourceReceipts?.length) return;
+        return {
+          ...base,
+          kind: "attachments",
+          values: item.sourceReceipts.map(({ reference, diagnostic }) =>
+            sourceValue(reference, diagnostic),
+          ),
+        };
+      }
+      // Other function outputs are model context, except the canonical exec diagnostic.
       if (
         item.namespace !== "functions" ||
         item.name !== "exec" ||
@@ -534,6 +560,9 @@ export function itemToEntry(
             details: item.details ?? undefined,
           },
         ],
+        sourceReceipts: item.sourceReceipts?.map(({ reference, diagnostic }) =>
+          sourceValue(reference, diagnostic),
+        ),
       };
     }
     case "collabAgentToolCall": {
@@ -660,6 +689,11 @@ export function itemToEntry(
             detailsAvailable: live ? undefined : {},
           },
         ],
+        sourceReceipts: live
+          ? undefined
+          : item.sourceAcquisition?.sources.map(({ reference, diagnostic, success }) =>
+              sourceValue(reference, diagnostic, success),
+            ),
       };
     }
     case "enteredReviewMode":

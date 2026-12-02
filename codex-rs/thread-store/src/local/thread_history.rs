@@ -428,6 +428,23 @@ WHERE thread_turns.rollout_end_ordinal IS NULL
         .await
         .map_err(thread_history_error)?;
 
+        // Child preparation can finish in a separate materialization batch before
+        // its first turn. Bind the indexed preload (not its rollout) at admission.
+        if turn.status == TurnStatus::InProgress {
+            sqlx::query(
+                r#"UPDATE thread_items SET turn_id = ? WHERE thread_id = ? AND rollout_ordinal < ?
+                   AND item_type = 'functionCallOutput'
+                   AND json_extract(item_json, '$.namespace') = 'context'
+                   AND json_extract(item_json, '$.name') = 'preload'
+                   AND NOT EXISTS (SELECT 1 FROM thread_turns t
+                       WHERE t.thread_id = thread_items.thread_id AND t.turn_id = thread_items.turn_id)"#,
+            )
+            .bind(&turn_id)
+            .bind(thread_id)
+            .bind(rollout_ordinal)
+            .execute(&mut **transaction).await.map_err(thread_history_error)?;
+        }
+
         // Review turns can persist completed items before their turn lifecycle record. Fill the
         // summary IDs from those older item rows when the turn row finally arrives.
         sqlx::query(
@@ -502,8 +519,23 @@ WHERE thread_id = ?
         .map_err(thread_history_error)?;
     }
 
-    for change in changes.changed_items {
+    for mut change in changes.changed_items {
         let item = change.item;
+        // Replaying the same preload must update its previously bound row,
+        // not insert the speculative turn ID at an already indexed ordinal.
+        if matches!(&item.payload, ThreadItemPayload::FunctionCallOutput { namespace: Some(namespace), name, .. }
+            if namespace == "context" && name == "preload")
+            && let Some(bound) = sqlx::query_scalar::<_, String>(
+                "SELECT turn_id FROM thread_items WHERE thread_id = ? AND rollout_ordinal = ?",
+            )
+            .bind(thread_id)
+            .bind(rollout_ordinal)
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(thread_history_error)?
+        {
+            change.turn_id = bound;
+        }
         let created_at_ms =
             item.started_at_ms
                 .or(fallback_created_at_ms)

@@ -440,6 +440,13 @@ pub enum ThreadItemPayload {
         name: String,
         namespace: Option<String>,
         output: FunctionCallOutputBody,
+        /// Source receipts when this item carried host-acquired context.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(
+            optional,
+            as = "Option<Vec<codex_protocol::source_frame::SourceReceipt>>"
+        )]
+        source_receipts: Vec<codex_protocol::source_frame::SourceReceipt>,
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
@@ -591,6 +598,13 @@ pub enum ThreadItemPayload {
     AgentMail {
         id: String,
         kind: super::AgentMailKind,
+        /// Source receipts when this item carried host-acquired context.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(
+            optional,
+            as = "Option<Vec<codex_protocol::source_frame::SourceReceipt>>"
+        )]
+        source_receipts: Vec<codex_protocol::source_frame::SourceReceipt>,
         /// Lifecycle marker superseded by this reply, if the transcript contains it.
         completion_activity_id: Option<String>,
         sender: String,
@@ -1124,6 +1138,15 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 }
             }
             CoreTurnItem::FunctionCallOutput(output) => Self::FunctionCallOutput {
+                source_receipts: match &output.output {
+                    FunctionCallOutputBody::Text(text)
+                        if output.namespace.as_deref() == Some("context")
+                            && matches!(output.name.as_str(), "attachments" | "preload") =>
+                    {
+                        codex_protocol::source_frame::receipts(text)
+                    }
+                    _ => Vec::new(),
+                },
                 id: output.id,
                 name: output.name,
                 namespace: output.namespace,

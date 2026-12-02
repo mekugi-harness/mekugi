@@ -341,6 +341,7 @@ async fn replayed_delegated_tool_output_is_attributed_without_seeding_composer_h
     let item = AppServerThreadItemPayload::FunctionCallOutput {
         id: "delegation-1".to_string(),
         name: "send_message_to_thread".to_string(),
+        source_receipts: Vec::new(),
         namespace: Some("codex_tui".to_string()),
         output: FunctionCallOutputBody::Text(
             concat!(

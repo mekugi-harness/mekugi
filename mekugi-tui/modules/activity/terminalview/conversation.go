@@ -876,6 +876,13 @@ func (v *View) agentItem(out *conversationLines, entry activitypresentation.Entr
 		tail, limit = gutter, conversationEarlierRows
 	}
 	body := width - 2
+	// Keep the thread rail open until the last receipt after the delivered mail.
+	var receipts []Block
+	receiptTail := tail
+	if len(blocks) > 1 && (block.Kind == "final" || block.Kind == "message") {
+		receipts, blocks = blocks[1:], blocks[:1]
+		tail = gutter
+	}
 	switch {
 	case !v.Conversation && block.Kind == "final" && v.Expansion == 0:
 		block.Flash = v.FlashQuestion == entry.Seq && v.Now().Before(v.FlashUntil)
@@ -933,6 +940,13 @@ func (v *View) agentItem(out *conversationLines, entry activitypresentation.Entr
 			}
 			out.hang(gutter, gutter, v.paintBlock(len(out.lines), 0, func() []string { return p.Block(block, body) }))
 		}
+	}
+	for i, receipt := range receipts {
+		lead := gutter
+		if i == len(receipts)-1 {
+			lead = receiptTail
+		}
+		out.hang(lead, gutter, p.Block(receipt, body))
 	}
 }
 

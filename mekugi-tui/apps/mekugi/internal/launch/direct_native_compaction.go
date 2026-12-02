@@ -8,8 +8,41 @@ import (
 	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/observation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
+	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
+
+// directSourceValue describes the acquisition, not the model-visible source body.
+func directSourceValue(reference, diagnostic string, success bool) activity.Value {
+	verb := "Attached"
+	if !success {
+		verb = "Not attached"
+		if diagnostic != "" {
+			reference += " · " + diagnostic
+		}
+	}
+	return activity.Value{Content: activityfeed.Content{Kind: "op", Verb: verb, Label: textsanitize.Safe(reference, false)}, Failed: !success}
+}
+
+func directSourceValues(raw jsontext.Value) []activity.Value {
+	var sources []struct {
+		Reference  string  `json:"reference"`
+		Diagnostic *string `json:"diagnostic"`
+	}
+	if json.Unmarshal(raw, &sources) != nil {
+		return nil
+	}
+	values := make([]activity.Value, 0, len(sources))
+	for _, source := range sources {
+		var diagnostic string
+		if source.Diagnostic != nil {
+			diagnostic = *source.Diagnostic
+		}
+		values = append(values, directSourceValue(source.Reference, diagnostic, source.Diagnostic == nil))
+	}
+	return values
+}
 
 func (c *directNativeConnection) projectCompactionLocked(rec *directItemRecord, fields map[string]jsontext.Value) {
 	var reset bool
@@ -30,6 +63,7 @@ func (c *directNativeConnection) projectCompactionLocked(rec *directItemRecord, 
 		details.CompactionMethod = observation.ContextReset
 	}
 	rec.entry.Text = decodeJSONString(fields["summary"])
+	var receipts []activity.Value
 	if rec.entry.ItemComplete {
 		rec.entry.ContextBoundary = true
 		delete(c.threadSkillReads, rec.threadID)
@@ -40,6 +74,7 @@ func (c *directNativeConnection) projectCompactionLocked(rec *directItemRecord, 
 		if len(acquisition.Sources) > 0 {
 			var sources []string
 			for _, source := range acquisition.Sources {
+				receipts = append(receipts, directSourceValue(source.Reference, source.Diagnostic, source.Success))
 				disposition := "reloaded"
 				if !source.Success {
 					disposition = "not reloaded"
@@ -59,7 +94,8 @@ func (c *directNativeConnection) projectCompactionLocked(rec *directItemRecord, 
 	} else {
 		details.CompactionLabel = "Compacting context"
 	}
-	rec.entry.Values = (activity.ItemContent{Facts: rec.entry.Facts, Details: details}).Values()
+	rec.entry.Values = append((activity.ItemContent{Facts: rec.entry.Facts, Details: details}).Values(), receipts...)
+	activity.Identify(rec.entry.Values, rec.seq)
 }
 
 func directResetDidNotComplete(status string) bool {

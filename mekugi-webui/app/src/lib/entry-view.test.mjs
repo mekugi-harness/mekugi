@@ -467,6 +467,46 @@ test("native collaboration and reset outcomes render in the transcript", (t) => 
       },
     },
     {
+      type: "functionCallOutput",
+      id: "prompt-sources",
+      namespace: "context",
+      name: "attachments",
+      sourceReceipts: [
+        { reference: "$review", diagnostic: null },
+        { reference: "$commit", diagnostic: null },
+      ],
+      output: "These skill bodies are model input.",
+    },
+    {
+      type: "functionCallOutput",
+      id: "child-preload",
+      namespace: "context",
+      name: "preload",
+      sourceReceipts: [{ reference: "@guide.md", diagnostic: null }],
+      output: "These file bytes are model input.",
+    },
+    {
+      type: "contextCompaction",
+      id: "reload",
+      summaryFree: true,
+      sourceAcquisition: {
+        purpose: "reload",
+        sources: [
+          { reference: "@guide.md", success: true },
+          { reference: "@missing", success: false, diagnostic: "File not found." },
+        ],
+      },
+    },
+    {
+      type: "agentMail",
+      id: "reply",
+      kind: "reply",
+      sender: "/root/worker",
+      recipient: "/root",
+      text: "Fixed the bug.",
+      sourceReceipts: [{ reference: "mchanges:amber1", diagnostic: null }],
+    },
+    {
       type: "agentMail",
       id: "assignment",
       kind: "assignment",

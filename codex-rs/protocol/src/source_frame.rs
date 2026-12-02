@@ -11,7 +11,7 @@ struct Body {
 }
 
 /// Frame source text while keeping headers and diagnostics outside source bytes.
-pub(super) fn envelope(payload: &str, bodies: &[(usize, usize)]) -> String {
+pub fn envelope(payload: &str, bodies: &[(usize, usize)]) -> String {
     let ranges = bodies
         .iter()
         .map(|(start, end)| format!("{start}:{end}"))
@@ -25,10 +25,7 @@ pub(super) fn envelope(payload: &str, bodies: &[(usize, usize)]) -> String {
 
 /// Projects only validated source bodies, retaining framing and failures verbatim.
 /// Returns `None` when the text contains no complete source envelope.
-pub(crate) fn project(
-    text: &str,
-    mut project_body: impl FnMut(&str, &str) -> String,
-) -> Option<String> {
+pub fn project(text: &str, mut project_body: impl FnMut(&str, &str) -> String) -> Option<String> {
     let mut cursor = 0;
     let mut result = String::new();
     let mut found = false;
@@ -62,9 +59,68 @@ pub(crate) fn project(
     Some(result)
 }
 
-pub(crate) fn contains_envelope(text: &str) -> bool {
+pub fn contains_envelope(text: &str) -> bool {
     text.find(OPEN)
         .is_some_and(|start| parse(&text[start..]).is_some())
+}
+
+/// The transcript exposes source names and outcomes, never the framed bodies.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    ts_rs::TS,
+)]
+#[ts(export_to = "v2/")]
+pub struct SourceReceipt {
+    pub reference: String,
+    pub diagnostic: Option<String>,
+}
+
+/// Read receipts from host-supplied source context only. Skip each body by
+/// its validated byte range: source files may themselves contain frames.
+pub fn receipts(mut text: &str) -> Vec<SourceReceipt> {
+    let mut receipts = Vec::new();
+    while let Some(start) = text.find(OPEN) {
+        let Some((payload, bodies, end)) = parse(&text[start..]) else {
+            break;
+        };
+        let mut cursor = 0;
+        for body in bodies {
+            failed_receipts(&payload[cursor..body.range.start], &mut receipts);
+            receipts.push(SourceReceipt {
+                reference: body.reference,
+                diagnostic: None,
+            });
+            cursor = body.range.end;
+        }
+        failed_receipts(&payload[cursor..], &mut receipts);
+        text = &text[start + end..];
+    }
+    receipts
+}
+
+fn failed_receipts(headers: &str, receipts: &mut Vec<SourceReceipt>) {
+    for line in headers
+        .lines()
+        .filter_map(|line| line.strip_prefix("Source "))
+    {
+        let mut reference = serde_json::Deserializer::from_str(line).into_iter::<String>();
+        if let Some(Ok(name)) = reference.next()
+            && let Some(error) =
+                line[reference.byte_offset()..].strip_prefix(": CONTENT NOT ATTACHED: ")
+            && let Ok(diagnostic) = serde_json::from_str(error)
+        {
+            receipts.push(SourceReceipt {
+                reference: name,
+                diagnostic: Some(diagnostic),
+            });
+        }
+    }
 }
 
 fn parse(text: &str) -> Option<(&str, Vec<Body>, usize)> {
@@ -100,5 +156,5 @@ fn parse(text: &str) -> Option<(&str, Vec<Body>, usize)> {
 }
 
 #[cfg(test)]
-#[path = "context_sources_framing_tests.rs"]
+#[path = "source_frame_tests.rs"]
 mod tests;

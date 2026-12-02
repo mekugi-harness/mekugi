@@ -51,9 +51,9 @@ impl ThreadItem {
         else {
             return None;
         };
-        let text = metadata
-            .and_then(|metadata| text.get(..metadata.authored_content_len?))
-            .unwrap_or(text);
+        let (text, acquired) = metadata
+            .and_then(|metadata| text.split_at_checked(metadata.authored_content_len?))
+            .unwrap_or((text, ""));
         let outcome = metadata.and_then(|metadata| metadata.outcome.as_ref());
         let (kind, envelope) = text.strip_prefix("Message Type: ")?.split_once('\n')?;
         let kind = match kind {
@@ -100,6 +100,12 @@ impl ThreadItem {
             .and_then(|metadata| metadata.create_time.as_ref())
             .and_then(serde_json::Number::as_f64)
             .map(|seconds| (seconds * 1000.0) as i64);
+        let mut source_receipts = codex_protocol::source_frame::receipts(acquired);
+        for attachment in attachments {
+            if let AgentMessageInputContent::InputText { text } = attachment {
+                source_receipts.extend(codex_protocol::source_frame::receipts(text));
+            }
+        }
         Some((
             turn_id,
             Self {
@@ -107,6 +113,7 @@ impl ThreadItem {
                     id: id.to_string(),
                     kind,
                     completion_activity_id,
+                    source_receipts,
                     sender: author.clone(),
                     recipient: recipient.clone(),
                     text: body.to_owned(),
