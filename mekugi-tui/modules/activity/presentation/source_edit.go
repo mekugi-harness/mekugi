@@ -147,17 +147,3 @@ func sourceCatEdit(statement *syntax.Stmt) string {
 	}
 	return strings.Join(paths, "\n\n")
 }
-
-// Only a single command's completion can establish that this writer ran.
-// An enclosing script's exit cannot establish individual statement outcomes.
-func completedCatSource(script string) string {
-	program, err := syntax.NewParser().Parse(strings.NewReader(script), "")
-	if err != nil || len(program.Stmts) != 1 {
-		return ""
-	}
-	statement := sourceUnwrapCommand(program.Stmts[0])
-	if body, ok := shellsyntax.ShellScript(statement); ok {
-		return completedCatSource(body)
-	}
-	return sourceCatEdit(statement)
-}

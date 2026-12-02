@@ -179,16 +179,6 @@ func ClassifyShell(script, cwd string) (string, bool) {
 	return strings.Join(displays, "\n\n"), true
 }
 
-// Strip only the frontend's validated literal bounds from display source. Keep
-// child words, quoting, redirects and surrounding shell syntax byte-for-byte.
-func shellDisplaySource(script string) string {
-	program, err := syntax.NewParser().Parse(strings.NewReader(script), "")
-	if err != nil {
-		return script
-	}
-	return sourceWithoutMRun(script, program)
-}
-
 // visibleCommandSource removes internal transport statements from source-only
 // fallbacks, including literal shell wrappers. Substitution effects stay literal.
 func visibleCommandSource(source string) (string, bool) {
@@ -703,16 +693,39 @@ func sourceSearchFilter(argv []string) bool {
 	return false
 }
 
-// ShellSeparator reports a literal heading, including a label introducing following.
-// Callers suppress it only beside other operations and retain failed/skipped segments.
-func ShellSeparator(source, following string) bool {
-	program, err := syntax.NewParser().Parse(strings.NewReader(source), "")
-	if err != nil || len(program.Stmts) != 1 {
-		return false
-	}
-	if sourceReadSeparator(program.Stmts[0]) {
-		return true
-	}
-	next, err := syntax.NewParser().Parse(strings.NewReader(following), "")
-	return err == nil && len(next.Stmts) == 1 && sourceSectionLabel(program.Stmts[0], next.Stmts[0])
+func hasShellSetup(program *syntax.File) bool {
+	setup := false
+	syntax.Walk(program, func(node syntax.Node) bool {
+		if setup {
+			return false
+		}
+		switch node := node.(type) {
+		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+			return false
+		case *syntax.BinaryCmd:
+			if node.Op == syntax.Pipe || node.Op == syntax.PipeAll {
+				return false
+			}
+		case *syntax.DeclClause, *syntax.FuncDecl:
+			setup = true
+		case *syntax.CallExpr:
+			if len(node.Args) == 0 {
+				setup = len(node.Assigns) > 0
+				break
+			}
+			args := node.Args
+			if args[0].Lit() == "builtin" || args[0].Lit() == "command" {
+				args = args[1:]
+			}
+			if len(args) > 0 {
+				switch args[0].Lit() {
+				case "export", "readonly", "declare", "typeset", "local", "set", "shopt",
+					"trap", "source", ".", "unset", "alias", "unalias", "umask":
+					setup = true
+				}
+			}
+		}
+		return !setup
+	})
+	return setup
 }

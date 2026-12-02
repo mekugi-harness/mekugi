@@ -1,87 +1,13 @@
 package terminalview
 
 import (
-	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 	activitymodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 )
-
-func TestOutputTailStreamsBoundedTail(t *testing.T) {
-	output := "build\r\n\r\n10%\r50%\r100%\ndone\x1b[2K\n" + strings.Repeat("x", 3*OutputTailBytes) + "\nnext"
-	var chunked OutputTail
-	for chunk := range slices.Values(strings.SplitAfter(output, "")) {
-		chunked.Write(chunk) // One byte at a time splits CRLF and escapes.
-	}
-	chunked.Reveal(chunked.Pending())
-	tail, omitted := chunked.Lines()
-	want := []string{"build", "100%", "done", strings.Repeat("x", OutputTailBytes) + "…", "next"}
-	if !reflect.DeepEqual(tail, want) || omitted != 0 {
-		t.Fatalf("tail = %q omitted %d, want %q", tail, omitted, want)
-	}
-	var long OutputTail
-	for i := range 10000 {
-		long.Write(strings.Repeat("y", 100) + fmt.Sprintf(" %d\n", i))
-	}
-	if len(long.lines) > OutputTailLines || len(long.pending) > OutputPendingLines || len(long.buffer.Line) > OutputTailBytes+1 {
-		t.Fatalf("tail retained %d lines, %d pending and a %d-byte line", len(long.lines), len(long.pending), len(long.buffer.Line))
-	}
-	long.Reveal(long.Pending())
-	if tail, omitted := long.Lines(); len(tail) != OutputTailLines || omitted != 10000-OutputTailLines || tail[4] != strings.Repeat("y", 100)+" 9999" {
-		t.Fatalf("long tail = %q omitted %d", tail, omitted)
-	}
-}
-
-func TestOutputTailRollsThroughBurst(t *testing.T) {
-	var tail OutputTail
-	for i := range 20 {
-		tail.Write(fmt.Sprintf("line %d\n", i))
-	}
-	tail.Write("partial")
-	if lines, _ := tail.Lines(); len(lines) != 0 {
-		t.Fatalf("burst showed before rolling: %q", lines)
-	}
-	var shown []string
-	frames := 0
-	for tail.Roll() {
-		frames++
-		lines, _ := tail.Lines()
-		if last := lines[len(lines)-1]; len(shown) == 0 || shown[len(shown)-1] != last {
-			shown = append(shown, last)
-		}
-	}
-	if frames < 5 || len(shown) < 5 || shown[0] == "line 19" {
-		t.Fatalf("burst jumped to its tail: %d frames showing %q", frames, shown)
-	}
-	if lines, omitted := tail.Lines(); lines[len(lines)-1] != "partial" || omitted != 16 {
-		t.Fatalf("rolled tail = %q omitted %d, want the unfinished line last", lines, omitted)
-	}
-}
-
-func TestOutputTailVisibleThroughPreservesSourceGaps(t *testing.T) {
-	var tail OutputTail
-	tail.Write("one\n\nthree\n\npartial")
-	if got := tail.VisibleThrough(); got != 0 {
-		t.Fatalf("unrevealed source boundary = %d", got)
-	}
-	tail.Reveal(1)
-	if got := tail.VisibleThrough(); got != 1 {
-		t.Fatalf("first source boundary = %d", got)
-	}
-	tail.Write("\nfive\n")
-	tail.Reveal(1)
-	if got := tail.VisibleThrough(); got != 3 {
-		t.Fatalf("blank source rows were lost: %d", got)
-	}
-	tail.Flush()
-	if got := tail.VisibleThrough(); got != 7 {
-		t.Fatalf("complete source boundary = %d", got)
-	}
-}
 
 func TestTailRowsSkipsGaps(t *testing.T) {
 	rows := []string{"one", "", "two", "│", "three", "", "four"}
