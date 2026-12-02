@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ItemApproval": {
+      "description": "Latest explicit approval decision for a transcript item.",
+      "enum": [
+        "approved",
+        "approvedForSession",
+        "denied"
+      ],
+      "type": "string"
+    }
+  },
+  "properties": {
+    "approval": {
+      "$ref": "#/definitions/ItemApproval"
+    },
+    "itemId": {
+      "type": "string"
+    },
+    "threadId": {
+      "type": "string"
+    },
+    "turnId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "approval",
+    "itemId",
+    "threadId",
+    "turnId"
+  ],
+  "title": "ItemApprovalUpdatedNotification",
+  "type": "object"
+}

@@ -11804,6 +11804,40 @@
       },
       "type": "object"
     },
+    "ItemApproval": {
+      "description": "Latest explicit approval decision for a transcript item.",
+      "enum": [
+        "approved",
+        "approvedForSession",
+        "denied"
+      ],
+      "type": "string"
+    },
+    "ItemApprovalUpdatedNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "approval": {
+          "$ref": "#/definitions/ItemApproval"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval",
+        "itemId",
+        "threadId",
+        "turnId"
+      ],
+      "title": "ItemApprovalUpdatedNotification",
+      "type": "object"
+    },
     "ItemCompletedNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
@@ -19837,6 +19871,26 @@
           "properties": {
             "method": {
               "enum": [
+                "item/approval/updated"
+              ],
+              "title": "Item/approval/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ItemApprovalUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Item/approval/updatedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/skills/updated"
               ],
               "title": "Thread/skills/updatedNotificationMethod",
@@ -24606,6 +24660,17 @@
         }
       ],
       "properties": {
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ItemApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest explicit approval decision for the item, independent of its result."
+        },
         "completedAtMs": {
           "default": null,
           "description": "Unix timestamp in milliseconds when the item completed, if recorded.",

@@ -4977,7 +4977,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "User has denied this command and the agent should not execute it, but it should continue the session and try something else.",
+          "description": "The command cannot execute, but the agent can continue the session.",
           "properties": {
             "denied": {
               "properties": {
@@ -5716,6 +5716,26 @@
             "params"
           ],
           "title": "Item/completedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "item/approval/updated"
+              ],
+              "title": "Item/approval/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ItemApprovalUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Item/approval/updatedNotification",
           "type": "object"
         },
         {
@@ -16185,6 +16205,40 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ItemApproval": {
+        "description": "Latest explicit approval decision for a transcript item.",
+        "enum": [
+          "approved",
+          "approvedForSession",
+          "denied"
+        ],
+        "type": "string"
+      },
+      "ItemApprovalUpdatedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "approval": {
+            "$ref": "#/definitions/v2/ItemApproval"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approval",
+          "itemId",
+          "threadId",
+          "turnId"
+        ],
+        "title": "ItemApprovalUpdatedNotification",
         "type": "object"
       },
       "ItemCompletedNotification": {
@@ -27147,6 +27201,17 @@
           }
         ],
         "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ItemApproval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest explicit approval decision for the item, independent of its result."
+          },
           "completedAtMs": {
             "default": null,
             "description": "Unix timestamp in milliseconds when the item completed, if recorded.",

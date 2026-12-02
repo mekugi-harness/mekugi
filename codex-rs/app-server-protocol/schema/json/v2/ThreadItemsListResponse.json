@@ -1005,6 +1005,15 @@
       ],
       "type": "object"
     },
+    "ItemApproval": {
+      "description": "Latest explicit approval decision for a transcript item.",
+      "enum": [
+        "approved",
+        "approvedForSession",
+        "denied"
+      ],
+      "type": "string"
+    },
     "LegacyAppPathString": {
       "type": "string"
     },
@@ -2501,6 +2510,17 @@
         }
       ],
       "properties": {
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ItemApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest explicit approval decision for the item, independent of its result."
+        },
         "completedAtMs": {
           "default": null,
           "description": "Unix timestamp in milliseconds when the item completed, if recorded.",

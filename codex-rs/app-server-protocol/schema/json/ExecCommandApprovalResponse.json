@@ -96,7 +96,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "User has denied this command and the agent should not execute it, but it should continue the session and try something else.",
+          "description": "The command cannot execute, but the agent can continue the session.",
           "properties": {
             "denied": {
               "properties": {
