@@ -17,10 +17,7 @@ import (
 // what they leave out. Live thinking tails its painted rows; command output
 // tails its lines as they stream, in memory bounded by the tail.
 const (
-	OutputTailLines = activitymodel.SummaryLines
 	OutputTailBytes = activitymodel.SummaryLineBytes // Per line, before sanitizing.
-	// A burst rolls through at most this many of its latest lines.
-	OutputPendingLines = 64
 )
 
 // BlankRow reports a painted row without text: a paragraph gap or an empty
