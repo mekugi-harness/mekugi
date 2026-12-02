@@ -1,3 +1,4 @@
+use crate::SecretString;
 use crate::broker::ShellGuardBroker;
 use crate::broker::ShellGuardBrokerConfig;
 use crate::broker::ShellGuardBrokerDecision;
@@ -6,7 +7,6 @@ use crate::broker::ShellGuardResolvedReason;
 use crate::protocol::GuardKind;
 use crate::protocol::ShimReply;
 use crate::protocol::ShimRequest;
-use crate::SecretString;
 use pretty_assertions::assert_eq;
 use std::sync::Arc;
 use std::time::Duration;

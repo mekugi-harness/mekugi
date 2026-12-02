@@ -14,13 +14,7 @@ pub const GIT_GLOBAL_VALUE_OPTS: &[&[u8]] = &[
 
 /// `git worktree <op>` subcommands that mutate worktree state.
 pub const GIT_WORKTREE_MUTATING_OPS: &[&[u8]] = &[
-    b"add",
-    b"remove",
-    b"move",
-    b"repair",
-    b"prune",
-    b"lock",
-    b"unlock",
+    b"add", b"remove", b"move", b"repair", b"prune", b"lock", b"unlock",
 ];
 
 pub fn is_git_global_value_opt(arg: impl AsRef<[u8]>) -> bool {

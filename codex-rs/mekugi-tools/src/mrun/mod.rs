@@ -229,7 +229,8 @@ impl OutputWindow {
                     let start = text.ceil_char_boundary(text.len() - max_bytes);
                     text.drain(..start);
                 } else {
-                    let end = codex_utils_string::take_bytes_at_char_boundary(&text, max_bytes).len();
+                    let end =
+                        codex_utils_string::take_bytes_at_char_boundary(&text, max_bytes).len();
                     text.truncate(end);
                 }
             }
@@ -624,24 +625,24 @@ pub fn execute(args: &[String]) -> ToolOutput {
         .and_then(|mut guard| guard.take())
         .unwrap_or_else(|| OutputWindow::new(&options));
 
-    let (selected_out, out_omitted, selected_err, err_omitted) =
-        if let Some(budget) = options.tokens {
-            // Reserve at most half the token budget for stderr when stdout is non-empty.
-            let err_budget = if out_window.is_empty() {
-                budget
-            } else {
-                budget / 2
-            };
-            let (sel_err, err_omitted) = err_window.finish(Some(err_budget));
-            let out_budget =
-                budget.saturating_sub(codex_utils_string::approx_token_count(&sel_err));
-            let (sel_out, out_omitted) = out_window.finish(Some(out_budget));
-            (sel_out, out_omitted, sel_err, err_omitted)
+    let (selected_out, out_omitted, selected_err, err_omitted) = if let Some(budget) =
+        options.tokens
+    {
+        // Reserve at most half the token budget for stderr when stdout is non-empty.
+        let err_budget = if out_window.is_empty() {
+            budget
         } else {
-            let (sel_out, out_omitted) = out_window.finish(None);
-            let (sel_err, err_omitted) = err_window.finish(None);
-            (sel_out, out_omitted, sel_err, err_omitted)
+            budget / 2
         };
+        let (sel_err, err_omitted) = err_window.finish(Some(err_budget));
+        let out_budget = budget.saturating_sub(codex_utils_string::approx_token_count(&sel_err));
+        let (sel_out, out_omitted) = out_window.finish(Some(out_budget));
+        (sel_out, out_omitted, sel_err, err_omitted)
+    } else {
+        let (sel_out, out_omitted) = out_window.finish(None);
+        let (sel_err, err_omitted) = err_window.finish(None);
+        (sel_out, out_omitted, sel_err, err_omitted)
+    };
 
     let mut final_stderr = selected_err;
     if out_omitted || err_omitted {

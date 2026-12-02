@@ -1,8 +1,8 @@
+use crate::SecretString;
 use crate::protocol::MAX_MESSAGE_BYTES;
 use crate::protocol::ShimReply;
 use crate::protocol::ShimRequest;
 use crate::protocol::TIMEOUT;
-use crate::SecretString;
 use std::future::Future;
 use std::io;
 use std::path::Path;

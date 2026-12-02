@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use regex::Regex;
 use codex_utils_path_uri::PathUri;
+use regex::Regex;
 
 use crate::ToolOutput;
 use crate::common::MAX_SAFE_INT;

@@ -49,10 +49,9 @@ impl ThreadContextIds {
     /// Derives IDs for prompt-only items from an explicit namespace identity.
     pub fn request_ids_for_identity(&self, identity: &str) -> RequestIds {
         RequestIds(match &self.0 {
-            Allocator::Uuid => RequestAllocator::Uuid(Uuid::new_v5(
-                &Uuid::NAMESPACE_OID,
-                identity.as_bytes(),
-            )),
+            Allocator::Uuid => {
+                RequestAllocator::Uuid(Uuid::new_v5(&Uuid::NAMESPACE_OID, identity.as_bytes()))
+            }
         })
     }
 }

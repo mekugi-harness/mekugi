@@ -832,10 +832,8 @@ fn spill_truncated_output_with_cap_rejects_symlinked_spill_dir() {
 
 #[test]
 fn witness_small_byte_budget_spill_exceeds_serialization_allowance() {
-    let base = std::env::temp_dir().join(format!(
-        "codex-spill-budget-witness-{}",
-        std::process::id()
-    ));
+    let base =
+        std::env::temp_dir().join(format!("codex-spill-budget-witness-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let spill_dir = truncated_output_dir(&base);
     let content = "A".repeat(2_000);
