@@ -865,14 +865,12 @@ func openNativeParitySnapshot(t *testing.T, server *mockNativeAppServer, socket,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	if resume == "" {
-		awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
-			return ev.Frame.Family != nil && len(ev.Frame.View.Caption.Limits) == 2
-		})
-		conn.mu.Lock()
-		conn.publishLocked()
-		conn.mu.Unlock()
-	}
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Family != nil && len(ev.Frame.View.Caption.Limits) == 2
+	})
+	conn.mu.Lock()
+	conn.publishLocked()
+	conn.mu.Unlock()
 	views := terminalsession.Views{ChildReplySummary: false}
 	terminal := views.NewAttachment(diffrender.DarkTheme)
 	return &nativeParitySnapshot{t: t, socket: socket, ctx: ctx, server: server, conn: conn, client: nativeClient{
