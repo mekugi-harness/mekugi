@@ -315,6 +315,7 @@ git diff rust-v0.173.0 HEAD
 
 | Release | Fork commit |
 | --- | --- |
+| `rust-v0.173.0` | `69d3534579` |
 | `rust-v0.172.0` | `08d4ba3328` |
 | `rust-v0.171.0` | `221fbc5eed` |
 | `rust-v0.170.0` | `a9129794eb` |
