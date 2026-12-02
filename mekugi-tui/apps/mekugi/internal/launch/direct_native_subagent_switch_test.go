@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -168,11 +167,8 @@ func TestDirectNativeSubagentSwitchInPlaceNavigationAndStreaming(t *testing.T) {
 		return ev.Frame.Family != nil && len(ev.Frame.Family.Threads) == 4 && len(ev.Frame.View.Caption.Limits) == 2
 	})
 
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatalf("NativeRenderer: %v", err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	terminal.Width, terminal.Height = 160, 30
 	client := &nativeClient{
 		connection: conn,

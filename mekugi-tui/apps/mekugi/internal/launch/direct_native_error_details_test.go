@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -64,11 +63,8 @@ func TestUISnapshotDirectNativeErrorDetails(t *testing.T) {
 		return next.Frame.View.Version.Revision >= pinnedRevision
 	})
 
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	u := views.NewAttachment(diffrender.DarkTheme)
 	u.Width, u.Height = 88, 21
 	client := &nativeClient{connection: conn, event: ev, renderer: nativeClientRenderer{terminal: u, views: views}}
 	client.editor("main").InsertText("preserve draft")

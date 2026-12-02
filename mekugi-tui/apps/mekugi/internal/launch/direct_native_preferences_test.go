@@ -66,7 +66,7 @@ func TestDirectNativeRestoresTerminalPreferencesOnColdResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		views := f.client.renderer.views
-		terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+		terminal := views.NewAttachment(diffrender.DarkTheme)
 		client := &nativeClient{renderer: nativeClientRenderer{views: views, terminal: terminal}}
 		client.accept(ev)
 		have := terminal.Shell.Preferences(terminal.Main)

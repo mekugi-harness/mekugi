@@ -44,22 +44,3 @@ type SelectionSource struct {
 	Fixed       int
 	Workspace   string
 }
-
-type PaneFactory[C any] struct {
-	Name, Label string
-	Attach      func(diffrender.Theme) PaneAttachment[C]
-}
-
-// PaneAttachment separates application publication from renderer interaction.
-// Only the application retains Prepare; it runs before delivering the pane.
-type PaneAttachment[C any] struct {
-	Pane    Pane
-	Prepare func(C)
-}
-
-// RosterDefinition selects a feature-owned roster painter. Its concrete value
-// type stays checked by composition without a dependency on feature packages.
-type RosterDefinition[V any] struct {
-	Name, Label string
-	New         func() V
-}

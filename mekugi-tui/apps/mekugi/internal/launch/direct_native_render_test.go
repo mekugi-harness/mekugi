@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -164,11 +163,8 @@ func TestDirectNativeProjectsIntoTerminalSessionFrame(t *testing.T) {
 	})
 
 	// Feed the projected NativeFrame through the real nativeClientRenderer + terminalsession.Frame.Render pipeline.
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatalf("NativeRenderer: %v", err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	terminal.Width, terminal.Height = 160, 40
 	renderer := nativeClientRenderer{terminal: terminal, views: views}
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
@@ -800,11 +796,8 @@ func TestUISnapshotDirectNativeProjection(t *testing.T) {
 			ev.Frame.Family != nil && ev.Frame.Review != nil && len(ev.Frame.Main.Entries) > 0
 	})
 
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatalf("NativeRenderer: %v", err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	terminal.Width, terminal.Height = 140, 24
 	renderer := nativeClientRenderer{terminal: terminal, views: views}
 
