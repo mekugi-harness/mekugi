@@ -228,18 +228,12 @@ func TestCompactDefaultViewVCSEdgeCases(t *testing.T) {
 	}
 
 	// 2. Separate worktrees with spaces in -C paths are NOT merged.
-	repoOneCmd := presentation.Command{
-		Source: 1, Script: "git -C 'repo one' diff --stat", Display: "git -C 'repo one' diff --stat",
-		Text: "Diff `working tree` · git -C repo one --stat", Directory: "/work", Exited: true,
-	}
-	repoTwoCmd := presentation.Command{
-		Source: 2, Script: "git -C 'repo two' status", Display: "git -C 'repo two' status",
-		Text: "Status `working tree` · git -C repo two", Directory: "/work", Exited: true,
-	}
-	v1 := presentation.Operations(repoOneCmd.Text)
-	repoOneCmd.ApplyFacts(v1)
-	v2 := presentation.Operations(repoTwoCmd.Text)
-	repoTwoCmd.ApplyFacts(v2)
+	v1 := presentation.Operations("Diff `working tree` · git -C repo one --stat")
+	v1[0].VCSTool, v1[0].VCSWorktree, v1[0].VCSStaged, _ = presentation.VCSIdentity("git -C 'repo one' diff --stat", "/work")
+	v1[0].Exited = true
+	v2 := presentation.Operations("Status `working tree` · git -C repo two")
+	v2[0].VCSTool, v2[0].VCSWorktree, v2[0].VCSStaged, _ = presentation.VCSIdentity("git -C 'repo two' status", "/work")
+	v2[0].Exited = true
 	if v1[0].VCSWorktree == v2[0].VCSWorktree {
 		t.Fatalf("distinct worktrees collided: %q == %q", v1[0].VCSWorktree, v2[0].VCSWorktree)
 	}

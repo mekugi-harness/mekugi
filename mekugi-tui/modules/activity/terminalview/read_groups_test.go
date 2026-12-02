@@ -42,9 +42,8 @@ func TestUISnapshotMergedReadRanges(t *testing.T) {
 	var blocks []Block
 	for i, command := range []string{"timeout 10s sed -n '1,9p' file.go", "timeout 90s sed -n '20,40p' file.go"} {
 		values := presentation.Operations(presentation.ShellSource(command, "/workspace"))
-		facts := presentation.Command{Exited: true, Started: time.Unix(100, 0), Duration: time.Duration(i+1) * time.Second}
-		facts.ApplyFacts(values)
 		value := values[0]
+		value.Exited, value.Started, value.Duration = true, time.Unix(100, 0), time.Duration(i+1)*time.Second
 		value.Source, value.Output, value.Workdir = uint64(i+1), i+1, "/workspace"
 		value.Tail, value.TailOmitted = []string{"last line"}, i+1
 		blocks = append(blocks, Block{Value: value, Collapsed: true})

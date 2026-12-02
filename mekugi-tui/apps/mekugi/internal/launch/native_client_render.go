@@ -200,10 +200,8 @@ func (c *nativeClientRenderer) render(ctx context.Context, out io.Writer, now ti
 // renderer, including multi-operation pacing after retained source publication.
 func (c *nativeClient) advancePresentation(now time.Time) bool {
 	u := c.renderer.terminal
-	reasoning := c.streams.AdvanceReasoning(now, u.Transcript, u.Agents)
-	commands := c.streams.AdvanceCommands(now, nil, u.Transcript, u.Agents)
 	main, agents := u.Transcript.Pace(now), u.Agents.Pace(now)
 	settled := activityui.Settle(now, u.Transcript, u.Agents)
 	flash := u.Transcript.ExpireFlash(now) || u.Agents.ExpireFlash(now)
-	return reasoning || commands || main || agents || settled || flash || c.event.Frame.View.Status.Animating || u.Agents.HasLiveStatus()
+	return main || agents || settled || flash || c.event.Frame.View.Status.Animating || u.Agents.HasLiveStatus()
 }

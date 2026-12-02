@@ -64,12 +64,15 @@ func TestUISnapshotInterpreterRun(t *testing.T) {
 		}
 	}
 	source := "python3 - <<'PY'\nfrom pathlib import Path\nPath('file').write_text('new')\nprint('saved')\nPY\n"
-	command := presentation.Command{Source: 7, Script: source, Display: source, Captured: true, CaptureText: "Edit `file` · +1 −1 · python3", Exited: true, Duration: time.Second, Tail: []string{"saved"}}
-	item := presentation.ItemContent{Seq: 7, Kind: "tool", Text: presentation.ShellSource(source, ""), Command: command, Details: &presentation.ItemDetails{CommandText: source}}
-	for _, value := range item.Values() {
+	run := presentation.Operations(presentation.ShellSource(source, ""))[1]
+	run.Source, run.Operation, run.Exited, run.Duration, run.Tail = 7, 1, true, time.Second, []string{"saved"}
+	effect := presentation.Operations("Edit `file` · +1 −1 · python3")[0]
+	effect.Source, effect.Operation, effect.Effect = 7, 2, true
+	values := presentation.GroupOperations([]presentation.Value{run, effect})
+	for _, value := range values {
 		rows = append(rows, p.Block(Block{Value: value}, 60)...)
 	}
-	pages := presentation.RefreshDetails(presentation.DetailPages(item.Values()[:1]), map[uint64]presentation.DetailSource{7: {Command: &command}})
+	pages := presentation.DetailPages(values[:1])
 	for _, line := range p.DetailDocument(pages[0], nil, nil, 60, -1).Lines {
 		rows = append(rows, line.Text)
 	}
@@ -448,12 +451,13 @@ func TestTemporaryCapturedChangesRetainBatchAndOutput(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			facts := presentation.Facts{Seq: 1, Agent: "Main", Kind: "tool", Text: strings.Join(records, "\n\n")}
 			item := presentation.ItemContent{Facts: facts}
-			item.Command.Tail = []string{"retained command output"}
 			item.Details = &presentation.ItemDetails{Output: 1}
+			values := item.Values()
+			values[len(values)-1].Tail = []string{"retained command output"}
 			v := NewView()
 			v.Conversation = true
 			v.Clock = func() time.Time { return time.Unix(1000, 0) }
-			v.Update(&presentation.Publication{Entries: []presentation.Entry{{Facts: facts, Values: item.Values()}}}, Display{})
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{Facts: facts, Values: values}}}, Display{})
 			if state == "expanded-output" {
 				v.Expansion = 1
 			}

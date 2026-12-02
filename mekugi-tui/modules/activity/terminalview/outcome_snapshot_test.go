@@ -34,13 +34,16 @@ func TestUISnapshotOperationOutcomes(t *testing.T) {
 	}
 
 	// MCP calls: completed, failed and running remain three distinct rows.
-	mcp := func(seq uint64, status string, running bool) presentation.ItemContent {
-		return presentation.ItemContent{Seq: seq, Kind: "tool", Text: "MCP `docs` · `search`",
-			Command: presentation.Command{Source: seq, Running: running}, Details: &presentation.ItemDetails{Status: status}}
+	mcp := func(seq uint64, status string, running bool) []Block {
+		blocks := values(presentation.ItemContent{Seq: seq, Kind: "tool", Text: "MCP `docs` · `search`",
+			Details: &presentation.ItemDetails{Status: status}})
+		for i := range blocks {
+			blocks[i].Running = running
+		}
+		return blocks
 	}
 	var calls []Block
-	for i, call := range []presentation.ItemContent{mcp(1, "completed", false), mcp(2, "failed", false), mcp(3, "inProgress", true)} {
-		blocks := values(call)
+	for i, blocks := range [][]Block{mcp(1, "completed", false), mcp(2, "failed", false), mcp(3, "inProgress", true)} {
 		if len(blocks) != 1 || blocks[0].Verb != "MCP" {
 			t.Fatalf("call %d = %+v", i, blocks)
 		}
@@ -57,7 +60,10 @@ func TestUISnapshotOperationOutcomes(t *testing.T) {
 	// Failed siblings: every kind turns its verb red and names `· exit N`.
 	for _, source := range []string{"cat missing.go", "rg needle missing", "skills-mgr get missing", "go vet ./..."} {
 		blocks := values(presentation.ItemContent{Seq: 4, Kind: "tool", Text: presentation.ShellSource(source, ""),
-			Command: presentation.Command{Source: 4, Script: source, Display: source, Exited: true, ExitCode: 2}, Details: &presentation.ItemDetails{CommandText: source}})
+			Details: &presentation.ItemDetails{CommandText: source}})
+		for i := range blocks {
+			blocks[i].Exited, blocks[i].ExitCode = true, 2
+		}
 		paint(blocks...)
 		if row := rows[len(rows)-1]; !strings.HasPrefix(row, theme.Danger()+"\x1b[1m") || !strings.Contains(ansi.Strip(row), "· exit 2") || strings.Contains(row, "(exit") {
 			t.Fatalf("failed %q row = %q", source, row)
@@ -67,8 +73,8 @@ func TestUISnapshotOperationOutcomes(t *testing.T) {
 
 	// A search that found nothing exits 1 without failing.
 	noMatch := values(presentation.ItemContent{Seq: 5, Kind: "tool", Text: presentation.ShellSource("rg absent src", ""),
-		Command: presentation.Command{Source: 5, Script: "rg absent src", Display: "rg absent src", Exited: true, ExitCode: 1},
 		Details: &presentation.ItemDetails{CommandText: "rg absent src", SearchResults: new(0)}})
+	noMatch[0].Exited, noMatch[0].ExitCode = true, 1
 	if len(noMatch) != 1 || noMatch[0].FailedOutcome() || noMatch[0].ExitFailed() {
 		t.Fatalf("no-match search = %+v", noMatch)
 	}
@@ -76,8 +82,8 @@ func TestUISnapshotOperationOutcomes(t *testing.T) {
 
 	// A settled command without an exit is not a success and keeps its output.
 	unknown := values(presentation.ItemContent{Seq: 7, Kind: "tool", Text: presentation.ShellSource("make build", ""),
-		Command: presentation.Command{Source: 7, Script: "make build", Display: "make build", Duration: 2 * time.Second, Tail: []string{"compiling", "linking"}},
 		Details: &presentation.ItemDetails{CommandText: "make build"}})
+	unknown[0].NotificationTiming, unknown[0].Duration, unknown[0].Tail = true, 2*time.Second, []string{"compiling", "linking"}
 	if len(unknown) != 1 || !unknown[0].ExitUnknown() || unknown[0].Collapsible() {
 		t.Fatalf("unknown exit = %+v", unknown)
 	}

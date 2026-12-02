@@ -168,7 +168,6 @@ type nativeClient struct {
 	unknown                []nativeUnknownInput
 	notice                 string
 	feedback               noticepresentation.Model
-	streams                terminalsession.Streams
 	notifications          nativeNotifications
 	preferences            terminalsession.PreferenceEncoder
 	preferenceState        terminalsession.Preferences

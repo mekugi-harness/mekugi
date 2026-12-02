@@ -34,14 +34,15 @@ func TestUISnapshotFeedElapsedRollover(t *testing.T) {
 			start := time.Date(2026, 10, 23, 12, 0, 0, 0, time.Local)
 			item := presentation.ItemContent{
 				Seq: 1, Agent: "Main", Kind: "tool", Text: presentation.ShellSource("pwd", ""), Observed: start, Running: true,
-				Command: presentation.Command{Running: true, Started: start},
 				Details: &presentation.ItemDetails{CommandText: "pwd"},
 			}
+			values := item.Values()
+			values[0].Running, values[0].Started = true, start
 			v := NewView()
 			v.Conversation = main
 			v.Painter.Theme = diffrender.DarkTheme
 			v.Clock = func() time.Time { return start }
-			v.Update(&presentation.Publication{Entries: []presentation.Entry{{Facts: item.Facts, Values: item.Values()}}}, Display{})
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{Facts: item.Facts, Values: values}}}, Display{})
 			// The next frame crosses the boundary that reveals the live counter.
 			now := start.Add(999 * time.Millisecond)
 			v.Painter.Clock = func() time.Time {

@@ -104,21 +104,14 @@ func TestUISnapshotNativeRosterScroll(t *testing.T) {
 func TestUISnapshotNativeRosterFailedRead(t *testing.T) {
 	for _, theme := range []diffrender.Theme{diffrender.TerminalTheme, diffrender.DarkTheme, diffrender.LightTheme} {
 		t.Run(fmt.Sprint(theme), func(t *testing.T) {
-			command := presentation.Command{
-				Source:   7,
-				Script:   "cat missing.txt",
-				Display:  "cat missing.txt",
-				Exited:   true,
-				ExitCode: 3,
-				Tail:     []string{"cat: missing.txt: No such file or directory"},
-				Output:   &feed.OutputView{Lines: []string{"cat: missing.txt: No such file or directory"}, Done: true, Exited: true, Exit: 3},
-			}
-			values := (presentation.ItemContent{Seq: 7, Kind: "tool", Text: presentation.ShellSource(command.Script, ""), Command: command, Details: &presentation.ItemDetails{CommandText: command.Script, Output: 1}}).Values()
+			output := &feed.OutputView{Lines: []string{"cat: missing.txt: No such file or directory"}, Done: true, Exited: true, Exit: 3}
+			values := (presentation.ItemContent{Seq: 7, Kind: "tool", Text: presentation.ShellSource("cat missing.txt", ""), Details: &presentation.ItemDetails{CommandText: "cat missing.txt", Output: 1}}).Values()
+			values[0].Exited, values[0].ExitCode, values[0].Tail = true, 3, []string{"cat: missing.txt: No such file or directory"}
 			if len(values) != 1 || values[0].Kind != "reads" || !values[0].FailedOutcome() || !values[0].Exited || values[0].ExitCode != 3 {
 				t.Fatalf("read projection = %+v", values)
 			}
 			pages := presentation.DetailPages(values)
-			if len(pages) != 1 || pages[0].Source != command.Source || pages[0].ExitCode != 3 || command.Output == nil || len(command.Output.Lines) != 1 {
+			if len(pages) != 1 || pages[0].Source != 7 || pages[0].ExitCode != 3 || len(output.Lines) != 1 {
 				t.Fatalf("retained read detail = %+v", pages)
 			}
 			agent := presentation.Agent{Name: "/root/reader", Responding: true, Status: "responding", Summary: []presentation.Entry{{Seq: 7, Kind: "tool", Values: values}}}
