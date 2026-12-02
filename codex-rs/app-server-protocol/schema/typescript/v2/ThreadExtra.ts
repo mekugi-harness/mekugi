@@ -11,6 +11,10 @@ export type ThreadExtra = {
  */
 skills: Array<string>,
 /**
+ * Current bounded roster action from the live thread, without tool output.
+ */
+activity: string | null,
+/**
  * Number of active background terminals on this loaded thread, when known.
  */
 backgroundTerminalCount: number | null, };

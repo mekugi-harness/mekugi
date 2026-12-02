@@ -28,6 +28,10 @@ itemId?: string | null,
  */
 receiptItemIds?: Array<string> | null,
 /**
+ * Return just per-author workspace line counts, without patch text or paths.
+ */
+callerCountsOnly?: boolean,
+/**
  * Return individual captures, rather than composing them by file.
  */
 perCapture?: boolean,

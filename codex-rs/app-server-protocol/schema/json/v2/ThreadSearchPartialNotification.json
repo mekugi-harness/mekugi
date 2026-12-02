@@ -2166,6 +2166,14 @@
     "ThreadExtra": {
       "description": "Extra app-server data for a thread.",
       "properties": {
+        "activity": {
+          "default": null,
+          "description": "Current bounded roster action from the live thread, without tool output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "backgroundTerminalCount": {
           "default": null,
           "description": "Number of active background terminals on this loaded thread, when known.",

@@ -5380,6 +5380,33 @@
       ],
       "type": "string"
     },
+    "ThreadActivityUpdatedNotification": {
+      "properties": {
+        "activity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "editsSettled": {
+          "description": "A command or patch has settled; captured line counts may have changed.",
+          "type": "boolean"
+        },
+        "rootThreadId": {
+          "description": "Root of the observed agent family.",
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "editsSettled",
+        "rootThreadId",
+        "threadId"
+      ],
+      "type": "object"
+    },
     "ThreadArchivedNotification": {
       "properties": {
         "threadId": {
@@ -5523,6 +5550,14 @@
     "ThreadExtra": {
       "description": "Extra app-server data for a thread.",
       "properties": {
+        "activity": {
+          "default": null,
+          "description": "Current bounded roster action from the live thread, without tool output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "backgroundTerminalCount": {
           "default": null,
           "description": "Number of active background terminals on this loaded thread, when known.",
@@ -9428,6 +9463,26 @@
         "params"
       ],
       "title": "Item/approval/updatedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/activity/updated"
+          ],
+          "title": "Thread/activity/updatedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadActivityUpdatedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/activity/updatedNotification",
       "type": "object"
     },
     {

@@ -5786,6 +5786,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/activity/updated"
+              ],
+              "title": "Thread/activity/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadActivityUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/activity/updatedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/skills/updated"
               ],
               "title": "Thread/skills/updatedNotificationMethod",
@@ -24777,6 +24797,35 @@
         ],
         "type": "string"
       },
+      "ThreadActivityUpdatedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "activity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "editsSettled": {
+            "description": "A command or patch has settled; captured line counts may have changed.",
+            "type": "boolean"
+          },
+          "rootThreadId": {
+            "description": "Root of the observed agent family.",
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "editsSettled",
+          "rootThreadId",
+          "threadId"
+        ],
+        "title": "ThreadActivityUpdatedNotification",
+        "type": "object"
+      },
       "ThreadApproveGuardianDeniedActionParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
@@ -25382,6 +25431,10 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "description": "Request composed saved changes from the native change-history store for a thread.",
         "properties": {
+          "callerCountsOnly": {
+            "description": "Return just per-author workspace line counts, without patch text or paths.",
+            "type": "boolean"
+          },
           "callerThreadId": {
             "description": "Restrict review to edits made by one member of the selected family.",
             "type": [
@@ -25663,6 +25716,14 @@
       "ThreadExtra": {
         "description": "Extra app-server data for a thread.",
         "properties": {
+          "activity": {
+            "default": null,
+            "description": "Current bounded roster action from the live thread, without tool output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "backgroundTerminalCount": {
             "default": null,
             "description": "Number of active background terminals on this loaded thread, when known.",

@@ -5014,6 +5014,10 @@
     "ThreadChangesReadParams": {
       "description": "Request composed saved changes from the native change-history store for a thread.",
       "properties": {
+        "callerCountsOnly": {
+          "description": "Return just per-author workspace line counts, without patch text or paths.",
+          "type": "boolean"
+        },
         "callerThreadId": {
           "description": "Restrict review to edits made by one member of the selected family.",
           "type": [
