@@ -1,7 +1,6 @@
 package presentation
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 
@@ -83,28 +82,6 @@ func reasoningTitle(lines []string, i int) string {
 		return ""
 	}
 	return line
-}
-
-// Source: codex-rs/tui/src/chatwidget/streaming.rs:9:24@86be5320 latest_summary_line.
-func ReasoningSummaryHeader(text string) string {
-	for _, line := range slices.Backward(strings.Split(text, "\n")) {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "<!--") {
-			continue
-		}
-		line = strings.TrimSpace(strings.TrimLeft(line, "#"))
-		if rest, ok := strings.CutPrefix(line, "**"); ok {
-			bold, trailing, closed := strings.Cut(rest, "**")
-			if !closed {
-				continue
-			}
-			line = bold + trailing
-		}
-		if line != "" {
-			return line
-		}
-	}
-	return "Thinking"
 }
 
 // ReasoningSummaryBody removes a detected section title only when paragraphs

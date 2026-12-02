@@ -440,27 +440,11 @@ fn is_pure_git_worktree_script(script: &str) -> bool {
 }
 
 fn git_subcommand(tokens: &[String]) -> Option<(&str, &[String])> {
-    let mut idx = 0;
-    if *tokens.get(idx)? != "git" {
+    if tokens.first().map(String::as_str) != Some("git") {
         return None;
     }
-    idx += 1;
-    while idx < tokens.len() {
-        let tok = tokens[idx].as_str();
-        if matches!(
-            tok,
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace"
-        ) {
-            idx += 2;
-            continue;
-        }
-        if tok.starts_with('-') {
-            idx += 1;
-            continue;
-        }
-        return Some((tok, &tokens[idx + 1..]));
-    }
-    None
+    let inv = codex_shell_command::git_argv::scan_git_invocation(&tokens[1..], &[])?;
+    Some((inv.command.as_str(), inv.rest))
 }
 
 fn is_git_worktree_mutation(tokens: &[String]) -> bool {
@@ -470,12 +454,8 @@ fn is_git_worktree_mutation(tokens: &[String]) -> bool {
     if sub != "worktree" {
         return false;
     }
-    rest.first().is_some_and(|op| {
-        matches!(
-            op.as_str(),
-            "add" | "remove" | "move" | "repair" | "prune" | "lock" | "unlock"
-        )
-    })
+    rest.first()
+        .is_some_and(codex_shell_command::git_argv::is_git_worktree_mutating_op)
 }
 
 fn is_benign_worktree_companion(tokens: &[String]) -> bool {

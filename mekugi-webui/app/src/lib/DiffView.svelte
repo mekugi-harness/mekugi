@@ -4,19 +4,14 @@
   import type { ReviewFile } from "./protocol";
 
   // One captured or previewed file change: what kind of change it is, then
-  // its unified diff with line numbers on both sides, without hunk headers. status explains a
-  // composition gap; recent marks a change the reader has not seen yet.
+  // its unified diff with line numbers on both sides, without hunk headers.
   let {
     file,
     workspace,
-    status,
-    recent = false,
     wrap = false,
   }: {
     file: ReviewFile;
     workspace: string;
-    status?: string;
-    recent?: boolean;
     wrap?: boolean;
   } = $props();
 
@@ -43,12 +38,8 @@
   const path = (p: string) => workspacePath(p, workspace);
   const notes = $derived.by(() => {
     const out: string[] = [];
-    if (status) out.push(status);
-    else if (file.Incomplete) out.push(file.Incomplete);
-    if (file.Directory) out.push("Directory change; its contents are not kept.");
+    if (file.Incomplete) out.push(file.Incomplete);
     if (file.Binary) out.push("Binary content changed.");
-    if (file.Link) out.push("Symbolic link; the lines are its target.");
-    if (file.CopyFrom) out.push(`Copied from ${path(file.CopyFrom)}.`);
     if (!file.BeforePath && file.AfterPath) out.push("Created.");
     else if (file.BeforePath && !file.AfterPath) out.push("Deleted.");
     else if (file.BeforePath && file.BeforePath !== file.AfterPath)
@@ -66,7 +57,7 @@
   const number = "flex-none pr-2 text-right text-muted tabular-nums select-none";
 </script>
 
-<div class={["mt-1.5", recent && "border-l-2 border-l-accent pl-2"]}>
+<div class="mt-1.5">
   {#each notes as note, i (i)}<p class="mb-1 text-small text-muted">{note}</p>{/each}
   {#if rows.length}
     <div

@@ -16,7 +16,6 @@ import (
 // transient input, not a second feed, and contains no renderer state or handles.
 type ItemContent struct {
 	Facts
-	Command             Command
 	Details             *ItemDetails
 	ReasoningParts      []string
 	Message, Assignment *DirectedContent
@@ -40,7 +39,6 @@ type ItemDetails struct {
 	CompactionLabel                       string
 	CompactionTimed                       bool   `json:"-"`
 	ToolDetail                            string `json:",omitempty"`
-	Reload                                []ReloadSource
 	CommandText, Status, Timeout, Workdir string
 	ReasoningLive, WaitLive               bool
 	Output                                int
@@ -54,47 +52,8 @@ type ItemDetails struct {
 
 // Source: apps/mekugi/internal/router/live_activity_blocks.go:35:175@35fd8de4.
 func (entry ItemContent) Values() (blocks []Value) {
-	command := entry.Command
-	if entry.Kind == "tool" && entry.Text == "" && !command.UserShell && (entry.Details == nil || len(entry.Details.Reload) == 0) && hiddenCommandSource(cmp.Or(command.Display, command.Script)) {
-		return nil
-	}
 	defer func() {
 		defer func() { Identify(blocks, entry.Seq) }()
-		batchObserved := len(blocks) > 0 && (command.Running || command.Duration > 0) ||
-			len(blocks) == 0 && !command.Running && (command.Exited || command.Duration > 0 || !command.Ended.IsZero())
-		compoundApproval := command.Approval != "" && (len(command.Segments) > 1 && !command.UserShell ||
-			len(blocks) > 1 && slices.ContainsFunc(blocks[1:], func(b Value) bool { return !b.Effect }))
-		// An unsupported batch has one host clock, not a clock per classified
-		// operation. Keep that total visible and its output on one explicit row.
-		if n := entry.Details; entry.Kind == "tool" && n != nil && n.CommandText != "" && len(n.Reload) == 0 &&
-			(len(entry.Command.Segments) == 0 && batchObserved && command.Compound(blocks) || compoundApproval) &&
-			!slices.ContainsFunc(blocks, func(b Value) bool { return b.BatchExit }) {
-			batch := Value{Kind: "op", Verb: "Run", Label: "combined output",
-				BatchExit: true, Running: command.Running, Output: n.Output, Tail: command.Tail, TailOmitted: command.TailOmitted, TailClipped: command.TailClipped}
-			// Classified steps already describe the invocation. Keep the script
-			// in details, except when it is the only source or names a segmented approval.
-			if len(blocks) == 0 || len(command.Segments) > 0 {
-				source := cmp.Or(command.Display, command.Script, n.CommandText)
-				if _, projected := commandSources(source, true); !projected {
-					preview, omitted := previewSource(source)
-					batch.Code, batch.Lang, batch.Fenced, batch.SourceOmitted = textsanitize.Safe(preview, false), "bash", true, omitted
-					batch.Label = ""
-				}
-			} else {
-				batch.SourceOmitted = true
-			}
-			if len(command.Segments) > 0 {
-				batch.Operation = len(command.Segments) + 1
-			}
-			if len(entry.Command.Segments) == 0 {
-				for i := range blocks {
-					blocks[i].Output, blocks[i].Tail, blocks[i].TailOmitted, blocks[i].TailClipped = 0, nil, 0, false
-				}
-			} else {
-				batch.Output, batch.Tail, batch.TailOmitted, batch.TailClipped = 0, nil, 0, false
-			}
-			blocks = append(blocks, batch)
-		}
 		if n := entry.Details; n != nil && n.Timeout != "" {
 			for i := range blocks {
 				if !slices.Contains(blocks[i].Timeouts, n.Timeout) {
@@ -102,21 +61,7 @@ func (entry ItemContent) Values() (blocks []Value) {
 				}
 			}
 		}
-		if entry.Details != nil {
-			command.ApplyFacts(blocks)
-			for i, source := range entry.Details.Reload {
-				blocks[i].Exited, blocks[i].ExitCode = source.ExitCode != nil, 0
-				blocks[i].Running = command.Running && source.ExitCode == nil
-				blocks[i].Segment = source.ExitCode != nil
-				if source.ExitCode != nil {
-					blocks[i].ExitCode = *source.ExitCode
-				} else if command.Exited && command.ExitCode != 0 {
-					blocks[i].Exited, blocks[i].ExitCode = true, command.ExitCode
-				}
-			}
-		}
 		if entry.Details != nil && len(blocks) > 0 {
-			ApplyApproval(blocks, entry.Command.Approval)
 			blocks[0].DetailCode = textsanitize.Safe(entry.Details.ToolDetail, false)
 		}
 		if entry.Kind == "tool" && entry.Details != nil && entry.Details.Workdir != "" && len(blocks) > 0 {
@@ -135,8 +80,7 @@ func (entry ItemContent) Values() (blocks []Value) {
 		if n == nil || n.Hook == nil {
 			return nil
 		}
-		return []Value{{Kind: "op", Verb: "Run", Hook: new(*n.Hook), Label: text, Running: entry.Command.Running,
-			Output: n.Output, Tail: entry.Command.Tail, TailOmitted: entry.Command.TailOmitted, TailClipped: entry.Command.TailClipped}}
+		return []Value{{Kind: "op", Verb: "Run", Hook: new(*n.Hook), Label: text, Output: n.Output}}
 	case "reply":
 		// Direction comes from the delivered message, never from its text.
 		if entry.Message != nil {
@@ -242,77 +186,6 @@ func (entry ItemContent) Values() (blocks []Value) {
 		}
 		return []Value{{Kind: "compaction", Label: label, Body: source, CompactionMethod: method}}
 	case "tool":
-		if n := entry.Details; n != nil && len(n.Reload) != 0 {
-			for _, source := range n.Reload {
-				block := Value{Kind: "op", Verb: "Attached", AttachmentKind: "file", Path: source.Path, AutoReload: !source.Preload}
-				if source.Changes != "" {
-					block.AttachmentKind = "change"
-					block.Verb, block.Label, block.Path = "Attached changes", textsanitize.Safe(source.Changes, false), ""
-				} else if source.Skill != "" {
-					block.AttachmentKind = "skill"
-					block.Verb, block.Label, block.Path = "Attached skill", textsanitize.Safe(source.Skill, false), ""
-				}
-				blocks = append(blocks, block)
-			}
-			return blocks
-		}
-		if command.UserShell {
-			blocks := []Value{{Kind: "op", Verb: "Run", UserShell: true,
-				Code: textsanitize.Safe(command.Display, false), Lang: "bash", Fenced: true,
-				Running: command.Running, Output: outputID(command.Output, 1),
-				Tail: command.Tail, TailOmitted: command.TailOmitted, TailClipped: command.TailClipped}}
-			return append(blocks, command.Effects()...)
-		}
-		if entry.Details != nil && len(entry.Command.Segments) > 0 {
-			command.Results = entry.Details.SearchResults
-			return GroupOperations(command.SegmentValues(false))
-		}
-		if cat := completedCatSource(cmp.Or(command.Display, command.Script)); cat != "" && (command.CaptureText == "" || command.Running || command.Duration == 0 && command.ExitCode == 0 && len(command.Tail) == 0 && !hasOutput(command.Output, command.OutputContent)) {
-			if !command.Running && command.Exited && (command.CaptureText == "" || command.ExitCode != 0 || len(command.Tail) > 0 || hasOutput(command.Output, command.OutputContent)) {
-				blocks = Operations(cat)
-				for i := range blocks {
-					blocks[i].EditOutcome = "ran"
-					if command.ExitCode != 0 {
-						blocks[i].EditOutcome = "failed"
-					}
-				}
-				last := &blocks[len(blocks)-1]
-				last.Output, last.Tail, last.TailOmitted, last.TailClipped = outputID(command.Output, 1), command.Tail, command.TailOmitted, command.TailClipped
-			}
-			effects := command.Effects()
-			for i := range effects {
-				effects[i].Effect = len(blocks) > 0
-			}
-			return GroupOperations(append(blocks, effects...))
-		}
-		if command.CaptureText != "" && command.Display != "" &&
-			(command.Running || command.Duration > 0 || command.ExitCode != 0 || len(command.Tail) > 0 || hasOutput(command.Output, command.OutputContent)) {
-			blocks, projected := commandSources(command.Display, true)
-			if read := Operations(ShellSource(command.Display, command.Directory)); len(read) == 1 && read[0].Instant() {
-				// A grouped capture may be anchored to a read because it has
-				// no observed writer. Keep the read separate from its effects.
-				blocks, projected = read, true
-			}
-			compound := command.Compound(blocks)
-			if !projected || len(blocks) == 0 {
-				blocks = []Value{commandRun(command.Display, true)}
-			}
-			for i := range blocks {
-				blocks[i].Running = command.Running
-				blocks[i].Requested = projected && compound
-			}
-			if projected && compound {
-				blocks = append(blocks, Value{Kind: "op", Verb: "Run", Label: "combined output", BatchExit: true, Running: command.Running})
-			}
-			block := &blocks[len(blocks)-1]
-			block.BatchExit = compound
-			block.Output, block.Tail, block.TailOmitted, block.TailClipped, block.Changes = outputID(command.Output, 1), command.Tail, command.TailOmitted, command.TailClipped, command.Changes
-			effects := command.Effects()
-			for i := range effects {
-				effects[i].Operation = len(blocks) + i + 1
-			}
-			return GroupOperations(append(blocks, effects...))
-		}
 		blocks := FoldStages(Operations(text))
 		if len(blocks) == 1 && slices.Contains([]string{"Search", "Web Search", "List", "Inspect"}, blocks[0].Verb) && entry.Details != nil {
 			if entry.Details.SearchResults != nil {
@@ -330,34 +203,7 @@ func (entry ItemContent) Values() (blocks []Value) {
 				}
 			}
 		}
-		if entry.Details != nil && (entry.Command.Running || len(entry.Command.Tail) > 0) {
-			// The host provides one stream for the whole invocation. Place it
-			// after the final displayed operation, not an earlier Run row.
-			for i := range blocks {
-				blocks[i].Running = entry.Command.Running
-			}
-			if len(blocks) > 0 {
-				last := &blocks[len(blocks)-1]
-				last.Tail, last.TailOmitted, last.TailClipped = entry.Command.Tail, entry.Command.TailOmitted, entry.Command.TailClipped
-				last.Changes = entry.Command.Changes
-			}
-		}
 		return GroupOperations(blocks)
 	}
 	return []Value{{Kind: "text", Body: source}}
-}
-
-// ApplyApproval puts a compound invocation's state on its aggregate row.
-func ApplyApproval(blocks []Value, outcome string) {
-	if len(blocks) == 0 {
-		return
-	}
-	at := 0
-	for i := range blocks {
-		blocks[i].Approval = ""
-		if blocks[i].BatchExit {
-			at = i
-		}
-	}
-	blocks[at].Approval = outcome
 }

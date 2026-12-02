@@ -30,7 +30,7 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 
 | Owner | Responsibility |
 | --- | --- |
-| `composition` | Renderer-only module view selection (`NativeRenderer`); `contracts` holds shared presentation/observation/scope/inference types |
+| `contracts` | Shared presentation, observation, activity-detail, and inference boundary types |
 | `launch` | CLI dispatch, profile selection, socket-scoped daemon lifecycle and native attachment, connector, web, and headless |
 | `headless` | Noninteractive automation client and JSONL host evidence |
 | `sessioncontrol` | Minimal headless request correlation and shared interrupt/thread types |

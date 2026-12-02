@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 use regex::Regex;
-use url::Url;
+use codex_utils_path_uri::PathUri;
 
 use crate::ToolOutput;
 use crate::common::MAX_SAFE_INT;
@@ -419,21 +419,21 @@ fn select_symbol(q: &mut SymbolQuery) -> Result<(), String> {
 }
 
 pub(crate) fn symbol_file_uri(path: &Path) -> String {
-    Url::from_file_path(path)
-        .map(String::from)
-        .unwrap_or_else(|()| format!("file://{}", path_to_slash(path)))
+    PathUri::from_host_native_path(path)
+        .map(|uri| uri.to_string())
+        .unwrap_or_else(|_| format!("file://{}", path_to_slash(path)))
 }
 
 pub(crate) fn symbol_uri_path(uri: &str) -> Result<PathBuf, ()> {
-    let parsed = Url::parse(uri).map_err(|_| ())?;
-    if parsed.scheme() != "file"
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || !matches!(parsed.host_str(), None | Some("") | Some("localhost"))
+    let parsed = PathUri::parse(uri).map_err(|_| ())?;
+    if parsed
+        .to_url()
+        .host_str()
+        .is_some_and(|host| !host.is_empty())
     {
         return Err(());
     }
-    parsed.to_file_path()
+    Ok(parsed.to_abs_path().map_err(|_| ())?.into_path_buf())
 }
 
 pub fn execute_standalone(args: &[String]) -> ToolOutput {

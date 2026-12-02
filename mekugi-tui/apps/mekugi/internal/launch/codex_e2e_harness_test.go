@@ -27,7 +27,7 @@ import (
 
 	vt "github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	"golang.org/x/term"
@@ -500,12 +500,8 @@ func startDirectNativeAppServerUI(t *testing.T, ctx context.Context, cmd *exec.C
 	if err != nil {
 		return "", nil, err
 	}
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		_ = conn.Close()
-		return "", nil, err
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	client := &nativeClient{
 		connection: conn,
 		renderer:   nativeClientRenderer{terminal: terminal, views: views},

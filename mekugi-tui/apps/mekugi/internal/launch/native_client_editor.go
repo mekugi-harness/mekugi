@@ -53,7 +53,7 @@ func (c *nativeClient) accept(event sessionapi.NativeEvent) {
 		c.secretKey, c.secrets = "", nil
 		*c.renderer.terminal.Prompts = terminalsession.Prompts{}
 		c.renderer.replace(event.Frame.View.Version.Attachment)
-		c.streams, c.links = terminalsession.Streams{}, markdownLinkChecks{}
+		c.links = markdownLinkChecks{}
 		c.completionReady, c.preferenceReady = false, false
 		c.historyRevision = 0
 	}
@@ -84,9 +84,6 @@ func (c *nativeClient) accept(event sessionapi.NativeEvent) {
 			pending.ready = pending.selection.CompleteCapture(output)
 		}
 	}
-	if previous != event.Frame.View.Main.ID {
-		c.streams = terminalsession.Streams{}
-	}
 	c.prompts.overlay(&c.event.Frame.View)
 	c.refresh(time.Now())
 	c.acceptFacts(previous)
@@ -116,11 +113,6 @@ func (c *nativeClient) applyEffects() {
 	var reset uint64
 	if activity := c.event.Frame.Activity; activity != nil {
 		reset = activity.Reset
-		if reset > c.effect {
-			c.streams = terminalsession.Streams{}
-			c.renderer.terminal.Transcript.ResetPacing()
-			c.renderer.terminal.Agents.ResetPacing()
-		}
 		effects = append(slices.Clone(effects), activity.Effects...)
 	}
 	if c.event.Frame.Notification != nil || c.event.Frame.Activity != nil {
@@ -186,9 +178,6 @@ func (c *nativeClient) applyEffects() {
 			c.renderer.terminal.LiveHidden = preferences.LiveHidden
 			c.renderer.terminal.Main.InterruptLocked = preferences.InterruptLocked
 			c.renderer.terminal.Main.PredictionsDisabled = preferences.PredictionsDisabled
-		}
-		if len(effect.Deliveries) > 0 {
-			c.streams.Deliver(effect.Deliveries, c.renderer.terminal.Transcript, c.renderer.terminal.Agents)
 		}
 		if notification := effect.Notification; notification != nil {
 			c.notifications.notify(&c.feedback, nil, notification.Event, notification.Message)

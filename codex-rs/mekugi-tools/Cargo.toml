@@ -14,6 +14,10 @@ workspace = true
 
 [dependencies]
 codex-change-history = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
+codex-utils-path-uri = { workspace = true }
+codex-utils-pty = { workspace = true }
+codex-utils-string = { workspace = true }
 pulldown-cmark = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -28,7 +32,6 @@ tree-sitter-json = { workspace = true }
 tree-sitter-python = { workspace = true }
 tree-sitter-rust = { workspace = true }
 tree-sitter-typescript = { workspace = true }
-url = { workspace = true }
 which = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
@@ -636,7 +636,7 @@ func TestUISnapshotNativeShellComposer(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newNativeParitySnapshot(t)
-			terminal, _ := f.client.renderer.views.NewAttachment(tc.theme)
+			terminal := f.client.renderer.views.NewAttachment(tc.theme)
 			f.client.renderer.terminal = terminal
 			ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID == "thr-main" })
 			ev.Frame.Family = nil
@@ -873,11 +873,8 @@ func openNativeParitySnapshot(t *testing.T, server *mockNativeAppServer, socket,
 		conn.publishLocked()
 		conn.mu.Unlock()
 	}
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	return &nativeParitySnapshot{t: t, socket: socket, ctx: ctx, server: server, conn: conn, client: nativeClient{
 		connection: conn, renderer: nativeClientRenderer{views: views, terminal: terminal},
 	}}

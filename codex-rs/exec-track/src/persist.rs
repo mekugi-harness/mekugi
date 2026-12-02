@@ -416,27 +416,24 @@ pub(crate) fn resolve_canonical_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = fs::canonicalize(path) {
         return canonical;
     }
-    let mut resolved = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                let candidate = resolved.join("..");
-                if let Ok(canonical) = fs::canonicalize(&candidate) {
-                    resolved = canonical;
-                } else if !resolved.pop() {
-                    resolved.push(comp.as_os_str());
-                }
-            }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                resolved.push(comp.as_os_str());
-                if let Ok(canonical) = fs::canonicalize(&resolved) {
-                    resolved = canonical;
-                }
-            }
+    let mut tail = Vec::new();
+    let mut cursor = path;
+    while let Some(parent) = cursor.parent() {
+        if let Some(name) = cursor.file_name() {
+            tail.push(name.to_os_string());
         }
+        if let Ok(mut resolved) = fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return codex_utils_absolute_path::lexically_normalize_path(&resolved);
+        }
+        if parent == cursor {
+            break;
+        }
+        cursor = parent;
     }
-    resolved
+    codex_utils_absolute_path::lexically_normalize_path(path)
 }
 
 fn is_non_regular_open_error(err: &io::Error) -> bool {

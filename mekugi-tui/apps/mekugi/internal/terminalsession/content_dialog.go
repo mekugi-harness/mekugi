@@ -44,7 +44,6 @@ type contentTargetAction struct {
 type contentDialogKey struct {
 	id           string
 	revision     uint64
-	frame        uint64
 	width        int
 	version      uint64
 	retained     bool
@@ -216,12 +215,6 @@ func (d *ContentDialog) Layout(width int) {
 	key.output = output != nil
 	if d.RunRange != nil && !page.ModelVisible {
 		key.runRange = *d.RunRange
-	}
-	if !page.Retained && page.Running {
-		if frame, version, ok := d.View.CurrentCommandFrame(page.Source); ok {
-			key.frame = version
-			page.Tail, page.TailOmitted = frame.Output.Tail, frame.Output.Omitted
-		}
 	}
 	if key == d.laidKey {
 		if !page.ModelVisible {

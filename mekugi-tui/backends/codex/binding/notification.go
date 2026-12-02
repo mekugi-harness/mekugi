@@ -54,7 +54,6 @@ type ResponseCompleted struct {
 }
 
 type Notification struct {
-	Command *CommandObservation `json:"-"`
 	Status  struct {
 		Type string `json:"type"`
 	} `json:"status"`
@@ -64,7 +63,6 @@ type Notification struct {
 	Delta      string             `json:"delta"`
 	ProcessID  string             `json:"processId"`
 	Stdin      string             `json:"stdin"`
-	Item       ThreadItem         `json:"item"`
 	Run        *appserver.HookRun `json:"run,omitempty"`
 	Thread     ThreadInfo         `json:"thread"`
 	TokenUsage struct {

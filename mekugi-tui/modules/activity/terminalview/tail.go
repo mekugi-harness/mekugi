@@ -17,10 +17,7 @@ import (
 // what they leave out. Live thinking tails its painted rows; command output
 // tails its lines as they stream, in memory bounded by the tail.
 const (
-	OutputTailLines = activitymodel.SummaryLines
 	OutputTailBytes = activitymodel.SummaryLineBytes // Per line, before sanitizing.
-	// A burst rolls through at most this many of its latest lines.
-	OutputPendingLines = 64
 )
 
 // BlankRow reports a painted row without text: a paragraph gap or an empty
@@ -106,99 +103,6 @@ func UnderlineEdit(text string) string {
 	}
 	out.WriteString("\x1b[24m")
 	return out.String()
-}
-
-// OutputTail keeps the display tail of command output as it arrives, in
-// memory bounded by the tail regardless of output size. A carriage return
-// starts its line over, as a terminal redraws a progress line. Complete lines
-// wait until revealed, so a burst can scroll through rather than jump.
-type OutputTail struct {
-	buffer  activitymodel.LineBuffer
-	lines   []outputLine // Last revealed non-blank complete lines, sanitized.
-	pending []outputLine // Complete lines awaiting a reveal, oldest first.
-	count   int          // Lines before the current line.
-}
-
-type outputLine struct {
-	index int
-	text  string
-}
-
-func (t *OutputTail) Write(output string) {
-	t.buffer.Write(output, OutputTailBytes, t.endLine)
-}
-
-func (t *OutputTail) endLine() {
-	if text := outputText(t.buffer.Line); text != "" {
-		t.pending = append(t.pending, outputLine{t.count, text})
-		if len(t.pending) > OutputPendingLines {
-			t.pending = slices.Delete(t.pending, 0, 1)
-		}
-	}
-	t.count++
-	t.buffer.Line = t.buffer.Line[:0]
-}
-
-// Pending counts complete lines awaiting a reveal.
-func (t *OutputTail) Pending() int {
-	return len(t.pending)
-}
-
-// VisibleThrough is the source-line boundary revealed so far. Once the
-// backlog is empty it includes the unfinished line, just as Lines does.
-func (t *OutputTail) VisibleThrough() int {
-	if len(t.pending) == 0 {
-		return t.count + 1
-	}
-	if len(t.lines) == 0 {
-		return 0
-	}
-	return t.lines[len(t.lines)-1].index + 1
-}
-
-// Reveal shows up to n pending lines, oldest first, and reports whether it
-// showed any.
-func (t *OutputTail) Reveal(n int) bool {
-	n = min(n, len(t.pending))
-	for _, line := range t.pending[:n] {
-		t.lines = append(t.lines, line)
-		if len(t.lines) > OutputTailLines {
-			t.lines = slices.Delete(t.lines, 0, 1)
-		}
-	}
-	t.pending = slices.Delete(t.pending, 0, n)
-	return n > 0
-}
-
-// Roll reveals one frame's share of pending lines: a quarter of the backlog,
-// at least one. A burst scrolls through in a few hundred milliseconds at the
-// frame rate, while steady output stays within a few lines of live.
-func (t *OutputTail) Roll() bool {
-	return t.Reveal((len(t.pending) + 3) / 4)
-}
-
-// Flush reveals every pending line at once, for output with nothing to watch
-// roll by.
-func (t *OutputTail) Flush() bool {
-	return t.Reveal(len(t.pending))
-}
-
-// Lines is the last revealed non-blank lines, then an unfinished one once
-// nothing is pending, and the count of lines before the first of them.
-func (t *OutputTail) Lines() ([]string, int) {
-	lines := t.lines
-	if text := outputText(t.buffer.Line); text != "" && len(t.pending) == 0 {
-		lines = append(slices.Clip(lines), outputLine{t.count, text})
-	}
-	lines = lines[max(0, len(lines)-OutputTailLines):]
-	if len(lines) == 0 {
-		return nil, 0
-	}
-	tail := make([]string, len(lines))
-	for i, line := range lines {
-		tail[i] = line.text
-	}
-	return tail, lines[0].index
 }
 
 // outputText sanitizes one bounded line; blank lines carry nothing.

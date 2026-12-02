@@ -30,7 +30,7 @@ func (c *nativeClient) readStream(connection nativeSessionConnection) {
 }
 
 func (c *nativeClient) clientForConnection(connection nativeSessionConnection) *nativeClient {
-	terminal, _ := c.renderer.views.NewAttachment(c.renderer.terminal.Transcript.Painter.Theme)
+	terminal := c.renderer.views.NewAttachment(c.renderer.terminal.Transcript.Painter.Theme)
 	terminal.Faint = c.renderer.terminal.Faint
 	terminal.Frame.Clipboard = c.renderer.terminal.Frame.Clipboard
 	terminal.Width, terminal.Height = c.renderer.terminal.Width, c.renderer.terminal.Height

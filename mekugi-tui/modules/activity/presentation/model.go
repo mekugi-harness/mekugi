@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/inference"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/observation"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 )
@@ -15,7 +14,6 @@ type Source interface{ ActivityFacts() Facts }
 type Facts struct {
 	Images                                                []string `json:"Images,omitzero"` // Explicitly bound image sources; public projection uses opaque identities.
 	Retained                                              bool     // Bounded projections retired explicitly by their source owner.
-	TextRef                                               observation.ItemRef
 	Seq                                                   uint64
 	Agent, Kind, Text, Outcome                            string
 	Observed                                              time.Time

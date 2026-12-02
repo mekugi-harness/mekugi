@@ -44,7 +44,7 @@
   };
 
   const threadName = (s: Listed) =>
-    s.title || (s.workspace ? basename(s.workspace) : undefined) || s.thread || "New thread";
+    s.title || (s.workspace ? basename(s.workspace) : undefined) || s.id || "New thread";
 
   function startMachine(machine?: Machine) {
     select(

@@ -323,10 +323,6 @@ fn read_rpc_loop<R: Read>(reader: R, tx: &mpsc::SyncSender<RpcEvent>) {
     }
 }
 
-pub(crate) fn configure_process_group(cmd: &mut Command, _dedicated_process: bool) {
-    crate::common::configure_new_process_group(cmd);
-}
-
 pub(crate) fn retire_child(child: &mut Child, _dedicated_process: bool) {
     crate::common::retire_child_process_group(child);
 }
@@ -535,7 +531,7 @@ pub(crate) fn run_lsp(
             .env("RUSTUP_AUTO_INSTALL", "0")
             .env("RUSTUP", &rust_cfg.rustup);
     }
-    configure_process_group(&mut cmd, dedicated_process);
+    crate::common::configure_new_process_group(&mut cmd);
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -975,7 +971,7 @@ fn check_goflags_allows_tag_inference(
     if let Some(p) = path_override {
         cmd.env("PATH", p);
     }
-    configure_process_group(&mut cmd, dedicated_process);
+    crate::common::configure_new_process_group(&mut cmd);
     let Ok(mut child) = cmd.spawn() else {
         return false;
     };

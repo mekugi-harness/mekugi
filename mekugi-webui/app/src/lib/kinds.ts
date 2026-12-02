@@ -2,7 +2,7 @@ import type { Entry, Value } from "./protocol";
 
 // Tool verbs fall into three families that carry the transcript's colour:
 // commands that run, reads that inspect, and writes that change the workspace.
-export type Family = "run" | "read" | "write" | "fail";
+type Family = "run" | "read" | "write" | "fail";
 
 const families: Record<string, Family> = {
   run: "run",
@@ -96,12 +96,10 @@ export function isEditEntry(entry: Entry): boolean {
   const values = entry.values;
   if (!values?.length) return false;
   if (entry.outcome === "error" || values.some(failed)) return false;
-  return values.every((value) => {
-    const verb = (value.verb ?? "").toLowerCase();
-    if (editVerbs.has(verb)) return true;
-    if (value.sources?.includes("apply_patch")) return true;
-    return false;
-  });
+  return values.every(
+    (value) =>
+      editVerbs.has((value.verb ?? "").toLowerCase()) || !!value.sources?.includes("apply_patch"),
+  );
 }
 
 export function editEntryPaths(entry: Entry): string[] {

@@ -227,7 +227,6 @@ type NativeEffect struct {
 	Clipboard    *string
 	Selection    *NativeSelection
 	Presentation *NativePresentationEffect
-	Deliveries   []sessionpresentation.ActivityDelivery
 	Notification *NativeDesktopNotification
 }
 

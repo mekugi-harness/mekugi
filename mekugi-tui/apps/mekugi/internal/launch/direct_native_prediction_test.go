@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
@@ -44,11 +43,8 @@ func TestDirectNativeTerminalPrediction(t *testing.T) {
 	}
 	defer conn.Close()
 
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	t.Cleanup(func() { _ = terminal.Diff.Close() })
 	terminal.Width, terminal.Height = 88, 20
 	client := &nativeClient{connection: conn, renderer: nativeClientRenderer{terminal: terminal, views: views}}

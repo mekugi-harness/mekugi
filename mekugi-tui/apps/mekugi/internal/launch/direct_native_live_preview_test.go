@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 )
@@ -28,11 +28,8 @@ func TestDirectNativeLivePreviewFollowsDisplayedThread(t *testing.T) {
 		return ev.Frame.View.Main.ID == "thr-main" && ev.Frame.Family != nil
 	})
 
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	terminal.Width, terminal.Height = 120, 40
 	renderer := nativeClientRenderer{terminal: terminal, views: views}
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)

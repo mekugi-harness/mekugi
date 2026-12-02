@@ -1,4 +1,4 @@
-use crate::secret::SecretString;
+use crate::SecretString;
 use serde::Deserialize;
 use serde::Serialize;
 use std::time::Duration;

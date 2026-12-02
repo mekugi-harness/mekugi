@@ -8,6 +8,7 @@ pub use startup::shell_startup_script;
 
 pub mod bash;
 pub(crate) mod command_safety;
+pub mod git_argv;
 pub mod parse_command;
 pub mod powershell;
 

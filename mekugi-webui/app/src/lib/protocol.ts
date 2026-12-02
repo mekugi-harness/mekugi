@@ -1,80 +1,12 @@
 // Native app-server protocol types reused from codex-rs/app-server-protocol/schema/typescript
 // plus lightweight UI projection types for the WebUI components.
 
-export type { ClientInfo } from "@codex-protocol/ClientInfo";
-export type { ClientNotification } from "@codex-protocol/ClientNotification";
-export type { InitializeCapabilities } from "@codex-protocol/InitializeCapabilities";
-export type { InitializeParams } from "@codex-protocol/InitializeParams";
-export type { InitializeResponse } from "@codex-protocol/InitializeResponse";
-export type { ReasoningEffort } from "@codex-protocol/ReasoningEffort";
-export type { RequestId } from "@codex-protocol/RequestId";
-export type { ServerNotification } from "@codex-protocol/ServerNotification";
-
-import type { ServerRequest as NativeServerRequest } from "@codex-protocol/ServerRequest";
-import type { AdditionalPermissionProfile } from "@codex-protocol/v2/AdditionalPermissionProfile";
-import type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/CommandExecutionApprovalDecision";
-
-export type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/CommandExecutionApprovalDecision";
-export type { CommandExecutionChangesUpdatedNotification } from "@codex-protocol/v2/CommandExecutionChangesUpdatedNotification";
-export type { CommandExecutionRequestApprovalParams } from "@codex-protocol/v2/CommandExecutionRequestApprovalParams";
-export type { CommandExecutionRequestApprovalResponse } from "@codex-protocol/v2/CommandExecutionRequestApprovalResponse";
-export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
-export type { FileChangeApprovalDecision } from "@codex-protocol/v2/FileChangeApprovalDecision";
-export type { FileChangeRequestApprovalParams } from "@codex-protocol/v2/FileChangeRequestApprovalParams";
-export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";
-export type { FileUpdateChange } from "@codex-protocol/v2/FileUpdateChange";
-export type { HookRunSummary } from "@codex-protocol/v2/HookRunSummary";
-export type { Model } from "@codex-protocol/v2/Model";
-export type { ModelListParams } from "@codex-protocol/v2/ModelListParams";
-export type { ModelListResponse } from "@codex-protocol/v2/ModelListResponse";
-export type { PermissionProfileListResponse } from "@codex-protocol/v2/PermissionProfileListResponse";
-export type { QueuedSubmission } from "@codex-protocol/v2/QueuedSubmission";
-export type { ShellGuardApprovalDecision } from "@codex-protocol/v2/ShellGuardApprovalDecision";
-export type { ShellGuardRequestApprovalParams } from "@codex-protocol/v2/ShellGuardRequestApprovalParams";
-export type { ShellGuardRequestApprovalResponse } from "@codex-protocol/v2/ShellGuardRequestApprovalResponse";
-export type { SkillsListParams } from "@codex-protocol/v2/SkillsListParams";
-export type { SkillsListResponse } from "@codex-protocol/v2/SkillsListResponse";
-export type { ThreadArchiveParams } from "@codex-protocol/v2/ThreadArchiveParams";
-export type { ThreadChangeFileDiff } from "@codex-protocol/v2/ThreadChangeFileDiff";
-export type { ThreadChangeOrigin } from "@codex-protocol/v2/ThreadChangeOrigin";
-export type { ThreadChangesLiveResponse } from "@codex-protocol/v2/ThreadChangesLiveResponse";
-export type { ThreadChangesReadParams } from "@codex-protocol/v2/ThreadChangesReadParams";
-export type { ThreadChangesReadResponse } from "@codex-protocol/v2/ThreadChangesReadResponse";
-export type { ThreadFileSearchResponse } from "@codex-protocol/v2/ThreadFileSearchResponse";
-export type { ThreadForkParams } from "@codex-protocol/v2/ThreadForkParams";
-export type { ThreadForkResponse } from "@codex-protocol/v2/ThreadForkResponse";
-export type { ThreadItem } from "@codex-protocol/v2/ThreadItem";
-export type { ThreadListParams } from "@codex-protocol/v2/ThreadListParams";
-export type { ThreadListResponse } from "@codex-protocol/v2/ThreadListResponse";
-export type { ThreadPresetsListResponse } from "@codex-protocol/v2/ThreadPresetsListResponse";
-export type { ThreadPresetWriteParams } from "@codex-protocol/v2/ThreadPresetWriteParams";
-export type { ThreadPresetWriteResponse } from "@codex-protocol/v2/ThreadPresetWriteResponse";
-export type { ThreadReadParams } from "@codex-protocol/v2/ThreadReadParams";
-export type { ThreadReadResponse } from "@codex-protocol/v2/ThreadReadResponse";
-export type { ThreadResumeParams } from "@codex-protocol/v2/ThreadResumeParams";
-export type { ThreadRevertParams } from "@codex-protocol/v2/ThreadRevertParams";
-export type { ThreadRevertResponse } from "@codex-protocol/v2/ThreadRevertResponse";
-export type { ThreadSetNameParams } from "@codex-protocol/v2/ThreadSetNameParams";
-export type { ThreadSettings } from "@codex-protocol/v2/ThreadSettings";
-export type { ThreadStartParams } from "@codex-protocol/v2/ThreadStartParams";
-export type { ThreadStatus } from "@codex-protocol/v2/ThreadStatus";
-export type { ThreadSubtreeListParams } from "@codex-protocol/v2/ThreadSubtreeListParams";
-export type { ThreadTokenUsage } from "@codex-protocol/v2/ThreadTokenUsage";
-export type { ToolRequestUserInputAnswer } from "@codex-protocol/v2/ToolRequestUserInputAnswer";
-export type { ToolRequestUserInputOption } from "@codex-protocol/v2/ToolRequestUserInputOption";
-export type { ToolRequestUserInputParams } from "@codex-protocol/v2/ToolRequestUserInputParams";
-export type { ToolRequestUserInputQuestion } from "@codex-protocol/v2/ToolRequestUserInputQuestion";
-export type { ToolRequestUserInputResponse } from "@codex-protocol/v2/ToolRequestUserInputResponse";
-export type { Turn } from "@codex-protocol/v2/Turn";
-export type { TurnInterruptParams } from "@codex-protocol/v2/TurnInterruptParams";
-export type { TurnStartParams } from "@codex-protocol/v2/TurnStartParams";
-export type { TurnStartResponse } from "@codex-protocol/v2/TurnStartResponse";
-export type { TurnsPage } from "@codex-protocol/v2/TurnsPage";
-export type { UserInput } from "@codex-protocol/v2/UserInput";
-
 import type { ReasoningEffort } from "@codex-protocol/ReasoningEffort";
 import type { RequestId } from "@codex-protocol/RequestId";
+import type { ServerRequest as NativeServerRequest } from "@codex-protocol/ServerRequest";
 import type { ActivePermissionProfile } from "@codex-protocol/v2/ActivePermissionProfile";
+import type { AdditionalPermissionProfile } from "@codex-protocol/v2/AdditionalPermissionProfile";
+import type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/CommandExecutionApprovalDecision";
 import type { QueuedSubmission } from "@codex-protocol/v2/QueuedSubmission";
 import type { Thread as StableThread } from "@codex-protocol/v2/Thread";
 import type { ThreadExtra } from "@codex-protocol/v2/ThreadExtra";
@@ -85,6 +17,52 @@ import type { Turn } from "@codex-protocol/v2/Turn";
 import type { TurnSteerParams as StableTurnSteerParams } from "@codex-protocol/v2/TurnSteerParams";
 import type { TurnsPage } from "@codex-protocol/v2/TurnsPage";
 import type { UserInput } from "@codex-protocol/v2/UserInput";
+
+export type { ClientNotification } from "@codex-protocol/ClientNotification";
+export type { InitializeParams } from "@codex-protocol/InitializeParams";
+export type { InitializeResponse } from "@codex-protocol/InitializeResponse";
+export type { ServerNotification } from "@codex-protocol/ServerNotification";
+export type { CommandExecutionChangesUpdatedNotification } from "@codex-protocol/v2/CommandExecutionChangesUpdatedNotification";
+export type { CommandExecutionRequestApprovalResponse } from "@codex-protocol/v2/CommandExecutionRequestApprovalResponse";
+export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
+export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";
+export type { FileUpdateChange } from "@codex-protocol/v2/FileUpdateChange";
+export type { HookRunSummary } from "@codex-protocol/v2/HookRunSummary";
+export type { Model } from "@codex-protocol/v2/Model";
+export type { ModelListResponse } from "@codex-protocol/v2/ModelListResponse";
+export type { PermissionProfileListResponse } from "@codex-protocol/v2/PermissionProfileListResponse";
+export type { ShellGuardRequestApprovalResponse } from "@codex-protocol/v2/ShellGuardRequestApprovalResponse";
+export type { SkillsListResponse } from "@codex-protocol/v2/SkillsListResponse";
+export type { ThreadChangeFileDiff } from "@codex-protocol/v2/ThreadChangeFileDiff";
+export type { ThreadChangesReadResponse } from "@codex-protocol/v2/ThreadChangesReadResponse";
+export type { ThreadFileSearchResponse } from "@codex-protocol/v2/ThreadFileSearchResponse";
+export type { ThreadForkResponse } from "@codex-protocol/v2/ThreadForkResponse";
+export type { ThreadListParams } from "@codex-protocol/v2/ThreadListParams";
+export type { ThreadListResponse } from "@codex-protocol/v2/ThreadListResponse";
+export type { ThreadPresetsListResponse } from "@codex-protocol/v2/ThreadPresetsListResponse";
+export type { ThreadPresetWriteParams } from "@codex-protocol/v2/ThreadPresetWriteParams";
+export type { ThreadPresetWriteResponse } from "@codex-protocol/v2/ThreadPresetWriteResponse";
+export type { ThreadReadResponse } from "@codex-protocol/v2/ThreadReadResponse";
+export type { ThreadRevertResponse } from "@codex-protocol/v2/ThreadRevertResponse";
+export type { ThreadSetNameParams } from "@codex-protocol/v2/ThreadSetNameParams";
+export type { ThreadSettings } from "@codex-protocol/v2/ThreadSettings";
+export type { ThreadStartParams } from "@codex-protocol/v2/ThreadStartParams";
+export type { ThreadStatus } from "@codex-protocol/v2/ThreadStatus";
+export type { ThreadTokenUsage } from "@codex-protocol/v2/ThreadTokenUsage";
+export type { ToolRequestUserInputOption } from "@codex-protocol/v2/ToolRequestUserInputOption";
+export type { ToolRequestUserInputResponse } from "@codex-protocol/v2/ToolRequestUserInputResponse";
+export type { TurnInterruptParams } from "@codex-protocol/v2/TurnInterruptParams";
+export type { TurnStartParams } from "@codex-protocol/v2/TurnStartParams";
+export type { TurnStartResponse } from "@codex-protocol/v2/TurnStartResponse";
+export type {
+  QueuedSubmission,
+  ReasoningEffort,
+  RequestId,
+  ThreadItem,
+  Turn,
+  TurnsPage,
+  UserInput,
+};
 
 export const protocolVersion = "9" as const;
 export const subprotocol = "mekugi.control.v9" as const;
@@ -114,7 +92,8 @@ export type BackgroundTerminalsPage = {
   nextCursor: string | null;
 };
 
-// Methods admitted by codex-rs/app-server/src/message_processor.rs (is_allowed_for_remote_human).
+// WebUI RPC methods admitted by codex-rs/app-server/src/message_processor.rs
+// (is_allowed_for_remote_human).
 export type RemoteHumanMethod =
   | "initialize"
   | "model/list"
@@ -122,17 +101,13 @@ export type RemoteHumanMethod =
   | "skills/list"
   | "featureUse/read"
   | "server/diagnostics"
-  | "review/start"
   | "turn/start"
   | "turn/steer"
   | "turn/interrupt"
-  | "turn/settings/update"
   | "thread/start"
   | "thread/resume"
   | "thread/fork"
   | "thread/archive"
-  | "thread/unarchive"
-  | "thread/delete"
   | "thread/unsubscribe"
   | "thread/name/set"
   | "thread/presets/list"
@@ -144,7 +119,6 @@ export type RemoteHumanMethod =
   | "thread/queue/delete"
   | "thread/settings/update"
   | "thread/compact/start"
-  | "thread/compact/cancel"
   | "thread/shellCommand"
   | "thread/backgroundTerminals/list"
   | "thread/backgroundTerminals/terminate"
@@ -152,15 +126,11 @@ export type RemoteHumanMethod =
   | "thread/revert/preview"
   | "thread/prediction/request"
   | "thread/list"
-  | "thread/inspect"
   | "thread/subtree/list"
-  | "thread/changes/live"
   | "thread/changes/read"
   | "thread/files/search"
   | "thread/read"
-  | "thread/turns/list"
-  | "thread/items/list"
-  | "thread/items/read";
+  | "thread/turns/list";
 
 // Experimental native RPC payloads whose Rust definitions are gated behind experimentalApi.
 type CommandApprovalRequest = Extract<
@@ -250,9 +220,7 @@ export type Status = {
 };
 
 export type Listed = {
-  parentThread?: string;
-  id?: string;
-  thread?: string;
+  id: string;
   title?: string;
   workspace?: string;
   started?: number;
@@ -508,36 +476,19 @@ export type ReviewFile = {
   Path?: string;
   BeforePath?: string;
   AfterPath?: string;
-  CopyFrom?: string;
   Action?: string;
-  Source?: string;
   Diff: string;
   Binary?: boolean;
-  Directory?: boolean;
-  Link?: boolean;
   Incomplete?: string;
   Added?: number;
   Removed?: number;
-  Origin?: string;
-  OriginNote?: string;
-  Scope?: string;
-};
-
-export type Chunk = Origin & {
-  Key: string;
-  Status: string;
-  Stream: string;
-  Workspace: string;
-  CaptureOrder: number;
-  Review: ReviewFile;
-  Highlighted: boolean;
 };
 
 export type ReviewedFile = {
   key: string;
   path: string;
   status?: string;
-  chunks: Array<Chunk>;
+  diff: ReviewFile;
   origins: Array<Origin>;
   counts: Counts;
 };
@@ -552,10 +503,8 @@ export type SavedReview = {
   caller: string;
   fileCount: number;
   filePaths?: Array<string>;
-  revision: number;
   workspace: string;
   coverage: string;
-  failure?: string;
   callers: Array<CallerReview>;
   counts: {
     Callers: Record<string, Counts>;
@@ -615,10 +564,7 @@ export type Question = {
   id: string;
   header?: string;
   question: string;
-  text: string;
-  isOther?: boolean;
   isSecret?: boolean;
-  secret?: boolean;
   options?: Array<QuestionOption>;
 };
 
@@ -635,26 +581,6 @@ export type QuestionCall = {
 export type Prompts = {
   questions: Array<QuestionCall>;
   approvals: Array<Approval>;
-};
-
-export type StartModel = {
-  id: string;
-  label: string;
-  efforts: Array<string>;
-  defaultEffort?: string;
-  serviceTiers?: Array<string>;
-  defaultServiceTier?: string;
-};
-
-export type ModelGroup = {
-  label: string;
-  models: Array<StartModel>;
-};
-
-export type StartOptions = {
-  models: Array<ModelGroup>;
-  defaultModel: string;
-  note?: string;
 };
 
 export type Start = {

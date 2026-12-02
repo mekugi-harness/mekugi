@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	launchoptions "github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch/options"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
@@ -44,10 +43,7 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 		return err
 	}
 	options = options.ResolveFeatures(settings.Features)
-	views, err := composition.NativeRenderer(options.ChildReplySummary)
-	if err != nil {
-		return err
-	}
+	views := terminalsession.Views{ChildReplySummary: options.ChildReplySummary}
 	faint, err := terminalui.SupportsFaint(ctx, options.ANSIFaint)
 	if err != nil {
 		return err
@@ -75,7 +71,7 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 		return err
 	}
 	defer connection.Close()
-	terminal, _ := views.NewAttachment(diffrender.EnvironmentTheme(os.Getenv("COLORFGBG")))
+	terminal := views.NewAttachment(diffrender.EnvironmentTheme(os.Getenv("COLORFGBG")))
 	terminal.Faint = faint
 	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor), notice: staleNotice}
 	err = c.run(ctx, stdin, stdout)
@@ -168,7 +164,6 @@ type nativeClient struct {
 	unknown                []nativeUnknownInput
 	notice                 string
 	feedback               noticepresentation.Model
-	streams                terminalsession.Streams
 	notifications          nativeNotifications
 	preferences            terminalsession.PreferenceEncoder
 	preferenceState        terminalsession.Preferences

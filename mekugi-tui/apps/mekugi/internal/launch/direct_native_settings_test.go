@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/composition"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
@@ -371,11 +370,8 @@ func TestDirectNativeSaveDraftIsUpHistoryOnNextAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	views, err := composition.NativeRenderer(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal, _ := views.NewAttachment(diffrender.DarkTheme)
+	views := terminalsession.Views{ChildReplySummary: false}
+	terminal := views.NewAttachment(diffrender.DarkTheme)
 	client = &nativeClient{connection: conn, renderer: nativeClientRenderer{terminal: terminal, views: views}}
 	client.accept(awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool { return len(event.Frame.Facts.History) == 1 }))
 	if text := client.editor("main").Text; text != "" {

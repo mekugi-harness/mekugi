@@ -2291,6 +2291,7 @@ name = "codex-change-history"
 version = "0.172.0"
 dependencies = [
  "codex-shell-command",
+ "codex-utils-absolute-path",
  "diffy 0.4.2",
  "pretty_assertions",
  "serde",
@@ -2894,6 +2895,8 @@ name = "codex-exec-track"
 version = "0.172.0"
 dependencies = [
  "codex-change-history",
+ "codex-shell-command",
+ "codex-utils-absolute-path",
  "ctor 0.6.3",
  "libc",
  "pretty_assertions",
@@ -3526,6 +3529,10 @@ name = "codex-mekugi-tools"
 version = "0.172.0"
 dependencies = [
  "codex-change-history",
+ "codex-utils-absolute-path",
+ "codex-utils-path-uri",
+ "codex-utils-pty",
+ "codex-utils-string",
  "libc",
  "pretty_assertions",
  "pulldown-cmark",
@@ -3542,7 +3549,6 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
- "url",
  "which 8.0.0",
 ]
 
@@ -4200,7 +4206,9 @@ dependencies = [
 name = "codex-shell-guard"
 version = "0.172.0"
 dependencies = [
+ "codex-shell-command",
  "codex-uds",
+ "codex-utils-redacted-string",
  "libc",
  "pretty_assertions",
  "serde",
@@ -4644,6 +4652,7 @@ version = "0.172.0"
 dependencies = [
  "schemars 0.8.22",
  "serde",
+ "zeroize",
 ]
 
 [[package]]

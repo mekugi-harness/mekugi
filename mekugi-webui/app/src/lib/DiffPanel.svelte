@@ -324,9 +324,7 @@
                     </ul>
                   {/if}
                   {#if ready}
-                    {#each file.chunks as chunk (chunk.Key)}
-                      <DiffView file={chunk.Review} workspace={review?.workspace ?? ""} {wrap} />
-                    {/each}
+                    <DiffView file={file.diff} workspace={review?.workspace ?? ""} {wrap} />
                   {:else}
                     <div
                       class="mt-1.5 grid gap-1.5 rounded-card bg-raised p-3"

@@ -15,7 +15,7 @@
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
-  import type { Start, StartOptions } from "./protocol";
+  import type { Model, Start } from "./protocol";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
   import * as InputGroup from "./ui/input-group";
@@ -34,10 +34,10 @@
     machine: Machine;
     onopened: (machine: string, initial: InitialInput) => void;
   } = $props();
-  // The latest acquisition of a machine's start options. A failure keeps its
+  // The latest acquisition of a machine's models. A failure keeps its
   // machine identity, so only Retry reads again; a superseded read is dropped.
-  let acquired = $state.raw<{ machine: string; options?: StartOptions; error?: string }>();
-  const options = $derived(acquired?.machine === machine.id ? acquired.options : undefined);
+  let acquired = $state.raw<{ machine: string; models?: Model[]; error?: string }>();
+  const models = $derived(acquired?.machine === machine.id ? acquired.models : undefined);
   const loadError = $derived(acquired?.machine === machine.id ? acquired.error : undefined);
   const workspaces = $derived.by(() => {
     const paths = new Set<string>();
@@ -61,8 +61,11 @@
   let tray = $state<ReturnType<typeof Attachments>>();
   let disposed = false;
   const touch = matchMedia("(pointer: coarse)").matches;
-  const chosen = $derived(
-    options?.models.flatMap((group) => group.models).find((choice) => choice.id === model),
+  const modelId = (m: Model) => m.id || m.model;
+  const modelLabel = (m: Model) => m.displayName || m.model || m.id;
+  const chosen = $derived(models?.find((choice) => modelId(choice) === model));
+  const chosenEfforts = $derived(
+    chosen?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
   );
   const connected = $derived(machine.connection === "open");
   const busy = $derived(!!controller);
@@ -91,8 +94,8 @@
       acquired = { ...acquisition, error: result.error };
       return;
     }
-    acquired = { ...acquisition, options: result.options };
-    model = result.options.defaultModel;
+    acquired = { ...acquisition, models: result.models };
+    model = result.defaultModel;
     effort = "";
   }
 
@@ -103,7 +106,7 @@
     error = undefined;
     const target = machine;
     try {
-      if (!options) throw new Error(`Wait for ${target.label}'s workspaces and models.`);
+      if (!models) throw new Error(`Wait for ${target.label}'s workspaces and models.`);
       if (!text.trim() && !activeItems.length)
         throw new Error("Write a first message or attach something.");
       const submitted = submissionAttachments(text, items);
@@ -224,7 +227,7 @@
     connected &&
       !busy &&
       !tray?.checkingPath() &&
-      !!options &&
+      !!models &&
       !!workspace.trim() &&
       (!!text.trim() || !!activeItems.length),
   );
@@ -316,7 +319,7 @@
           disabled={busy}
           onchange={select}
         />
-        {#if options}
+        {#if models}
           <!-- A path shows its folder name; the list and title show it whole. -->
           <Picker
             class="max-sm:order-first max-sm:basis-full"
@@ -342,14 +345,21 @@
             class="max-sm:flex-1"
             label="Model"
             bind:value={model}
-            groups={options.models.map((group) => ({
-              label: group.label,
-              choices: group.models.map((choice) => ({ value: choice.id, label: choice.label })),
-            }))}
+            groups={models.length
+              ? [
+                  {
+                    label: "Models",
+                    choices: models.map((choice) => ({
+                      value: modelId(choice),
+                      label: modelLabel(choice),
+                    })),
+                  },
+                ]
+              : []}
             disabled={busy}
             onchange={() => (effort = "")}
           />
-          {#if chosen?.efforts.length}
+          {#if chosenEfforts.length}
             <Picker
               class="max-sm:flex-1"
               label="Reasoning effort"
@@ -359,12 +369,12 @@
                   choices: [
                     {
                       value: "",
-                      label: chosen.defaultEffort
-                        ? `${chosen.defaultEffort} (default)`
+                      label: chosen?.defaultReasoningEffort
+                        ? `${chosen.defaultReasoningEffort} (default)`
                         : "Default effort",
                     },
-                    ...chosen.efforts
-                      .filter((value) => value !== chosen.defaultEffort)
+                    ...chosenEfforts
+                      .filter((value) => value !== chosen?.defaultReasoningEffort)
                       .map((value) => ({ value, label: value })),
                   ],
                 },
@@ -398,8 +408,7 @@
       {:else if loadError}<p class="text-negative">
           {loadError}
           <button type="button" class="underline" onclick={() => load(machine)}>Retry</button>
-        </p>
-      {:else if options?.note}<p class="text-muted">{options.note}</p>{/if}
+        </p>{/if}
     </div>
   </div>
 </section>

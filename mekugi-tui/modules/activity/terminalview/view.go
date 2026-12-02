@@ -11,7 +11,6 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/observation"
 	activitypresentation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
@@ -54,8 +53,6 @@ type View struct {
 	outputCache     map[activitypresentation.OutputDemand]activitypresentation.OutputResult
 	outputDemands   []activitypresentation.OutputDemand
 	completed       map[uint64]time.Time
-	commandFrames   map[uint64]*heldCommandFrame
-	reasoningFrames map[observation.ItemRef]*reasoningFrame
 	collapsed       map[uint64]bool
 	Disclosure      Disclosure
 	Selected        string
@@ -767,8 +764,6 @@ func (v *View) SummaryBlocks(entries []activitypresentation.Entry) []Block {
 	var blocks []Block
 	var last activitypresentation.Entry
 	for i, entry := range entries {
-		entry = v.commandEntry(entry)
-		entry = v.reasoningEntry(entry)
 		last = entry
 		if entry.Suppressed {
 			continue

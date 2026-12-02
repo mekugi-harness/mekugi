@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/observation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
@@ -46,7 +45,7 @@ func (v *View) FreezeTranscript() *View {
 	frozen.ActiveDetail, frozen.ActiveDetailReveal = DetailTarget{}, false
 	frozen.runGeneration = 0
 	frozen.conversationItems, frozen.conversationOrdered, frozen.conversationHeld = nil, nil, nil
-	frozen.syntaxWindow, frozen.commandFrames, frozen.reasoningFrames = nil, nil, nil
+	frozen.syntaxWindow = nil
 	frozen.outputVersions, frozen.outputCache = maps.Clone(v.outputVersions), maps.Clone(v.outputCache)
 	frozen.completed, frozen.collapsed = maps.Clone(v.completed), maps.Clone(v.collapsed)
 	frozen.Paced, frozen.Passed, frozen.Events = maps.Clone(v.Paced), maps.Clone(v.Passed), maps.Clone(v.Events)
@@ -95,49 +94,12 @@ func (v *View) Update(publication *presentation.Publication, display Display) {
 	for _, entry := range v.entries {
 		previous[entry.Seq] = entry.Revision
 	}
-	overlay := len(v.commandFrames) > 0 || len(v.reasoningFrames) > 0
-	if overlay {
-		entries = slices.Clone(entries)
-	}
-	var seenText map[observation.ItemRef]bool
-	if len(v.reasoningFrames) > 0 {
-		seenText = make(map[observation.ItemRef]bool)
-	}
-	for i, entry := range entries {
-		frame := v.commandFrames[entry.Seq]
-		reasoning := v.reasoningFrames[entry.TextRef]
-		if reasoning != nil {
-			seenText[entry.TextRef] = true
-		}
-		v.updateCommandFrame(entry)
-		entry = v.commandEntry(entry)
-		entry = v.reasoningEntry(entry)
-		if overlay {
-			entries[i] = entry
-		}
+	for _, entry := range entries {
 		revision, exists := previous[entry.Seq]
-		if !exists || revision != entry.Revision || frame != nil && (frame.dirty || !frame.released.IsZero()) || reasoning != nil && reasoning.dirty {
+		if !exists || revision != entry.Revision {
 			v.observe(entry, !exists)
 		}
-		if reasoning != nil {
-			reasoning.dirty = false
-		}
-		if frame != nil {
-			if !frame.released.IsZero() {
-				if !entry.Completed.IsZero() && !v.collapsed[entry.Seq] {
-					v.completed[entry.Seq] = frame.released
-				}
-				delete(v.commandFrames, entry.Seq)
-			} else {
-				frame.dirty = false
-			}
-		}
 		delete(previous, entry.Seq)
-	}
-	for ref := range v.reasoningFrames {
-		if !seenText[ref] {
-			delete(v.reasoningFrames, ref)
-		}
 	}
 	for seq := range previous {
 		v.forget(seq)
@@ -243,7 +205,6 @@ func (v *View) observe(entry presentation.Entry, appended bool) {
 }
 
 func (v *View) forget(seq uint64) {
-	delete(v.commandFrames, seq)
 	delete(v.completed, seq)
 	delete(v.collapsed, seq)
 	delete(v.Passed, seq)

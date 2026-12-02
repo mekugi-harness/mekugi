@@ -87,7 +87,6 @@ func (d *Details) refreshDetails(id DetailID, requested []activity.DetailPage) (
 	}) {
 		return 0, false
 	}
-	details = activity.RefreshDetails(details, nil)
 
 	pages := make([]detailPage, len(details))
 	for i, detail := range details {

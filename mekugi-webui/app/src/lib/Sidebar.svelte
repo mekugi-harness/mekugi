@@ -29,7 +29,7 @@
   } = $props();
   let collapsed = $state<Record<string, boolean>>({});
   const name = (s: Listed) =>
-    s.title || (s.workspace ? basename(s.workspace) : undefined) || s.thread || "New thread";
+    s.title || (s.workspace ? basename(s.workspace) : undefined) || s.id || "New thread";
   function start(machine?: Machine) {
     select(
       machine?.id ??

@@ -138,7 +138,7 @@ function countDiffLines(
 
 export type { Connection } from "./transport";
 
-export interface Feed {
+interface Feed {
   attachment?: string;
   order: number[];
   entries: Record<number, Entry>;
@@ -146,7 +146,7 @@ export interface Feed {
   revision?: number;
 }
 
-export interface Gone {
+interface Gone {
   status: number;
   text: string;
 }
@@ -681,7 +681,7 @@ export function itemToEntry(
   }
 }
 
-export interface HookRecord {
+interface HookRecord {
   key: string;
   id: string;
   turnId: string | null;
@@ -696,7 +696,7 @@ export function hookRunToEntry(
   agent = "/root",
 ): Entry {
   const running = run.status === "running";
-  const failed = run.status === "failed" || run.status === "blocked" || run.status === "stopped";
+  const failed = isHookFailed(run);
   const sourceName = run.sourcePath ? run.sourcePath.split("/").at(-1) : undefined;
   const labelParts = [
     run.eventName,
@@ -903,7 +903,6 @@ export function buildFeed(
             id: q.id,
             header: q.header ?? undefined,
             question: q.question,
-            text: q.question,
             options: questionOptions(q.options),
           };
           unsettled.set(q.id, { question, summary: summaries[index], value });
@@ -1006,13 +1005,11 @@ function changeFileReview(file: ThreadChangeFileDiff): ReviewFile {
     Incomplete: file.coverageNotes?.join("; "),
     Added: file.additions,
     Removed: file.deletions,
-    Scope: file.scope,
   };
 }
 
 function changesToReview(
   response: ThreadChangesReadResponse,
-  revision: number,
   caller: string,
   callerName: (id: string) => string,
 ): SavedReview {
@@ -1036,20 +1033,7 @@ function changesToReview(
       key,
       path,
       status: file.status,
-      chunks: [
-        {
-          Key: key,
-          Status: file.status,
-          Stream: "saved",
-          Workspace: response.workspace ?? "",
-          CaptureOrder: 0,
-          Change: "",
-          Caller: "",
-          Source: "",
-          Highlighted: false,
-          Review: changeFileReview(file),
-        },
-      ],
+      diff: changeFileReview(file),
       origins: fileOrigins,
       counts: { Added: file.additions, Removed: file.deletions },
     };
@@ -1067,7 +1051,6 @@ function changesToReview(
     caller,
     fileCount: response.fileCount ?? files.length,
     filePaths,
-    revision,
     workspace: response.workspace ?? "",
     coverage: response.incomplete ? "Partial capture" : "",
     callers,
@@ -1770,9 +1753,7 @@ export class Stream {
         { signal },
       );
       if (signal.aborted || revision !== this.#reviewRevision) return;
-      const page = changesToReview(response, revision, current.caller, (thread) =>
-        this.#callerName(thread),
-      );
+      const page = changesToReview(response, current.caller, (thread) => this.#callerName(thread));
       const mergedPaths = Array.from(
         new Set([
           ...(current.filePaths ?? current.files.map((file) => file.path)),
@@ -1833,9 +1814,7 @@ export class Stream {
           : Promise.resolve(undefined),
       ]);
       if (signal.aborted || revision !== this.#reviewRevision) return;
-      const review = changesToReview(response, revision, caller, (thread) =>
-        this.#callerName(thread),
-      );
+      const review = changesToReview(response, caller, (thread) => this.#callerName(thread));
       if (!caller) {
         this.reviewOverview = {
           fileCount: review.fileCount,
@@ -1844,7 +1823,7 @@ export class Stream {
           counts: review.counts,
         };
       } else if (overviewResponse) {
-        const overview = changesToReview(overviewResponse, revision, "", (thread) =>
+        const overview = changesToReview(overviewResponse, "", (thread) =>
           this.#callerName(thread),
         );
         this.reviewOverview = {
