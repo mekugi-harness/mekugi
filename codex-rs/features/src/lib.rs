@@ -671,10 +671,12 @@ impl Features {
                 set.insert(spec.id);
             }
         }
-        Self {
+        let mut features = Self {
             enabled: set,
             legacy_usages: BTreeSet::new(),
-        }
+        };
+        features.normalize_dependencies();
+        features
     }
 
     pub fn enabled(&self, f: Feature) -> bool {

@@ -39,7 +39,6 @@ fn subagent_guidance_preserves_selected_role_and_attribution() {
     let configured = MultiAgentRoleInstructions::Configured("Configured role.".to_string());
     let composed = MultiAgentRoleInstructions::Composed {
         base: "Catalog role.".to_string(),
-        marked: true,
         omit_update_plan_instructions: false,
         max_concurrency: 2,
         wait_agent_enabled: false,

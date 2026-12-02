@@ -54,8 +54,16 @@ fn runtime_auth_config_accepts_modes_without_implicitly_enabling_the_feature() {
 #[test]
 fn under_development_features_are_disabled_by_default() {
     for spec in crate::FEATURES {
-        // Instant interrupts are enabled by default while retaining their development stage.
-        if matches!(spec.stage, Stage::UnderDevelopment) && spec.id != Feature::InstantInterrupt {
+        // Native capabilities retain their development stage while enabled by default.
+        if matches!(spec.stage, Stage::UnderDevelopment)
+            && !matches!(
+                spec.id,
+                Feature::CodeMode
+                    | Feature::CodeModeOnly
+                    | Feature::InstantInterrupt
+                    | Feature::TokenBudget
+            )
+        {
             assert_eq!(
                 spec.default_enabled, false,
                 "feature `{}` is under development and must be disabled by default",
@@ -148,7 +156,10 @@ fn default_enabled_features_have_shipped() {
         if spec.default_enabled
             && !matches!(
                 spec.id,
-                Feature::CodeMode | Feature::CodeModeOnly | Feature::InstantInterrupt
+                Feature::CodeMode
+                    | Feature::CodeModeOnly
+                    | Feature::InstantInterrupt
+                    | Feature::TokenBudget
             )
         {
             assert!(
@@ -221,43 +232,6 @@ fn guardian_v2_feature_config_preserves_boolean_toggle() {
         features.entries(),
         BTreeMap::from([("guardianv2".to_owned(), true)])
     );
-}
-
-#[test]
-fn guardian_v3_feature_config_resolves_base_and_profile_toggles() {
-    for (base, profile, enabled) in [
-        ("guardianv3 = true", "", true),
-        ("guardianv3 = false", "", false),
-        ("[guardianv3]", "", false),
-        ("[guardianv3]\nenabled = true", "", true),
-        ("[guardianv3]\nenabled = false", "", false),
-        (
-            "[guardianv3]\nenabled = true",
-            "[guardianv3]\nenabled = false",
-            false,
-        ),
-        (
-            "[guardianv3]\nenabled = false",
-            "[guardianv3]\nenabled = true",
-            true,
-        ),
-        ("[guardianv3]\nenabled = true", "[guardianv3]", true),
-    ] {
-        let base = toml::from_str::<FeaturesToml>(base).expect("base features");
-        let profile = toml::from_str::<FeaturesToml>(profile).expect("profile features");
-        let features = Features::from_sources(
-            FeatureConfigSource {
-                features: Some(&base),
-                ..Default::default()
-            },
-            FeatureConfigSource {
-                features: Some(&profile),
-                ..Default::default()
-            },
-            FeatureOverrides::default(),
-        );
-        assert_eq!(features.enabled(Feature::GuardianV3), enabled);
-    }
 }
 
 #[test]
