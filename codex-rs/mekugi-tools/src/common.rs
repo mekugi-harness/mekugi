@@ -143,7 +143,7 @@ pub fn configure_new_process_group(cmd: &mut Command) {
         use std::os::unix::process::CommandExt;
         unsafe {
             cmd.pre_exec(|| {
-                libc::setpgid(0, 0);
+                let _ = codex_utils_pty::process_group::set_process_group();
                 Ok(())
             });
         }
@@ -154,14 +154,11 @@ pub fn configure_new_process_group(cmd: &mut Command) {
 
 /// Send `SIGKILL` to the child's entire Unix process group (`kill(-pid, SIGKILL)`).
 pub fn kill_process_group(pid: i32) {
-    #[cfg(unix)]
-    if pid > 0 {
-        unsafe {
-            libc::kill(-pid, libc::SIGKILL);
-        }
+    if let Ok(pgid) = u32::try_from(pid)
+        && pgid > 0
+    {
+        let _ = codex_utils_pty::process_group::kill_process_group(pgid);
     }
-    #[cfg(not(unix))]
-    let _ = pid;
 }
 
 /// Kill the child's entire process group and reap the child process.

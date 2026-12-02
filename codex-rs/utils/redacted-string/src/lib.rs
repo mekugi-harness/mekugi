@@ -5,15 +5,31 @@ use serde::Serializer;
 use std::fmt;
 use std::ops::Deref;
 use std::ops::DerefMut;
+use zeroize::Zeroize;
 
-/// A string whose `Debug` output is redacted.
+/// A string whose `Debug` output is redacted and whose backing buffer is
+/// zeroed on drop.
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq, JsonSchema)]
 #[serde(transparent)]
 pub struct RedactedString(String);
 
 impl RedactedString {
-    pub fn into_inner(self) -> String {
-        self.0
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_inner(mut self) -> String {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Drop for RedactedString {
+    fn drop(&mut self) {
+        self.0.zeroize();
     }
 }
 

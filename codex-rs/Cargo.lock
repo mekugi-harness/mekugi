@@ -3526,6 +3526,9 @@ name = "codex-mekugi-tools"
 version = "0.172.0"
 dependencies = [
  "codex-change-history",
+ "codex-utils-path-uri",
+ "codex-utils-pty",
+ "codex-utils-string",
  "libc",
  "pretty_assertions",
  "pulldown-cmark",
@@ -3542,7 +3545,6 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
- "url",
  "which 8.0.0",
 ]
 
@@ -4201,6 +4203,7 @@ name = "codex-shell-guard"
 version = "0.172.0"
 dependencies = [
  "codex-uds",
+ "codex-utils-redacted-string",
  "libc",
  "pretty_assertions",
  "serde",
@@ -4644,6 +4647,7 @@ version = "0.172.0"
 dependencies = [
  "schemars 0.8.22",
  "serde",
+ "zeroize",
 ]
 
 [[package]]

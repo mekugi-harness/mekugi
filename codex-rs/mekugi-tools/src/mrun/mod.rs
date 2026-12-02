@@ -220,7 +220,7 @@ impl OutputWindow {
         };
         let mut text = to_valid_utf8_collapsed(trimmed);
         if let Some(budget) = token_budget {
-            let max_bytes = budget.saturating_mul(4);
+            let max_bytes = codex_utils_string::approx_bytes_for_tokens(budget);
             if text.len() > max_bytes {
                 self.omitted = true;
                 if max_bytes == 0 {
@@ -229,7 +229,7 @@ impl OutputWindow {
                     let start = text.ceil_char_boundary(text.len() - max_bytes);
                     text.drain(..start);
                 } else {
-                    let end = text.floor_char_boundary(max_bytes);
+                    let end = codex_utils_string::take_bytes_at_char_boundary(&text, max_bytes).len();
                     text.truncate(end);
                 }
             }
@@ -260,10 +260,6 @@ fn trim_utf8_boundary(bytes: &[u8], tail: bool) -> &[u8] {
         }
         &bytes[..end]
     }
-}
-
-fn approx_tokens(s: &str) -> usize {
-    s.len().div_ceil(4)
 }
 
 fn spawn_pipe_reader<R: Read + Send + 'static>(
@@ -477,7 +473,7 @@ mod tty_handoff {
         // POSIX async-signal-safe functions.
         unsafe {
             cmd.pre_exec(move || {
-                if libc::setpgid(0, 0) == 0
+                if codex_utils_pty::process_group::set_process_group().is_ok()
                     && let Some(tty_fd) = handoff_tty_fd
                 {
                     let mut block_set: libc::sigset_t = std::mem::zeroed();
@@ -637,7 +633,8 @@ pub fn execute(args: &[String]) -> ToolOutput {
                 budget / 2
             };
             let (sel_err, err_omitted) = err_window.finish(Some(err_budget));
-            let out_budget = budget.saturating_sub(approx_tokens(&sel_err));
+            let out_budget =
+                budget.saturating_sub(codex_utils_string::approx_token_count(&sel_err));
             let (sel_out, out_omitted) = out_window.finish(Some(out_budget));
             (sel_out, out_omitted, sel_err, err_omitted)
         } else {

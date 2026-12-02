@@ -6,7 +6,6 @@ pub mod broker;
 pub mod classifier;
 pub mod protocol;
 pub mod rewriter;
-pub mod secret;
 #[cfg(unix)]
 pub mod shim;
 
@@ -38,7 +37,7 @@ pub use rewriter::rewrite_script;
 pub use rewriter::rewrite_script_tree;
 pub use rewriter::static_word_value;
 pub use rewriter::static_word_value_with_expansion;
-pub use secret::SecretString;
+pub type SecretString = codex_utils_redacted_string::RedactedString;
 
 /// Stage guard-only aliases when an interactive session first uses its shell.
 #[cfg(unix)]

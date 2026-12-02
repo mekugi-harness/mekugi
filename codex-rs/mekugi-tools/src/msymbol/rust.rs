@@ -20,7 +20,6 @@ use super::SymbolQuery;
 use super::lsp::LspClient;
 use super::lsp::RpcEvent;
 use super::lsp::RustDiagnosticReport;
-use super::lsp::configure_process_group;
 use super::lsp::resolve_binary;
 use super::lsp::resolver_start_error;
 use super::lsp::retire_child;
@@ -114,7 +113,7 @@ fn run_prereq(
     if args.first().copied() == Some("-Z") {
         cmd.env("RUSTC_BOOTSTRAP", "1");
     }
-    configure_process_group(&mut cmd, dedicated_process);
+    crate::common::configure_new_process_group(&mut cmd);
 
     let mut child = cmd.spawn().map_err(|err| {
         format!(
