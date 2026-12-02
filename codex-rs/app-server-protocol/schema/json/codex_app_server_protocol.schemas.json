@@ -24183,6 +24183,24 @@
         ],
         "type": "object"
       },
+      "SourceReceipt": {
+        "description": "The transcript exposes source names and outcomes, never the framed bodies.",
+        "properties": {
+          "diagnostic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference"
+        ],
+        "type": "object"
+      },
       "SpendControlLimitSnapshot": {
         "properties": {
           "limit": {
@@ -26256,6 +26274,13 @@
               "output": {
                 "$ref": "#/definitions/v2/FunctionCallOutputBody"
               },
+              "sourceReceipts": {
+                "description": "Source receipts when this item carried host-acquired context.",
+                "items": {
+                  "$ref": "#/definitions/v2/SourceReceipt"
+                },
+                "type": "array"
+              },
               "type": {
                 "enum": [
                   "functionCallOutput"
@@ -26821,6 +26846,13 @@
               },
               "sender": {
                 "type": "string"
+              },
+              "sourceReceipts": {
+                "description": "Source receipts when this item carried host-acquired context.",
+                "items": {
+                  "$ref": "#/definitions/v2/SourceReceipt"
+                },
+                "type": "array"
               },
               "summary": {
                 "type": [

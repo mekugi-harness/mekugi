@@ -1934,6 +1934,24 @@
       ],
       "type": "object"
     },
+    "SourceReceipt": {
+      "description": "The transcript exposes source names and outcomes, never the framed bodies.",
+      "properties": {
+        "diagnostic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reference": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference"
+      ],
+      "type": "object"
+    },
     "SubAgentActivityKind": {
       "enum": [
         "started",
@@ -2535,6 +2553,13 @@
             "output": {
               "$ref": "#/definitions/FunctionCallOutputBody"
             },
+            "sourceReceipts": {
+              "description": "Source receipts when this item carried host-acquired context.",
+              "items": {
+                "$ref": "#/definitions/SourceReceipt"
+              },
+              "type": "array"
+            },
             "type": {
               "enum": [
                 "functionCallOutput"
@@ -3100,6 +3125,13 @@
             },
             "sender": {
               "type": "string"
+            },
+            "sourceReceipts": {
+              "description": "Source receipts when this item carried host-acquired context.",
+              "items": {
+                "$ref": "#/definitions/SourceReceipt"
+              },
+              "type": "array"
             },
             "summary": {
               "type": [
