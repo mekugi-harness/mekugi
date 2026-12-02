@@ -1,4 +1,5 @@
 use crate::classifier::remote;
+use crate::classifier::remote::gh;
 use crate::protocol::GuardKind;
 use crate::protocol::ShimRequest;
 use crate::protocol::VCS_TOOLS;
@@ -6,6 +7,13 @@ use crate::shim::ShimContext;
 use crate::shim::client::send_request;
 use crate::shim::paths::guard_environment;
 use crate::shim::paths::guard_paths;
+use std::ffi::OsString;
+use std::fs::File;
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::io::Seek;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -15,7 +23,7 @@ pub(crate) fn run_vcs(
     target: &str,
     argv0: &str,
     default_path: bool,
-    args: &[std::ffi::OsString],
+    args: &[OsString],
 ) -> i32 {
     let name = Path::new(target)
         .file_name()
@@ -56,7 +64,22 @@ pub(crate) fn run_vcs(
         Some(text.strip_suffix('\n').unwrap_or(&text).to_owned())
     };
 
-    if remote::writes(&argv, Some(&lookup)) {
+    let mut snapshot = None;
+    let guarded = if name == "gh" {
+        match gh::classify(&argv[1..]) {
+            gh::Action::Read => false,
+            gh::Action::Guarded => true,
+            gh::Action::File(query) => {
+                if args.iter().all(|arg| arg.to_str().is_some()) {
+                    snapshot = snapshot_query(query, args);
+                }
+                snapshot.is_none()
+            }
+        }
+    } else {
+        remote::writes(&argv, Some(&lookup))
+    };
+    if guarded {
         if args.iter().any(|arg| arg.to_str().is_none()) {
             eprintln!("mekugi: cannot request exact approval for non-UTF-8 arguments");
             return 1;
@@ -87,8 +110,58 @@ pub(crate) fn run_vcs(
     }
 
     let mut cmd = Command::new(&real);
-    cmd.arg0(argv0).args(args).env_clear().envs(environment);
+    cmd.arg0(argv0).env_clear().envs(environment);
+    if let Some((args, body)) = snapshot {
+        cmd.args(args).stdin(body);
+    } else {
+        cmd.args(args);
+    }
     let err = cmd.exec();
     eprintln!("{name}: {err}");
     126
 }
+
+fn snapshot_query(query: gh::FileQuery<'_>, args: &[OsString]) -> Option<(Vec<OsString>, File)> {
+    // Inspect the open file, not a prior path stat. A replacement FIFO must
+    // not block the shim before it can ask for approval.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(query.path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > gh::MAX_QUERY_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(gh::MAX_QUERY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > gh::MAX_QUERY_BYTES || !query.kind.is_read_only(&bytes) {
+        return None;
+    }
+
+    // gh must consume the validated bytes, not reopen the original pathname.
+    // Use its stdin forms without putting the query in the child argv.
+    let mut body = tempfile::tempfile().ok()?;
+    body.write_all(&bytes).ok()?;
+    body.rewind().ok()?;
+    let mut args = args.to_vec();
+    let flag = match query.kind {
+        gh::FileKind::Field => "--field=query=@-",
+        gh::FileKind::Input => "--input=-",
+    };
+    args.splice(query.option, [OsString::from(flag)]);
+    if matches!(query.kind, gh::FileKind::Input) {
+        // Match gh's regular-file Content-Length default; user headers still win.
+        args.insert(
+            0,
+            format!("--header=Content-Length: {}", bytes.len()).into(),
+        );
+    }
+    Some((args, body))
+}
+
+#[cfg(test)]
+#[path = "vcs_tests.rs"]
+mod tests;

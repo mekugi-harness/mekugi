@@ -360,6 +360,7 @@ core_test_support = { path = "core/tests/common" }
 age = "0.12.1"
 ansi-to-tui = "8.0.1"
 anyhow = "1"
+apollo-parser = "0.8.7"
 arboard = { version = "3", features = ["wayland-data-control"] }
 arc-swap = "1.9.0"
 assert_cmd = "2"

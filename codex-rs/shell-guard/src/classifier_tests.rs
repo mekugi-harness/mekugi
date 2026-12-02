@@ -136,6 +136,150 @@ fn gh_hg_svn_jj_classification() {
 }
 
 #[test]
+fn gh_read_commands_respect_subcommands_and_option_operands() {
+    let cases: &[(&[&str], bool)] = &[
+        (&["gh", "api", "--help"], false),
+        (&["gh", "api", "-h"], false),
+        (
+            &["gh", "api", "--help", "--help=false", "foo", "-XPOST"],
+            true,
+        ),
+        (&["gh", "api", "-H", "--help", "foo", "-XPOST"], true),
+        (&["gh", "api", "foo", "-iXPOST"], true),
+        (&["gh", "api", "-X=POST", "--", "foo"], true),
+        (&["gh", "pr", "-R", "owner/repo", "view", "125"], false),
+        (&["gh", "pr", "-Rowner/repo", "view", "125"], false),
+        (&["gh", "pr", "--repo=owner/repo", "edit", "125"], true),
+        (&["gh", "pr", "-q", "view", "edit", "125"], true),
+        (
+            &[
+                "gh",
+                "event",
+                "listen",
+                "--subscription=existing",
+                "--timeout",
+                "20m",
+            ],
+            false,
+        ),
+        (
+            &[
+                "gh",
+                "event",
+                "listen",
+                "--resource",
+                "https://github.com/a/b/pull/1",
+                "--event=com.github.pull_request.review.submitted.v1",
+                "--timeout",
+                "20m",
+            ],
+            false,
+        ),
+        (&["gh", "event", "subscription", "delete", "existing"], true),
+        (&["gh", "codespace", "ports"], false),
+        (
+            &["gh", "codespace", "ports", "--codespace", "visibility"],
+            false,
+        ),
+        (
+            &["gh", "codespace", "ports", "-c", "name", "visibility"],
+            true,
+        ),
+        (&["gh", "codespace", "ports", "forward"], true),
+    ];
+    for (args, expected) in cases {
+        assert_eq!(remote::writes(&s(args), None), *expected, "{args:?}");
+    }
+}
+
+#[test]
+fn gh_graphql_checks_only_the_query_document_and_requires_a_proven_read() {
+    assert!(!remote::writes(
+        &s(&[
+            "gh",
+            "api",
+            "graphql",
+            "-Fquery={ alias:repository { id } }"
+        ]),
+        None,
+    ));
+    for (document, expected) in [
+        ("# mutation\nquery { mutation }", false),
+        (
+            r#"query { search(query: "mutation") { nodes { id } } }"#,
+            false,
+        ),
+        (
+            r#"query { search(query: """mutation { close }""") { nodes { id } } }"#,
+            false,
+        ),
+        (
+            "{ viewer { ...Read } } fragment Read on User { login }",
+            false,
+        ),
+        (
+            "query A { viewer { login } } query B { viewer { id } }",
+            false,
+        ),
+        ("{ viewer { login } } mutation Close { close }", true),
+        ("subscription Watch { event }", true),
+        ("fragment F on User { login }", true),
+        ("query { viewer", true),
+    ] {
+        let args = s(&[
+            "gh",
+            "api",
+            "--hostname",
+            "github.example",
+            "graphql",
+            "--raw-field",
+            &format!("query={document}"),
+            "-F",
+            "search=operation contains mutation",
+        ]);
+        assert_eq!(remote::writes(&args, None), expected, "{document}");
+    }
+    for args in [
+        &["gh", "api", "graphql", "-Fquery=@-"][..],
+        &["gh", "api", "graphql", "--input", "-"],
+        &["gh", "api", "graphql", "-Fquery={branch}"],
+        &[
+            "gh",
+            "api",
+            "graphql",
+            "-f=query={ read }",
+            "-fquery=mutation { close }",
+        ],
+        &[
+            "gh",
+            "api",
+            "graphql",
+            "-f=query={ read }",
+            "--input=body.json",
+        ],
+        &[
+            "gh",
+            "api",
+            "graphql",
+            "-f=query={ read }",
+            "-fquery[]=mutation { close }",
+        ],
+        &["gh", "api", "graphql", "-f=query={ read }", "-FX=@-"],
+        &["gh", "api", "graphql", "-f=query={ read }", "-X", "DELETE"],
+        &[
+            "gh",
+            "api",
+            "/graphql",
+            "-f=query=mutation { close }",
+            "-X",
+            "GET",
+        ],
+    ] {
+        assert!(remote::writes(&s(args), None), "{args:?}");
+    }
+}
+
+#[test]
 fn sudo_policy_classification() {
     let cases: &[(&[&str], bool, Option<bool>)] = &[
         (&["id"], true, Some(true)),

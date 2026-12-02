@@ -1,3 +1,5 @@
+pub(crate) mod gh;
+
 use crate::classifier::wrapper::DYNAMIC;
 use crate::classifier::wrapper::basename;
 use crate::classifier::wrapper::command_word;
@@ -32,7 +34,7 @@ fn writes_depth(argv: &[String], lookup: Option<AliasLookup<'_>>, depth: usize) 
     let args = &argv[1..];
     match basename(&argv[0]) {
         "git" => git_writes(args, lookup, depth),
-        "gh" => gh_writes(args),
+        "gh" => !matches!(gh::classify(args), gh::Action::Read),
         "hg" => allowlist_writes(args, &HG_SPEC),
         "svn" => allowlist_writes(args, &SVN_SPEC),
         "jj" => jj_writes(args),
@@ -84,20 +86,6 @@ fn has_help_flag(args: &[String]) -> bool {
 
 fn first_positional<'a>(args: &'a [String], value_opts: &str) -> Option<&'a str> {
     scan_invocation(args, value_opts, "").map(|inv| inv.command)
-}
-
-fn positionals(args: &[String]) -> Vec<&str> {
-    let mut words = Vec::new();
-    for (i, arg) in args.iter().enumerate() {
-        if arg == "--" {
-            words.extend(args[i + 1..].iter().map(String::as_str));
-            return words;
-        }
-        if !arg.starts_with('-') || arg == "-" {
-            words.push(arg.as_str());
-        }
-    }
-    words
 }
 
 // ---------------------------------------------------------------------------
@@ -473,131 +461,3 @@ fn walk_script_commands(
 
 // ---------------------------------------------------------------------------
 // GitHub CLI (gh) classifier (fail-closed)
-// ---------------------------------------------------------------------------
-
-const GH_LOCAL: &str = "alias auth browse completion config help search status version";
-const GH_READS: &str = "\
-    check checkout checks clone co diff download field-list get item-list list logs ls search \
-    set-default status trusted-root verify verify-asset view watch";
-const GH_API_VALUE_OPTS: &str = "\
-    -X --method -f --raw-field -F --field --input -H --header -q --jq -t --template -p --preview \
-    --hostname --cache";
-
-fn gh_writes(args: &[String]) -> bool {
-    if args.is_empty() || matches!(args[0].as_str(), "--version" | "--help" | "-h") {
-        return false;
-    }
-    let words = positionals(args);
-    let Some(&top) = words.first() else {
-        return false;
-    };
-    if in_list(GH_LOCAL, top) {
-        return false;
-    }
-    if top == "api" {
-        return args
-            .iter()
-            .position(|arg| arg == "api")
-            .is_none_or(|pos| gh_api_writes(&args[pos + 1..]));
-    }
-    if has_help_flag(args) {
-        return false;
-    }
-    if matches!(top, "extension" | "extensions" | "ext") {
-        return words
-            .get(1)
-            .is_none_or(|w| !matches!(*w, "list" | "ls" | "search" | "browse"));
-    }
-    let Some(&second) = words.get(1) else {
-        return true;
-    };
-    let verb = if matches!(
-        second,
-        "deploy-key" | "autolink" | "gitignore" | "license" | "ports"
-    ) && words.len() > 2
-    {
-        words[2]
-    } else {
-        second
-    };
-    if verb == "clone" {
-        return top != "repo" && top != "gist";
-    }
-    !in_list(GH_READS, verb)
-}
-
-fn gh_api_writes(args: &[String]) -> bool {
-    let mut method = String::new();
-    let mut parameters = false;
-    let mut fields = Vec::new();
-    let mut endpoint = "";
-    let mut i = 0;
-
-    while i < args.len() {
-        let arg = &args[i];
-        let (name, attached) = if let Some((before, after)) = arg.split_once('=')
-            && arg.starts_with("--")
-        {
-            (before, Some(after))
-        } else if arg.len() > 2
-            && arg.starts_with('-')
-            && !arg.starts_with("--")
-            && matches!(
-                arg.as_bytes()[1],
-                b'X' | b'f' | b'F' | b'H' | b'q' | b't' | b'p'
-            )
-        {
-            (&arg[..2], Some(&arg[2..]))
-        } else {
-            (arg.as_str(), None)
-        };
-
-        let takes = in_list(GH_API_VALUE_OPTS, name);
-        let value = match (takes, attached) {
-            (_, Some(val)) => val,
-            (true, None) => {
-                let Some(next) = args.get(i + 1) else {
-                    return true;
-                };
-                i += 1;
-                next.as_str()
-            }
-            (false, None) => "",
-        };
-
-        match name {
-            "-X" | "--method" => method = value.to_ascii_uppercase(),
-            "-f" | "--raw-field" | "-F" | "--field" => {
-                parameters = true;
-                fields.push(value.to_owned());
-            }
-            "--input" => {
-                parameters = true;
-                fields.push(format!("@{value}"));
-            }
-            _ if !takes && !arg.starts_with('-') && endpoint.is_empty() => endpoint = arg.as_str(),
-            _ => {}
-        }
-        i += 1;
-    }
-
-    if endpoint.is_empty() || endpoint == DYNAMIC || method == DYNAMIC {
-        return true;
-    }
-    if endpoint == "graphql" || endpoint == "/graphql" {
-        if !method.is_empty() && method != "POST" && method != "GET" {
-            return true;
-        }
-        return fields.iter().any(|field| {
-            let value = field.split_once('=').map_or("", |(_, v)| v);
-            field.starts_with('@')
-                || value.starts_with('@')
-                || field.contains(DYNAMIC)
-                || value.to_ascii_lowercase().contains("mutation")
-        });
-    }
-    if method.is_empty() {
-        return parameters;
-    }
-    method != "GET" && method != "HEAD"
-}
