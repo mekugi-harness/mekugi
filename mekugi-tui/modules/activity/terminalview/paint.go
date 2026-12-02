@@ -1218,7 +1218,7 @@ func outputRows(theme diffrender.Theme, block Block, lines []string, width int) 
 				lines = append(lines, padding+ansi.Truncate(terminalui.Dim+"┆ "+terminalui.Undim+count.String(), width-indent, "…"))
 			}
 		}
-		lines = append(lines, lead+ansi.Truncate(terminalui.Dim+"┆"+terminalui.Undim+" "+line, width-indent, "…"))
+		lines = append(lines, lead+ansi.Truncate(terminalui.Dim+"┆"+terminalui.Undim+" "+sourceTabs(line), width-indent, "…"))
 	}
 	return lines
 }

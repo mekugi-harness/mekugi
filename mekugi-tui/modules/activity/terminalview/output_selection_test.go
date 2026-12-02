@@ -183,6 +183,17 @@ func TestUISnapshotSearchOutputSelectedTail(t *testing.T) {
 	uisnapshot.Assert(t, "testdata/snapshots/search_output_selected_tail.txt", strings.Join(p.Block(block, 96), "\n")+"\n")
 }
 
+func TestUISnapshotTabbedSearchBeforeReasoning(t *testing.T) {
+	const width = 48
+	p := Painter{Theme: diffrender.DarkTheme}
+	block := selectedOutputBlock(Block{Kind: "op", Verb: "Search", Label: "observer"}, []string{
+		"client_test.go:85:\t\t\t\tt.Fatal(\"observer waited for presentation\")",
+	}, 0)
+	rows := p.Block(block, width)
+	rows = append(rows, p.Block(Block{Kind: "summary", Body: "Checking listen validation"}, width)...)
+	uisnapshot.Assert(t, "testdata/snapshots/tabbed_search_before_reasoning.txt", strings.Join(rows, "\n")+"\n")
+}
+
 func BenchmarkSearchOutputRetainedSelectedTail(b *testing.B) {
 	rows := make([]string, 1200)
 	for i := range rows {

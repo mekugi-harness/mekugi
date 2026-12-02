@@ -1,0 +1,3 @@
+Search observer
+       ┆ client_test.go:85:                t.Fa…
+• Checking listen validation
