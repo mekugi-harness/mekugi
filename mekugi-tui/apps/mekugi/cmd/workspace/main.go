@@ -69,13 +69,14 @@ func run(args []string) error {
 	}
 	command := exec.Command(args[1], expanded...)
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+	execute := (*exec.Cmd).Run
 	if args[0] == "test" {
-		if os.Getenv("MEKUGI_VERIFY_SNAPSHOT_COVERAGE") == "1" {
-			return checkSnapshotCoverage(command, expanded)
-		}
-		return compactTests(command)
+		execute = compactTests
 	}
-	return command.Run()
+	if os.Getenv("MEKUGI_VERIFY_SNAPSHOT_COVERAGE") == "1" {
+		return checkSnapshotCoverage(command, expanded, execute)
+	}
+	return execute(command)
 }
 
 // compactTests consumes non-verbose Go output, which suppresses passing test logs

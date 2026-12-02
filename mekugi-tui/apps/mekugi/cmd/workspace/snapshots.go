@@ -96,14 +96,14 @@ func snapshotPackages(members []member) ([]string, error) {
 	return result, nil
 }
 
-func checkSnapshotCoverage(command *exec.Cmd, packages []string) error {
+func checkSnapshotCoverage(command *exec.Cmd, packages []string, execute func(*exec.Cmd) error) error {
 	visits, err := os.MkdirTemp("", "mekugi-snapshot-visits-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(visits)
 	command.Env = append(os.Environ(), "MEKUGI_SNAPSHOT_VISITS="+visits)
-	if err := compactTests(command); err != nil {
+	if err := execute(command); err != nil {
 		return err
 	}
 	return validateSnapshotVisits(visits, packages)

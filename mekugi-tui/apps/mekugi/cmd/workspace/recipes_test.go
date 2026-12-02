@@ -143,6 +143,67 @@ func TestJustTestArguments(t *testing.T) {
 	}
 }
 
+func TestJustSnapshotCoverage(t *testing.T) {
+	recipes := installJustFixture(t)
+	workspaceFixture(t, []string{"./mekugi-tui/libraries/fixture", "./mekugi-tui/testsupport/uisnapshot"}, map[string]string{
+		"mekugi-tui/libraries/fixture":      prefix + "/mekugi-tui/libraries/fixture",
+		"mekugi-tui/testsupport/uisnapshot": prefix + "/mekugi-tui/testsupport/uisnapshot",
+	})
+	writeWorkspaceSource(t, "justfile", recipes)
+	writeWorkspaceSource(t, "mekugi-tui/go.work", "go 1.27.0\nuse (\n./libraries/fixture\n./testsupport/uisnapshot\n)\n")
+	writeWorkspaceSource(t, "mekugi-tui/testsupport/uisnapshot/fixture.go", "package uisnapshot\n")
+	writeWorkspaceSource(t, "mekugi-tui/libraries/fixture/testdata/snapshots/covered.txt", "covered\n")
+	orphan := "mekugi-tui/libraries/fixture/testdata/snapshots/orphan.txt"
+	writeWorkspaceSource(t, orphan, "orphan\n")
+	writeWorkspaceSource(t, "mekugi-tui/libraries/fixture/snapshot_test.go", `package fixture
+import ("os"; "path/filepath"; "testing")
+func TestUISnapshotCovered(t *testing.T) {
+	visits := os.Getenv("MEKUGI_SNAPSHOT_VISITS")
+	if visits == "" {
+		return
+	}
+	path, err := filepath.Abs("testdata/snapshots/covered.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(visits, "visit-covered"), []byte(path), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+`)
+	for _, rtk := range []string{"rtk", ""} {
+		t.Run("orphan/RTK="+rtk, func(t *testing.T) {
+			t.Setenv("RTK", rtk)
+			output, err := exec.Command("just", "test-ui-snapshots").CombinedOutput()
+			if err == nil {
+				t.Fatalf("expected orphan baseline failure, got success:\n%s", output)
+			}
+			if !bytes.Contains(output, []byte("orphaned UI snapshot baselines not asserted by any test")) ||
+				!bytes.Contains(output, []byte(orphan)) ||
+				bytes.Contains(output, []byte("covered.txt")) {
+				t.Fatalf("unexpected orphan failure output:\n%s", output)
+			}
+		})
+	}
+	if err := os.Remove(orphan); err != nil {
+		t.Fatal(err)
+	}
+	for _, rtk := range []string{"rtk", ""} {
+		t.Run("covered/RTK="+rtk, func(t *testing.T) {
+			t.Setenv("RTK", rtk)
+			output, err := exec.Command("just", "test-ui-snapshots").CombinedOutput()
+			if err != nil {
+				t.Fatalf("expected covered snapshot run to pass: %v\n%s", err, output)
+			}
+			compact := bytes.Contains(output, []byte("Go packages: 1 passed, 1 without tests"))
+			native := bytes.Contains(output, []byte("ok  \t"+prefix+"/mekugi-tui/libraries/fixture"))
+			if (rtk != "" && !compact) || (rtk == "" && !native) {
+				t.Fatalf("unexpected output for RTK=%q:\n%s", rtk, output)
+			}
+		})
+	}
+}
+
 func TestJustWorkspaceFixture(t *testing.T) {
 	if os.Getenv("MEKUGI_JUST_FIXTURE") == "" {
 		return
