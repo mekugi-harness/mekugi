@@ -1259,24 +1259,11 @@ func (c *directNativeConnection) rosterLocked() []activity.AgentRow {
 
 func parseDirectConfigOverrides(args []string) map[string]any {
 	cfg := make(map[string]any)
-	for i := 0; i < len(args); i++ {
-		if (args[i] == "-c" || args[i] == "--config") && i+1 < len(args) {
-			i++
-			k, v, ok := strings.Cut(args[i], "=")
-			if !ok || k == "" {
-				continue
-			}
-			v = strings.TrimSpace(v)
-			switch {
-			case v == "true":
-				cfg[k] = true
-			case v == "false":
-				cfg[k] = false
-			case len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"':
-				cfg[k] = v[1 : len(v)-1]
-			default:
-				cfg[k] = v
-			}
+	for override := range configOverrideValues(args) {
+		key, value, ok := strings.Cut(override, "=")
+		key = strings.TrimSpace(key)
+		if ok && key != "" {
+			cfg[key] = parseConfigOverrideValue(value)
 		}
 	}
 	return cfg

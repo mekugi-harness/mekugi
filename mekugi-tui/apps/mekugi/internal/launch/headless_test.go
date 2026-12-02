@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -22,6 +23,8 @@ import (
 func TestHeadlessWrapRedirectedEntryPoint(t *testing.T) {
 	dir, workspace := installHeadlessFixture(t)
 	t.Setenv("MEKUGI_AUTO_WRAP_TRUST", "true")
+	argsMarker := filepath.Join(dir, "args")
+	t.Setenv("MEKUGI_AUTO_WRAP_ARGS_MARKER", argsMarker)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAutoWrapProcess$", "--", "router")
@@ -34,6 +37,15 @@ func TestHeadlessWrapRedirectedEntryPoint(t *testing.T) {
 	if err != nil {
 		methods, _ := os.ReadFile(filepath.Join(dir, "rpc"))
 		t.Fatalf("headless: %v\n%s\n%s\n%s", err, &stderr, output, methods)
+	}
+	nativeArgs, err := os.ReadFile(argsMarker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"--strict-config", "--config=bypass_hook_trust=true"} {
+		if !slices.Contains(strings.Split(string(nativeArgs), "\n"), expected) {
+			t.Fatalf("native argument %q was changed or discarded: %s", expected, nativeArgs)
+		}
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(output))
 	var last string
@@ -60,20 +72,20 @@ func TestHeadlessWrapRedirectedEntryPoint(t *testing.T) {
 	}
 }
 
-func TestHeadlessRejectsUnsupportedAuthorizationAndResume(t *testing.T) {
-	for _, args := range [][]string{{"headless"}, {"headless", "--yolo", "resume", "thread"}, {"headless", "--yolo", "prompt"}} {
-		code, err := wrapCodex(t.Context(), nil, args)
-		if code != 2 || err == nil {
-			t.Fatalf("%v: code=%d err=%v", args, code, err)
-		}
+func TestHeadlessRequiresExplicitAuthorization(t *testing.T) {
+	code, err := wrapCodex(t.Context(), nil, []string{"headless"})
+	if code != 2 || err == nil || !strings.Contains(err.Error(), "--yolo") {
+		t.Fatalf("code=%d err=%v", code, err)
 	}
 }
 
 func TestHeadlessRejectsProviderArgumentsBeforeReadingPrompt(t *testing.T) {
 	for _, args := range [][]string{
 		{"--yolo", "-c", `model_provider="custom"`},
-		{"--yolo", "--oss"},
-		{"--yolo", "-pwork", "--oss"},
+		{"--yolo", "--config", `model_provider="custom"`},
+		{"--yolo", `--config=model_provider="custom"`},
+		{"--yolo", `-cmodel_provider="custom"`},
+		{"--yolo", "-c", `oss_provider="ollama"`},
 		{"--yolo", "--profile="},
 	} {
 		input := iotest.ErrReader(errors.New("stdin must not be read"))

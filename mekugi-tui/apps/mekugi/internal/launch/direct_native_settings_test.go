@@ -62,6 +62,33 @@ func TestDirectNativeResumeForwardsOnlyExplicitSettings(t *testing.T) {
 	}
 }
 
+func TestDirectNativeLaunchSendsTypedConfigOverrides(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "native.sock")
+	server := startMockNativeAppServer(t, socket)
+	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, []string{
+		"-cmodel_context_window=32768",
+		`--config=sandbox_workspace_write.writable_roots=["/tmp/ws"]`,
+	}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	var got struct {
+		Config struct {
+			ContextWindow int      `json:"model_context_window"`
+			WritableRoots []string `json:"sandbox_workspace_write.writable_roots"`
+		} `json:"config"`
+	}
+	calls := server.params["thread/start"]
+	if len(calls) != 1 || json.Unmarshal(calls[0], &got) != nil ||
+		got.Config.ContextWindow != 32768 || !slices.Equal(got.Config.WritableRoots, []string{"/tmp/ws"}) {
+		t.Fatalf("typed overrides did not reach thread/start: %s", calls)
+	}
+}
+
 func TestDirectNativePermissionsKeepRejectedSettings(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "permissions.sock")
 	server := startMockNativeAppServer(t, socket)

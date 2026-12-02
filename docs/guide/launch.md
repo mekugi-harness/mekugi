@@ -38,9 +38,12 @@ See [launch limits](../../mekugi-tui/apps/mekugi/internal/launch/SPEC.md) and
 mekugi codex headless --yolo < prompt.txt
 ```
 
-Headless requires `--yolo` and one nonempty stdin prompt up to 16 MiB; model/`-c`
-options are accepted, resume/positional prompts are not. It supports the same
-native collaboration and child preloads as the interactive client. Main uses native
+Headless requires `--yolo` and one nonempty stdin prompt up to 16 MiB.
+It translates launch settings such as `-m` and passes app-server options
+such as `--strict-config` through unchanged. Mekugi owns the stdio transport.
+Resume and positional prompts are not supported. Interactive launches use
+per-thread settings on the shared server, not server startup options.
+Headless supports the same native collaboration and child preloads as the interactive client. Main uses native
 waits for required child outcomes; after Main completes, shutdown joins its owned
 runtimes. Questions/approvals fail; Ctrl-C stops the family. Stdout
 JSONL contains private host messages and a completion event;

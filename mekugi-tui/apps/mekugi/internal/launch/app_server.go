@@ -3,6 +3,8 @@ package launch
 
 import (
 	"fmt"
+	"iter"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,15 +20,19 @@ func appServerResumeArgv(executable string, routerArgs, args []string) []string 
 	} else {
 		argv = append(argv, "codex")
 	}
+	resumeSelector := false
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; arg {
-		case "resume", "--last":
-		case "-c", "--config", "-m", "--model", "--enable", "--disable", "-p", "--profile":
-			argv = append(argv, arg, args[i+1])
-			i++
+		arg := args[i]
+		switch {
+		case arg == "resume":
+			resumeSelector = true
+		case resumeSelector && (arg == "--last" || !strings.HasPrefix(arg, "-")):
+			resumeSelector = false
 		default:
-			if strings.HasPrefix(arg, "-") {
-				argv = append(argv, arg)
+			argv = append(argv, arg)
+			if arg == "-p" || arg == "--profile" || launchoptions.CodexOptionOperand(arg) {
+				i++
+				argv = append(argv, args[i])
 			}
 		}
 	}
@@ -42,18 +48,51 @@ func appServerArgs(args []string) ([]string, string, bool, error) {
 	if err != nil {
 		return nil, "", false, err
 	}
+	return adaptAppServerArgs(args, interactiveServerArgs)
+}
+
+type serverArgTarget uint8
+
+const (
+	interactiveServerArgs serverArgTarget = iota
+	headlessServerArgs
+	headlessResumeArgs
+)
+
+func adaptAppServerArgs(args []string, target serverArgTarget) ([]string, string, bool, error) {
 	var out []string
 	yolo := false
 	resume := ""
 	resumeCommand := false
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; arg {
+		arg := args[i]
+		if _, n := configOverrideArg(args[i:]); n != 0 {
+			if n == 1 && (arg == "-c" || arg == "--config") {
+				return nil, "", false, fmt.Errorf("%s requires a value", arg)
+			}
+			out = append(out, args[i:i+n]...)
+			i += n - 1
+			continue
+		}
+		if target != interactiveServerArgs && arg == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		switch arg {
 		case "resume":
+			if target == headlessServerArgs {
+				out = append(out, arg)
+				continue
+			}
 			if resumeCommand {
 				return nil, "", false, fmt.Errorf("UI accepts only one resume command")
 			}
 			resumeCommand = true
 		case "--last":
+			if target == headlessServerArgs {
+				out = append(out, arg)
+				continue
+			}
 			if !resumeCommand || resume != "" {
 				return nil, "", false, fmt.Errorf("use resume --last without a thread ID")
 			}
@@ -68,24 +107,18 @@ func appServerArgs(args []string) ([]string, string, bool, error) {
 			// Retain toggles until the final native command is assembled so they
 			// keep precedence over all configuration overrides.
 			out = append(out, arg, args[i])
-		case "-c", "--config", "-m", "--model":
+		case "-m", "--model":
 			if i+1 == len(args) {
 				return nil, "", false, fmt.Errorf("%s requires a value", arg)
 			}
 			i++
-			value := args[i]
-			if arg == "-m" || arg == "--model" {
-				value = "model=" + strconv.Quote(value)
-			}
-			out = append(out, "-c", value)
+			out = append(out, "-c", "model="+strconv.Quote(args[i]))
 		default:
 			if flag, feature, ok := strings.Cut(arg, "="); ok && (flag == "--enable" || flag == "--disable") {
 				if feature == "" {
 					return nil, "", false, fmt.Errorf("%s requires a feature", flag)
 				}
 				out = append(out, arg)
-			} else if after, ok := strings.CutPrefix(arg, "--config="); ok {
-				out = append(out, "-c", after)
 			} else if flag, model, ok := strings.Cut(arg, "="); ok && (flag == "-m" || flag == "--model") {
 				if model == "" {
 					return nil, "", false, fmt.Errorf("%s requires a value", flag)
@@ -93,8 +126,10 @@ func appServerArgs(args []string) ([]string, string, bool, error) {
 				out = append(out, "-c", "model="+strconv.Quote(model))
 			} else if resumeCommand && resume == "" && !strings.HasPrefix(arg, "-") && strings.TrimSpace(arg) != "" {
 				resume = arg
+			} else if target != interactiveServerArgs {
+				out = append(out, arg)
 			} else {
-				return nil, "", false, fmt.Errorf("UI does not yet support %q; use --yolo, -m, -c, --enable, --disable, and resume [THREAD_ID | --last], and enter prompts in Main", arg)
+				return nil, "", false, fmt.Errorf("unsupported interactive argument %q; the UI uses per-thread settings on the shared app server", arg)
 			}
 		}
 	}
@@ -104,7 +139,7 @@ func appServerArgs(args []string) ([]string, string, bool, error) {
 	if !yolo {
 		return out, resume, false, nil
 	}
-	return append(out, "-c", `approval_policy="never"`, "-c", `sandbox_mode="danger-full-access"`), resume, true, nil
+	return appendServerOptions(out, "-c", `approval_policy="never"`, "-c", `sandbox_mode="danger-full-access"`), resume, true, nil
 }
 
 // The standalone server accepts configuration overrides, not the Codex CLI's
@@ -115,10 +150,14 @@ func nativeAppServerArgs(args []string) []string {
 	var enable, disable []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "-c" || arg == "--config" {
-			out = append(out, arg, args[i+1])
-			i++
+		if _, n := configOverrideArg(args[i:]); n != 0 {
+			out = append(out, args[i:i+n]...)
+			i += n - 1
 			continue
+		}
+		if arg == "--" {
+			out = append(out, args[i:]...)
+			break
 		}
 		flag, feature, inline := strings.Cut(arg, "=")
 		if flag != "--enable" && flag != "--disable" {
@@ -135,5 +174,43 @@ func nativeAppServerArgs(args []string) []string {
 			disable = append(disable, "-c", "features."+feature+"=false")
 		}
 	}
-	return append(append(out, enable...), disable...)
+	return appendServerOptions(out, append(enable, disable...)...)
+}
+
+// appendServerOptions inserts host-owned options before a native argv delimiter.
+func appendServerOptions(args []string, options ...string) []string {
+	index := slices.Index(args, "--")
+	if index == -1 {
+		return append(args, options...)
+	}
+	return slices.Insert(args, index, options...)
+}
+
+func configOverrideArg(args []string) (string, int) {
+	switch arg := args[0]; {
+	case arg == "-c" || arg == "--config":
+		if len(args) < 2 {
+			return "", 1
+		}
+		return args[1], 2
+	case strings.HasPrefix(arg, "--config="):
+		return strings.TrimPrefix(arg, "--config="), 1
+	case strings.HasPrefix(arg, "-c"):
+		return strings.TrimPrefix(arg[2:], "="), 1
+	default:
+		return "", 0
+	}
+}
+
+func configOverrideValues(args []string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for i := 0; i < len(args) && args[i] != "--"; i++ {
+			if value, n := configOverrideArg(args[i:]); n != 0 {
+				if !yield(value) {
+					return
+				}
+				i += n - 1
+			}
+		}
+	}
 }

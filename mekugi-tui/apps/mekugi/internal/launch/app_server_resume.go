@@ -9,22 +9,13 @@ import (
 
 func appServerResumeConfig(args, resumeArgv []string) map[string]any {
 	config := make(map[string]any)
-	for i := 0; i < len(args); i++ {
-		if args[i] != "-c" || i+1 == len(args) {
-			continue
-		}
-		i++
-		key, value, ok := strings.Cut(args[i], "=")
+	for override := range configOverrideValues(args) {
+		key, value, ok := strings.Cut(override, "=")
 		key = strings.Trim(strings.TrimSpace(key), `"'`)
 		if !ok || (key != "model" && key != "model_provider" && key != "model_reasoning_effort" && key != "service_tier" && key != "bypass_hook_trust") {
 			continue
 		}
-		var parsed map[string]any
-		if _, err := toml.Decode("value = "+value, &parsed); err == nil {
-			config[key] = parsed["value"]
-		} else {
-			config[key] = strings.TrimSpace(value)
-		}
+		config[key] = parseConfigOverrideValue(value)
 	}
 	if len(resumeArgv) > 0 {
 		_, userArgs, err := launchoptions.SplitCommand(resumeArgv[1:])
@@ -33,4 +24,12 @@ func appServerResumeConfig(args, resumeArgv []string) map[string]any {
 		}
 	}
 	return config
+}
+
+func parseConfigOverrideValue(value string) any {
+	var parsed map[string]any
+	if _, err := toml.Decode("value = "+value, &parsed); err == nil {
+		return parsed["value"]
+	}
+	return strings.Trim(strings.TrimSpace(value), `"'`)
 }

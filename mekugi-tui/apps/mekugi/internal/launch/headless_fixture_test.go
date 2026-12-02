@@ -26,7 +26,7 @@ func TestAutoWrapProcess(t *testing.T) {
 		if os.Getenv("MEKUGI_AUTO_WRAP_HEADLESS") == "1" {
 			args = []string{"headless", "--yolo"}
 			if trust := os.Getenv("MEKUGI_AUTO_WRAP_TRUST"); trust != "" {
-				args = append(args, "-c", "bypass_hook_trust="+trust)
+				args = append(args, "--strict-config", "--config=bypass_hook_trust="+trust)
 			}
 		}
 		var routerArgs []string
@@ -225,4 +225,3 @@ func TestAutoWrapProcess(t *testing.T) {
 	}
 
 }
-

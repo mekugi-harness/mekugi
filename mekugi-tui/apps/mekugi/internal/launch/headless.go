@@ -68,7 +68,11 @@ func parseHeadlessArgs(routerArgs, args []string, allowResume bool) (parsedHeadl
 	if options.RequireCustomProvider && options.Profile == "" {
 		return parsedHeadlessArgs{}, errors.New("mekugi requires a custom Responses provider profile: configure NAME.config.toml and run mekugi -p NAME; use mekugi codex for native OpenAI")
 	}
-	overrides, resumeThread, yolo, err := appServerArgs(expandReasoningShortcuts(cliArgs))
+	target := headlessServerArgs
+	if allowResume {
+		target = headlessResumeArgs
+	}
+	overrides, resumeThread, yolo, err := adaptAppServerArgs(expandReasoningShortcuts(cliArgs), target)
 	if err != nil {
 		return parsedHeadlessArgs{}, err
 	}
@@ -77,9 +81,6 @@ func parseHeadlessArgs(routerArgs, args []string, allowResume bool) (parsedHeadl
 	}
 	if !yolo {
 		return parsedHeadlessArgs{}, errors.New("headless cannot answer approvals; it requires explicit --yolo")
-	}
-	if resumeThread != "" && !allowResume {
-		return parsedHeadlessArgs{}, errors.New("headless runs a new thread; resume is not supported")
 	}
 	return parsedHeadlessArgs{options: options, overrides: overrides, resumeThread: resumeThread}, nil
 }
@@ -207,17 +208,16 @@ func runHeadlessSession(ctx context.Context, cfg headlessSessionConfig) (code in
 	defer cancel()
 	stream := headless.NewStream(cfg.output, cancel)
 
-	cmd := exec.CommandContext(ctx, executable, nativeAppServerArgs(overrides)...)
+	// This client owns the stdio transport. The native parser rejects a
+	// duplicate --listen rather than switching the server off that transport.
+	serverArgs := append([]string{"--listen=stdio://"}, nativeAppServerArgs(overrides)...)
+	cmd := exec.CommandContext(ctx, executable, serverArgs...)
 	if summary, ok := options.ChildReplySummaryOverride(settings.Features); ok {
-		cmd.Args = append(cmd.Args, "-c", "features.child_reply_summary="+strconv.FormatBool(summary))
+		cmd.Args = appendServerOptions(cmd.Args, "-c", "features.child_reply_summary="+strconv.FormatBool(summary))
 	}
 	// Headless automation cannot answer interactive approvals or secret prompts.
 	// Append after user CLI overrides so headless runs are always unguarded.
-	index := slices.Index(cmd.Args, "--")
-	if index < 0 {
-		index = len(cmd.Args)
-	}
-	cmd.Args = slices.Insert(cmd.Args, index, "-c", "features.shell_guard=false")
+	cmd.Args = appendServerOptions(cmd.Args, "-c", "features.shell_guard=false")
 	cmd.Dir = workspace
 	cmd.Env = codexEnvironmentCapability(environment)
 	if debug != nil {
@@ -555,14 +555,9 @@ func prependServiceTiers(args []string, tiers map[string]string) ([]string, erro
 	return append([]string{"-c", "service_tiers={" + strings.Join(entries, ",") + "}"}, args...), nil
 }
 
-// The native argument parser has normalized config overrides to -c VALUE.
 func validateProviderOverrides(args []string, profile string) error {
-	for i := 0; i < len(args); i++ {
-		if args[i] != "-c" {
-			continue
-		}
-		i++
-		key, _, _ := strings.Cut(args[i], "=")
+	for override := range configOverrideValues(args) {
+		key, _, _ := strings.Cut(override, "=")
 		root, _, _ := strings.Cut(key, ".")
 		switch strings.Trim(strings.TrimSpace(root), `"'`) {
 		case "oss_provider":
