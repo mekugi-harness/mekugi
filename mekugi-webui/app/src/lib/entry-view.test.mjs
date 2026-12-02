@@ -54,7 +54,45 @@ const view = (values, kind = "tool") =>
   }).body;
 const edit = (path, sources) => ({ kind: "op", verb: "Edit", path, sources, effect: true });
 const tags = (html, name) => html.split(`>${name}<`).length - 1;
-const text = (html) => html.replace(/<!--[^]*?-->/g, "").replace(/<[^>]+>/g, "");
+// Svelte class attributes may contain Tailwind selectors with a literal ">".
+const text = (html) =>
+  html.replace(/<!--[^]*?-->/g, "").replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, "");
+
+test("transcript shows approval independently of command completion", (t) => {
+  const rendered = ["pending", "approved", "approvedForSession", "denied", undefined].map(
+    (approval) =>
+      text(view([{ kind: "op", verb: "Run", code: "pwd", approval }]))
+        .replace(/\s+/g, " ")
+        .trim(),
+  );
+  t.assert.snapshot(rendered);
+});
+
+test("roster renders the current action and edit counts for each agent", async (t) => {
+  const { default: Roster } = await import("./Roster.svelte");
+  const agents = ["parser", "tests"].map((label, index) => ({
+    thread: `child-${index}`,
+    name: `/root/${label}`,
+    label,
+    depth: 1,
+    state: "working",
+    activity: index === 0 ? "Reading 1 file" : "Spawning parser",
+  }));
+  const html = render(Roster, {
+    props: {
+      roster: { total: agents.length, agents },
+      lines: { "child-0": { Added: 7, Removed: 2 }, "child-1": { Added: 3, Removed: 5 } },
+      selected: "/root",
+      now: 0,
+      onselect() {},
+    },
+  }).body;
+  t.assert.snapshot(
+    Array.from(html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g), ([, row]) =>
+      text(row).replace(/\s+/g, " ").trim(),
+    ),
+  );
+});
 
 test("sidebar shows machine restart and exhausted recovery states", async (t) => {
   globalThis.matchMedia ??= () => ({ matches: true, addEventListener() {} });
