@@ -322,7 +322,7 @@ func stopNativeServerLocked(ctx context.Context, socket string, opts serverStopO
 
 // restartIfIdleLocked asks the same daemon observed by the staleness check to
 // close admission only if still idle. Never fall back to an unconditional signal.
-func restartIfIdleLocked(ctx context.Context, socket string, expectedPID int, timeout time.Duration) (int, error) {
+func restartIfIdleLocked(ctx context.Context, socket string, lock *os.File, expectedPID int, timeout time.Duration) (int, error) {
 	target, err := resolveDaemonTarget(ctx, socket)
 	if err != nil || target == nil || target.pid != expectedPID {
 		return 0, err
@@ -356,14 +356,19 @@ func restartIfIdleLocked(ctx context.Context, socket string, expectedPID int, ti
 		return 0, fmt.Errorf("timed out after %s waiting for idle app-server %d to exit", timeout, target.pid)
 	}
 	removeDaemonPIDRecordIfMatches(socket, target.pid)
-	return startManagedNativeServerLocked(ctx, socket)
+	return startManagedNativeServerLocked(ctx, socket, lock)
 }
 
-func startManagedNativeServerLocked(ctx context.Context, socket string) (int, error) {
+func startManagedNativeServerLocked(ctx context.Context, socket string, lock *os.File) (int, error) {
 	env := os.Environ()
 	executable, serverID, hostID, err := resolveCurrentBinaries(env)
 	if err != nil {
 		return 0, fmt.Errorf("start mekugi-app-server: %w", err)
+	}
+	if lock != nil {
+		if err := lock.Truncate(0); err != nil {
+			return 0, fmt.Errorf("clear startup stop marker: %w", err)
+		}
 	}
 	command := exec.Command(executable, "--managed-daemon", "--listen", "unix://"+socket)
 	command.Env = serverEnvironment(env)
@@ -569,7 +574,7 @@ func ensureNativeServerLocked(ctx context.Context, socket string, lock *os.File,
 		status = nil
 	}
 	if state == daemonStopped {
-		if _, err := startManagedNativeServerLocked(ctx, socket); err != nil {
+		if _, err := startManagedNativeServerLocked(ctx, socket, lock); err != nil {
 			return "", err
 		}
 		return "", nil
@@ -580,7 +585,7 @@ func ensureNativeServerLocked(ctx context.Context, socket string, lock *os.File,
 		return freshness.notice(), nil
 	}
 	if state == daemonRunning && status.ManagedDaemon && status.idle() {
-		pid, err := restartIfIdleLocked(ctx, socket, status.PID, defaultIdleAutoStopTimeout)
+		pid, err := restartIfIdleLocked(ctx, socket, lock, status.PID, defaultIdleAutoStopTimeout)
 		if err != nil || pid != 0 {
 			return "", err
 		}
@@ -831,7 +836,7 @@ func runServerRestart(ctx context.Context, args []string, stdout, stderr io.Writ
 					freshness.notice(), status.Connections, status.RunningTurns)
 				return 0
 			}
-			pid, err := restartIfIdleLocked(ctx, socket, status.PID, min(*timeout, defaultIdleAutoStopTimeout))
+			pid, err := restartIfIdleLocked(ctx, socket, lock, status.PID, min(*timeout, defaultIdleAutoStopTimeout))
 			if err != nil {
 				fmt.Fprintln(stderr, "mekugi server restart:", err)
 				return 1
@@ -863,7 +868,7 @@ func runServerRestart(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintln(stderr, "mekugi server restart:", err)
 		return 1
 	}
-	pid, err := startManagedNativeServerLocked(ctx, socket)
+	pid, err := startManagedNativeServerLocked(ctx, socket, lock)
 	if err != nil {
 		fmt.Fprintln(stderr, "mekugi server restart:", err)
 		return 1

@@ -148,10 +148,41 @@ class NativeCacheTest(unittest.TestCase):
         self.assertEqual(unresolved_image["archive"], retry["archive"])
         self.assertNotEqual(unresolved_image["tests"], retry["tests"])
 
-        darwin = self.keys(PLATFORM="darwin_arm64", ImageVersion="macos-one")
-        changed_darwin = self.keys(PLATFORM="darwin_arm64", ImageVersion="macos-two")
+        darwin = self.keys(
+            PLATFORM="darwin_arm64", RUNNER_LABEL="macos-26", ImageVersion="macos-one"
+        )
+        changed_darwin = self.keys(
+            PLATFORM="darwin_arm64", RUNNER_LABEL="macos-26", ImageVersion="macos-two"
+        )
         self.assertEqual(darwin["archive"], changed_darwin["archive"])
-        self.assertNotEqual(darwin["tests"], changed_darwin["tests"])
+        self.assertEqual(darwin["tests"], changed_darwin["tests"])
+        self.assertEqual(
+            darwin,
+            self.keys(
+                PLATFORM="darwin_arm64",
+                RUNNER_LABEL="macos-26",
+                GITHUB_RUN_ATTEMPT="2",
+            ),
+        )
+        other_darwin_runner = self.keys(
+            PLATFORM="darwin_arm64", RUNNER_LABEL="macos-15", ImageVersion="macos-one"
+        )
+        self.assertNotEqual(darwin["archive"], other_darwin_runner["archive"])
+        self.assertNotEqual(darwin["tests"], other_darwin_runner["tests"])
+        darwin_release = self.keys(
+            PLATFORM="darwin_arm64",
+            NATIVE_PACKAGE_PROFILE="release",
+            RUNNER_LABEL="macos-26",
+            ImageVersion="macos-one",
+        )
+        darwin_release_two = self.keys(
+            PLATFORM="darwin_arm64",
+            NATIVE_PACKAGE_PROFILE="release",
+            RUNNER_LABEL="macos-26",
+            ImageVersion="macos-two",
+        )
+        self.assertNotEqual(darwin_release["archive"], darwin_release_two["archive"])
+        self.assertNotEqual(darwin_release["tests"], darwin_release_two["tests"])
 
         release = self.keys(NATIVE_PACKAGE_PROFILE="release")
         self.assertNotEqual(dev["archive"], release["archive"])

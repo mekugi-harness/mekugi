@@ -73,11 +73,17 @@ def main():
     if is_linux:
         roots.append(".github/ci-image")
     # PRs and main smoke-test the archive on each runner, so package reuse
-    # may span image revisions. Keep release archive keys exact to the image.
+    # may span image revisions. Keep release keys exact to the runner image,
+    # and scope dev-small macOS test receipts to RUNNER_LABEL rather than minor
+    # ImageVersion patch bumps.
     package_runner = (
         runner if profile == "dev-small" else [*runner, host_image, test_image]
     )
-    test_runner = [*runner, test_image]
+    test_runner = (
+        runner
+        if (profile == "dev-small" and not is_linux)
+        else [*runner, test_image]
+    )
 
     tree = tree_entries(*roots)
     package_tree = [entry for entry in tree if package_input(entry.split(b"\t", 1)[1])]

@@ -433,6 +433,78 @@ func TestManagedDaemonStartupWritesPrivatePIDAndAutoRestartsWhenStaleAndIdle(t *
 	}
 }
 
+func TestServerRestartIfIdleClearsExplicitStopMarker(t *testing.T) {
+	h := newLifecycleHarness(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	if _, err := ensureNativeServerWithNotice(ctx, h.socket); err != nil {
+		t.Fatal(err)
+	}
+	firstPID := h.readReceipts()[0].PID
+
+	// Make the managed daemon stale while idle and plant a leftover 1-byte
+	// explicit-stop marker (as left by a timed-out stop).
+	h.writeBinary(h.hostBin, "#!/bin/sh\n# host-v2-updated\nexit 0\n")
+	lockPath := h.socket + ".startup.lock"
+	if err := os.WriteFile(lockPath, []byte{0}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := RunServer(ctx, []string{"restart", "--if-idle", "--socket", h.socket}, &out, &errOut); code != 0 {
+		t.Fatalf("restart --if-idle exit=%d stderr=%s", code, errOut.String())
+	}
+	receipts := h.readReceipts()
+	if len(receipts) != 2 || receipts[1].PID == firstPID {
+		t.Fatalf("expected replacement daemon after restart --if-idle, got %+v", receipts)
+	}
+	secondPID := receipts[1].PID
+
+	info, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("startup lock size after restart --if-idle = %d, want 0", info.Size())
+	}
+
+	// Simulate the newly started daemon crashing; reconnect must auto-relaunch
+	// rather than treating the crash as an explicit stop.
+	if err := syscall.Kill(secondPID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(secondPID, 0); errors.Is(err, syscall.ESRCH) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := ensureNativeServerForReconnect(ctx, h.socket); err != nil {
+		t.Fatalf("reconnect after crash failed: %v", err)
+	}
+	receipts = h.readReceipts()
+	if len(receipts) != 3 || receipts[2].PID == secondPID {
+		t.Fatalf("expected reconnect to relaunch crashed daemon, got %+v", receipts)
+	}
+
+	// Stopping explicitly must keep the stop marker intact when restart --if-idle is a no-op.
+	out.Reset()
+	errOut.Reset()
+	if code := RunServer(ctx, []string{"stop", "--socket", h.socket}, &out, &errOut); code != 0 {
+		t.Fatalf("stop exit=%d stderr=%s", code, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := RunServer(ctx, []string{"restart", "--if-idle", "--socket", h.socket}, &out, &errOut); code != 0 {
+		t.Fatalf("noop restart --if-idle exit=%d stderr=%s", code, errOut.String())
+	}
+	if err := ensureNativeServerForReconnect(ctx, h.socket); err == nil || !strings.Contains(err.Error(), "explicitly stopped") {
+		t.Fatalf("expected explicitly stopped error after noop restart --if-idle, got %v", err)
+	}
+}
+
 func TestRunningDaemonWithMissingInstallation(t *testing.T) {
 	h := newLifecycleHarness(t, true)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

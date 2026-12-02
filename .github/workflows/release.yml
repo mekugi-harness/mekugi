@@ -404,10 +404,11 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: &native_mac_runner macos-15
+    runs-on: &native_mac_runner macos-26
     env:
       CGO_ENABLED: '1'
       PLATFORM: darwin_arm64
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
       RUNNER_LABEL: *native_mac_runner
       BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       NATIVE_PACKAGE_PROFILE: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch') && 'release' || 'dev-small' }}
