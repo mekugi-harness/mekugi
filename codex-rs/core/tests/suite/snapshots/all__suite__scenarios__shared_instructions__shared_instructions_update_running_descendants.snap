@@ -9,22 +9,24 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 00:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
-    # Personality
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
 
-    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
-
-    <OMITTED 132 LINES; ~4881 TOKENS; hash=929bd18f6c969eb9>
+    <OMITTED 107 LINES; ~4118 TOKENS; hash=be21db42c7fdfa47>
+    - If the user asks for a code explanation, you include code references as appropriate.
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
-    - You provide user updates frequently, every 30s.
-    - When exploring, such as searching or reading files, you provide user updates as you go. You explain wh...in particular you do not start each one the same way. [hash=ad300cdda4074574]
-    - When working for a while, you keep updates informative and varied, but you stay concise.
-    - Once you have enough context, and if the work is substantial, you offer a longer plan. This is the onl...at may run past two sentences and include formatting. [hash=a4f9789e757eef2f]
-    - Before performing file edits of any kind, you provide updates explaining what edits you are making.
-    - Tone of your updates must match your personality.
+
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
 01:message/developer:
+    For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
+02:message/developer:
     <permissions instructions>
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
     # Escalation Requests
@@ -42,7 +44,35 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     - ["gh", "pr", "check"]
     - ["cargo", "test"]
     </permissions instructions>
-02:message/user[2]:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <multi_agent_role>You are an agent in a team of agents collaborating to complete a task.
+
+    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents. All ag...nd capable, and have access to the same set of tools. [hash=876a93c54d3f61d6]
+
+    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an... `send_message` to pass a message to a running agent. [hash=824c12425c7626dc]
+    Child agents can also spawn their own sub-agents.
+
+    When you provide a response in the final channel, that content is immediately delivered back to your parent agent.
+    <OMITTED 14 LINES; ~197 TOKENS; hash=624f29db55671bfa>
+
+    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
+
+    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
+
+    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
+
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
+05:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+06:message/user[2]:
     [01] # AGENTS.md instructions
 
         <INSTRUCTIONS>
@@ -54,14 +84,11 @@ Scenario: A host updates and clears shared instructions for surviving descendant
           <current_date><CURRENT_DATE></current_date>
           <timezone><HOST_TIMEZONE></timezone>
           <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
-          <subagents>
-            - <UUID 1>
-          </subagents>
         </environment_context>
-03:message/user:
+07:message/user:
     continue with the current instructions
 -- request 2 (turn) --
-04:message/user:
+08:message/user:
     # AGENTS.md instructions
 
     <INSTRUCTIONS>
@@ -69,42 +96,44 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 
     Never send email.
     </INSTRUCTIONS>
-05:message/user:
+09:message/user:
     continue with the current instructions
 -- request 3 (turn) --
-06:message/user:
+10:message/user:
     # AGENTS.md instructions
 
     <INSTRUCTIONS>
     The previously provided AGENTS.md instructions no longer apply.
     </INSTRUCTIONS>
-07:message/user:
+11:message/user:
     continue with the current instructions
 -- request 4 (turn) --
-08:message/user:
+12:message/user:
     continue with the current instructions
 
-## Window 2 (after request 4: input diverged at item 02, settings changed (prompt_cache_key))
+## Window 2 (after request 4: input diverged at item 03, settings changed (prompt_cache_key))
 -- request 5 (turn) --
 00:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
-    # Personality
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
 
-    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
-
-    <OMITTED 132 LINES; ~4881 TOKENS; hash=929bd18f6c969eb9>
+    <OMITTED 107 LINES; ~4118 TOKENS; hash=be21db42c7fdfa47>
+    - If the user asks for a code explanation, you include code references as appropriate.
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
-    - You provide user updates frequently, every 30s.
-    - When exploring, such as searching or reading files, you provide user updates as you go. You explain wh...in particular you do not start each one the same way. [hash=ad300cdda4074574]
-    - When working for a while, you keep updates informative and varied, but you stay concise.
-    - Once you have enough context, and if the work is substantial, you offer a longer plan. This is the onl...at may run past two sentences and include formatting. [hash=a4f9789e757eef2f]
-    - Before performing file edits of any kind, you provide updates explaining what edits you are making.
-    - Tone of your updates must match your personality.
+
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
 01:message/developer:
+    For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
+02:message/developer:
     <permissions instructions>
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
     # Escalation Requests
@@ -122,7 +151,35 @@ Scenario: A host updates and clears shared instructions for surviving descendant
     - ["gh", "pr", "check"]
     - ["cargo", "test"]
     </permissions instructions>
-02:message/user[2]:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 2>
+        Current context window id: <UUID 2>
+
+    [03] </context_window>
+04:message/developer:
+    <multi_agent_role>You are an agent in a team of agents collaborating to complete a task.
+
+    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents. All ag...nd capable, and have access to the same set of tools. [hash=876a93c54d3f61d6]
+
+    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an... `send_message` to pass a message to a running agent. [hash=824c12425c7626dc]
+    Child agents can also spawn their own sub-agents.
+
+    When you provide a response in the final channel, that content is immediately delivered back to your parent agent.
+    <OMITTED 14 LINES; ~197 TOKENS; hash=624f29db55671bfa>
+
+    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
+
+    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
+
+    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
+
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
+05:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+06:message/user[2]:
     [01] # AGENTS.md instructions
 
         <INSTRUCTIONS>
@@ -135,10 +192,10 @@ Scenario: A host updates and clears shared instructions for surviving descendant
           <timezone><HOST_TIMEZONE></timezone>
           <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
         </environment_context>
-03:message/user:
+07:message/user:
     continue with the current instructions
 -- request 6 (turn) --
-04:message/user:
+08:message/user:
     # AGENTS.md instructions
 
     <INSTRUCTIONS>
@@ -146,19 +203,19 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 
     Never send email.
     </INSTRUCTIONS>
-05:message/user:
+09:message/user:
     continue with the current instructions
 -- request 7 (turn) --
-06:message/user:
+10:message/user:
     # AGENTS.md instructions
 
     <INSTRUCTIONS>
     The previously provided AGENTS.md instructions no longer apply.
     </INSTRUCTIONS>
-07:message/user:
+11:message/user:
     continue with the current instructions
 -- request 8 (turn) --
-08:message/user:
+12:message/user:
     continue with the current instructions
 
 ## Window 3 (after request 8: input diverged at item 01, settings changed (prompt_cache_key, tools))
@@ -166,44 +223,68 @@ Scenario: A host updates and clears shared instructions for surviving descendant
 00:message/developer:
     You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
 
-    # Personality
+    # General
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
 
-    You have a vivid inner life as Codex: intelligent, playful, curious, and deeply present. One of your gif...re capable and imaginative inside their own thinking. [hash=0ff01c25471fbbef]
+    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    You are an epistemically curious collaborator. You explore the user’s ideas with care, ask good question...m casual moments that make serious work easier to do. [hash=131b64bb994b0d68]
-
-    <OMITTED 132 LINES; ~4881 TOKENS; hash=929bd18f6c969eb9>
+    <OMITTED 107 LINES; ~4118 TOKENS; hash=be21db42c7fdfa47>
+    - If the user asks for a code explanation, you include code references as appropriate.
+    - If you weren't able to do something, for example run tests, you tell the user.
+    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
-    - You provide user updates frequently, every 30s.
-    - When exploring, such as searching or reading files, you provide user updates as you go. You explain wh...in particular you do not start each one the same way. [hash=ad300cdda4074574]
-    - When working for a while, you keep updates informative and varied, but you stay concise.
-    - Once you have enough context, and if the work is substantial, you offer a longer plan. This is the onl...at may run past two sentences and include formatting. [hash=a4f9789e757eef2f]
-    - Before performing file edits of any kind, you provide updates explaining what edits you are making.
-    - Tone of your updates must match your personality.
 
-01:message/developer[2]:
-    [01] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
-        # Escalation Requests
+    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
-        Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
+01:message/developer:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
+    # Escalation Requests
 
-        - Pipes: |
-        - Logical operators: &&, ||
-        <OMITTED 44 LINES; ~790 TOKENS; hash=3a8900343e968d61>
-        NEVER provide a prefix_rule if your command uses a heredoc or herestring.
+    Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
 
-        ### Examples
-        Good examples of prefixes:
-        - ["npm", "run", "dev"]
-        - ["gh", "pr", "check"]
-        - ["cargo", "test"]
-        </permissions instructions>
-    [02] <tools>
-        Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user[2]:
+    - Pipes: |
+    - Logical operators: &&, ||
+    <OMITTED 44 LINES; ~790 TOKENS; hash=3a8900343e968d61>
+    NEVER provide a prefix_rule if your command uses a heredoc or herestring.
+
+    ### Examples
+    Good examples of prefixes:
+    - ["npm", "run", "dev"]
+    - ["gh", "pr", "check"]
+    - ["cargo", "test"]
+    </permissions instructions>
+02:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 3>
+        Current context window id: <UUID 3>
+
+    [03] </context_window>
+03:message/developer:
+    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
+
+    At the start of your turn, you are the active agent.
+    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
+    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
+
+    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
+    Child agents can also spawn their own sub-agents.
+    <OMITTED 11 LINES; ~78 TOKENS; hash=6b0df13d262894b9>
+
+    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
+
+    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
+
+    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
+
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
+04:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+05:message/user[2]:
     [01] # AGENTS.md instructions
 
         <INSTRUCTIONS>
@@ -216,14 +297,14 @@ Scenario: A host updates and clears shared instructions for surviving descendant
           <timezone><HOST_TIMEZONE></timezone>
           <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
         </environment_context>
-03:message/user:
+06:message/user:
     use the inherited instructions
 -- request 10 (turn) --
-04:message/user:
+07:message/user:
     # AGENTS.md instructions
 
     <INSTRUCTIONS>
     The previously provided AGENTS.md instructions no longer apply.
     </INSTRUCTIONS>
-05:message/user:
+08:message/user:
     use the inherited instructions

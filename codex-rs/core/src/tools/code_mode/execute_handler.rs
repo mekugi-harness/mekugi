@@ -15,7 +15,6 @@ use codex_protocol::items::TurnItem;
 use codex_protocol::protocol::CodeModeInputDeltaEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_tools::IndirectNamespacePrefixes;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use std::borrow::Cow;
@@ -86,12 +85,11 @@ impl CodeModeExecuteHandler {
         enabled_tools.sort_by(|left, right| left.name.cmp(&right.name));
         enabled_tools.dedup_by(|left, right| left.name == right.name);
         let model_messages = ResolvedModelMessages::from_model(&step_context.settings.model_info);
-        IndirectNamespacePrefixes::new(
-            model_messages.indirect_description_prefixes(),
-            step_context.tool_router.mcp_namespaces(),
-        )
-        .map_err(|error| FunctionCallError::Fatal(error.to_string()))?
-        .apply_code_mode(&mut enabled_tools);
+        step_context
+            .tool_router
+            .indirect_namespace_prefixes(model_messages.indirect_description_prefixes())
+            .map_err(|error| FunctionCallError::Fatal(error.to_string()))?
+            .apply_code_mode(&mut enabled_tools);
         let started_at = std::time::Instant::now();
         let max_output_tokens = clamp_code_mode_max_output_tokens(
             &step_context.settings.model_info,

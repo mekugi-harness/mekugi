@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 3728
 expression: "context_snapshot::format_request_history_snapshot(\"A side chat receives the parent turn as reference, adds its own turn, and resumes from disk with the policy and prior answer intact.\",\n&requests, &ContextSnapshotOptions::default(),)"
 ---
 Scenario: A side chat receives the parent turn as reference, adds its own turn, and resumes from disk with the policy and prior answer intact.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=26a181bd76f52f05):
-        - namespace/functions; hash=955fdd1651d674e7
+00:additional_tools/developer (1; hash=c96114fb676eac88):
+        - namespace/functions; hash=37580ae3e337d854
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -22,7 +23,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 107 LINES; ~3422 TOKENS; hash=d04be68ed972eb4f>
+    <OMITTED 106 LINES; ~3379 TOKENS; hash=f506bcfde45c6182>
+    ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
@@ -74,7 +76,7 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
 06:message/user:
@@ -91,8 +93,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
 ## Window 2 (after request 1: settings changed (prompt_cache_key))
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=26a181bd76f52f05):
-        - namespace/functions; hash=955fdd1651d674e7
+00:additional_tools/developer (1; hash=c96114fb676eac88):
+        - namespace/functions; hash=37580ae3e337d854
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -107,7 +109,8 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 107 LINES; ~3422 TOKENS; hash=d04be68ed972eb4f>
+    <OMITTED 106 LINES; ~3379 TOKENS; hash=f506bcfde45c6182>
+    ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
@@ -159,7 +162,7 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
 06:message/user:
@@ -208,11 +211,17 @@ Scenario: A side chat receives the parent turn as reference, adds its own turn, 
 
     Do not modify files, source, git state, permissions, configuration, or workspace state unless the user e...to the request, and avoid disrupting the main thread. [hash=71f2dbe7e9356949]
 12:message/user:
+    <environment_context>
+      <current_date><CURRENT_DATE></current_date>
+      <timezone><HOST_TIMEZONE></timezone>
+      <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="managed"><f...ntry></file_system></permission_profile></filesystem> [hash=e8c1de60307d0a3d]
+    </environment_context>
+13:message/user:
     What is the safest rollback plan?
-13:configuration_update:reasoning={"effort":"low"}
+14:configuration_update:reasoning={"effort":"low"}
 -- request 3 (turn) --
-14:message/assistant:
+15:message/assistant:
     Stage a rollback before migration.
-15:message/user:
+16:message/user:
     What did you recommend before I closed the chat?
-16:configuration_update:reasoning={"effort":"low"}
+17:configuration_update:reasoning={"effort":"low"}

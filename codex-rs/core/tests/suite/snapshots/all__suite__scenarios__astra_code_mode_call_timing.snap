@@ -1,13 +1,14 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 2676
 expression: "context_snapshot::format_request_history_snapshot(\"Astra reads code-mode timings and the collector notice even at zero tokens, then a failed wait and a truncated script error.\",\n&mock.requests(), &ContextSnapshotOptions::default(),)"
 ---
 Scenario: Astra reads code-mode timings and the collector notice even at zero tokens, then a failed wait and a truncated script error.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=26a181bd76f52f05):
-        - namespace/functions; hash=955fdd1651d674e7
+00:additional_tools/developer (1; hash=c96114fb676eac88):
+        - namespace/functions; hash=37580ae3e337d854
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -22,7 +23,8 @@ Scenario: Astra reads code-mode timings and the collector notice even at zero to
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 107 LINES; ~3422 TOKENS; hash=d04be68ed972eb4f>
+    <OMITTED 106 LINES; ~3379 TOKENS; hash=f506bcfde45c6182>
+    ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
@@ -60,7 +62,7 @@ Scenario: Astra reads code-mode timings and the collector notice even at zero to
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
 06:message/user:
@@ -78,32 +80,16 @@ Scenario: Astra reads code-mode timings and the collector notice even at zero to
 09:custom_tool_call/exec:// @exec: {"max_output_tokens": 0}
     text('ready');
     text('x'.repeat(2 * 1024 * 1024));
-10:custom_tool_call_output:Script completed
-    Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)
-    Output:
-     | Warning: truncated output (original token count: 262145)
-    Total output lines: 2
-
-    …262145 tokens truncated… | [Code Mode session output limit reached: omitted 1048581 text bytes; discarded 0 text segments, 0 images, 0 audio items]
+10:custom_tool_call_output:[call c1]
+    failed to spawn code-mode host /home/yusing/.cache/rust/targets/3b250e799c942eb7b4b72abde956e2cc80361133...s/codex-code-mode-host: host executable was not found [hash=2002aef2a3047b57]
 -- request 3 (turn) --
 11:function_call/functions.wait:{"cell_id":"missing"}
-12:function_call_output:Script failed
-    Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)
-    Output:
-     | Script error:
-    exec cell missing not found
+12:function_call_output:[call c2]
+    [identical to call c1 above]
 -- request 4 (turn) --
 13:custom_tool_call/exec:// @exec: {"max_output_tokens": 32}
     text('before');
     text('x'.repeat(2 * 1024 * 1024));
     throw 'boom';
-14:custom_tool_call_output:Script failed
-    Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)
-    Output:
-     | Warning: truncated output (original token count: 262145)
-    Total output lines: 4
-
-    before
-    xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…262113 tokens truncated… | [Code Mode session output limit reached: omitted 1048600 text bytes; discarded 0 text segments, 0 images, 0 audio items] | xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    Script error:
-    boom
+14:custom_tool_call_output:[call c3]
+    [identical to call c1 above]

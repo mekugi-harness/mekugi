@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 1628
 expression: "context_snapshot::format_request_history_snapshot(\"Astra sees the permitted calendar plugin and standalone skills, but not the unlisted notes plugin.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Astra sees the permitted calendar plugin and standalone skills, but not the unlisted notes plugin.
@@ -16,8 +17,8 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=26a181bd76f52f05):
-        - namespace/functions; hash=955fdd1651d674e7
+00:additional_tools/developer (1; hash=c96114fb676eac88):
+        - namespace/functions; hash=37580ae3e337d854
           - custom/exec
           - function/wait
           - function/request_user_input
@@ -32,7 +33,8 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 107 LINES; ~3422 TOKENS; hash=d04be68ed972eb4f>
+    <OMITTED 106 LINES; ~3379 TOKENS; hash=f506bcfde45c6182>
+    ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
@@ -40,11 +42,28 @@ Settings:
 
     A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
 
-02:message/developer:
-    <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    </permissions instructions>
+02:message/developer[2]:
+    [01] <skills_instructions>
+        ## Skills
+        A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
+        ### Skill roots
+        - `r0` = `<SKILLS_ROOT>`
+        - `r1` = `<SKILLS_ROOT>`
+        - `r2` = `<PLUGINS_CACHE>/openai-curated-remote`
+        ### Available skills
+        <OMITTED 34 LINES; ~2574 TOKENS; hash=75dc780fe347b392>
+        - tauri-v2: Tauri v2+ cross-platform app development with Rust backend. Use when configuring tauri.conf....emit, capabilities.json. (file: r1/tauri-v2/SKILL.md) [hash=18242ae8ff19512f]
+        - teardown: Create structured visual explanations, module teardowns, comparisons, and walkthroughs as sc...n a brief inline sketch. (file: r1/teardown/SKILL.md) [hash=d88119f67699b99f]
+        - typesafe-ai: TypeSafe integration craft for System One models (sometimes called Decision Models) such ...sense fits in an app. (file: r1/typesafe-ai/SKILL.md) [hash=092380132a466cd9]
+        - ui-ux-pro-max: UI/UX design intelligence for web, mobile, and desktop. This skill should be used when ...pes, and 23 stacks. (file: r1/ui-ux-pro-max/SKILL.md) [hash=fa20399471bc0480]
+        - vercel-react-best-practices: React and Next.js performance optimization guidelines from Vercel Enginee...ents. (file: r1/vercel-react-best-practices/SKILL.md) [hash=2acf951e388267ea]
+        - vercel-react-native-skills: React Native and Expo best practices for building performant mobile apps. ... APIs. (file: r1/vercel-react-native-skills/SKILL.md) [hash=c1c122dd671dc041]
+        - writing-readme: Write, rewrite, update, or review README.md files for the repository's actual audience...any a code change. (file: r1/writing-readme/SKILL.md) [hash=7a145f9f833f6369]
+        </skills_instructions>
+    [02] <permissions instructions>
+        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        </permissions instructions>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -70,7 +89,7 @@ Settings:
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
 06:message/user:

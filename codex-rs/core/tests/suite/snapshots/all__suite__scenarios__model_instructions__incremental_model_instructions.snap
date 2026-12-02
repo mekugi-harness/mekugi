@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_model_instructions.rs
+assertion_line: 211
 expression: "context_snapshot::format_request_history_snapshot(\"A same-model catalog refresh appends replacement instructions once without changing tools or the prefix. Compaction starts a new window with the latest base.\",\n&mock.requests(),\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: A same-model catalog refresh appends replacement instructions once without changing tools or the prefix. Compaction starts a new window with the latest base.
@@ -15,26 +16,64 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=86ed27a8ce319b21):
-        - namespace/functions; hash=3fd5e7004553e7b9
-          - function/exec_command
-          - function/write_stdin
+00:additional_tools/developer (1; hash=e1d2249be932c2f5):
+        - namespace/functions; hash=4ed030b166a2d165
+          - custom/exec
+          - function/wait
           - function/request_user_input
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=d492855cc7064c73
-          - function/close_agent
-          - function/resume_agent
-          - function/send_input
-          - function/spawn_agent
-          - function/wait_agent
+          - function/new_context
 01:message/developer:
-    Help the user complete their task.
+    You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open...I. You are expected to be precise, safe, and helpful. [hash=5125daec1ed78d99]
+
+    Your capabilities:
+
+    - Receive user prompts and other context provided by the harness, such as files in the workspace.
+    - Communicate with the user by streaming thinking & responses.
+    - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
+
+    <OMITTED 143 LINES; ~3181 TOKENS; hash=fcf5b1fce3bcaff2>
+
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+
+    When using the shell, you must adhere to the following guidelines:
+
+    - When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much ...he `rg` command is not found, then use alternatives.) [hash=67af3ff3b546e946]
+    - Do not use python scripts to attempt to output larger chunks of a file.
+
 02:message/developer:
     <permissions instructions>
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
     Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
     </permissions instructions>
-03:message/user:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
+
+    At the start of your turn, you are the active agent.
+    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
+    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
+
+    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
+    Child agents can also spawn their own sub-agents.
+    <OMITTED 11 LINES; ~78 TOKENS; hash=6b0df13d262894b9>
+
+    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
+
+    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
+
+    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
+
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
+05:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -42,50 +81,77 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-04:message/user:
+07:message/user:
     Begin work.
 -- request 2 (turn) --
-05:message/developer:
-    <model_instructions>
-    The following instructions replace the previous base instructions:
-
-    Check your work before responding.
-    </model_instructions>
-06:message/user:
+08:message/user:
     Continue with refreshed instructions.
 -- request 3 (turn) --
-07:message/user:
+09:message/user:
     Continue without further changes.
--- request 4 (compaction) --
-08:compaction_trigger
 
-## Window 2 (after request 4: input diverged at item 01)
+## Window 2 (after request 3: input diverged at item 03)
 Settings: same as window 1
--- request 5 (turn) --
-00:additional_tools/developer (2; hash=86ed27a8ce319b21):
-        - namespace/functions; hash=3fd5e7004553e7b9
-          - function/exec_command
-          - function/write_stdin
+-- request 4 (turn) --
+00:additional_tools/developer (1; hash=e1d2249be932c2f5):
+        - namespace/functions; hash=4ed030b166a2d165
+          - custom/exec
+          - function/wait
           - function/request_user_input
-          - function/view_image
-        - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=d492855cc7064c73
-          - function/close_agent
-          - function/resume_agent
-          - function/send_input
-          - function/spawn_agent
-          - function/wait_agent
+          - function/new_context
 01:message/developer:
-    Check your work before responding.
-02:message/user:
-    Begin work.
-03:message/user:
-    Continue with refreshed instructions.
-04:message/developer:
+    You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open...I. You are expected to be precise, safe, and helpful. [hash=5125daec1ed78d99]
+
+    Your capabilities:
+
+    - Receive user prompts and other context provided by the harness, such as files in the workspace.
+    - Communicate with the user by streaming thinking & responses.
+    - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
+
+    <OMITTED 143 LINES; ~3181 TOKENS; hash=fcf5b1fce3bcaff2>
+
+    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
+
+    When using the shell, you must adhere to the following guidelines:
+
+    - When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much ...he `rg` command is not found, then use alternatives.) [hash=67af3ff3b546e946]
+    - Do not use python scripts to attempt to output larger chunks of a file.
+
+02:message/developer:
     <permissions instructions>
     Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
     Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
     </permissions instructions>
-05:message/user:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 2>
+        Previous context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
+
+    At the start of your turn, you are the active agent.
+    You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
+    All agents in the team, including the agents that you can assign tasks to, are equally intelligent and capable, and have access to the same set of tools.
+
+    You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
+    Child agents can also spawn their own sub-agents.
+    <OMITTED 11 LINES; ~78 TOKENS; hash=6b0df13d262894b9>
+
+    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
+
+    When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
+
+    There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
+
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
+05:message/developer:
+    <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
+06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -93,8 +159,5 @@ Settings: same as window 1
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
-06:message/user:
-    Continue without further changes.
-07:compaction:encrypted=true; chars=29; hash=a44318b8dfee766d
-08:message/user:
+07:message/user:
     Continue after compaction.

@@ -50,6 +50,7 @@ pub(crate) struct AgentCommunicationContext {
     pub(crate) final_capture: Option<Arc<FinalCaptureAttachment>>,
     pub(crate) result_operation: Option<String>,
     pub(crate) result_outcome: Option<AgentMailOutcome>,
+    pub(crate) source_tool_call_id: Option<String>,
 }
 
 /// Retained selection identity follows native mail until the recipient consumes it.
@@ -68,6 +69,7 @@ impl AgentCommunicationContext {
             final_capture: None,
             result_operation: None,
             result_outcome: None,
+            source_tool_call_id: None,
         }
     }
 }
@@ -200,26 +202,40 @@ struct MessagePublication {
 
 /// Clones follow one logical delivery through queues and share its consumption state.
 #[derive(Clone)]
-pub(crate) struct MessageDelivery(Arc<Mutex<Option<MessagePublication>>>);
+pub(crate) struct MessageDelivery {
+    pub(crate) source_tool_call_id: Option<String>,
+    publication: Option<Arc<Mutex<Option<MessagePublication>>>>,
+}
 
 impl MessageDelivery {
     #[cfg(test)]
     pub(crate) fn publish(
         sender: ThreadId,
+        source_tool_call_id: Option<String>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
         unconfirmed_results: Option<&Arc<AtomicUsize>>,
     ) -> Option<Self> {
-        Self::publish_inner(sender, observers, unconfirmed_results, false)
+        Self::publish_inner(
+            sender,
+            source_tool_call_id,
+            observers,
+            unconfirmed_results,
+            false,
+        )
     }
 
     fn publish_inner(
         sender: ThreadId,
+        source_tool_call_id: Option<String>,
         observers: &[Arc<dyn MessageLifecycleContributor>],
         unconfirmed_results: Option<&Arc<AtomicUsize>>,
         force: bool,
     ) -> Option<Self> {
         if observers.is_empty() && unconfirmed_results.is_none() && !force {
-            return None;
+            return source_tool_call_id.map(|id| Self {
+                source_tool_call_id: Some(id),
+                publication: None,
+            });
         }
         let input = MessageLifecycleInput {
             sender,
@@ -241,7 +257,10 @@ impl MessageDelivery {
             result_outcome: None,
             result_write,
         };
-        Some(Self(Arc::new(Mutex::new(Some(publication)))))
+        Some(Self {
+            source_tool_call_id,
+            publication: Some(Arc::new(Mutex::new(Some(publication)))),
+        })
     }
 
     #[cfg(test)]
@@ -259,12 +278,18 @@ impl MessageDelivery {
     ) -> Option<Self> {
         let delivery = Self::publish_inner(
             context.sender_thread_id,
+            context.source_tool_call_id.clone(),
             observers,
             unconfirmed_results,
             context.kind == AgentCommunicationKind::Result,
         )?;
         if context.kind == AgentCommunicationKind::Result {
-            let mut publication = delivery.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut publication = delivery
+                .publication
+                .as_ref()
+                .expect("result publication")
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let publication = publication.as_mut().expect("new publication");
             publication.result_sender = Some(context.sender_thread_id);
             publication.result_operation = context.result_operation.clone();
@@ -275,7 +300,8 @@ impl MessageDelivery {
     }
 
     pub(crate) fn final_capture(&self) -> Option<Arc<FinalCaptureAttachment>> {
-        self.0
+        self.publication
+            .as_ref()?
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
@@ -283,7 +309,8 @@ impl MessageDelivery {
     }
 
     pub(crate) fn result_outcome(&self) -> Option<AgentMailOutcome> {
-        self.0
+        self.publication
+            .as_ref()?
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
@@ -291,7 +318,11 @@ impl MessageDelivery {
     }
 
     pub(crate) fn result_operation(&self) -> Option<(ThreadId, String)> {
-        let publication = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let publication = self
+            .publication
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let publication = publication.as_ref()?;
         Some((
             publication.result_sender?,
@@ -300,7 +331,8 @@ impl MessageDelivery {
     }
 
     fn result_sender(&self) -> Option<ThreadId> {
-        self.0
+        self.publication
+            .as_ref()?
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
@@ -308,17 +340,20 @@ impl MessageDelivery {
     }
 
     pub(crate) fn awaits_result_write(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|publication| publication.result_write.is_some())
+        self.publication.as_ref().is_some_and(|publication| {
+            publication
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|publication| publication.result_write.is_some())
+        })
     }
 
     /// The first consumer owns both the publication hooks and the write receipt.
     pub(crate) fn consumed(&self, recipient: ThreadId) -> Option<ResultWrite> {
         let publication = self
-            .0
+            .publication
+            .as_ref()?
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;

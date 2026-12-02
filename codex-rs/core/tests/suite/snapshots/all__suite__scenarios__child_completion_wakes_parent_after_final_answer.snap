@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 2105
 expression: "format!(\"{history}\\n\\nWoken parent mailbox:\\n{}\",\nserde_json::to_string_pretty(&mailbox)?,)"
 ---
 Scenario: The parent finishes at medium reasoning without persistent mode. A real child then completes its release check and wakes a new parent turn. Complete model streams are grouped as parent, then worker.
@@ -16,72 +17,72 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=2cefe21beec1e2d2):
-        - namespace/functions; hash=1377b145cdccf5b4
+00:additional_tools/developer (1; hash=33acb2420a0470f0):
+        - namespace/functions; hash=c7d983b6182af174
           - custom/exec
           - function/wait
           - function/request_user_input
           - function/request_user_input_async
-        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
-          - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
-03:message/developer:
-    <MULTI_AGENT_ROLE>
+02:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
 04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
     <MULTI_AGENT_MODE>
-05:message/user:
+06:message/user:
     Ask a worker to check the release, then finish your turn.
-06:configuration_update:reasoning={"effort":"medium"}
+07:configuration_update:reasoning={"effort":"medium"}
 -- request 2 (turn) --
-07:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check whether the release is ready.","task_name":"worker"}
-08:function_call_output:{"task_name":"/root/worker"}
+08:function_call/collaboration.spawn_agent:{"fork_turns":"none","message":"Check whether the release is ready.","task_name":"worker"}
+09:function_call_output:{"task_name":"/root/worker"}
 -- request 3 (turn) --
-09:message/assistant:
+10:message/assistant:
     I have delegated the release check.
-10:agent_message
+11:agent_message
 
 ## Window 2 (after request 3: input diverged at item 00)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (3; hash=72728edaee929e95):
-        - namespace/functions; hash=d0883eefc88509b7
+00:message/developer:
+    For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
+01:additional_tools/developer (1; hash=9746464221b74409):
+        - namespace/functions; hash=d254eb1da4fc723d
           - custom/exec
           - function/wait
           - function/request_user_input
-        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
-          - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
-01:message/developer:
+          - function/new_context
+02:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
 03:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
+04:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root/worker
+        First context window id: <UUID 2>
+        Current context window id: <UUID 2>
+
+    [03] </context_window>
+05:message/developer:
     <MULTI_AGENT_ROLE>
-04:message/developer:
+06:message/developer:
     <MULTI_AGENT_MODE>
-05:agent_message
-06:configuration_update:reasoning={"effort":"medium"}
+07:agent_message
+08:configuration_update:reasoning={"effort":"medium"}
 -- request 5 (turn) --
-07:function_call/check_release:{}
-08:function_call_output:All release checks passed.
+09:function_call/check_release:{}
+10:function_call_output:All release checks passed.
 
 Woken parent mailbox:
 [

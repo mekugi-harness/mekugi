@@ -16,11 +16,12 @@ async fn record(session: &Arc<Session>, step: &Arc<StepContext>, text: &str) {
         metadata: UserInputMetadata::default(),
     };
     assert!(
-        !crate::session::turn::run_hooks_and_record_inputs(
+        !crate::session::turn::run_hooks_and_record_input_entries(
             session,
             &step.turn,
             &step.settings.model_info,
-            &[input],
+            Some(&[input]),
+            &[],
             PersistContext::Standard,
         )
         .await

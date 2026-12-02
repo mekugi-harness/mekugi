@@ -48,9 +48,7 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn shell_changes_update_before_completion_and_settle_to_retained_evidence() -> Result<()> {
-    use codex_app_server_protocol::CommandExecutionChangesUpdatedNotification;
     use codex_app_server_protocol::LiveCommandChanges;
-    use codex_app_server_protocol::PatchChangeKind;
     use codex_app_server_protocol::ThreadChangesLiveParams;
     use codex_app_server_protocol::ThreadChangesLiveResponse;
     use codex_app_server_protocol::ThreadChangesReadParams;

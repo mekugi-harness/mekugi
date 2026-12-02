@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios.rs
+assertion_line: 3064
 expression: "context_snapshot::format_request_history_snapshot(scenario, &requests,\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Catalog Code Mode instructions and wait parameter descriptions accompany a yielded cell through completion.
@@ -15,12 +16,12 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (6; hash=f4dfa52e0568496a):
-    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=54583fd0f571c1b7
+  tools (6; hash=07e96eecd6077770):
+    - custom/exec: Catalog exec instructions. Default yield: 1234 ms. `image(imageUrlOrItem: string | { image_url: s...; hash=dfdf604024dbc3d4
     - function/wait: Catalog wait instructions: resume the yielded cell.; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=67bc0f04da3505b3
-    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
-    - function/request_user_input_async: Ask the user one or more questions during ongoing work. Use this tool only to request missing inf...; args=[questions]; hash=d6d74f33db330162
-    - function/new_context: Start a summary-free context window and continue unfinished work. Use at a safe checkpoint when d...; args=[reload]; hash=a1d256a8aeeadcb2
+    - function/request_user_input: Ask questions and wait for answers. Available in Plan mode. Mark recommendations with recommended...; args=[questions]; hash=8a3214c426c2294d
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
+    - function/new_context: Start a summary-free context window and continue unfinished work. Use at a safe checkpoint when d...; args=[reload]; hash=7c8084c9b712f30b
     - web_search; hash=e214d4db1bc49e89
 -- request 1 (turn) --
 00:message/developer:
@@ -32,7 +33,8 @@ Settings:
 
     User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
 
-    <OMITTED 107 LINES; ~3422 TOKENS; hash=d04be68ed972eb4f>
+    <OMITTED 106 LINES; ~3379 TOKENS; hash=f506bcfde45c6182>
+    ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
 
@@ -40,15 +42,11 @@ Settings:
 
     A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
 
-01:message/developer[2]:
-    [01] <permissions instructions>
-        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-        </permissions instructions>
-    [02] <tools>
-        Deferred tool namespaces:
-        - mcp__codex_apps__calendar: Plan events and manage your calendar.
-        </tools>
+01:message/developer:
+    <permissions instructions>
+    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+    </permissions instructions>
 02:message/developer[3]:
     [01] <context_window>
     [02]
@@ -74,7 +72,7 @@ Settings:
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 04:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
 05:message/user:
@@ -90,13 +88,9 @@ Settings:
 07:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
 08:custom_tool_call/exec:text('started'); yield_control(); text('finished');
-09:custom_tool_call_output:Script running with cell ID 1
-    Wall time <DURATION> seconds
-    Output:
-     | started
+09:custom_tool_call_output:[call c1]
+    failed to spawn code-mode host /home/yusing/.cache/rust/targets/3b250e799c942eb7b4b72abde956e2cc80361133...s/codex-code-mode-host: host executable was not found [hash=2002aef2a3047b57]
 -- request 3 (turn) --
 10:function_call/functions.wait:{"cell_id":"1"}
-11:function_call_output:Script completed
-    Wall time <DURATION> seconds
-    Output:
-     | finished
+11:function_call_output:[call c2]
+    [identical to call c1 above]

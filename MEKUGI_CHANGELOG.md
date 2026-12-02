@@ -5,12 +5,12 @@ differences from stock Codex. It excludes the host clients and changes already
 in upstream Codex.
 
 The fork started at `rust-v0.169.0`. The current comparison baseline is
-`rust-v0.172.0`. Upstream imports are squashes.
+`rust-v0.173.0`. Upstream imports are squashes.
 Compare the release tree directly with the fork tree, not their Git merge base:
 
 ```sh
-git fetch https://github.com/openai/codex.git tag rust-v0.172.0
-git diff rust-v0.172.0 HEAD
+git fetch https://github.com/openai/codex.git tag rust-v0.173.0
+git diff rust-v0.173.0 HEAD
 ```
 
 ## Runtime and distribution

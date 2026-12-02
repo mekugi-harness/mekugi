@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_mailbox_preemption_tests.rs
+assertion_line: 192
 expression: "context_snapshot::format_context_snapshot(\"Worker messages arrive during a response. Deferred mailbox preemption lets the planned tool execute before the next request receives both messages.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Worker messages arrive during a response. Deferred mailbox preemption lets the planned tool execute before the next request receives both messages.
@@ -10,11 +11,23 @@ Scenario: Worker messages arrive during a response. Deferred mailbox preemption 
     <MODEL_INSTRUCTIONS>
 01:message/developer:
     <PERMISSIONS_INSTRUCTIONS>
-02:message/user:
+02:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+06:message/user:
     Plan the next action while the worker finishes.
 -- request 2 (request) --
-04:reasoning:summary=Preparing the next action:encrypted=true
-05:agent_message
-06:agent_message
+07:reasoning:summary=Preparing the next action:encrypted=true
+08:agent_message
+09:agent_message

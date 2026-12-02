@@ -380,7 +380,7 @@ where
             }
 
             let selected_skill_context = turn_store.get::<SelectedSkillContext>();
-            let mut selected_entries = collect_explicit_skill_mentions(&input.user_input, &catalog);
+            let mut selected_entries = collect_explicit_skill_mentions(input.user_input, &catalog);
             if let Some(context) = &selected_skill_context {
                 selected_entries.retain(|entry| !context.omitted_prompts.contains(&entry.name));
             }
@@ -390,7 +390,7 @@ where
                     shadow_catalog.extend(host_skills.clone());
                 }
                 let shadow_selected_entries =
-                    collect_explicit_skill_mentions(&input.user_input, &shadow_catalog);
+                    collect_explicit_skill_mentions(input.user_input, &shadow_catalog);
                 Some(self.shadow_selection.start(
                     &input,
                     shadow_catalog,

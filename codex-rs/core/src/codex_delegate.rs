@@ -142,6 +142,15 @@ async fn run_codex_thread_interactive_with_tool_policy(
     if let Some(tool_policy) = tool_policy {
         thread_extension_init.insert(tool_policy);
     }
+    if config.guardian_model_provider.is_some()
+        && Arc::ptr_eq(&auth_manager, &parent_session.services.auth_manager)
+        && let Some(context) = parent_session
+            .services
+            .thread_extension_data
+            .get::<crate::guardian::GuardianInferenceContext>()
+    {
+        thread_extension_init.insert((*context).clone());
+    }
     let spawn_result = Session::spawn(SessionSpawnArgs {
         attached_thread: false,
         startup: Some(Arc::clone(&startup)),

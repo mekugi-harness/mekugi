@@ -15,11 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=7421c88fe504f68f):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Evaluates the provided JavaScript code in...; hash=51e82cf7b9bb7128
-    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=6692d8f6c55be489
-    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
-    - function/new_context: Start a summary-free context window and continue unfinished work. Use at a safe checkpoint when d...; args=[reload]; hash=a1d256a8aeeadcb2
+  tools (5; hash=9bd529537e6a91db):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=6ba70a74a547d29b
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=da4b384febad5d7a
+    - function/request_user_input: Ask questions and wait for answers. Available in Plan mode. Mark recommendations with recommended...; args=[questions]; hash=8a3214c426c2294d
+    - function/new_context: Start a summary-free context window and continue unfinished work. Use at a safe checkpoint when d...; args=[reload]; hash=7c8084c9b712f30b
     - web_search; hash=f103e327c6870a46
 -- request 1 (request) --
 00:message/developer:
@@ -31,9 +31,9 @@ Settings:
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 104 LINES; ~4011 TOKENS; hash=fb423e52898c5f2f>
+    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
+    - If you weren't able to do something, for example run tests, you tell the user.
     - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
-    - Tone of your final answer must match your personality.
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
@@ -67,7 +67,7 @@ Settings:
 
     [03] </context_window>
 03:message/developer:
-    You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
+    <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
 
     At the start of your turn, you are the active agent.
     You can spawn sub-agents to handle subtasks, and those sub-agents can spawn their own sub-agents.
@@ -83,7 +83,7 @@ Settings:
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d...uctions; when doing so, set `fork_turns` to `"none"`. [hash=18ccf7e93ecabab9]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 04:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
 05:message/user:
@@ -118,10 +118,20 @@ Settings:
     </skills_instructions>
 11:message/user:
     Use $approved-skill.
+12:message/assistant[2]:
+    [01] Tool context: context.attachments
+    [02] Source content (tool output). These source bodies are already read context; reread only missing or changed content. Failed reads are not complete context.
+        <mekugi-source-v1 bytes="49" bodies="27:48">
+
+        Source "$approved-skill":
+
+        Approved skill body.
+
+        </mekugi-source-v1>
 -- request 4 (request) --
-12:function_call/request_permissions:{"permissions":{"file_system":{"read":["<CWD>/.agents/skills"]},"network":null},"reason":"Read repository skills"}
-13:function_call_output:{"permissions":{"network":null,"file_system":{"read":["<CWD>/.agents/skills"]}},"scope":"turn"}
-14:message/developer:
+13:function_call/request_permissions:{"permissions":{"file_system":{"read":["<CWD>/.agents/skills"]},"network":null},"reason":"Read repository skills"}
+14:function_call_output:{"permissions":{"network":null,"file_system":{"read":["<CWD>/.agents/skills"]}},"scope":"turn"}
+15:message/developer:
     <skills_instructions>
     ## Host skills update
     Some previously unavailable skills are available again. Verify current access before relying on a skill from this source.

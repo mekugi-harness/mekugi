@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
@@ -27,9 +28,14 @@ use codex_otel::span_w3c_trace_context;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::W3cTraceContext;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
+use futures::FutureExt;
+use futures::future::Shared;
 use tokio::sync::Mutex;
+use tokio::sync::Semaphore;
+use tokio::sync::SemaphorePermit;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use tracing::Span;
 use tracing::warn;
@@ -152,6 +158,7 @@ pub(crate) struct OutgoingMessageSender {
     human_approval_connections: Mutex<HashSet<ConnectionId>>,
     remote_human_connections: Mutex<HashSet<ConnectionId>>,
     remembered_shell_guards: Mutex<HashMap<ConnectionId, HashSet<ShellGuardApprovalKey>>>,
+    replay_connections: Mutex<HashMap<ConnectionId, Arc<ReplayConnection>>>,
     next_server_request_id: AtomicI64,
     sender: mpsc::Sender<OutgoingEnvelope>,
     process_reply_sender: mpsc::Sender<OutgoingEnvelope>,
@@ -161,6 +168,48 @@ pub(crate) struct OutgoingMessageSender {
     /// disconnect cleanup all get handled.
     request_contexts: Mutex<HashMap<ConnectionRequestId, RequestContext>>,
     analytics_events_client: AnalyticsEventsClient,
+}
+
+struct ReplayConnection {
+    // Keep the last receipt on the connection, rather than the replay task: a
+    // replacement listener must not bypass a write its predecessor queued.
+    pending: StdMutex<Option<Shared<oneshot::Receiver<()>>>>,
+    turn: Semaphore,
+    disconnect: CancellationToken,
+}
+
+impl ReplayConnection {
+    async fn acquire_turn(&self) -> Option<SemaphorePermit<'_>> {
+        tokio::select! {
+            biased;
+            _ = self.disconnect.cancelled() => None,
+            permit = self.turn.acquire() => permit.ok(),
+        }
+    }
+
+    async fn wait_pending(&self) -> bool {
+        let receipt = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(receipt) = receipt else {
+            return !self.disconnect.is_cancelled();
+        };
+        tokio::select! {
+            biased;
+            _ = self.disconnect.cancelled() => {}
+            _ = receipt => {}
+        };
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        // A dropped physical-write receipt can mean either encoding rejection
+        // or a message retained for reconnect. In either case it has left the
+        // bounded connection queue; only logical disconnect ends the replay.
+        !self.disconnect.is_cancelled()
+    }
 }
 
 #[derive(Clone)]
@@ -327,6 +376,7 @@ impl OutgoingMessageSender {
             human_approval_connections: Mutex::new(HashSet::new()),
             remote_human_connections: Mutex::new(HashSet::new()),
             remembered_shell_guards: Mutex::new(HashMap::new()),
+            replay_connections: Mutex::new(HashMap::new()),
             next_server_request_id: AtomicI64::new(0),
             process_reply_sender: sender.clone(),
             sender,
@@ -405,7 +455,26 @@ impl OutgoingMessageSender {
             .insert(connection_id);
     }
 
+    pub(crate) async fn connection_initialized(&self, connection_id: ConnectionId) {
+        self.replay_connections.lock().await.insert(
+            connection_id,
+            Arc::new(ReplayConnection {
+                pending: StdMutex::new(None),
+                turn: Semaphore::new(1),
+                disconnect: CancellationToken::new(),
+            }),
+        );
+    }
+
+    pub(crate) async fn stop_connection_replays(&self, connection_id: ConnectionId) {
+        let replay = self.replay_connections.lock().await.remove(&connection_id);
+        if let Some(replay) = replay {
+            replay.disconnect.cancel();
+        }
+    }
+
     pub(crate) async fn connection_closed(&self, connection_id: ConnectionId) {
+        self.stop_connection_replays(connection_id).await;
         self.human_approval_connections
             .lock()
             .await
@@ -684,48 +753,87 @@ impl OutgoingMessageSender {
         (outgoing_message_id, rx_approve)
     }
 
-    pub(crate) async fn replay_requests_to_connection_for_thread(
+    pub(crate) async fn replay_requests_to_connection(
         &self,
         connection_id: ConnectionId,
-        thread_id: ThreadId,
+        requests: Vec<ServerRequest>,
     ) {
-        let requests = self.pending_requests_for_thread(thread_id).await;
-        let human_approval = self
-            .human_approval_connections
+        let Some(replay) = self
+            .replay_connections
             .lock()
             .await
-            .contains(&connection_id);
-        let is_remote_human = self
-            .remote_human_connections
-            .lock()
-            .await
-            .contains(&connection_id);
+            .get(&connection_id)
+            .cloned()
+        else {
+            return;
+        };
         for request in requests {
-            if requires_local_secret_authority(&request) && is_remote_human {
-                continue;
+            let Some(_turn) = replay.acquire_turn().await else {
+                return;
+            };
+            if !replay.wait_pending().await {
+                return;
             }
-            if requires_human_approval(&request) && !human_approval {
-                continue;
+            let permit = tokio::select! {
+                biased;
+                _ = replay.disconnect.cancelled() => return,
+                permit = self.sender.reserve() => match permit {
+                    Ok(permit) => permit,
+                    Err(_) => return,
+                },
+            };
+            if requires_local_secret_authority(&request) {
+                let remote_human = tokio::select! {
+                    biased;
+                    _ = replay.disconnect.cancelled() => return,
+                    remote_human = self.remote_human_connections.lock() => remote_human,
+                };
+                if remote_human.contains(&connection_id) {
+                    continue;
+                }
             }
-            if tracks_approval_recipients(&request) {
-                // Register the replay recipient before sending so its response
-                // cannot race ahead of callback authorization.
-                let mut callbacks = self.request_id_to_callback.lock().await;
+            let approval = requires_human_approval(&request);
+            if approval {
+                let eligible = tokio::select! {
+                    biased;
+                    _ = replay.disconnect.cancelled() => return,
+                    eligible = self.human_approval_connections.lock() => eligible,
+                };
+                if !eligible.contains(&connection_id) {
+                    continue;
+                }
+            }
+            let track_recipient = tracks_approval_recipients(&request);
+            {
+                let mut callbacks = tokio::select! {
+                    biased;
+                    _ = replay.disconnect.cancelled() => return,
+                    callbacks = self.request_id_to_callback.lock() => callbacks,
+                };
                 let Some(entry) = callbacks.get_mut(request.id()) else {
                     continue;
                 };
-                entry.approval_recipients.insert(connection_id);
-            }
-            if let Err(err) = self
-                .sender
-                .send(OutgoingEnvelope::ToConnection {
+                if replay.disconnect.is_cancelled() {
+                    return;
+                }
+                if track_recipient {
+                    // Register the replay recipient before sending so its response
+                    // cannot race ahead of callback authorization.
+                    entry.approval_recipients.insert(connection_id);
+                }
+                let (tx, receipt) = oneshot::channel();
+                permit.send(OutgoingEnvelope::ToConnection {
                     connection_id,
                     message: OutgoingMessage::Request(request),
-                    write_complete_tx: None,
-                })
-                .await
-            {
-                warn!("failed to resend request to client: {err:?}");
+                    write_complete_tx: Some(tx),
+                });
+                *replay
+                    .pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(receipt.shared());
+            }
+            if !replay.wait_pending().await {
+                return;
             }
         }
     }
@@ -2233,8 +2341,12 @@ mod tests {
         );
 
         // Replaying pending thread requests to remote_conn must also skip the secret request.
+        outgoing.connection_initialized(remote_conn).await;
         outgoing
-            .replay_requests_to_connection_for_thread(remote_conn, thread_id)
+            .replay_requests_to_connection(
+                remote_conn,
+                outgoing.pending_requests_for_thread(thread_id).await,
+            )
             .await;
         assert!(
             rx.try_recv().is_err(),

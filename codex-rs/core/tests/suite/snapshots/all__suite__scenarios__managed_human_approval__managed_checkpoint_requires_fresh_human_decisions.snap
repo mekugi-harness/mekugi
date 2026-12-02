@@ -1,5 +1,6 @@
 ---
 source: core/tests/suite/scenarios_managed_human_approval_tests.rs
+assertion_line: 180
 expression: snapshot
 ---
 Scenario: Managed command checkpoints override saved allow rules and automatic review. Reusable decisions are rejected, and each successful execution requires a fresh human decision.
@@ -8,27 +9,35 @@ Scenario: Managed command checkpoints override saved allow rules and automatic r
 -- request 1 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <tools>
-        Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
-        </tools>
-02:message/user:
+01:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-03:message/user:
+06:message/user:
     Run the command.
 -- request 2 (turn) --
-04:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-05:function_call_output:exec_command failed: CreateProcess { message: "Rejected(\\"Managed command policy requires a one-time human approval.\\")" }
+07:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
+08:function_call_output:exec_command failed: CreateProcess { message: "Rejected(\\"Managed command policy requires a one-time human approval.\\")" }
 -- request 3 (turn) --
-06:message/assistant:
+09:message/assistant:
     Done.
-07:message/user:
+10:message/user:
     Run the command.
 -- request 4 (turn) --
-08:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-09:function_call_output:Chunk ID: <CHUNK_ID>
+11:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
+12:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: <TOKEN_COUNT>
@@ -36,13 +45,13 @@ Scenario: Managed command checkpoints override saved allow rules and automatic r
     checkpoint-ok
 
 -- request 5 (turn) --
-10:message/assistant:
+13:message/assistant:
     Done.
-11:message/user:
+14:message/user:
     Run the command.
 -- request 6 (turn) --
-12:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-13:function_call_output:Chunk ID: <CHUNK_ID>
+15:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
+16:function_call_output:Chunk ID: <CHUNK_ID>
     Wall time: <DURATION> seconds
     Process exited with code 0
     Original token count: <TOKEN_COUNT>

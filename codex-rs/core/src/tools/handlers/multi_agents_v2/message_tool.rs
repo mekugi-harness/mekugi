@@ -55,6 +55,7 @@ pub(super) async fn handle_message_string_tool(
     let ToolInvocation {
         session,
         turn,
+        call_id,
         source,
         ..
     } = invocation;
@@ -71,7 +72,15 @@ pub(super) async fn handle_message_string_tool(
             caller: session.thread_id,
             target: AgentTarget::Id(receiver_thread_id),
             resume_config,
-            input: AgentInput::Message { message, mode },
+            input: AgentInput::Message {
+                message,
+                mode,
+                source_tool_call_id: session
+                    .services
+                    .rollout_thread_trace
+                    .is_enabled()
+                    .then(|| call_id.clone()),
+            },
             start_options: TurnStartOptions {
                 parent_turn_id: (mode == MessageDeliveryMode::TriggerTurn)
                     .then(|| turn.sub_id.clone()),
