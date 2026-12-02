@@ -5,14 +5,14 @@ use super::Session;
 use crate::agent_communication::FinalCaptureAttachment;
 use codex_change_history::{
     ChangeHistoryStore, ChangeId, ChangeIndexEntry, ChangeRecord, ChangeScope, FileState,
-    compose_diff, expand_id_spec,
+    compose_diff, expand_id_spec, normalize_abs_path,
 };
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::agent_capture::{CaptureCursor, CaptureInterval};
 use codex_protocol::{SessionId, ThreadId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone)]
 pub(crate) struct ProgressActor {
@@ -77,24 +77,6 @@ pub(crate) async fn read_change_source(
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())
-}
-
-fn normalize_abs_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp.as_os_str());
-                }
-            }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
-                out.push(comp.as_os_str());
-            }
-        }
-    }
-    out
 }
 
 fn render_composed_change_source(

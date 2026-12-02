@@ -5,7 +5,21 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/sourceparse"
 )
+
+func analyzePython(t *testing.T, directory, source string) SourceResult {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	data := []byte(source)
+	tree, err := sourceparse.Parse(data, sourceparse.Python, func() bool { return time.Now().After(deadline) })
+	if err != nil || tree == nil {
+		t.Fatalf("parse python: %v", err)
+	}
+	defer tree.Close()
+	return NewBindings(SourceInput{Source: data, Directory: directory, Deadline: deadline, Python: true}).Analyze(tree.RootNode())
+}
 
 func TestPythonReplacementOperationProvenance(t *testing.T) {
 	for _, tc := range []struct {
@@ -34,10 +48,9 @@ func TestPythonReplacementOperationProvenance(t *testing.T) {
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			directory := t.TempDir()
-			result := execPythonScope(execProviderInput{identity: "python3", cwd: directory,
-				args: []string{"-c", tc.source}, deadline: time.Now().Add(Budget), authoredOnly: true})
+			result := analyzePython(t, directory, tc.source)
 			var paths []string
-			for _, entry := range result.scope {
+			for _, entry := range result.Scope {
 				for _, operand := range entry.Operands {
 					paths = append(paths, operand.Path)
 				}
@@ -46,8 +59,8 @@ func TestPythonReplacementOperationProvenance(t *testing.T) {
 			if tc.write {
 				want = []string{filepath.Join(directory, "a"), filepath.Join(directory, "b")}
 			}
-			if result.open || !slices.Equal(paths, want) {
-				t.Fatalf("replacement scope = %q, open=%v; want %q", paths, result.open, want)
+			if result.Unresolved || !slices.Equal(paths, want) {
+				t.Fatalf("replacement scope = %q, open=%v; want %q", paths, result.Unresolved, want)
 			}
 		})
 	}
@@ -73,12 +86,11 @@ func TestPythonOpenModesPreserveWriteScope(t *testing.T) {
 	} {
 		t.Run(tc.script, func(t *testing.T) {
 			directory := t.TempDir()
-			result := execPythonScope(execProviderInput{identity: "python3", cwd: directory,
-				args: []string{"-c", tc.script}, deadline: time.Now().Add(Budget), authoredOnly: true})
-			if result.open || (len(result.scope) != 0) != tc.write {
+			result := analyzePython(t, directory, tc.script)
+			if result.Unresolved || (len(result.Scope) != 0) != tc.write {
 				t.Fatalf("mode lost read/write distinction: %+v", result)
 			}
-			if tc.write && (len(result.scope) != 1 || len(result.scope[0].Operands) != 1 || result.scope[0].Operands[0].Path != filepath.Join(directory, "target.txt")) {
+			if tc.write && (len(result.Scope) != 1 || len(result.Scope[0].Operands) != 1 || result.Scope[0].Operands[0].Path != filepath.Join(directory, "target.txt")) {
 				t.Fatalf("writer target coverage regressed: %+v", result)
 			}
 		})

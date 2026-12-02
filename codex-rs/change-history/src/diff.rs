@@ -295,18 +295,6 @@ pub fn captured_diff_files(record: &ChangeRecord) -> impl Iterator<Item = Vec<&F
     })
 }
 
-/// Render a UTF-8 range of one captured file's patch without allocating its
-/// entire rendered text. The returned cursor is a byte offset in that patch.
-pub fn captured_diff_range(
-    store: &ChangeHistoryStore,
-    record: &ChangeRecord,
-    files: &[&FileEvidence],
-    offset: usize,
-    max_bytes: usize,
-) -> Result<Option<(ComposedFileDiff, Option<usize>)>, ChangeHistoryError> {
-    captured_diff_range_by(store, record, files, offset, max_bytes, char::len_utf8)
-}
-
 /// Render a UTF-8 range of one captured file's patch in a single diff pass,
 /// charging each written character against `max_budget` via `char_cost`.
 /// The returned cursor is a raw UTF-8 byte offset in that patch.

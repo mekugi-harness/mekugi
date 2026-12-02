@@ -74,20 +74,27 @@ pub fn classify_change_scope(
     workspace_root: &Path,
     session_tmp: Option<&Path>,
 ) -> ChangeScope {
-    let norm_path = canonical_or_self(abs_path);
+    let (norm_path, path_canonicalized) = canonical_or_lexical(abs_path);
+    let lex_path = lexical_normalize(abs_path);
     if let Some(stmp) = session_tmp {
-        let norm_stmp = canonical_or_self(stmp);
-        if norm_path.starts_with(&norm_stmp) || abs_path.starts_with(stmp) {
+        let (norm_stmp, _) = canonical_or_lexical(stmp);
+        if norm_path.starts_with(&norm_stmp)
+            || (!path_canonicalized && lex_path.starts_with(lexical_normalize(stmp)))
+        {
             return ChangeScope::Ephemeral;
         }
     }
-    let norm_ws = canonical_or_self(workspace_root);
-    if norm_path.starts_with(&norm_ws) || abs_path.starts_with(workspace_root) {
+    let (norm_ws, _) = canonical_or_lexical(workspace_root);
+    if norm_path.starts_with(&norm_ws)
+        || (!path_canonicalized && lex_path.starts_with(lexical_normalize(workspace_root)))
+    {
         return ChangeScope::Workspace;
     }
     for root in ephemeral_temp_roots() {
-        let norm_root = canonical_or_self(&root);
-        if norm_path.starts_with(&norm_root) || abs_path.starts_with(&root) {
+        let (norm_root, _) = canonical_or_lexical(&root);
+        if norm_path.starts_with(&norm_root)
+            || (!path_canonicalized && lex_path.starts_with(lexical_normalize(&root)))
+        {
             return ChangeScope::Ephemeral;
         }
     }
@@ -115,17 +122,31 @@ fn ephemeral_temp_roots() -> Vec<PathBuf> {
     roots
 }
 
-fn canonical_or_self(path: &Path) -> PathBuf {
+fn canonical_or_lexical(path: &Path) -> (PathBuf, bool) {
     if let Ok(canon) = fs::canonicalize(path) {
-        return canon;
+        return (canon, true);
     }
     if let Some(parent) = path.parent()
         && let Some(name) = path.file_name()
         && let Ok(canon_parent) = fs::canonicalize(parent)
     {
-        return canon_parent.join(name);
+        return (canon_parent.join(name), true);
     }
-    path.to_path_buf()
+    (lexical_normalize(path), false)
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// Provenance of a captured change record.

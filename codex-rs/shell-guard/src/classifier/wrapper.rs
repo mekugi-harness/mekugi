@@ -116,28 +116,57 @@ pub(crate) fn command_word(words: &[String]) -> Option<UnwrappedCommand> {
             if wrapper == "command" && arg.contains('p') {
                 default_path = true;
             }
+            let mut takes_operand = operands.contains(&arg.as_str());
             if wrapper == "env" {
-                overrides_argv0 |=
-                    arg.starts_with("-a") || arg == "--argv0" || arg.starts_with("--argv0=");
-                if arg == "-S" || arg.starts_with("--split-string") {
+                if arg == "--split-string" || arg.starts_with("--split-string=") {
                     return None;
                 }
-                if arg == "-i"
-                    || arg == "--ignore-environment"
-                    || (!arg.starts_with("--") && arg.contains('i'))
-                {
+                if arg == "--argv0" || arg.starts_with("--argv0=") {
+                    overrides_argv0 = true;
+                }
+                if arg == "--ignore-environment" || arg == "--unset=PATH" {
                     env_cleared_path = true;
                 }
-                if arg == "--unset=PATH" || arg == "-uPATH" {
+                if arg == "--unset" && words.get(i + 1).is_some_and(|next| next == "PATH") {
                     env_cleared_path = true;
                 }
-                if (arg == "-u" || arg == "--unset")
-                    && words.get(i + 1).is_some_and(|next| next == "PATH")
+                if let Some(short_flags) = arg.strip_prefix('-')
+                    && !short_flags.starts_with('-')
                 {
-                    env_cleared_path = true;
+                    for (idx, ch) in short_flags.char_indices() {
+                        let rest = &short_flags[idx + ch.len_utf8()..];
+                        match ch {
+                            'i' => env_cleared_path = true,
+                            'S' => return None,
+                            'a' => {
+                                overrides_argv0 = true;
+                                if rest.is_empty() {
+                                    takes_operand = true;
+                                }
+                                break;
+                            }
+                            'C' => {
+                                if rest.is_empty() {
+                                    takes_operand = true;
+                                }
+                                break;
+                            }
+                            'u' => {
+                                if rest.is_empty() {
+                                    takes_operand = true;
+                                    if words.get(i + 1).is_some_and(|next| next == "PATH") {
+                                        env_cleared_path = true;
+                                    }
+                                } else if rest == "PATH" {
+                                    env_cleared_path = true;
+                                }
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
-            let mut takes_operand = operands.contains(&arg.as_str());
             if wrapper == "exec"
                 && let Some(flags) = arg.strip_prefix('-')
             {

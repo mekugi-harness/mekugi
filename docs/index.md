@@ -56,3 +56,5 @@ dependencies, lifetime, records, and Codex connections.
 
 - [Controlled comparisons](benchmarks.md): pointer to `codex-setup-ab`.
 - [Dated Codex checks](codex-router-e2e.md): dated host observations and verification limits.
+- [Bug-fix property tests](testing/bug-property-tests.md): commit-by-commit traceability matrix mapping Mekugi fix history to deterministic property tests.
+- [Implicit invariant verification](verification/implicit-invariants.md): Z3 SMT-LIB2 model analyses and empirically reproduced counterexamples.

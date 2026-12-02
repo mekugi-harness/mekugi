@@ -190,3 +190,47 @@ async fn retry_wait_message_formats_multi_hour_and_multi_day_waits(seconds: u64,
     let retry_at = Instant::now() + Duration::from_secs(seconds);
     assert_eq!(retry_wait_message(retry_at), expected);
 }
+
+#[tokio::test]
+async fn prop_retry_wait_message_buckets_and_bounds() {
+    tokio::time::pause();
+    let mut state: u64 = 0xa7a7_27a6_aa00_0002;
+    let mut next_u64 = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+
+    // Property test for a7a727a6aa: retry_wait_message uses exact unit buckets (s, m s, h m, d h m)
+    // and never displays >= 60 minutes in m-s format or >= 24 hours in h-m format.
+    for case in 0..256 {
+        let secs = match case % 5 {
+            0 => 0,
+            1 => (next_u64() % 59) + 1,
+            2 => (next_u64() % 3540) + 60,
+            3 => (next_u64() % 82_800) + 3600,
+            _ => (next_u64() % (14 * 86_400)) + 86_400,
+        };
+        let msg = retry_wait_message(Instant::now() + Duration::from_secs(secs));
+        match secs {
+            0 => assert_eq!(msg, "Retrying now"),
+            1..60 => assert_eq!(msg, format!("Retrying in {secs}s")),
+            60..3600 => assert_eq!(msg, format!("Retrying in {}m {:02}s", secs / 60, secs % 60)),
+            3600..86_400 => assert_eq!(
+                msg,
+                format!("Retrying in {}h {:02}m", secs / 3600, (secs % 3600) / 60)
+            ),
+            _ => assert_eq!(
+                msg,
+                format!(
+                    "Retrying in {}d {}h {:02}m",
+                    secs / 86_400,
+                    (secs % 86_400) / 3600,
+                    (secs % 3600) / 60
+                )
+            ),
+        }
+    }
+}

@@ -238,3 +238,81 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod bug_properties {
+    use super::AgentPath;
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn usize(&mut self, max: usize) -> usize {
+            (self.next_u64() as usize) % max
+        }
+    }
+
+    /// Property test for 9723466aab: AgentPath::resolve resolves relative targets against
+    /// the caller path, resolves absolute targets idempotently, and rejects malformed inputs.
+    #[test]
+    fn prop_agent_path_resolve_relative_absolute_and_invalid() {
+        let mut rng = SplitMix64(0x9723_466a_ab00_0001);
+        let segs = [
+            "alpha",
+            "worker_1",
+            "reviewer_2",
+            "sub",
+            "agent9",
+            "explorer",
+        ];
+
+        for case in 0..256 {
+            let parent_depth = rng.usize(3);
+            let mut parent = AgentPath::root();
+            for _ in 0..parent_depth {
+                parent = parent
+                    .join(segs[rng.usize(segs.len())])
+                    .expect("valid child");
+            }
+
+            let rel_depth = rng.usize(3) + 1;
+            let rel_parts: Vec<&str> = (0..rel_depth)
+                .map(|_| segs[rng.usize(segs.len())])
+                .collect();
+            let rel = rel_parts.join("/");
+
+            let resolved = parent.resolve(&rel).expect("relative target resolves");
+            let expected = AgentPath::try_from(format!("{parent}/{rel}")).expect("expected path");
+            assert_eq!(
+                resolved, expected,
+                "case {case}: relative resolution mismatch"
+            );
+
+            assert_eq!(parent.resolve(resolved.as_str()).expect("abs"), resolved);
+            assert_eq!(parent.resolve("/root").expect("root"), AgentPath::root());
+
+            assert!(parent.resolve("").is_err(), "case {case}: empty accepted");
+            assert!(
+                parent.resolve(&format!("{rel}/")).is_err(),
+                "case {case}: trailing slash accepted"
+            );
+            assert!(
+                parent.resolve(&format!("../{rel}")).is_err(),
+                "case {case}: .. accepted"
+            );
+            assert!(
+                parent.resolve("/invalid/root").is_err(),
+                "case {case}: non-root abs accepted"
+            );
+            assert!(
+                parent.resolve("bad-hyphen").is_err(),
+                "case {case}: hyphen accepted"
+            );
+        }
+    }
+}

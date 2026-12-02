@@ -1,8 +1,6 @@
 package sessionpresentation
 
 import (
-	"errors"
-
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessioncontrol"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	conversationmodel "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
@@ -13,8 +11,6 @@ type InputAdmission struct {
 	ReadOnly     bool
 	Reason       string
 }
-
-var ErrInputUnavailable = errors.New("Ordinary input is unavailable for this view.")
 
 type EditorIntent struct {
 	Version Version

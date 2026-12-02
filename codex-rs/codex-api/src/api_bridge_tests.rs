@@ -1041,3 +1041,112 @@ fn runtime_auth_denials_stop_retries_without_losing_http_diagnostics() {
         }
     }
 }
+
+#[cfg(test)]
+mod bug_properties {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn usize(&mut self, max: usize) -> usize {
+            (self.next_u64() as usize) % max
+        }
+    }
+
+    /// Property test for a7a727a6aa: when x-codex-active-limit names a custom active limit
+    /// without custom-prefixed window headers, parse_usage_limit falls back to default
+    /// x-codex-primary-* / x-codex-secondary-* window headers while preserving limit_id.
+    #[test]
+    fn prop_usage_limit_preserves_active_limit_windows_via_default_fallback() {
+        let mut rng = SplitMix64(0xa7a7_27a6_aa00_0001);
+        let limit_ids = [
+            "premium",
+            "pro_tier",
+            "spark",
+            "team_burst",
+            "enterprise_v2",
+        ];
+
+        for case in 0..200 {
+            let limit_id = limit_ids[rng.usize(limit_ids.len())];
+            let used_pct = rng.usize(101);
+            let window_mins = [60, 300, 1440, 10080][rng.usize(4)];
+            let reset_at = 1_795_000_000_i64 + (rng.usize(1_000_000) as i64);
+
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                ACTIVE_LIMIT_HEADER,
+                http::HeaderValue::from_str(limit_id).unwrap(),
+            );
+            headers.insert(
+                "x-codex-primary-used-percent",
+                http::HeaderValue::from_str(&used_pct.to_string()).unwrap(),
+            );
+            headers.insert(
+                "x-codex-primary-window-minutes",
+                http::HeaderValue::from_str(&window_mins.to_string()).unwrap(),
+            );
+            headers.insert(
+                "x-codex-primary-reset-at",
+                http::HeaderValue::from_str(&reset_at.to_string()).unwrap(),
+            );
+
+            let body = serde_json::json!({
+                "error": {
+                    "type": "usage_limit_reached",
+                    "plan_type": "prolite",
+                    "resets_at": reset_at,
+                    "limit_window_minutes": window_mins,
+                }
+            })
+            .to_string();
+
+            let err = map_api_error(ApiError::Transport(TransportError::Http {
+                retry_after: None,
+                status: http::StatusCode::TOO_MANY_REQUESTS,
+                url: None,
+                headers: Some(headers),
+                body: Some(body),
+            }));
+
+            let CodexErrorDetails::UsageLimitReached(usage_limit) = err.details() else {
+                panic!("case {case}: expected UsageLimitReached, got {err:?}");
+            };
+            let snapshot = usage_limit
+                .rate_limits
+                .as_ref()
+                .expect("case should preserve rate_limits snapshot");
+            assert_eq!(
+                snapshot.limit_id.as_deref(),
+                Some(limit_id),
+                "case {case}: limit_id lost"
+            );
+            let primary = snapshot
+                .primary
+                .as_ref()
+                .expect("primary window must fall back to default headers");
+            assert_eq!(
+                primary.used_percent, used_pct as f64,
+                "case {case}: used_percent mismatch"
+            );
+            assert_eq!(
+                primary.window_minutes,
+                Some(window_mins as i64),
+                "case {case}: window_minutes mismatch"
+            );
+            assert_eq!(
+                primary.resets_at,
+                Some(reset_at),
+                "case {case}: resets_at mismatch"
+            );
+        }
+    }
+}

@@ -1,12 +1,8 @@
 package presentation
 
 import (
-	"errors"
-
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 )
-
-var ErrDraftChanged = errors.New("The draft changed; review it before submitting.")
 
 type DraftView struct {
 	Prediction string

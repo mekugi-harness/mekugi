@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/sourceparse"
 )
@@ -15,8 +14,8 @@ func TestPythonPathJoinUnknownSegmentsStayOpen(t *testing.T) {
 		"for name in ['a.txt', unknown()]:\n (Path('src') / name).write_text('new')",
 		"p = Path('before')\nfor name in names():\n p = Path('inside')\np.write_text('new')",
 	} {
-		result := inspectExecSource(execProviderInput{cwd: t.TempDir(), deadline: time.Now().Add(time.Second)}, source, "", sourceparse.Python, true)
-		if !result.open || len(result.scope) != 0 {
+		result := analyzePython(t, t.TempDir(), source)
+		if !result.Unresolved || len(result.Scope) != 0 {
 			t.Fatalf("unknown path segment reused a stale or partial binding: %+v", result)
 		}
 	}
@@ -53,9 +52,9 @@ func TestPythonDictionaryItemsScope(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			workspace := t.TempDir()
-			result := inspectExecSource(execProviderInput{cwd: workspace, deadline: time.Now().Add(time.Second)}, tt.source, "", sourceparse.Python, true)
+			result := analyzePython(t, workspace, tt.source)
 			var got []string
-			for _, scope := range result.scope {
+			for _, scope := range result.Scope {
 				for _, operand := range scope.Operands {
 					got = append(got, operand.Path)
 				}
@@ -64,8 +63,8 @@ func TestPythonDictionaryItemsScope(t *testing.T) {
 			for _, path := range tt.want {
 				want = append(want, sourceparse.Path(workspace, path))
 			}
-			if result.open != tt.open || !slices.Equal(got, want) {
-				t.Fatalf("scope = %v open=%v; want %v open=%v", got, result.open, want, tt.open)
+			if result.Unresolved != tt.open || !slices.Equal(got, want) {
+				t.Fatalf("scope = %v open=%v; want %v open=%v", got, result.Unresolved, want, tt.open)
 			}
 		})
 	}

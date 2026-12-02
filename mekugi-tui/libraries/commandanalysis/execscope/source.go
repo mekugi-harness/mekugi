@@ -1,15 +1,12 @@
 package execscope
 
 import (
-	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandargs"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/sourceparse"
 
@@ -28,83 +25,12 @@ type execSourceScope struct {
 	python                      bool
 	pythonItems                 map[string][2]execPythonValues
 	pythonNames                 map[string]string
-	pythonSys, pythonShadow     map[string]bool
-	pythonArgvSafe              bool
-	pythonArgvSeen              bool
-	pythonArgvRoots             []string
 	result                      execProviderResult
-	iterations                  []string
 	intentOnly                  bool              // Display classification: no filesystem or nested provider inspection.
 	temporaryEnv                map[string]string // Display-only symbolic roots from explicit shell mktemp bindings.
 	temporaryWrites             bool
 	writes                      bool
 	walkDepth, pathDepth, nodes int
-}
-
-func inspectExecSource(input execProviderInput, source, script string, language *sitter.Language, python bool) execProviderResult {
-	if len(source) > SourceLimit {
-		return execProviderResult{open: true, reason: "interpreter source exceeds capture bound"}
-	}
-	data := []byte(source)
-	tree, err := sourceparse.Parse(data, language, func() bool { return time.Now().After(input.deadline) })
-	if err != nil {
-		return execProviderResult{open: true, reason: "interpreter parser unavailable"}
-	}
-	if tree == nil {
-		return execProviderResult{open: true, reason: "interpreter parse deadline"}
-	}
-	defer tree.Close()
-	if tree.RootNode().HasError() {
-		return execProviderResult{open: true, reason: "interpreter source could not be parsed"}
-	}
-	scan := execSourceScope{input: input, source: data, script: script, python: python, state: newBindingState(), assigned: make(map[string]int), texts: make(map[string]bool)}
-	argvSource := python && len(input.pythonArgv) != 0 && strings.Contains(source, "argv")
-	if argvSource {
-		scan.inspectPythonArgv(tree.RootNode())
-	}
-	scan.walk(tree.RootNode())
-	// The command names its script. Retaining that bounded baseline also
-	// distinguishes an unchanged source at the filesystem clock boundary.
-	if script != "" && !input.authoredOnly {
-		scan.result.scope = append(scan.result.scope, execProviderFiles([]string{script}, false))
-	}
-	if scan.writes && scan.result.open && !input.authoredOnly {
-		for _, root := range scan.iterations {
-			scan.result.scope = append(scan.result.scope, execProviderFiles([]string{root}, true))
-		}
-	}
-	if scan.result.open {
-		scan.result.reason = "unresolved interpreter targets"
-		// Existing opaque programs retain workspace-fallback semantics. An
-		// inspected argv writer can name external paths, so unresolved targets
-		// in that source must keep the operation's coverage explicitly partial.
-		scan.result.unresolved = scan.result.unresolved || scan.pythonArgvSeen && scan.writes
-	}
-	if input.created {
-		// A failed redirection may leave an older script executable by the
-		// following statement. Preserve its named candidates as well.
-		input.created = false
-		if previous, previousPath, _, reason := execProgramSource(input); reason == "" && previous != source {
-			prior := inspectExecSource(input, previous, previousPath, language, python)
-			for _, entry := range prior.scope {
-				entry.Operands = slices.DeleteFunc(entry.Operands, func(operand Operand) bool {
-					return slices.ContainsFunc(scan.result.scope, func(existing Entry) bool {
-						return existing.Kind == entry.Kind && slices.Contains(existing.Operands, operand)
-					})
-				})
-				if len(entry.Operands) > 0 {
-					scan.result.scope = append(scan.result.scope, entry)
-				}
-			}
-			scan.result.programs = append(scan.result.programs, prior.programs...)
-			scan.result.open = scan.result.open || prior.open
-			scan.result.unresolved = scan.result.unresolved || prior.unresolved
-			if scan.result.reason == "" {
-				scan.result.reason = prior.reason
-			}
-		}
-	}
-	return scan.result
 }
 
 func (s *execSourceScope) text(node *sitter.Node) string {
@@ -190,15 +116,6 @@ func (s *execSourceScope) paths(node *sitter.Node) []string {
 			return []string{value}
 		}
 		return []string{sourceparse.Path(s.input.cwd, value)}
-	}
-	if s.python {
-		if value, ok := s.pythonArgument(node); ok {
-			path := sourceparse.Path(s.input.cwd, value)
-			if path != "" && !slices.Contains(s.pythonArgvRoots, path) {
-				s.pythonArgvRoots = append(s.pythonArgvRoots, path)
-			}
-			return []string{path}
-		}
 	}
 	if node.Kind() == "identifier" {
 		if s.text(node) == "__dirname" && s.script != "" {
@@ -310,11 +227,6 @@ func (s *execSourceScope) literalSegments(node *sitter.Node, depth int) []string
 	if value, ok := s.literal(node); ok {
 		return []string{value}
 	}
-	if s.python {
-		if value, ok := s.pythonArgument(node); ok {
-			return []string{value}
-		}
-	}
 	if node.Kind() == "identifier" {
 		return s.state.Segments[s.text(node)]
 	}
@@ -355,61 +267,13 @@ func (s *execSourceScope) joinPaths(paths []string, segment string) []string {
 	return joinExecPaths(paths, segment)
 }
 
-func (s *execSourceScope) glob(root, pattern string) []string {
-	if s.intentOnly || !filepath.IsAbs(root) {
-		return nil
-	}
-	if filepath.IsAbs(pattern) {
-		root = string(filepath.Separator)
-		pattern = strings.TrimPrefix(pattern, root)
-	}
-	expression, ok := sourceparse.ParseIgnore(pattern)
-	if !ok {
-		s.result.open = true
-		return nil
-	}
-	s.iterations = append(s.iterations, root)
-	var paths []string
-	walker := execPathWalker{remaining: ListingLimit, deadline: s.input.deadline}
-	err := walker.walk(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			s.result.open = true
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, path)
-		if expression.Pattern.MatchString(filepath.ToSlash(rel)) {
-			paths = append(paths, path)
-		}
-		return nil
-	})
-	if err != nil {
-		s.result.open = true
-	}
-	return paths
-}
+func (s *execSourceScope) glob(root, pattern string) []string { return nil }
 
 func (s *execSourceScope) add(node *sitter.Node, tree bool) {
 	s.writes = true
 	paths := s.paths(node)
 	if len(paths) == 0 || slices.Contains(paths, "") {
 		s.result.open = true
-		// A computed leaf can escape this root, so coverage stays open. The
-		// existing bounded tree capture still retains edits and new siblings
-		// beneath a root that the write expression explicitly names.
-		for node != nil && node.Kind() == "parenthesized_expression" && node.NamedChildCount() == 1 {
-			node = node.NamedChild(0)
-		}
-		if !s.intentOnly && node != nil && node.Kind() == "binary_operator" && s.text(node.ChildByFieldName("operator")) == "/" {
-			roots := slices.DeleteFunc(slices.Clone(s.paths(node.ChildByFieldName("left"))), func(root string) bool {
-				return !slices.Contains(s.pythonArgvRoots, root)
-			})
-			if len(roots) != 0 {
-				s.result.scope = append(s.result.scope, execProviderFiles(roots, true))
-			}
-		}
 		return
 	}
 	if s.intentOnly && len(s.temporaryEnv) != 0 {
@@ -665,7 +529,6 @@ func (s *execSourceScope) call(function *sitter.Node, args []*sitter.Node) {
 		s.result.open = true
 	}
 	if s.text(function) == "os.system" || strings.HasPrefix(name, "subprocess.") || slices.Contains([]string{"exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync"}, base) {
-		s.subprocess(args)
 		return
 	}
 	if base == "require" {
@@ -700,49 +563,4 @@ func (s *execSourceScope) call(function *sitter.Node, args []*sitter.Node) {
 			s.add(function.ChildByFieldName("object"), false)
 		}
 	}
-}
-
-func (s *execSourceScope) subprocess(args []*sitter.Node) {
-	if s.intentOnly {
-		return
-	}
-	if len(args) == 0 {
-		s.result.open = true
-		return
-	}
-	var command string
-	if value, ok := s.literal(args[0]); ok {
-		command = value
-		// execFile/spawn use a separate argv array rather than shell text.
-		if len(args) > 1 && (args[1].Kind() == "array" || args[1].Kind() == "list") {
-			command = commandargs.QuoteArgument(value)
-			for i := range args[1].NamedChildCount() {
-				part, ok := s.literal(args[1].NamedChild(uint(i)))
-				if !ok {
-					s.result.open = true
-					return
-				}
-				command += " " + commandargs.QuoteArgument(part)
-			}
-		}
-	} else if args[0].Kind() == "list" || args[0].Kind() == "array" || args[0].Kind() == "tuple" {
-		for i := range args[0].NamedChildCount() {
-			part, ok := s.literal(args[0].NamedChild(uint(i)))
-			if !ok {
-				s.result.open = true
-				return
-			}
-			command += " " + commandargs.QuoteArgument(part)
-		}
-	} else {
-		s.result.open = true
-		return
-	}
-	plan := classifyExecShellSource(command, s.input.cwd, "bash", s.input.deadline, s.input.depth+1, s.input.changes, s.input.authoredOnly)
-	s.result.scope = append(s.result.scope, plan.Scope...)
-	s.result.fallbackDirs = append(s.result.fallbackDirs, plan.FallbackDirs...)
-	s.result.programs = append(s.result.programs, plan.Programs...)
-	s.result.unresolved = s.result.unresolved || plan.Unresolved
-	s.result.open = s.result.open || plan.Class == Opaque || plan.Reason != ""
-	s.writes = s.writes || plan.Class != Neutral
 }
