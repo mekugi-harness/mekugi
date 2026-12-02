@@ -127,7 +127,7 @@ func reasoningFrame(next, shown []presentation.Value) ([]presentation.Value, boo
 		// seconds. Rewritten text is authoritative and is not replayed.
 		end := len(prior) + max(32, (len(value.Body)-len(prior)+3)/4)
 		if end < len(value.Body) && strings.HasPrefix(value.Body, prior) {
-			for !utf8.RuneStart(value.Body[end]) {
+			for end < len(value.Body) && !utf8.RuneStart(value.Body[end]) {
 				end++
 			}
 			if end < len(value.Body) {

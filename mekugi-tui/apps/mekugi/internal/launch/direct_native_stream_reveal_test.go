@@ -23,12 +23,12 @@ func TestUISnapshotNativeStreamReveal(t *testing.T) {
 
 	f.notify("item/reasoning/summaryTextDelta", `{"threadId":"thr-main","turnId":"turn-1",
 		"itemId":"thinking","summaryIndex":0,
-		"delta":"Compare the λ parser against known inputs and record the result before shipping MILESTONE."}`)
+		"delta":"Compare the λ parser against known inputs and record the result before shipping MILESTONE. OK 🚀"}`)
 	f.notify("item/commandExecution/outputDelta", `{"threadId":"thr-main","turnId":"turn-1",
 		"itemId":"build","delta":"configure\ncompile\npackage\nverify\n"}`)
 	live := f.await(func(ev sessionapi.NativeEvent) bool {
 		entries := ev.Frame.Main.Entries
-		return len(entries) == 2 && strings.HasSuffix(entries[0].Text, "MILESTONE.") &&
+		return len(entries) == 2 && strings.HasSuffix(entries[0].Text, "MILESTONE. OK 🚀") &&
 			slices.Equal(entries[1].Values[0].Tail, []string{"compile", "package", "verify"})
 	})
 	capture := func(ev sessionapi.NativeEvent) string {
@@ -58,11 +58,11 @@ func TestUISnapshotNativeStreamReveal(t *testing.T) {
 		now = now.Add(33 * time.Millisecond)
 		f.client.advancePresentation(now)
 		caughtUp = capture(live)
-		if strings.Contains(caughtUp, "verify") && strings.Contains(caughtUp, "MILESTONE") {
+		if strings.Contains(caughtUp, "verify") && strings.Contains(caughtUp, "🚀") {
 			break
 		}
 	}
-	if !strings.Contains(caughtUp, "verify") || !strings.Contains(caughtUp, "MILESTONE") {
+	if !strings.Contains(caughtUp, "verify") || !strings.Contains(caughtUp, "🚀") {
 		t.Fatalf("the live reveal did not catch up while the notifications were quiet:\n%s", caughtUp)
 	}
 
