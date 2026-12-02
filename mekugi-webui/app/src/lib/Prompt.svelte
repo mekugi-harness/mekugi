@@ -234,7 +234,7 @@
         >
       </div>
       {#each call.questions.slice(questionIndex, questionIndex + 1) as question (question.id)}
-        {#if question.secret}
+        {#if question.isSecret}
           <p class={text}>Answer this secret prompt in the terminal.</p>
         {:else if promptState.drafts[question.id]}
           {@const draft = promptState.drafts[question.id]}
@@ -248,10 +248,10 @@
             <legend class="font-semibold"
               ><Markdown text={question.header || "Question"} inline /></legend
             >
-            {#if question.text && question.text.trim() !== question.header?.trim()}<div
+            {#if question.question && question.question.trim() !== question.header?.trim()}<div
                 class="my-2"
               >
-                <Markdown text={question.text} breaks />
+                <Markdown text={question.question} breaks />
               </div>{/if}
             <div class="question-layout">
               <div>
@@ -381,7 +381,7 @@
             >{/if}
         {/if}
       {/each}
-      {#if call.blocking && !call.questions.some((q) => q.secret)}
+      {#if call.blocking && !call.questions.some((q) => q.isSecret)}
         <Button type="submit" variant="primary" size="lg" {disabled}>Submit answers</Button>
       {/if}
     </form>

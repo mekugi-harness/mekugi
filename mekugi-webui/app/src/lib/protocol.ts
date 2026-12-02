@@ -220,9 +220,7 @@ export type Status = {
 };
 
 export type Listed = {
-  parentThread?: string;
-  id?: string;
-  thread?: string;
+  id: string;
   title?: string;
   workspace?: string;
   started?: number;
@@ -478,36 +476,19 @@ export type ReviewFile = {
   Path?: string;
   BeforePath?: string;
   AfterPath?: string;
-  CopyFrom?: string;
   Action?: string;
-  Source?: string;
   Diff: string;
   Binary?: boolean;
-  Directory?: boolean;
-  Link?: boolean;
   Incomplete?: string;
   Added?: number;
   Removed?: number;
-  Origin?: string;
-  OriginNote?: string;
-  Scope?: string;
-};
-
-export type Chunk = Origin & {
-  Key: string;
-  Status: string;
-  Stream: string;
-  Workspace: string;
-  CaptureOrder: number;
-  Review: ReviewFile;
-  Highlighted: boolean;
 };
 
 export type ReviewedFile = {
   key: string;
   path: string;
   status?: string;
-  chunks: Array<Chunk>;
+  diff: ReviewFile;
   origins: Array<Origin>;
   counts: Counts;
 };
@@ -522,10 +503,8 @@ export type SavedReview = {
   caller: string;
   fileCount: number;
   filePaths?: Array<string>;
-  revision: number;
   workspace: string;
   coverage: string;
-  failure?: string;
   callers: Array<CallerReview>;
   counts: {
     Callers: Record<string, Counts>;
@@ -585,10 +564,7 @@ export type Question = {
   id: string;
   header?: string;
   question: string;
-  text: string;
-  isOther?: boolean;
   isSecret?: boolean;
-  secret?: boolean;
   options?: Array<QuestionOption>;
 };
 
@@ -605,26 +581,6 @@ export type QuestionCall = {
 export type Prompts = {
   questions: Array<QuestionCall>;
   approvals: Array<Approval>;
-};
-
-export type StartModel = {
-  id: string;
-  label: string;
-  efforts: Array<string>;
-  defaultEffort?: string;
-  serviceTiers?: Array<string>;
-  defaultServiceTier?: string;
-};
-
-export type ModelGroup = {
-  label: string;
-  models: Array<StartModel>;
-};
-
-export type StartOptions = {
-  models: Array<ModelGroup>;
-  defaultModel: string;
-  note?: string;
 };
 
 export type Start = {

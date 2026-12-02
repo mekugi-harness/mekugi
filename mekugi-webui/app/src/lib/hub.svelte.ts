@@ -2,7 +2,6 @@ import type {
   InitializeResponse,
   Listed,
   Model,
-  ModelGroup,
   ModelListResponse,
   RemoteHumanMethod,
   RequestId,
@@ -10,8 +9,6 @@ import type {
   ServerNotification,
   ServerRequest,
   Start,
-  StartModel,
-  StartOptions,
   Status,
   Thread,
   ThreadListParams,
@@ -31,8 +28,7 @@ import {
 import { select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
-type ThreadListing = Listed & { id: string };
-type ListingChange = ThreadListing | Partial<Pick<Listed, "title" | "status" | "waiting">> | null;
+type ListingChange = Listed | Partial<Pick<Listed, "title" | "status" | "waiting">> | null;
 const storagePrefix = "mekugi.machine.v1:";
 const threadListBaseParams: ThreadListParams = {
   limit: 100,
@@ -53,7 +49,7 @@ const threadListBaseParams: ThreadListParams = {
   ],
 };
 
-function insertListingInOrder(current: ThreadListing[], listed: ThreadListing): ThreadListing[] {
+function insertListingInOrder(current: Listed[], listed: Listed): Listed[] {
   const next = current.slice();
   if (listed.started === undefined) {
     next.unshift(listed);
@@ -107,11 +103,9 @@ function listedActivity(status: ThreadStatus): Pick<Listed, "status" | "waiting"
   return { status: threadStatusToStatus(status), waiting };
 }
 
-export function threadToListed(thread: Thread): ThreadListing {
+function threadToListed(thread: Thread): Listed {
   return {
     id: thread.id,
-    thread: thread.id,
-    parentThread: thread.parentThreadId ?? undefined,
     title: thread.name || thread.preview || undefined,
     workspace: thread.cwd || undefined,
     started: thread.createdAt ? thread.createdAt * 1000 : undefined,
@@ -123,30 +117,11 @@ function standaloneThread(thread: Thread): boolean {
   return !["mekugi_btw", "mekugi_side", "mekugi_side_question"].includes(thread.threadSource ?? "");
 }
 
-function modelsToGroups(models: Model[]): { groups: ModelGroup[]; defaultModel: string } {
-  const visible = models.filter((m) => !m.hidden);
-  const list = visible.length ? visible : models;
-  const startModels: StartModel[] = list.map((m) => ({
-    id: m.id || m.model,
-    label: m.displayName || m.model || m.id,
-    efforts: m.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
-    defaultEffort: m.defaultReasoningEffort,
-    serviceTiers: m.serviceTiers?.map((t) => t.id) ?? [],
-    defaultServiceTier: m.defaultServiceTier ?? undefined,
-  }));
-  const defaultEntry = list.find((m) => m.isDefault) ?? list[0];
-  const defaultModel = defaultEntry ? defaultEntry.id || defaultEntry.model : "";
-  return {
-    groups: startModels.length ? [{ label: "Models", models: startModels }] : [],
-    defaultModel,
-  };
-}
-
 export class Machine {
   readonly id: string;
   readonly label: string;
   readonly endpoint: string;
-  sessions = $state.raw<ThreadListing[] | undefined>();
+  sessions = $state.raw<Listed[] | undefined>();
   connection = $state<Connection>("connecting");
   error = $state<string | undefined>();
   info = $state.raw<InitializeResponse | undefined>();
@@ -213,7 +188,7 @@ export class Machine {
     const changes = new Map<string, ListingChange>();
     this.#threadRefresh = { controller, changes };
     try {
-      const all = new Map<string, ThreadListing>();
+      const all = new Map<string, Listed>();
       let cursor: string | undefined;
       let maxUpdatedAt: number | undefined;
       do {
@@ -239,8 +214,8 @@ export class Machine {
         if (cursor && all.size === previousSize) continue;
 
         // Keep live starts not yet in the snapshot and retain the old tail until the final page.
-        const next: ThreadListing[] = [];
-        const stale: ThreadListing[] = [];
+        const next: Listed[] = [];
+        const stale: Listed[] = [];
         for (const listed of this.sessions ?? []) {
           if (all.has(listed.id)) continue;
           const change = changes.get(listed.id);
@@ -296,7 +271,7 @@ export class Machine {
       .map((session) => session.id);
     try {
       const seen = new Set<string>();
-      const upserts = new Map<string, ThreadListing>();
+      const upserts = new Map<string, Listed>();
       const removed = new Set<string>();
       let nextUpdatedAt = watermark;
       const trackUpdatedAt = (thread: Pick<Thread, "updatedAt">) => {
@@ -387,7 +362,7 @@ export class Machine {
 
       if (controller.signal.aborted) return;
       const existingIds = new Set<string>();
-      let next: ThreadListing[] = [];
+      let next: Listed[] = [];
       for (const session of this.sessions ?? []) {
         const change = changes.get(session.id);
         if (change === null) continue;
@@ -668,19 +643,21 @@ class Hub {
     }
   }
 
-  async startOptions(machine: Machine): Promise<{ options: StartOptions } | { error: string }> {
+  async startOptions(
+    machine: Machine,
+  ): Promise<{ models: Model[]; defaultModel: string } | { error: string }> {
     try {
       const response = await machine.request<ModelListResponse>("model/list", {
         includeHidden: false,
       });
       const models = response.data ?? [];
       machine.models = models;
-      const { groups, defaultModel } = modelsToGroups(models);
+      const visible = models.filter((m) => !m.hidden);
+      const list = visible.length ? visible : models;
+      const defaultEntry = list.find((m) => m.isDefault) ?? list[0];
       return {
-        options: {
-          models: groups,
-          defaultModel,
-        },
+        models: list,
+        defaultModel: defaultEntry ? defaultEntry.id || defaultEntry.model : "",
       };
     } catch (error) {
       return { error: errorText(error) };
