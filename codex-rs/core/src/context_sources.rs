@@ -425,7 +425,7 @@ fn selected_lines<'a>(
     }
     let mut selected = String::new();
     for &(start, end) in ranges {
-        if end > lines {
+        if start > lines {
             return Err(format!(
                 "requested lines {start}-{end}; source has {lines} lines"
             ));
@@ -433,7 +433,8 @@ fn selected_lines<'a>(
         if !selected.is_empty() && !selected.ends_with('\n') {
             selected.push('\n');
         }
-        let slice = &body[offsets[&(start - 1)]..offsets[&end]];
+        let end_offset = if end > lines { position } else { offsets[&end] };
+        let slice = &body[offsets[&(start - 1)]..end_offset];
         if selected.len().saturating_add(slice.len()) > MAX_SOURCE_BYTES {
             return Err("selected source ranges exceed retained capture capacity".to_string());
         }
@@ -1096,5 +1097,50 @@ mod tests {
         .unwrap();
         assert!(frozen.contains("CONTENT NOT ATTACHED"));
         assert!(!frozen.contains("DENIED_BYTES"));
+    }
+
+    #[test]
+    fn selected_lines_clamps_partial_end_overflow_and_rejects_out_of_bounds_start() {
+        assert_eq!(selected_lines("a\nb\nc\n", &[(2, 10)]).unwrap(), "b\nc\n");
+        assert_eq!(selected_lines("a\nb\nc", &[(2, 10)]).unwrap(), "b\nc");
+        assert_eq!(selected_lines("a\nb\nc", &[(3, 10)]).unwrap(), "c");
+        assert_eq!(
+            selected_lines("a\nb\nc\nd\n", &[(1, 1), (3, 10)]).unwrap(),
+            "a\nc\nd\n"
+        );
+        assert_eq!(
+            selected_lines("a\nb\nc", &[(4, 10)]).unwrap_err(),
+            "requested lines 4-10; source has 3 lines"
+        );
+        assert_eq!(
+            selected_lines("", &[(1, 5)]).unwrap_err(),
+            "requested lines 1-5; source has 0 lines"
+        );
+        assert_eq!(
+            selected_lines("a\nb\nc", &[(1, 2), (5, 8)]).unwrap_err(),
+            "requested lines 5-8; source has 3 lines"
+        );
+    }
+
+    #[tokio::test]
+    async fn partially_out_of_bounds_line_range_attaches_available_lines() {
+        let (directory, session, step) = fixture().await;
+        std::fs::write(directory.path().join("sample.txt"), "LINE1\nLINE2\nLINE3\n").unwrap();
+        let text = acquire_message(
+            &session,
+            &step,
+            "Read @sample.txt#L2-L10 @sample.txt#L4-L10",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(text.contains("Source \"@sample.txt#L2-L10\":\nLINE2\nLINE3\n"));
+        assert!(!text.contains("LINE1"));
+        assert!(
+            text.contains(
+                "Source \"@sample.txt#L4-L10\": CONTENT NOT ATTACHED: \"requested lines 4-10; source has 3 lines\""
+            ),
+            "{text}"
+        );
     }
 }
