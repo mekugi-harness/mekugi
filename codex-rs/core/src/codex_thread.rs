@@ -1256,6 +1256,11 @@ impl CodexThread {
             .await
     }
 
+    /// Takes the coalesced change-history publication for this thread's listener.
+    pub fn take_published_capture(&self) -> bool {
+        self.session.capture_publication().take()
+    }
+
     /// Live activity, confirmed skills, and background terminals belonging to this thread.
     pub async fn observed_thread_extra(&self) -> Option<codex_app_server_protocol::ThreadExtra> {
         let skills = self

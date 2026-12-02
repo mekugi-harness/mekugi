@@ -114,7 +114,7 @@ func (c *directNativeConnection) requestChanges(threadID string) {
 }
 
 // Family counts are independent of the selected Saved Diff, and a burst of
-// command completions needs at most one additional native read.
+// capture publications needs at most one additional native read.
 func (c *directNativeConnection) requestRosterCounts() {
 	select {
 	case c.rosterCountsPending <- struct{}{}:

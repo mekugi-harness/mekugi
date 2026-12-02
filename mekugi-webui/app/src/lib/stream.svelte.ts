@@ -1219,6 +1219,7 @@ export class Stream {
   #familyActions = new Map<string, string | null>();
   #readingFamily?: string;
   #rosterCountRead = false;
+  #rosterCountsRoot?: string;
   #rosterCountsDirty = false;
   review = $state.raw<SavedReview | null>(null);
   reviewCaller = $state("");
@@ -1426,6 +1427,7 @@ export class Stream {
       this.#pendingApprovals.clear();
       this.#requests.abort();
       this.#familyActions.clear();
+      this.#rosterCountsRoot = undefined;
       this.#readingFamily = undefined;
       this.#requests = new AbortController();
       this.#hydration = this.#resumeRequest = undefined;
@@ -1755,7 +1757,7 @@ export class Stream {
       const root = threads.find((t) => !t.parentThreadId) ?? threads[0];
       const previous = new Set(this.family?.threads ?? [this.#id]);
       this.family = { root: root.id, threads: threads.map((t) => t.id) };
-      void this.#loadRosterCounts();
+      if (this.#rosterCountsRoot !== root.id) void this.#loadRosterCounts(root.id);
       this.#workspaces = new Map(threads.map((thread) => [thread.id, thread.cwd]));
       this.processes = this.processes.filter((process) => this.#inFamily(process.threadId));
       for (const thread of threads) {
@@ -1810,14 +1812,15 @@ export class Stream {
     }
   }
 
-  async #loadRosterCounts(): Promise<void> {
+  async #loadRosterCounts(familyRoot = this.#rosterCountsRoot): Promise<void> {
+    this.#rosterCountsRoot = familyRoot;
     this.#rosterCountsDirty = true;
     if (!this.#selected || this.#rosterCountRead) return;
     this.#rosterCountRead = true;
     try {
       while (this.#selected && this.#rosterCountsDirty) {
         this.#rosterCountsDirty = false;
-        const root = this.family?.root;
+        const root = this.#rosterCountsRoot;
         const signal = this.#requests.signal;
         if (!root || !this.#machine || signal.aborted) continue;
         try {
@@ -1826,7 +1829,7 @@ export class Stream {
             { threadId: root, callerCountsOnly: true },
             { signal },
           );
-          if (!signal.aborted && this.family?.root === root) {
+          if (!signal.aborted && this.#rosterCountsRoot === root) {
             this.rosterLines = Object.fromEntries(
               (response.callers ?? []).map((row) => [
                 row.threadId,
@@ -2436,7 +2439,7 @@ export class Stream {
         const { rootThreadId, threadId, activity, editsSettled } = notification.params;
         if (rootThreadId !== (this.family?.root ?? this.#readingFamily ?? id)) return;
         this.#familyActions.set(threadId, activity);
-        if (editsSettled) void this.#loadRosterCounts();
+        if (editsSettled) void this.#loadRosterCounts(rootThreadId);
         this.roster = {
           ...this.roster,
           agents: this.roster.agents.map((agent) =>

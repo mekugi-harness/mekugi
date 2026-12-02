@@ -51,6 +51,7 @@ async fn exec_track_attachment_deduplicates_against_existing_apply_patch_claim()
         .expect("record apply_patch");
 
     let attachment: Arc<ExecTrackAttachment> = ExecTrackAttachment::prepare_for_shell(
+        Arc::default(),
         "printf 'v2' > overlap.txt",
         /*skills*/ None,
         /*session_tmp*/ None,
@@ -81,6 +82,7 @@ async fn exec_track_attachment_user_shell_prepares_unattributed_observer() {
     let store_dir = TempDir::new().expect("store tempdir");
 
     let attachment = ExecTrackAttachment::prepare_for_user_shell(
+        Arc::default(),
         "printf 'user-edit' > user_file.txt",
         /*session_tmp*/ None,
         ws.path().to_path_buf(),

@@ -574,7 +574,12 @@ async fn execute_prepared_patch(
         tracker,
     );
     let (finish_input, persisted_record, persist_error) = match persist_result {
-        Ok(record) => (result, record, None),
+        Ok(record) => {
+            if record.is_some() {
+                tool_ctx.session.capture_publication().mark();
+            }
+            (result, record, None)
+        }
         Err(err) => {
             let msg = format!("failed to persist change evidence: {err}");
             (Err(ToolError::Rejected(msg.clone())), None, Some(msg))

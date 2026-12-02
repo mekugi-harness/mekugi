@@ -2649,6 +2649,12 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
   assert.equal(worker?.costPartial, true);
   assert.equal(worker?.tps, 33.3);
   assert.equal(worker?.activity, "Reading 1 file");
+  const countReads = () =>
+    machine.requests.filter((r) => r.method === "thread/changes/read" && r.params.callerCountsOnly)
+      .length;
+  assert.equal(countReads(), 1);
+  await s.refresh();
+  assert.equal(countReads(), 1, "refreshing the same family must not recompose its counts");
   machine.emitNotification({
     method: "thread/activity/updated",
     params: {
@@ -2663,6 +2669,7 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
     "Spawning parser",
   );
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(countReads(), 2);
   assert.deepEqual(s.rosterLines["t-worker"], { Added: 7, Removed: 2 });
 
   // Raw paths/URLs are omitted from body.image so http_resources matches by itemId + index;
@@ -2673,6 +2680,9 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
   const imageReqs = machine.requests.filter((r) => r.kind === "image");
   assert.equal(imageReqs[0].params.body.image, "");
   assert.equal(imageReqs[1].params.body.image, sha);
+  machine.emitOpen();
+  await new Promise(setImmediate);
+  assert.equal(countReads(), 3, "reconnect must catch captures missed while detached");
   s.close();
 });
 

@@ -34,8 +34,6 @@ impl FamilyActivity {
         notification: &ServerNotification,
         outgoing: &OutgoingMessageSender,
     ) {
-        let edits_settled = matches!(notification, ServerNotification::ItemCompleted(n)
-            if matches!(n.item.payload, ThreadItemPayload::CommandExecution { .. } | ThreadItemPayload::FileChange { .. }));
         let action = match notification {
             ServerNotification::ItemStarted(n) => {
                 let Some(action) = action(&n.item.payload, &self.thread) else {
@@ -72,6 +70,9 @@ impl FamilyActivity {
         let Some(thread) = self.thread.upgrade() else {
             return;
         };
+        let edits_settled = matches!(notification, ServerNotification::ItemCompleted(n)
+            if matches!(n.item.payload, ThreadItemPayload::CommandExecution { .. } | ThreadItemPayload::FileChange { .. }))
+            && thread.take_published_capture();
         let root = thread.agent_root_id();
         let update = ThreadActivityUpdatedNotification {
             root_thread_id: root.to_string(),

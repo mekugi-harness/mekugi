@@ -177,6 +177,7 @@ pub(crate) async fn execute_user_shell_command(
     let call_id = Uuid::new_v4().to_string();
     let raw_command = command;
     let user_shell_track = ExecTrackAttachment::prepare_for_user_shell(
+        session.capture_publication(),
         &raw_command,
         Some(crate::exec_env::session_tmp_path(session.session_id())),
         cwd.as_path().to_path_buf(),

@@ -147,7 +147,7 @@ async fn shell_changes_update_before_completion_and_settle_to_retained_evidence(
         .request(|request_id| ClientRequest::ThreadChangesRead {
             request_id,
             params: ThreadChangesReadParams {
-                thread_id: thread.id,
+                thread_id: thread.id.clone(),
                 include_external: None,
                 include_ephemeral: Some(true),
                 caller_thread_id: None,
@@ -166,6 +166,48 @@ async fn shell_changes_update_before_completion_and_settle_to_retained_evidence(
     assert_eq!(saved.changes[0].source_label, "User shell");
     assert_eq!(saved.changes[0].author_thread_id, None);
     assert!(saved.files[0].unified_diff.contains("-before\n+saved\n"));
+    let external = TempDir::new()?;
+    let fast_edit = format!("echo new > {}/external.txt", external.path().display());
+    for (command, expected) in [("pwd", 0), (fast_edit.as_str(), 1)] {
+        let _: TurnCompletedNotification = timeout(
+            DEFAULT_READ_TIMEOUT,
+            app.read_notification("turn/completed"),
+        )
+        .await??;
+        app.clear_message_buffer();
+        let _: ThreadShellCommandResponse = app
+            .request(|request_id| ClientRequest::ThreadShellCommand {
+                request_id,
+                params: ThreadShellCommandParams {
+                    thread_id: thread.id.clone(),
+                    command: command.into(),
+                    timeout_ms: None,
+                },
+            })
+            .await?;
+        // Activity is published before item/completed. Count only updates caused
+        // by a durable capture, not the command's ordinary action preview.
+        let mut published = 0;
+        loop {
+            let codex_app_server_protocol::JSONRPCMessage::Notification(message) =
+                timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??
+            else {
+                continue;
+            };
+            if message.method == "item/completed" {
+                break;
+            }
+            if message.method == "thread/activity/updated"
+                && message
+                    .params
+                    .as_ref()
+                    .is_some_and(|p| p["editsSettled"] == true)
+            {
+                published += 1;
+            }
+        }
+        assert_eq!(published, expected, "{command}");
+    }
     Ok(())
 }
 

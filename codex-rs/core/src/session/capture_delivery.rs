@@ -13,6 +13,22 @@ use codex_protocol::{SessionId, ThreadId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// One coalesced notification for records published since the last roster update.
+#[derive(Default)]
+pub(crate) struct PublishedCapture(AtomicBool);
+
+impl PublishedCapture {
+    pub(crate) fn mark(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn take(&self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct ProgressActor {
@@ -307,6 +323,12 @@ impl FinalCaptureAttachment {
 }
 
 impl Session {
+    pub(crate) fn capture_publication(&self) -> Arc<PublishedCapture> {
+        self.services
+            .thread_extension_data
+            .get_or_init(PublishedCapture::default)
+    }
+
     pub(crate) async fn capture_context(&self) -> (String, Vec<CaptureCursor>) {
         let state = self.state.lock().await;
         let context_id = self.current_window_from_state(&state).2.to_string();

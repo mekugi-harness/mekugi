@@ -498,6 +498,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         {
             Some(
                 crate::unified_exec::exec_track::ExecTrackAttachment::prepare_for_shell(
+                    ctx.session.capture_publication(),
                     &prepared.hook_command,
                     (cfg!(unix)
                         && requested_shell.is_posix()

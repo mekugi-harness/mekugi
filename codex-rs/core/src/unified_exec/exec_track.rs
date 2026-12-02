@@ -21,6 +21,7 @@ use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_skills_extension::SkillsThreadState;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
+use crate::session::capture_delivery::PublishedCapture;
 use crate::tools::context::ToolChangeNotice;
 use crate::tools::context::tool_change_notice_from_record;
 
@@ -38,6 +39,7 @@ pub(crate) struct ExecTrackAttachment {
     call_id: String,
     source_kind: ChangeSourceKind,
     summary: String,
+    published_capture: Arc<PublishedCapture>,
     settled: OnceLock<()>,
     pending_notice: Mutex<Option<ToolChangeNotice>>,
 }
@@ -92,6 +94,7 @@ impl ExecTrackAttachment {
     /// Prepare write capture and optional skill-use reporting for an agent shell call.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_for_shell(
+        published_capture: Arc<PublishedCapture>,
         authored_script: &str,
         skill_observation: Option<(Arc<SkillsThreadState>, &Path)>,
         session_tmp: Option<PathBuf>,
@@ -105,6 +108,7 @@ impl ExecTrackAttachment {
     ) -> Arc<Self> {
         let author = ChangeAuthor::from_thread_id(&thread_id);
         Self::prepare_with_author(
+            published_capture,
             authored_script,
             skill_observation.and_then(|(skills, helper)| {
                 SkillReadReceipt::prepare(session_tmp.as_deref()?, skills, helper).ok()
@@ -126,6 +130,7 @@ impl ExecTrackAttachment {
     /// Emits a real change ID (`shell1`, `shell2`, ...) attributed to nobody.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_for_user_shell(
+        published_capture: Arc<PublishedCapture>,
         authored_script: &str,
         session_tmp: Option<PathBuf>,
         workspace_root: PathBuf,
@@ -136,6 +141,7 @@ impl ExecTrackAttachment {
         call_id: String,
     ) -> Arc<Self> {
         Self::prepare_with_author(
+            published_capture,
             authored_script,
             None,
             session_tmp,
@@ -153,6 +159,7 @@ impl ExecTrackAttachment {
 
     #[allow(clippy::too_many_arguments)]
     fn prepare_with_author(
+        published_capture: Arc<PublishedCapture>,
         authored_script: &str,
         skill_reads: Option<SkillReadReceipt>,
         session_tmp: Option<PathBuf>,
@@ -199,6 +206,7 @@ impl ExecTrackAttachment {
             call_id,
             source_kind,
             summary: authored_script.to_string(),
+            published_capture,
             settled: OnceLock::new(),
             pending_notice: Mutex::new(None),
         })
@@ -248,9 +256,10 @@ impl ExecTrackAttachment {
 
     /// Settle observation and persist shell-write evidence into ChangeHistoryStore at most once.
     pub(crate) fn settle_once(&self, host_exit_code: Option<i32>) {
-        if self.settled.set(()).is_err() {
-            return;
-        }
+        self.settled.get_or_init(|| self.settle(host_exit_code));
+    }
+
+    fn settle(&self, host_exit_code: Option<i32>) {
         if let Some(receipt) = &self.skill_reads {
             receipt.record();
         }
@@ -278,6 +287,7 @@ impl ExecTrackAttachment {
             metadata,
         ) {
             Ok(Some(record)) => {
+                self.published_capture.mark();
                 if let Some(notice) = tool_change_notice_from_record(&record) {
                     let mut slot = self
                         .pending_notice

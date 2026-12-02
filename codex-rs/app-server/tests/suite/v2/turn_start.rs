@@ -4042,6 +4042,7 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
     )
     .await?;
     let mut saw_resolved = false;
+    let mut saw_capture = false;
     let mut completed_file_change: Option<ThreadItemPayload> = None;
     while completed_file_change.is_none() {
         let message = timeout(DEFAULT_READ_TIMEOUT, mcp.read_next_message()).await??;
@@ -4049,6 +4050,12 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
             continue;
         };
         match notification.method.as_str() {
+            "thread/activity/updated" => {
+                saw_capture |= notification
+                    .params
+                    .as_ref()
+                    .is_some_and(|p| p["editsSettled"] == true);
+            }
             "serverRequest/resolved" => {
                 let resolved: ServerRequestResolvedNotification = serde_json::from_value(
                     notification
@@ -4079,6 +4086,7 @@ async fn turn_start_file_change_approval_v2() -> Result<()> {
     };
     assert_eq!(id, "patch-call");
     assert_eq!(status, PatchApplyStatus::Completed);
+    assert!(saw_capture, "saved patch must refresh family counts");
 
     let readme_contents = std::fs::read_to_string(expected_readme_path)?;
     assert_eq!(readme_contents, "new line\n");

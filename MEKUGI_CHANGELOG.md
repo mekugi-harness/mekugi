@@ -254,6 +254,7 @@ git diff rust-v0.173.0 HEAD
   details. Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.
+  The notification flags settled edits only after capture is persisted.
   Memory-only V2 children publish activity without a transcript subscriber
   and remain available for follow-up across the idle-unload deadline.
 - `thread/files/search` returns fuzzy matches in the selected thread's
