@@ -1231,11 +1231,13 @@ func TestDirectNativeOneoffReplacementAndClear(t *testing.T) {
 		t.Fatal("/clear succeeded while One-off was working")
 	}
 	for _, confirm := range []bool{false, true} {
-		if err := command("/oneoff Replacement task"); err != nil {
+		res, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/oneoff Replacement task")})
+		if err != nil {
 			t.Fatal(err)
 		}
 		menu := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
-			return ev.Frame.View.Menu != nil && ev.Frame.View.Menu.Kind == sessionpresentation.MenuSideReplace
+			return ev.Frame.View.Version.Revision >= res.Version.Revision &&
+				ev.Frame.View.Menu != nil && ev.Frame.View.Menu.Kind == sessionpresentation.MenuSideReplace
 		}).Frame.View.Menu
 		index := 0
 		if confirm {
