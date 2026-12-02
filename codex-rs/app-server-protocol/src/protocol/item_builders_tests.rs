@@ -131,6 +131,7 @@ fn guardian_stdin_reviews_preserve_parent_command_history() {
             payload: build_command_execution_begin_item(&begin),
             started_at_ms: Some(begin.started_at_ms),
             completed_at_ms: None,
+            approval: None,
         }],
     );
     assert!(expected[1].items.is_empty());

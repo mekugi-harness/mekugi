@@ -429,6 +429,7 @@ impl ChatWidget {
             | ServerNotification::ProcessExited(_)
             | ServerNotification::McpServerEventStream(_)
             | ServerNotification::FileChangePatchUpdated(_)
+            | ServerNotification::ItemApprovalUpdated(_)
             | ServerNotification::McpToolCallProgress(_)
             | ServerNotification::AppListUpdated(_)
             | ServerNotification::EnvironmentConnected(_)

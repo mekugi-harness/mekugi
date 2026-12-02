@@ -2481,6 +2481,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         .into_iter()
         .map(|payload| codex_app_server_protocol::ThreadItem {
             payload,
+            approval: None,
             started_at_ms: Some(0),
             completed_at_ms: Some(1),
         })
@@ -2503,6 +2504,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
         .into_iter()
         .map(|payload| codex_app_server_protocol::ThreadItem {
             payload,
+            approval: None,
             started_at_ms: Some(0),
             completed_at_ms: Some(1),
         })
@@ -2686,6 +2688,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
             .into_iter()
             .map(|payload| codex_app_server_protocol::ThreadItem {
                 payload,
+                approval: None,
                 started_at_ms: Some(0),
                 completed_at_ms: Some(1)
             })
@@ -2772,6 +2775,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                     client_id: None,
                     content: Vec::new(),
                 },
+                approval: None,
                 started_at_ms: Some(0),
                 completed_at_ms: Some(1)
             },
@@ -2910,6 +2914,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                         client_id: Some("updated-steer".to_string()),
                         content: Vec::new(),
                     },
+                    approval: None,
                     started_at_ms: Some(0),
                     completed_at_ms: Some(1)
                 },
@@ -2929,6 +2934,7 @@ async fn paginated_history_lists_and_legacy_reads_use_projected_turns_and_items(
                         delivery: None,
                         questions: None,
                     },
+                    approval: None,
                     started_at_ms: Some(0),
                     completed_at_ms: Some(1)
                 },

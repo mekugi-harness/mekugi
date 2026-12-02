@@ -408,6 +408,8 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecApprovalRequestEvent;
 use codex_protocol::protocol::InterAgentCommunication;
+use codex_protocol::protocol::ItemApproval;
+use codex_protocol::protocol::ItemApprovalEvent;
 use codex_protocol::protocol::ModelRerouteEvent;
 use codex_protocol::protocol::ModelRerouteReason;
 use codex_protocol::protocol::ModelVerification;
@@ -3731,6 +3733,7 @@ impl Session {
             warn!("Overwriting existing pending approval for call_id: {effective_approval_id}");
         }
 
+        let item_id = call_id.clone();
         let parsed_cmd = parse_command(&command);
         let proposed_network_policy_amendments = network_approval_context.as_ref().map(|context| {
             vec![
@@ -3783,7 +3786,12 @@ impl Session {
         });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;
-        rx_approve.await.unwrap_or(ReviewDecision::Abort)
+        let decision = rx_approve.await.unwrap_or(ReviewDecision::Abort);
+        if let Some(approval) = ItemApproval::from_review_decision(&decision) {
+            self.record_item_approval(&turn_context.sub_id, item_id, approval)
+                .await;
+        }
+        decision
     }
 
     #[expect(
@@ -3802,6 +3810,7 @@ impl Session {
         let _elicitation = self.services.elicitations.register();
         // Add the tx_approve callback to the map before sending the request.
         let (tx_approve, rx_approve) = oneshot::channel();
+        let item_id = call_id.clone();
         let approval_id = call_id.clone();
         let prev_entry = {
             let mut active = self.active_turn.lock().await;
@@ -3832,7 +3841,12 @@ impl Session {
         });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;
-        rx_approve.await.unwrap_or(ReviewDecision::Abort)
+        let decision = rx_approve.await.unwrap_or(ReviewDecision::Abort);
+        if let Some(approval) = ItemApproval::from_review_decision(&decision) {
+            self.record_item_approval(&turn_context.sub_id, item_id, approval)
+                .await;
+        }
+        decision
     }
 
     #[expect(
@@ -4248,6 +4262,24 @@ impl Session {
             .await
             .remove_pending_approval(approval_id, expected_turn_id)?;
         (!pending.sender.is_closed()).then(|| (pending, turn_id.cloned()))
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn record_item_approval(
+        &self,
+        turn_id: &str,
+        item_id: String,
+        approval: ItemApproval,
+    ) {
+        self.send_event_raw(Event {
+            id: turn_id.to_owned(),
+            msg: EventMsg::ItemApproval(ItemApprovalEvent {
+                turn_id: turn_id.to_owned(),
+                item_id,
+                approval,
+            }),
+        })
+        .await;
     }
 
     pub async fn notify_approval(&self, approval_id: &str, decision: ReviewDecision) {

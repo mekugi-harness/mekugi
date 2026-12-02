@@ -13,6 +13,7 @@ use crate::protocol::v2::CommandExecutionStatus;
 use crate::protocol::v2::DynamicToolCallOutputContentItem;
 use crate::protocol::v2::DynamicToolCallStatus;
 use crate::protocol::v2::ImageReference;
+use crate::protocol::v2::ItemApproval;
 use crate::protocol::v2::McpToolCallAppContext;
 use crate::protocol::v2::McpToolCallError;
 use crate::protocol::v2::McpToolCallResult;
@@ -50,6 +51,7 @@ use codex_protocol::protocol::GuardianAssessmentEvent;
 use codex_protocol::protocol::GuardianAssessmentStatus;
 use codex_protocol::protocol::ImageGenerationBeginEvent;
 use codex_protocol::protocol::ImageGenerationEndEvent;
+use codex_protocol::protocol::ItemApprovalEvent;
 use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::ItemStartedEvent;
 use codex_protocol::protocol::McpToolCallBeginEvent;
@@ -124,9 +126,10 @@ impl ItemTimes {
     }
 }
 
-fn history_items_with_times(
+fn history_items_with_metadata(
     items: Vec<ThreadItemPayload>,
     times: &HashMap<String, ItemTimes>,
+    approvals: &HashMap<String, ItemApproval>,
 ) -> Vec<ThreadItem> {
     items
         .into_iter()
@@ -135,6 +138,7 @@ fn history_items_with_times(
             ThreadItem {
                 started_at_ms: times.and_then(|t| t.started_at_ms),
                 completed_at_ms: times.and_then(|t| t.completed_at_ms),
+                approval: approvals.get(payload.id()).copied(),
                 payload,
             }
         })
@@ -166,6 +170,7 @@ pub struct ThreadHistoryChangeSet {
     pub changed_items: Vec<ThreadHistoryItemChange>,
     pub changed_turns: Vec<ThreadHistoryTurnMetadata>,
     pub removed_turn_ids: Vec<String>,
+    pub item_approvals: Vec<ItemApprovalEvent>,
 }
 
 impl ThreadHistoryChangeSet {
@@ -173,6 +178,7 @@ impl ThreadHistoryChangeSet {
         self.changed_items.is_empty()
             && self.changed_turns.is_empty()
             && self.removed_turn_ids.is_empty()
+            && self.item_approvals.is_empty()
     }
 }
 
@@ -218,11 +224,15 @@ struct ThreadHistoryChangeAccumulator {
     changed_turn_indexes: HashMap<String, usize>,
     removed_turn_ids: Vec<String>,
     removed_turn_indexes: HashMap<String, usize>,
+    item_approvals: Vec<ItemApprovalEvent>,
 }
 
 impl ThreadHistoryChangeAccumulator {
     fn push(&mut self, changes: ThreadHistoryChangeSet) {
+        self.item_approvals.extend(changes.item_approvals);
         for turn_id in changes.removed_turn_ids {
+            self.item_approvals
+                .retain(|approval| approval.turn_id != turn_id);
             self.push_removed_turn_id(turn_id);
         }
         for item_change in changes.changed_items {
@@ -238,6 +248,7 @@ impl ThreadHistoryChangeAccumulator {
             changed_items: self.changed_items.into_iter().flatten().collect(),
             changed_turns: self.changed_turns.into_iter().flatten().collect(),
             removed_turn_ids: self.removed_turn_ids,
+            item_approvals: self.item_approvals,
         }
     }
 
@@ -489,6 +500,15 @@ impl ThreadHistoryBuilder {
             EventMsg::WebSearchEnd(payload) => self.handle_web_search_end(payload),
             EventMsg::ExecCommandBegin(payload) => self.handle_exec_command_begin(payload),
             EventMsg::ExecCommandEnd(payload) => self.handle_exec_command_end(payload),
+            EventMsg::ItemApproval(approval) => {
+                if let Some(turn) = self.turn_mut(&approval.turn_id) {
+                    turn.item_approvals
+                        .insert(approval.item_id.clone(), approval.approval.into());
+                }
+                if let Some(changes) = self.active_change_set.as_mut() {
+                    changes.item_approvals.push(approval.clone());
+                }
+            }
             EventMsg::GuardianAssessment(payload) => self.handle_guardian_assessment(payload),
             EventMsg::ApplyPatchApprovalRequest(payload) => {
                 self.handle_apply_patch_approval_request(payload)
@@ -1697,6 +1717,7 @@ impl ThreadHistoryBuilder {
             item_index: TurnItemIndex::default(),
             evictable_agent_item: None,
             item_times: HashMap::new(),
+            item_approvals: HashMap::new(),
             error: None,
             status: TurnStatus::Completed,
             started_at: None,
@@ -2030,6 +2051,7 @@ struct PendingTurn {
     item_index: TurnItemIndex,
     evictable_agent_item: Option<usize>,
     item_times: HashMap<String, ItemTimes>,
+    item_approvals: HashMap<String, ItemApproval>,
     error: Option<TurnError>,
     status: TurnStatus,
     started_at: Option<i64>,
@@ -2076,7 +2098,7 @@ impl PendingTurn {
         Turn {
             id: self.id.clone(),
             root_turn_id: self.root_turn_id.clone(),
-            items: history_items_with_times(items, &self.item_times),
+            items: history_items_with_metadata(items, &self.item_times, &self.item_approvals),
             items_view,
             error: self.error.clone(),
             status: self.status.clone(),
@@ -2092,7 +2114,11 @@ impl From<PendingTurn> for Turn {
         Self {
             id: value.id,
             root_turn_id: value.root_turn_id,
-            items: history_items_with_times(value.items, &value.item_times),
+            items: history_items_with_metadata(
+                value.items,
+                &value.item_times,
+                &value.item_approvals,
+            ),
             items_view: TurnItemsView::Full,
             error: value.error,
             status: value.status,
@@ -5718,6 +5744,7 @@ mod tests {
         });
         let expected_item = ThreadItem {
             payload: ThreadItemPayload::from(hook_prompt.clone()),
+            approval: None,
             started_at_ms: Some(10),
             completed_at_ms: Some(20),
         };
@@ -5926,6 +5953,7 @@ mod tests {
                     duration_ms: None,
                 }],
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
     }
@@ -5967,6 +5995,7 @@ mod tests {
                 }],
                 changed_turns: Vec::new(),
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
     }
@@ -5998,6 +6027,7 @@ mod tests {
                 }],
                 changed_turns: Vec::new(),
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
     }
@@ -6031,6 +6061,7 @@ mod tests {
                     duration_ms: None,
                 }],
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
 
@@ -6071,6 +6102,7 @@ mod tests {
                     duration_ms: Some(123),
                 }],
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
     }
@@ -6117,6 +6149,7 @@ mod tests {
                     duration_ms: None,
                 }],
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
     }
@@ -6160,6 +6193,7 @@ mod tests {
                     duration_ms: Some(123),
                 }],
                 removed_turn_ids: Vec::new(),
+                item_approvals: Vec::new(),
             }
         );
     }
@@ -6196,6 +6230,7 @@ mod tests {
                 changed_items: Vec::new(),
                 changed_turns: Vec::new(),
                 removed_turn_ids: vec!["turn-a".into()],
+                item_approvals: Vec::new(),
             }
         );
     }

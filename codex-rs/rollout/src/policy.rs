@@ -156,7 +156,8 @@ fn persisted_event_msg(
                     });
             Some(Cow::Owned(EventMsg::RawResponseCompleted(response)))
         }
-        EventMsg::SkillsUsed(_)
+        EventMsg::ItemApproval(_)
+        | EventMsg::SkillsUsed(_)
         | EventMsg::TokenCount(_)
         | EventMsg::RequestUserInput(_)
         | EventMsg::ThreadGoalUpdated(_)

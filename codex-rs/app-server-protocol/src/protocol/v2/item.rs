@@ -54,6 +54,7 @@ use codex_protocol::protocol::ExecCommandSource as CoreExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus as CoreExecCommandStatus;
 use codex_protocol::protocol::GuardianRiskLevel as CoreGuardianRiskLevel;
 use codex_protocol::protocol::GuardianUserAuthorization as CoreGuardianUserAuthorization;
+use codex_protocol::protocol::ItemApproval as CoreItemApproval;
 use codex_protocol::protocol::PatchApplyStatus as CorePatchApplyStatus;
 use codex_protocol::protocol::ReviewDecision as CoreReviewDecision;
 use codex_protocol::protocol::SubAgentActivityKind as CoreSubAgentActivityKind;
@@ -329,6 +330,10 @@ pub struct ThreadItem {
     #[serde(default)]
     #[ts(type = "number | null", optional)]
     pub completed_at_ms: Option<i64>,
+    /// Latest explicit approval decision for the item, independent of its result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval: Option<ItemApproval>,
 }
 
 impl ThreadItem {
@@ -355,6 +360,7 @@ impl ThreadItem {
             payload,
             started_at_ms: None,
             completed_at_ms: None,
+            approval: None,
         }
     }
 
@@ -368,6 +374,7 @@ impl ThreadItem {
             started_at_ms,
             // Older rollout events default a missing completion time to zero.
             completed_at_ms: (completed_at_ms != 0).then_some(completed_at_ms),
+            approval: None,
         }
     }
 
@@ -1570,6 +1577,7 @@ impl ItemStartedNotification {
                 payload,
                 started_at_ms: Some(started_at_ms),
                 completed_at_ms: None,
+                approval: None,
             },
         }
     }
@@ -1839,6 +1847,25 @@ pub struct FileChangePatchUpdatedNotification {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub complete: bool,
+}
+
+v2_enum_from_core! {
+    /// Latest explicit approval decision for a transcript item.
+    pub enum ItemApproval from CoreItemApproval {
+        Approved,
+        ApprovedForSession,
+        Denied,
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ItemApprovalUpdatedNotification {
+    pub thread_id: String,
+    pub turn_id: String,
+    pub item_id: String,
+    pub approval: ItemApproval,
 }
 
 v2_enum_from_core! {

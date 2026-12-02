@@ -1976,6 +1976,17 @@ impl UnifiedExecProcessManager {
             .count()
     }
 
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn command_turn(&self, item_id: &str) -> Option<String> {
+        self.process_store
+            .lock()
+            .await
+            .processes
+            .values()
+            .find(|entry| entry.call_id == item_id)
+            .map(|entry| entry.turn_id.clone())
+    }
+
     pub(crate) async fn list_processes(&self) -> Vec<BackgroundTerminalInfo> {
         let store = self.process_store.lock().await;
         let mut entries = store

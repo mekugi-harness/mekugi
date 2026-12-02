@@ -79,7 +79,7 @@ pub(crate) async fn review(invocation: &ToolInvocation) -> Result<(), FunctionCa
     })?;
     match decision {
         None | Some(ReviewDecision::Approved | ReviewDecision::ApprovedForSession) => Ok(()),
-        Some(ReviewDecision::Denied { rejection }) => {
+        Some(ReviewDecision::Denied { rejection, .. }) => {
             Err(FunctionCallError::RespondToModel(rejection))
         }
         Some(ReviewDecision::TimedOut) => Err(FunctionCallError::RespondToModel(

@@ -35,6 +35,7 @@ use codex_app_server_protocol::GrantedPermissionProfile as V2GrantedPermissionPr
 use codex_app_server_protocol::GuardianWarningNotification;
 use codex_app_server_protocol::HookCompletedNotification;
 use codex_app_server_protocol::HookStartedNotification;
+use codex_app_server_protocol::ItemApprovalUpdatedNotification;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::LiveCommandChanges;
@@ -683,6 +684,18 @@ pub(crate) async fn apply_bespoke_event_handling(
             };
             outgoing
                 .send_server_notification(ServerNotification::ThreadRealtimeClosed(notification))
+                .await;
+        }
+        EventMsg::ItemApproval(event) => {
+            outgoing
+                .send_server_notification(ServerNotification::ItemApprovalUpdated(
+                    ItemApprovalUpdatedNotification {
+                        thread_id: conversation_id.to_string(),
+                        turn_id: event.turn_id,
+                        item_id: event.item_id,
+                        approval: event.approval.into(),
+                    },
+                ))
                 .await;
         }
         EventMsg::ApplyPatchApprovalRequest(event) => {
@@ -2232,7 +2245,7 @@ fn map_file_change_approval_decision(decision: FileChangeApprovalDecision) -> Re
     match decision {
         FileChangeApprovalDecision::Accept => ReviewDecision::Approved,
         FileChangeApprovalDecision::AcceptForSession => ReviewDecision::ApprovedForSession,
-        FileChangeApprovalDecision::Decline => ReviewDecision::denied("rejected by user"),
+        FileChangeApprovalDecision::Decline => ReviewDecision::user_denied("rejected by user"),
         FileChangeApprovalDecision::Cancel => ReviewDecision::Abort,
     }
 }
@@ -2346,7 +2359,7 @@ async fn on_command_execution_request_approval_response(
                         )
                     }
                     CommandExecutionApprovalDecision::Decline => (
-                        ReviewDecision::denied("rejected by user"),
+                        ReviewDecision::user_denied("rejected by user"),
                         Some(CommandExecutionStatus::Declined),
                     ),
                     CommandExecutionApprovalDecision::Cancel => (
@@ -2460,17 +2473,19 @@ async fn on_shell_guard_approval_response(
     }
     drop(pending);
 
-    let (decision, reason) = match response {
+    let (decision, reason, answered) = match response {
         Ok(Ok(value)) => match serde_json::from_value::<ShellGuardRequestApprovalResponse>(value) {
             Ok(parsed) => (
                 CoreShellGuardApprovalDecision::from(parsed.decision),
                 parsed.reason,
+                true,
             ),
             Err(err) => {
                 error!("failed to deserialize ShellGuardRequestApprovalResponse: {err}");
                 (
                     CoreShellGuardApprovalDecision::Decline,
                     Some("invalid approval response".to_owned()),
+                    false,
                 )
             }
         },
@@ -2479,18 +2494,21 @@ async fn on_shell_guard_approval_response(
                 (
                     CoreShellGuardApprovalDecision::Decline,
                     Some("turn ended before an answer".to_owned()),
+                    false,
                 )
             } else {
                 error!("shellGuard/requestApproval failed with client error: {err:?}");
                 (
                     CoreShellGuardApprovalDecision::Decline,
                     Some("approval request failed".to_owned()),
+                    false,
                 )
             }
         }
         Err(_) => (
             CoreShellGuardApprovalDecision::Decline,
             Some("approval request canceled".to_owned()),
+            false,
         ),
     };
 
@@ -2499,6 +2517,7 @@ async fn on_shell_guard_approval_response(
             id: guard_request_id,
             decision,
             reason,
+            answered,
         })
         .await
     {
@@ -4002,7 +4021,7 @@ mod tests {
                 assert_eq!(n.turn.items_view, TurnItemsView::Summary);
                 assert!(matches!(
                     &n.turn.items[..],
-                    [ThreadItem { payload: ThreadItemPayload::AgentMessage { id, text, .. }, started_at_ms: Some(42_123), completed_at_ms: Some(42_200) }]
+                    [ThreadItem { payload: ThreadItemPayload::AgentMessage { id, text, .. }, started_at_ms: Some(42_123), completed_at_ms: Some(42_200), .. }]
                         if id == "msg-1" && text == "complete response"
                 ));
                 assert_eq!(n.turn.error, None);

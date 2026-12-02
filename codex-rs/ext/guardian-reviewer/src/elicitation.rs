@@ -166,7 +166,7 @@ pub fn mcp_elicitation_response_from_guardian_decision(
             content: Some(serde_json::json!({})),
             meta: Some(mcp_elicitation_auto_meta()),
         },
-        ReviewDecision::Denied { rejection } => mcp_elicitation_decline_with_message(rejection),
+        ReviewDecision::Denied { rejection, .. } => mcp_elicitation_decline_with_message(rejection),
         ReviewDecision::TimedOut => mcp_elicitation_decline_with_message(
             ResolvedModelMessages::from_model(model_info)
                 .auto_review()

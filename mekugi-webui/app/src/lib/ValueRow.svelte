@@ -17,6 +17,7 @@
   } from "./command";
   import { detailLinks, type DetailLink, type LineRange } from "./detail-link";
   import { workspacePath } from "./diff";
+  import ApprovalBadge from "./ApprovalBadge.svelte";
   import { duration } from "./format";
   import { breakable, highlightWithin } from "./highlight";
   import { annotates, failed, family } from "./kinds";
@@ -248,6 +249,7 @@
       value.pending ||
       exited ||
       actionFailed ||
+      !!value.approval ||
       !!value.editOutcome ||
       !!value.duration,
   );
@@ -530,6 +532,7 @@
       {:else if actionFailed}
         <Tag tone="negative">{value.hook?.status ?? "failed"}</Tag>
       {/if}
+      {#if value.approval}<ApprovalBadge approval={value.approval} />{/if}
       {#if value.editOutcome}<Tag tone={value.editOutcome === "failed" ? "negative" : "neutral"}
           >{value.editOutcome}</Tag
         >{/if}

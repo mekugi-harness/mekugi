@@ -7149,7 +7149,7 @@ fn paginated_history_list_error(err: ThreadStoreError) -> JSONRPCErrorError {
 fn stored_thread_item_to_api_item(
     stored_item: &codex_thread_store::StoredThreadItem,
 ) -> Result<ThreadItem, JSONRPCErrorError> {
-    let mut payload = serde_json::from_slice(&stored_item.item_json).map_err(|err| {
+    let mut item: ThreadItem = serde_json::from_slice(&stored_item.item_json).map_err(|err| {
         internal_error(format!(
             "failed to deserialize stored thread item {}: {err}",
             stored_item.item_id
@@ -7162,7 +7162,7 @@ fn stored_thread_item_to_api_item(
         exit_code,
         aggregated_output,
         ..
-    } = &mut payload
+    } = &mut item.payload
     {
         // Older snapshots retain only the shell-formatted argv, optionally with steps.
         if display
@@ -7186,11 +7186,9 @@ fn stored_thread_item_to_api_item(
             display.restore_step_display();
         }
     }
-    Ok(ThreadItem {
-        payload,
-        started_at_ms: stored_item.started_at_ms,
-        completed_at_ms: stored_item.completed_at_ms,
-    })
+    item.started_at_ms = stored_item.started_at_ms;
+    item.completed_at_ms = stored_item.completed_at_ms;
+    Ok(item)
 }
 
 fn defer_item_output(item: &mut ThreadItemPayload, options: &ThreadItemOutputDeferral) -> bool {

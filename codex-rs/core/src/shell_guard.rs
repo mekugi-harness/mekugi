@@ -3,6 +3,7 @@ use crate::session::turn_context::TurnContext;
 use codex_features::Feature;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ItemApproval;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::shell_guard::ShellGuardApprovalDecision;
 use codex_protocol::shell_guard::ShellGuardApprovalKind;
@@ -122,6 +123,7 @@ impl GuardLaunch {
 struct PendingShellGuardEntry {
     sender: oneshot::Sender<ShellGuardBrokerDecision>,
     is_secret: bool,
+    item: Option<(String, String)>,
 }
 
 /// Session-scoped owner of the local Unix socket broker and pending shell-guard
@@ -145,13 +147,27 @@ impl ShellGuardHandler for SessionShellGuardRouter {
         request: ShimRequest,
     ) -> Option<(String, oneshot::Receiver<ShellGuardBrokerDecision>)> {
         let session = self.session.upgrade()?;
-        let turn_id = session.last_started_turn_id().await;
+        let item_id = (!request.item_id.is_empty()).then_some(request.item_id);
+        // Once unified exec has yielded, its owner can differ from the active turn.
+        let origin = match item_id.as_deref() {
+            Some(item) => {
+                session
+                    .services
+                    .unified_exec_manager
+                    .command_turn(item)
+                    .await
+            }
+            None => None,
+        };
+        let turn_id = match origin {
+            Some(turn_id) => turn_id,
+            None => session.last_started_turn_id().await,
+        };
         let request_id = format!("sg-{}", self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
         let started_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis() as i64)
             .unwrap_or_default();
-        let item_id = (!request.item_id.is_empty()).then_some(request.item_id);
         let is_secret = request.kind.is_secret();
 
         let (tx, rx) = oneshot::channel();
@@ -160,6 +176,11 @@ impl ShellGuardHandler for SessionShellGuardRouter {
             PendingShellGuardEntry {
                 sender: tx,
                 is_secret,
+                item: if is_secret {
+                    None
+                } else {
+                    item_id.clone().map(|item| (turn_id.clone(), item))
+                },
             },
         );
 
@@ -271,9 +292,11 @@ impl ShellGuardService {
 
     pub(crate) async fn resolve_approval(
         &self,
+        session: &Session,
         id: &str,
         decision: ShellGuardApprovalDecision,
         reason: Option<String>,
+        answered: bool,
     ) {
         let Some(entry) = self.pending.lock().await.remove(id) else {
             return;
@@ -283,6 +306,19 @@ impl ShellGuardService {
                 "invalid response type".to_owned(),
             ));
             return;
+        }
+        if answered
+            && let Some((turn_id, item_id)) = entry.item
+            && !entry.sender.is_closed()
+        {
+            let approval = match decision {
+                ShellGuardApprovalDecision::Accept => ItemApproval::Approved,
+                ShellGuardApprovalDecision::AcceptForSession => ItemApproval::ApprovedForSession,
+                ShellGuardApprovalDecision::Decline => ItemApproval::Denied,
+            };
+            session
+                .record_item_approval(&turn_id, item_id, approval)
+                .await;
         }
         let broker_decision = match decision {
             ShellGuardApprovalDecision::Accept | ShellGuardApprovalDecision::AcceptForSession => {

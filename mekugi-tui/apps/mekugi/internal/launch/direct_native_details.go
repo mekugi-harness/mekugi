@@ -129,7 +129,7 @@ func (c *directNativeConnection) openEntryDetailsLocked(req sessionapi.NativeDet
 			if page.Output != 0 && rec.output != "" || len(page.Tail) > 0 {
 				retained = true
 			}
-			outputLive = rec.entry.Running
+			outputLive = rec.entry.Running && page.Approval != "Pending Approval"
 		}
 		item := sessionpresentation.DetailItem{
 			DetailPage:    page,
@@ -227,7 +227,69 @@ func (c *directNativeConnection) entryDetailValuesLocked(rec *directItemRecord, 
 			activity.Identify(values, rec.seq)
 		}
 	}
+	if label := c.detailApprovalLabelLocked(rec); label != "" {
+		c.applyDetailApproval(rec, values, label)
+	}
 	return values
+}
+
+func (c *directNativeConnection) detailApprovalLabelLocked(rec *directItemRecord) string {
+	key := directApprovalItemKey{rec.threadID, rec.turnID, rec.id}
+	for _, req := range c.requests {
+		if req.approval != nil && req.approvalItemKey() == key {
+			return "Pending Approval"
+		}
+	}
+	return c.itemApprovals[key]
+}
+
+func applyDirectActivityApproval(value *activity.Value, label string) {
+	value.Approval = label
+	if label == "Pending Approval" {
+		value.Running = false
+	}
+}
+
+// Captured changes can appear after the invocation result; leave them independent.
+func (c *directNativeConnection) applyDetailApproval(rec *directItemRecord, values []activity.Value, label string) {
+	for i := range values {
+		if rec.itemType == "fileChange" ||
+			(rec.itemType == "commandExecution" && len(rec.entry.Values) != 0 &&
+				values[i].Operation == rec.entry.Values[len(rec.entry.Values)-1].Operation) {
+			applyDirectActivityApproval(&values[i], label)
+		}
+	}
+}
+
+func (c *directNativeConnection) refreshApprovalDetailsLocked(rec *directItemRecord) {
+	if c.details == nil || c.details.View.Processes || len(rec.entry.Values) == 0 ||
+		(rec.itemType != "commandExecution" && rec.itemType != "fileChange") {
+		return
+	}
+	label := c.detailApprovalLabelLocked(rec)
+	details := *c.details
+	for i, page := range details.View.Pages {
+		if page.Source != rec.seq {
+			continue
+		}
+		outcome := label
+		if outcome == "" && rec.itemType == "commandExecution" && rec.entry.Outcome == "declined" {
+			outcome = "Denied"
+		}
+		outputLive := rec.entry.Running && outcome != "Pending Approval"
+		if (rec.itemType == "fileChange" || page.Operation == rec.entry.Values[len(rec.entry.Values)-1].Operation) &&
+			(page.Approval != outcome || page.OutputLive != outputLive) {
+			if details.View.Revision == c.details.View.Revision {
+				details.View.Pages = slices.Clone(details.View.Pages)
+				details.View.Revision++
+			}
+			page.Running = rec.entry.Running
+			applyDirectActivityApproval(&page.Value, outcome)
+			page.OutputLive = outputLive
+			details.View.Pages[i] = page
+		}
+	}
+	c.details = &details
 }
 
 func (c *directNativeConnection) openFileDetails(ctx context.Context, req sessionapi.NativeDetailRequest) error {
@@ -561,6 +623,9 @@ func (c *directNativeConnection) refreshCommandDetailsLocked(rec *directItemReco
 		return
 	}
 	result := rec.entry.Values[len(rec.entry.Values)-1]
+	if label := c.detailApprovalLabelLocked(rec); label != "" {
+		applyDirectActivityApproval(&result, label)
+	}
 	details := *c.details
 	for i, page := range details.View.Pages {
 		if page.Source != rec.seq || page.Operation != result.Operation {
@@ -574,7 +639,7 @@ func (c *directNativeConnection) refreshCommandDetailsLocked(rec *directItemReco
 		}
 		page.OutputVersion = rec.entry.Revision
 		page.Retained = rec.output != ""
-		page.OutputLive = rec.entry.Running
+		page.OutputLive = rec.entry.Running && result.Approval != "Pending Approval"
 		details.View.Pages[i] = page
 		if page.Output > 0 && (details.Selected == page.ID ||
 			details.Output != nil && details.Output.Page == page.ID) {

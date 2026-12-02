@@ -2879,6 +2879,7 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::CollabResumeBegin(_)
         | EventMsg::CollabResumeEnd(_)
         | EventMsg::SubAgentActivity(_)
+        | EventMsg::ItemApproval(_)
         | EventMsg::ShellGuardApprovalRequest(_)
         | EventMsg::ShellGuardSecretRequest(_)
         | EventMsg::ShellGuardRequestResolved { .. } => None,

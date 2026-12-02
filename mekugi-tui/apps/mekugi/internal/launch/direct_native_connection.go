@@ -61,6 +61,12 @@ type directPendingServerRequest struct {
 // A fork retains item IDs from its source, but owns separate transcript rows.
 type directItemKey struct{ thread, item string }
 
+type directApprovalItemKey struct{ thread, turn, item string }
+
+func (r *directPendingServerRequest) approvalItemKey() directApprovalItemKey {
+	return directApprovalItemKey{r.threadID, r.turnID, r.itemID}
+}
+
 type directItemRecord struct {
 	id                   string
 	threadID             string
@@ -269,11 +275,12 @@ type directNativeConnection struct {
 	retryNotices        map[string]directRetryNotice
 	btwRetrying         bool
 
-	items       map[string][]*directItemRecord
-	itemsByID   map[directItemKey]*directItemRecord
-	agentWaits  map[string]directAgentWaitTurn
-	mainOutput  []activity.OutputResult
-	agentOutput []activity.OutputResult
+	items         map[string][]*directItemRecord
+	itemsByID     map[directItemKey]*directItemRecord
+	itemApprovals map[directApprovalItemKey]string
+	agentWaits    map[string]directAgentWaitTurn
+	mainOutput    []activity.OutputResult
+	agentOutput   []activity.OutputResult
 
 	family              *sessionapi.Family
 	threadCallers       map[string]string
@@ -1087,6 +1094,15 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	records := c.items[threadID]
 	entries := make([]activity.Entry, 0, len(records))
 	var replies agentReplyProjection
+	var pendingApprovals map[directApprovalItemKey]bool
+	for _, req := range c.requests {
+		if req.approval != nil && req.threadID == threadID && req.itemID != "" {
+			if pendingApprovals == nil {
+				pendingApprovals = make(map[directApprovalItemKey]bool)
+			}
+			pendingApprovals[req.approvalItemKey()] = true
+		}
+	}
 	var lastSeq uint64
 	if pending, ok := c.firstInputs[threadID]; ok {
 		entries = append(entries, pending.entry)
@@ -1118,6 +1134,22 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 			tail.Ended = batch.Ended
 		} else {
 			entry.Values = slices.Clone(entry.Values)
+		}
+		if len(entry.Values) != 0 && (rec.itemType == "commandExecution" || rec.itemType == "fileChange") {
+			key := directApprovalItemKey{threadID, rec.turnID, rec.id}
+			approval := c.itemApprovals[key]
+			if pendingApprovals[key] {
+				approval = "Pending Approval"
+			}
+			if approval != "" {
+				values := entry.Values
+				if rec.itemType == "commandExecution" {
+					values = values[len(values)-1:]
+				}
+				for i := range values {
+					applyDirectActivityApproval(&values[i], approval)
+				}
+			}
 		}
 		entries = append(entries, entry)
 		if entry.Seq > lastSeq {

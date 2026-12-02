@@ -115,6 +115,7 @@ impl ThreadItem {
                 },
                 started_at_ms: delivered_at_ms,
                 completed_at_ms: delivered_at_ms,
+                approval: None,
             },
         ))
     }

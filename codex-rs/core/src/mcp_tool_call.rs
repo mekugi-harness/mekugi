@@ -334,7 +334,7 @@ pub(crate) async fn handle_mcp_tool_call(
                 )
                 .await;
             }
-            ReviewDecision::Denied { rejection } => {
+            ReviewDecision::Denied { rejection, .. } => {
                 notify_mcp_tool_call_skip(
                     sess.as_ref(),
                     turn_context.as_ref(),

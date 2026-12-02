@@ -765,6 +765,7 @@ func (c *directNativeConnection) handleApproval(ctx context.Context, intent sess
 		}
 	}
 	delete(c.requests, intent.Request)
+	c.touchApprovalItemLocked(req.approvalItemKey())
 	c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return id == intent.Request })
 	c.releaseIdleChildSubscriptionLocked(req.threadID)
 	c.publishLocked()

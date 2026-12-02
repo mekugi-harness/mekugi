@@ -10,6 +10,7 @@ import type { CommandExecutionApprovalDecision } from "@codex-protocol/v2/Comman
 import type { QueuedSubmission } from "@codex-protocol/v2/QueuedSubmission";
 import type { Thread as StableThread } from "@codex-protocol/v2/Thread";
 import type { ThreadExtra } from "@codex-protocol/v2/ThreadExtra";
+import type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 import type { ThreadItem } from "@codex-protocol/v2/ThreadItem";
 import type { ThreadResumeResponse as StableThreadResumeResponse } from "@codex-protocol/v2/ThreadResumeResponse";
 import type { ThreadStartResponse as StableThreadStartResponse } from "@codex-protocol/v2/ThreadStartResponse";
@@ -27,6 +28,7 @@ export type { CommandExecutionRequestApprovalResponse } from "@codex-protocol/v2
 export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
 export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";
 export type { FileUpdateChange } from "@codex-protocol/v2/FileUpdateChange";
+export type { ItemApproval } from "@codex-protocol/v2/ItemApproval";
 export type { HookRunSummary } from "@codex-protocol/v2/HookRunSummary";
 export type { Model } from "@codex-protocol/v2/Model";
 export type { ModelListResponse } from "@codex-protocol/v2/ModelListResponse";
@@ -332,6 +334,15 @@ export type Disclosure = {
   owner?: string;
 };
 
+export type ActivityApproval = ItemApproval | "pending";
+
+export function itemApproval(item: ThreadItem): ItemApproval | undefined {
+  return (
+    item.approval ??
+    (item.type === "commandExecution" && item.status === "declined" ? "denied" : undefined)
+  );
+}
+
 export type Value = {
   params?: Array<Value>;
   failed?: boolean;
@@ -342,7 +353,7 @@ export type Value = {
   sources?: Array<string>;
   path?: string;
   autoReload?: boolean;
-  approval?: string;
+  approval?: ActivityApproval;
   code?: string;
   opaqueJSON?: boolean;
   codePreview?: string;

@@ -97,18 +97,8 @@ pub(in crate::local) async fn list_timeline(
             .map(|value| sqlite_integer(value, "rollout ordinal"))
             .transpose()?
             .unwrap_or(i64::MAX);
-        let segment_rows = sqlx::query_as::<
-            _,
-            (
-                i64,
-                i64,
-                String,
-                Option<String>,
-                String,
-                Option<i64>,
-                Option<i64>,
-            ),
-        >(
+        // Only static SQL fragments are interpolated; all runtime values are bound below.
+        let segment_sql = format!(
             r#"
 WITH starts AS (
 SELECT rollout_ordinal, 0 AS kind, turn_id AS id, turn_id,
@@ -120,8 +110,9 @@ WHERE thread_id = ?1 AND rollout_ordinal >= ?2
   AND (rollout_ordinal, 0, turn_id) < (?4, ?5, ?6)
 ORDER BY rollout_ordinal DESC, turn_id DESC LIMIT ?7
 ), items AS (
-SELECT rollout_ordinal, 1 AS kind, item_id AS id, turn_id, item_json, started_at_ms, completed_at_ms
-FROM thread_items
+SELECT rollout_ordinal, 1 AS kind, item_id AS id, turn_id,
+       {approval_start}?3{approval_end}, started_at_ms, completed_at_ms
+FROM thread_items AS items
 WHERE thread_id = ?1 AND rollout_ordinal >= ?2
   AND rollout_ordinal < ?3 AND rollout_ordinal <= ?4
   AND (rollout_ordinal, 1, item_id) < (?4, ?5, ?6)
@@ -153,7 +144,21 @@ UNION ALL SELECT *, NULL, NULL FROM ends
 ORDER BY rollout_ordinal DESC, kind DESC, id DESC
 LIMIT ?7
             "#,
-        )
+            approval_start = super::segment_paging::ITEM_APPROVAL_JSON_START,
+            approval_end = super::segment_paging::ITEM_APPROVAL_JSON_END,
+        );
+        let segment_rows = sqlx::query_as::<
+            _,
+            (
+                i64,
+                i64,
+                String,
+                Option<String>,
+                String,
+                Option<i64>,
+                Option<i64>,
+            ),
+        >(sqlx::AssertSqlSafe(segment_sql))
         .bind(segment.rollout_id().to_string())
         .bind(sqlite_integer(segment.start_ordinal(), "rollout ordinal")?)
         .bind(upper)
@@ -176,9 +181,9 @@ LIMIT ?7
                     position,
                     turn_id: turn_id.ok_or_else(|| thread_history_error("missing turn ID"))?,
                     item: Box::new(ThreadItem {
-                        payload: serde_json::from_str(&item_json).map_err(thread_history_error)?,
                         started_at_ms,
                         completed_at_ms,
+                        ..serde_json::from_str(&item_json).map_err(thread_history_error)?
                     }),
                 },
                 2 => ThreadTimelineEntry::Realtime {

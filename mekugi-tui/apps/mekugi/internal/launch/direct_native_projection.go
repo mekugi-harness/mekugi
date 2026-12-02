@@ -692,6 +692,20 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			c.mu.Unlock()
 		}
 
+	case "item/approval/updated":
+		var p struct {
+			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
+			ItemID   string `json:"itemId"`
+			Approval string `json:"approval"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil {
+			c.mu.Lock()
+			c.noteItemApprovalLocked(directApprovalItemKey{p.ThreadID, p.TurnID, p.ItemID}, p.Approval)
+			c.publishLocked()
+			c.mu.Unlock()
+		}
+
 	case "serverRequest/resolved":
 		if resolved, err := binding.DecodeResolvedRequest(msg.Params); err == nil {
 			key := string(resolved.RequestID)
@@ -699,6 +713,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			if req, exists := c.requests[key]; exists {
 				delete(c.requests, key)
 				c.requestOrder = slices.DeleteFunc(c.requestOrder, func(id string) bool { return id == key })
+				if req.approval != nil {
+					c.touchApprovalItemLocked(req.approvalItemKey())
+				}
 				c.releaseIdleChildSubscriptionLocked(req.threadID)
 				c.publishLocked()
 			}
@@ -748,8 +765,39 @@ func (c *directNativeConnection) handleServerRequest(msg appserver.Message) {
 		c.requestOrder = append(c.requestOrder, key)
 	}
 	c.requests[key] = req
+	if req.approval != nil {
+		c.touchApprovalItemLocked(req.approvalItemKey())
+	}
 	c.publishLocked()
 	c.mu.Unlock()
+}
+
+func (c *directNativeConnection) touchApprovalItemLocked(key directApprovalItemKey) {
+	if rec := c.itemsByID[directItemKey{key.thread, key.item}]; rec != nil && rec.turnID == key.turn {
+		rec.entry.Revision++
+		c.refreshApprovalDetailsLocked(rec)
+	}
+}
+
+func (c *directNativeConnection) noteItemApprovalLocked(key directApprovalItemKey, outcome string) {
+	var label string
+	switch outcome {
+	case "approved":
+		label = "Approved"
+	case "approvedForSession":
+		label = "Approved for this session"
+	case "denied":
+		label = "Denied"
+	default:
+		return
+	}
+	if c.itemApprovals == nil {
+		c.itemApprovals = make(map[directApprovalItemKey]string)
+	}
+	if c.itemApprovals[key] != label {
+		c.itemApprovals[key] = label
+		c.touchApprovalItemLocked(key)
+	}
 }
 
 func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.ApprovalView {
@@ -1197,6 +1245,9 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	}
 
 	rec := c.ensureItemLocked(threadID, turnID, itemID, itemType, kind)
+	if approval := decodeJSONString(fields["approval"]); approval != "" {
+		c.noteItemApprovalLocked(directApprovalItemKey{threadID, turnID, itemID}, approval)
+	}
 	if itemType == "collabAgentToolCall" && !complete && !rec.waitCompleted.IsZero() {
 		return itemType // A delayed start cannot replace a settled wait.
 	}
@@ -1821,6 +1872,8 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		} else {
 			c.updateProcessDetailsLocked()
 		}
+	} else if itemType == "fileChange" && c.detailApprovalLabelLocked(rec) != "" {
+		c.refreshApprovalDetailsLocked(rec)
 	}
 	return itemType
 }

@@ -32,6 +32,9 @@ git diff rust-v0.173.0 HEAD
   Guard aliases are not added to the process-wide `PATH`.
   GitHub CLI help, event listeners, port listings, and checked read-only GraphQL
   queries, including bounded file-backed payloads, do not request approval.
+- Native app-server publishes explicit command and file-change decisions with
+  `item/approval/updated` and retains them on their transcript item, separate
+  from execution results. Older history without a decision remains readable.
 - Unified exec streams startup output after the command-start event.
 - Native change history retains pre- and post-edit evidence for `apply_patch`
   and observed agent and user shell writes, including writes before a failed

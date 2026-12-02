@@ -1,5 +1,7 @@
 import { SvelteMap } from "svelte/reactivity";
 import { commandValues } from "./command";
+import { itemApproval } from "./protocol";
+import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
 import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
@@ -12,6 +14,7 @@ import {
   type StoredQuestionReply,
 } from "./questions";
 import type {
+  ActivityApproval,
   Agent,
   AgentIdentity,
   AgentState,
@@ -24,6 +27,7 @@ import type {
   FileUpdateChange,
   HookRunSummary,
   Input,
+  ItemApproval,
   Preview,
   Question,
   QuestionCall,
@@ -33,6 +37,7 @@ import type {
   Roster,
   SavedReview,
   ServerNotification,
+  ServerRequest,
   Session,
   Status,
   Thread,
@@ -1255,6 +1260,9 @@ export class Stream {
   #workspaces = new Map<string, string>();
   #processReads = new Map<string, symbol>();
   #stopNotifications?: () => void;
+  #stopApprovalRequests?: () => void;
+  #pendingApprovals = new SvelteMap<RequestId, string>();
+  #liveApprovals = new SvelteMap<string, ItemApproval>();
   #stopOpen?: () => void;
   #requests = new AbortController();
   #selected = false;
@@ -1283,18 +1291,58 @@ export class Stream {
 
   entry(seq: number): Entry | undefined {
     const entry = this.#entries.get(seq);
-    if (!entry?.turnId || !entry.itemId || entry.running || !this.#id) return entry;
-    const effects = this.#editReceipts.get(previewId(this.#id, entry.turnId, entry.itemId));
-    return effects?.length ? { ...entry, values: [...(entry.values ?? []), ...effects] } : entry;
+    if (!entry?.turnId || !entry.itemId || !this.#id) return entry;
+    const { turnId, itemId } = entry;
+    const target = this.#deltaTargets.get(turnId)?.get(itemId);
+    const item = target?.items[target.index];
+    let values = entry.values;
+    if (
+      values?.length &&
+      item &&
+      (item.type === "commandExecution" || item.type === "fileChange")
+    ) {
+      const approval = this.approvalForItem(turnId, item);
+      if (approval) {
+        const last = values.length - 1;
+        values = values.map((value, i) => {
+          if (item.type === "commandExecution" && i !== last) return value;
+          if (approval === "pending") {
+            return {
+              ...value,
+              verb: value.verb === "Running" ? "Run" : value.verb,
+              running: false,
+              approval,
+            };
+          }
+          return { ...value, approval };
+        });
+      }
+    }
+    const effects = entry.running
+      ? undefined
+      : this.#editReceipts.get(previewId(this.#id, turnId, itemId));
+    if (effects?.length) values = [...(values ?? []), ...effects];
+    return values === entry.values ? entry : { ...entry, values };
   }
 
-  commandExecution(turnId: string, itemId: string) {
+  approvalForItem(turnId: string | undefined, item: ThreadItem): ActivityApproval | undefined {
+    if (turnId && this.#id) {
+      const key = previewId(this.#id, turnId, item.id);
+      for (const pending of this.#pendingApprovals.values()) {
+        if (pending === key) return "pending";
+      }
+      return this.#liveApprovals.get(key) ?? itemApproval(item);
+    }
+    return itemApproval(item);
+  }
+
+  activityDetailsItem(turnId: string, itemId: string) {
     const entries = this.#entries;
     const target = this.#deltaTargets.get(turnId)?.get(itemId);
     // Subscribe to the row's updates without storing the full output in the row.
     if (!target || !entries.get(target.seq)) return;
     const item = target.items[target.index];
-    return item.type === "commandExecution" ? item : undefined;
+    return item.type === "commandExecution" || item.type === "fileChange" ? item : undefined;
   }
 
   connect(
@@ -1329,7 +1377,11 @@ export class Stream {
       this.#rememberHooks(cacheKey, this.#hooks);
     }
     this.#stopNotifications = machine.onNotification((n) => this.#onNotification(n));
+    this.#stopApprovalRequests = machine.onServerRequest((request) =>
+      this.#onApprovalRequest(request),
+    );
     this.#stopOpen = machine.onOpen(() => {
+      this.#pendingApprovals.clear();
       this.#requests.abort();
       this.#requests = new AbortController();
       this.#hydration = this.#resumeRequest = undefined;
@@ -2151,6 +2203,20 @@ export class Stream {
     }
   }
 
+  #onApprovalRequest(request: ServerRequest): void {
+    switch (request.method) {
+      case "item/commandExecution/requestApproval":
+      case "item/fileChange/requestApproval":
+      case "shellGuard/requestApproval": {
+        const { threadId, turnId, itemId } = request.params;
+        if (threadId === this.#id && turnId && itemId) {
+          this.#pendingApprovals.set(request.id, previewId(threadId, turnId, itemId));
+        }
+        break;
+      }
+    }
+  }
+
   #onNotification(notification: ServerNotification): void {
     const id = this.#id;
     const machine = this.#machine;
@@ -2171,6 +2237,16 @@ export class Stream {
       return;
     }
     switch (notification.method) {
+      case "serverRequest/resolved":
+        if (notification.params.threadId === id) {
+          this.#pendingApprovals.delete(notification.params.requestId);
+        }
+        break;
+      case "item/approval/updated": {
+        const { threadId, turnId, itemId, approval } = notification.params;
+        if (threadId === id) this.#liveApprovals.set(previewId(id, turnId, itemId), approval);
+        break;
+      }
       case "thread/started": {
         const started: Thread = notification.params.thread;
         const parent = started.parentThreadId;
@@ -2744,6 +2820,10 @@ export class Stream {
     this.#hooks = [];
     this.#stopNotifications?.();
     this.#stopNotifications = undefined;
+    this.#stopApprovalRequests?.();
+    this.#stopApprovalRequests = undefined;
+    this.#pendingApprovals.clear();
+    this.#liveApprovals.clear();
     this.#stopOpen?.();
     this.#stopOpen = undefined;
     this.#requests.abort();

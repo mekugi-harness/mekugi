@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getAbortSignal, tick } from "svelte";
   import { textUploadFrames } from "./attachments";
+  import ApprovalBadge from "./ApprovalBadge.svelte";
   import Alert from "./ui/Alert.svelte";
   import { commandResult } from "./command";
   import { normalizeWorkdir } from "./workdir";
@@ -10,7 +11,7 @@
   import { duration } from "./format";
   import type { Machine } from "./hub.svelte";
   import Markdown from "./Markdown.svelte";
-  import type { Entry, ThreadItem } from "./protocol";
+  import { itemApproval, type Entry, type ThreadItem } from "./protocol";
   import ReferenceSelection from "./ReferenceSelection.svelte";
   import { mcpToolEnvelope, streams } from "./stream.svelte";
   import { errorText } from "./transport";
@@ -46,16 +47,23 @@
   let content = $state<HTMLDivElement>();
   let mark = $state<HTMLElement>();
 
-  const command = $derived.by(() => {
+  const activityItem = $derived.by(() => {
     const ref = entry?.content;
     if (link || !ref?.turnId || !ref.itemId) return;
     const stream = streams.current;
     if (stream.threadId === thread && stream.machine === machine) {
-      return stream.commandExecution(ref.turnId, ref.itemId);
+      return stream.activityDetailsItem(ref.turnId, ref.itemId);
     }
   });
-  const hasCommand = $derived(command !== undefined);
-  const item = $derived(command ?? snapshot);
+  const hasActivityItem = $derived(activityItem !== undefined);
+  const item = $derived(activityItem ?? snapshot);
+  const approval = $derived.by(() => {
+    if (!item || (item.type !== "commandExecution" && item.type !== "fileChange")) return;
+    const stream = streams.current;
+    return stream.threadId === thread && stream.machine === machine
+      ? stream.approvalForItem(entry?.content?.turnId, item)
+      : itemApproval(item);
+  });
 
   $effect(() => {
     const target = link;
@@ -72,7 +80,7 @@
     }
     error = undefined;
     loading = false;
-    if (hasCommand || (!target && !ref?.itemId)) return;
+    if (hasActivityItem || (!target && !ref?.itemId)) return;
     if (!keepFile) loading = true;
     const signal = getAbortSignal();
     const request =
@@ -175,9 +183,9 @@
     />
   {/if}
   <div bind:this={content} class="min-h-0 flex-1 overflow-y-auto px-3 py-3 text-small">
-    {#if !hasCommand && error}
+    {#if !hasActivityItem && error}
       <Alert>{error}</Alert>
-    {:else if !hasCommand && loading}
+    {:else if !hasActivityItem && loading}
       <div class="grid gap-2" role="status" aria-busy="true" aria-label="Loading item details">
         <Skeleton class="h-4 w-3/4 bg-active" />
         <Skeleton class="h-24 w-full bg-active" />
@@ -185,6 +193,9 @@
     {:else if file !== undefined && link?.kind === "file"}
       {@render source(file, pathLanguage(link.path), link.range)}
     {:else if item}
+      {#if approval}
+        <div class="mb-2"><ApprovalBadge {approval} /></div>
+      {/if}
       {#if item.type === "commandExecution"}
         {@const result = commandResult(item)}
         {@const cwd = normalizeWorkdir(result.workdir, streams.current.session?.workspace)}
@@ -192,7 +203,9 @@
         <p class="my-2 text-muted">
           {#if result.batchExit}Batch ·
           {/if}
-          {result.running ? "Running" : result.failed ? "Failed" : "Completed"}
+          {#if approval !== "pending"}
+            {result.running ? "Running" : result.failed ? "Failed" : "Completed"}
+          {/if}
           {#if result.exitCode != null}
             · exit {result.exitCode}{/if}
           {#if result.duration != null}

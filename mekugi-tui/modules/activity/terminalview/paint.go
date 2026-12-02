@@ -444,6 +444,8 @@ func approvalLabel(theme diffrender.Theme, outcome string) string {
 		return theme.Warning() + "Pending Approval" + terminalui.Reset
 	case strings.HasPrefix(outcome, "Auto Denied"):
 		return theme.Danger() + "Auto Denied" + terminalui.Reset
+	case strings.HasPrefix(outcome, "Approved for this session"):
+		return theme.Success() + "Approved for this session" + terminalui.Reset
 	case strings.HasPrefix(outcome, "Approved"), strings.HasPrefix(outcome, "Granted"), strings.HasPrefix(outcome, "Allowed"):
 		return theme.Success() + "Approved" + terminalui.Reset
 	case strings.HasPrefix(outcome, "Denied"), strings.HasPrefix(outcome, "Declined"), strings.HasPrefix(outcome, "Blocked"):

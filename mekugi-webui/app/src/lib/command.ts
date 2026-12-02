@@ -122,7 +122,7 @@ const commandVerbs: Readonly<Record<string, string>> = {
 
 function commandVerb(item: CommandItem, kind?: string): string {
   if (kind && commandVerbs[kind]) return commandVerbs[kind];
-  if (item.status === "declined") return "Denied";
+  if (item.status === "declined") return "Run";
   return item.status === "inProgress" ? "Running" : "Ran";
 }
 

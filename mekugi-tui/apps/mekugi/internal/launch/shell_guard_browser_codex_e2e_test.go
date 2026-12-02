@@ -42,12 +42,20 @@ func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
 		defer stop()
 		_ = exec.CommandContext(cleanup, browser, "--session", session, "close").Run()
 	}()
-	run := func(args ...string) {
+	run := func(args ...string) string {
 		t.Helper()
-		if out, err := exec.CommandContext(ctx, browser, append([]string{"--session", session}, args...)...).CombinedOutput(); err != nil {
+		out, err := exec.CommandContext(ctx, browser, append([]string{"--session", session}, args...)...).CombinedOutput()
+		if err != nil {
 			snapshot, _ := exec.CommandContext(ctx, browser, "--session", session, "snapshot").CombinedOutput()
 			t.Fatalf("browser %s: %v %s\n%s", args[0], err, out, snapshot)
 		}
+		return strings.TrimSpace(string(out))
+	}
+	badge := func(label string) {
+		t.Helper()
+		expression := `[...document.querySelectorAll('[data-slot=badge]')].some(el => el.textContent.trim() === ` + strconv.Quote(label) + `)`
+		run("wait", "--fn", expression)
+		t.Logf("Rendered browser activity badge %q", label)
 	}
 	page := httptest.NewServer(webui.Handler())
 	defer page.Close()
@@ -102,13 +110,18 @@ func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
 		duringTurn: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {
 			await("Approve guarded shell command")
 			run("wait", "--text", "Approve guarded shell action")
+			badge("Pending Approval")
 			run("find", "role", "button", "click", "--name", "Allow once", "--exact")
 			await("Enter sudo password")
+			badge("Approved")
 			run("wait", "--text", "Waiting for input")
 			run("wait", "--fn", `!document.querySelector('[data-prompt] input, [data-prompt] textarea, input[type=password]')`)
 			if _, err := io.WriteString(outer, secret+"\r"); err != nil {
 				t.Fatal(err)
 			}
+			run("wait", "--text", provider.finalText)
+			run("reload")
+			badge("Approved")
 		},
 	})
 	rollouts, err := filepath.Glob(filepath.Join(codexHome, "sessions", "*", "*", "*", "rollout-*.jsonl"))

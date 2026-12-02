@@ -2223,6 +2223,7 @@ server_notification_definitions! {
     #[experimental("autoApprovalReview/strictReviewRequired")]
     StrictReviewRequired => "autoApprovalReview/strictReviewRequired" (v2::StrictReviewRequiredNotification),
     ItemCompleted => "item/completed" (v2::ItemCompletedNotification),
+    ItemApprovalUpdated => "item/approval/updated" (v2::ItemApprovalUpdatedNotification),
     /// This event is internal-only. Used by Codex Cloud.
     RawResponseItemCompleted => "rawResponseItem/completed" (v2::RawResponseItemCompletedNotification),
     /// This event is internal-only. Used by clients that need exact upstream usage.

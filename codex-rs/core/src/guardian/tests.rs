@@ -2541,7 +2541,7 @@ async fn guardian_review_surfaces_responses_api_errors_in_rejection_reason() -> 
     )
     .await;
 
-    let ReviewDecision::Denied { rejection } = decision else {
+    let ReviewDecision::Denied { rejection, .. } = decision else {
         panic!("guardian error should deny the approval");
     };
     assert_eq!(request_log.requests().len(), 1);

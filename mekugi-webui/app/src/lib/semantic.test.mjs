@@ -367,7 +367,7 @@ async function measureSingleDeltaRegenerations(historyCount) {
   const livePlanSeq = s.main.order.at(-2);
   assert.equal(s.entry(liveMsgSeq).text, "Hello!");
   assert.equal(s.entry(livePlanSeq).text, "Step 1\nStep 2");
-  assert.equal(s.commandExecution("turn-live", "live-cmd").aggregatedOutput, "out1\nout2\n");
+  assert.equal(s.activityDetailsItem("turn-live", "live-cmd").aggregatedOutput, "out1\nout2\n");
   s.close();
   return textRegenerated;
 }
@@ -2833,4 +2833,118 @@ test("Stream preserves command stepDetails across restored and live rows and ind
     targets: ["src/page1.go"],
   });
   s.close();
+});
+
+function approvalCommand(id, status) {
+  return {
+    id,
+    type: "commandExecution",
+    command: "pwd",
+    cwd: "/repo",
+    commandActions: [],
+    status,
+  };
+}
+
+test("activity rows use pending requests and native approval outcomes, including retained decisions", async () => {
+  const threadId = "approval-thread";
+  const machine = fakeMachine({
+    "thread/resume": () => ({
+      thread: {
+        id: threadId,
+        cwd: "/repo",
+        status: { type: "idle" },
+        turns: [
+          {
+            id: "earlier",
+            status: "completed",
+            items: [
+              { ...approvalCommand("retained", "completed"), approval: "approvedForSession" },
+              approvalCommand("automatic", "completed"),
+            ],
+          },
+        ],
+      },
+    }),
+  });
+  const stream = new Stream();
+  stream.connect(threadId, machine);
+  await new Promise(setImmediate);
+  const row = (itemId) => {
+    const entry = stream.transcriptEntries.find((candidate) => candidate.itemId === itemId);
+    return stream.entry(entry.seq).values[0];
+  };
+  assert.equal(row("retained").approval, "approvedForSession");
+  assert.equal(row("automatic").approval, undefined);
+
+  for (const decision of ["approved", "denied"]) {
+    const turnId = `turn-${decision}`;
+    const itemId = `command-${decision}`;
+    machine.emitNotification({
+      method: "item/started",
+      params: { threadId, turnId, item: approvalCommand(itemId, "inProgress") },
+    });
+    machine.emitServerRequest({
+      method: "item/commandExecution/requestApproval",
+      id: 18,
+      params: { threadId, turnId, itemId },
+    });
+    assert.equal(row(itemId).approval, "pending");
+    assert.equal(row(itemId).running, false);
+    assert.equal(row("automatic").approval, undefined);
+    machine.emitNotification({
+      method: "serverRequest/resolved",
+      params: { threadId, requestId: 18 },
+    });
+    machine.emitNotification({
+      method: "item/approval/updated",
+      params: { threadId, turnId, itemId, approval: decision },
+    });
+    machine.emitNotification({
+      method: "item/completed",
+      params: {
+        threadId,
+        turnId,
+        item: approvalCommand(itemId, decision === "denied" ? "declined" : "completed"),
+      },
+    });
+    assert.equal(row(itemId).approval, decision);
+  }
+
+  const turnId = "turn-file";
+  const itemId = "patch";
+  const file = {
+    type: "fileChange",
+    id: itemId,
+    status: "inProgress",
+    changes: [{ path: "notes.txt", kind: { type: "add" }, diff: "+edited\n" }],
+  };
+  machine.emitNotification({ method: "item/started", params: { threadId, turnId, item: file } });
+  machine.emitServerRequest({
+    method: "item/fileChange/requestApproval",
+    id: 19,
+    params: { threadId, turnId, itemId },
+  });
+  assert.equal(row(itemId).approval, "pending");
+  const details = stream.activityDetailsItem(turnId, itemId);
+  assert.deepEqual(details.changes, file.changes);
+  assert.equal(stream.approvalForItem(turnId, details), "pending");
+  machine.emitNotification({
+    method: "serverRequest/resolved",
+    params: { threadId, requestId: 19 },
+  });
+  machine.emitNotification({
+    method: "item/approval/updated",
+    params: { threadId, turnId, itemId, approval: "approvedForSession" },
+  });
+  machine.emitNotification({
+    method: "item/completed",
+    params: { threadId, turnId, item: { ...file, status: "completed" } },
+  });
+  assert.equal(row(itemId).approval, "approvedForSession");
+  assert.equal(
+    stream.approvalForItem(turnId, stream.activityDetailsItem(turnId, itemId)),
+    "approvedForSession",
+  );
+  await stream.close();
 });

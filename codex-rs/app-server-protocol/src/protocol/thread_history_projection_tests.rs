@@ -58,6 +58,7 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
     });
 
     let expected = ThreadItem {
+        approval: None,
         started_at_ms: Some(1250),
         completed_at_ms: Some(1250),
         payload: ThreadItemPayload::AgentMail {
@@ -267,6 +268,7 @@ fn legacy_history_retains_collaboration_and_reset_without_duplicate_markers() {
     ] {
         expected.push(ThreadItem {
             payload: item.clone().into(),
+            approval: None,
             started_at_ms: Some(1000),
             completed_at_ms: Some(1330),
         });
@@ -481,6 +483,7 @@ fn projects_completed_canonical_turn_items() {
             turn_id: "turn-1".to_string(),
             item: ThreadItem {
                 payload: ThreadItemPayload::from(user_item),
+                approval: None,
                 started_at_ms: Some(100),
                 completed_at_ms: Some(123)
             }
@@ -492,6 +495,7 @@ fn projects_completed_canonical_turn_items() {
             turn_id: "turn-1".to_string(),
             item: ThreadItem {
                 payload: ThreadItemPayload::from(agent_item),
+                approval: None,
                 started_at_ms: Some(100),
                 completed_at_ms: Some(123)
             }
@@ -528,6 +532,7 @@ fn projects_optional_completed_item_lifecycle_timestamps() {
                     turn_id: "turn-1".to_string(),
                     item: ThreadItem {
                         payload: ThreadItemPayload::from(item.clone()),
+                        approval: None,
                         started_at_ms,
                         completed_at_ms: expected_completed_at_ms
                     }

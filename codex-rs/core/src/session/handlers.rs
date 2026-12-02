@@ -982,10 +982,11 @@ pub(super) async fn submission_loop(
                     id,
                     decision,
                     reason,
+                    answered,
                 } => {
                     sess.services
                         .shell_guard
-                        .resolve_approval(&id, decision, reason)
+                        .resolve_approval(sess.as_ref(), &id, decision, reason, answered)
                         .await;
                     false
                 }

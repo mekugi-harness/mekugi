@@ -3704,7 +3704,7 @@ async fn strict_auto_review_forces_guardian_for_mcp_policy_skip(
     .await;
 
     let Some(McpToolApproval {
-        decision: ReviewDecision::Denied { rejection: message },
+        decision: ReviewDecision::denied(message),
         source: Some(ApprovalResolutionSource::Guardian),
         cancellation_reason: None,
     }) = decision

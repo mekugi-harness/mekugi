@@ -1303,6 +1303,7 @@ impl App {
                         | ServerNotification::ThreadSettingsUpdated(_)
                         | ServerNotification::McpToolCallProgress(_)
                         | ServerNotification::FileChangePatchUpdated(_)
+                        | ServerNotification::ItemApprovalUpdated(_)
                         | ServerNotification::ServerRequestResolved(_)
                         | ServerNotification::ThreadRealtimeOutputAudioDelta(_)
                         | ServerNotification::ThreadRealtimeSdp(_)

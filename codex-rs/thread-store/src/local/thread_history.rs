@@ -293,6 +293,11 @@ pub(super) async fn delete_thread(
         .await
         .map_err(thread_history_delete_error)?;
     let thread_id = thread_id.to_string();
+    sqlx::query("DELETE FROM thread_item_approvals WHERE thread_id = ?")
+        .bind(thread_id.as_str())
+        .execute(&mut *transaction)
+        .await
+        .map_err(thread_history_delete_error)?;
     sqlx::query("DELETE FROM thread_items WHERE thread_id = ?")
         .bind(thread_id.as_str())
         .execute(&mut *transaction)
@@ -328,6 +333,39 @@ async fn apply_change_set(
     fallback_created_at_ms: Option<i64>,
     changes: ThreadHistoryChangeSet,
 ) -> ThreadStoreResult<()> {
+    for approval in changes.item_approvals {
+        let approval_json = serde_json::to_string(&codex_app_server_protocol::ItemApproval::from(
+            approval.approval,
+        ))
+        .map_err(thread_history_error)?;
+        sqlx::query(
+            r#"
+INSERT INTO thread_item_approvals (thread_id, turn_id, item_id, rollout_ordinal, approval_json)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(thread_id, turn_id, item_id, rollout_ordinal) DO NOTHING
+            "#,
+        )
+        .bind(thread_id)
+        .bind(&approval.turn_id)
+        .bind(&approval.item_id)
+        .bind(rollout_ordinal)
+        .bind(approval_json)
+        .execute(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?;
+        sqlx::query(
+            "UPDATE thread_items SET updated_at_ordinal = ?
+             WHERE thread_id = ? AND turn_id = ? AND item_id = ? AND updated_at_ordinal < ?",
+        )
+        .bind(rollout_ordinal)
+        .bind(thread_id)
+        .bind(&approval.turn_id)
+        .bind(&approval.item_id)
+        .bind(rollout_ordinal)
+        .execute(&mut **transaction)
+        .await
+        .map_err(thread_history_error)?;
+    }
     for turn in changes.changed_turns {
         let turn_id = turn.turn_id;
         let error_json = turn

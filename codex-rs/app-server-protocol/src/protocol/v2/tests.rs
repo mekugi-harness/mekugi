@@ -481,6 +481,7 @@ fn thread_items_list_round_trips() {
                         source_acquisition: None,
                         id: "item_1".to_string(),
                     },
+                    approval: None,
                     started_at_ms,
                     completed_at_ms,
                 },

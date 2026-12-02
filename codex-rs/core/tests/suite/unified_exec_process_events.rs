@@ -1398,9 +1398,7 @@ timeout = 900
                             ) {
                                 ReviewDecision::Approved
                             } else {
-                                ReviewDecision::Denied {
-                                    rejection: "denied by test".to_string(),
-                                }
+                                ReviewDecision::user_denied("denied by test")
                             },
                         })
                         .await?;

@@ -953,6 +953,8 @@ pub enum Op {
         id: String,
         decision: ShellGuardApprovalDecision,
         reason: Option<String>,
+        /// True only when the client supplied a valid decision.
+        answered: bool,
     },
 
     /// Resolve an in-process shell-guard secret prompt without logging the secret.
@@ -1788,6 +1790,9 @@ pub enum EventMsg {
     ViewImageToolCall(ViewImageToolCallEvent),
 
     ExecApprovalRequest(ExecApprovalRequestEvent),
+
+    /// A decision on a transcript item; independent of its execution result.
+    ItemApproval(ItemApprovalEvent),
 
     /// Ends an in-process network prompt, including when its proxy request is dropped.
     #[serde(skip)]
@@ -4883,9 +4888,15 @@ pub enum ReviewDecision {
         network_policy_amendment: NetworkPolicyAmendment,
     },
 
-    /// User has denied this command and the agent should not execute it, but
-    /// it should continue the session and try something else.
-    Denied { rejection: String },
+    /// The command cannot execute, but the agent can continue the session.
+    Denied {
+        rejection: String,
+        /// The client explicitly declined rather than failing to supply a decision.
+        #[serde(skip)]
+        #[schemars(skip)]
+        #[ts(skip)]
+        explicit: bool,
+    },
 
     /// Automatic approval review timed out before reaching a decision.
     TimedOut,
@@ -4895,11 +4906,51 @@ pub enum ReviewDecision {
     Abort,
 }
 
+/// A retained approval decision. Do not include command text or response reasons.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "protocol/")]
+pub enum ItemApproval {
+    Approved,
+    ApprovedForSession,
+    Denied,
+}
+
+impl ItemApproval {
+    pub fn from_review_decision(decision: &ReviewDecision) -> Option<Self> {
+        match decision {
+            ReviewDecision::Approved | ReviewDecision::ApprovedExecpolicyAmendment { .. } => {
+                Some(Self::Approved)
+            }
+            ReviewDecision::ApprovedForSession => Some(Self::ApprovedForSession),
+            ReviewDecision::NetworkPolicyAmendment {
+                network_policy_amendment,
+            } => Some(match network_policy_amendment.action {
+                NetworkPolicyRuleAction::Allow => Self::Approved,
+                NetworkPolicyRuleAction::Deny => Self::Denied,
+            }),
+            ReviewDecision::Denied { explicit: true, .. } => Some(Self::Denied),
+            ReviewDecision::Denied {
+                explicit: false, ..
+            }
+            | ReviewDecision::ApprovedMcpPolicyAmendment
+            | ReviewDecision::TimedOut
+            | ReviewDecision::Abort => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, JsonSchema, TS)]
+#[ts(export_to = "protocol/")]
+pub struct ItemApprovalEvent {
+    pub turn_id: String,
+    pub item_id: String,
+    pub approval: ItemApproval,
+}
+
 impl Default for ReviewDecision {
     fn default() -> Self {
-        Self::Denied {
-            rejection: "denied".to_string(),
-        }
+        Self::denied("denied")
     }
 }
 
@@ -4907,6 +4958,14 @@ impl ReviewDecision {
     pub fn denied(rejection: impl Into<String>) -> Self {
         Self::Denied {
             rejection: rejection.into(),
+            explicit: false,
+        }
+    }
+
+    pub fn user_denied(rejection: impl Into<String>) -> Self {
+        Self::Denied {
+            rejection: rejection.into(),
+            explicit: true,
         }
     }
 
@@ -5278,9 +5337,7 @@ mod tests {
 
     #[test]
     fn review_decision_denied_round_trip() -> Result<()> {
-        let decision = ReviewDecision::Denied {
-            rejection: "denied reason".to_string(),
-        };
+        let decision = ReviewDecision::denied("denied reason");
         let value = json!({"denied": {"rejection": "denied reason"}});
 
         assert_eq!(serde_json::to_value(&decision)?, value);

@@ -31,6 +31,35 @@ pub(super) struct SegmentPage<T> {
     pub backwards_cursor: Option<String>,
 }
 
+// The caller supplies the lineage segment's exclusive upper bound. A fork must
+// not inherit decisions made on its parent after the branch point.
+pub(super) const ITEM_APPROVAL_JSON_START: &str = "COALESCE((
+    SELECT json_set(items.item_json, '$.approval', json(approval.approval_json))
+    FROM thread_item_approvals AS approval
+    WHERE approval.thread_id = items.thread_id
+      AND approval.turn_id = items.turn_id
+      AND approval.item_id = items.item_id
+      AND approval.rollout_ordinal < ";
+pub(super) const ITEM_APPROVAL_JSON_END: &str = "
+    ORDER BY approval.rollout_ordinal DESC LIMIT 1
+), items.item_json) AS item_json";
+
+fn push_item_json(
+    query: &mut QueryBuilder<Sqlite>,
+    segment: &RolloutLineageSegment,
+) -> ThreadStoreResult<()> {
+    let upper = segment
+        .end_ordinal()
+        .map(sqlite_integer)
+        .transpose()?
+        .unwrap_or(i64::MAX);
+    query
+        .push(ITEM_APPROVAL_JSON_START)
+        .push_bind(upper)
+        .push(ITEM_APPROVAL_JSON_END);
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 enum UpdateOrdinalBoundary {
     After(u64),
@@ -330,9 +359,10 @@ pub(super) async fn page_item_rows(
         let remaining = remaining_limit(params.page_size, rows.len())?;
         let mut query = QueryBuilder::<Sqlite>::new(
             r#"
-SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json
-FROM thread_items"#,
+SELECT turn_id, item_id, rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, "#,
         );
+        push_item_json(&mut query, segment)?;
+        query.push(" FROM thread_items AS items");
         if params.item_ids.is_some() {
             // Seek each requested ID instead of scanning the turn in rollout order.
             query.push(" INDEXED BY sqlite_autoindex_thread_items_1");
@@ -408,11 +438,10 @@ async fn page_updated_item_rows(
         let remaining = remaining_limit(params.page_size, rows.len())?;
         let mut query = QueryBuilder::<Sqlite>::new(
             r#"
-SELECT turn_id, item_id, updated_at_ordinal AS rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, item_json
-FROM thread_items
-WHERE thread_id =
-        "#,
+SELECT turn_id, item_id, updated_at_ordinal AS rollout_ordinal, updated_at_ordinal, created_at_ms, started_at_ms, completed_at_ms, "#,
         );
+        push_item_json(&mut query, segment)?;
+        query.push(" FROM thread_items AS items WHERE thread_id = ");
         query.push_bind(segment.rollout_id().to_string());
         push_segment_range(&mut query, segment, ordinal_column)?;
         push_update_ordinal_boundary(&mut query, update_boundary)?;

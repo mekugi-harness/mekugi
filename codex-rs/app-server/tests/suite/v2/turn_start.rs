@@ -36,6 +36,8 @@ use codex_app_server_protocol::FileChangeApprovalDecision;
 use codex_app_server_protocol::FileChangePatchUpdatedNotification;
 use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::ImageReference as V2ImageReference;
+use codex_app_server_protocol::ItemApproval;
+use codex_app_server_protocol::ItemApprovalUpdatedNotification;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::JSONRPCError;
@@ -64,6 +66,8 @@ use codex_app_server_protocol::ThreadLoadedListParams;
 use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadMetadataUpdateParams;
 use codex_app_server_protocol::ThreadMetadataUpdateResponse;
+use codex_app_server_protocol::ThreadReadParams;
+use codex_app_server_protocol::ThreadReadResponse;
 use codex_app_server_protocol::ThreadSettingsUpdateParams;
 use codex_app_server_protocol::ThreadSettingsUpdatedNotification;
 use codex_app_server_protocol::ThreadShellCommandParams;
@@ -3094,6 +3098,7 @@ async fn turn_start_exec_approval_toggle_v2() -> Result<()> {
         Some(expected_approval_command.as_str())
     );
     let approval_started_at_ms = params.started_at_ms;
+    let approval_turn_id = params.turn_id;
     let resolved_request_id = request_id.clone();
 
     // Approve and wait for task completion
@@ -3105,6 +3110,7 @@ async fn turn_start_exec_approval_toggle_v2() -> Result<()> {
     )
     .await?;
     let mut saw_resolved = false;
+    let mut saw_approval = false;
     let mut saw_completed_command = false;
     loop {
         let message = timeout(DEFAULT_READ_TIMEOUT, mcp.read_next_message()).await??;
@@ -3143,8 +3149,18 @@ async fn turn_start_exec_approval_toggle_v2() -> Result<()> {
                 assert_eq!(resolved.request_id, resolved_request_id);
                 saw_resolved = true;
             }
+            "item/approval/updated" => {
+                let approval: ItemApprovalUpdatedNotification =
+                    serde_json::from_value(notification.params.expect("approval params"))?;
+                assert_eq!(approval.thread_id, thread.id);
+                assert_eq!(approval.turn_id, approval_turn_id);
+                assert_eq!(approval.item_id, "call1");
+                assert_eq!(approval.approval, ItemApproval::Approved);
+                saw_approval = true;
+            }
             "turn/completed" => {
                 assert!(saw_resolved, "serverRequest/resolved should arrive first");
+                assert!(saw_approval, "expected command approval decision");
                 assert!(saw_completed_command, "expected completed command item");
                 break;
             }
@@ -3216,6 +3232,7 @@ async fn turn_start_exec_approval_decline_v2() -> Result<()> {
         })?,
         CommandExecutionStatus::Declined,
         "rejected by user",
+        Some(ItemApproval::Denied),
     )
     .await
 }
@@ -3226,6 +3243,7 @@ async fn turn_start_exec_approval_invalid_response_v2() -> Result<()> {
         json!({ "unexpected": "response" }),
         CommandExecutionStatus::Failed,
         "approval request failed",
+        None,
     )
     .await
 }
@@ -3234,6 +3252,7 @@ async fn run_turn_start_exec_approval_rejection_v2(
     approval_response: Value,
     expected_status: CommandExecutionStatus,
     expected_rejection: &str,
+    expected_approval: Option<ItemApproval>,
 ) -> Result<()> {
     // TODO(anp): Remove after command approval routing accepts target-native Windows cwd.
     skip_if_wine_exec!(
@@ -3279,7 +3298,6 @@ async fn run_turn_start_exec_approval_rejection_v2(
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
-            ephemeral: Some(true),
             ..Default::default()
         })
         .await?;
@@ -3410,6 +3428,23 @@ async fn run_turn_start_exec_approval_rejection_v2(
         }),
         "model request should include approval rejection: {expected_rejection}"
     );
+    let read: ThreadReadResponse = mcp
+        .request(|request_id| ClientRequest::ThreadRead {
+            request_id,
+            params: ThreadReadParams {
+                thread_id: thread.id,
+                include_turns: true,
+            },
+        })
+        .await?;
+    let saved_command = read
+        .thread
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.items)
+        .find(|item| item.id() == "call-decline")
+        .context("missing saved command")?;
+    assert_eq!(saved_command.approval, expected_approval);
 
     Ok(())
 }
@@ -5275,8 +5310,12 @@ config_file = "./custom-role.toml"
     Ok(())
 }
 
+#[test_case::test_case(ThreadHistoryMode::Legacy; "legacy")]
+#[test_case::test_case(ThreadHistoryMode::Paginated; "paginated")]
 #[tokio::test]
-async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Result<()> {
+async fn turn_start_file_change_approval_accept_for_session_persists_v2(
+    history_mode: ThreadHistoryMode,
+) -> Result<()> {
     // TODO(anp): Materialize apply-patch workspaces in the selected remote environment.
     skip_if_remote!(
         Ok(()),
@@ -5324,9 +5363,11 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
             cwd: Some(workspace.to_string_lossy().into_owned()),
+            history_mode: Some(history_mode),
             ..Default::default()
         })
         .await?;
+    assert_eq!(thread.history_mode, history_mode);
 
     // First turn: expect FileChangeRequestApproval, respond with AcceptForSession, and verify the file exists.
     let TurnStartResponse { turn: turn_1 } = mcp
@@ -5383,7 +5424,8 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
 
     let mut approval_resolved = false;
     let mut patch_completed = false;
-    while !approval_resolved || !patch_completed {
+    let mut approval_published = false;
+    while !approval_resolved || !approval_published || !patch_completed {
         let message = timeout(DEFAULT_READ_TIMEOUT, mcp.read_next_message()).await??;
         let JSONRPCMessage::Notification(notification) = message else {
             continue;
@@ -5397,6 +5439,15 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
                     assert_eq!(resolved.thread_id, thread.id);
                     approval_resolved = true;
                 }
+            }
+            "item/approval/updated" => {
+                let approval: ItemApprovalUpdatedNotification =
+                    serde_json::from_value(notification.params.expect("approval params"))?;
+                assert_eq!(approval.thread_id, thread.id);
+                assert_eq!(approval.turn_id, turn_1.id);
+                assert_eq!(approval.item_id, "patch-call-1");
+                assert_eq!(approval.approval, ItemApproval::ApprovedForSession);
+                approval_published = true;
             }
             "item/completed" => {
                 let completed: ItemCompletedNotification =
@@ -5481,6 +5532,34 @@ async fn turn_start_file_change_approval_accept_for_session_persists_v2() -> Res
         mcp.read_stream_until_notification_message("turn/completed"),
     )
     .await??;
+
+    let read: ThreadReadResponse = mcp
+        .request(|request_id| ClientRequest::ThreadRead {
+            request_id,
+            params: ThreadReadParams {
+                thread_id: thread.id.clone(),
+                include_turns: true,
+            },
+        })
+        .await?;
+    let approvals: Vec<_> = read
+        .thread
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.items)
+        .filter(|item| matches!(item.payload, ThreadItemPayload::FileChange { .. }))
+        .map(|item| (item.id(), item.approval))
+        .collect();
+    assert_eq!(
+        approvals,
+        vec![
+            (
+                "patch-call-1",
+                Some(codex_app_server_protocol::ItemApproval::ApprovedForSession)
+            ),
+            ("patch-call-2", None),
+        ]
+    );
 
     assert_eq!(std::fs::read_to_string(readme_path)?, "updated line\n");
     let status = timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;

@@ -509,7 +509,7 @@ impl ApprovalResolution {
                 };
                 Err(ToolError::Rejected(rejection.to_string()))
             }
-            ReviewDecision::Denied { rejection } => Err(ToolError::Rejected(rejection)),
+            ReviewDecision::Denied { rejection, .. } => Err(ToolError::Rejected(rejection)),
             ReviewDecision::TimedOut => Err(ToolError::Rejected(
                 ResolvedModelMessages::from_model(model_info)
                     .auto_review()
