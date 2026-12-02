@@ -159,7 +159,15 @@ def main():
     subprocess_test_package = "codex-app-server-subprocess-tests"
     if args.action == "check":
         run(["cargo", "check", "--locked", "--profile", profile,
-             *(cargo_args or ["-p", "codex-app-server", "-p", subprocess_test_package, "--tests"])], env)
+             *(cargo_args or [
+                 "-p", "codex-app-server",
+                 "-p", subprocess_test_package,
+                 "-p", "codex-core",
+                 "-p", "codex-models-manager",
+                 "-p", "codex-prompts",
+                 "-p", "codex-features",
+                 "--tests",
+             ])], env)
         return
     if args.action == "test" and cargo_args:
         # Focused library checks do not need the app-server or packaged helpers.
@@ -217,6 +225,25 @@ def main():
             filters = ["--", args.test_filter]
         if args.test_filter is None:
             run([*test_cmd, *test_selection, "--bin", "mekugi-app-server"], env)
+            fork_lib_selection = (
+                ["--locked", "--cargo-profile", profile, "--target-dir", str(target_dir)]
+                if use_nextest
+                else ["--locked", "--profile", profile]
+            )
+            run(
+                [
+                    *test_cmd,
+                    *fork_lib_selection,
+                    "-p",
+                    "codex-models-manager",
+                    "-p",
+                    "codex-features",
+                    "-p",
+                    "codex-prompts",
+                    "--lib",
+                ],
+                env,
+            )
         # Give the suites the staged sibling layout without changing compiler inputs.
         suite_env = env | {
             f"CARGO_BIN_EXE_{name}": str(output / name)

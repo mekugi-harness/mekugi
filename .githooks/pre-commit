@@ -28,11 +28,19 @@ trap 'rm -rf -- "$snapshot_tree"' 0
 trap 'exit 1' HUP INT TERM
 mkdir "$snapshot_tree/source" "$snapshot_tree/tmp"
 git diff --cached --name-only --no-renames -z > "$snapshot_tree/changed"
+git diff --cached --name-only --diff-filter=ACMR -z -- 'codex-rs/*.rs' 'codex-rs/**/*.rs' > "$snapshot_tree/rust_changed"
 git checkout-index --all --prefix="$snapshot_tree/source/"
 
 # Nested Git test fixtures must not inherit this commit's repository or index.
 unset $(git rev-parse --local-env-vars)
 cd "$snapshot_tree/source"
+if [ -s "$snapshot_tree/rust_changed" ]; then
+    printf 'Checking Rust formatting in the staged tree...\n'
+    if ! xargs -0 rustfmt --edition 2024 --config-path codex-rs/rustfmt.toml --check < "$snapshot_tree/rust_changed"; then
+        printf '%s\n' 'Commit blocked: run `just fmt` to format staged Rust files.' >&2
+        exit 1
+    fi
+fi
 if [ "$docs_changed" -eq 1 ]; then
     printf 'Checking documentation in the staged tree...\n'
     if ! env -u BASH_ENV -u MEKUGI_EXEC_TRACK TMPDIR="$snapshot_tree/tmp" just docs-check; then

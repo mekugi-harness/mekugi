@@ -155,6 +155,9 @@ jobs:
       - name: Check documentation and generated references
         if: matrix.platform == 'linux_amd64'
         run: just docs-check check-generated
+      - name: Check formatting
+        if: matrix.platform == 'linux_amd64'
+        run: just fmt-check
       - name: Check web UI
         if: matrix.platform == 'linux_amd64'
         run: just webui-check
@@ -247,7 +250,10 @@ jobs:
           # App-server integration fixtures use debug-only startup options.
           TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
           export TMPDIR
+          bash .github/scripts/native-cargo.sh check
           bash .github/scripts/native-cargo.sh test
+          bash .github/scripts/native-cargo.sh test -- -p codex-core --lib -- \
+            context_sources::tests mekugi_guidance::tests
           bash .github/scripts/native-cargo.sh test -- -p codex-core --test all -- \
             suite::code_mode_model_messages::first_request_guidance_snapshot --exact
           if [[ "$RUNNER_OS" == macOS ]]; then
