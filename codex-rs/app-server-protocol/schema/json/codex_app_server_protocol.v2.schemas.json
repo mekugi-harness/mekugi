@@ -2775,6 +2775,30 @@
             },
             "method": {
               "enum": [
+                "thread/awayMode"
+              ],
+              "title": "Thread/awayModeRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadAwayModeParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Thread/awayModeRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
                 "thread/unarchive"
               ],
               "title": "Thread/unarchiveRequestMethod",
@@ -19251,6 +19275,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/awayMode/changed"
+              ],
+              "title": "Thread/awayMode/changedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/ThreadAwayModeChangedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/awayMode/changedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/readState/changed"
               ],
               "title": "Thread/readState/changedNotificationMethod",
@@ -22516,6 +22560,81 @@
         "threadId"
       ],
       "title": "ThreadAttachmentUpdatedNotification",
+      "type": "object"
+    },
+    "ThreadAwayModeAction": {
+      "enum": [
+        "read",
+        "toggle"
+      ],
+      "type": "string"
+    },
+    "ThreadAwayModeChangedNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "state": {
+          "$ref": "#/definitions/ThreadAwayModeState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "ThreadAwayModeChangedNotification",
+      "type": "object"
+    },
+    "ThreadAwayModeParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/ThreadAwayModeAction"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "threadId"
+      ],
+      "title": "ThreadAwayModeParams",
+      "type": "object"
+    },
+    "ThreadAwayModeResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "state": {
+          "$ref": "#/definitions/ThreadAwayModeState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "ThreadAwayModeResponse",
+      "type": "object"
+    },
+    "ThreadAwayModeState": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "familyId": {
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rootThreadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "familyId",
+        "revision",
+        "rootThreadId"
+      ],
       "type": "object"
     },
     "ThreadBackgroundTerminalsChangedNotification": {

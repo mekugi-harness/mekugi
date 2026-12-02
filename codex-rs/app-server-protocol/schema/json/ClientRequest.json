@@ -4977,6 +4977,28 @@
       ],
       "type": "object"
     },
+    "ThreadAwayModeAction": {
+      "enum": [
+        "read",
+        "toggle"
+      ],
+      "type": "string"
+    },
+    "ThreadAwayModeParams": {
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/ThreadAwayModeAction"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "threadId"
+      ],
+      "type": "object"
+    },
     "ThreadChangesLiveParams": {
       "description": "Request the current provisional shell edits for this exact thread.",
       "properties": {
@@ -7548,6 +7570,30 @@
         "params"
       ],
       "title": "Thread/section/moveRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/awayMode"
+          ],
+          "title": "Thread/awayModeRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadAwayModeParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/awayModeRequest",
       "type": "object"
     },
     {

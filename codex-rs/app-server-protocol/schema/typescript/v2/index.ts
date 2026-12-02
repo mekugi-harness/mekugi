@@ -570,6 +570,11 @@ export type { ThreadAttachmentOwnerListResponse } from "./ThreadAttachmentOwnerL
 export type { ThreadAttachmentRemoveParams } from "./ThreadAttachmentRemoveParams";
 export type { ThreadAttachmentRemoveResponse } from "./ThreadAttachmentRemoveResponse";
 export type { ThreadAttachmentUpdatedNotification } from "./ThreadAttachmentUpdatedNotification";
+export type { ThreadAwayModeAction } from "./ThreadAwayModeAction";
+export type { ThreadAwayModeChangedNotification } from "./ThreadAwayModeChangedNotification";
+export type { ThreadAwayModeParams } from "./ThreadAwayModeParams";
+export type { ThreadAwayModeResponse } from "./ThreadAwayModeResponse";
+export type { ThreadAwayModeState } from "./ThreadAwayModeState";
 export type { ThreadBackgroundTerminalsChangedNotification } from "./ThreadBackgroundTerminalsChangedNotification";
 export type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 export type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";

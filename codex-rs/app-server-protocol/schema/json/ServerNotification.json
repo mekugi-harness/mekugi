@@ -5427,6 +5427,42 @@
       ],
       "type": "object"
     },
+    "ThreadAwayModeChangedNotification": {
+      "properties": {
+        "state": {
+          "$ref": "#/definitions/ThreadAwayModeState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "ThreadAwayModeState": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "familyId": {
+          "type": "string"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rootThreadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "familyId",
+        "revision",
+        "rootThreadId"
+      ],
+      "type": "object"
+    },
     "ThreadBackgroundTerminalsChangedNotification": {
       "description": "The thread's native background terminal list may have changed.",
       "properties": {
@@ -8732,6 +8768,26 @@
         "params"
       ],
       "title": "Thread/status/changedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/awayMode/changed"
+          ],
+          "title": "Thread/awayMode/changedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadAwayModeChangedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/awayMode/changedNotification",
       "type": "object"
     },
     {
