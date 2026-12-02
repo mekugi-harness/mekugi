@@ -1,3 +1,6 @@
+use crate::away_mode::AwayModeState;
+use crate::elicitation::ElicitationRegistration;
+use crate::elicitation::ElicitationService;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use codex_features::Feature;
@@ -29,10 +32,12 @@ use std::sync::Arc;
 use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 use tokio::sync::Mutex;
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 
 pub(crate) fn active(turn: &TurnContext, environment_is_remote: bool) -> bool {
     cfg!(unix)
@@ -124,6 +129,7 @@ struct PendingShellGuardEntry {
     sender: oneshot::Sender<ShellGuardBrokerDecision>,
     is_secret: bool,
     item: Option<(String, String)>,
+    initial_pause: Option<ElicitationRegistration>,
 }
 
 /// Session-scoped owner of the local Unix socket broker and pending shell-guard
@@ -142,6 +148,23 @@ struct SessionShellGuardRouter {
 }
 
 impl ShellGuardHandler for SessionShellGuardRouter {
+    #[tracing::instrument(level = "debug", skip_all)]
+    async fn wait_for_timeout(&self, request_id: &str, remaining: Duration) {
+        let Some(session) = self.session.upgrade() else {
+            return;
+        };
+        let away = session.services.local_agent_runtime.away_mode.subscribe();
+        let elicitations = session.services.elicitations.clone();
+        drop(session);
+        let initial_pause = self
+            .pending
+            .lock()
+            .await
+            .get_mut(request_id)
+            .and_then(|entry| entry.initial_pause.take());
+        wait_for_decision_timeout(away, elicitations, initial_pause, remaining).await;
+    }
+
     async fn handle_request(
         &self,
         request: ShimRequest,
@@ -171,6 +194,13 @@ impl ShellGuardHandler for SessionShellGuardRouter {
         let is_secret = request.kind.is_secret();
 
         let (tx, rx) = oneshot::channel();
+        let initial_pause = session
+            .services
+            .local_agent_runtime
+            .away_mode
+            .state()
+            .enabled
+            .then(|| session.services.elicitations.register());
         self.pending.lock().await.insert(
             request_id.clone(),
             PendingShellGuardEntry {
@@ -181,6 +211,7 @@ impl ShellGuardHandler for SessionShellGuardRouter {
                 } else {
                     item_id.clone().map(|item| (turn_id.clone(), item))
                 },
+                initial_pause,
             },
         );
 
@@ -261,6 +292,36 @@ impl ShellGuardHandler for SessionShellGuardRouter {
                 },
             })
             .await;
+    }
+}
+
+#[tracing::instrument(level = "debug", skip_all)]
+async fn wait_for_decision_timeout(
+    mut away: watch::Receiver<AwayModeState>,
+    elicitations: ElicitationService,
+    mut pause: Option<ElicitationRegistration>,
+    mut remaining: Duration,
+) {
+    loop {
+        if away.borrow_and_update().enabled {
+            pause.get_or_insert_with(|| elicitations.register());
+            if away.wait_for(|state| !state.enabled).await.is_err() {
+                return;
+            }
+        } else {
+            drop(pause.take());
+            let start = tokio::time::Instant::now();
+            tokio::select! {
+                biased;
+                change = away.changed() => {
+                    if change.is_err() {
+                        return;
+                    }
+                    remaining = remaining.saturating_sub(start.elapsed());
+                }
+                () = tokio::time::sleep(remaining) => return,
+            }
+        }
     }
 }
 
@@ -371,3 +432,7 @@ impl ShellGuardService {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "shell_guard_tests.rs"]
+mod tests;

@@ -1059,6 +1059,7 @@ impl Session {
                 (control, runtime)
             }
         };
+        local_agent_runtime.away_mode.initialize(session_id.into());
         let time_provider = crate::current_time::resolve_time_provider(
             config.current_time_reminder.as_ref(),
             external_time_provider,

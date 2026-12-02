@@ -294,6 +294,7 @@ type directNativeConnection struct {
 	reviewPending       chan struct{}
 	editReceipts        map[nativeEditItem][]nativeCapturedFile
 	mainQueue           directQueueState
+	away                directAwayState
 	sideQueue           directQueueState
 	queueRead           uint64
 	steerTurns          map[directSteerTurnID]*directSteerTurn
@@ -655,6 +656,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.family, c.review = nil, nil
 		c.reviewThread, c.editReceipts = "", nil
 		c.mainQueue = directQueueState{}
+		c.away = directAwayState{}
 		c.processes = nil
 		c.processLists = nil
 		c.processStarted = nil
@@ -727,6 +729,7 @@ func (c *directNativeConnection) refreshAuxiliary(ctx context.Context, threadID 
 	if threadID == "" {
 		return
 	}
+	_ = c.requestAwayMode(ctx, threadID, "read")
 	c.refreshSubtree(ctx, threadID)
 	c.requestChanges("")
 	c.refreshQueue(ctx, threadID)
@@ -919,6 +922,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			},
 			Session:   composerStatus,
 			Composer:  composerStatus,
+			Away:      c.away.Enabled,
 			Processes: len(c.processes),
 			Animating: c.busy || len(c.processes) > 0,
 		},

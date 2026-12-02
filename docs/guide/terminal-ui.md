@@ -138,6 +138,11 @@ details](../../mekugi-tui/apps/mekugi/internal/terminalsession/SPEC.md#layout-co
 
 ## Answering questions
 
+Use `/away` to let the current session family work until it needs your input.
+The composer shows **Away** while approvals and questions wait without a
+deadline or another model turn. Run `/away` again, send a message, or
+answer a prompt to leave Away. The terminal and browser share this status.
+
 When the agent asks several questions while it works, you can answer one
 and leave the others open. Skipping a question closes it without an answer.
 Your choice and any note appear with the original question, including when

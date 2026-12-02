@@ -712,6 +712,24 @@ func TestUISnapshotNativeProcessFamily(t *testing.T) {
 	f.assert("process-family-retained", settled, 76, 18)
 }
 
+func TestUISnapshotNativeAwayMode(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.mu.Lock()
+	f.server.overrides["thread/awayMode"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"state":{"familyId":"away-family","rootThreadId":"thr-main","enabled":true,"revision":1}}`)
+	}
+	f.server.mu.Unlock()
+	f.send(sessionapi.NativeOperation{Command: new("/away")})
+	f.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"turn-1","startedAt":1699999990}}`)
+	active := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Status.Away && ev.Frame.View.Status.Composer.Running
+	})
+	f.assert("away", active, 84, 12)
+
+	f.notify("thread/awayMode/changed", `{"state":{"familyId":"away-family","rootThreadId":"thr-main","enabled":false,"revision":2}}`)
+	f.await(func(ev sessionapi.NativeEvent) bool { return !ev.Frame.View.Status.Away })
+}
+
 func TestUISnapshotNativeWorkingFooter(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.server.mu.Lock()

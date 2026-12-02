@@ -65,6 +65,15 @@ pub trait ShellGuardHandler: Send + Sync + 'static {
         request_id: String,
         reason: ShellGuardResolvedReason,
     ) -> impl Future<Output = ()> + Send;
+
+    /// Waits for the decision deadline, which the runtime may pause.
+    fn wait_for_timeout(
+        &self,
+        _request_id: &str,
+        timeout: Duration,
+    ) -> impl Future<Output = ()> + Send {
+        tokio::time::sleep(timeout)
+    }
 }
 
 /// Configuration for [`ShellGuardBroker`].
@@ -252,9 +261,6 @@ async fn handle_connection<H: ShellGuardHandler>(
         return;
     };
 
-    let sleep = tokio::time::sleep(timeout);
-    tokio::pin!(sleep);
-
     let reply = tokio::select! {
         decision = &mut decision_rx => {
             match decision {
@@ -262,7 +268,7 @@ async fn handle_connection<H: ShellGuardHandler>(
                 Err(_) => ShimReply::deny("approval channel closed"),
             }
         }
-        () = &mut sleep => {
+        () = handler.wait_for_timeout(&request_id, timeout) => {
             handler.handle_resolved(request_id, ShellGuardResolvedReason::TimedOut).await;
             ShimReply::deny("no answer within 5 minutes")
         }

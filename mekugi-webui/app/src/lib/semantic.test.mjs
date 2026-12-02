@@ -107,6 +107,42 @@ function fakeMachine(handlers = {}) {
   };
 }
 
+test("Away follows native family updates, not the displayed child", async () => {
+  const state = { familyId: "family", rootThreadId: "root", enabled: true, revision: 1 };
+  const control = new ThreadControl();
+  const machine = fakeMachine({
+    "thread/awayMode": () => ({ state }),
+  });
+  control.connect("child", machine, "root");
+  await Promise.resolve();
+  assert.equal(control.away, true);
+  assert.equal(await control.sendInput("/away", []), undefined);
+  assert.deepEqual(
+    machine.requests.filter(({ method }) => method === "thread/awayMode"),
+    [
+      { method: "thread/awayMode", params: { threadId: "child", action: "read" } },
+      { method: "thread/awayMode", params: { threadId: "child", action: "toggle" } },
+    ],
+  );
+  const notify = (next) =>
+    machine.emitNotification({
+      method: "thread/awayMode/changed",
+      params: { state: { ...state, ...next } },
+    });
+  notify({ familyId: "other", rootThreadId: "other", enabled: false, revision: 3 });
+  assert.equal(control.away, true);
+  notify({ enabled: false, revision: 2 });
+  notify({});
+  assert.equal(control.away, false);
+  state.enabled = true;
+  state.revision = 3;
+  machine.emitOpen();
+  await Promise.resolve();
+  assert.equal(control.away, true);
+  control.release();
+  assert.equal(control.away, false);
+});
+
 function resumedThread(id, initialTurnsPage) {
   return { thread: { id, cwd: "/repo", status: { type: "idle" }, turns: [] }, initialTurnsPage };
 }

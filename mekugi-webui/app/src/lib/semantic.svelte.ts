@@ -27,6 +27,8 @@ import type {
   ServerNotification,
   ServerRequest,
   ShellGuardRequestApprovalResponse,
+  ThreadAwayModeResponse,
+  ThreadAwayModeState,
   ThreadForkResponse,
   ThreadPredictionRequestResponse,
   ThreadQueueAddParams,
@@ -55,6 +57,7 @@ type Editor = {
 export type SelectedSkill = { start: number; name: string; path: string };
 
 export const SLASH_COMMANDS = [
+  { name: "/away", description: "Toggle waiting indefinitely at approvals and questions" },
   { name: "/compact", description: "Compact context now; Tab queues while busy" },
   { name: "/ps", description: "Show active processes" },
   { name: "/btw", description: "Ask a side question", argument: "QUESTION" },
@@ -464,6 +467,7 @@ export class ThreadControl {
   #stopNotifications?: () => void;
   #stopOpen?: () => void;
   #queueRead = 0;
+  #awayState = $state.raw<ThreadAwayModeState>();
   #editors = new Map<string, Editor>();
   #nextPromptView = 0;
   #promptLifetimes = new WeakMap<ServerRequest, PromptLifetime>();
@@ -494,6 +498,10 @@ export class ThreadControl {
     return this.#machine;
   }
 
+  get away(): boolean {
+    return this.#awayState?.enabled ?? false;
+  }
+
   connect(id: string, machine: Machine, main = id): void {
     if (this.#id === id && this.#main === main && this.#machine === machine && this.#stopRequests)
       return;
@@ -510,8 +518,10 @@ export class ThreadControl {
     this.#stopOpen = machine.onOpen(() => {
       this.#listenForPrompts(machine);
       void this.#refreshQueue();
+      void this.#refreshAwayMode();
     });
     void this.#refreshQueue();
+    void this.#refreshAwayMode();
   }
 
   release(id?: string, machine?: Machine): void {
@@ -526,6 +536,7 @@ export class ThreadControl {
     this.#id = undefined;
     this.#main = undefined;
     this.#machine = undefined;
+    this.#awayState = undefined;
     this.#clearPrediction();
     this.sideAnswer = undefined;
     this.#clearPrompts();
@@ -624,6 +635,13 @@ export class ThreadControl {
   #onNotification(notification: ServerNotification): void {
     if (!this.#id) return;
     switch (notification.method) {
+      case "thread/awayMode/changed":
+        if (
+          this.#main === notification.params.state.rootThreadId ||
+          this.#awayState?.familyId === notification.params.state.familyId
+        )
+          this.#applyAwayMode(notification.params.state);
+        break;
       case "turn/started":
       case "thread/reverted":
         if (notification.params.threadId === this.#id) this.#clearPrediction();
@@ -653,6 +671,27 @@ export class ThreadControl {
       case "thread/queue/changed":
         if (notification.params.threadId === this.#id) void this.#refreshQueue();
         break;
+    }
+  }
+
+  #applyAwayMode(state: ThreadAwayModeState): void {
+    if (this.#awayState?.familyId === state.familyId && this.#awayState.revision > state.revision)
+      return;
+    this.#awayState = state;
+  }
+
+  async #refreshAwayMode(): Promise<void> {
+    const machine = this.#machine;
+    const threadId = this.#id;
+    if (!machine || !threadId || machine.connection !== "open") return;
+    try {
+      const { state } = await machine.request<ThreadAwayModeResponse>("thread/awayMode", {
+        threadId,
+        action: "read",
+      });
+      if (state && this.#machine === machine && this.#id === threadId) this.#applyAwayMode(state);
+    } catch {
+      // An unloaded session has no live Away state.
     }
   }
 
@@ -957,6 +996,18 @@ export class ThreadControl {
       return { handled: true, error: `Usage: ${cmd}${argument ? " " + argument : ""}` };
 
     switch (command.name) {
+      case "/away":
+        try {
+          const { state } = await machine.request<ThreadAwayModeResponse>(
+            "thread/awayMode",
+            { threadId: id, action: "toggle" },
+            { signal },
+          );
+          if (this.#machine === machine && this.#id === id) this.#applyAwayMode(state);
+          return { handled: true };
+        } catch (err) {
+          return { handled: true, error: errorText(err, true) };
+        }
       case "/btw": {
         const main = this.#main ?? id;
         const question = rest.trimEnd();

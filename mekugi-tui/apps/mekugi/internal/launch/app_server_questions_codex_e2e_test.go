@@ -28,6 +28,7 @@ type questionCodexProvider struct {
 	mu       sync.Mutex
 	mode     string
 	requests chan []byte
+	first    chan struct{}
 	gate     chan struct{}
 	turns    int
 }
@@ -42,9 +43,16 @@ func (p *questionCodexProvider) respond(ctx context.Context, body []byte, _ http
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if p.mode == "async" && turn == 2 {
+	var gate chan struct{}
+	switch {
+	case turn == 1:
+		gate = p.first
+	case p.mode == "async" && turn == 2:
+		gate = p.gate
+	}
+	if gate != nil {
 		select {
-		case <-p.gate:
+		case <-gate:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

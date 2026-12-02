@@ -8,6 +8,7 @@ use codex_app_server_protocol::CommandExecutionStatus;
 use codex_app_server_protocol::McpToolCallStatus;
 use codex_app_server_protocol::ThreadItem;
 use codex_app_server_protocol::ThreadQueueChangedNotification;
+use codex_core::AwayModeState;
 use codex_core::ThreadEvictionOutcome;
 use codex_core::ThreadRegistration;
 use codex_extension_api::ThreadIdleCause;
@@ -100,6 +101,7 @@ struct UnloadingState {
     has_subscribers: (bool, Instant),
     thread_status_rx: watch::Receiver<ThreadStatus>,
     is_active: (bool, Instant),
+    retain_while_away: Option<watch::Receiver<AwayModeState>>,
 }
 
 impl UnloadingState {
@@ -107,6 +109,7 @@ impl UnloadingState {
         delay: Duration,
         has_subscribers_rx: watch::Receiver<bool>,
         thread_status_rx: watch::Receiver<ThreadStatus>,
+        retain_while_away: Option<watch::Receiver<AwayModeState>>,
     ) -> Self {
         let has_subscribers = (*has_subscribers_rx.borrow(), Instant::now());
         let is_active = (
@@ -119,10 +122,18 @@ impl UnloadingState {
             has_subscribers,
             thread_status_rx,
             is_active,
+            retain_while_away,
         }
     }
 
     fn unloading_target(&self) -> Option<Instant> {
+        if self
+            .retain_while_away
+            .as_ref()
+            .is_some_and(|away| away.borrow().enabled)
+        {
+            return None;
+        }
         match (self.has_subscribers, self.is_active) {
             ((false, has_no_subscribers_since), (false, is_inactive_since)) => {
                 std::cmp::max(has_no_subscribers_since, is_inactive_since).checked_add(self.delay)
@@ -174,6 +185,16 @@ impl UnloadingState {
             };
             tokio::select! {
                 _ = unloading_sleep => return true,
+                changed = async {
+                    match &mut self.retain_while_away {
+                        Some(away) => away.changed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if changed.is_err() {
+                        self.retain_while_away = None;
+                    }
+                },
                 changed = self.has_subscribers_rx.changed() => {
                     if changed.is_err() {
                         return false;
@@ -569,6 +590,9 @@ async fn start_listener(
             .thread_watch_manager
             .subscribe(conversation_id)
             .await;
+        // Keep the live family state across disconnects without pinning idle delegates.
+        let retain_while_away = (conversation.away_mode().root_thread_id == Some(conversation_id))
+            .then(|| conversation.watch_away_mode());
         (
             listener_command_rx,
             listener_generation,
@@ -576,6 +600,7 @@ async fn start_listener(
                 config.thread_unload_delay,
                 has_subscribers_rx,
                 thread_status_rx,
+                retain_while_away,
             ),
             attached,
         )
@@ -866,6 +891,7 @@ async fn start_listener(
         drop(config);
         drop(thread_manager);
         drop(turn_cost_worker);
+        unloading_state.retain_while_away = None;
 
         if shutdown_complete {
             // Close registration and take the queue under the same lock used by turn/interrupt.

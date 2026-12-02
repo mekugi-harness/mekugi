@@ -103,6 +103,9 @@ impl ThreadQueueRequestProcessor {
             )
             .await
             .map_err(queue_error)?;
+        if let Some(thread) = &loaded_thread {
+            self.outgoing.clear_away_mode(thread).await;
+        }
         Ok(ThreadQueueAddResponse {
             queued_submission: api_queued_submission(queued_item)?,
         })

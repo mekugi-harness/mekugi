@@ -40,6 +40,7 @@ var directSlashCommands = []completion.Choice{
 	{Name: "/resume", Description: "Resume a saved session"},
 	{Name: "/archive", Description: "Archive this session"},
 	{Name: "/compact", Description: "Compact context now; Tab queues while busy"},
+	{Name: "/away", Description: "Toggle waiting indefinitely at approvals and questions"},
 	{Name: "/clear", Description: "Clear the transcript and start a new thread"},
 	{Name: "/lock", Description: "Prevent accidental keyboard interruption"},
 	{Name: "/unlock", Description: "Allow keyboard interruption again"},

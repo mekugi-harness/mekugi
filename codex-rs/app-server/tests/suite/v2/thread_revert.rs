@@ -15,6 +15,9 @@ use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SortDirection;
+use codex_app_server_protocol::ThreadAwayModeAction;
+use codex_app_server_protocol::ThreadAwayModeParams;
+use codex_app_server_protocol::ThreadAwayModeResponse;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
@@ -1330,6 +1333,16 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
             .await?;
         turn_ids.push(completed.turn.id);
     }
+    let away: ThreadAwayModeResponse = mcp
+        .request(|request_id| ClientRequest::ThreadAwayMode {
+            request_id,
+            params: ThreadAwayModeParams {
+                thread_id: thread.id.clone(),
+                action: ThreadAwayModeAction::Toggle,
+            },
+        })
+        .await?;
+    assert!(away.state.enabled);
 
     let ThreadRevertResponse {
         thread: reverted_thread,
@@ -1352,6 +1365,16 @@ async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
     )
     .await??;
     assert_eq!(reverted.thread_id, thread.id);
+    let retained: ThreadAwayModeResponse = mcp
+        .request(|request_id| ClientRequest::ThreadAwayMode {
+            request_id,
+            params: ThreadAwayModeParams {
+                thread_id: thread.id.clone(),
+                action: ThreadAwayModeAction::Read,
+            },
+        })
+        .await?;
+    assert_eq!(retained, away);
 
     assert_eq!(reverted_thread.id, thread.id);
     let replacement_path = reverted_thread.path.as_ref().expect("replacement rollout");

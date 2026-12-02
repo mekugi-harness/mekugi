@@ -74,6 +74,13 @@ func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStat
 	if status.ShellMode {
 		label = theme.Danger() + "Shell Mode" + terminalui.Reset + " · " + label
 	}
+	if status.Away {
+		if label != "" {
+			label = "Away · " + label
+		} else {
+			label = "Away"
+		}
+	}
 	if status.Processes > 0 {
 		if label != "" {
 			label += terminalui.Dim + " · " + terminalui.Undim

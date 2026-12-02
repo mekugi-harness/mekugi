@@ -36,6 +36,8 @@ export type { PermissionProfileListResponse } from "@codex-protocol/v2/Permissio
 export type { ShellGuardRequestApprovalResponse } from "@codex-protocol/v2/ShellGuardRequestApprovalResponse";
 export type { SkillsListResponse } from "@codex-protocol/v2/SkillsListResponse";
 export type { ThreadChangeFileDiff } from "@codex-protocol/v2/ThreadChangeFileDiff";
+export type { ThreadAwayModeState } from "@codex-protocol/v2/ThreadAwayModeState";
+export type { ThreadAwayModeResponse } from "@codex-protocol/v2/ThreadAwayModeResponse";
 export type { ThreadChangesReadResponse } from "@codex-protocol/v2/ThreadChangesReadResponse";
 export type { ThreadFileSearchResponse } from "@codex-protocol/v2/ThreadFileSearchResponse";
 export type { ThreadForkResponse } from "@codex-protocol/v2/ThreadForkResponse";
@@ -120,6 +122,7 @@ export type RemoteHumanMethod =
   | "thread/queue/take"
   | "thread/queue/delete"
   | "thread/settings/update"
+  | "thread/awayMode"
   | "thread/compact/start"
   | "thread/shellCommand"
   | "thread/backgroundTerminals/list"

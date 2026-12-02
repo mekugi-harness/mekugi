@@ -26,6 +26,9 @@ use codex_app_server_protocol::SandboxPolicy;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::TextPosition;
 use codex_app_server_protocol::TextRange;
+use codex_app_server_protocol::ThreadAwayModeAction;
+use codex_app_server_protocol::ThreadAwayModeParams;
+use codex_app_server_protocol::ThreadAwayModeResponse;
 use codex_app_server_protocol::ThreadClosedNotification;
 use codex_app_server_protocol::ThreadHistoryMode;
 use codex_app_server_protocol::ThreadListResponse;
@@ -697,6 +700,66 @@ tui.notifications = false
     assert_eq!(cold.model_provider, "mock_provider");
     assert_eq!(cold.reasoning_effort, Some(ReasoningEffort::Medium));
     assert_eq!(cold.service_tier.as_deref(), Some("flex"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn away_retains_only_its_family_without_subscribers() -> Result<()> {
+    let server = create_mock_responses_server_repeating_assistant("Done").await;
+    let codex_home = TempDir::new()?;
+    app_test_support::MockResponsesConfig::new(&server.uri())
+        .with_root_config("thread_unload_delay_secs = 0")
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+    let thread = app.start_thread(ThreadStartParams::default()).await?.thread;
+    let independent = app.start_thread(ThreadStartParams::default()).await?.thread;
+    let mode = |thread_id: String, action| {
+        move |request_id| ClientRequest::ThreadAwayMode {
+            request_id,
+            params: ThreadAwayModeParams { thread_id, action },
+        }
+    };
+    let away: ThreadAwayModeResponse = app
+        .request(mode(thread.id.clone(), ThreadAwayModeAction::Toggle))
+        .await?;
+    assert!(away.state.enabled);
+    let other: ThreadAwayModeResponse = app
+        .request(mode(independent.id, ThreadAwayModeAction::Read))
+        .await?;
+    assert!(!other.state.enabled);
+    assert_ne!(other.state.family_id, away.state.family_id);
+
+    let _: ThreadUnsubscribeResponse = app
+        .request(|request_id| ClientRequest::ThreadUnsubscribe {
+            request_id,
+            params: ThreadUnsubscribeParams {
+                thread_id: thread.id.clone(),
+            },
+        })
+        .await?;
+    assert!(
+        timeout(
+            std::time::Duration::from_millis(300),
+            app.read_notification::<ThreadClosedNotification>("thread/closed"),
+        )
+        .await
+        .is_err(),
+        "an Away family must remain live while disconnected",
+    );
+    let read: ThreadAwayModeResponse = app
+        .request(mode(thread.id.clone(), ThreadAwayModeAction::Read))
+        .await?;
+    assert_eq!(read, away);
+    let back: ThreadAwayModeResponse = app
+        .request(mode(thread.id.clone(), ThreadAwayModeAction::Toggle))
+        .await?;
+    assert!(!back.state.enabled);
+    let closed: ThreadClosedNotification =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_notification("thread/closed")).await??;
+    assert_eq!(closed.thread_id, thread.id);
     Ok(())
 }
 

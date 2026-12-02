@@ -111,6 +111,16 @@ func directFinishedTurnStatus(status string, durationMS *int64) sessionpresentat
 
 func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 	switch msg.Method {
+	case "thread/awayMode/changed":
+		var update directAwayUpdate
+		if json.Unmarshal(msg.Params, &update) == nil {
+			c.mu.Lock()
+			if update.State.RootThreadID == c.mainThread || update.State.FamilyID == c.away.FamilyID {
+				c.applyAwayStateLocked(update.State)
+			}
+			c.mu.Unlock()
+		}
+
 	case "turn/started":
 		var p struct {
 			ThreadID string `json:"threadId"`

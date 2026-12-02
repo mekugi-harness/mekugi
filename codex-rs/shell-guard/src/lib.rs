@@ -15,7 +15,6 @@ pub use broker::ShellGuardBrokerDecision;
 pub use broker::ShellGuardHandler;
 pub use broker::ShellGuardResolvedReason;
 pub use protocol::ASKPASS_NAME;
-pub use protocol::CLIENT_TIMEOUT;
 pub use protocol::GuardKind;
 pub use protocol::MAX_MESSAGE_BYTES;
 pub use protocol::PINNED_EXE_NAME;

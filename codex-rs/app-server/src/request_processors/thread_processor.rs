@@ -170,6 +170,7 @@ struct ThreadRevertRuntimeSnapshot {
     config: Config,
     settings: CodexThreadSettingsOverrides,
     client_mcp_extensions: ClientMcpExtensions,
+    thread: Arc<CodexThread>,
 }
 
 fn native_runtime_workspace_roots(
@@ -2561,6 +2562,7 @@ impl ThreadRequestProcessor {
             config,
             settings: thread.restorable_thread_settings().await,
             client_mcp_extensions: thread.client_mcp_extensions(),
+            thread: Arc::clone(&thread),
         };
 
         // Subscribe before shutdown so a pending idle unload either rejects this request or can
@@ -2751,6 +2753,7 @@ impl ThreadRequestProcessor {
             mut config,
             settings,
             client_mcp_extensions,
+            thread,
         } = runtime_snapshot;
         if let Some(collaboration_mode) = settings.collaboration_mode.as_ref() {
             config.model = Some(collaboration_mode.model().to_string());
@@ -2775,6 +2778,13 @@ impl ThreadRequestProcessor {
             )
             .await?;
         let response_history = thread_history.clone();
+        let mut options = StartThreadOptions {
+            initial_history: thread_history,
+            parent_trace: self.request_trace_context(request_id).await,
+            client_mcp_extensions,
+            ..StartThreadOptions::new(config)
+        };
+        options.keep_away_mode_from(&thread);
         let NewThread {
             thread_id: resumed_thread_id,
             thread: codex_thread,
@@ -2782,13 +2792,7 @@ impl ThreadRequestProcessor {
             ..
         } = self
             .thread_manager
-            .resume_thread_with_history(
-                config,
-                thread_history,
-                self.auth_manager.clone(),
-                self.request_trace_context(request_id).await,
-                client_mcp_extensions,
-            )
+            .start_thread(options)
             .await
             .map_err(|err| internal_error(format!("error reloading thread after revert: {err}")))?;
         if resumed_thread_id != thread_id {

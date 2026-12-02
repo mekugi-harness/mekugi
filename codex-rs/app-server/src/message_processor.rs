@@ -398,6 +398,7 @@ impl MessageProcessor {
             }
         });
         let runtime_auth = thread_manager.runtime_auth_manager();
+        outgoing.bind_away_mode(Arc::downgrade(&thread_manager));
         if let (Some(slot), Some(runtime)) = (runtime_auth_slot, &runtime_auth) {
             // Analytics starts before the harness. Bind its requests to the harness registration.
             slot.get_or_init(|| Arc::clone(runtime));
@@ -1607,6 +1608,9 @@ impl MessageProcessor {
                     .thread_settings_update(&request_id, params)
                     .await
             }
+            ClientRequest::ThreadAwayMode { params, .. } => {
+                self.turn_processor.thread_away_mode(params).await
+            }
             ClientRequest::ThreadMemoryModeSet { params, .. } => {
                 self.thread_processor.thread_memory_mode_set(params).await
             }
@@ -2319,6 +2323,7 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/attachment/remove"
             | "thread/section/move"
             | "thread/settings/update"
+            | "thread/awayMode"
             | "thread/presets/list"
             | "thread/presets/write"
             | "thread/compact/start"

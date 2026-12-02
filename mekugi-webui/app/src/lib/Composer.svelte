@@ -915,6 +915,9 @@
         {/if}
         <ThreadSettings {disabled} onerror={(message) => (settingsError = message)} />
         {#if role}<Tag color={stream.roleColor(role)} class="ml-1.5 max-sm:hidden">{role}</Tag>{/if}
+        <span class="text-small font-medium text-muted empty:sr-only" role="status"
+          >{semantic.away ? "Away" : ""}</span
+        >
         {#if progress}<span class="min-w-0 truncate text-small text-muted">{progress}</span>{/if}
       </div>
       {#if stoppable}

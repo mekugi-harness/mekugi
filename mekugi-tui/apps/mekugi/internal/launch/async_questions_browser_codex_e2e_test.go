@@ -26,6 +26,11 @@ import (
 // The rendered browser sends an answer through the real connector and native
 // app-server while a scripted provider holds the active turn open.
 func TestAsyncQuestionOptionThroughNativeBrowser(t *testing.T) {
+	t.Run("default", func(t *testing.T) { testAsyncQuestionOptionThroughNativeBrowser(t, false) })
+	t.Run("away", func(t *testing.T) { testAsyncQuestionOptionThroughNativeBrowser(t, true) })
+}
+
+func testAsyncQuestionOptionThroughNativeBrowser(t *testing.T, away bool) {
 	if os.Getenv("MEKUGI_TEST_WEBUI_BROWSER") != "1" {
 		t.Skip("set MEKUGI_TEST_WEBUI_BROWSER=1 after just webui")
 	}
@@ -77,9 +82,13 @@ func TestAsyncQuestionOptionThroughNativeBrowser(t *testing.T) {
 			(text) => text.includes("question_answers") || text.includes("After QA.")
 		)) throw new Error("Answer was rendered as a user message.");
 	}`
+	const awayStatus = `page.getByRole("status").filter({ hasText: /^Away$/ })`
 	socket := make(chan string, 1)
 	integration := appServerIntegration{controlSocket: socket}
 	provider := &questionCodexProvider{mode: "async", requests: make(chan []byte, 8), gate: make(chan struct{})}
+	if away {
+		provider.first = make(chan struct{})
+	}
 	openGate := func() {
 		select {
 		case <-provider.gate:
@@ -121,9 +130,34 @@ func TestAsyncQuestionOptionThroughNativeBrowser(t *testing.T) {
 				await page.getByText(%q, { exact: true }).waitFor();
 			}`, remote.URL, token, browserWarmupReply))
 		},
-		duringTurn: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
+		duringTurn: func(t *testing.T, outer io.Writer, await func(string), awaitFrame func(func(string) bool), _ *vt.Emulator) {
 			next()
-			next()
+			if away {
+				released := false
+				defer func() {
+					if !released {
+						close(provider.first)
+					}
+					openGate()
+				}()
+				if _, err := io.WriteString(outer, "/away\r"); err != nil {
+					t.Fatal(err)
+				}
+				await("Away ·")
+				run("run-code", `async page => `+awayStatus+`.waitFor()`)
+				run("reload")
+				run("run-code", `async page => `+awayStatus+`.waitFor()`)
+				close(provider.first)
+				released = true
+				run("run-code", `async page => page.locator("[data-prompt]").waitFor()`)
+				select {
+				case <-provider.requests:
+					t.Fatal("native provider received another request while away")
+				default:
+				}
+			} else {
+				next()
+			}
 			run("run-code", fmt.Sprintf(`async page => {
 				const prompt = page.locator("[data-prompt]");
 				await prompt.getByRole("radio", { name: "Customers", exact: true }).check();
@@ -137,8 +171,12 @@ func TestAsyncQuestionOptionThroughNativeBrowser(t *testing.T) {
 				}, %q);
 				await prompt.getByRole("list", { name: "Attachments" }).waitFor();
 				await prompt.getByRole("button", { name: "Submit answer" }).click();
-				await prompt.getByRole("status").filter({ hasText: "Submitted." }).waitFor();
-			}`, imageBase64))
+				if (%t) await prompt.getByRole("status").filter({ hasText: "Submitted." }).waitFor();
+			}`, imageBase64, !away))
+			if away {
+				run("run-code", `async page => `+awayStatus+`.waitFor({ state: "hidden" })`)
+				awaitFrame(func(frame string) bool { return !strings.Contains(frame, "Away ·") })
+			}
 			openGate()
 			var request struct {
 				Input []struct {

@@ -337,6 +337,26 @@ impl CodexThread {
         self.session.session_id().into()
     }
 
+    pub fn away_mode(&self) -> crate::AwayModeState {
+        self.session.services.local_agent_runtime.away_mode.state()
+    }
+
+    pub fn watch_away_mode(&self) -> watch::Receiver<crate::AwayModeState> {
+        self.session
+            .services
+            .local_agent_runtime
+            .away_mode
+            .subscribe()
+    }
+
+    pub fn toggle_away_mode(&self) -> crate::AwayModeState {
+        self.session.services.local_agent_runtime.away_mode.toggle()
+    }
+
+    pub fn clear_away_mode(&self) -> Option<crate::AwayModeState> {
+        self.session.services.local_agent_runtime.away_mode.clear()
+    }
+
     pub fn install_feature_use_recorder(
         &self,
         record: impl Fn(codex_protocol::feature_use::FeatureUseFact) + Send + Sync + 'static,

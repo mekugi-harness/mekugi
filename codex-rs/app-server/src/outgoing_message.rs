@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
+use std::sync::Weak;
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
@@ -22,6 +23,11 @@ use codex_app_server_protocol::ServerRequestPayload;
 use codex_app_server_protocol::ServerRequestResolvedNotification;
 use codex_app_server_protocol::ServerResponse;
 use codex_app_server_protocol::ShellGuardApprovalKind;
+use codex_app_server_protocol::ThreadAwayModeChangedNotification;
+use codex_app_server_protocol::ThreadAwayModeState;
+use codex_core::AwayModeState;
+use codex_core::CodexThread;
+use codex_core::ThreadManager;
 use codex_diagnostics::Gauge;
 use codex_diagnostics::GaugeGuard;
 use codex_otel::span_w3c_trace_context;
@@ -153,6 +159,7 @@ pub(crate) enum NotificationTarget {
 
 /// Sends messages to the client and manages request callbacks.
 pub(crate) struct OutgoingMessageSender {
+    away_threads: OnceLock<Weak<ThreadManager>>,
     verification_auth: OnceLock<Arc<codex_login::AuthManager>>,
     verification_connections: Mutex<HashSet<ConnectionId>>,
     human_approval_connections: Mutex<HashSet<ConnectionId>>,
@@ -226,6 +233,7 @@ struct PendingCallbackEntry {
     verification_identity: Option<user_verification_auth::Identity>,
     callback: oneshot::Sender<ClientRequestResult>,
     thread_id: Option<ThreadId>,
+    away_thread: Option<Weak<CodexThread>>,
     request: ServerRequest,
     _diagnostics_guard: GaugeGuard,
 }
@@ -371,6 +379,7 @@ impl OutgoingMessageSender {
         analytics_events_client: AnalyticsEventsClient,
     ) -> Self {
         Self {
+            away_threads: OnceLock::new(),
             verification_auth: OnceLock::new(),
             verification_connections: Mutex::new(HashSet::new()),
             human_approval_connections: Mutex::new(HashSet::new()),
@@ -383,6 +392,30 @@ impl OutgoingMessageSender {
             request_id_to_callback: Mutex::new(HashMap::new()),
             request_contexts: Mutex::new(HashMap::new()),
             analytics_events_client,
+        }
+    }
+
+    pub(crate) fn bind_away_mode(&self, thread_manager: Weak<ThreadManager>) {
+        let _ = self.away_threads.set(thread_manager);
+    }
+
+    async fn away_thread(&self, thread_id: Option<ThreadId>) -> Option<Arc<CodexThread>> {
+        let thread_manager = self.away_threads.get()?.upgrade()?;
+        thread_manager.get_thread(thread_id?).await.ok()
+    }
+
+    pub(crate) async fn publish_away_mode(&self, state: AwayModeState) {
+        self.send_server_notification(ServerNotification::ThreadAwayModeChanged(
+            ThreadAwayModeChangedNotification {
+                state: wire_away_state(state),
+            },
+        ))
+        .await;
+    }
+
+    pub(crate) async fn clear_away_mode(&self, thread: &CodexThread) {
+        if let Some(state) = thread.clear_away_mode() {
+            self.publish_away_mode(state).await;
         }
     }
 
@@ -617,6 +650,11 @@ impl OutgoingMessageSender {
                     || verification_identity != self.verification_identity())
         };
         let (tx_approve, rx_approve) = oneshot::channel();
+        let away_thread = if is_away_prompt(&request) {
+            self.away_thread(thread_id).await
+        } else {
+            None
+        };
         let human_connections;
         let connection_ids = if requires_human_approval(&request) {
             let eligible = self.human_approval_connections.lock().await;
@@ -626,7 +664,12 @@ impl OutgoingMessageSender {
                 .copied()
                 .filter(|id| eligible.contains(id))
                 .collect::<Vec<_>>();
-            if human_connections.is_empty() {
+            drop(eligible);
+            if human_connections.is_empty()
+                && !away_thread
+                    .as_ref()
+                    .is_some_and(|thread| thread.away_mode().enabled)
+            {
                 return (outgoing_message_id, rx_approve);
             }
             Some(human_connections.as_slice())
@@ -692,6 +735,7 @@ impl OutgoingMessageSender {
                     verification_identity: verification_identity.clone(),
                     callback: tx_approve,
                     thread_id,
+                    away_thread: away_thread.as_ref().map(Arc::downgrade),
                     request: request.clone(),
                     _diagnostics_guard: PENDING_SERVER_REQUESTS.track(),
                 },
@@ -849,7 +893,7 @@ impl OutgoingMessageSender {
             .await;
 
         match entry {
-            Some((id, entry)) => {
+            Some((id, entry, away)) => {
                 let completed_at_ms = now_unix_timestamp_ms();
                 // Do not clone image bytes into the response trace or analytics queue.
                 let has_question_images =
@@ -857,6 +901,9 @@ impl OutgoingMessageSender {
                         && result["answers"].as_array().is_some_and(|answers| {
                             answers.iter().any(|answer| answer.get("images").is_some())
                         });
+                if let Some(state) = away {
+                    self.publish_away_mode(state).await;
+                }
                 if entry.verification_owner.is_none()
                     && !has_question_images
                     && !matches!(entry.request, ServerRequest::ShellGuardRequestSecret { .. })
@@ -884,10 +931,12 @@ impl OutgoingMessageSender {
         id: RequestId,
         error: JSONRPCErrorError,
     ) {
-        let entry = self.take_connection_callback(connection_id, &id).await;
+        let entry = self
+            .take_connection_callback_for_response(connection_id, &id, /*result*/ None)
+            .await;
 
         match entry {
-            Some((id, entry)) => {
+            Some((id, entry, _)) => {
                 // Don't log error messages or data because they may contain credentials.
                 warn!(code = error.code, "client responded with error for {id:?}");
                 self.analytics_events_client
@@ -942,22 +991,13 @@ impl OutgoingMessageSender {
         request_id_to_callback.remove_entry(id)
     }
 
-    async fn take_connection_callback(
-        &self,
-        connection_id: ConnectionId,
-        id: &RequestId,
-    ) -> Option<(RequestId, PendingCallbackEntry)> {
-        self.take_connection_callback_for_response(connection_id, id, /*result*/ None)
-            .await
-    }
-
     #[tracing::instrument(skip_all)]
     async fn take_connection_callback_for_response(
         &self,
         connection_id: ConnectionId,
         id: &RequestId,
         result: Option<&Result>,
-    ) -> Option<(RequestId, PendingCallbackEntry)> {
+    ) -> Option<(RequestId, PendingCallbackEntry, Option<AwayModeState>)> {
         let human_approval = self
             .human_approval_connections
             .lock()
@@ -1003,6 +1043,18 @@ impl OutgoingMessageSender {
                 return None;
             }
         }
+        let away_thread = entry
+            .away_thread
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .filter(|thread| thread.away_mode().enabled);
+        // A transport error or malformed reply is not a human decision.
+        if away_thread.is_some()
+            && result
+                .is_none_or(|result| entry.request.response_from_result(result.clone()).is_err())
+        {
+            return None;
+        }
         if result.is_some_and(is_remember_approval) {
             let shell_key = ShellGuardApprovalKey::for_request(&entry.request, entry.thread_id);
             if (is_remote_human || shell_key.is_some())
@@ -1019,7 +1071,9 @@ impl OutgoingMessageSender {
                     .insert(key);
             }
         }
-        callbacks.remove_entry(id)
+        let (id, entry) = callbacks.remove_entry(id)?;
+        let away = away_thread.and_then(|thread| thread.clear_away_mode());
+        Some((id, entry, away))
     }
 
     pub(crate) async fn pending_requests_for_thread(
@@ -1368,6 +1422,30 @@ impl OutgoingMessageSender {
             let _ = written_rx.await;
         }
     }
+}
+
+pub(crate) fn wire_away_state(state: AwayModeState) -> ThreadAwayModeState {
+    ThreadAwayModeState {
+        family_id: state.family_id.to_string(),
+        root_thread_id: state
+            .root_thread_id
+            .expect("loaded sessions initialize Away state")
+            .to_string(),
+        enabled: state.enabled,
+        revision: state.revision,
+    }
+}
+
+fn is_away_prompt(request: &ServerRequest) -> bool {
+    matches!(
+        request,
+        ServerRequest::CommandExecutionRequestApproval { .. }
+            | ServerRequest::FileChangeRequestApproval { .. }
+            | ServerRequest::ToolRequestUserInput { .. }
+            | ServerRequest::PermissionsRequestApproval { .. }
+            | ServerRequest::ShellGuardRequestApproval { .. }
+            | ServerRequest::ShellGuardRequestSecret { .. }
+    )
 }
 
 fn now_unix_timestamp_ms() -> u64 {

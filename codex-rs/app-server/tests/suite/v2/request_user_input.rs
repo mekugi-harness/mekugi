@@ -4,19 +4,27 @@ use app_test_support::TestAppServer;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_sequence;
 use codex_app_server_protocol::ClientRequest;
+use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerRequestResolvedNotification;
+use codex_app_server_protocol::ThreadAwayModeAction;
+use codex_app_server_protocol::ThreadAwayModeParams;
+use codex_app_server_protocol::ThreadAwayModeResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
+use codex_app_server_protocol::TurnSteerParams;
+use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ReasoningEffort;
 use core_test_support::responses;
+use core_test_support::streaming_sse::StreamingSseChunk;
+use core_test_support::streaming_sse::start_streaming_sse_server;
 use serde_json::json;
 use tokio::time::timeout;
 
@@ -49,6 +57,183 @@ fn create_request_user_input_sse_response(
         responses::ev_function_call(call_id, "request_user_input", &tool_call_arguments),
         responses::ev_completed("resp-1"),
     ]))
+}
+
+#[test_case::test_case(false; "synchronous")]
+#[test_case::test_case(true; "asynchronous")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn away_holds_questions_until_the_user_replies(asynchronous: bool) -> Result<()> {
+    let codex_home = tempfile::TempDir::new()?;
+    let (release_question, gate) = tokio::sync::oneshot::channel();
+    let question = "Proceed with the plan?";
+    let body = if asynchronous {
+        responses::sse(vec![
+            responses::ev_response_created("ask"),
+            responses::ev_function_call_with_namespace(
+                "call1",
+                "functions",
+                "request_user_input_async",
+                &json!({"questions":[{"question":question}]}).to_string(),
+            ),
+            responses::ev_completed("ask"),
+        ])
+    } else {
+        create_request_user_input_sse_response("call1", /*with_images*/ false)?
+    };
+    let (server, _) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: Some(gate),
+            body,
+        }],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: create_final_assistant_message_sse_response("done")?,
+        }],
+    ])
+    .await;
+    MockResponsesConfig::new(server.uri())
+        .with_model("gpt-6-astra")
+        .with_provider_config("supports_websockets = false")
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = app
+        .start_thread(ThreadStartParams {
+            ephemeral: Some(true),
+            config: Some(std::collections::HashMap::from([(
+                "features.default_mode_request_user_input".to_owned(),
+                json!(true),
+            )])),
+            ..Default::default()
+        })
+        .await?;
+    let TurnStartResponse { turn } = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![V2UserInput::Text {
+                    text: "Ask a question".into(),
+                    text_elements: vec![],
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(1)).await?;
+    let set: ThreadAwayModeResponse = app
+        .request(|request_id| ClientRequest::ThreadAwayMode {
+            request_id,
+            params: ThreadAwayModeParams {
+                thread_id: thread.id.clone(),
+                action: ThreadAwayModeAction::Toggle,
+            },
+        })
+        .await?;
+    assert!(set.state.enabled);
+    assert_eq!(set.state.root_thread_id, thread.id);
+    release_question.send(()).expect("the provider is waiting");
+
+    let pending_rpc = if asynchronous {
+        timeout(DEFAULT_READ_TIMEOUT, async {
+            loop {
+                if let JSONRPCMessage::Notification(note) = app.read_next_message().await?
+                    && note.method == "item/completed"
+                    && note.params.as_ref().is_some_and(|params| {
+                        params["item"]["delivery"] == "async"
+                            && params["item"]["questions"][0]["question"] == question
+                    })
+                {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await??;
+        None
+    } else {
+        let prompt = timeout(
+            DEFAULT_READ_TIMEOUT,
+            app.read_stream_until_request_message(),
+        )
+        .await??;
+        let ServerRequest::ToolRequestUserInput { request_id, params } = prompt else {
+            panic!("expected user question, got {prompt:?}");
+        };
+        assert!(params.is_blocking);
+        app.send_response(request_id.clone(), json!({"answers":"invalid"}))
+            .await?;
+        app.send_error(
+            request_id.clone(),
+            JSONRPCErrorError {
+                code: -32603,
+                message: "Fixture transport error".into(),
+                data: None,
+            },
+        )
+        .await?;
+        Some(request_id)
+    };
+    assert!(
+        timeout(
+            std::time::Duration::from_millis(300),
+            server.wait_for_request_count(2)
+        )
+        .await
+        .is_err(),
+        "provider must not see a continuation while Away",
+    );
+
+    if let Some(request_id) = pending_rpc {
+        app.send_response(request_id, json!({"answers":[{"id":"q1","choice":1}]}))
+            .await?;
+    } else {
+        let _: TurnSteerResponse = app
+            .request(|request_id| ClientRequest::TurnSteer {
+                request_id,
+                params: TurnSteerParams {
+                    thread_id: thread.id.clone(),
+                    expected_turn_id: turn.id.clone(),
+                    input: vec![V2UserInput::Text {
+                        text: "Proceed now".into(),
+                        text_elements: vec![],
+                    }],
+                    ..Default::default()
+                },
+            })
+            .await?;
+    }
+    timeout(DEFAULT_READ_TIMEOUT, server.wait_for_request_count(2)).await?;
+    let follow_up: serde_json::Value = serde_json::from_slice(&server.requests().await[1])?;
+    let input = follow_up["input"].as_array().expect("provider input");
+    if asynchronous {
+        assert!(
+            input.iter().any(|item| {
+                item["role"] == "user" && item["content"][0]["text"] == "Proceed now"
+            })
+        );
+    } else {
+        assert!(
+            input.iter().any(|item| {
+                item["type"] == "function_call_output" && item["call_id"] == "call1"
+            })
+        );
+    }
+    let cleared: ThreadAwayModeResponse = app
+        .request(|request_id| ClientRequest::ThreadAwayMode {
+            request_id,
+            params: ThreadAwayModeParams {
+                thread_id: thread.id.clone(),
+                action: ThreadAwayModeAction::Read,
+            },
+        })
+        .await?;
+    assert!(!cleared.state.enabled);
+    assert_eq!(cleared.state.family_id, set.state.family_id);
+    assert_eq!(cleared.state.revision, set.state.revision + 1);
+    server.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

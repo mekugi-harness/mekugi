@@ -54,6 +54,7 @@ type MainStatus struct {
 	ComposerOverride                   bool
 	Details                            [2]Label
 	ShellMode                          bool
+	Away                               bool
 	Processes                          int
 	Animating                          bool
 }

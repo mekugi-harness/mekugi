@@ -100,8 +100,22 @@ impl RequestUserInputAsyncHandler {
             delivery: Some(AgentMessageDelivery::Async),
             questions: Some(questions),
         });
+        let mut away = session.services.local_agent_runtime.away_mode.subscribe();
+        let mut elicitation = away
+            .borrow()
+            .enabled
+            .then(|| session.services.elicitations.register());
         session.emit_turn_item_started(turn.as_ref(), &item).await;
         session.emit_turn_item_completed(turn.as_ref(), item).await;
+        // Async answers already arrive as user messages. Hold this tool result
+        // until a user action clears Away, without inventing a second question.
+        let state = *away.borrow_and_update();
+        if state.enabled {
+            elicitation.get_or_insert_with(|| session.services.elicitations.register());
+            let _ = away
+                .wait_for(|current| current.revision != state.revision)
+                .await;
+        }
         Ok(boxed_tool_output(FunctionToolOutput::from_text(
             serde_json::json!({"ids": ids}).to_string(),
             Some(true),

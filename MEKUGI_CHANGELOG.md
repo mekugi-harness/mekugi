@@ -36,6 +36,10 @@ git diff rust-v0.173.0 HEAD
   `item/approval/updated` and retains them on their transcript item, separate
   from execution results. Older history without a decision remains readable.
 - Unified exec streams startup output after the command-start event.
+- `thread/awayMode` shares live Away state across a session family and keeps
+  the family available for client reconnects. Prompts stay pending, shell-guard
+  deadlines pause, and async questions hold model continuation while Away. A
+  new user message or an accepted prompt answer clears the mode.
 - Native change history retains pre- and post-edit evidence for `apply_patch`
   and observed agent and user shell writes, including writes before a failed
   exit, in non-Git directories, or outside the working directory. Shell write

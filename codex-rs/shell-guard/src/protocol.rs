@@ -6,10 +6,6 @@ use std::time::Duration;
 /// Server-owned approval/secret decision timeout (5 minutes).
 pub const TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Client socket deadline exceeds server timeout so a server denial arrives
-/// before the shim closes and looks like a withdrawn command.
-pub const CLIENT_TIMEOUT: Duration = Duration::from_secs(305);
-
 /// Maximum wire message size (1 MiB).
 pub const MAX_MESSAGE_BYTES: usize = 1 << 20;
 

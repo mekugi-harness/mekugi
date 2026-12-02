@@ -2,6 +2,9 @@ use super::thread_input::can_accept_direct_input;
 use super::thread_input::ensure_direct_input_allowed;
 use super::*;
 use codex_app_server_protocol::ImageReference as V2ImageReference;
+use codex_app_server_protocol::ThreadAwayModeAction;
+use codex_app_server_protocol::ThreadAwayModeParams;
+use codex_app_server_protocol::ThreadAwayModeResponse;
 use codex_app_server_protocol::ThreadGuardianAssessment;
 use codex_app_server_protocol::ThreadGuardianReviewParams;
 use codex_app_server_protocol::ThreadGuardianReviewResponse;
@@ -174,6 +177,28 @@ impl TurnRequestProcessor {
             skills_watcher,
             turn_cost_worker,
         }
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn thread_away_mode(
+        &self,
+        params: ThreadAwayModeParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(&params.thread_id).await?;
+        let state = match params.action {
+            ThreadAwayModeAction::Read => thread.away_mode(),
+            ThreadAwayModeAction::Toggle => {
+                let state = thread.toggle_away_mode();
+                self.outgoing.publish_away_mode(state).await;
+                state
+            }
+        };
+        Ok(Some(
+            ThreadAwayModeResponse {
+                state: crate::outgoing_message::wire_away_state(state),
+            }
+            .into(),
+        ))
     }
 
     pub(crate) async fn turn_start(
@@ -779,6 +804,9 @@ impl TurnRequestProcessor {
             }
         };
 
+        if turn_has_input {
+            self.outgoing.clear_away_mode(&thread).await;
+        }
         if turn_has_input && started {
             let config_snapshot = thread.config_snapshot().await;
             if config_snapshot.is_primary_environment_configured() {
@@ -1293,6 +1321,7 @@ impl TurnRequestProcessor {
                 return Err(error);
             }
         };
+        self.outgoing.clear_away_mode(&thread).await;
         Ok(TurnSteerResponse { turn_id })
     }
 

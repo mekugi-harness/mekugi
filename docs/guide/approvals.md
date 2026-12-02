@@ -28,8 +28,9 @@ Jujutsu remote writes in interactive sessions, including with `--yolo`.
 Headless runs do not prompt. Your `PreToolUse` hooks still run first.
 In the terminal or browser, approve once, allow the exact command arguments,
 executable, and working directory for this attachment, or deny. Denial, a
-five-minute timeout, or an unreachable approval channel fails that command with
-status 1. Subsequent commands follow normal shell control flow. Remembered
+five-minute timeout (paused while [Away](terminal-ui.md#answering-questions)
+is active), or an unreachable approval channel fails that command with status 1.
+Subsequent commands follow normal shell control flow. Remembered
 approvals are scoped to the thread and expire on detach or disconnect.
 
 The guard is not a sandbox. Commands that construct executable paths at

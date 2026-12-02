@@ -293,6 +293,14 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, raw str
 	case "/detach":
 		c.finish(&sessionapi.NativeExit{Code: 0})
 		return nil
+	case "/away":
+		if rest != "" {
+			return errors.New("usage: /away")
+		}
+		if mainID == "" {
+			return errors.New("no active thread")
+		}
+		return c.requestAwayMode(ctx, mainID, "toggle")
 	case "/compact":
 		if rest != "" {
 			return errors.New("usage: /compact")

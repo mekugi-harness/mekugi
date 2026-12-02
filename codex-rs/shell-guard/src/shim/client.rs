@@ -1,4 +1,3 @@
-use crate::protocol::CLIENT_TIMEOUT;
 use crate::protocol::MAX_MESSAGE_BYTES;
 use crate::protocol::ShimReply;
 use crate::protocol::ShimRequest;
@@ -23,7 +22,6 @@ pub(crate) fn send_request(
     };
     let mut stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE.to_owned())?;
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let _ = stream.set_read_timeout(Some(CLIENT_TIMEOUT));
 
     let mut payload =
         serde_json::to_vec(request).map_err(|_| "invalid approval request".to_owned())?;

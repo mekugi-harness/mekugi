@@ -415,6 +415,8 @@ pub struct StartThreadOptions {
 /// A private, non-sharing provider also detaches a resumed root from its previous live provider.
 struct InheritedThreadInstructions(Instructions);
 
+struct InheritedAwayMode(Arc<crate::away_mode::AwayMode>);
+
 impl ThreadInstructionsProvider for InheritedThreadInstructions {
     fn load_thread_instructions(&self) -> LoadInstructionsFuture<'_> {
         Box::pin(async {
@@ -446,6 +448,14 @@ impl StartThreadOptions {
     pub fn set_inherited_thread_instructions(&mut self, instructions: Instructions) {
         self.thread_extension_init
             .insert(InheritedThreadInstructions(instructions));
+    }
+
+    /// Keep the live family state when replacing a runtime for the same thread.
+    pub fn keep_away_mode_from(&mut self, thread: &CodexThread) {
+        self.thread_extension_init
+            .insert(InheritedAwayMode(Arc::clone(
+                &thread.session.services.local_agent_runtime.away_mode,
+            )));
     }
 
     /// Start from a trusted host's snapshot of a managed-only session's rules and source requirements.
@@ -1551,7 +1561,19 @@ impl ThreadManager {
             request.forked_from_thread_id = request.options.initial_history.forked_from_id();
             request
         } else {
-            let agent_control = self.agent_control_for_config(&options.config);
+            let mut agent_control = self.agent_control_for_config(&options.config);
+            if let Some(away_mode) = options.thread_extension_init.remove::<InheritedAwayMode>() {
+                agent_control.runtime.away_mode = Arc::clone(&away_mode.0);
+            } else if let Some(source) = options
+                .thread_source
+                .as_ref()
+                .and_then(SideFork::from_source)
+                .and_then(|_| options.initial_history.forked_from_id())
+                && let Ok(parent) = self.get_thread(source).await
+            {
+                agent_control.runtime.away_mode =
+                    Arc::clone(&parent.session.services.local_agent_runtime.away_mode);
+            }
             let mut request = ThreadSpawnRequest::new(
                 options,
                 Arc::clone(&self.state.auth_manager),
@@ -1987,10 +2009,12 @@ impl ThreadManager {
             .thread_source
             .as_ref()
             .and_then(SideFork::from_source);
-        if side_fork.is_some()
-            && let Some(source) = source_thread_id
-            && let Ok(parent) = self.get_thread(source).await
-        {
+        let family_source = if let Some(source) = source_thread_id.filter(|_| side_fork.is_some()) {
+            self.get_thread(source).await.ok()
+        } else {
+            None
+        };
+        if let Some(parent) = &family_source {
             options.prompt_cache_key = parent
                 .session
                 .services
@@ -2071,7 +2095,11 @@ impl ThreadManager {
                 ContextualUserFragment::into(boundary).into(),
             ));
         }
-        let agent_control = self.agent_control_for_config(&options.config);
+        let mut agent_control = self.agent_control_for_config(&options.config);
+        if let Some(source) = family_source {
+            agent_control.runtime.away_mode =
+                Arc::clone(&source.session.services.local_agent_runtime.away_mode);
+        }
         let mut request =
             ThreadSpawnRequest::new(options, Arc::clone(&self.state.auth_manager), agent_control);
         request.forked_from_thread_id = source_thread_id;
