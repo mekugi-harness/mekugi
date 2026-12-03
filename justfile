@@ -9,9 +9,9 @@ launch := './mekugi-tui/apps/mekugi/internal/launch'
 native_files := 'mekugi-app-server codex-code-mode-host' + if os() == 'linux' { ' bwrap' } else { '' }
 go_bin := 'dir=$(go env GOBIN); if [ -z "$dir" ]; then dir=$(go env GOPATH); dir=${dir%%:*}/bin; fi'
 rtk := env('RTK', shell('command -v rtk >/dev/null && printf rtk || :'))
+compact := if env('RTK', '1') == '' { '' } else { '1' }
 tool_output := if rtk == '' { '' } else { rtk + ' err' }
-test_output := if rtk == '' { '' } else { rtk + ' test' }
-test_mode := if rtk == '' { 'run' } else { 'test' }
+test_mode := if compact == '' { 'run' } else { 'test' }
 go_test := workspace + ' ' + test_mode + ' go test -trimpath'
 
 [private]
@@ -87,10 +87,16 @@ webui-check: _webui-deps
     set -euo pipefail
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    (rc=0; {{ test_output }} bun run --silent test >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
-    (rc=0; {{ tool_output }} bun run --silent check >"$tmp/check.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/check.rc") &
-    (rc=0; {{ tool_output }} bun run --silent lint >"$tmp/lint.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/lint.rc") &
-    (rc=0; {{ tool_output }} bun run --silent format:check >"$tmp/fmt.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/fmt.rc") &
+    compact={{ quote(compact) }}
+    if [ -n "$compact" ]; then
+        test_cmd=(bun run --silent test)
+    else
+        test_cmd=(bun test)
+    fi
+    (rc=0; "${test_cmd[@]}" >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
+    (rc=0; bun run --silent check >"$tmp/check.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/check.rc") &
+    (rc=0; bun run --silent lint >"$tmp/lint.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/lint.rc") &
+    (rc=0; bun run --silent format:check >"$tmp/fmt.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/fmt.rc") &
     wait
     status=0
     for name in test check lint fmt; do
@@ -98,11 +104,42 @@ webui-check: _webui-deps
         if [ "$rc" -ne 0 ]; then
             cat "$tmp/$name.out" >&2
             status=$rc
-        elif [ -s "$tmp/$name.out" ]; then
-            cat "$tmp/$name.out"
         fi
     done
-    exit "$status"
+    if [ "$status" -ne 0 ]; then
+        exit "$status"
+    fi
+    if [ -z "$compact" ]; then
+        for name in test check lint fmt; do
+            if [ -s "$tmp/$name.out" ]; then
+                cat "$tmp/$name.out"
+            fi
+        done
+        exit 0
+    fi
+    if ! grep -q 'svelte-check found 0 errors and 0 warnings' "$tmp/check.out"; then
+        cat "$tmp/check.out"
+    fi
+    summary=$(awk '
+        /^[[:space:]]*[0-9]+ pass$/ { pass = $1 }
+        /^[[:space:]]*[0-9]+ skip$/ { skip = $1 }
+        /^Ran [0-9]+ tests? across / { ran = $0 }
+        END {
+            if (ran != "" && pass != "") {
+                sub(/^Ran [0-9]+ tests? /, "", ran)
+                if (skip != "" && skip + 0 > 0) {
+                    printf "WebUI: %s passed, %s skipped %s\n", pass, skip, ran
+                } else {
+                    printf "WebUI: %s passed %s\n", pass, ran
+                }
+            }
+        }
+    ' "$tmp/test.out")
+    if [ -n "$summary" ]; then
+        printf '%s\n' "$summary"
+    else
+        cat "$tmp/test.out"
+    fi
 
 [working-directory('mekugi-webui/app')]
 webui-fmt: _webui-deps
@@ -110,7 +147,7 @@ webui-fmt: _webui-deps
 
 [working-directory('mekugi-webui/app')]
 _webui-deps:
-    {{ rtk }} bun install --frozen-lockfile --no-progress --no-summary
+    bun install --frozen-lockfile --no-progress --no-summary
 
 # Diagnostic build, with symbols and the same optimized code as production.
 mekugi-pprof:

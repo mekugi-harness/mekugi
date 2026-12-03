@@ -1,9 +1,11 @@
 """Native runner routing checks, without a Rust build or dependency download."""
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import ModuleType, SimpleNamespace
@@ -18,13 +20,16 @@ spec.loader.exec_module(build)
 
 class CargoEnvironmentTests(unittest.TestCase):
     def run_cargo(self, args, env):
-        original = dict(env)
+        env_with_raw = {"RTK": "", **env}
+        original = dict(env_with_raw)
         with patch.object(build.subprocess, "run") as run:
-            build.run(args, env)
-        self.assertEqual(env, original)
+            build.run(args, env_with_raw)
+        self.assertEqual(env_with_raw, original)
         self.assertEqual(run.call_args.kwargs["cwd"], build.RUST)
         self.assertTrue(run.call_args.kwargs["check"])
-        return run.call_args.args[0], run.call_args.kwargs["env"]
+        returned_env = dict(run.call_args.kwargs["env"])
+        returned_env.pop("RTK", None)
+        return run.call_args.args[0], returned_env
 
     def test_configured_defaults_do_not_add_overrides(self):
         args = ["cargo", "check", "--locked"]
@@ -65,6 +70,139 @@ class CargoEnvironmentTests(unittest.TestCase):
         command, env = self.run_cargo(args, {"CARGO_INCREMENTAL": "invalid"})
         self.assertEqual(command, args)
         self.assertEqual(env, {"CARGO_INCREMENTAL": "invalid"})
+
+    def test_compact_mode_selection_and_flags(self):
+        self.assertTrue(build.is_compact({}))
+        self.assertTrue(build.is_compact({"RTK": "rtk"}))
+        self.assertTrue(build.is_compact({"RTK": "1", "CI": "true"}))
+        self.assertFalse(build.is_compact({"RTK": ""}))
+        self.assertFalse(build.is_compact({"CI": "true"}))
+
+        with patch.object(build.subprocess, "run") as run:
+            build.run(["cargo", "check", "--locked"], {})
+        self.assertEqual(run.call_args.args[0], ["cargo", "check", "--locked", "-q"])
+
+        with patch.object(build.subprocess, "run") as run:
+            build.run(["cargo", "check", "--locked", "-v"], {})
+        self.assertEqual(run.call_args.args[0], ["cargo", "check", "--locked", "-v"])
+
+        with patch.object(build.subprocess, "run") as run:
+            build.run(["cargo", "nextest", "run", "--no-run", "-p", "foo"], {})
+        self.assertEqual(run.call_args.args[0], ["cargo", "nextest", "run", "--no-run", "-p", "foo", "--cargo-quiet"])
+
+        with patch.object(build, "_run_compact_nextest") as run_nextest:
+            build.run(["cargo", "nextest", "run", "-p", "foo", "--", "bar"], {})
+        self.assertEqual(run_nextest.call_args.args[0], [
+            "cargo", "nextest", "run", "-p", "foo",
+            "--cargo-quiet", "--status-level", "fail",
+            "--final-status-level", "fail", "--show-progress=none",
+            "--", "bar",
+        ])
+
+        for override_args, override_env in [
+            (["cargo", "nextest", "run", "--status-level", "pass"], {}),
+            (["cargo", "nextest", "run", "--no-capture"], {}),
+            (["cargo", "nextest", "run", "-p", "foo"], {"NEXTEST_STATUS_LEVEL": "pass"}),
+        ]:
+            with self.subTest(args=override_args, env=override_env):
+                with patch.object(build.subprocess, "run") as run:
+                    build.run(override_args, override_env)
+                self.assertEqual(run.call_args.args[0], override_args)
+
+        with patch.object(build, "_run_compact_cargo_test") as run_test:
+            build.run(["cargo", "test", "-p", "foo", "--", "filter"], {})
+        self.assertEqual(run_test.call_args.args[0], ["cargo", "test", "-p", "foo", "-q", "--", "filter"])
+
+        for override_args in (
+            ["cargo", "test", "-p", "foo", "--", "--nocapture"],
+            ["cargo", "test", "-p", "foo", "--", "--list"],
+            ["cargo", "test", "-p", "foo", "-v"],
+        ):
+            with self.subTest(args=override_args):
+                with patch.object(build.subprocess, "run") as run:
+                    build.run(override_args, {})
+                self.assertEqual(run.call_args.args[0], override_args)
+
+    def test_compact_nextest_stream_summarizes_pass_and_preserves_failures(self):
+        script = (
+            "import sys\n"
+            "sys.stderr.write(sys.argv[1])\n"
+            "sys.exit(int(sys.argv[2]))\n"
+        )
+        passing = (
+            "warning: unused helper\n"
+            "────────────\n"
+            " Nextest run ID abc with nextest profile: local\n"
+            "    Starting 30 tests across 1 binary\n"
+            "────────────\n"
+            "     Summary [   0.112s] 30 tests run: 30 passed, 0 skipped\n"
+        )
+        buf = io.StringIO()
+        with patch.object(sys, "stderr", buf):
+            build._run_compact_nextest([sys.executable, "-c", script, passing, "0"], os.environ)
+        self.assertEqual(
+            buf.getvalue(),
+            "warning: unused helper\nSummary [   0.112s] 30 tests run: 30 passed, 0 skipped\n",
+        )
+
+        failing = (
+            "────────────\n"
+            " Nextest run ID abc with nextest profile: local\n"
+            "    Starting 2 tests across 1 binary\n"
+            "        FAIL [   0.004s] pkg tests::boom\n"
+            "  stdout ───\n"
+            "    ────────────\n"
+            "     Nextest run ID nested-inside-failure\n"
+            "    actionable diagnostic\n"
+            "────────────\n"
+            "     Summary [   0.005s] 2 tests run: 1 passed, 1 failed, 0 skipped\n"
+        )
+        buf = io.StringIO()
+        with patch.object(sys, "stderr", buf):
+            with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                build._run_compact_nextest([sys.executable, "-c", script, failing, "100"], os.environ)
+        self.assertEqual(ctx.exception.returncode, 100)
+        self.assertIn("FAIL [   0.004s] pkg tests::boom", buf.getvalue())
+        self.assertIn("Nextest run ID nested-inside-failure", buf.getvalue())
+        self.assertIn("actionable diagnostic", buf.getvalue())
+        self.assertNotIn("Nextest run ID abc", buf.getvalue())
+
+    def test_compact_cargo_test_stream_summarizes_pass_and_preserves_failures(self):
+        script = (
+            "import sys\n"
+            "sys.stdout.write(sys.argv[1])\n"
+            "sys.exit(int(sys.argv[2]))\n"
+        )
+        passing = (
+            "\nrunning 3 tests\n..i\n"
+            "test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 5 filtered out; finished in 0.12s\n"
+            "\nrunning 1 test\n.\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s\n"
+        )
+        buf = io.StringIO()
+        with patch.object(sys, "stdout", buf):
+            build._run_compact_cargo_test([sys.executable, "-c", script, passing, "0"], os.environ)
+        self.assertEqual(buf.getvalue(), "Rust tests: 3 passed, 1 ignored, 5 filtered out [0.15s]\n")
+
+        failing = (
+            "\nrunning 2 tests\n. 1/2\n"
+            "tests::fail_one --- FAILED\n\n"
+            "failures:\n\n"
+            "---- tests::fail_one stdout ----\n"
+            "running 1 test\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+            "assertion failed\n\n"
+            "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        )
+        buf = io.StringIO()
+        with patch.object(sys, "stdout", buf):
+            with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                build._run_compact_cargo_test([sys.executable, "-c", script, failing, "101"], os.environ)
+        self.assertEqual(ctx.exception.returncode, 101)
+        self.assertIn("tests::fail_one --- FAILED", buf.getvalue())
+        self.assertIn("running 1 test\ntest result: ok. 1 passed", buf.getvalue())
+        self.assertIn("assertion failed", buf.getvalue())
+        self.assertNotIn("running 2 tests", buf.getvalue())
 
 
 class NativeRunnerTests(unittest.TestCase):

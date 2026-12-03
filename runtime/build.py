@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,35 @@ CODEX = Path(__file__).resolve().parent.parent
 RUST = CODEX / "codex-rs"
 STAGED_IDENTITY_FILE = ".staged-identity"
 STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8", "runtime/build.py")
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_NEXTEST_RULE_RE = re.compile(r"^─{4,}$")
+_NEXTEST_STARTING_RE = re.compile(r"^\s+Starting \d+ tests? across \d+ binar")
+_NEXTEST_SUMMARY_RE = re.compile(r"^\s+Summary \[")
+_NEXTEST_FAILURE_RE = re.compile(
+    r"^\s+(?:FAIL|TIMEOUT|LEAK|EXECFAIL) \[|^\s+(?:stdout|stderr) ─|^  Cancelling "
+)
+_NEXTEST_OUTPUT_FLAGS = frozenset({
+    "-v", "--verbose", "--cargo-verbose", "--no-capture", "--nocapture",
+    "--status-level", "--final-status-level", "--show-progress",
+    "--success-output", "--failure-output", "--list", "-h", "--help",
+})
+_NEXTEST_OUTPUT_ENV = (
+    "NEXTEST_STATUS_LEVEL",
+    "NEXTEST_FINAL_STATUS_LEVEL",
+    "NEXTEST_SHOW_PROGRESS",
+    "NEXTEST_SUCCESS_OUTPUT",
+    "NEXTEST_VERBOSE",
+)
+_CARGO_VERBOSE_FLAGS = frozenset({"-v", "-vv", "--verbose", "--message-format", "-h", "--help"})
+_CARGO_QUIET_FLAGS = frozenset({"-q", "--quiet"})
+_HARNESS_RAW_FLAGS = frozenset({"--nocapture", "--show-output", "--list", "--format", "-h", "--help"})
+_CARGO_TEST_RUNNING_RE = re.compile(r"^running (\d+) tests?$")
+_CARGO_TEST_DOTS_RE = re.compile(r"^[.i]+(?: \d+/\d+)?$")
+_CARGO_TEST_RESULT_OK_RE = re.compile(
+    r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; (\d+) measured; (\d+) filtered out; finished in ([0-9.]+)s$"
+)
+_CARGO_TEST_FAIL_START_RE = re.compile(r"^(?:failures:|.+ --- FAILED|test result: FAILED\.)")
 
 
 def staging_identity(profile: str, target: str, output: Path, staged_names: set[str]) -> str:
@@ -57,6 +87,116 @@ def _nextest_substring(pattern: str) -> str:
     return f"test(~{escaped})"
 
 
+def _has_flag(args, flags) -> bool:
+    return any(arg in flags or arg.split("=", 1)[0] in flags for arg in args)
+
+
+def is_compact(env) -> bool:
+    """Compact test and build noise locally unless raw output is requested."""
+    rtk = env.get("RTK")
+    if rtk is not None:
+        return rtk != ""
+    return not env.get("CI")
+
+
+def _run_compact_nextest(args, env):
+    in_failure = False
+    seen_starting = False
+    emitted = False
+    buffered = []
+    with subprocess.Popen(
+        args, cwd=RUST, env=env, stderr=subprocess.PIPE, text=True, errors="replace"
+    ) as process:
+        assert process.stderr is not None
+        for line in process.stderr:
+            if in_failure:
+                sys.stderr.write(line)
+                sys.stderr.flush()
+                emitted = True
+                continue
+            plain = _ANSI_RE.sub("", line)
+            stripped = plain.rstrip("\r\n")
+            if _NEXTEST_FAILURE_RE.match(plain):
+                in_failure = True
+                sys.stderr.write(line)
+                sys.stderr.flush()
+                emitted = True
+            elif _NEXTEST_RULE_RE.match(stripped) or plain.startswith(" Nextest run ID "):
+                buffered.append(line)
+            elif not seen_starting and _NEXTEST_STARTING_RE.match(plain):
+                seen_starting = True
+                buffered.append(line)
+            elif _NEXTEST_SUMMARY_RE.match(plain):
+                sys.stderr.write(line.lstrip())
+                sys.stderr.flush()
+                emitted = True
+            else:
+                sys.stderr.write(line)
+                sys.stderr.flush()
+                emitted = True
+        rc = process.wait()
+    if rc != 0:
+        if not emitted and buffered:
+            sys.stderr.writelines(buffered)
+            sys.stderr.flush()
+        raise subprocess.CalledProcessError(rc, args)
+
+
+def _run_compact_cargo_test(args, env):
+    in_failure = False
+    emitted = False
+    buffered = []
+    suites = 0
+    passed = 0
+    ignored = 0
+    filtered = 0
+    elapsed = 0.0
+    with subprocess.Popen(
+        args, cwd=RUST, env=env, stdout=subprocess.PIPE, text=True, errors="replace"
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            if in_failure:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                emitted = True
+                continue
+            plain = _ANSI_RE.sub("", line)
+            stripped = plain.rstrip("\r\n")
+            if _CARGO_TEST_FAIL_START_RE.match(stripped):
+                in_failure = True
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                emitted = True
+            elif stripped == "" or _CARGO_TEST_RUNNING_RE.match(stripped) or _CARGO_TEST_DOTS_RE.match(stripped):
+                buffered.append(line)
+            elif match := _CARGO_TEST_RESULT_OK_RE.match(stripped):
+                buffered.append(line)
+                suites += 1
+                passed += int(match.group(1))
+                ignored += int(match.group(2))
+                filtered += int(match.group(4))
+                elapsed += float(match.group(5))
+            else:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                emitted = True
+        rc = process.wait()
+    if rc != 0:
+        if not emitted and buffered:
+            sys.stdout.writelines(buffered)
+            sys.stdout.flush()
+        raise subprocess.CalledProcessError(rc, args)
+    if suites > 0 and not in_failure:
+        parts = [f"{passed} passed"]
+        if ignored:
+            parts.append(f"{ignored} ignored")
+        if filtered:
+            parts.append(f"{filtered} filtered out")
+        sys.stdout.write(f"Rust tests: {', '.join(parts)} [{elapsed:.2f}s]\n")
+        sys.stdout.flush()
+
+
 def run(args, env, *, runner_config=None, extra_configs=()):
     args = list(args)
     env = dict(env)
@@ -92,9 +232,46 @@ def run(args, env, *, runner_config=None, extra_configs=()):
             has_local_config = any(arg == "--config" or arg.startswith("--config=") for arg in args[2:separator])
             config_options = options if has_local_config or args[1] == "nextest" else global_options
             config_options.extend(["--config", f"{cfg_key}={rendered}"])
+    compact_mode = None
+    if is_compact(env) and args[:1] == ["cargo"]:
+        if args[:3] == ["cargo", "nextest", "run"]:
+            sub_opts = args[3:separator]
+            if "--no-run" in sub_opts:
+                if not _has_flag(sub_opts, {"--cargo-quiet", "--cargo-verbose", "-v", "--verbose", "-h", "--help"}):
+                    options.append("--cargo-quiet")
+            elif not _has_flag(sub_opts, _NEXTEST_OUTPUT_FLAGS) and not any(
+                env.get(key) for key in _NEXTEST_OUTPUT_ENV
+            ):
+                if not _has_flag(sub_opts, {"--cargo-quiet"}):
+                    options.append("--cargo-quiet")
+                options.extend([
+                    "--status-level", "fail",
+                    "--final-status-level", "fail",
+                    "--show-progress=none",
+                ])
+                compact_mode = "nextest"
+        elif args[:2] == ["cargo", "test"] and runner_config is None:
+            cargo_opts = args[2:separator]
+            harness_opts = args[separator + 1:]
+            if "--no-run" in cargo_opts:
+                if not _has_flag(cargo_opts, _CARGO_VERBOSE_FLAGS | _CARGO_QUIET_FLAGS):
+                    options.append("-q")
+            elif not _has_flag(cargo_opts, _CARGO_VERBOSE_FLAGS) and not _has_flag(harness_opts, _HARNESS_RAW_FLAGS):
+                if not _has_flag(cargo_opts, _CARGO_QUIET_FLAGS) and not _has_flag(harness_opts, _CARGO_QUIET_FLAGS):
+                    options.append("-q")
+                compact_mode = "cargo_test"
+        elif args[:2] in (["cargo", "check"], ["cargo", "build"]):
+            cargo_opts = args[2:separator]
+            if not _has_flag(cargo_opts, _CARGO_VERBOSE_FLAGS | _CARGO_QUIET_FLAGS):
+                options.append("-q")
     args[separator:separator] = options
     args[1:1] = global_options
-    subprocess.run(args, cwd=RUST, env=env, check=True)
+    if compact_mode == "nextest":
+        _run_compact_nextest(args, env)
+    elif compact_mode == "cargo_test":
+        _run_compact_cargo_test(args, env)
+    else:
+        subprocess.run(args, cwd=RUST, env=env, check=True)
 
 
 def main():
@@ -188,7 +365,7 @@ def main():
         return
     env = dict(os.environ)
     metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        ["cargo", "metadata", "-q", "--locked", "--no-deps", "--format-version", "1"],
         cwd=RUST, env=env, text=True,
     ))
     if batches:
@@ -243,7 +420,9 @@ def main():
             arg == "--target-dir" or arg.startswith("--target-dir=")
             for arg in nextest_args
         )
-        cmd = ["cargo", "nextest", "run", "--no-fail-fast"]
+        cmd = ["cargo", "nextest", "run"]
+        if not _has_flag(nextest_args, {"--no-run", "--fail-fast", "--no-fail-fast"}):
+            cmd.append("--no-fail-fast")
         if not has_profile:
             cmd.extend(["--cargo-profile", profile])
         if not has_target_dir:

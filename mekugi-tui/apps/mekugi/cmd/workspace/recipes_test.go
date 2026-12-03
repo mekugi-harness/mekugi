@@ -117,6 +117,121 @@ func TestFailure(t *testing.T) {
 	}
 }
 
+func TestJustWebUICheckOutput(t *testing.T) {
+	recipes := installJustFixture(t)
+	t.Chdir(t.TempDir())
+	writeWorkspaceSource(t, "justfile", recipes)
+	writeWorkspaceSource(t, "mekugi-webui/app/package.json", "{}\n")
+	bin := t.TempDir()
+	for name, script := range map[string]string{
+		"rtk": "echo 'unexpected RTK filtering' >&2; exit 99\n",
+		"bun": `case "$*" in
+"install --frozen-lockfile --no-progress --no-summary")
+    exit 0
+    ;;
+"run --silent test")
+    if [ "${FAKE_BUN_FAIL-}" = "test" ]; then
+        printf '(fail) broken render\nactionable webui failure\n' >&2
+        exit 1
+    fi
+    printf 'bun test v1.4.5\n\n 161 pass\n 0 fail\nRan 161 tests across 16 files. [1.23s]\n'
+    ;;
+"test")
+    if [ "${FAKE_BUN_FAIL-}" = "test" ]; then
+        printf '(fail) broken render\nactionable webui failure\n' >&2
+        exit 1
+    fi
+    printf 'bun test v1.4.5\n(pass) noisy passing test\n 161 pass\n 0 fail\nRan 161 tests across 16 files. [1.23s]\n'
+    ;;
+"run --silent check")
+    if [ "${FAKE_BUN_WARN-}" = "1" ]; then
+        printf 'svelte-check found 0 errors and 2 warnings\nwarn: unused css\n'
+        exit 0
+    fi
+    printf '✓ No type errors\nsvelte-check found 0 errors and 0 warnings\n'
+    ;;
+"run --silent lint")
+    if [ "${FAKE_BUN_FAIL-}" = "lint" ]; then
+        printf 'src/App.svelte:1:1 lint violation\n' >&2
+        exit 1
+    fi
+    printf 'Found 0 warnings and 0 errors.\n'
+    ;;
+"run --silent format:check")
+    printf 'All matched files use the correct format.\n'
+    ;;
+*)
+    printf 'unexpected bun args: %s\n' "$*" >&2
+    exit 97
+    ;;
+esac
+`,
+	} {
+		path := filepath.Join(bin, name)
+		writeWorkspaceSource(t, path, "#!/bin/sh\n"+script)
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	t.Run("compact pass", func(t *testing.T) {
+		t.Setenv("RTK", "rtk")
+		output, err := exec.Command("just", "webui-check").CombinedOutput()
+		if err != nil {
+			t.Fatalf("webui-check failed: %v\n%s", err, output)
+		}
+		if string(output) != "WebUI: 161 passed across 16 files. [1.23s]\n" {
+			t.Fatalf("unexpected compact output: %q", output)
+		}
+	})
+
+	t.Run("raw pass", func(t *testing.T) {
+		t.Setenv("RTK", "")
+		output, err := exec.Command("just", "webui-check").CombinedOutput()
+		if err != nil {
+			t.Fatalf("raw webui-check failed: %v\n%s", err, output)
+		}
+		if !bytes.Contains(output, []byte("(pass) noisy passing test")) ||
+			!bytes.Contains(output, []byte("Found 0 warnings and 0 errors.")) {
+			t.Fatalf("expected raw output, got:\n%s", output)
+		}
+	})
+
+	t.Run("compact preserves svelte-check warnings", func(t *testing.T) {
+		t.Setenv("RTK", "rtk")
+		t.Setenv("FAKE_BUN_WARN", "1")
+		output, err := exec.Command("just", "webui-check").CombinedOutput()
+		if err != nil {
+			t.Fatalf("webui-check failed: %v\n%s", err, output)
+		}
+		if !bytes.Contains(output, []byte("warn: unused css")) ||
+			!bytes.Contains(output, []byte("WebUI: 161 passed across 16 files. [1.23s]")) {
+			t.Fatalf("expected warning + summary, got:\n%s", output)
+		}
+	})
+
+	for _, failKind := range []string{"test", "lint"} {
+		for _, rtk := range []string{"rtk", ""} {
+			t.Run("fail/"+failKind+"/RTK="+rtk, func(t *testing.T) {
+				t.Setenv("RTK", rtk)
+				t.Setenv("FAKE_BUN_FAIL", failKind)
+				output, err := exec.Command("just", "webui-check").CombinedOutput()
+				if err == nil {
+					t.Fatalf("expected failure, got success:\n%s", output)
+				}
+				want := "actionable webui failure"
+				if failKind == "lint" {
+					want = "src/App.svelte:1:1 lint violation"
+				}
+				if !bytes.Contains(output, []byte(want)) || bytes.Contains(output, []byte("unexpected RTK")) {
+					t.Fatalf("missing failure diagnostic:\n%s", output)
+				}
+			})
+		}
+	}
+}
+
 func TestJustTestArguments(t *testing.T) {
 	recipes := installJustFixture(t)
 	t.Chdir(t.TempDir())
