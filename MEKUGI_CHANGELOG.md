@@ -111,6 +111,10 @@ git diff rust-v0.173.0 HEAD
   replies through `child_reply_summary`. Plugin discovery is explicit rather
   than advertised automatically in model context. The managed skills catalog
   uses concise base guidance. Code-mode batching lives in the exec description.
+  Bundled prompts require previewed clarification via `request_user_input_async`
+  before editing ambiguous user-visible representations, negative constraints
+  with multiple structural fixes, rejected layouts, or unrequested UI/TUI
+  snapshot diffs, and require final answers to note unguided decisions.
 - Exec guidance directs agents to return command output through the shell
   tools instead of redirecting it to scratch logs, and to summarize it
   without copying it into replies unless requested there.
