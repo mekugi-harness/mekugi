@@ -52,11 +52,12 @@ def staging_identity(profile: str, target: str, output: Path, staged_names: set[
     return digest.hexdigest()
 
 
-def run(args, env):
+def run(args, env, *, runner_config=None):
     args = list(args)
     env = dict(env)
     separator = args.index("--") if "--" in args else len(args)
     options = []
+    global_options = ["--config", runner_config] if runner_config else []
     # sccache hashes CARGO_* variables, even when their values merely restate
     # Cargo configuration. Pass these overrides as options instead.
     target_dir = env.pop("CARGO_TARGET_DIR", None)
@@ -69,8 +70,13 @@ def run(args, env):
     if incremental in {"0", "1"}:
         env.pop("CARGO_INCREMENTAL")
         # This environment override wins over config, including caller --config.
-        options.extend(["--config", f"build.incremental={'true' if incremental == '1' else 'false'}"])
+        # Keep configs on the same side of the subcommand. A config after
+        # it can shadow the host cargo launcher's leading --config options.
+        has_local_config = any(arg == "--config" or arg.startswith("--config=") for arg in args[2:separator])
+        config_options = options if has_local_config or args[1] == "nextest" else global_options
+        config_options.extend(["--config", f"build.incremental={'true' if incremental == '1' else 'false'}"])
     args[separator:separator] = options
+    args[1:1] = global_options
     subprocess.run(args, cwd=RUST, env=env, check=True)
 
 
@@ -81,6 +87,11 @@ def main():
     parser.add_argument("--output", type=Path, default=CODEX / "bin/native")
     parser.add_argument("--archive", type=Path, default=CODEX / "bin/mekugi-native.tar.gz")
     parser.add_argument("--test-filter", help="run matching app-server integration tests against the staged runtime")
+    for kind, selector in (("lib", "PACKAGE"), ("bin", "PACKAGE:BINARY"), ("integration", "PACKAGE:TEST")):
+        parser.add_argument(
+            f"--{kind}-test", action="append", default=[], metavar=f"{selector}[=FILTER]",
+            help=f"stage the runtime and run the selected {kind} tests; repeat to add selections",
+        )
     parser.add_argument(
         "--reuse-staged",
         action="store_true",
@@ -96,6 +107,16 @@ def main():
         args.action != "test" or cargo_args or not args.test_filter or args.test_filter.startswith("-")
     ):
         parser.error("--test-filter requires a test name or substring for test without Cargo selectors")
+    batches = {}
+    for kind, selections in (("lib", args.lib_test), ("bin", args.bin_test), ("test", args.integration_test)):
+        for selection in selections:
+            target_spec, _, pattern = selection.partition("=")
+            package, colon, name = target_spec.partition(":")
+            if not package or (kind == "lib" and colon) or (kind != "lib" and not name):
+                parser.error(f"invalid test selection: {selection!r}")
+            batches.setdefault((kind, name), {}).setdefault(package, []).append(pattern)
+    if batches and (args.action != "test" or args.test_filter is not None or separator < len(argv)):
+        parser.error("batch selections require test without --test-filter or trailing Cargo selectors")
     if args.reuse_staged and args.action != "package":
         parser.error("--reuse-staged is supported only by package")
     profile = args.profile or ("dev-small" if args.action in {"check", "test"} else "release")
@@ -136,6 +157,21 @@ def main():
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=RUST, env=env, text=True,
     ))
+    if batches:
+        targets = {}
+        library_kinds = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+        for package in metadata["packages"]:
+            available = set()
+            for target_info in package["targets"]:
+                if library_kinds.intersection(target_info["kind"]):
+                    available.add(("lib", ""))
+                for kind in target_info["kind"]:
+                    available.add((kind, target_info["name"]))
+            targets[package["name"]] = available
+        for selector, filters in batches.items():
+            for package in filters:
+                if selector not in targets.get(package, ()):
+                    parser.error(f"no {selector[0]} target {selector[1]!r} in package {package!r}")
     target_dir = Path(metadata["target_directory"])
     # Cargo's test loader can find a host-local shared OpenSSL that an extracted
     # package cannot. Link its static archives into both runtime executables.
@@ -177,7 +213,7 @@ def main():
     for package, _ in binaries:
         packages.extend(["-p", package])
     suite_targets = []
-    if args.action == "test":
+    if args.action == "test" and not batches:
         packages.extend(["-p", subprocess_test_package])
         suite_targets.extend(["--test", "subprocess"])
         if args.test_filter is not None:
@@ -186,7 +222,10 @@ def main():
     cargo = ["cargo", "build", *selection]
     for _, binary in binaries:
         cargo.extend(["--bin", binary])
-    if args.action == "test":
+    batch_needs_exec_server = any(
+        kind == "test" and subprocess_test_package in packages for (kind, _), packages in batches.items()
+    )
+    if args.action == "test" and (not batches or batch_needs_exec_server):
         # The subprocess suite starts a separate WebSocket exec-server fixture.
         # It belongs to codex-app-server but is not part of the shipped runtime.
         cargo.extend(["--bin", "exec-server"])
@@ -204,6 +243,22 @@ def main():
         stamp_path.write_text(staging_identity(profile, target, output, staged_names) + "\n")
     except (OSError, subprocess.CalledProcessError):
         stamp_path.unlink(missing_ok=True)
+    if batches:
+        # Cargo applies target selectors to every selected package. Group by
+        # selector so e.g. --test all never spills into a library-only package.
+        dispatcher = [sys.executable, str(Path(__file__).resolve()), "run-test-harness"]
+        runner = f"target.{target}.runner={json.dumps(dispatcher, ensure_ascii=False)}"
+        runtime_env = {
+            f"CARGO_BIN_EXE_{binary}": str(output / binary) for _, binary in binaries
+        }
+        if batch_needs_exec_server:
+            runtime_env["CARGO_BIN_EXE_exec-server"] = str(target_dir / profile_dir / "exec-server")
+        for (kind, name), filters in batches.items():
+            packages = [arg for package in filters for arg in ("-p", package)]
+            selector = [f"--{kind}", name] if name else ["--lib"]
+            run(["cargo", "test", "--locked", "--profile", profile, *packages, *selector,
+                 "--", json.dumps(filters), json.dumps(runtime_env)], env, runner_config=runner)
+        return
     if args.action == "test":
         use_nextest = shutil.which("cargo-nextest") is not None
         test_cmd = (
@@ -282,8 +337,18 @@ def package_archive(archive: Path, output: Path, binaries, is_linux: bool):
     print(archive)
 
 
+def run_test_harness(harness: str, filters: str, runtime_env: str):
+    patterns = json.loads(filters)[os.environ["CARGO_PKG_NAME"]]
+    os.environ.update(json.loads(runtime_env))
+    selected = [] if "" in patterns else list(dict.fromkeys(patterns))
+    os.execv(harness, [harness, "--", *selected] if selected else [harness])
+
+
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:2] == ["run-test-harness"]:
+            run_test_harness(*sys.argv[2:])
+        else:
+            main()
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

@@ -153,6 +153,10 @@ just test-native -- -p codex-core --lib -- <test_filter>
 ```
 
 Select the affected crate and test target. A name filter limits execution, not compilation.
+When tests also need staged runtime binaries, use one `just test-native`
+batch. Repeat `--lib-test PACKAGE[=FILTER]`, `--bin-test PACKAGE:BIN[=FILTER]`,
+or `--integration-test PACKAGE:TEST[=FILTER]`. Keep Cargo's configured
+compiler wrapper; clearing `RUSTC_WRAPPER` bypasses its cache and recovery.
 These recipes prepare pinned V8, clear inherited shell instrumentation and set the test stack;
 do not replace them with unprepared raw Cargo commands. Keep the profile stable. Use the
 configured target directory and incremental setting, including in worktrees. Do not override

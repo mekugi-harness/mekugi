@@ -38,8 +38,8 @@ class CargoEnvironmentTests(unittest.TestCase):
             "CARGO_TARGET_DIR": "relative-target", "CARGO_INCREMENTAL": "0",
         })
         self.assertEqual(command, [
-            "cargo", "test", "--locked", "--target-dir", "relative-target",
-            "--config", "build.incremental=false", "--", "--target-dir=filter",
+            "cargo", "--config", "build.incremental=false", "test", "--locked",
+            "--target-dir", "relative-target", "--", "--target-dir=filter",
         ])
         self.assertEqual(env, {})
 
@@ -76,6 +76,9 @@ class NativeRunnerTests(unittest.TestCase):
             (rust / "Cargo.toml").write_text('[package]\nname = "runner-test"\nversion = "0.1.0"\nedition = "2021"\n')
             (rust / "src").mkdir()
             (rust / "src/lib.rs").touch()
+            (rust / "src/main.rs").touch()
+            (rust / "tests").mkdir()
+            (rust / "tests/scenario.rs").touch()
             (rust / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "runner-test"\nversion = "0.1.0"\n')
             cargo_home = root / "cargo-home"
             cargo_home.mkdir()
@@ -91,7 +94,11 @@ class NativeRunnerTests(unittest.TestCase):
             targets = ModuleType("codex_package.targets")
             targets.TARGET_SPECS = {"x86_64-unknown-linux-gnu": SimpleNamespace(is_linux=True)}
             v8 = ModuleType("codex_package.v8")
-            environment = {"PATH": os.environ["PATH"], "CARGO_HOME": str(cargo_home), "BASH_ENV": "hook", "MEKUGI_EXEC_TRACK": "1"}
+            # Exercise Cargo, not the developer's checkout-specific cargo launcher.
+            cargo_bin = Path(build.subprocess.check_output(
+                ["rustup", "which", "cargo"], cwd=build.RUST, text=True,
+            ).strip()).parent
+            environment = {"PATH": str(cargo_bin) + os.pathsep + os.environ["PATH"], "CARGO_HOME": str(cargo_home), "BASH_ENV": "hook", "MEKUGI_EXEC_TRACK": "1"}
             if target_env is not None:
                 environment["CARGO_TARGET_DIR"] = target_env
             if stack is not None:
@@ -152,9 +159,29 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(copies, 0)
         self.assertFalse(output)
 
+    def test_runtime_and_filtered_libraries_batch(self):
+        calls, copies, _ = self.run_action(
+            "test", "--lib-test", "runner-test=one", "--lib-test", "runner-test=two",
+            "--integration-test", "runner-test:scenario=integration",
+            "--bin-test", "runner-test:runner-test",
+        )
+        self.assertEqual(copies, 4)
+        stage, *tests = (call.args[0] for call in calls)
+        self.assertNotIn("--test", stage)
+        self.assertNotIn("exec-server", stage)
+        self.assertEqual([
+            (cmd[cmd.index("-p"):cmd.index("--")], json.loads(cmd[-2])) for cmd in tests
+        ], [
+            (["-p", "runner-test", "--lib"], {"runner-test": ["one", "two"]}),
+            (["-p", "runner-test", "--bin", "runner-test"], {"runner-test": [""]}),
+            (["-p", "runner-test", "--test", "scenario"], {"runner-test": ["integration"]}),
+        ])
+
     def test_check_uses_metadata_only_command_without_packaging(self):
         for args, selectors in [
-            ([], ["-p", "codex-app-server", "-p", "codex-app-server-subprocess-tests", "--tests"]),
+            ([], ["-p", "codex-app-server", "-p", "codex-app-server-subprocess-tests",
+                  "-p", "codex-core", "-p", "codex-models-manager", "-p", "codex-prompts",
+                  "-p", "codex-features", "--tests"]),
             (["--", "-p", "codex-core", "--tests"], ["-p", "codex-core", "--tests"]),
         ]:
             with self.subTest(args=args):
@@ -175,8 +202,10 @@ class NativeRunnerTests(unittest.TestCase):
                                      "--bin", "exec-server", "--test", "subprocess"])
         self.assertEqual(calls[1].args[0], ["cargo", "test", *selection, "--bin", "mekugi-app-server"])
         self.assertEqual(copies, 4)
-        self.assertEqual(len(calls), 3)
-        run_suite, suite_env = calls[2].args
+        lib_suite = next(call for call in calls if "--lib" in call.args[0])
+        self.assertEqual(lib_suite.args[0][-7:], ["-p", "codex-models-manager", "-p", "codex-features", "-p", "codex-prompts", "--lib"])
+        run_suite, suite_env = next(call.args for call in calls
+                                   if call.args[0][1] == "test" and "--test" in call.args[0])
         self.assertEqual(run_suite, ["cargo", "test", *selection, "--test", "subprocess"])
         for name in ("mekugi-app-server", "codex-code-mode-host"):
             key = f"CARGO_BIN_EXE_{name}"
@@ -210,9 +239,9 @@ class NativeRunnerTests(unittest.TestCase):
                           "--locked", "--cargo-profile", "dev-small", "--target-dir"]
         selection = [*nextest_prefix, str(output.parent / "shared-target"), *packages]
         self.assertEqual(copies, 4)
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[1].args[0], [*selection, "--bin", "mekugi-app-server"])
-        self.assertEqual(calls[2].args[0], [*selection, "--test", "subprocess"])
+        commands = [call.args[0] for call in calls]
+        self.assertIn([*selection, "--bin", "mekugi-app-server"], commands)
+        self.assertIn([*selection, "--test", "subprocess"], commands)
 
         filtered_calls, _, output = self.run_action(
             "test", "--test-filter", "websocket", target_env="other-target", nextest=True,

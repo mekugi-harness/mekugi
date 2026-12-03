@@ -164,6 +164,23 @@ just check-native -- -p codex-core --tests
 just test-native -- -p codex-core --lib -- capture_delivery
 ```
 
+To stage the runtime and run workspace test harnesses in one batch, select each
+library, named binary, or named integration target:
+
+```sh
+just test-native --lib-test codex-change-history \
+  --lib-test codex-app-server=changes_read \
+  --bin-test codex-app-server:mekugi-app-server \
+  --integration-test codex-app-server-subprocess-tests:subprocess=command_exec
+```
+
+The runner stages the binaries first, then runs Cargo once per target selector
+(e.g. all selected libraries together), sequentially in the same profile and
+target directory. Filters are literal test-name substrings. Repeat a target
+to match any of its filters; omit its filter to run the whole harness.
+Cargo starts each native harness with its package's test environment.
+For raw Cargo selectors, use the separate `--` form.
+
 To run matching app-server integration cases with the freshly staged server and
 code-mode host, use a test name or substring instead of Cargo selectors. The
 filter applies to both the subprocess and broader app-server integration suites:
