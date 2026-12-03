@@ -207,6 +207,46 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
 }
 
 #[test]
+fn projects_legacy_foreign_mail_without_its_source_body() {
+    let actor = ThreadId::new();
+    let attribution = serde_json::json!({"actorId": actor, "agentPath": "/root"});
+    let acquired =
+        codex_protocol::source_frame::envelope("\nSource \"@note\":\nsecret", &[(17, 23)]);
+    let mut mail = InterAgentCommunication::new(
+        AgentPath::root(),
+        AgentPath::root(),
+        Vec::new(),
+        format!(
+            "Foreign sender: {attribution}\nRead @note\n\nReloaded context (tool output). Already read.\n{acquired}"
+        ),
+        /*trigger_turn*/ false,
+    );
+    mail.id = Some(ResponseItemId::with_suffix("amsg", "legacy"));
+    let mut item = mail.to_model_input_item();
+    item.set_turn_id_if_missing("recipient-turn");
+    assert_eq!(
+        ThreadItem::from_delivered_agent_mail(&item, None),
+        Some((
+            "recipient-turn",
+            ThreadItem::untimed(ThreadItemPayload::AgentMail {
+                id: "amsg_legacy".to_owned(),
+                kind: AgentMailKind::Message,
+                sender: actor.to_string(),
+                recipient: "/root".to_owned(),
+                text: "Read @note".to_owned(),
+                source_receipts: vec![codex_protocol::source_frame::SourceReceipt {
+                    reference: "@note".to_owned(),
+                    diagnostic: None,
+                }],
+                completion_activity_id: None,
+                summary: None,
+                details: None,
+            })
+        ))
+    );
+}
+
+#[test]
 fn projects_authored_assignment_without_model_source_expansion() {
     let mut message = InterAgentCommunication::new(
         AgentPath::root(),

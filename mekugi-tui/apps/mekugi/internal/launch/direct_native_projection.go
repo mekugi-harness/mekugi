@@ -1349,11 +1349,14 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		refreshProjectedValues(rec)
 	case "agentMail":
 		rec.completionActivityID = decodeJSONString(fields["completionActivityId"])
-		sender := decodeJSONString(fields["sender"])
+		sender := c.agentEndpointLocked(decodeJSONString(fields["sender"]))
 		rec.entry.Agent = sender
 		rec.entry.Delivered = true
 		rec.entry.Text = decodeJSONString(fields["text"])
 		recipient := decodeJSONString(fields["recipient"])
+		if threadID == c.sideThread && recipient == "/root" {
+			recipient = sessionpresentation.SideCaller
+		}
 		if kind == "assignment" {
 			rec.entry.Assignment = rec.entry.Text != ""
 			rec.entry.AssignmentTo = recipient

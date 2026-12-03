@@ -26,6 +26,13 @@ pub enum AgentMailKind {
     Interrupted,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForeignSender {
+    actor_id: codex_protocol::ThreadId,
+    agent_path: String,
+}
+
 impl ThreadItem {
     /// Renders turn-scoped plaintext consumed by the recipient. Outgoing mail
     /// accepted by the send tool has no receiving turn metadata.
@@ -51,34 +58,59 @@ impl ThreadItem {
         else {
             return None;
         };
-        let (text, acquired) = metadata
-            .and_then(|metadata| text.split_at_checked(metadata.authored_content_len?))
-            .unwrap_or((text, ""));
-        let outcome = metadata.and_then(|metadata| metadata.outcome.as_ref());
-        let (kind, envelope) = text.strip_prefix("Message Type: ")?.split_once('\n')?;
-        let kind = match kind {
-            "MESSAGE" if attachments.is_empty() => AgentMailKind::Message,
-            "NEW_TASK" if attachments.is_empty() => AgentMailKind::Assignment,
-            "FINAL_ANSWER"
-                if attachments
-                    .iter()
-                    .all(|part| matches!(part, AgentMessageInputContent::InputText { .. })) =>
-            {
-                match outcome {
-                    Some(AgentMailOutcome::Failed) => AgentMailKind::Failed,
-                    Some(AgentMailOutcome::Interrupted) => AgentMailKind::Interrupted,
-                    Some(AgentMailOutcome::Completed { .. }) | None => AgentMailKind::Reply,
-                }
-            }
-            _ => return None,
+        let authored_len = metadata.and_then(|metadata| metadata.authored_content_len);
+        let (text, acquired) = match authored_len {
+            Some(len) => text.split_at_checked(len)?,
+            None => (text.as_str(), ""),
         };
-        // Endpoint identities come from the typed mail, never its text.
-        let body = envelope
-            .strip_prefix("Task name: ")?
-            .strip_prefix(recipient)?
-            .strip_prefix("\nSender: ")?
-            .strip_prefix(author)?
-            .strip_prefix("\nPayload:\n")?;
+        let outcome = metadata.and_then(|metadata| metadata.outcome.as_ref());
+        let (kind, sender, body, acquired) =
+            if let Some(foreign) = text.strip_prefix("Foreign sender: ") {
+                if !attachments.is_empty() {
+                    return None;
+                }
+                let (header, body) = foreign.split_once('\n')?;
+                let sender: ForeignSender = serde_json::from_str(header).ok()?;
+                if sender.agent_path != *author {
+                    return None;
+                }
+                let (body, acquired) = if authored_len.is_some() {
+                    (body, acquired)
+                } else {
+                    codex_protocol::source_frame::split_appended_sources(body)
+                };
+                (
+                    AgentMailKind::Message,
+                    sender.actor_id.to_string(),
+                    body,
+                    acquired,
+                )
+            } else {
+                let (kind, envelope) = text.strip_prefix("Message Type: ")?.split_once('\n')?;
+                let kind = match kind {
+                    "MESSAGE" if attachments.is_empty() => AgentMailKind::Message,
+                    "NEW_TASK" if attachments.is_empty() => AgentMailKind::Assignment,
+                    "FINAL_ANSWER"
+                        if attachments.iter().all(|part| {
+                            matches!(part, AgentMessageInputContent::InputText { .. })
+                        }) =>
+                    {
+                        match outcome {
+                            Some(AgentMailOutcome::Failed) => AgentMailKind::Failed,
+                            Some(AgentMailOutcome::Interrupted) => AgentMailKind::Interrupted,
+                            Some(AgentMailOutcome::Completed { .. }) | None => AgentMailKind::Reply,
+                        }
+                    }
+                    _ => return None,
+                };
+                let body = envelope
+                    .strip_prefix("Task name: ")?
+                    .strip_prefix(recipient)?
+                    .strip_prefix("\nSender: ")?
+                    .strip_prefix(author)?
+                    .strip_prefix("\nPayload:\n")?;
+                (kind, author.clone(), body, acquired)
+            };
         let completion_activity_id = match (kind, outcome) {
             (AgentMailKind::Reply, Some(AgentMailOutcome::Completed { activity_id })) => {
                 Some(activity_id.clone())
@@ -114,7 +146,7 @@ impl ThreadItem {
                     kind,
                     completion_activity_id,
                     source_receipts,
-                    sender: author.clone(),
+                    sender,
                     recipient: recipient.clone(),
                     text: body.to_owned(),
                     summary,

@@ -295,8 +295,17 @@ func (v *View) Visible(entry activitypresentation.Entry) bool {
 			return false
 		}
 	}
-	if v.Conversation && (!v.ChildrenOnly || entry.Delivered) {
-		return true // The local transcript owns deliveries, including those from Main.
+	if v.Conversation {
+		if !v.ChildrenOnly || entry.Delivered {
+			return true
+		}
+		// Sent mail is grouped by its peer, but belongs in the sender's transcript.
+		if len(entry.Values) > 0 && entry.Values[0].Kind == "message" {
+			from, _ := entry.Values[0].Endpoints(v.Display.MainCaller)
+			if from == v.displayedCaller() {
+				return true
+			}
+		}
 	}
 	if v.ChildrenOnly && entry.Agent == "/root" {
 		return false

@@ -59,6 +59,26 @@ pub fn project(text: &str, mut project_body: impl FnMut(&str, &str) -> String) -
     Some(result)
 }
 
+/// Older foreign mail appended a source frame without recording the authored length.
+pub fn split_appended_sources(text: &str) -> (&str, &str) {
+    for (start, _) in text.match_indices(OPEN) {
+        let Some((authored, preamble)) = text[..start].rsplit_once("\n\n") else {
+            continue;
+        };
+        // The single-line preamble was renamed from "Reloaded context" to "Source content".
+        if preamble.is_empty()
+            || preamble.strip_suffix('\n').is_some_and(|line| {
+                !line.contains('\n')
+                    && (line.starts_with("Reloaded context (tool output).")
+                        || line.starts_with("Source content (tool output)."))
+            })
+        {
+            return (authored, &text[start..]);
+        }
+    }
+    (text, "")
+}
+
 pub fn contains_envelope(text: &str) -> bool {
     text.find(OPEN)
         .is_some_and(|start| parse(&text[start..]).is_some())

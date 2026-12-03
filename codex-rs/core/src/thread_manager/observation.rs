@@ -276,13 +276,18 @@ impl ForeignAgent {
         let id = self.id();
         let runtime = &self.target.session.services.local_agent_runtime;
         self.while_live(async {
-            let message = runtime.acquire_recipient_message(id, message, &self.cancellation).await?;
+            let expanded = runtime.acquire_recipient_message(id, message, &self.cancellation).await?;
             let recipient = runtime.ensure_agent_known(id)?.agent_path.ok_or(CodexErr::ThreadNotFound(id))?;
             let attribution = serde_json::json!({"rootThreadId":self.origin_root,"actorId":self.actor,
                 "agentPath":self.actor_path,"turnId":turn,"callId":call});
-            let communication = InterAgentCommunication::new(
-                self.actor_path.clone(), recipient, Vec::new(), format!("Foreign sender: {attribution}\n{message}"), false,
+            let mut content = format!("Foreign sender: {attribution}\n");
+            let authored_content_len = content.len() + message.len();
+            content.push_str(&expanded);
+            let mut communication = InterAgentCommunication::new(
+                self.actor_path.clone(), recipient, Vec::new(), content, false,
             );
+            // Retain the authored boundary even when the payload itself quotes a source frame.
+            communication.authored_content_len = Some(authored_content_len);
             runtime.control(self.target.session.session_id()).send_inter_agent_communication(
                 id, communication, AgentCommunicationContext::new(AgentCommunicationKind::Message, self.actor),
                 crate::TurnStartOptions::default(),

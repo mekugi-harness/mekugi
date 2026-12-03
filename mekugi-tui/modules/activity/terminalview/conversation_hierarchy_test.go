@@ -33,7 +33,10 @@ func TestUISnapshotConversationHierarchy(t *testing.T) {
 					}
 					if caller != "/root" && kind != "final" {
 						agent = caller
-					} // Child feed's admitted owner.
+					}
+					if caller == from && kind == "reply" {
+						agent = to // Outgoing native mail groups activity by its peer.
+					}
 					item := presentation.ItemContent{Seq: seq, Agent: agent, Kind: kind, Text: body, Activity: seq + 100, Observed: now.Add(time.Duration(seq) * time.Second), Restored: restored}
 					directed := &presentation.DirectedContent{From: from, To: to, Text: body}
 					switch kind {
