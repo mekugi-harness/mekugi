@@ -581,6 +581,7 @@ export type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 export type { ThreadChangeCatalogState } from "./ThreadChangeCatalogState";
 export type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";
 export type { ThreadChangeOrigin } from "./ThreadChangeOrigin";
+export type { ThreadChangePathEffect } from "./ThreadChangePathEffect";
 export type { ThreadChangesLiveParams } from "./ThreadChangesLiveParams";
 export type { ThreadChangesLiveResponse } from "./ThreadChangesLiveResponse";
 export type { ThreadChangesReadParams } from "./ThreadChangesReadParams";
@@ -632,6 +633,8 @@ export type { ThreadMetadataGitInfoUpdateParams } from "./ThreadMetadataGitInfoU
 export type { ThreadMetadataUpdateParams } from "./ThreadMetadataUpdateParams";
 export type { ThreadMetadataUpdateResponse } from "./ThreadMetadataUpdateResponse";
 export type { ThreadNameUpdatedNotification } from "./ThreadNameUpdatedNotification";
+export type { ThreadPathEffectAction } from "./ThreadPathEffectAction";
+export type { ThreadPathEffectKind } from "./ThreadPathEffectKind";
 export type { ThreadPresetWriteParams } from "./ThreadPresetWriteParams";
 export type { ThreadPresetWriteResponse } from "./ThreadPresetWriteResponse";
 export type { ThreadPresetsListParams } from "./ThreadPresetsListParams";
