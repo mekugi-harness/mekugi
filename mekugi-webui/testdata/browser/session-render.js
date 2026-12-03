@@ -1,0 +1,275 @@
+async (page) => {
+  const workspace = "/workspace/releases/" +
+    "customer-notification-rollout/".repeat(4) + "delivery-checks";
+  const total = {
+    totalTokens: 88400,
+    inputTokens: 84750,
+    cachedInputTokens: 61500,
+    cacheWriteInputTokens: 0,
+    outputTokens: 3650,
+    reasoningOutputTokens: 910,
+  };
+  const thread = {
+    id: "0ad95b5d-2036-438e-ab48-b484f2b2ce4c",
+    cwd: workspace,
+    name: "Release readiness review",
+    status: { type: "idle" },
+    createdAt: 1787650200,
+    tokenUsage: {
+      total,
+      last: { ...total, totalTokens: 27180 },
+      modelContextWindow: 272000,
+      estimatedCostUsd: 0.42,
+      costPartial: true,
+      outputTokensPerSecond: 28.4,
+      workDurationMs: 120000,
+      roundtrips: 17,
+      usagePartial: true,
+      roundtripsPartial: true,
+      turns: 3,
+      lastResponseAt: 1787650350,
+      lastCompletedAt: 1787650440,
+      workStartedAt: null,
+    },
+    turns: [],
+  };
+  const descendants = ["delivery-review", "docs-review"].map((id) => ({
+    id,
+    cwd: workspace,
+    parentThreadId: thread.id,
+    name: id,
+    status: { type: "idle" },
+    turns: [],
+  }));
+  const counts = {
+    outputDeduplicationBytes: 2024426,
+    outputDeduplicationTokens: 82152,
+    compactions: 4,
+    selfCompactions: 3,
+    compactionPreloads: 2,
+    spawns: 3,
+    spawnPreloads: 2,
+    preloadRejections: 1,
+    finals: 5,
+    completionChanges: 2,
+    messages: 18,
+    sideQuestions: 4,
+    sideQuestionRejections: 1,
+    sideQuestionFailures: 0,
+    waits: 8,
+    allWaits: 2,
+    progressWaits: 6,
+    progressYields: 3,
+    assignmentSources: 4,
+    messageSources: 3,
+    selfCompactionsCompleted: 2,
+    selfCompactionFailures: 1,
+  };
+  const scaled = (factor) => Object.fromEntries(
+    Object.entries(counts).map(([key, value]) => [key, value * factor]),
+  );
+  const report = [
+    "## Delivery notes\n\n" +
+      "The notification rollout is ready for the next release window. " +
+      "Support has rehearsed the retry and rollback procedures, and the QA " +
+      "team has reviewed the change history against the runbook. " +
+      "Keep the old delivery schedule available until the first cohort " +
+      "finishes without an increase in failed sends.",
+    "The reconciliation worker generated " +
+      "notificationReceiptWithAnUnbrokenCustomerDeliveryIdentifier".repeat(3) +
+      " as the reference for this run. Preserve the reference in the handoff.",
+    "```text\n" +
+      `verify-delivery --receipts "${workspace}/reconciliation/receipts.json" --preserve-retry-history --validate-rollout-window\n` +
+      "```",
+    "If the reconciliation count changes, pause expansion, compare the " +
+      "last successful receipt with the worker log, and ask Support to " +
+      "confirm the incident handoff before resuming delivery.",
+  ].join("\n\n");
+  const turn = {
+    id: "turn-review",
+    status: "completed",
+    items: [
+      {
+        id: "request",
+        type: "userMessage",
+        content: [{
+          type: "text",
+          text: "Summarize the rollout and record the reconciliation command.",
+          text_elements: [],
+        }],
+      },
+      { id: "report", type: "agentMessage", text: report },
+    ],
+  };
+  const family = [thread, ...descendants];
+  await page.routeWebSocket("**/api/control", (socket) => {
+    socket.onMessage((raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      if (id === undefined) return;
+      const send = (result) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      switch (method) {
+        case "initialize":
+          send({ userAgent: "Session render fixture" });
+          break;
+        case "thread/list":
+          send({ data: params.archived || params.parentThreadId ? [] : [thread] });
+          break;
+        case "thread/resume":
+          send({ thread, initialTurnsPage: { data: [turn] } });
+          break;
+        case "thread/subtree/list":
+          send({ data: family });
+          break;
+        case "thread/turns/list":
+          send({ data: [turn] });
+          break;
+        case "server/diagnostics":
+          send({ debugPath: `${workspace}/native/debug.log`, providerRequests: 19 });
+          break;
+        case "featureUse/read":
+          send({ threads: Object.fromEntries(
+            family.map(({ id }, i) => [id, scaled(i + 1)]),
+          ) });
+          break;
+        default:
+          send({ data: [] });
+      }
+    });
+  });
+
+  // The CLI starts a headless Chromium page; pin the zone for session dates.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByLabel("Machine name").fill("Release workstation");
+  await page.getByLabel("Connector URL").fill(page.url());
+  await page.getByLabel("Access token").fill("a".repeat(64));
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  const sidebar = page.getByRole("navigation", { name: "Threads" });
+  await sidebar.getByRole("link", { name: thread.name }).click();
+
+  const reply = page.locator(".prose").filter({
+    has: page.getByRole("heading", { name: "Delivery notes" }),
+  });
+  const trigger = page.getByRole("button", { name: "Session details", exact: true });
+  const panel = page.getByRole("dialog", { name: "Session details", exact: true });
+  const features = panel.getByRole("table");
+  const cases = [];
+  let metricsBaseline;
+  let featuresBaseline;
+  for (const [device, width, height] of [
+    ["Desktop", 1280, 900],
+    ["Tablet", 820, 900],
+    ["Phone", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await sidebar.waitFor({ state: device === "Desktop" ? "visible" : "hidden" });
+    for (const palette of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: palette, reducedMotion: "reduce" });
+      await page.waitForFunction((theme) =>
+        document.documentElement.dataset.theme === theme, palette);
+      await reply.scrollIntoViewIfNeeded();
+      const transcript = await reply.evaluate(async (prose) => {
+        await document.fonts.ready;
+        const [paragraph, reference] = prose.querySelectorAll("p");
+        const block = prose.querySelector("pre");
+        const bounds = prose.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(paragraph);
+        const proseLines = new Set(Array.from(range.getClientRects(), (r) => r.top)).size;
+        block.scrollLeft = block.scrollWidth;
+        const codeScrolls = block.scrollLeft > 0;
+        block.scrollLeft = 0;
+        return {
+          proseLines,
+          width: innerWidth,
+          height: innerHeight,
+          proseWidth: Math.round(bounds.width),
+          contained: bounds.left >= 0 && bounds.right <= innerWidth &&
+            document.documentElement.scrollWidth === innerWidth &&
+            reference.scrollWidth <= reference.clientWidth &&
+            block.getBoundingClientRect().right <= bounds.right,
+          codeScrolls,
+        };
+      });
+      await trigger.click();
+      await panel.getByText("Provider requests", { exact: true }).waitFor();
+      const metrics = await panel.locator("dl").first().evaluate((list) =>
+        Array.from(list.querySelectorAll("dt"), (term) =>
+          `${term.textContent.trim()}: ${term.nextElementSibling.textContent.trim()}`,
+        ).join("\n"));
+      const pathsFit = await panel.evaluate((element) => {
+        const panelBox = element.getBoundingClientRect();
+        const paths = element.querySelectorAll("[title] > bdi");
+        return paths.length === 2 && Array.from(paths).every(({ parentElement: path }) => {
+          const box = path.getBoundingClientRect();
+          return box.left > panelBox.left && box.right < panelBox.right &&
+            path.scrollWidth > path.clientWidth;
+        });
+      });
+      await panel.getByText("Features", { exact: true }).click();
+      await features.waitFor();
+      const featureTable = await features.ariaSnapshot();
+      const layout = await features.evaluate(async (table) => {
+        await document.fonts.ready;
+        const popover = table.closest('[role="dialog"]');
+        const panel = popover.getBoundingClientRect();
+        const tableBox = table.getBoundingClientRect();
+        const styles = getComputedStyle(popover);
+        const cells = Array.from(table.querySelectorAll("tr > *"));
+        const contained = panel.left >= 0 && panel.right <= innerWidth &&
+          panel.top >= 0 && panel.bottom <= innerHeight &&
+          popover.scrollWidth <= popover.clientWidth &&
+          tableBox.left > panel.left && tableBox.right < panel.right;
+        const cellsFit = cells.every((cell) => cell.scrollWidth <= cell.clientWidth);
+        popover.scrollTop = popover.scrollHeight;
+        const tail = popover.getBoundingClientRect().bottom;
+        const canReachTail = popover.scrollTop > 0 &&
+          Array.from(popover.querySelectorAll("button")).some((button) =>
+            button.textContent.trim() === "Archive" &&
+              button.getBoundingClientRect().bottom <= tail);
+        popover.scrollTop = 0;
+        return {
+          contained,
+          cellsFit,
+          canReachTail,
+          panelWidth: Math.round(panel.width),
+          columns: Array.from(table.querySelectorAll("thead th"), (column) =>
+            Math.round(column.getBoundingClientRect().width)),
+          background: styles.backgroundColor,
+          ink: styles.color,
+        };
+      });
+      const label = `${device}, ${palette}, ${transcript.width}×${transcript.height}`;
+      for (const [check, passed] of Object.entries({
+        "transcript contained": transcript.contained,
+        "code block scrolls locally": transcript.codeScrolls,
+        "long paths stay inside the popover": pathsFit,
+        "popover and Features table contained": layout.contained,
+        "Features labels and counts fit their cells": layout.cellsFit,
+        "popover scrolls to its footer": layout.canReachTail,
+      })) {
+        if (!passed) throw new Error(`${label}: ${check}`);
+      }
+      metricsBaseline ??= metrics;
+      featuresBaseline ??= featureTable;
+      if (metrics !== metricsBaseline || featureTable !== featuresBaseline)
+        throw new Error(`${label}: metrics or Features content changed across viewports or palettes`);
+      cases.push(
+        `${label}\n` +
+        `  Sidebar: ${await sidebar.isVisible() ? "docked" : "closed drawer"}\n` +
+        `  Transcript: ${transcript.proseWidth}px, ${transcript.proseLines} prose lines; code scrolls locally\n` +
+        `  Popover: ${layout.panelWidth}px; long paths elided; footer reachable\n` +
+        `  Features columns: ${layout.columns.join(" / ")}px\n` +
+        `  Popover background / ink: ${layout.background} / ${layout.ink}\n`,
+      );
+      await page.keyboard.press("Escape");
+      await panel.waitFor({ state: "hidden" });
+    }
+  }
+  return [
+    `Session metrics\n${metricsBaseline}`,
+    `Features table\n${featuresBaseline}`,
+    cases.join("\n"),
+  ].join("\n\n");
+}

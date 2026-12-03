@@ -79,3 +79,16 @@ Details. Verify affected controls, attached-input recovery, and native
 continuation separately from appearance. Where no fixture exercises an
 affected surface, check it directly in the browser and report the missing
 automated coverage.
+
+`just test-browser-renders` compares the built application's output against
+`testdata/browser/*.txt`. The session fixture captures Metrics and the
+Features accessibility tree and checks geometry on all six viewport/palette
+pairs. To update the checked-in browser baselines after building the assets:
+
+```sh
+MEKUGI_TEST_WEBUI_BROWSER=1 just update-ui-snapshots ./mekugi-webui \
+  '^TestBrowser(AsyncQuestions|SessionRenderMatrix)$'
+```
+
+Review the baseline diff and the affected states in the browser before
+accepting an update.

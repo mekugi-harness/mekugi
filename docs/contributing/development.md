@@ -37,29 +37,38 @@ checks. To run one file, use `bun test ./src/lib/theme.test.mjs` from
 `just webui-fmt` formats the browser sources with `bun fmt`, using the existing
 `.oxfmtrc.json` configuration. The assets host returns 503 until assets are built.
 
-The opt-in browser fixtures use Chrome and `agent-browser` against the native
-runtime and connector with local mock providers. Build the assets with
-`just webui`, stage the runtime with `just build-native`, then run:
+Browser acceptance uses the built WebUI and Playwright with its pinned
+headless Chromium. Install the same tools used in CI if needed:
 
 ```bash
-tests=(
-  TestDetailLinksAndReferenceThroughNativeBrowser
-  TestWaitingEditsAndPermissionsThroughNativeBrowser
-  TestShellGuardBrowserAndTerminalNativeCodex
-)
-pattern="^($(IFS='|'; printf '%s' "${tests[*]}"))\$"
-PATH="$PWD/bin/native:$PATH" MEKUGI_TEST_WEBUI_BROWSER=1 \
-  just test ./mekugi-tui/apps/mekugi/internal/launch -tags=codex_e2e \
-  -run "$pattern" -count=1 -v
+bun install --global @playwright/cli@0.1.25
+playwright-cli install-browser chromium --only-shell
 ```
 
-`MEKUGI_BROWSER_FIXTURE` can select the `agent-browser` executable. Confirm a
-top-level `PASS` for each requested test, as release CI does. A skip or an
-unmatched selector is missing coverage even if Go exits successfully. These
-fixtures cover Details/Reference, queued input and permissions, and shell
-approval across clients. They do not replace the
-[rendered UI checks](../../mekugi-webui/DESIGN.md#rendered-verification),
-live-provider checks, or deployed TLS checks.
+Build the assets and stage the checkout's native runtime before running the
+same fail-closed acceptance command as release CI:
+
+```bash
+just webui
+just build-native
+PATH="$PWD/bin/native:$PATH" just test-browser
+```
+
+On Linux, the browser installer accepts `--with-deps` if system browser
+libraries are missing. Run full acceptance from a regular terminal, not from
+an already observed Mekugi shell: Linux will reject the nested write observer
+needed for the Details/Reference shell capture.
+
+`just test-browser-renders` only needs the built assets and Playwright with
+Chromium; WebUI-only CI uses it without building the native runtime.
+
+Both recipes require a top-level `PASS` from every selected test, rejecting
+skips and unmatched selectors even when Go exits successfully.
+[Render checks](../../mekugi-webui/DESIGN.md#rendered-verification) use a
+scripted peer. Native-runtime checks use local mock providers for
+Details/Reference, queued input and permissions, async answers, and shell
+approval across clients. These checks do not replace live-provider or
+deployed TLS checks.
 
 Run Go commands from the repository root, for example `go list ./...`.
 `just build-binaries` stages the client and native runtime in `bin/`.
@@ -152,10 +161,10 @@ Use `just build-native --profile release` to use the release profile's
 ThinLTO setting. `just package-native` and CI release packaging use that setting
 by default. Full CI runs native integration tests in `dev-small` when needed
 and smoke-tests the packaged archive on each platform. Changes confined to
-`mekugi-webui/app/` run the WebUI checks and browser build without compiling
-Rust or Go. Release and manual runs still use the full workflow. To cap local
-compile concurrency, optionally set `CARGO_BUILD_JOBS=2`; the native runner does
-not set a jobs limit.
+`mekugi-webui/app/` run the WebUI checks, browser build, and render fixtures
+without compiling Rust. Release and manual runs still use the full workflow.
+To cap local compile concurrency, optionally set `CARGO_BUILD_JOBS=2`; the
+native runner does not set a jobs limit.
 
 For an affected crate, pass Cargo selectors after `--`:
 

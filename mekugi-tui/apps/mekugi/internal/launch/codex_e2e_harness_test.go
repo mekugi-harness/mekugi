@@ -5,6 +5,7 @@ package launch
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -134,6 +135,7 @@ type observationFixture struct{}
 type appServerIntegration struct {
 	controlSocket chan<- string
 	launchArgs    []string
+	timeout       time.Duration
 }
 
 func newManagedMekugiProxy(*testing.T) *observationFixture { return &observationFixture{} }
@@ -366,19 +368,6 @@ func compressResumeSettingsRollout(t *testing.T, path string) {
 	}
 }
 
-func browserFixtureCommand(t *testing.T) string {
-	t.Helper()
-	name := os.Getenv("MEKUGI_BROWSER_FIXTURE")
-	if name == "" {
-		name = "agent-browser"
-	}
-	path, err := exec.LookPath(name)
-	if err != nil {
-		t.Fatalf("missing browser fixture command %q: %v", name, err)
-	}
-	return path
-}
-
 type toolFrontendCodexProvider struct {
 	mu             sync.Mutex
 	program        string
@@ -515,7 +504,7 @@ func startDirectNativeAppServerUI(t *testing.T, ctx context.Context, cmd *exec.C
 
 func startAppResumeTerminalWithDirectNative(t *testing.T, newCommand func(context.Context) *exec.Cmd, resumeThread string, integration appServerIntegration) *appResumeTerminal {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), cmp.Or(integration.timeout, 45*time.Second))
 	outer, inner, err := pty.Open()
 	if err != nil {
 		cancel()

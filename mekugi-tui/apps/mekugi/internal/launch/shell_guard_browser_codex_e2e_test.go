@@ -4,70 +4,38 @@ package launch
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
-	"github.com/mekugi-harness/mekugi/mekugi-webui"
 )
 
 // A single native command is approved through the browser, authenticated in
 // the terminal, then observed by the model. No privileged command is executed.
 func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
-	if os.Getenv("MEKUGI_TEST_WEBUI_BROWSER") != "1" {
-		t.Skip("set MEKUGI_TEST_WEBUI_BROWSER=1 after just webui")
-	}
-	t.Setenv("AGENT_BROWSER_ENGINE", "chrome")
-	browser := browserFixtureCommand(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
-	identity, err := exec.CommandContext(ctx, browser, "session", "id", "--scope", "worktree", "--prefix", "shell-guard").CombinedOutput()
-	if err != nil {
-		t.Fatalf("browser identity: %v: %s", err, identity)
-	}
-	session := strings.TrimSpace(string(identity))
-	defer func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
-		defer stop()
-		_ = exec.CommandContext(cleanup, browser, "--session", session, "close").Run()
-	}()
-	run := func(args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(ctx, browser, append([]string{"--session", session}, args...)...).CombinedOutput()
-		if err != nil {
-			snapshot, _ := exec.CommandContext(ctx, browser, "--session", session, "snapshot").CombinedOutput()
-			t.Fatalf("browser %s: %v %s\n%s", args[0], err, out, snapshot)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	requireNativeBrowser(t)
+	browser := openNativeBrowser(t)
 	badge := func(label string) {
 		t.Helper()
 		expression := `[...document.querySelectorAll('[data-slot=badge]')].some(el => el.textContent.trim() === ` + strconv.Quote(label) + `)`
-		run("wait", "--fn", expression)
+		browser.steps(func(steps *browserSteps) {
+			steps.waitFor(expression)
+		})
 		t.Logf("Rendered browser activity badge %q", label)
 	}
-	page := httptest.NewServer(webui.Handler())
-	defer page.Close()
-	run("open", page.URL)
-	run("set", "viewport", "1280", "900")
 	const token = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 	tokenFile := filepath.Join(shortTempDir(t), "token")
 	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	run("find", "label", "Machine name", "fill", "Guard")
-	run("find", "label", "Access token", "fill", token)
+	browser.registerMachine("Guard", token)
 
 	const secret = "fixture-only-value"
 	fakeSudo := filepath.Join(t.TempDir(), "sudo")
@@ -94,33 +62,37 @@ func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
 		codexArgs:     []string{"-c", `sandbox_mode="danger-full-access"`},
 		completedText: provider.finalText, saveBeforePrompt: true,
 		beforePrompt: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
-			bridge, err := connector.New(connector.Options{SocketPath: <-socket, TokenFile: tokenFile, Origins: []string{page.URL}})
+			bridge, err := connector.New(connector.Options{SocketPath: <-socket, TokenFile: tokenFile, Origins: []string{browser.url}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = bridge.Close() })
 			remote := httptest.NewServer(bridge)
 			t.Cleanup(remote.Close)
-			run("find", "label", "Connector URL", "fill", remote.URL)
-			run("find", "role", "button", "click", "--name", "Connect", "--exact")
-			run("wait", "nav[aria-label=Threads] li a")
-			run("click", "nav[aria-label=Threads] li a")
-			run("wait", "#composer-text")
+			browser.connectToThread(remote.URL)
 		},
 		duringTurn: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {
 			await("Approve guarded shell command")
-			run("wait", "--text", "Approve guarded shell action")
+			browser.steps(func(steps *browserSteps) {
+				steps.waitText("Approve guarded shell action")
+			})
 			badge("Pending Approval")
-			run("find", "role", "button", "click", "--name", "Allow once", "--exact")
+			browser.steps(func(steps *browserSteps) {
+				steps.clickRole("button", "Allow once")
+			})
 			await("Enter sudo password")
 			badge("Approved")
-			run("wait", "--text", "Waiting for input")
-			run("wait", "--fn", `!document.querySelector('[data-prompt] input, [data-prompt] textarea, input[type=password]')`)
+			browser.steps(func(steps *browserSteps) {
+				steps.waitText("Waiting for input")
+				steps.waitFor(`!document.querySelector('[data-prompt] input, [data-prompt] textarea, input[type=password]')`)
+			})
 			if _, err := io.WriteString(outer, secret+"\r"); err != nil {
 				t.Fatal(err)
 			}
-			run("wait", "--text", provider.finalText)
-			run("reload")
+			browser.steps(func(steps *browserSteps) {
+				steps.waitText(provider.finalText)
+				steps.action("page.reload()")
+			})
 			badge("Approved")
 		},
 	})

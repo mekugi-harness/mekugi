@@ -139,6 +139,39 @@ affected base='origin/main' *args:
 test *args='./...': workspace-check
     MEKUGI_E2E_MODEL="${MEKUGI_E2E_MODEL-gpt-6-luna}" {{ just }} _test-env {{ go_test }} -parallel=32 "$@"
 
+# Check built WebUI renders plus browser and terminal behavior with the native runtime.
+test-browser: test-browser-renders
+    MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass {{ launch }} \
+        TestDetailLinksAndReferenceThroughNativeBrowser \
+        TestWaitingEditsAndPermissionsThroughNativeBrowser \
+        TestShellGuardBrowserAndTerminalNativeCodex \
+        TestAsyncQuestionOptionThroughNativeBrowser
+
+# Check built WebUI renders with a scripted peer; no native runtime needed.
+test-browser-renders:
+    MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass ./mekugi-webui \
+        TestBrowserAsyncQuestions \
+        TestBrowserCommandTargetNavigation \
+        TestBrowserSessionRenderMatrix
+
+[private]
+[script('bash')]
+_test-browser-pass package +tests:
+    set -euo pipefail
+    package=$1
+    shift
+    pattern=$(IFS='|'; printf '^(%s)$' "$*")
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    RTK='' {{ just }} test "$package" -tags=codex_e2e \
+        -count=1 -run "$pattern" -v 2>&1 | tee "$log"
+    for name do
+        if ! grep -Eq "^--- PASS: ${name} \(" "$log"; then
+            printf 'Required browser acceptance test did not pass: %s\n' "$name" >&2
+            exit 1
+        fi
+    done
+
 # Managed runtime against isolated local mocks.
 [script('sh')]
 test-host:

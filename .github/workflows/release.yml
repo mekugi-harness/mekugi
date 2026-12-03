@@ -31,6 +31,7 @@ permissions:
 env:
   NODE_VERSION: '26.13.1'
   BUN_VERSION: '1.4.5'
+  PLAYWRIGHT_CLI_VERSION: '0.1.25'
 
 defaults:
   run:
@@ -105,6 +106,12 @@ jobs:
         run: |
           just webui-check webui
           test -s mekugi-webui/dist/app/index.html
+      - name: Install Playwright and its pinned headless browser
+        run: |
+          npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
+          playwright-cli install-browser chromium --only-shell --with-deps
+      - name: Test built WebUI renders
+        run: just test-browser-renders
 
   build-linux:
     name: Build ${{ matrix.platform }}
@@ -360,32 +367,16 @@ jobs:
             "$installed/bwrap" --unshare-user --unshare-net \
               --ro-bind / / -- /bin/true
           fi
-      - name: Test browser and terminal with the packaged native runtime
+      - name: Install Playwright and its pinned headless browser
         if: matrix.platform == 'linux_amd64'
-        env:
-          MEKUGI_TEST_WEBUI_BROWSER: '1'
-          AGENT_BROWSER_EXECUTABLE_PATH: /usr/local/bin/google-chrome-ci
+        run: |
+          npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
+          playwright-cli install-browser chromium --only-shell --with-deps
+      - name: Test browser renders and browser/terminal behavior with the packaged native runtime
+        if: matrix.platform == 'linux_amd64'
         run: |
           export PATH="$RUNNER_TEMP/install-smoke/home/.local/bin:$PATH"
-          required_tests=(
-            TestDetailLinksAndReferenceThroughNativeBrowser
-            TestWaitingEditsAndPermissionsThroughNativeBrowser
-            TestShellGuardBrowserAndTerminalNativeCodex
-          )
-          pattern="^($(IFS='|'; printf '%s' "${required_tests[*]}"))\$"
-          log="$RUNNER_TEMP/packaged-browser-tests.log"
-          status=0
-          RTK='' just test ./mekugi-tui/apps/mekugi/internal/launch -tags=codex_e2e \
-            -run "$pattern" -count=1 -v 2>&1 | tee "$log" || status=$?
-          if (( status != 0 )); then
-            exit "$status"
-          fi
-          for test in "${required_tests[@]}"; do
-            if ! grep -Eq "^--- PASS: ${test} \(" "$log"; then
-              printf 'error: required packaged-runtime browser acceptance test did not pass: %s\n' "$test" >&2
-              exit 1
-            fi
-          done
+          just test-browser
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && steps.native_key.outputs.archive || format('mekugi_{0}', matrix.platform) }}

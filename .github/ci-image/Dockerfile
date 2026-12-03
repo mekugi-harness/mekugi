@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
 
 # Pre-baked Ubuntu 24.04 LTS CI base image for Mekugi (glibc 2.39 compatible).
-# Includes all Linux toolchains, linters, native build deps, Chrome/agent-browser
-# (amd64), and pre-warmed Bun, Go, Cargo (including rusty_v8 git submodules), and
-# prebuilt V8 artifact caches so CI jobs skip setup/install/fetch steps.
+# Includes Linux toolchains, linters, native build dependencies, and caches
+# for Bun, Go, Cargo (including rusty_v8 submodules), and prebuilt V8 artifacts.
 ARG BASE_IMAGE=ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 FROM ${BASE_IMAGE}
 
@@ -17,9 +16,8 @@ ARG GOLANGCI_LINT_VERSION=2.14.0
 ARG DEADCODE_VERSION=0.51.0
 ARG SCCACHE_VERSION=0.19.0
 ARG NEXTEST_VERSION=0.9.152
-ARG AGENT_BROWSER_VERSION=0.45.0
 
-# 1. System build deps, ripgrep, mold, GitHub CLI, and Chrome (amd64).
+# 1. System build deps, ripgrep, mold, and GitHub CLI.
 RUN set -eux; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
@@ -56,19 +54,6 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends gh; \
     rm -rf /var/lib/apt/lists/*
 
-# 1b. Google Chrome Stable on amd64 (for packaged browser E2E tests).
-RUN set -eux; \
-    if [ "${TARGETARCH}" = "amd64" ]; then \
-      export DEBIAN_FRONTEND=noninteractive; \
-      apt-get update; \
-      curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
-        -o /tmp/google-chrome.deb; \
-      apt-get install -y --no-install-recommends /tmp/google-chrome.deb; \
-      rm -rf /tmp/google-chrome.deb /var/lib/apt/lists/*; \
-      printf '#!/bin/sh\nexec /usr/bin/google-chrome --no-sandbox "$@"\n' > /usr/local/bin/google-chrome-ci; \
-      chmod 0755 /usr/local/bin/google-chrome-ci; \
-    fi
-
 # 2. Go toolchain (CGO-enabled, satisfies go.mod).
 RUN set -eux; \
     case "${TARGETARCH}" in \
@@ -81,7 +66,7 @@ RUN set -eux; \
     rm -f /tmp/go.tar.gz; \
     /usr/local/go/bin/go version | grep -q "go${GO_VERSION}"
 
-# 3. Node.js LTS + agent-browser (for packaged browser E2E tests on amd64).
+# 3. Node.js LTS.
 RUN set -eux; \
     case "${TARGETARCH}" in \
       amd64) nodearch="x64" ;; \
@@ -96,12 +81,7 @@ RUN set -eux; \
       "${node_prefix}/lib" \
       "${node_prefix}/share"; \
     rm -f /tmp/node.tar.xz; \
-    /usr/local/bin/node --version | grep -q "v${NODE_VERSION}"; \
-    if [ "${TARGETARCH}" = "amd64" ]; then \
-      npm install --global "agent-browser@${AGENT_BROWSER_VERSION}"; \
-      npm cache clean --force; \
-      command -v agent-browser; \
-    fi
+    /usr/local/bin/node --version | grep -q "v${NODE_VERSION}"
 
 # 4. Bun (for mekugi-webui).
 RUN set -eux; \
