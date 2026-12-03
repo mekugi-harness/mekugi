@@ -109,7 +109,7 @@ jobs:
       - name: Install Playwright and its pinned headless browser
         run: |
           npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
-          playwright-cli install-browser chromium --only-shell --with-deps
+          playwright-cli install-browser chromium --no-shell --with-deps
       - name: Test built WebUI renders
         run: just test-browser-renders
 
@@ -371,7 +371,7 @@ jobs:
         if: matrix.platform == 'linux_amd64'
         run: |
           npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
-          playwright-cli install-browser chromium --only-shell --with-deps
+          playwright-cli install-browser chromium --no-shell --with-deps
       - name: Test browser renders and browser/terminal behavior with the packaged native runtime
         if: matrix.platform == 'linux_amd64'
         run: |

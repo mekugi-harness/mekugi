@@ -42,7 +42,7 @@ headless Chromium. Install the same tools used in CI if needed:
 
 ```bash
 bun install --global @playwright/cli@0.1.25
-playwright-cli install-browser chromium --only-shell
+playwright-cli install-browser chromium --no-shell
 ```
 
 Build the assets and stage the checkout's native runtime before running the
