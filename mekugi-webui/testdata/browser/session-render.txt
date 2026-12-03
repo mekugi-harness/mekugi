@@ -1,0 +1,177 @@
+Session metrics
+Started: 2026-08-25 09:30
+Turns: 3
+Round trips: 17+
+Input tokens: 84.8k+
+Cached input tokens: 61.5k+
+Uncached input tokens: 23.3k+
+Output tokens: 3.6k+
+Reasoning tokens: 910+
+Context: 27.2k of 272.0k
+Cost: $0.42+
+Throughput: 28.4 tok/s
+Last response: 2026-08-25 09:32
+Last completed: 2026-08-25 09:34
+
+Features table
+- table:
+  - rowgroup:
+    - row "Feature Self Descendants":
+      - columnheader "Feature"
+      - columnheader "Self"
+      - columnheader "Descendants"
+  - rowgroup:
+    - row "Compaction":
+      - rowheader "Compaction"
+    - row "Total 4 20":
+      - rowheader "Total"
+      - cell "4"
+      - cell "20"
+    - row "Self-initiated 3 15":
+      - rowheader "Self-initiated"
+      - cell "3"
+      - cell "15"
+    - row "With preload 2 10":
+      - rowheader "With preload"
+      - cell "2"
+      - cell "10"
+    - row "Self completed 2 10":
+      - rowheader "Self completed"
+      - cell "2"
+      - cell "10"
+    - row "Self failed 1 5":
+      - rowheader "Self failed"
+      - cell "1"
+      - cell "5"
+  - rowgroup:
+    - row "Spawns":
+      - rowheader "Spawns"
+    - row "Total 3 15":
+      - rowheader "Total"
+      - cell "3"
+      - cell "15"
+    - row "With preload 2 10":
+      - rowheader "With preload"
+      - cell "2"
+      - cell "10"
+    - row "Preload rejected 1 5":
+      - rowheader "Preload rejected"
+      - cell "1"
+      - cell "5"
+  - rowgroup:
+    - row "Delegate finals":
+      - rowheader "Delegate finals"
+    - row "Completed 5 25":
+      - rowheader "Completed"
+      - cell "5"
+      - cell "25"
+    - row "With edit ranges 2 10":
+      - rowheader "With edit ranges"
+      - cell "2"
+      - cell "10"
+  - rowgroup:
+    - row "Messages":
+      - rowheader "Messages"
+    - row "Sent 18 90":
+      - rowheader "Sent"
+      - cell "18"
+      - cell "90"
+    - row "With BTW 4 20":
+      - rowheader "With BTW"
+      - cell "4"
+      - cell "20"
+    - row "BTW rejected 1 5":
+      - rowheader "BTW rejected"
+      - cell "1"
+      - cell "5"
+    - row "BTW failed 0 0":
+      - rowheader "BTW failed"
+      - cell "0"
+      - cell "0"
+  - rowgroup:
+    - row "Waits":
+      - rowheader "Waits"
+    - row "Registered 8 40":
+      - rowheader "Registered"
+      - cell "8"
+      - cell "40"
+    - row "All mode 2 10":
+      - rowheader "All mode"
+      - cell "2"
+      - cell "10"
+    - row "Progress enabled 6 30":
+      - rowheader "Progress enabled"
+      - cell "6"
+      - cell "30"
+    - row "Progress delivered 3 15":
+      - rowheader "Progress delivered"
+      - cell "3"
+      - cell "15"
+  - rowgroup:
+    - row "Source-bearing sends":
+      - rowheader "Source-bearing sends"
+    - row "Total 7 35":
+      - rowheader "Total"
+      - cell "7"
+      - cell "35"
+    - row "Assignments 4 20":
+      - rowheader "Assignments"
+      - cell "4"
+      - cell "20"
+    - row "Messages 3 15":
+      - rowheader "Messages"
+      - cell "3"
+      - cell "15"
+  - rowgroup:
+    - row "Output deduplication":
+      - rowheader "Output deduplication"
+    - row "Saved bytes 2024426 10122130":
+      - rowheader "Saved bytes"
+      - cell "2024426"
+      - cell "10122130"
+    - row "Saved tokens (est.) 82152 410760":
+      - rowheader "Saved tokens (est.)"
+      - cell "82152"
+      - cell "410760"
+
+Desktop, light, 1280×900
+  Sidebar: docked
+  Transcript: 760px, 3 prose lines; code scrolls locally
+  Popover: 360px; long paths elided; footer reachable
+  Features columns: 162 / 65 / 97px
+  Popover background / ink: rgb(255, 255, 255) / rgb(22, 22, 26)
+
+Desktop, dark, 1280×900
+  Sidebar: docked
+  Transcript: 760px, 3 prose lines; code scrolls locally
+  Popover: 360px; long paths elided; footer reachable
+  Features columns: 162 / 65 / 97px
+  Popover background / ink: rgb(30, 31, 36) / rgb(236, 238, 242)
+
+Tablet, light, 820×900
+  Sidebar: closed drawer
+  Transcript: 684px, 3 prose lines; code scrolls locally
+  Popover: 360px; long paths elided; footer reachable
+  Features columns: 162 / 65 / 97px
+  Popover background / ink: rgb(255, 255, 255) / rgb(22, 22, 26)
+
+Tablet, dark, 820×900
+  Sidebar: closed drawer
+  Transcript: 684px, 3 prose lines; code scrolls locally
+  Popover: 360px; long paths elided; footer reachable
+  Features columns: 162 / 65 / 97px
+  Popover background / ink: rgb(30, 31, 36) / rgb(236, 238, 242)
+
+Phone, light, 390×844
+  Sidebar: closed drawer
+  Transcript: 330px, 6 prose lines; code scrolls locally
+  Popover: 360px; long paths elided; footer reachable
+  Features columns: 162 / 65 / 97px
+  Popover background / ink: rgb(255, 255, 255) / rgb(22, 22, 26)
+
+Phone, dark, 390×844
+  Sidebar: closed drawer
+  Transcript: 330px, 6 prose lines; code scrolls locally
+  Popover: 360px; long paths elided; footer reachable
+  Features columns: 162 / 65 / 97px
+  Popover background / ink: rgb(30, 31, 36) / rgb(236, 238, 242)
