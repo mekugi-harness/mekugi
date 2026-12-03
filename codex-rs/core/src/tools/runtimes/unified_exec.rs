@@ -831,12 +831,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         // network seccomp rules block `connect()`.
         #[cfg(target_os = "linux")]
         if let Some(track) = &prepared_exec_track
-            && let Some(wrapped) = track.wrap_command(
-                request.raw_command(),
-                ctx.step_context.turn.config.codex_self_exe.as_deref(),
-            )
+            && let Some(self_exe) = ctx.step_context.turn.config.codex_self_exe.as_deref()
         {
-            request.wrap_outer_command(wrapped.argv, wrapped.env);
+            track.observe_outer_command(&mut request, self_exe);
         }
         let exec_track_handles = prepared_exec_track;
         let process = self

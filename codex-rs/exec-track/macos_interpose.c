@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -176,10 +177,10 @@ static void notify_host(char kind, const char *path) {
     errno = saved_errno;
 }
 
-static void notify_path_at(int dirfd, const char *path) {
+static void notify_path_at(char kind, int dirfd, const char *path) {
     if (!path || !path[0]) return;
     if (path[0] == '/') {
-        notify_host('W', path);
+        notify_host(kind, path);
         return;
     }
     char base[PATH_MAX];
@@ -197,7 +198,7 @@ static void notify_path_at(int dirfd, const char *path) {
     memcpy(full, base, blen);
     full[blen] = '/';
     memcpy(full + blen + 1, path, plen + 1);
-    notify_host('W', full);
+    notify_host(kind, full);
 }
 
 static int my_open(const char *path, int oflag, ...) {
@@ -209,7 +210,7 @@ static int my_open(const char *path, int oflag, ...) {
         va_end(ap);
     }
     if (is_write_flags(oflag)) {
-        notify_path_at(AT_FDCWD, path);
+        notify_path_at('W', AT_FDCWD, path);
     }
     return (oflag & O_CREAT) ? open(path, oflag, mode) : open(path, oflag);
 }
@@ -223,35 +224,50 @@ static int my_openat(int dirfd, const char *path, int oflag, ...) {
         va_end(ap);
     }
     if (is_write_flags(oflag)) {
-        notify_path_at(dirfd, path);
+        notify_path_at('W', dirfd, path);
     }
     return (oflag & O_CREAT) ? openat(dirfd, path, oflag, mode) : openat(dirfd, path, oflag);
 }
 
+static int my_rmdir(const char *path) {
+    notify_path_at('D', AT_FDCWD, path);
+    return rmdir(path);
+}
+
+static int my_mkdir(const char *path, mode_t mode) {
+    notify_path_at('D', AT_FDCWD, path);
+    return mkdir(path, mode);
+}
+
+static int my_mkdirat(int dirfd, const char *path, mode_t mode) {
+    notify_path_at('D', dirfd, path);
+    return mkdirat(dirfd, path, mode);
+}
+
 static int my_unlink(const char *path) {
-    notify_path_at(AT_FDCWD, path);
+    notify_path_at('F', AT_FDCWD, path);
     return unlink(path);
 }
 
 static int my_unlinkat(int dirfd, const char *path, int flag) {
-    notify_path_at(dirfd, path);
+    notify_path_at((flag & AT_REMOVEDIR) ? 'D' : 'F', dirfd, path);
     return unlinkat(dirfd, path, flag);
 }
 
 static int my_rename(const char *oldpath, const char *newpath) {
-    notify_path_at(AT_FDCWD, oldpath);
-    notify_path_at(AT_FDCWD, newpath);
+    notify_path_at('R', AT_FDCWD, oldpath);
+    notify_path_at('R', AT_FDCWD, newpath);
     return rename(oldpath, newpath);
 }
 
 static int my_renameat(int oldfd, const char *oldpath, int newfd, const char *newpath) {
-    notify_path_at(oldfd, oldpath);
-    notify_path_at(newfd, newpath);
+    notify_path_at('R', oldfd, oldpath);
+    notify_path_at('R', newfd, newpath);
     return renameat(oldfd, oldpath, newfd, newpath);
 }
 
 static int my_truncate(const char *path, off_t length) {
-    notify_path_at(AT_FDCWD, path);
+    notify_path_at('W', AT_FDCWD, path);
     return truncate(path, length);
 }
 
@@ -287,6 +303,9 @@ static int my_posix_spawn(
 
 DYLD_INTERPOSE(my_open, open)
 DYLD_INTERPOSE(my_openat, openat)
+DYLD_INTERPOSE(my_rmdir, rmdir)
+DYLD_INTERPOSE(my_mkdir, mkdir)
+DYLD_INTERPOSE(my_mkdirat, mkdirat)
 DYLD_INTERPOSE(my_unlink, unlink)
 DYLD_INTERPOSE(my_unlinkat, unlinkat)
 DYLD_INTERPOSE(my_rename, rename)

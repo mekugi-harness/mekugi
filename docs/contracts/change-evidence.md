@@ -29,6 +29,13 @@
   items, independently of command exit status. If those identities are
   unavailable, the diff remains saved and capture history reports the missing
   attribution.
+- **Structural receipts**: Only `thread/changes/read` requests with
+  `receiptItemIds` return verified shell path effects alongside file receipts.
+  Both use the same cursor and join their originating command by change ID.
+  Directory additions and deletions count distinct observed file endpoints,
+  including binary files. Zero means no contained files; null means the
+  count could not be verified. These receipts do not add byte diffs or
+  rewind targets.
 
 ## Current approach (replaceable)
 

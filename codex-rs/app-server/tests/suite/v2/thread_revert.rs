@@ -712,6 +712,17 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
         .next()
         .expect("shell edit record");
 
+    // A workspace directory receipt does not turn temporary bytes into a rewind target.
+    let scratch_file = ephemeral_dir.path().join("scratch.txt");
+    let directory = workspace.path().join("receipt-only");
+    let command = format!(
+        "mkdir {} && printf scratch > {}",
+        shlex::try_quote(&directory.to_string_lossy())?,
+        shlex::try_quote(&scratch_file.to_string_lossy())?
+    );
+    let (exit, _) = run_rewind_shell(&mut app, &thread.id, command).await?;
+    assert_eq!(exit, 0);
+
     // Seed a mixed capture associated with the retained execution containing both a
     // workspace text file and a drifted ephemeral binary file.
     let mixed_text_file = workspace.path().join("mixed-text.txt");
@@ -931,6 +942,8 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             },
         })
         .await?;
+    assert!(directory.is_dir());
+    assert_eq!(std::fs::read_to_string(&scratch_file)?, "scratch");
     assert!(!real_file.exists());
     assert!(!mixed_text_file.exists());
     assert_eq!(

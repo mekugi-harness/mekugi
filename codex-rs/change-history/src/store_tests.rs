@@ -900,6 +900,7 @@ fn unattributed_author_allocates_shell_stream_and_ephemeral_only_index_flag() {
 fn retained_worktree_diagnostic_classifier_preserves_mixed_and_delegate_edits() {
     let f = Fixture::new();
     let make = |source_kind, summary: Option<&str>| ChangeRecord {
+        path_effects: Vec::new(),
         schema_version: 1,
         id: ChangeId::new("amber", 1).expect("id"),
         sequence: 1,

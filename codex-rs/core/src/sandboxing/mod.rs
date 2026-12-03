@@ -129,9 +129,35 @@ impl ExecRequest {
         self.launch.program_and_args()
     }
 
+    /// Command for the Linux write observer to exec, preserving the sandbox
+    /// launcher's argv[0] independently of the executable path.
     #[cfg(target_os = "linux")]
-    pub(crate) fn raw_command(&self) -> &[String] {
-        &self.launch.command
+    pub(crate) fn observer_command(
+        &self,
+        self_exe: &std::path::Path,
+    ) -> Option<std::borrow::Cow<'_, [String]>> {
+        // The observer protocol takes UTF-8 argv. Never replace an exact
+        // non-UTF-8 native executable with the lossy display path.
+        if self.launch.native_program.is_some() {
+            return None;
+        }
+        let command = self.launch.command.as_slice();
+        let Some(arg0) = self
+            .launch
+            .arg0
+            .as_ref()
+            .filter(|arg0| command.first() != Some(arg0))
+        else {
+            return Some(std::borrow::Cow::Borrowed(command));
+        };
+        let mut argv = Vec::with_capacity(command.len() + 3);
+        argv.extend([
+            self_exe.to_str()?.to_owned(),
+            codex_exec_server::CODEX_ARG0_EXEC_HELPER_ARG1.to_owned(),
+            arg0.clone(),
+        ]);
+        argv.extend_from_slice(command);
+        Some(std::borrow::Cow::Owned(argv))
     }
 
     #[cfg(target_os = "linux")]
@@ -140,25 +166,9 @@ impl ExecRequest {
         argv: Vec<String>,
         extra_env: Vec<(String, String)>,
     ) {
-        // Only wrap when `arg0` is absent or already matches the inner executable's basename
-        // (e.g., the `codex-linux-sandbox` alias symlink), so arg0 dispatch stays intact.
-        if let Some(arg0) = &self.launch.arg0 {
-            let inner_name = self
-                .launch
-                .command
-                .first()
-                .and_then(|p| std::path::Path::new(p).file_name())
-                .and_then(|n| n.to_str());
-            if inner_name != Some(arg0.as_str()) {
-                return;
-            }
-            self.launch.arg0 = None;
-        }
-        self.launch.native_program = None;
+        self.launch.arg0 = None;
         self.launch.command = argv;
-        for (k, v) in extra_env {
-            self.launch.env.insert(k, v);
-        }
+        self.launch.env.extend(extra_env);
     }
 
     #[allow(clippy::too_many_arguments)]

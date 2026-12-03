@@ -16,6 +16,7 @@ use std::os::fd::FromRawFd;
 use std::os::fd::OwnedFd;
 use std::os::fd::RawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -29,6 +30,7 @@ use std::thread;
 use crate::CODEX_EXEC_OBSERVE_ARG1;
 use crate::WrappedCommand;
 use crate::persist::ObservationState;
+use crate::persist::PathOperation;
 
 const SECCOMP_SET_MODE_FILTER: libc::c_uint = 1;
 const SECCOMP_FILTER_FLAG_NEW_LISTENER: libc::c_ulong = 1 << 3;
@@ -143,6 +145,7 @@ fn build_write_filter() -> Vec<SockFilter> {
     let mut unconditional = vec![
         libc::SYS_openat2 as u32,
         libc::SYS_unlinkat as u32,
+        libc::SYS_mkdirat as u32,
         libc::SYS_renameat as u32,
         libc::SYS_renameat2 as u32,
         libc::SYS_truncate as u32,
@@ -151,6 +154,8 @@ fn build_write_filter() -> Vec<SockFilter> {
     {
         unconditional.push(libc::SYS_creat as u32);
         unconditional.push(libc::SYS_unlink as u32);
+        unconditional.push(libc::SYS_rmdir as u32);
+        unconditional.push(libc::SYS_mkdir as u32);
         unconditional.push(libc::SYS_rename as u32);
     }
     for nr in unconditional {
@@ -378,6 +383,33 @@ fn serve_notifications(
     }
 }
 
+/// The actual launcher selected by the sandbox manager. Match its running
+/// executable and argv[0], not its PID: a supervisor can fork to clean mount
+/// targets, or exec the authored command in place.
+pub(crate) struct SandboxLauncher {
+    device: u64,
+    inode: u64,
+    argv0: String,
+}
+
+impl SandboxLauncher {
+    pub(crate) fn new(program: &OsStr, argv0: &str) -> Option<Self> {
+        let meta = fs::metadata(program).ok()?;
+        Some(Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            argv0: argv0.to_owned(),
+        })
+    }
+
+    fn is_writer(&self, pid: u32) -> bool {
+        fs::metadata(format!("/proc/{pid}/exe"))
+            .is_ok_and(|m| m.dev() == self.device && m.ino() == self.inode)
+            && fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|args| args.split(|b| *b == 0).next() == Some(self.argv0.as_bytes()))
+    }
+}
+
 fn handle_notification(
     notif_fd: RawFd,
     req: &SeccompNotif,
@@ -388,60 +420,37 @@ fn handle_notification(
     let pid = req.pid;
     let args = req.data.args;
 
-    let paths: Vec<PathBuf> = if nr == libc::SYS_openat {
-        resolve_at_path(pid, args[0] as i32, args[1])
-            .into_iter()
-            .collect()
-    } else if nr == libc::SYS_openat2 {
-        if read_open_how_is_write(pid, args[2]) {
-            resolve_at_path(pid, args[0] as i32, args[1])
-                .into_iter()
-                .collect()
-        } else {
-            Vec::new()
-        }
-    } else if nr == libc::SYS_unlinkat {
-        resolve_at_path(pid, args[0] as i32, args[1])
-            .into_iter()
-            .collect()
-    } else if nr == libc::SYS_renameat || nr == libc::SYS_renameat2 {
-        let mut out = Vec::with_capacity(2);
-        if let Some(p) = resolve_at_path(pid, args[0] as i32, args[1]) {
-            out.push(p);
-        }
-        if let Some(p) = resolve_at_path(pid, args[2] as i32, args[3]) {
-            out.push(p);
-        }
-        out
-    } else if nr == libc::SYS_truncate {
-        resolve_at_path(pid, libc::AT_FDCWD, args[0])
-            .into_iter()
-            .collect()
-    } else {
-        #[cfg(target_arch = "x86_64")]
-        {
-            if nr == libc::SYS_open || nr == libc::SYS_creat || nr == libc::SYS_unlink {
-                resolve_at_path(pid, libc::AT_FDCWD, args[0])
-                    .into_iter()
-                    .collect()
-            } else if nr == libc::SYS_rename {
-                let mut out = Vec::with_capacity(2);
-                if let Some(p) = resolve_at_path(pid, libc::AT_FDCWD, args[0]) {
-                    out.push(p);
-                }
-                if let Some(p) = resolve_at_path(pid, libc::AT_FDCWD, args[1]) {
-                    out.push(p);
-                }
-                out
-            } else {
-                Vec::new()
-            }
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        {
-            Vec::new()
+    let mut paths = Vec::with_capacity(2);
+    let mut observe = |dirfd: i32, path_ptr: u64, op| {
+        if let Some(path) = resolve_at_path(pid, dirfd, path_ptr) {
+            paths.push((path, op));
         }
     };
+    if nr == libc::SYS_openat || (nr == libc::SYS_openat2 && read_open_how_is_write(pid, args[2])) {
+        observe(args[0] as i32, args[1], PathOperation::Write);
+    } else if nr == libc::SYS_mkdirat
+        || (nr == libc::SYS_unlinkat && args[2] as i32 & libc::AT_REMOVEDIR != 0)
+    {
+        observe(args[0] as i32, args[1], PathOperation::DirectoryEntry);
+    } else if nr == libc::SYS_unlinkat {
+        observe(args[0] as i32, args[1], PathOperation::FileEntry);
+    } else if nr == libc::SYS_renameat || nr == libc::SYS_renameat2 {
+        observe(args[0] as i32, args[1], PathOperation::Rename);
+        observe(args[2] as i32, args[3], PathOperation::Rename);
+    } else if nr == libc::SYS_truncate {
+        observe(libc::AT_FDCWD, args[0], PathOperation::Write);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if nr == libc::SYS_open || nr == libc::SYS_creat {
+        observe(libc::AT_FDCWD, args[0], PathOperation::Write);
+    } else if nr == libc::SYS_unlink {
+        observe(libc::AT_FDCWD, args[0], PathOperation::FileEntry);
+    } else if nr == libc::SYS_rmdir || nr == libc::SYS_mkdir {
+        observe(libc::AT_FDCWD, args[0], PathOperation::DirectoryEntry);
+    } else if nr == libc::SYS_rename {
+        observe(libc::AT_FDCWD, args[0], PathOperation::Rename);
+        observe(libc::AT_FDCWD, args[1], PathOperation::Rename);
+    }
 
     if paths.is_empty() {
         return;
@@ -451,12 +460,19 @@ fn handle_notification(
     if unsafe { libc::ioctl(notif_fd, SECCOMP_IOCTL_NOTIF_ID_VALID, &id) } < 0 {
         return;
     }
-    let is_vcs_diagnostic = is_vcs_diagnostic_writer(pid, wrapper_pid);
     let mut guard = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for path in paths {
-        guard.record_pre_write_with_provenance(&path, is_vcs_diagnostic);
+    if guard
+        .sandbox_launcher
+        .as_ref()
+        .is_some_and(|launcher| launcher.is_writer(pid))
+    {
+        return;
+    }
+    let is_vcs_diagnostic = is_vcs_diagnostic_writer(pid, wrapper_pid);
+    for (path, op) in paths {
+        guard.record_pre_write_with_provenance(&path, op, is_vcs_diagnostic);
     }
 }
 

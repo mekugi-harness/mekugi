@@ -47,7 +47,7 @@ impl ProcessProvenance {
             }
             return;
         }
-        let diagnostic = frame.first() == Some(&b'W') && self.is_diagnostic(peer);
+        let diagnostic = frame.first() != Some(&b'S') && self.is_diagnostic(peer);
         handle_framed_message(frame, state, diagnostic);
     }
 

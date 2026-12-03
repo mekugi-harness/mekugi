@@ -10,8 +10,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::persist::ObservationState;
+use crate::persist::PathOperation;
 
-/// Parse and handle a single framed message (`W<path>\0` or `S<sip_path>\0`).
+/// Parse and handle a single framed message (operation byte, path, NUL).
 pub(crate) fn handle_framed_message(
     buf: &[u8],
     state: &Mutex<ObservationState>,
@@ -28,17 +29,25 @@ pub(crate) fn handle_framed_message(
     let mut guard = state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match kind {
-        b'W' => guard.record_pre_write_with_provenance(
-            Path::new(OsStr::from_bytes(payload)),
-            is_vcs_diagnostic,
-        ),
-        b'S' => guard.record_partial_reason(format!(
-            "executed SIP-protected binary: {}",
-            String::from_utf8_lossy(payload)
-        )),
-        _ => {}
-    }
+    let op = match kind {
+        b'W' => PathOperation::Write,
+        b'F' => PathOperation::FileEntry,
+        b'D' => PathOperation::DirectoryEntry,
+        b'R' => PathOperation::Rename,
+        b'S' => {
+            guard.record_partial_reason(format!(
+                "executed SIP-protected binary: {}",
+                String::from_utf8_lossy(payload)
+            ));
+            return;
+        }
+        _ => return,
+    };
+    guard.record_pre_write_with_provenance(
+        Path::new(OsStr::from_bytes(payload)),
+        op,
+        is_vcs_diagnostic,
+    );
 }
 
 /// Read one NUL-terminated message from `stream`, handle it, and send 1-byte ACK.

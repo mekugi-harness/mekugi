@@ -27,6 +27,7 @@ use crate::model::FileChangeKind;
 use crate::model::FileEvidence;
 use crate::model::FileSnapshot;
 use crate::model::FileState;
+use crate::model::PathEffect;
 use crate::model::PendingFileChange;
 
 const BLOBS_DIR: &str = "blobs";
@@ -117,8 +118,18 @@ impl ChangeHistoryStore {
     /// is untouched and the error is returned explicitly.
     pub fn record_change(
         &self,
+        metadata: ChangeMetadata,
+        pending_files: Vec<PendingFileChange>,
+    ) -> Result<ChangeRecord, ChangeHistoryError> {
+        self.record_change_with_effects(metadata, pending_files, Vec::new())
+    }
+
+    /// Atomically publish file evidence and the command's structural receipts.
+    pub fn record_change_with_effects(
+        &self,
         mut metadata: ChangeMetadata,
         pending_files: Vec<PendingFileChange>,
+        path_effects: Vec<PathEffect>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
         let _lock = self.acquire_exclusive_lock()?;
         let mut index = self.read_index_locked()?;
@@ -182,6 +193,7 @@ impl ChangeHistoryStore {
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok()),
             metadata,
             files,
+            path_effects,
         };
 
         // Step 3: Atomically persist the immutable record file BEFORE updating index.json.
@@ -198,11 +210,15 @@ impl ChangeHistoryStore {
         }
         let file_paths = record.files.iter().map(|f| f.rel_path.clone()).collect();
         let has_incomplete_coverage = record.files.iter().any(|f| !f.coverage.is_complete());
-        let ephemeral_only = !record.files.is_empty()
+        let ephemeral_only = (!record.files.is_empty() || !record.path_effects.is_empty())
             && record
                 .files
                 .iter()
-                .all(|f| f.scope == ChangeScope::Ephemeral);
+                .all(|f| f.scope == ChangeScope::Ephemeral)
+            && record
+                .path_effects
+                .iter()
+                .all(|e| e.scope == ChangeScope::Ephemeral);
         index.entries.push(ChangeIndexEntry {
             id,
             sequence,

@@ -54,8 +54,8 @@ git diff rust-v0.173.0 HEAD
   `mchanges`, rewind, progress delivery, and child handoffs, while retaining
   captures with unrelated writes. Binary files
   (including >8 MiB binaries) and non-regular files (symlinks, directories,
-  FIFOs, sockets, and device nodes) are excluded from snapshotting, counting,
-  and review, and retained binary evidence is omitted from diffs, summaries,
+  FIFOs, sockets, and device nodes) are excluded from content snapshots and
+  line counts. Retained binary evidence is omitted from diffs, summaries,
   listings, Saved Diff, and rewind. Older runtimes reject indexes containing the
   `user_shell` source kind. Model-facing incomplete-coverage notices group
   shared reasons across files and bound the formatted suffix to 5 distinct
@@ -280,8 +280,11 @@ git diff rust-v0.173.0 HEAD
   counts. Composed and per-capture reads can filter absolute paths, including move
   sources, to load a selected patch independently of other captured files.
   `receiptItemIds` returns per-capture file metadata and counts without patch
-  text for the requested command items in the selected thread. External and
-  ephemeral receipt metadata are available with the corresponding scope flags.
+  text for the requested command items in the selected thread. Its pages also
+  include verified shell additions and deletions not represented by text diffs,
+  including directories and binary files. Directory receipts count observed
+  file endpoints when coverage permits. External and ephemeral receipts are
+  available with the corresponding scope flags.
   Composed and caller-filtered pages keep their totals and continue at the
   next file when a reply would exceed the connector limit; the first composed
   page also returns `filePaths` for all files in that snapshot. An oversized

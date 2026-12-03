@@ -661,6 +661,7 @@ fn exec_command_output_appends_change_notice_as_separate_text_item() {
 fn tool_change_notice_skips_vcs_diagnostic_and_retained_worktree_records() {
     let make = |source_kind: codex_change_history::ChangeSourceKind, summary: Option<&str>| {
         codex_change_history::ChangeRecord {
+            path_effects: Vec::new(),
             schema_version: 1,
             id: codex_change_history::ChangeId::new("a", 1).expect("id"),
             sequence: 1,
@@ -721,6 +722,7 @@ fn test_change_record(
     files: Vec<codex_change_history::FileEvidence>,
 ) -> codex_change_history::ChangeRecord {
     codex_change_history::ChangeRecord {
+        path_effects: Vec::new(),
         schema_version: 1,
         id: codex_change_history::ChangeId::new("a", 1).expect("valid change id"),
         sequence: 1,

@@ -123,6 +123,7 @@ fn render_composed_change_source(
         for file in &record.files {
             let key = normalize_abs_path(&file.abs_path);
             let single_file = ChangeRecord {
+                path_effects: Vec::new(),
                 schema_version: record.schema_version,
                 id: record.id.clone(),
                 sequence: record.sequence,

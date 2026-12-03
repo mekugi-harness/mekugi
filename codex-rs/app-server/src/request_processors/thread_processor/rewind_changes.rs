@@ -216,11 +216,15 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
-            records.retain(|record| !record.is_retained_vcs_diagnostic());
-            if records.is_empty()
-                || records
-                    .iter()
-                    .all(|record| record.files.iter().all(FileEvidence::is_binary))
+            // Receipt scope includes structural endpoints. Rewind admits records
+            // by byte evidence only, keeping mixed byte records intact for validation.
+            records.retain(|record| {
+                !record.is_retained_vcs_diagnostic()
+                    && record.files.iter().any(|file| !file.scope.is_ephemeral())
+            });
+            if records
+                .iter()
+                .all(|record| record.files.iter().all(FileEvidence::is_binary))
             {
                 return Err(invalid_request("No captured edits to revert"));
             }

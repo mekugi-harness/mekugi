@@ -221,6 +221,30 @@ impl ExecTrackAttachment {
         self.observer.as_ref()?.wrap_command(argv, self_exe)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn observe_outer_command(
+        &self,
+        request: &mut crate::sandboxing::ExecRequest,
+        self_exe: &Path,
+    ) {
+        let Some(observer) = &self.observer else {
+            return;
+        };
+        let Some(command) = request.observer_command(self_exe) else {
+            return;
+        };
+        let Some(wrapped) = observer.wrap_command(&command, Some(self_exe)) else {
+            return;
+        };
+        if request.sandbox() == codex_sandboxing::SandboxType::LinuxSeccomp
+            && let Some((program, _)) = request.program_and_args()
+            && let Some(argv0) = request.arg0().as_deref()
+        {
+            observer.set_sandbox_launcher(program, argv0);
+        }
+        request.wrap_outer_command(wrapped.argv, wrapped.env);
+    }
+
     /// Grant sandboxed commands access to their private observation resources.
     pub(crate) fn additional_permissions(&self) -> Option<AdditionalPermissionProfile> {
         let paths = self

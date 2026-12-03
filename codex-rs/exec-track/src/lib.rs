@@ -111,6 +111,16 @@ impl WriteObserverSession {
         self.dir.path()
     }
 
+    /// Exclude writes by this command's trusted Linux sandbox launcher (e.g.
+    /// synthetic mount target cleanup), never writes by its authored payload.
+    #[cfg(target_os = "linux")]
+    pub fn set_sandbox_launcher(&self, program: &std::ffi::OsStr, argv0: &str) {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sandbox_launcher = linux::SandboxLauncher::new(program, argv0);
+    }
+
     /// Wrap a shell command so its child process tree reports write syscalls to this observer.
     pub fn wrap_command(&self, argv: &[String], self_exe: Option<&Path>) -> Option<WrappedCommand> {
         #[cfg(target_os = "linux")]

@@ -15,6 +15,7 @@ use tempfile::TempDir;
 use crate::WriteObserverSession;
 use crate::ipc::{handle_framed_message, serve_unix_message};
 use crate::persist::ObservationState;
+use crate::persist::PathOperation;
 
 struct TrackFixture {
     _root: TempDir,
@@ -247,6 +248,60 @@ fn ipc_protocol_handles_write_and_sip_partial_markers() {
 }
 
 #[test]
+fn entry_receipts_do_not_follow_symlinks_or_count_unobserved_subtrees() {
+    use codex_change_history::{PathEffectAction, PathEffectKind};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    let f = TrackFixture::new();
+    let source = f.ws.join("source");
+    let dest = f.ws.join("dest");
+    let alias = f.ws.join("link");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("untouched"), "before").unwrap();
+    symlink(&source, &alias).unwrap();
+    let state = Mutex::new(f.state("entry-frames"));
+    for (op, path) in [(b'F', &alias), (b'R', &source), (b'R', &dest)] {
+        let frame = [&[op][..], path.as_os_str().as_bytes(), &[0]].concat();
+        handle_framed_message(&frame, &state, false);
+    }
+    fs::remove_file(&alias).unwrap();
+    fs::rename(&source, &dest).unwrap();
+    let rec = state
+        .into_inner()
+        .unwrap()
+        .finalize_and_persist(
+            &f.store,
+            &f.ws,
+            None,
+            sample_metadata("agent", "entry-frames", f.ws.clone()),
+        )
+        .unwrap()
+        .expect("directory endpoints");
+    assert!(rec.files.is_empty());
+    assert_eq!(
+        rec.path_effects
+            .iter()
+            .map(|e| (&e.abs_path, e.kind, e.action, e.file_count))
+            .collect::<Vec<_>>(),
+        [
+            (
+                &dest,
+                PathEffectKind::Directory,
+                PathEffectAction::Add,
+                None
+            ),
+            (
+                &source,
+                PathEffectKind::Directory,
+                PathEffectAction::Delete,
+                None
+            ),
+        ]
+    );
+}
+
+#[test]
 fn sandbox_read_policy_blocks_unreadable_paths() {
     let f = TrackFixture::new();
     let (allowed, secret) = (f.ws.join("ok.txt"), f.ws.join("secret.txt"));
@@ -290,11 +345,12 @@ fn linux_seccomp_unotify_captures_dynamic_shell_and_rename_writes_without_git() 
         .unwrap();
 
     let script = format!(
-        "set -e; f='{}'; printf 'after\n' > \"$f.tmp\"; mv \"$f.tmp\" \"$f\"; printf 'new\n' > '{}'; rm '{}'; : >> '{}'; printf r; read -r release",
+        "set -e; f='{}'; printf 'after\n' > \"$f.tmp\"; mv \"$f.tmp\" \"$f\"; printf 'new\n' > '{}'; rm '{}'; : >> '{}'; mkdir '{}'; printf r; read -r release",
         existing.display(),
         f.ws.join("created.txt").display(),
         deleted.display(),
         unchanged.display(),
+        f.ws.join("empty").display(),
     );
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork failed");
@@ -324,6 +380,16 @@ fn linux_seccomp_unotify_captures_dynamic_shell_and_rename_writes_without_git() 
     assert!(!f.store.exists());
 
     let rec = f.persist(obs, "thread-linux", "seccomp-e2e");
+    assert_eq!(
+        rec.path_effects,
+        vec![codex_change_history::PathEffect {
+            abs_path: f.ws.join("empty"),
+            scope: ChangeScope::Workspace,
+            kind: codex_change_history::PathEffectKind::Directory,
+            action: codex_change_history::PathEffectAction::Add,
+            file_count: Some(0),
+        }]
+    );
     let store = ChangeHistoryStore::open_existing(&f.store).unwrap();
     let target_ev = rec
         .files
@@ -382,8 +448,8 @@ fn mixed_authored_and_vcs_diagnostic_writes_persist_separate_records() {
     let obs = start_obs("call-mixed");
     {
         let mut st = obs.state.lock().unwrap();
-        st.record_pre_write_with_provenance(&authored, false);
-        st.record_pre_write_with_provenance(&restored, true);
+        st.record_pre_write_with_provenance(&authored, PathOperation::Write, false);
+        st.record_pre_write_with_provenance(&restored, PathOperation::Write, true);
     }
     fs::write(&authored, b"fmt-a").unwrap();
     fs::write(&restored, b"clean-b").unwrap();
@@ -659,16 +725,23 @@ fn ignores_small_and_large_binaries_and_non_regular_files_without_snapshotting()
         std::os::unix::fs::symlink(&small_bin, &replaced_with_link).unwrap();
     }
 
-    assert!(
-        state
-            .finalize_and_persist(
-                &f.store,
-                &f.ws,
-                None,
-                sample_metadata("t1", "call-bin-only", f.ws.clone())
-            )
-            .unwrap()
-            .is_none()
+    let record = state
+        .finalize_and_persist(
+            &f.store,
+            &f.ws,
+            None,
+            sample_metadata("t1", "call-bin-only", f.ws.clone()),
+        )
+        .unwrap()
+        .expect("structural receipts");
+    assert!(record.files.is_empty());
+    assert_eq!(
+        record
+            .path_effects
+            .iter()
+            .map(|e| &e.abs_path)
+            .collect::<Vec<_>>(),
+        vec![&small_bin, &large_bin]
     );
     assert!(
         !f.store.join("blobs").exists()

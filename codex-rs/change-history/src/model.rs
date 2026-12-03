@@ -404,6 +404,31 @@ impl ChangeMetadata {
     }
 }
 
+/// Verified endpoint transition for command receipts, independent of diff eligibility.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PathEffect {
+    pub abs_path: PathBuf,
+    pub scope: ChangeScope,
+    pub kind: PathEffectKind,
+    pub action: PathEffectAction,
+    /// Distinct verified file endpoints under this directory; absent if unknown.
+    pub file_count: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathEffectKind {
+    File,
+    Directory,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathEffectAction {
+    Add,
+    Delete,
+}
+
 /// Immutable published record for a single captured change event.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ChangeRecord {
@@ -415,6 +440,8 @@ pub struct ChangeRecord {
     pub recorded_at_ms: Option<i64>,
     pub metadata: ChangeMetadata,
     pub files: Vec<FileEvidence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path_effects: Vec<PathEffect>,
 }
 
 impl ChangeRecord {

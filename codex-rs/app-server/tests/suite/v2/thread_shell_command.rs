@@ -47,6 +47,201 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn shell_directory_receipts_count_verified_files_without_adding_diff_rows() -> Result<()> {
+    for source in [
+        CommandExecutionSource::UserShell,
+        CommandExecutionSource::UnifiedExecStartup,
+    ] {
+        check_directory_receipts(source).await?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+async fn check_directory_receipts(source: CommandExecutionSource) -> Result<()> {
+    use codex_app_server_protocol::ThreadChangesReadParams;
+    use codex_app_server_protocol::ThreadChangesReadResponse;
+    use codex_app_server_protocol::ThreadPathEffectAction::{Add, Delete};
+    use codex_app_server_protocol::ThreadPathEffectKind::{Directory, File};
+    use core_test_support::responses;
+
+    let codex_home = TempDir::new()?;
+    let workspace = TempDir::new()?;
+    let root = workspace.path().canonicalize()?;
+    std::fs::create_dir_all(root.join("tree/.agents"))?;
+    std::fs::write(root.join("tree/a"), b"one")?;
+    std::fs::write(root.join("tree/b"), b"two")?;
+    std::fs::write(root.join("tree/image"), b"GIF\0")?;
+    std::fs::write(root.join("tree-other"), b"outside")?;
+    std::fs::create_dir(root.join("keep"))?;
+    std::fs::write(root.join("keep/stays"), b"untouched")?;
+    std::fs::create_dir(root.join("opaque"))?;
+    std::os::unix::fs::symlink(root.join("tree-other"), root.join("opaque/link"))?;
+    let remove = if source == CommandExecutionSource::UserShell {
+        "rm -rf tree opaque"
+    } else {
+        "rm tree/a tree/b tree/image opaque/fifo opaque/link && rmdir tree/.agents tree opaque"
+    };
+    let command = format!(
+        "rmdir keep || :; mkfifo opaque/fifo && {remove} && mkdir new && printf added > new/file"
+    );
+    let responses = if source == CommandExecutionSource::UserShell {
+        vec![]
+    } else {
+        let tool = format!(
+            "text(await tools.exec_command({}));",
+            json!({"cmd": command, "login": false, "shell": "/bin/bash"})
+        );
+        vec![
+            responses::sse(vec![
+                responses::ev_custom_tool_call("directory-operation", "exec", &tool),
+                responses::ev_completed("operation"),
+            ]),
+            create_final_assistant_message_sse_response("done")?,
+        ]
+    };
+    let server = create_mock_responses_server_sequence(responses).await;
+    MockResponsesConfig::new(&server.uri())
+        .with_model("gpt-6-luna")
+        .with_sandbox_mode("workspace-write")
+        .enable_feature(codex_features::Feature::CodeModeOnly)
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized()
+        .await?;
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(root.display().to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    if source == CommandExecutionSource::UserShell {
+        let _: ThreadShellCommandResponse = app
+            .request(|request_id| ClientRequest::ThreadShellCommand {
+                request_id,
+                params: ThreadShellCommandParams {
+                    thread_id: thread.id.clone(),
+                    command: command.into(),
+                    timeout_ms: None,
+                },
+            })
+            .await?;
+    } else {
+        let _: TurnStartResponse = app
+            .request(|request_id| ClientRequest::TurnStart {
+                request_id,
+                params: TurnStartParams {
+                    thread_id: thread.id.clone(),
+                    input: vec![V2UserInput::Text {
+                        text: "Change the fixture.".into(),
+                        text_elements: vec![],
+                    }],
+                    ..Default::default()
+                },
+            })
+            .await?;
+    }
+    let completed = timeout(
+        DEFAULT_READ_TIMEOUT,
+        wait_for_command_execution_completed(&mut app, None),
+    )
+    .await??;
+    let _: TurnCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_notification("turn/completed"),
+    )
+    .await??;
+    let item = completed.item.id();
+    assert!(!root.join("tree").exists());
+    assert!(root.join("tree-other").is_file());
+    let params = ThreadChangesReadParams {
+        thread_id: thread.id,
+        include_external: None,
+        include_ephemeral: None,
+        caller_thread_id: None,
+        item_id: None,
+        catalog_only: false,
+        paths: None,
+        receipt_item_ids: Some(vec![item.to_owned()]),
+        caller_counts_only: false,
+        per_capture: false,
+        limit: Some(1),
+        cursor: None,
+    };
+    let mut cursor = None;
+    let mut files = Vec::new();
+    let mut effects = Vec::new();
+    loop {
+        let page: ThreadChangesReadResponse = app
+            .request(|request_id| ClientRequest::ThreadChangesRead {
+                request_id,
+                params: ThreadChangesReadParams {
+                    cursor,
+                    ..params.clone()
+                },
+            })
+            .await?;
+        assert_eq!(page.changes.len(), 1);
+        assert_eq!(page.changes[0].item_id, item);
+        assert_eq!(
+            page.changes[0].author_thread_id.as_deref(),
+            (source != CommandExecutionSource::UserShell).then_some(params.thread_id.as_str())
+        );
+        assert_eq!(page.files.len() + page.path_effects.len(), 1);
+        files.extend(page.files.into_iter().map(|f| f.path));
+        for e in page.path_effects {
+            assert_eq!(e.change_id, page.changes[0].change_id);
+            assert_eq!(e.scope, "workspace");
+            effects.push((
+                std::path::Path::new(&e.absolute_path)
+                    .strip_prefix(&root)?
+                    .display()
+                    .to_string(),
+                e.kind,
+                e.action,
+                e.file_count,
+            ));
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    files.sort();
+    assert_eq!(files, ["new/file", "tree/a", "tree/b"]);
+    assert_eq!(
+        effects,
+        vec![
+            ("new".into(), Directory, Add, Some(1)),
+            ("opaque".into(), Directory, Delete, None),
+            ("tree".into(), Directory, Delete, Some(3)),
+            ("tree/.agents".into(), Directory, Delete, Some(0)),
+            ("tree/image".into(), File, Delete, None),
+        ]
+    );
+    let review: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: ThreadChangesReadParams {
+                receipt_item_ids: None,
+                item_id: Some(item.to_owned()),
+                limit: None,
+                ..params
+            },
+        })
+        .await?;
+    assert!(review.path_effects.is_empty());
+    assert_eq!(review.file_count, 3);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn shell_changes_update_before_completion_and_settle_to_retained_evidence() -> Result<()> {
     use codex_app_server_protocol::LiveCommandChanges;
     use codex_app_server_protocol::ThreadChangesLiveParams;

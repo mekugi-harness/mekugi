@@ -2885,6 +2885,35 @@ pub struct ThreadChangeFileDiff {
     pub scope: String,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum ThreadPathEffectKind {
+    File,
+    Directory,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum ThreadPathEffectAction {
+    Add,
+    Delete,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadChangePathEffect {
+    pub change_id: String,
+    pub absolute_path: String,
+    pub scope: String,
+    pub kind: ThreadPathEffectKind,
+    pub action: ThreadPathEffectAction,
+    /// Verified contained files for a directory, or null if unknown or not a directory.
+    pub file_count: Option<u32>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -2893,6 +2922,9 @@ pub struct ThreadChangesReadResponse {
     pub workspace: Option<String>,
     pub changes: Vec<ThreadChangeOrigin>,
     pub files: Vec<ThreadChangeFileDiff>,
+    /// Additional verified endpoints, paged alongside files on receiptItemIds reads.
+    #[serde(default)]
+    pub path_effects: Vec<ThreadChangePathEffect>,
     /// All composed file paths in this review snapshot (populated on the first composed page).
     #[serde(default)]
     pub file_paths: Vec<String>,
