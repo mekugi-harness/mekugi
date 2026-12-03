@@ -764,6 +764,12 @@ func TestUISnapshotNativeWorkingFooter(t *testing.T) {
 			len(v.Info.Skills) == 1 && v.Info.Title == "Check the parser"
 	})
 	f.assert("working-footer", ev, 112, 16)
+	f.notify("error", `{"threadId":"thr-main","turnId":"turn-1","willRetry":true,
+		"error":{"message":"Retrying in 8s (1/5)"}}`)
+	retry := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Status.State.Text == "Retrying in 8s (1/5)"
+	})
+	f.assert("retry-footer", retry, 112, 16)
 }
 
 func TestUISnapshotNativeReasoningLive(t *testing.T) {

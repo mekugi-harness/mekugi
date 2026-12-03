@@ -949,7 +949,9 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 	if turnID := c.activeTurnForLocked(input); turnID != "" {
 		wait := c.agentWaitTimingLocked(input, turnID, since)
 		label := cmp.Or(c.threadMeta[input].activity, "Working")
-		if !wait.Since.IsZero() {
+		if notice := c.retryNotices[input]; notice.turnID == turnID {
+			label = notice.text
+		} else if !wait.Since.IsZero() {
 			label = "Waiting for agents"
 		}
 		composerStatus = sessionpresentation.Label{Text: label, Running: true, Started: since, Wait: wait}
