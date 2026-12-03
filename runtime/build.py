@@ -12,12 +12,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 
 CODEX = Path(__file__).resolve().parent.parent
 RUST = CODEX / "codex-rs"
 STAGED_IDENTITY_FILE = ".staged-identity"
-STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8", "runtime/build.py")
+STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8")
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _NEXTEST_RULE_RE = re.compile(r"^─{4,}$")
@@ -49,10 +50,31 @@ _CARGO_TEST_RESULT_OK_RE = re.compile(
 _CARGO_TEST_FAIL_START_RE = re.compile(r"^(?:failures:|.+ --- FAILED|test result: FAILED\.)")
 
 
-def staging_identity(profile: str, target: str, output: Path, staged_names: set[str]) -> str:
+def _release_configs(action: str, profile: str, explicit_profile: str | None, env) -> list[str]:
+    configs = []
+    if profile == "release":
+        if "CARGO_PROFILE_RELEASE_STRIP" not in env:
+            configs.append('profile.release.strip="symbols"')
+        if action == "build" and not explicit_profile and "CARGO_PROFILE_RELEASE_LTO" not in env:
+            configs.append("profile.release.lto=false")
+    return configs
+
+
+def staging_identity(
+    profile: str,
+    target: str,
+    output: Path,
+    staged_names: set[str],
+    *,
+    build_configs: tuple[str, ...] = (),
+) -> str:
     excluded = {(output / name).resolve() for name in staged_names | {STAGED_IDENTITY_FILE}}
     digest = hashlib.sha256()
     digest.update(f"{profile}\0{target}\0".encode())
+    for name in sorted(staged_names):
+        digest.update(f"staged:{name}\0".encode())
+    for cfg in build_configs:
+        digest.update(f"cfg:{cfg}\0".encode())
     digest.update(
         subprocess.check_output(
             ["git", "ls-tree", "-rz", "HEAD", "--", *STAGED_IDENTITY_ROOTS], cwd=CODEX
@@ -197,7 +219,7 @@ def _run_compact_cargo_test(args, env):
         sys.stdout.flush()
 
 
-def run(args, env, *, runner_config=None, extra_configs=()):
+def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
     args = list(args)
     env = dict(env)
     separator = args.index("--") if "--" in args else len(args)
@@ -208,9 +230,13 @@ def run(args, env, *, runner_config=None, extra_configs=()):
     # sccache hashes CARGO_* variables, even when their values merely restate
     # Cargo configuration. Pass these overrides as options instead.
     target_dir = env.pop("CARGO_TARGET_DIR", None)
-    if target_dir is not None and not any(
-        arg == "--target-dir" or arg.startswith("--target-dir=")
-        for arg in args[:separator]
+    reuses_nextest_build = args[:2] == ["cargo", "nextest"] and _has_flag(
+        args[:separator], {"--binaries-metadata", "--archive-file"}
+    )
+    if (
+        target_dir is not None
+        and not reuses_nextest_build
+        and not _has_flag(args[:separator], {"--target-dir"})
     ):
         options.extend(["--target-dir", target_dir])
     incremental = env.get("CARGO_INCREMENTAL")
@@ -242,7 +268,7 @@ def run(args, env, *, runner_config=None, extra_configs=()):
             elif not _has_flag(sub_opts, _NEXTEST_OUTPUT_FLAGS) and not any(
                 env.get(key) for key in _NEXTEST_OUTPUT_ENV
             ):
-                if not _has_flag(sub_opts, {"--cargo-quiet"}):
+                if not reuses_nextest_build and not _has_flag(sub_opts, {"--cargo-quiet"}):
                     options.append("--cargo-quiet")
                 options.extend([
                     "--status-level", "fail",
@@ -250,6 +276,10 @@ def run(args, env, *, runner_config=None, extra_configs=()):
                     "--show-progress=none",
                 ])
                 compact_mode = "nextest"
+        elif args[:3] == ["cargo", "nextest", "list"]:
+            sub_opts = args[3:separator]
+            if not _has_flag(sub_opts, {"--cargo-quiet", "--cargo-verbose", "-v", "--verbose", "-h", "--help"}):
+                options.append("--cargo-quiet")
         elif args[:2] == ["cargo", "test"] and runner_config is None:
             cargo_opts = args[2:separator]
             harness_opts = args[separator + 1:]
@@ -266,7 +296,10 @@ def run(args, env, *, runner_config=None, extra_configs=()):
                 options.append("-q")
     args[separator:separator] = options
     args[1:1] = global_options
-    if compact_mode == "nextest":
+    if stdout_path is not None:
+        with open(stdout_path, "wb") as handle:
+            subprocess.run(args, cwd=RUST, env=env, stdout=handle, check=True)
+    elif compact_mode == "nextest":
         _run_compact_nextest(args, env)
     elif compact_mode == "cargo_test":
         _run_compact_cargo_test(args, env)
@@ -274,9 +307,47 @@ def run(args, env, *, runner_config=None, extra_configs=()):
         subprocess.run(args, cwd=RUST, env=env, check=True)
 
 
+def _run_nextest_with_runtime_env(
+    metadata_raw: str,
+    compile_args,
+    run_args,
+    compile_env,
+    runtime_env,
+    *,
+    extra_configs=(),
+):
+    with tempfile.TemporaryDirectory(prefix="mekugi-nextest-") as tmp:
+        tmp_dir = Path(tmp)
+        meta_path = tmp_dir / "cargo-metadata.json"
+        bins_path = tmp_dir / "binaries-metadata.json"
+        meta_path.write_text(metadata_raw, encoding="utf-8")
+        run(
+            [
+                "cargo", "nextest", "list",
+                "--list-type", "binaries-only",
+                "--message-format", "json",
+                *compile_args,
+            ],
+            compile_env,
+            extra_configs=extra_configs,
+            stdout_path=bins_path,
+        )
+        run(
+            [
+                "cargo", "nextest", "run",
+                "--no-fail-fast", "--retries", "0",
+                "--cargo-metadata", str(meta_path),
+                "--binaries-metadata", str(bins_path),
+                *run_args,
+            ],
+            compile_env | runtime_env,
+            extra_configs=extra_configs,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "build", "test", "package", "nextest"))
+    parser.add_argument("action", choices=("check", "build", "test", "package", "nextest", "clippy"))
     parser.add_argument("--profile", help="default: dev-small for check/test, release without LTO for build, release for package")
     parser.add_argument("--output", type=Path, default=CODEX / "bin/native")
     parser.add_argument("--archive", type=Path, default=CODEX / "bin/mekugi-native.tar.gz")
@@ -292,10 +363,10 @@ def main():
         help="package binaries already staged in --output without invoking Cargo again",
     )
     argv = sys.argv[1:]
-    if argv[:1] == ["nextest"]:
-        nextest_args = argv[1:]
+    if argv[:1] in (["nextest"], ["clippy"]):
+        passthrough_args = argv[1:]
         args = argparse.Namespace(
-            action="nextest",
+            action=argv[0],
             profile=None,
             output=CODEX / "bin/native",
             archive=CODEX / "bin/mekugi-native.tar.gz",
@@ -308,7 +379,7 @@ def main():
         cargo_args = []
         separator = len(argv)
     else:
-        nextest_args = []
+        passthrough_args = []
         separator = argv.index("--") if "--" in argv else len(argv)
         cargo_args = argv[separator + 1:]
         args = parser.parse_args(argv[:separator])
@@ -330,7 +401,7 @@ def main():
         parser.error("batch selections require test without --test-filter or trailing Cargo selectors")
     if args.reuse_staged and args.action != "package":
         parser.error("--reuse-staged is supported only by package")
-    profile = args.profile or ("dev-small" if args.action in {"check", "test", "nextest"} else "release")
+    profile = args.profile or ("dev-small" if args.action in {"check", "test", "nextest", "clippy"} else "release")
 
     os.environ["CODEX_REPO_ROOT"] = str(CODEX)
     sys.path.insert(0, str(CODEX / "scripts"))
@@ -355,7 +426,10 @@ def main():
                 f"cannot reuse staged native runtime in {output}: missing {', '.join(missing)}"
             )
         stamp_path = output / STAGED_IDENTITY_FILE
-        expected_identity = staging_identity(profile, target, output, staged_names)
+        reuse_configs = tuple(_release_configs(args.action, profile, args.profile, os.environ))
+        expected_identity = staging_identity(
+            profile, target, output, staged_names, build_configs=reuse_configs
+        )
         actual_identity = stamp_path.read_text().strip() if stamp_path.is_file() else ""
         if actual_identity != expected_identity:
             raise RuntimeError(
@@ -364,10 +438,11 @@ def main():
         package_archive(args.archive.resolve(), output, binaries, spec.is_linux)
         return
     env = dict(os.environ)
-    metadata = json.loads(subprocess.check_output(
+    metadata_raw = subprocess.check_output(
         ["cargo", "metadata", "-q", "--locked", "--no-deps", "--format-version", "1"],
         cwd=RUST, env=env, text=True,
-    ))
+    )
+    metadata = json.loads(metadata_raw)
     if batches:
         targets = {}
         library_kinds = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
@@ -390,12 +465,7 @@ def main():
     # Pass release profile overrides via Cargo --config rather than CARGO_* env
     # vars, and only for release builds, so sccache keys stay shared across
     # dev-small test/check/clippy invocations.
-    release_configs = []
-    if profile == "release":
-        if "CARGO_PROFILE_RELEASE_STRIP" not in env:
-            release_configs.append('profile.release.strip="symbols"')
-        if args.action == "build" and not args.profile and "CARGO_PROFILE_RELEASE_LTO" not in env:
-            release_configs.append("profile.release.lto=false")
+    release_configs = _release_configs(args.action, profile, args.profile, env)
     if env.get("CODEX_V8_CACHE_ROOT"):
         v8_cache_root = Path(env["CODEX_V8_CACHE_ROOT"])
     elif target_dir.parent.name == "targets":
@@ -404,7 +474,7 @@ def main():
     else:
         v8_cache_root = target_dir / "v8-artifacts"
     env.update(resolve_codex_v8_cargo_env(spec, cache_root=v8_cache_root))
-    if args.action in {"check", "test", "nextest"}:
+    if args.action in {"check", "test", "nextest", "clippy"}:
         env.pop("BASH_ENV", None)
         env.pop("MEKUGI_EXEC_TRACK", None)
         # Match the fork's test runner: large async test futures need this stack.
@@ -412,22 +482,33 @@ def main():
         if not env.get("CI"):
             env.setdefault("NEXTEST_PROFILE", "local")
     if args.action == "nextest":
-        has_profile = any(
-            arg == "--cargo-profile" or arg.startswith("--cargo-profile=")
-            for arg in nextest_args
-        )
-        has_target_dir = any(
-            arg == "--target-dir" or arg.startswith("--target-dir=")
-            for arg in nextest_args
-        )
+        nextest_sep = passthrough_args.index("--") if "--" in passthrough_args else len(passthrough_args)
+        nextest_opts = passthrough_args[:nextest_sep]
         cmd = ["cargo", "nextest", "run"]
-        if not _has_flag(nextest_args, {"--no-run", "--fail-fast", "--no-fail-fast"}):
+        if not _has_flag(nextest_opts, {"--no-run", "--fail-fast", "--no-fail-fast"}):
             cmd.append("--no-fail-fast")
-        if not has_profile:
+        if not _has_flag(nextest_opts, {"--cargo-profile"}):
             cmd.extend(["--cargo-profile", profile])
-        if not has_target_dir:
+        if not _has_flag(nextest_opts, {"--target-dir"}):
             cmd.extend(["--target-dir", str(target_dir)])
-        cmd.extend(nextest_args)
+        cmd.extend(passthrough_args)
+        run(cmd, env)
+        return
+    if args.action == "clippy":
+        clippy_sep = passthrough_args.index("--") if "--" in passthrough_args else len(passthrough_args)
+        clippy_opts = passthrough_args[:clippy_sep]
+        clippy_tail = passthrough_args[clippy_sep:]
+        # Pass --profile and --target-dir explicitly because cargo-clippy spawns
+        # rustup's cargo directly, bypassing ~/.local/bin/cargo's target-dir wrapper.
+        cmd = ["cargo", "clippy"]
+        if not _has_flag(clippy_opts, {"--locked", "--offline", "--frozen"}):
+            cmd.append("--locked")
+        if not _has_flag(clippy_opts, {"--profile"}):
+            cmd.extend(["--profile", profile])
+        if not _has_flag(clippy_opts, {"--target-dir"}):
+            cmd.extend(["--target-dir", str(target_dir)])
+        cmd.extend(clippy_opts)
+        cmd.extend(clippy_tail)
         run(cmd, env)
         return
     subprocess_test_package = "codex-app-server-subprocess-tests"
@@ -465,7 +546,9 @@ def main():
     stamp_path = output / STAGED_IDENTITY_FILE
     expected_identity = None
     try:
-        expected_identity = staging_identity(profile, target, output, staged_names)
+        expected_identity = staging_identity(
+            profile, target, output, staged_names, build_configs=tuple(release_configs)
+        )
     except (OSError, subprocess.CalledProcessError):
         expected_identity = None
     already_staged = (
@@ -519,23 +602,17 @@ def main():
                         pat_expr = " | ".join(_nextest_substring(pat) for pat in dedup)
                         pkg_clauses.append(f"(package({package}) & ({pat_expr}))")
                 filter_expr = " | ".join(pkg_clauses)
-                # Compile without runtime CARGO_BIN_EXE_* env vars, then run with them.
-                run(
+                # Compile once without runtime CARGO_BIN_EXE_* env vars, then run
+                # directly from the captured binary metadata without invoking Cargo again.
+                _run_nextest_with_runtime_env(
+                    metadata_raw,
                     [
-                        "cargo", "nextest", "run", "--no-run",
                         "--locked", "--cargo-profile", profile, "--target-dir", str(target_dir),
                         *batch_packages, *selector,
                     ],
+                    ["-E", filter_expr],
                     env,
-                    extra_configs=release_configs,
-                )
-                run(
-                    [
-                        "cargo", "nextest", "run", "--no-fail-fast", "--retries", "0",
-                        "--locked", "--cargo-profile", profile, "--target-dir", str(target_dir),
-                        *batch_packages, *selector, "-E", filter_expr,
-                    ],
-                    env | runtime_env,
+                    runtime_env,
                     extra_configs=release_configs,
                 )
             return
@@ -563,13 +640,14 @@ def main():
             else selection
         )
         # Give the suites the staged sibling layout without changing compiler inputs.
-        suite_env = env | {
+        suite_runtime_env = {
             f"CARGO_BIN_EXE_{name}": str(output / name)
             for name in ("mekugi-app-server", "codex-code-mode-host")
         }
-        suite_env["CARGO_BIN_EXE_exec-server"] = str(
+        suite_runtime_env["CARGO_BIN_EXE_exec-server"] = str(
             target_dir / profile_dir / "exec-server"
         )
+        suite_env = env | suite_runtime_env
         if args.test_filter is None:
             filters = []
         elif use_nextest:
@@ -599,9 +677,12 @@ def main():
                     extra_configs=release_configs,
                 )
                 # Run bin unit tests and subprocess integration suite in one parallel nextest pass.
-                run(
-                    [*test_cmd, *test_selection, "--bin", "mekugi-app-server", *suite_targets],
-                    suite_env,
+                _run_nextest_with_runtime_env(
+                    metadata_raw,
+                    [*test_selection, "--bin", "mekugi-app-server", *suite_targets],
+                    [],
+                    env,
+                    suite_runtime_env,
                     extra_configs=release_configs,
                 )
                 return
@@ -621,6 +702,16 @@ def main():
                 env,
                 extra_configs=release_configs,
             )
+        if use_nextest:
+            _run_nextest_with_runtime_env(
+                metadata_raw,
+                [*test_selection, *suite_targets],
+                filters,
+                env,
+                suite_runtime_env,
+                extra_configs=release_configs,
+            )
+            return
         run([*test_cmd, *test_selection, *suite_targets, *filters], suite_env, extra_configs=release_configs)
         return
     if args.action == "build":

@@ -311,13 +311,11 @@ fmt:
 fmt-check:
     python3 scripts/format.py --check
 
-[working-directory('codex-rs')]
 fix *args:
-    cargo clippy --fix --tests --allow-dirty "$@"
+    {{ just }} _test-env python3 runtime/build.py clippy --fix --tests --allow-dirty "$@"
 
-[working-directory('codex-rs')]
 clippy *args:
-    cargo clippy --tests "$@"
+    {{ just }} _test-env python3 runtime/build.py clippy --tests "$@"
 
 test-rust *args:
     {{ just }} _test-env python3 runtime/build.py nextest "$@"

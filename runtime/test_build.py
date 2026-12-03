@@ -56,6 +56,16 @@ class CargoEnvironmentTests(unittest.TestCase):
                 self.assertEqual(command, args)
                 self.assertEqual(env, {})
 
+    def test_nextest_reuse_build_does_not_append_target_dir_from_environment(self):
+        args = [
+            "cargo", "nextest", "run",
+            "--cargo-metadata", "/tmp/meta.json",
+            "--binaries-metadata", "/tmp/bins.json",
+        ]
+        command, env = self.run_cargo(args, {"CARGO_TARGET_DIR": "unused"})
+        self.assertEqual(command, args)
+        self.assertEqual(env, {})
+
     def test_incremental_environment_wins_over_caller_config(self):
         for value, setting in [("0", "false"), ("1", "true")]:
             with self.subTest(value=value):
@@ -97,6 +107,32 @@ class CargoEnvironmentTests(unittest.TestCase):
             "--cargo-quiet", "--status-level", "fail",
             "--final-status-level", "fail", "--show-progress=none",
             "--", "bar",
+        ])
+
+        with patch.object(build, "_run_compact_nextest") as run_nextest:
+            build.run([
+                "cargo", "nextest", "run",
+                "--cargo-metadata", "/tmp/meta.json",
+                "--binaries-metadata", "/tmp/bins.json",
+            ], {})
+        self.assertEqual(run_nextest.call_args.args[0], [
+            "cargo", "nextest", "run",
+            "--cargo-metadata", "/tmp/meta.json",
+            "--binaries-metadata", "/tmp/bins.json",
+            "--status-level", "fail",
+            "--final-status-level", "fail", "--show-progress=none",
+        ])
+
+        with patch.object(build.subprocess, "run") as run:
+            build.run([
+                "cargo", "nextest", "list",
+                "--list-type", "binaries-only", "--message-format", "json",
+                "-p", "foo",
+            ], {})
+        self.assertEqual(run.call_args.args[0], [
+            "cargo", "nextest", "list",
+            "--list-type", "binaries-only", "--message-format", "json",
+            "-p", "foo", "--cargo-quiet",
         ])
 
         for override_args, override_env in [
@@ -373,24 +409,38 @@ class NativeRunnerTests(unittest.TestCase):
         calls, copies, output = self.run_action("test", nextest=True)
         packages = ["-p", "codex-app-server", "-p", "codex-code-mode-host",
                     "-p", "codex-bwrap", "-p", "codex-app-server-subprocess-tests"]
-        nextest_prefix = ["cargo", "nextest", "run", "--no-fail-fast", "--retries", "0",
-                          "--locked", "--cargo-profile", "dev-small", "--target-dir"]
-        selection = [*nextest_prefix, str(output.parent / "shared-target"), *packages]
+        list_prefix = ["cargo", "nextest", "list", "--list-type", "binaries-only",
+                       "--message-format", "json", "--locked", "--cargo-profile",
+                       "dev-small", "--target-dir"]
+        selection = [*list_prefix, str(output.parent / "shared-target"), *packages]
         self.assertEqual(copies, 4)
         commands = [call.args[0] for call in calls]
         self.assertIn([*selection, "--bin", "mekugi-app-server", "--test", "subprocess"], commands)
+        list_call = calls[2]
+        run_call = calls[3]
+        self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", list_call.args[1])
+        self.assertIsNotNone(list_call.kwargs.get("stdout_path"))
+        self.assertEqual(run_call.args[0][:5], ["cargo", "nextest", "run", "--no-fail-fast", "--retries"])
+        self.assertIn("--cargo-metadata", run_call.args[0])
+        self.assertIn("--binaries-metadata", run_call.args[0])
+        self.assertEqual(run_call.args[1]["CARGO_BIN_EXE_mekugi-app-server"], str(output / "mekugi-app-server"))
         for call in calls[1:]:
             self.assertEqual(call.args[1].get("NEXTEST_PROFILE"), "local")
 
         filtered_calls, _, output = self.run_action(
             "test", "--test-filter", "websocket", target_env="other-target", nextest=True,
         )
-        selection = [*nextest_prefix, str(output.parent / "codex-rs/other-target"), *packages]
-        self.assertEqual(len(filtered_calls), 2)
+        selection = [*list_prefix, str(output.parent / "codex-rs/other-target"), *packages]
+        self.assertEqual(len(filtered_calls), 3)
         self.assertEqual(
             filtered_calls[1].args[0],
-            [*selection, "--test", "subprocess", "--test", "all", "websocket"],
+            [*selection, "--test", "subprocess", "--test", "all"],
         )
+        self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", filtered_calls[1].args[1])
+        self.assertIn("--cargo-metadata", filtered_calls[2].args[0])
+        self.assertIn("--binaries-metadata", filtered_calls[2].args[0])
+        self.assertEqual(filtered_calls[2].args[0][-1], "websocket")
+        self.assertEqual(filtered_calls[2].args[1]["CARGO_BIN_EXE_mekugi-app-server"], str(output / "mekugi-app-server"))
 
     def test_runtime_and_filtered_libraries_batch_uses_nextest_when_available(self):
         calls, copies, _ = self.run_action(
@@ -399,12 +449,18 @@ class NativeRunnerTests(unittest.TestCase):
             nextest=True,
         )
         self.assertEqual(copies, 4)
-        # 1 build + 2 groups * (no-run compile + nextest run)
+        # 1 build + 2 groups * (binaries-only list compile + metadata-reusing nextest run)
         self.assertEqual(len(calls), 5)
-        self.assertIn("--no-run", calls[1].args[0])
+        self.assertEqual(calls[1].args[0][:7], [
+            "cargo", "nextest", "list", "--list-type", "binaries-only", "--message-format", "json",
+        ])
+        self.assertIsNotNone(calls[1].kwargs.get("stdout_path"))
         self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", calls[1].args[1])
+        self.assertIn("--cargo-metadata", calls[2].args[0])
+        self.assertIn("--binaries-metadata", calls[2].args[0])
         self.assertIn("CARGO_BIN_EXE_mekugi-app-server", calls[2].args[1])
         self.assertEqual(calls[2].args[0][-2:], ["-E", "(package(runner-test) & (test(~one) | test(~two)))"])
+        self.assertIn("--binaries-metadata", calls[4].args[0])
         self.assertEqual(calls[4].args[0][-2:], ["-E", "(package(runner-test) & (test(~integration)))"])
 
     def test_explicit_profile_and_stack_override_defaults(self):
@@ -489,6 +545,86 @@ class NativeRunnerTests(unittest.TestCase):
                 self.assertEqual(call_env["NEXTEST_PROFILE"], "local")
                 self.assertEqual(call_env["OPENSSL_STATIC"], "1")
                 self.assertEqual(call_env["RUSTY_V8_ARCHIVE"], "pinned-v8")
+
+    def test_nextest_no_run_omits_no_fail_fast(self):
+        calls, _, _ = self.run_passthrough("nextest", "--no-run", "--locked", "-p", "codex-core")
+        self.assertEqual(len(calls), 1)
+        cmd, _ = calls[0].args
+        self.assertEqual(cmd[:3], ["cargo", "nextest", "run"])
+        self.assertNotIn("--no-fail-fast", cmd)
+        self.assertIn("--no-run", cmd)
+
+    def test_clippy_action_uses_dev_small_and_preserves_lint_flags(self):
+        calls, target_dir, _ = self.run_passthrough("clippy", "--tests", "-p", "codex-core", "--", "-D", "warnings")
+        self.assertEqual(len(calls), 1)
+        cmd, call_env = calls[0].args
+        self.assertEqual(cmd, [
+            "cargo", "clippy", "--locked", "--profile", "dev-small",
+            "--target-dir", str(target_dir), "--tests", "-p", "codex-core",
+            "--", "-D", "warnings",
+        ])
+        self.assertEqual(call_env["OPENSSL_STATIC"], "1")
+        self.assertEqual(call_env["RUSTY_V8_ARCHIVE"], "pinned-v8")
+        self.assertNotIn("BASH_ENV", call_env)
+
+    def test_staging_identity_excludes_build_py_and_tracks_build_configs(self):
+        self.assertNotIn("runtime/build.py", build.STAGED_IDENTITY_ROOTS)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "out"
+            output.mkdir()
+            with (
+                patch.object(build, "CODEX", root),
+                patch.object(build.subprocess, "check_output", return_value=b""),
+            ):
+                id_a = build.staging_identity("release", "x86_64-unknown-linux-gnu", output, {"b", "a"})
+                id_b = build.staging_identity(
+                    "release", "x86_64-unknown-linux-gnu", output, {"a", "b"},
+                    build_configs=("profile.release.lto=false",),
+                )
+                self.assertNotEqual(id_a, id_b)
+
+    def run_passthrough(self, action, *arguments):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = root / "codex-rs"
+            rust.mkdir()
+            (rust / "Cargo.toml").write_text('[package]\nname = "runner-test"\nversion = "0.1.0"\nedition = "2021"\n')
+            (rust / "src").mkdir()
+            (rust / "src/lib.rs").touch()
+            (rust / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "runner-test"\nversion = "0.1.0"\n')
+            cargo_home = root / "cargo-home"
+            cargo_home.mkdir()
+            (cargo_home / "config.toml").write_text('[build]\ntarget-dir = "shared-target"\n')
+            targets = ModuleType("codex_package.targets")
+            targets.TARGET_SPECS = {"x86_64-unknown-linux-gnu": SimpleNamespace(is_linux=True)}
+            v8 = ModuleType("codex_package.v8")
+            cargo_bin = Path(build.subprocess.check_output(
+                ["rustup", "which", "cargo"], cwd=build.RUST, text=True,
+            ).strip()).parent
+            env = {
+                "PATH": str(cargo_bin) + os.pathsep + os.environ["PATH"],
+                "CARGO_HOME": str(cargo_home),
+                "BASH_ENV": "hook",
+            }
+            check_output = build.subprocess.check_output
+            def fake_co(cmd, **kw):
+                if cmd[0] == "rustc":
+                    return "host: x86_64-unknown-linux-gnu\n"
+                return check_output(cmd, **kw)
+            with (
+                patch.object(build, "RUST", rust),
+                patch.object(build, "CODEX", root),
+                patch.object(sys, "argv", ["build.py", action, *arguments]),
+                patch.object(sys, "path", sys.path.copy()),
+                patch.dict(os.environ, env, clear=True),
+                patch.dict(sys.modules, {"codex_package.targets": targets, "codex_package.v8": v8}),
+                patch.object(build.subprocess, "check_output", side_effect=fake_co),
+                patch.object(v8, "resolve_codex_v8_cargo_env", create=True, return_value={"RUSTY_V8_ARCHIVE": "pinned-v8"}),
+                patch.object(build, "run") as run,
+            ):
+                build.main()
+                return run.call_args_list, root / "shared-target", root
 
     def test_cargo_target_directory_configuration(self):
         for config, environment in [
