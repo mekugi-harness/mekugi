@@ -1,0 +1,89 @@
+[package]
+name = "codex-workspace-hack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+# Unify lightweight transitive dependency features across workspace build, check,
+# and test package selections so switching `-p` subsets does not invalidate
+# Cargo fingerprints, incremental caches, or sccache keys.
+[dependencies]
+arrayvec = { version = "0.7.6", features = ["default", "std", "zeroize"] }
+bstr = { version = "1.12.1", features = ["alloc", "default", "std", "unicode"] }
+bytemuck = { version = "1.25.0", features = ["bytemuck_derive", "const_zeroed", "derive", "extern_crate_alloc", "min_const_generics", "must_cast", "nightly_stdsimd"] }
+either = { version = "1.15.0", features = ["default", "serde", "std", "use_std"] }
+env_logger = { version = "0.11.9", features = ["auto-color", "color", "regex"] }
+form_urlencoded = { version = "1.2.2", features = ["alloc", "default", "std"] }
+futures-executor = { version = "0.3.34", features = ["default", "std"] }
+futures-io = { version = "0.3.34", features = ["default", "std"] }
+futures-util = { version = "0.3.34", features = ["alloc", "async-await", "async-await-macro", "channel", "default", "futures-channel", "futures-io", "futures-macro", "futures-sink", "io", "memchr", "sink", "slab", "std"] }
+getrandom = { version = "0.2.17", features = ["std"] }
+hyper = { workspace = true }
+libc = { workspace = true }
+log = { workspace = true }
+memchr = { workspace = true }
+miniz_oxide = { version = "0.8.9", features = ["default", "simd", "simd-adler32", "with-alloc"] }
+mio = { version = "1.2.4", features = ["default", "log", "net", "os-ext", "os-poll"] }
+nom = { version = "7.1.3", features = ["alloc", "default", "std"] }
+parking_lot = { version = "0.12.5", features = ["arc_lock", "default", "send_guard"] }
+regex-automata = { workspace = true, features = ["dfa"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+smallvec = { version = "1.15.1", features = ["const_generics", "const_new", "serde", "write"] }
+subtle = { version = "2.6.1", features = ["default", "i128", "std"] }
+tinystr = { version = "0.8.3", features = ["alloc", "default", "zerovec"] }
+typenum = { version = "1.20.0", features = ["const-generics"] }
+winnow = { version = "1.0.4", features = ["alloc", "ascii", "parser", "std"] }
+writeable = { version = "0.6.2", features = ["alloc", "default"] }
+zerotrie = { version = "0.2.4", features = ["alloc", "default", "yoke", "zerofrom"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
+# Unify host build-dependency features across workspace selections (e.g.
+# codex-code-mode-host's v8->bindgen enables prettyplease/verbatim, which
+# otherwise changes codex-code-mode-protocol -> codex-code-mode -> codex-core
+# hashes when switching between full runtime builds and single-crate tests).
+[build-dependencies]
+miniz_oxide = { version = "0.8.9", features = ["default", "simd", "simd-adler32", "with-alloc"] }
+nom = { version = "7.1.3", features = ["alloc", "default", "std"] }
+prettyplease = { version = "0.2.37", features = ["verbatim"] }
+
+[package.metadata.cargo-shear]
+# Feature-unification workspace-hack crate intentionally declares transitive deps without importing them.
+ignored = [
+    "arrayvec",
+    "bstr",
+    "bytemuck",
+    "either",
+    "env_logger",
+    "form_urlencoded",
+    "futures-executor",
+    "futures-io",
+    "futures-util",
+    "getrandom",
+    "hyper",
+    "libc",
+    "log",
+    "memchr",
+    "miniz_oxide",
+    "mio",
+    "nom",
+    "parking_lot",
+    "prettyplease",
+    "regex-automata",
+    "rustix",
+    "serde",
+    "serde_json",
+    "smallvec",
+    "subtle",
+    "tinystr",
+    "typenum",
+    "winnow",
+    "writeable",
+    "zerotrie",
+]

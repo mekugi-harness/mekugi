@@ -183,10 +183,12 @@ just test-native --lib-test codex-change-history \
   --integration-test codex-app-server-subprocess-tests:subprocess=command_exec
 ```
 
-The runner stages the binaries first, then runs Cargo once per target selector
-(e.g. all selected libraries together), sequentially in the same profile and
-target directory. Filters are literal test-name substrings. Repeat a target
-to match any of its filters; omit its filter to run the whole harness.
+The runner stages the binaries first (reusing `bin/native` when its
+`.staged-identity` stamp already matches the checkout and profile), then runs
+each target selector group in the same profile and target directory using
+`cargo-nextest` when installed (with the `local` profile outside CI) or
+`cargo test` otherwise. Filters are literal test-name substrings. Repeat a
+target to match any of its filters; omit its filter to run the whole harness.
 Cargo starts each native harness with its package's test environment.
 For raw Cargo selectors, use the separate `--` form.
 
@@ -205,13 +207,17 @@ filter limits execution, not compilation of the selected test binary. Keep the s
 profile and target directory across runs; Cargo retains separate check and test
 artifacts.
 
-In the `dev-small` profile, `codex-core` and `codex-git-utils` use rustc's
-incremental compilation. Their first builds seed local artifacts; later edits
-can reuse them. Other crates remain eligible for sccache. If your global Cargo
-config sets `build.incremental = false`, scope that default to `[profile.dev]`
-instead so it does not suppress the package settings. With sccache as the
-compiler wrapper, set `SCCACHE_ALLOW_INCREMENTAL=1` so incremental builds
-bypass the cache.
+In the `dev-small` profile, workspace crates and test/binary targets use rustc's
+incremental compilation locally, while external dependencies and build scripts
+keep `incremental = false` so `sccache` shares them across worktrees (CI sets
+`CARGO_INCREMENTAL=0` to cache workspace crates too). `codex-workspace-hack`
+and `[workspace.dependencies]` unify shared dependency features across package
+selections so switching between builds, checks, and crate-scoped tests reuses
+existing artifacts and incremental caches. If your global Cargo config sets
+`build.incremental = false`, scope that default to `[profile.dev]` instead so
+it does not suppress `[profile.dev-small]`. With sccache as the compiler
+wrapper, set `SCCACHE_ALLOW_INCREMENTAL=1` so incremental builds bypass the
+cache.
 
 When staging the runtime for integration tests, `test-native` builds the runtime
 binaries and selected suites together. By default it does not build the broader
@@ -221,12 +227,15 @@ Both commands use the pinned V8 environment; tests inherit the fork's 8 MiB test
 stack default. No cache cleanup is needed between runs.
 
 The native runner honors Cargo's configured target directory, including global
-`build.target-dir` and `CARGO_TARGET_DIR` overrides. V8 downloads and Cargo build
-outputs use that same directory.
-The runner forwards `CARGO_TARGET_DIR` and `CARGO_INCREMENTAL=0`/`1` as Cargo
-options rather than compiler environment variables, avoiding unnecessary sccache
-key splits. Equivalent configured and environment settings can reuse the same
-cache entries; genuinely different compilation settings still have separate keys.
+`build.target-dir` and `CARGO_TARGET_DIR` overrides. When target directories
+live under a shared `targets/` root, V8 artifacts are shared in the sibling
+`v8-artifacts/` directory across worktrees; otherwise they use
+`<target-dir>/v8-artifacts`.
+The runner forwards `CARGO_TARGET_DIR`, `CARGO_INCREMENTAL=0`/`1`, and release
+profile strip/LTO settings as Cargo options (never leaking release env vars
+into `dev-small` runs), avoiding unnecessary sccache key splits. Equivalent
+configured and environment settings can reuse the same cache entries; genuinely
+different compilation settings still have separate keys.
 
 Builds and the default native regression suite put executables in `bin/native`;
 packaging puts the archive in `bin/mekugi-native.tar.gz`. Native recipes accept

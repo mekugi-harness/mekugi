@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+codex-workspace-hack = { workspace = true }
 dirs = { workspace = true }
 dunce = { workspace = true }
 schemars = { workspace = true }
@@ -25,3 +26,6 @@ tempfile = { workspace = true }
 
 [lib]
 doctest = false
+
+[package.metadata.cargo-shear]
+ignored = ["codex-workspace-hack"]

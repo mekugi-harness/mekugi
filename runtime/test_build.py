@@ -240,8 +240,9 @@ class NativeRunnerTests(unittest.TestCase):
         selection = [*nextest_prefix, str(output.parent / "shared-target"), *packages]
         self.assertEqual(copies, 4)
         commands = [call.args[0] for call in calls]
-        self.assertIn([*selection, "--bin", "mekugi-app-server"], commands)
-        self.assertIn([*selection, "--test", "subprocess"], commands)
+        self.assertIn([*selection, "--bin", "mekugi-app-server", "--test", "subprocess"], commands)
+        for call in calls[1:]:
+            self.assertEqual(call.args[1].get("NEXTEST_PROFILE"), "local")
 
         filtered_calls, _, output = self.run_action(
             "test", "--test-filter", "websocket", target_env="other-target", nextest=True,
@@ -253,26 +254,103 @@ class NativeRunnerTests(unittest.TestCase):
             [*selection, "--test", "subprocess", "--test", "all", "websocket"],
         )
 
+    def test_runtime_and_filtered_libraries_batch_uses_nextest_when_available(self):
+        calls, copies, _ = self.run_action(
+            "test", "--lib-test", "runner-test=one", "--lib-test", "runner-test=two",
+            "--integration-test", "runner-test:scenario=integration",
+            nextest=True,
+        )
+        self.assertEqual(copies, 4)
+        # 1 build + 2 groups * (no-run compile + nextest run)
+        self.assertEqual(len(calls), 5)
+        self.assertIn("--no-run", calls[1].args[0])
+        self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", calls[1].args[1])
+        self.assertIn("CARGO_BIN_EXE_mekugi-app-server", calls[2].args[1])
+        self.assertEqual(calls[2].args[0][-2:], ["-E", "(package(runner-test) & (test(~one) | test(~two)))"])
+        self.assertEqual(calls[4].args[0][-2:], ["-E", "(package(runner-test) & (test(~integration)))"])
+
     def test_explicit_profile_and_stack_override_defaults(self):
         calls, _, _ = self.run_action("test", "--profile", "release", "--", "-p", "codex-core", "--lib", stack="16777216")
         self.assertEqual(calls[0].args[0][4], "release")
         self.assertEqual(calls[0].args[1]["RUST_MIN_STACK"], "16777216")
 
     def test_local_build_and_release_packaging_lto(self):
-        for arguments, override, expected_lto in [
-            (("build", "--profile", ""), None, "off"),
-            (("build", "--profile", ""), "thin", "thin"),
-            (("build", "--profile", "release"), None, None),
-            (("package", "--profile", ""), None, None),
+        for arguments, override, expected_lto_env, expected_lto_cfg in [
+            (("build", "--profile", ""), None, None, "profile.release.lto=false"),
+            (("build", "--profile", ""), "thin", "thin", None),
+            (("build", "--profile", "release"), None, None, None),
+            (("package", "--profile", ""), None, None, None),
         ]:
             with self.subTest(arguments=arguments, override=override):
                 calls, copies, _ = self.run_action(*arguments, release_lto=override)
                 self.assertEqual(len(calls), 1)
                 command, env = calls[0].args
+                extra_configs = calls[0].kwargs.get("extra_configs", ())
                 self.assertEqual(command[:5], ["cargo", "build", "--locked", "--profile", "release"])
                 self.assertNotIn("exec-server", command)
-                self.assertEqual(env.get("CARGO_PROFILE_RELEASE_LTO"), expected_lto)
+                self.assertEqual(env.get("CARGO_PROFILE_RELEASE_LTO"), expected_lto_env)
+                self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", env)
+                self.assertIn('profile.release.strip="symbols"', extra_configs)
+                if expected_lto_cfg is not None:
+                    self.assertIn(expected_lto_cfg, extra_configs)
+                else:
+                    self.assertNotIn("profile.release.lto=false", extra_configs)
                 self.assertEqual(copies, 4)
+
+    def test_dev_small_does_not_leak_release_profile_env_vars(self):
+        calls, _, _ = self.run_action("check", "--", "-p", "codex-core")
+        self.assertEqual(len(calls), 1)
+        _, env = calls[0].args
+        self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", env)
+        self.assertNotIn("CARGO_PROFILE_RELEASE_LTO", env)
+        self.assertEqual(calls[0].kwargs.get("extra_configs", []), [])
+
+    def test_nextest_action_uses_dev_small_and_local_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rust = root / "codex-rs"
+            rust.mkdir()
+            (rust / "Cargo.toml").write_text('[package]\nname = "runner-test"\nversion = "0.1.0"\nedition = "2021"\n')
+            (rust / "src").mkdir()
+            (rust / "src/lib.rs").touch()
+            (rust / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "runner-test"\nversion = "0.1.0"\n')
+            cargo_home = root / "cargo-home"
+            cargo_home.mkdir()
+            (cargo_home / "config.toml").write_text('[build]\ntarget-dir = "shared-target"\n')
+            targets = ModuleType("codex_package.targets")
+            targets.TARGET_SPECS = {"x86_64-unknown-linux-gnu": SimpleNamespace(is_linux=True)}
+            v8 = ModuleType("codex_package.v8")
+            cargo_bin = Path(build.subprocess.check_output(
+                ["rustup", "which", "cargo"], cwd=build.RUST, text=True,
+            ).strip()).parent
+            env = {"PATH": str(cargo_bin) + os.pathsep + os.environ["PATH"], "CARGO_HOME": str(cargo_home)}
+            check_output = build.subprocess.check_output
+            def fake_co(cmd, **kw):
+                if cmd[0] == "rustc":
+                    return "host: x86_64-unknown-linux-gnu\n"
+                return check_output(cmd, **kw)
+            with (
+                patch.object(build, "RUST", rust),
+                patch.object(build, "CODEX", root),
+                patch.object(sys, "argv", ["build.py", "nextest", "--locked", "-p", "codex-core"]),
+                patch.object(sys, "path", sys.path.copy()),
+                patch.dict(os.environ, env, clear=True),
+                patch.dict(sys.modules, {"codex_package.targets": targets, "codex_package.v8": v8}),
+                patch.object(build.subprocess, "check_output", side_effect=fake_co),
+                patch.object(v8, "resolve_codex_v8_cargo_env", create=True, return_value={"RUSTY_V8_ARCHIVE": "pinned-v8"}),
+                patch.object(build, "run") as run,
+            ):
+                build.main()
+                self.assertEqual(len(run.call_args_list), 1)
+                cmd, call_env = run.call_args_list[0].args
+                self.assertEqual(cmd[:7], [
+                    "cargo", "nextest", "run", "--no-fail-fast",
+                    "--cargo-profile", "dev-small", "--target-dir",
+                ])
+                self.assertEqual(cmd[-3:], ["--locked", "-p", "codex-core"])
+                self.assertEqual(call_env["NEXTEST_PROFILE"], "local")
+                self.assertEqual(call_env["OPENSSL_STATIC"], "1")
+                self.assertEqual(call_env["RUSTY_V8_ARCHIVE"], "pinned-v8")
 
     def test_cargo_target_directory_configuration(self):
         for config, environment in [

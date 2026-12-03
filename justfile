@@ -282,9 +282,8 @@ fix *args:
 clippy *args:
     cargo clippy --tests "$@"
 
-[working-directory('codex-rs')]
 test-rust *args:
-    RUST_MIN_STACK=8388608 NEXTEST_PROFILE=local cargo nextest run --no-fail-fast "$@"
+    {{ just }} _test-env python3 runtime/build.py nextest "$@"
 
 [working-directory('codex-rs')]
 write-config-schema:
