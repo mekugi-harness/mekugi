@@ -599,7 +599,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_codex_metadata_from_env() {
     let snapshot_path = dir.path().join("snapshot.sh");
     std::fs::write(
         &snapshot_path,
-        "# Snapshot file\nexport CODEX_THREAD_ID='parent-thread'\nexport CODEX_TOOL_CALL_ID='parent-call'\nexport CODEX_VERSION='old-version'\nexport SESSION_TMP=/parent\nexport MEKUGI_CHANGE_HISTORY_DIR=/parent/change-history\n",
+        "# Snapshot file\nexport CODEX_THREAD_ID='parent-thread'\nexport CODEX_TOOL_CALL_ID='parent-call'\nexport CODEX_VERSION='old-version'\nexport CODEX_ARG0_PATH_DIR=/parent/arg0\nexport SESSION_TMP=/parent\nexport MEKUGI_CHANGE_HISTORY_DIR=/parent/change-history\n",
     )
     .expect("write snapshot");
     let (session_shell, shell_snapshot) =
@@ -607,12 +607,16 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_codex_metadata_from_env() {
     let command = vec![
         "/bin/bash".to_string(),
         "-lc".to_string(),
-        "printf '%s|%s|%s|%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" \"$CODEX_VERSION\" \"$SESSION_TMP\" \"$MEKUGI_CHANGE_HISTORY_DIR\""
+        "printf '%s|%s|%s|%s|%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" \"$CODEX_VERSION\" \"$CODEX_ARG0_PATH_DIR\" \"$SESSION_TMP\" \"$MEKUGI_CHANGE_HISTORY_DIR\""
             .to_string(),
     ];
     let env = HashMap::from([
         ("CODEX_THREAD_ID".to_string(), "nested-thread".to_string()),
         ("CODEX_TOOL_CALL_ID".to_string(), "nested-call".to_string()),
+        (
+            "CODEX_ARG0_PATH_DIR".to_string(),
+            "/current/arg0".to_string(),
+        ),
         ("SESSION_TMP".to_string(), "/current".to_string()),
         (
             "MEKUGI_CHANGE_HISTORY_DIR".to_string(),
@@ -643,7 +647,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_codex_metadata_from_env() {
         concat!(
             "nested-thread|nested-call|",
             env!("CARGO_PKG_VERSION"),
-            "|/current|/current/change-history"
+            "|/current/arg0|/current|/current/change-history"
         ),
     );
 }
@@ -688,6 +692,7 @@ fn maybe_wrap_shell_lc_with_snapshot_restores_permission_profile_from_env() {
 
 #[test_case::test_case(CODEX_PERMISSION_PROFILE_ENV_VAR; "permission profile")]
 #[test_case::test_case(CODEX_TOOL_CALL_ID_ENV_VAR; "tool call ID")]
+#[test_case::test_case(CODEX_ARG0_PATH_DIR_ENV_VAR; "arg0 path dir")]
 fn maybe_wrap_shell_lc_with_snapshot_unsets_absent_metadata(key: &str) -> anyhow::Result<()> {
     let dir = tempdir()?;
     let snapshot_path = dir.path().join("snapshot.sh");

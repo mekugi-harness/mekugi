@@ -144,7 +144,7 @@ impl RuntimePathPrepends {
         }
     }
 
-    fn shell_exports_after_snapshot(
+    pub(crate) fn shell_exports_after_snapshot(
         &self,
         explicit_env_overrides: &HashMap<String, String>,
     ) -> String {
@@ -177,7 +177,6 @@ impl RuntimePathPrepends {
     }
 }
 
-#[cfg(unix)]
 pub(crate) const CODEX_ARG0_PATH_DIR_ENV_VAR: &str = "CODEX_ARG0_PATH_DIR";
 
 #[cfg(unix)]
@@ -446,6 +445,7 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
         CODEX_THREAD_ID_ENV_VAR,
         CODEX_TOOL_CALL_ID_ENV_VAR,
         CODEX_VERSION_ENV_VAR,
+        CODEX_ARG0_PATH_DIR_ENV_VAR,
         SESSION_TMP_ENV_VAR,
         MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR,
         CODEX_PERMISSION_PROFILE_ENV_VAR,
@@ -467,6 +467,7 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
             CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR,
             PLUGIN_METRICS_OUTPUT_ENV_VAR,
             CODEX_TOOL_CALL_ID_ENV_VAR,
+            CODEX_ARG0_PATH_DIR_ENV_VAR,
             SESSION_TMP_ENV_VAR,
             MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR,
             codex_shell_guard::SOCKET_ENV_VAR,

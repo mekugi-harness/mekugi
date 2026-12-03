@@ -23,7 +23,9 @@ use crate::shell::Shell;
 use crate::state::TaskKind;
 use crate::tools::runtimes::RuntimePathPrepends;
 #[cfg(unix)]
-use crate::tools::runtimes::apply_package_path_prepend;
+use crate::tools::runtimes::apply_runtime_path_prepends;
+#[cfg(unix)]
+use crate::tools::runtimes::arg0_path_dir_from_env;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
 use crate::tools::runtimes::strip_managed_proxy_env;
 use crate::unified_exec::exec_track::ExecTrackAttachment;
@@ -407,7 +409,11 @@ fn prepare_user_shell_exec_command(
             shell_environment_set,
             exec_env_map,
             |env, runtime_path_prepends| {
-                apply_package_path_prepend(env, runtime_path_prepends);
+                apply_runtime_path_prepends(
+                    env,
+                    runtime_path_prepends,
+                    arg0_path_dir_from_env().as_deref(),
+                );
                 if let Some(session_tmp) = env.get(crate::exec_env::SESSION_TMP_ENV_VAR).cloned() {
                     runtime_path_prepends.append(env, std::path::Path::new(&session_tmp));
                 }
@@ -448,14 +454,27 @@ fn prepare_user_shell_exec_command_with_path_prepend(
     let explicit_env_overrides = shell_environment_set.clone();
     let mut runtime_path_prepends = RuntimePathPrepends::default();
     prepend_runtime_path(exec_env_map, &mut runtime_path_prepends);
-    maybe_wrap_shell_lc_with_snapshot(
+    let mut command = maybe_wrap_shell_lc_with_snapshot(
         display_command,
         shell,
         shell_snapshot,
         &explicit_env_overrides,
         exec_env_map,
         &runtime_path_prepends,
-    )
+    );
+    let snapshot_used = command != display_command;
+    if !snapshot_used && shell.is_posix() && command.get(1).is_some_and(|flag| flag == "-lc") {
+        let exports = runtime_path_prepends.shell_exports_after_snapshot(&explicit_env_overrides);
+        if !exports.is_empty()
+            && let Some(script) = command.get_mut(2)
+        {
+            // Probe in a subshell before mutating PATH: login startup may mark PATH
+            // read-only (fatal in dash, or in bash with `set -e`), and the user's
+            // command should still execute when PATH cannot be modified.
+            *script = format!("if (export PATH=) 2>/dev/null; then\n{exports}\nfi\n{script}");
+        }
+    }
+    command
 }
 
 async fn persist_user_shell_output(
