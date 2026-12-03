@@ -1,6 +1,6 @@
 # Edit evidence
 
-## Execution and review
+## Current execution and review
 
 A shell command or stock `apply_patch` can change the filesystem without
 taking evidence snapshots or creating a durable change ID. This applies to
@@ -13,3 +13,292 @@ historical patches, `mchanges revert` and `apply`. Old shell-write, user-shell a
 diagnostic records are skipped. Their IDs are not reused.
 An empty Saved Diff means no saved evidence, not an unchanged workspace.
 Rewind is not a workspace checkpoint.
+
+## Proposed producer
+
+**Design only.** In a stock JS cell, use the global `fs` for authored
+changes. Its [seven methods](agent-fs.d.ts) are the entire
+proposed interface. No import is needed. Read text with
+`fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
+to `fs.writeFile`. Use the other methods directly for filesystem entries.
+Stock `apply_patch` remains available without producing saved evidence.
+Agent shell runs use a separate [Git comparison](#agent-shell-runs),
+not a command recognizer or process-write observer. There is no `edit` helper.
+
+```js
+const path = "settings.ini";
+const old = await fs.readFile(path, "utf8");
+await fs.writeFile(path, old.replace(/mode=.+/, "mode=manual"));
+```
+
+### Calls and evidence
+
+The declaration limits which calls are exposed. For admitted calls, match
+[Node's filesystem promises](https://nodejs.org/api/fs.html#promises-api)
+on the executor platform, including filesystem error codes. Resolve
+relative paths from the executor's turn cwd. Enforce session permissions
+and approval on the actual sources, destinations and created ancestors,
+including targets reached through links. Evidence rules do not redefine
+what a successful call changes.
+
+- `readFile(path, "utf8")` decodes with Node's UTF-8 semantics, including
+  replacement characters for malformed bytes. Embedded NUL is data.
+  `writeFile` encodes the supplied string as UTF-8. Neither call has a
+  Mekugi-specific 1 MiB cutoff. With the default `"w"`, write through
+  an existing file, truncating it even for empty data. With `"wx"`,
+  create exclusively. Even a dangling final symlink gives `EEXIST`.
+  A read returns no version. A later write can overwrite intervening edits.
+- For `notes.md → shared.md`, read, ordinary write, copy (either end)
+  and chmod follow the link. Writing to `notes.md` changes `shared.md`,
+  not the link entry. Ordinary writes and copies to a dangling link can
+  create its target. `rename` and `rm` act on the named link entry.
+- `copyFile` copies bytes without passing them through the cell. Match
+  Node's platform behavior for destination permissions. On Linux, copying
+  a `0751` file over a `0600` file makes the destination `0751`.
+  `rename` replaces a compatible destination and rejects a cross-device
+  move with `EXDEV`. Two names for the same inode do not lose data.
+- `mkdir` creates one directory and resolves to `undefined`. Recursive
+  creation returns the first directory created, or `undefined` when
+  none was needed. If `a` does not exist, calling
+  `fs.mkdir("a/b", { recursive: true })` returns `"a"`. At a directory link,
+  recursive creation succeeds without creating anything and nonrecursive
+  creation gives `EEXIST`. For `chmod`, `"0644"` and `0o644` mean the
+  same thing. The number `644` is decimal.
+- `rm` unlinks a file or symlink. Removing a directory requires
+  `{ recursive: true }` and the [tree rules](#recursive-removal-authorization).
+  Do not traverse symlinks inside it. `force` tolerates a missing target.
+  It does not bypass authorization or suppress errors such as `EBUSY`.
+
+Publish verified effects to `mchanges`, Saved Diff and handoffs
+independently of the JS return value. Record actual bytes, not their
+decoded JS representation. Publish evidence before its ID, including
+verified partial effects when a call fails. No-op calls create no change
+ID. Several awaited calls are not a transaction.
+
+Use only workspace `.ignore` and `.gitignore` files for evidence
+exclusions, not `.git/info/exclude` or a user's global excludes file.
+Check before taking any snapshot, including the referent of a followed
+link, each affected side of a rename and each descendant of a tree.
+Rewind a followed write against
+the recorded target, not a new target of a subsequently retargeted link.
+Ignored files can still change. Show a confirmed tree operation as one
+review item, not one per leaf. A path or count is not undo data. Offer
+rewind only for representations that can restore the affected bytes,
+entries or modes. If a tree removal included an ignored file, do not
+offer Revert for that tree. Do not present a partial restore as undo.
+For complete records, keep the existing [rewind behavior](../guide/sessions.md).
+Preserve unrelated edits that can be merged and stop on conflicts.
+
+There is no per-file size cutoff for saved evidence. If a shell run or
+`copyFile` replaces an eligible 4 GiB binary, retain its exact before
+and after bytes. Storage failure means incomplete evidence, not an empty
+change or a usable rewind.
+
+### Agent shell runs
+
+Enable shell tracking only when the session-start cwd itself is the root of a
+non-bare Git working tree. Normal checkouts, checked-out submodules and
+linked worktrees qualify. Ask Git for the worktree root and compare it
+to the resolved cwd. Merely finding a repository in a parent directory
+does not qualify. If the session starts at the qualifying root `/repo`,
+keep comparing `/repo` even if a later turn or command uses `/repo/src`
+as its cwd. Do not parse the command or follow its `cd`. Outside a
+qualifying session, run the shell normally without a shell diff. This
+gate does not apply to explicit fs operations.
+
+Use Git's index and object store privately, outside the workspace. Keep
+the user's index, objects, refs and configuration untouched. Select the
+private Git paths and comparison settings independently of inherited Git
+variables and configuration. For example, `core.fileMode=false` must not
+hide an executable-bit change, and a configured fsmonitor must not run
+for a comparison. The agent's command runs with its normal Git environment.
+Capture the two endpoints as follows.
+
+1. Before launching the command, refresh the private index from actual
+   working entries and pin the tree returned by `git write-tree` to the
+   invocation. Include dirty tracked and eligible untracked files. Do
+   not take HEAD or the staged index as the before-image, or inherit the
+   user's assume-unchanged bits. Wait for the scan even on a cold, large
+   checkout. Do not skip it on a launch-time budget. If acquisition
+   fails, the command still runs with incomplete evidence.
+2. At confirmed exit, refresh the index and write the after-tree. Compare
+   the pinned trees with `git diff-tree -r --raw -z --no-renames`. Load
+   changed blobs for saved evidence. Git can reuse its index stat cache
+   and deduplicate identical blobs. Overlapping commands can share the
+   private store, but index refresh and tree creation must be serialized
+   together. Each run retains its own before-tree until publication.
+
+Apply the evidence exclusions **before** reading contents, even for
+tracked paths. Omit files that enter or leave the comparison only
+because the ignore rules changed. Removing `local.env` from `.gitignore`
+is an edit to `.gitignore`, not creation of `local.env`. Rewind must
+not delete that file. Index exact working bytes
+without clean filters, EOL normalization or other attribute conversions.
+These can otherwise change stored content or hide a real edit.
+Use NUL-delimited paths. An incomplete scan cannot establish absence.
+
+Include eligible working files inside nested checkouts and initialized
+submodules. Keep parent exclusions in force across checkout boundaries
+and also apply nested ignore files. A parent `build/` exclusion still
+excludes a nested checkout's tracked `build/gen.go`. Skip Git
+administration files and directories. Feed the individual paths to the
+same private index, relative to the session root. A gitlink alone would
+miss a dirty file when the submodule commit stays unchanged. Rewind the
+recorded file change without resetting the checkout or moving its HEAD.
+The comparison records file contents, executable bits and symlink
+targets, not empty directories or other Unix permission changes.
+
+For example, the agent previously edited `a.go`. An in-place `just fmt`
+changes `a.go`, previously untouched `submodule/b.go`, and an ignored
+generated file. Record the first two changes under the shell run, not
+as a revision to the earlier fs receipt. Do not snapshot the ignored
+file. A second run that changes nothing gets no change ID. Summarize a
+bulk change as one shell operation with file detail available on demand.
+
+Compare at completion even on nonzero exit or interruption after writes.
+A yielded shell session is still running. A shutdown or kill request is
+not proof of exit. Compare on confirmed exit. If exit is unconfirmed or
+either scan is incomplete, do not report a complete diff. Additions and
+deletions need evidence of absence as well as retained contents. Preserve
+the command's exit status independently of the comparison.
+
+This is evidence of **what changed during the run**, not proof that the
+command wrote every path. Attribute the interval to the agent shell run
+even if a concurrent editor or another command changed a listed path.
+Overlapping intervals can therefore record the same change.
+Do not infer exclusive authorship or let rewind blindly overwrite
+subsequent edits. A shell comparison is a completed change record, not
+token-stream Live Diff.
+
+### Live Diff during generation
+
+While model source arrives, play provisional JS against a private
+in-memory filesystem and diff the resulting target buffers. Use the same
+JS engine as the real cell. There is no interpreter for edit intent, no
+list of recognized regexes or string methods, and no interception of
+`String.prototype.replace`.
+
+In the example above, let `settings.ini` contain `mode=off` followed by
+`workers=2`. The source ends partway through the replacement string:
+
+```text
+await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma
+```
+
+That is not yet an executable JS call. For a preview, close the string and
+open delimiters with `"));` in a disposable copy of the source. The preview
+`readFile` returns the baseline. V8 evaluates the regex and returns a
+**new string**. The value of `old` has not changed. The preview
+`writeFile` writes the new string to the in-memory target. Comparing
+that target with its baseline gives the first frame:
+
+```diff
+-mode=off
++mode=ma
+```
+
+On the next source delta, discard the synthetic ending and play the
+longer prefix from the same baseline. With `nual` received, the same row
+now shows `+mode=manual`. Neither frame deletes `workers=2` or changes
+the real file. Keep an unfinished write's unknown tail open, including
+when the data is computed. If the data so far is `"title=" + "ne`, show
+the growing title, not a deletion of the rest of the baseline. A
+synthetic closing quote does not establish the end of the file.
+
+**Replay boundary.** Use a fresh or reset preview isolate, not another
+evaluation in the live cell. Resolve permitted reads once per target
+into a consistent preview baseline. Direct all mutators to the overlay.
+No shell, tools, network, shared cell state, approval prompts or durable
+evidence are available to replay. Stop that replay at the first unavailable
+call or value. Keep writes already reached in this revision visible. Do
+not return a placeholder or throw into the cell. Either could make its
+success or error path show a write that was never reached. Only the
+unmodified, completed cell executes with real capabilities, once.
+
+**Prefix boundary.** Syntax completion may close an open literal or
+delimiter. It must not invent data, a missing operand or a branch choice.
+Feed the preview evaluator at expression boundaries during generation.
+Play the runnable prefix in its enclosing JS context. Do not independently
+execute an inner expression from a branch the program has not taken.
+Publish the resulting overlay writes without waiting for later expressions
+or the end of the `exec` call. For growing write data, use provisional
+closing syntax between real boundaries, as above. One-shot operations
+have no partial effect to stream. An unfinished `fs.rm("src-o` is not a
+removal. Do not complete a path, mode or flag to manufacture an effect.
+If the data expression maps an unfinished argument to an opaque result,
+wait for its real expression boundary. For example, do not predict
+`short` or `long` from a helper testing an unfinished string's length.
+Wait through incomplete escapes. A computed string that has not reached
+an overlay target is not a file change. If later tokens invalidate an
+earlier draft, withdraw or replace it. Arbitrary JS remains valid for
+the real run, even when it yields no streamable preview. An applied diff
+or an animation replayed after completion does not count as Live Diff.
+
+**Delivery and cost.** Keep state local to the originating thread, turn
+and cell. Coalesce source chunks, bound replay time and memory, cancel
+superseded attempts, and publish only the latest revision. A long
+single-line edit should visibly advance before its closing quote or
+newline. Show one evolving diff per target, from its baseline to its
+current overlay contents. If a cell changes a file from 0 to 1 and then
+to 2, update the draft from 0 → 1 to 0 → 2. The real writes remain
+distinct operations. Both clients consume the same provisional hunks.
+Failure, cancellation or a superseded preview creates no receipt.
+Only real effects are eligible for Saved Diff and rewind.
+
+**Acceptance.** Stall model output twice inside the example's string.
+Both terminal and browser must show the shorter, then the longer prefix
+while the file and Saved Diff remain unchanged. Check the untouched second
+line. Finish the write expression and stall inside a subsequent statement
+in the same cell. The first write must already be visible, without any
+real dispatch. On cancellation before dispatch, the draft disappears.
+On success, record only the actual write. Also exercise a long literal
+overwrite, a cell that needs a shell result, and two writes to one target.
+An unavailable dependency must not cause replay to run the shell.
+
+### Recursive removal authorization
+
+For recursive directory removal, classify the target **before** deleting
+anything. The local roots are the executor's turn cwd and real
+`$SESSION_TMP`, not the shell workdir. Compare canonical directory paths
+by component, not by string prefix. Resolve the local roots and home on
+the executor, not from model arguments or a shell's mutable environment.
+A symlinked parent or
+`..` cannot turn an external tree into a local one. Bind approval to the
+directory object, for example by handle and identity. A second path
+lookup alone does not bind the reviewed target. Do not delete a
+substituted target.
+
+Apply the first matching rule. “Allow” here does not elevate filesystem
+permissions.
+
+1. Reject the filesystem namespace root (`/`) or the user's home,
+   including aliases of those directories and a tree whose removal
+   would delete home. Neither reviewer nor user can override this.
+   A separately mounted volume root is not a hard reject merely because
+   it is a mountpoint.
+2. Allow the cwd or real session temp, and directories beneath either
+   reached without crossing another mount. Either local root can itself
+   be on a mounted volume.
+3. For every other target, require auto-review, including under YOLO.
+
+| Auto-review | Effective session mode | Decision |
+| --- | --- | --- |
+| Rejects | Any | Reject; never prompt. |
+| Passes | YOLO | Allow. |
+| Passes | Not YOLO, not user approval | Allow. |
+| Passes | Not YOLO, user approval | Escalate; allow only on user approval. |
+
+A missing decision is not a pass. A trusted root that cannot be resolved
+does not confer a local exemption. The home prohibition is on deleting
+home itself, not on deleting every directory below it. For example, with
+cwd `/home/dev/project`, deleting `tmp` is local. Deleting the sibling
+`/home/dev/project-old` requires auto-review even under YOLO.
+Deleting `/home/dev` is always rejected.
+
+Once admitted, use Node's recursive removal behavior, not a shell
+`rm -rf`. On Linux, if `build/` contains an ordinary file and a mounted
+`cache/`, Node can delete the ordinary file and reject with `EBUSY`
+at the mountpoint without deleting the mounted contents. Do not promise
+all-or-nothing removal. Naming `build/cache/old` directly is different.
+Removing it changes the mounted tree and requires external review if the
+path crossed the mount from a local root, even on the same device.

@@ -51,7 +51,13 @@ Rank tradeoffs within a change, while preserving correctness:
   bounded command output with exact continuation, and lossless reference deduplication.
 - **Agent edits first**: prioritize explicit agent edits over recognizing user
   shell activity. Keep short-ID review, Saved Diff, surgical undo, and agent
-  handoffs as consumers of edit evidence. Do not passively capture writes.
+  handoffs as consumers of edit evidence. The
+  [proposed design](contracts/change-evidence.md) records explicit fs
+  mutations. In a session rooted at a Git working tree, it uses Git's
+  index to compare eligible working files across each agent shell run.
+  Concurrent changes can appear in that run's diff.
+  Live Diff streams provisional target changes as model tokens arrive.
+  A completed diff alone is not a live preview.
 - **Observable, controllable sessions**: live edit previews, reasoning-grouped activity, interactive
   remote-write and `sudo` guards (even with `--yolo`), private secret dialogs (`sudo`/GPG) kept out
   of model context, and hook trust prompts.

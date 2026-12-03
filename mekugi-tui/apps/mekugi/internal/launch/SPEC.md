@@ -4,8 +4,8 @@
 
 - Codex remains the root execution authority with one interactive UI and one stock JavaScript
   execution interface; direct execution mode is unsupported.
-- Preserve stock editing, execution, batch/parallel control, live diffs, and captured-change review
-  for shell writes without mutating user Codex configuration files.
+- Preserve stock editing, execution, batch/parallel control, live diffs and
+  review of retained changes without mutating user Codex configuration files.
 - Interactive launches auto-start the local server when absent; server-owned threads outlive client
   and connector closure; server shutdown ends active work while saved Mekugi sessions remain
   resumable (product-local resume only).

@@ -22,7 +22,8 @@ documented by their code and tests rather than standalone specs.
   side questions, and cross-session delivery.
 - [Workspace composition](contracts/composition.md): Go workspace layout, descriptors, lifetimes,
   and import boundaries.
-- [Change evidence](contracts/change-evidence.md): review and undo of retained edits.
+- [Change evidence](contracts/change-evidence.md): retained edits, the
+  proposed JS filesystem interface and Git-indexed shell diffs.
 - [Record publication](contracts/record-publication.md): durability, retention, and cross-owner
   publication ordering.
 - [Responses transport](contracts/responses-transport.md): HTTP/WebSocket admission, projection,

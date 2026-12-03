@@ -3,9 +3,12 @@
 ## Requirements
 
 - Show provisional diffs when native patch input supplies hunks.
+- For the [proposed fs producer](../../../docs/contracts/change-evidence.md#live-diff-during-generation),
+  stream diffs of in-memory replay targets as model output arrives. A
+  completed diff is not a substitute. Opaque writes remain valid.
 - Allow preview content to scroll while keeping file headers accessible.
-- Previews are display-only: they do not execute source, allocate change
-  IDs or establish durable evidence.
+- Previews are display-only. Replay cannot invoke live tools, change the
+  workspace, allocate change IDs or establish durable evidence.
 
 ## Current approach (replaceable)
 

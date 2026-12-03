@@ -8,9 +8,9 @@
   undo/redo, and external-editor handoff (`Ctrl-G`).
 - Show public reasoning summaries, delegate assignments, active tools, and per-agent usage/cost
   while keeping raw/private reasoning hidden and avoiding duplicate completion entries.
-- Provide live streaming diffs and saved captured-change review (including stock shell writes),
-  interactive approvals/questions, private masked secret dialogs (`sudo`/GPG), and process
-  inspection/stopping (`/ps`).
+- Provide live streaming diffs and review of saved changes, including earlier
+  shell records. Support interactive approvals/questions, private masked secret
+  dialogs (`sudo`/GPG) and process inspection/stopping (`/ps`).
 - Keep input, cancellation, and rendering responsive independently of storage, observation, or
   async review hydration.
 
