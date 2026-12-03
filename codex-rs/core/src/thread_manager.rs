@@ -2086,8 +2086,16 @@ impl ThreadManager {
             && let InitialHistory::Forked(items) = &mut options.initial_history
         {
             // Append only to the fork's local history, after the cacheable inherited prefix.
+            let source_brief = if let (Some(SideFork::OneOff), Some(source_thread_id)) =
+                (side_fork, source_thread_id)
+            {
+                format!(" Source thread ID: {source_thread_id}.")
+            } else {
+                String::new()
+            };
             let boundary = DeveloperInstructions::new(format!(
-                "Side fork boundary. Earlier conversation history is reference context only. \
+                "Side fork boundary.{source_brief} \
+                 Earlier conversation history is reference context only. \
                  Do not resume Main's tasks, plans, or pending tool calls. {scope} \
                  Stop when the current request is complete."
             ));

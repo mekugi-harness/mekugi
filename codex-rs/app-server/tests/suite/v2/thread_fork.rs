@@ -3647,6 +3647,11 @@ async fn mekugi_side_forks_share_provider_affinity_and_cap_only_btw_effort() -> 
             assert!(boundary.contains("Do not resume Main's tasks, plans, or pending tool calls."));
             assert!(boundary.contains(scope));
             assert!(boundary.ends_with("Stop when the current request is complete."));
+            if index == 1 {
+                assert!(boundary.contains(&format!("Source thread ID: {parent_id}.")));
+            } else {
+                assert!(!boundary.contains("Source thread ID:"));
+            }
             assert!(input[*position + 1..].iter().any(|item| {
                 item["role"] == "user" && item["content"][0]["text"] == SIDE_REQUEST
             }));
@@ -3665,6 +3670,95 @@ async fn mekugi_side_forks_share_provider_affinity_and_cap_only_btw_effort() -> 
             );
         assert_eq!(effort, if index == 3 { "low" } else { "high" });
     }
+    Ok(())
+}
+
+#[test_case(ThreadHistoryMode::Legacy; "legacy")]
+#[test_case(ThreadHistoryMode::Paginated; "paginated")]
+#[tokio::test]
+async fn mekugi_one_off_brief_names_the_immediate_source(
+    history_mode: ThreadHistoryMode,
+) -> Result<()> {
+    let server = responses::start_mock_server().await;
+    let mock = responses::mount_sse_sequence(
+        &server,
+        ["root", "one-off"]
+            .into_iter()
+            .map(|id| responses::sse(vec![responses::ev_completed(id)]))
+            .collect(),
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized()
+        .await?;
+    let root = mcp
+        .start_thread(ThreadStartParams {
+            history_mode: Some(history_mode),
+            ..Default::default()
+        })
+        .await?;
+    let completed = mcp
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: root.thread.id.clone(),
+            input: vec![UserInput::Text {
+                text: "Start the root conversation".to_owned(),
+                text_elements: vec![],
+            }],
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+    let source: ThreadForkResponse = mcp
+        .request(|request_id| ClientRequest::ThreadFork {
+            request_id,
+            params: ThreadForkParams {
+                thread_id: root.thread.id,
+                exclude_turns: true,
+                ..Default::default()
+            },
+        })
+        .await?;
+    assert_eq!(source.thread.history_mode, history_mode);
+    let one_off: ThreadForkResponse = mcp
+        .request(|request_id| ClientRequest::ThreadFork {
+            request_id,
+            params: ThreadForkParams {
+                thread_id: source.thread.id.clone(),
+                thread_source: Some(ThreadSource::Feature("mekugi_side".to_owned())),
+                exclude_turns: true,
+                ..Default::default()
+            },
+        })
+        .await?;
+    let completed = mcp
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: one_off.thread.id,
+            input: vec![UserInput::Text {
+                text: "Tell Main what you found".to_owned(),
+                text_elements: vec![],
+            }],
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(completed.turn.status, TurnStatus::Completed);
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    let input = requests[1].message_input_texts("developer");
+    let boundaries: Vec<_> = input
+        .iter()
+        .filter(|text| text.starts_with("Side fork boundary."))
+        .collect();
+    let [boundary] = boundaries.as_slice() else {
+        panic!("expected one One-off boundary, found {boundaries:?}");
+    };
+    assert!(boundary.starts_with(&format!(
+        "Side fork boundary. Source thread ID: {}.",
+        source.thread.id
+    )));
     Ok(())
 }
 

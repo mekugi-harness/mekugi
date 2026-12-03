@@ -235,6 +235,7 @@ git diff rust-v0.173.0 HEAD
   If the history cutover fails, the server restores the workspace from its undo
   record. Captures distinguish earlier kept edits even within the same second.
   Native one-off forks inherit the source model and reasoning effort by default.
+  Their model brief includes the immediate source thread ID.
   One-off and BTW forks treat Main's inherited conversation as reference only.
   One-off can work within its permissions; BTW is scoped to answering questions.
   `ThreadTokenUsage` carries per-thread reference cost (`estimatedCostUsd`,
