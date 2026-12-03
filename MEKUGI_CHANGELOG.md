@@ -103,8 +103,10 @@ git diff rust-v0.173.0 HEAD
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
   step model switching, and reasoning-effort overrides. Stock direct tool mode
-  is unsupported. Goals, Apps, agent message boards, Guardian V3, and the stock
-  sleep tool are disabled; Codex feedback operations are unsupported.
+  is unsupported. Goals, Apps, agent message boards, Guardian V3, the stock
+  sleep tool, and `send_message_to_user_async` are disabled. Agents use
+  commentary for updates; `request_user_input_async` remains available for
+  questions. Codex feedback operations are unsupported.
 - The fork owns default model instructions even when capabilities come from a
   remote catalog. Personality comes from user instructions. Native guidance
   describes available Mekugi shell helpers and can guide substantial child
@@ -115,6 +117,9 @@ git diff rust-v0.173.0 HEAD
   before editing ambiguous user-visible representations, negative constraints
   with multiple structural fixes, rejected layouts, or unrequested UI/TUI
   snapshot diffs, and require final answers to note unguided decisions.
+  Commentary guidance reflects Mekugi's persistent (non-collapsed) commentary
+  display and avoids repeating commentary verbatim in final answers; GPT-6.2
+  multi-agent role prompts match Mekugi's `fork_turns="none"` default.
 - Exec guidance directs agents to return command output through the shell
   tools instead of redirecting it to scratch logs, and to summarize it
   without copying it into replies unless requested there.

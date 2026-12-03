@@ -451,7 +451,7 @@ pub enum Feature {
     DefaultModeRequestUserInput,
     /// Removed compatibility flag for model-enabled async user messaging.
     SendAsyncMessage,
-    /// Allow root agents to send async user messages without model catalog support.
+    /// Stock async user-message flag, disabled by Mekugi.
     SendMessageToUserAsync,
     /// Enable automatic review for approval prompts.
     GuardianApproval,
@@ -909,7 +909,8 @@ impl Features {
             .disable(Feature::Apps)
             .disable(Feature::RuntimeMetrics)
             .disable(Feature::GuardianV3)
-            .disable(Feature::SleepTool);
+            .disable(Feature::SleepTool)
+            .disable(Feature::SendMessageToUserAsync);
     }
 }
 
