@@ -23,12 +23,12 @@ use codex_change_history::CoverageStatus;
 use codex_change_history::FileChangeKind;
 use codex_change_history::FileEvidence;
 use codex_change_history::FileState;
+use codex_change_history::LineCountCache;
 use codex_change_history::captured_diff_files;
 use codex_change_history::captured_diff_range_by;
 use codex_change_history::captured_file_stats;
 use codex_change_history::compose_diff;
 use codex_change_history::compose_endpoint_diff;
-use codex_change_history::compose_file_stats;
 use codex_protocol::ThreadId;
 
 use super::ThreadRequestProcessor;
@@ -107,8 +107,9 @@ impl ThreadRequestProcessor {
         let dir =
             codex_protocol::shell_environment::session_tmp_path(root.into()).join("change-history");
         let cursor = params.cursor.as_deref().map(parse_cursor).transpose()?;
+        let line_counts = self.line_counts.clone();
         let response = tokio::task::spawn_blocking(move || {
-            read_changes(dir, workspace, member_scope, params, cursor)
+            read_changes(&line_counts, dir, workspace, member_scope, params, cursor)
         })
         .await
         .map_err(|error| internal_error(format!("could not read captured edits: {error}")))??;
@@ -131,6 +132,7 @@ fn parse_cursor(value: &str) -> Result<(u64, usize, usize), JSONRPCErrorError> {
 }
 
 fn read_changes(
+    line_counts: &LineCountCache,
     dir: PathBuf,
     workspace: Option<String>,
     member_scope: Option<String>,
@@ -258,8 +260,8 @@ fn read_changes(
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
     if params.caller_counts_only {
-        let totals =
-            codex_change_history::workspace_line_totals(&store, &records).map_err(read_error)?;
+        let totals = codex_change_history::workspace_line_totals(line_counts, &store, &records)
+            .map_err(read_error)?;
         response.file_count = totals.files as u32;
         response.incomplete = totals.incomplete;
         (response.total_additions, response.total_deletions) = if totals.incomplete {
@@ -267,7 +269,7 @@ fn read_changes(
         } else {
             (totals.additions as i64, totals.deletions as i64)
         };
-        response.callers = caller_counts(&store, records)?;
+        response.callers = caller_counts(line_counts, &store, records)?;
         return Ok(response);
     }
     if let Some(limit) = capture_page {
@@ -357,7 +359,7 @@ fn read_changes(
         }
     }
     if caller_index {
-        response.callers = caller_counts(&store, records)?;
+        response.callers = caller_counts(line_counts, &store, records)?;
     }
     if params.limit.is_some() {
         bound_review_page(&mut response, sequence, offset)?;
@@ -742,6 +744,7 @@ impl io::Write for JsonBudget {
 }
 
 fn caller_counts(
+    line_counts: &LineCountCache,
     store: &ChangeHistoryStore,
     records: Vec<ChangeRecord>,
 ) -> Result<Vec<ThreadChangeCallerCounts>, JSONRPCErrorError> {
@@ -753,30 +756,14 @@ fn caller_counts(
     }
     let mut counts = Vec::new();
     for (thread_id, records) in callers {
-        let workspaces: BTreeMap<_, _> = records
-            .iter()
-            .map(|record| (&record.id, &record.metadata.workspace_root))
-            .collect();
-        let files = compose_file_stats(store, &records, &[])
+        let (file_count, additions, deletions) = line_counts
+            .caller_totals(store, &records)
             .map_err(|err| internal_error(format!("could not read captured edits: {err}")))?;
-        let (mut additions, mut deletions) = (0, 0);
-        for file in &files {
-            if file.coverage_notes.is_empty()
-                && file
-                    .change_ids
-                    .last()
-                    .and_then(|id| workspaces.get(id))
-                    .is_some_and(|workspace| file.abs_path.starts_with(workspace))
-            {
-                additions += file.additions as i64;
-                deletions += file.deletions as i64;
-            }
-        }
         counts.push(ThreadChangeCallerCounts {
             thread_id,
-            file_count: files.len() as u32,
-            additions,
-            deletions,
+            file_count: file_count as u32,
+            additions: additions as i64,
+            deletions: deletions as i64,
         });
     }
     Ok(counts)

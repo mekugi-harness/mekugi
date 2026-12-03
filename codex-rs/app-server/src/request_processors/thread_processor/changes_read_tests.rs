@@ -14,7 +14,23 @@ use super::ChangeHistoryStore;
 use super::MAX_RESPONSE_BYTES;
 use super::ThreadChangesReadParams;
 use super::parse_cursor;
-use super::read_changes;
+// Each standalone request starts with a cold processor cache.
+fn read_changes(
+    dir: std::path::PathBuf,
+    workspace: Option<String>,
+    member_scope: Option<String>,
+    params: ThreadChangesReadParams,
+    cursor: Option<(u64, usize, usize)>,
+) -> Result<super::ThreadChangesReadResponse, super::JSONRPCErrorError> {
+    super::read_changes(
+        &Default::default(),
+        dir,
+        workspace,
+        member_scope,
+        params,
+        cursor,
+    )
+}
 
 fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(&str, String)>) {
     store

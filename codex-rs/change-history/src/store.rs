@@ -453,7 +453,7 @@ impl ChangeHistoryStore {
             })
     }
 
-    fn blob_path(&self, hash: &str) -> PathBuf {
+    pub(crate) fn blob_path(&self, hash: &str) -> PathBuf {
         self.root.join(BLOBS_DIR).join(hash)
     }
 
@@ -500,7 +500,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn is_valid_sha256_hex(s: &str) -> bool {
+pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

@@ -1,3 +1,5 @@
+mod line_counts;
+pub use line_counts::LineCountCache;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -49,15 +51,21 @@ pub struct ComposedFileDiff {
     pub stats: FileDiffStats,
 }
 
-pub(crate) struct ComposedFileTransition {
+pub(crate) struct ComposedFileTransition<T = FileSnapshot> {
     pub(crate) rel_path: String,
     pub(crate) abs_path: PathBuf,
     pub(crate) moved_from: Option<String>,
-    pub(crate) before: FileSnapshot,
-    pub(crate) after: FileSnapshot,
+    pub(crate) before: T,
+    pub(crate) after: T,
     pub(crate) coverage_notes: Vec<String>,
     pub(crate) scope: ChangeScope,
     change_ids: Vec<ChangeId>,
+}
+
+impl<T: Eq> ComposedFileTransition<T> {
+    fn has_change(&self) -> bool {
+        self.before != self.after || self.moved_from.is_some() || !self.coverage_notes.is_empty()
+    }
 }
 
 pub(crate) fn normalize_filter_path(path: &str) -> String {
@@ -152,14 +160,34 @@ fn compose_transitions(
     store: &ChangeHistoryStore,
     records: &[ChangeRecord],
     path_filters: &[String],
-    mut mode: CompositionMode<'_>,
+    mode: CompositionMode<'_>,
 ) -> Result<Vec<ComposedFileTransition>, ChangeHistoryError> {
+    let mutation = matches!(mode, CompositionMode::Mutation);
+    fold_transitions(records, path_filters, mode, |record, file| {
+        let before = store.read_file_state(&record.id, &file.before)?;
+        let after = store.read_file_state(&record.id, &file.after)?;
+        Ok(
+            (mutation || !(before.is_binary_snapshot() || after.is_binary_snapshot()))
+                .then_some((before, after)),
+        )
+    })
+}
+
+fn fold_transitions<'a, T: Eq>(
+    records: &'a [ChangeRecord],
+    path_filters: &[String],
+    mut mode: CompositionMode<'_>,
+    mut states: impl FnMut(
+        &ChangeRecord,
+        &'a FileEvidence,
+    ) -> Result<Option<(T, T)>, ChangeHistoryError>,
+) -> Result<Vec<ComposedFileTransition<T>>, ChangeHistoryError> {
     let require_continuity = matches!(mode, CompositionMode::Mutation);
     let mut ordered: Vec<&ChangeRecord> = records.iter().collect();
     ordered.sort_by_key(|r| r.sequence);
     let matched_abs = select_matching_abs_paths(&ordered, path_filters);
 
-    let mut by_path: BTreeMap<PathBuf, (u64, ComposedFileTransition)> = BTreeMap::new();
+    let mut by_path: BTreeMap<PathBuf, (u64, ComposedFileTransition<T>)> = BTreeMap::new();
     for record in ordered {
         for file in &record.files {
             if !require_continuity && file.is_binary() {
@@ -171,15 +199,9 @@ fn compose_transitions(
             {
                 continue;
             }
-            let snapshots = store
-                .read_file_state(&record.id, &file.before)
-                .and_then(|before| {
-                    store
-                        .read_file_state(&record.id, &file.after)
-                        .map(|after| (before, after))
-                });
-            let (before, after) = match snapshots {
-                Ok(snapshots) => snapshots,
+            let (before, after) = match states(record, file) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => continue,
                 Err(err) => match &mut mode {
                     CompositionMode::Review(report) => {
                         report(err);
@@ -188,9 +210,6 @@ fn compose_transitions(
                     CompositionMode::StrictRead | CompositionMode::Mutation => return Err(err),
                 },
             };
-            if !require_continuity && (before.is_binary_snapshot() || after.is_binary_snapshot()) {
-                continue;
-            }
             let note = match &file.coverage {
                 CoverageStatus::Complete => None,
                 CoverageStatus::Partial { reason } => {
@@ -392,29 +411,6 @@ fn captured_file_transition(
     Ok(transition)
 }
 
-/// Compute per-file statistics across `records` without rendering unified diffs.
-pub fn compose_file_stats(
-    store: &ChangeHistoryStore,
-    records: &[ChangeRecord],
-    path_filters: &[String],
-) -> Result<Vec<FileDiffStats>, ChangeHistoryError> {
-    compose_stats(store, records, path_filters, CompositionMode::StrictRead)
-}
-
-fn compose_stats(
-    store: &ChangeHistoryStore,
-    records: &[ChangeRecord],
-    path_filters: &[String],
-    mode: CompositionMode<'_>,
-) -> Result<Vec<FileDiffStats>, ChangeHistoryError> {
-    Ok(compose_changed_files(store, records, path_filters, mode)?
-        .map(|tr| {
-            let text_counts = tr.text_diff().as_ref().map(count_lines);
-            tr.into_stats(text_counts)
-        })
-        .collect())
-}
-
 /// Compute a composed summary across `records`, optionally filtered by `path_filters`.
 pub fn compose_summary(
     store: &ChangeHistoryStore,
@@ -445,7 +441,12 @@ fn compose_summary_with_mode(
     path_filters: &[String],
     mode: CompositionMode<'_>,
 ) -> Result<ComposedSummary, ChangeHistoryError> {
-    let files = compose_stats(store, records, path_filters, mode)?;
+    let files: Vec<_> = compose_changed_files(store, records, path_filters, mode)?
+        .map(|tr| {
+            let text_counts = tr.text_diff().as_ref().map(count_lines);
+            tr.into_stats(text_counts)
+        })
+        .collect();
     let total_additions = files.iter().map(|file| file.additions).sum();
     let total_deletions = files.iter().map(|file| file.deletions).sum();
     let ids = records.iter().map(|r| r.id.clone()).collect();
@@ -465,9 +466,7 @@ fn compose_changed_files(
 ) -> Result<impl Iterator<Item = ComposedFileTransition>, ChangeHistoryError> {
     Ok(compose_transitions(store, records, path_filters, mode)?
         .into_iter()
-        .filter(|tr| {
-            tr.before != tr.after || tr.moved_from.is_some() || !tr.coverage_notes.is_empty()
-        }))
+        .filter(ComposedFileTransition::has_change))
 }
 
 /// Render chronological per-record history (including diagnostic records and exit codes).
@@ -730,6 +729,7 @@ pub fn compose_endpoint_diff(
 }
 
 pub fn workspace_line_totals(
+    cache: &LineCountCache,
     store: &ChangeHistoryStore,
     records: &[ChangeRecord],
 ) -> Result<WorkspaceLineTotals, ChangeHistoryError> {
@@ -759,12 +759,18 @@ pub fn workspace_line_totals(
             if file.first.before == file.last.after {
                 continue;
             }
-            let transition = file.load(store)?;
-            let Some(diff) = transition.text_diff() else {
+            let line_counts::PairStats::Counted { added, removed } = cache.inspect(
+                store,
+                file.first_id,
+                &file.first.before,
+                file.last_id,
+                &file.last.after,
+                line_counts::Inspect::CountLines,
+            )?
+            else {
                 totals.incomplete = true;
                 break;
             };
-            let (added, removed) = count_lines(&diff);
             totals.additions += added;
             totals.deletions += removed;
         }

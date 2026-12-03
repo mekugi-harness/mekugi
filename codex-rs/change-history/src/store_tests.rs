@@ -106,6 +106,47 @@ fn pending_at(
 }
 
 #[test]
+fn warm_totals_distinguish_coverage_and_reject_missing_or_corrupt_evidence() {
+    let fixture = Fixture::new();
+    let mut record = fixture.record(
+        "root",
+        "edit",
+        ChangeSourceKind::ShellWrite,
+        vec![pending(&fixture.ws, "config", Some(b"old"), Some(b"new"))],
+    );
+    let cache = crate::LineCountCache::default();
+    let caller = |r: &ChangeRecord| cache.caller_totals(&fixture.store, std::slice::from_ref(r));
+    let workspace = |r: &ChangeRecord| {
+        crate::workspace_line_totals(&cache, &fixture.store, std::slice::from_ref(r))
+    };
+    assert_eq!(caller(&record).unwrap(), (1, 1, 1));
+    assert!(!workspace(&record).unwrap().incomplete);
+    record.files[0].coverage = CoverageStatus::Partial {
+        reason: "unobserved write".into(),
+    };
+    assert_eq!(caller(&record).unwrap(), (1, 0, 0));
+    assert!(workspace(&record).unwrap().incomplete);
+    record.files[0].coverage = CoverageStatus::Complete;
+    let FileState::Present { blob_hash, .. } = &record.files[0].after else {
+        panic!("expected blob")
+    };
+    let path = fixture.store.blob_path(blob_hash);
+    // Replace the inode with corrupt bytes of the same length.
+    let replacement = path.with_extension("replacement");
+    fs::write(&replacement, b"bad").unwrap();
+    fs::rename(replacement, &path).unwrap();
+    assert!(matches!(
+        caller(&record),
+        Err(ChangeHistoryError::CorruptEvidence { .. })
+    ));
+    fs::remove_file(path).unwrap();
+    assert!(matches!(
+        workspace(&record),
+        Err(ChangeHistoryError::MissingEvidence { .. })
+    ));
+}
+
+#[test]
 fn workspace_totals_follow_a_reverted_edit_through_a_rename_and_across_callers() {
     let fixture = Fixture::new();
     let first = fixture.record(
@@ -127,7 +168,20 @@ fn workspace_totals_follow_a_reverted_edit_through_a_rename_and_across_callers()
         ChangeSourceKind::ShellWrite,
         vec![renamed],
     );
-    let counts = crate::workspace_line_totals(&fixture.store, &[first, second]).unwrap();
+    let cache = crate::LineCountCache::default();
+    assert_eq!(
+        cache
+            .caller_totals(&fixture.store, std::slice::from_ref(&first))
+            .unwrap(),
+        (1, 2, 1)
+    );
+    assert_eq!(
+        cache
+            .caller_totals(&fixture.store, std::slice::from_ref(&second))
+            .unwrap(),
+        (1, 1, 2)
+    );
+    let counts = crate::workspace_line_totals(&cache, &fixture.store, &[first, second]).unwrap();
     assert_eq!(
         (
             counts.files,
@@ -199,8 +253,12 @@ fn patch_move_pairs_follow_original_source_independent_of_lexical_order() {
         ChangeSourceKind::ApplyPatch,
         vec![destination, source],
     );
-    let counts =
-        crate::workspace_line_totals(&fixture.store, std::slice::from_ref(&record)).unwrap();
+    let counts = crate::workspace_line_totals(
+        &crate::LineCountCache::default(),
+        &fixture.store,
+        std::slice::from_ref(&record),
+    )
+    .unwrap();
     assert_eq!(
         (counts.files, counts.additions, counts.deletions),
         (1, 1, 1)

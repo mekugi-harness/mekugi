@@ -269,7 +269,8 @@ git diff rust-v0.173.0 HEAD
   paths per page.
   `callerCountsOnly` returns composed per-author counts without patches,
   paths, or capture rows. The response also reports the workspace net total
-  across callers, or unknown counts for an incomplete chain.
+  across callers, or unknown counts for an incomplete chain. Refreshes reuse
+  verified line counts for unchanged blob pairs without retaining their text.
   Per-capture catalog pages expose before/after content identities, scope,
   coverage, and page-local provenance without opening blobs or computing line
   counts. Composed and per-capture reads can filter absolute paths, including move
