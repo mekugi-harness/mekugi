@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "bun test --isolate",
+    "test": "bun test",
     "check": "bun check --no-script && svelte-check --tsconfig ./tsconfig.json",
     "lint": "oxlint --deny-warnings",
     "format": "bun fmt",

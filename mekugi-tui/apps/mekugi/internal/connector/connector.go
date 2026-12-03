@@ -58,35 +58,42 @@ type Options struct {
 	SocketPath string
 	TokenFile  string
 	Origins    []string
+	// InitializeTimeout bounds how long a downstream WebSocket may take to send initialize.
+	InitializeTimeout time.Duration
 	// EnsureServer restores this connector's configured daemon after an upstream loss.
 	EnsureServer func(context.Context) error
 }
 
 // Connector owns authentication and its upstream connections, never sessions.
 type Connector struct {
-	mu              sync.Mutex
-	token           string
-	tokenFile       string
-	tokenLock       *os.File
-	generation      context.Context
-	cancel          context.CancelFunc
-	closed          bool
-	origins         map[string]bool
-	transport       *http.Transport
-	ensureServer    func(context.Context) error
-	recoverUntil    time.Time
-	connections     int
-	unauthenticated int
-	relays          sync.WaitGroup
-	closeDone       chan struct{}
-	closeErr        error
+	mu                sync.Mutex
+	token             string
+	tokenFile         string
+	tokenLock         *os.File
+	generation        context.Context
+	cancel            context.CancelFunc
+	closed            bool
+	origins           map[string]bool
+	transport         *http.Transport
+	initializeTimeout time.Duration
+	ensureServer      func(context.Context) error
+	recoverUntil      time.Time
+	connections       int
+	unauthenticated   int
+	relays            sync.WaitGroup
+	closeDone         chan struct{}
+	closeErr          error
 }
 
 func New(options Options) (*Connector, error) {
 	if !filepath.IsAbs(options.SocketPath) || !filepath.IsAbs(options.TokenFile) {
 		return nil, errors.New("connector socket and token file paths must be absolute")
 	}
-	c := &Connector{tokenFile: options.TokenFile, origins: make(map[string]bool), closeDone: make(chan struct{})}
+	timeout := options.InitializeTimeout
+	if timeout <= 0 {
+		timeout = initializeTimeout
+	}
+	c := &Connector{tokenFile: options.TokenFile, origins: make(map[string]bool), initializeTimeout: timeout, closeDone: make(chan struct{})}
 	for _, origin := range options.Origins {
 		u, err := url.Parse(origin)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || origin != u.Scheme+"://"+u.Host {
@@ -299,7 +306,7 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer downstream.CloseNow()
 	downstream.SetReadLimit(initializeLimit)
-	initializeCtx, stopInitialize := context.WithTimeout(ctx, initializeTimeout)
+	initializeCtx, stopInitialize := context.WithTimeout(ctx, c.initializeTimeout)
 	defer stopInitialize()
 	typ, data, err := downstream.Read(initializeCtx)
 	if err != nil || typ != websocket.MessageText {

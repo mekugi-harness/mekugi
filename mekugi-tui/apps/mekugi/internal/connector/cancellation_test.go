@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -132,12 +133,21 @@ func TestConnectorInitializationAndConnectionBounds(t *testing.T) {
 
 func TestConnectorInitializationDeadline(t *testing.T) {
 	t.Parallel()
-	c, _ := connect(t, "/absent/socket")
+	const deadline = 100 * time.Millisecond
+	c, err := New(Options{
+		SocketPath:        "/absent/socket",
+		TokenFile:         filepath.Join(t.TempDir(), "private", "token"),
+		InitializeTimeout: deadline,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
 	remote := httptest.NewServer(c)
 	defer remote.Close()
 	conn := dial(t, remote.URL, nil)
 	defer conn.CloseNow()
-	ctx, cancel := context.WithTimeout(t.Context(), initializeTimeout+2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), deadline+2*time.Second)
 	defer cancel()
 	if _, _, err := conn.Read(ctx); err == nil || ctx.Err() != nil {
 		t.Fatalf("initialization was not closed by its own deadline: %v", err)

@@ -48,8 +48,10 @@ func TestAppServerShutdownChild(t *testing.T) {
 }
 
 func TestAppServerBurst(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"drain", "close", "shutdown"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAppServerShutdownChild$")
@@ -63,6 +65,7 @@ func TestAppServerBurst(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			c.ShutdownGrace = 150 * time.Millisecond
 			t.Cleanup(c.Close)
 			// Stop consuming until the bounded channel is full. On the old
 			// implementation this burst either killed the child already or
@@ -126,8 +129,10 @@ func TestAppServerBurst(t *testing.T) {
 }
 
 func TestAppServerShutdown(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"graceful", "stuck"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAppServerShutdownChild$")
@@ -136,6 +141,7 @@ func TestAppServerShutdown(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			c.ShutdownGrace = 150 * time.Millisecond
 			err = c.Shutdown()
 			if mode == "stuck" {
 				if err == nil || !strings.Contains(err.Error(), "forced termination") {

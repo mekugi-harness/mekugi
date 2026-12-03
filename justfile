@@ -81,12 +81,28 @@ package-native *args:
 webui: _webui-deps
     {{ tool_output }} bun run --silent build
 
+[script('bash')]
 [working-directory('mekugi-webui/app')]
 webui-check: _webui-deps
-    {{ test_output }} bun run --silent test
-    {{ tool_output }} bun run --silent check
-    {{ tool_output }} bun run --silent lint
-    {{ tool_output }} bun run --silent format:check
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    (rc=0; {{ test_output }} bun run --silent test >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
+    (rc=0; {{ tool_output }} bun run --silent check >"$tmp/check.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/check.rc") &
+    (rc=0; {{ tool_output }} bun run --silent lint >"$tmp/lint.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/lint.rc") &
+    (rc=0; {{ tool_output }} bun run --silent format:check >"$tmp/fmt.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/fmt.rc") &
+    wait
+    status=0
+    for name in test check lint fmt; do
+        rc=$(cat "$tmp/$name.rc")
+        if [ "$rc" -ne 0 ]; then
+            cat "$tmp/$name.out" >&2
+            status=$rc
+        elif [ -s "$tmp/$name.out" ]; then
+            cat "$tmp/$name.out"
+        fi
+    done
+    exit "$status"
 
 [working-directory('mekugi-webui/app')]
 webui-fmt: _webui-deps
@@ -205,12 +221,22 @@ test-host:
 lint: workspace-check
     set -eu
     unset BASH_ENV
-    golangci-lint run --allow-serial-runners ./...
-    findings=$(deadcode -f='{{{{range .Funcs}}{{{{printf "%s.%s\n" $.Path .Name}}{{{{end}}' ./...)
-    findings=$(printf '%s\n' "$findings" | awk 'FILENAME == ARGV[1] { allowed[$0] = 1; next } /^github.com\/mekugi-harness\/mekugi\/mekugi-tui\/testsupport\// { next } NF && !($0 in allowed)' .deadcode-allowlist -)
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    (rc=0; golangci-lint run --allow-serial-runners ./... >"$tmp/gl.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/gl.rc") &
+    (rc=0; deadcode -f='{{{{range .Funcs}}{{{{printf "%s.%s\n" $.Path .Name}}{{{{end}}' ./... >"$tmp/dc.raw" 2>"$tmp/dc.err" || rc=$?; echo "$rc" >"$tmp/dc.rc") &
+    (rc=0; deadcode -test ./... >"$tmp/dct.out" 2>"$tmp/dct.err" || rc=$?; echo "$rc" >"$tmp/dct.rc") &
+    wait
+    gl_rc=$(cat "$tmp/gl.rc")
+    if [ -s "$tmp/gl.out" ]; then cat "$tmp/gl.out"; fi
+    if [ "$gl_rc" -ne 0 ]; then exit "$gl_rc"; fi
+    dc_rc=$(cat "$tmp/dc.rc")
+    if [ "$dc_rc" -ne 0 ]; then cat "$tmp/dc.err" >&2; exit "$dc_rc"; fi
+    findings=$(awk 'FILENAME == ARGV[1] { allowed[$0] = 1; next } /^github.com\/mekugi-harness\/mekugi\/mekugi-tui\/testsupport\// { next } NF && !($0 in allowed)' .deadcode-allowlist "$tmp/dc.raw")
     if [ -n "$findings" ]; then printf '%s\n' "$findings"; exit 1; fi
-    findings=$(deadcode -test ./...)
-    if [ -n "$findings" ]; then printf '%s\n' "$findings"; exit 1; fi
+    dct_rc=$(cat "$tmp/dct.rc")
+    if [ "$dct_rc" -ne 0 ]; then cat "$tmp/dct.err" >&2; exit "$dct_rc"; fi
+    if [ -s "$tmp/dct.out" ]; then cat "$tmp/dct.out"; exit 1; fi
 
 # Compare rendered output. Mismatches leave .txt.new candidates.
 test-ui-snapshots packages='@snapshots' pattern='^TestUISnapshot':

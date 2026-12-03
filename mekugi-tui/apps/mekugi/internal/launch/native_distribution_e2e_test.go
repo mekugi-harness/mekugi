@@ -86,13 +86,22 @@ func TestNativeDistributionSharedSocketTerminalConnectorAndHeadless(t *testing.T
 	}
 
 	// 3. Headless path runs directly over mekugi-app-server with no Go backend.
+	// Point model requests at a fast local endpoint so an installed server on PATH
+	// fails immediately instead of stalling on live network retries until ctx expires.
+	fastFail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer fastFail.Close()
+	t.Setenv("OPENAI_BASE_URL", fastFail.URL)
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	headlessCtx, headlessCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer headlessCancel()
 	var headlessOut bytes.Buffer
-	code, err := runHeadless(ctx, nil, []string{"--yolo"}, strings.NewReader("ping\n"), &headlessOut)
+	code, err := runHeadless(headlessCtx, nil, []string{"--yolo"}, strings.NewReader("ping\n"), &headlessOut)
 	if err == nil && code == 0 {
 		// Succeeded against real mekugi-app-server on PATH if present.
 	} else if code != 1 {
 		t.Fatalf("unexpected headless exit code %d: %v", code, err)
 	}
-	_ = http.StatusOK
 }
 

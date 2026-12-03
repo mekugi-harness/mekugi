@@ -31,17 +31,18 @@ type Error struct {
 }
 
 type Client struct {
-	cmd          *exec.Cmd
-	Input        io.WriteCloser
-	Output       io.ReadCloser
-	Messages     chan Message
-	readDone     chan error
-	stopRead     chan struct{}
-	stopOnce     sync.Once
-	shutdownOnce sync.Once
-	Done         chan error
-	Diagnostics  Diagnostics
-	next         int
+	cmd           *exec.Cmd
+	Input         io.WriteCloser
+	Output        io.ReadCloser
+	Messages      chan Message
+	readDone      chan error
+	stopRead      chan struct{}
+	stopOnce      sync.Once
+	shutdownOnce  sync.Once
+	Done          chan error
+	Diagnostics   Diagnostics
+	ShutdownGrace time.Duration
+	next          int
 }
 
 // Diagnostics never share the RPC stream or write through the terminal painter.
@@ -187,7 +188,11 @@ func (c *Client) Cancel() (err error) {
 // race that cleanup. Both paths have the same bounded join and forced fallback.
 func (c *Client) Shutdown() error {
 	c.shutdownOnce.Do(func() { _ = c.Input.Close() })
-	timer := time.NewTimer(shutdownGrace)
+	grace := c.ShutdownGrace
+	if grace <= 0 {
+		grace = shutdownGrace
+	}
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case err := <-c.Done:
