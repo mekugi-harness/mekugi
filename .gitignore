@@ -37,6 +37,7 @@ AGENTS.override.md
 .turbo/
 .parcel-cache/
 .eslintcache
+.ruff_cache/
 .nyc_output/
 .jest/
 *.tsbuildinfo
@@ -99,10 +100,9 @@ node_modules/
 .env.*
 !.env.example
 .docker/
-__pycache__/
-docs/proposals/
 /bin
 !/mekugi-webui/dist/
 /mekugi-webui/dist/app/
-/graphify-out/
+graphify-out/
+.kagami/
 /.worktrees/
