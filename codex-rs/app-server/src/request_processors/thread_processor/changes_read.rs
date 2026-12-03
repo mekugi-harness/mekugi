@@ -24,6 +24,7 @@ use codex_change_history::FileChangeKind;
 use codex_change_history::FileEvidence;
 use codex_change_history::FileState;
 use codex_change_history::LineCountCache;
+use codex_change_history::LineCountQuery;
 use codex_change_history::captured_diff_files;
 use codex_change_history::captured_diff_range_by;
 use codex_change_history::captured_file_stats;
@@ -231,7 +232,7 @@ fn read_changes(
     if ids.is_empty() {
         return Ok(response);
     }
-    let mut records = store.load_records(&ids).map_err(read_error)?;
+    let mut records = store.load_indexed_records(&ids).map_err(read_error)?;
     records.retain_mut(|record| {
         if record.is_retained_vcs_diagnostic() {
             return false;
@@ -260,8 +261,8 @@ fn read_changes(
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
     if params.caller_counts_only {
-        let totals = codex_change_history::workspace_line_totals(line_counts, &store, &records)
-            .map_err(read_error)?;
+        let mut query = line_counts.query(&store);
+        let totals = query.workspace_totals(&records).map_err(read_error)?;
         response.file_count = totals.files as u32;
         response.incomplete = totals.incomplete;
         (response.total_additions, response.total_deletions) = if totals.incomplete {
@@ -269,7 +270,7 @@ fn read_changes(
         } else {
             (totals.additions as i64, totals.deletions as i64)
         };
-        response.callers = caller_counts(line_counts, &store, records)?;
+        response.callers = caller_counts(&mut query, records)?;
         return Ok(response);
     }
     if let Some(limit) = capture_page {
@@ -359,7 +360,7 @@ fn read_changes(
         }
     }
     if caller_index {
-        response.callers = caller_counts(line_counts, &store, records)?;
+        response.callers = caller_counts(&mut line_counts.query(&store), records)?;
     }
     if params.limit.is_some() {
         bound_review_page(&mut response, sequence, offset)?;
@@ -744,8 +745,7 @@ impl io::Write for JsonBudget {
 }
 
 fn caller_counts(
-    line_counts: &LineCountCache,
-    store: &ChangeHistoryStore,
+    query: &mut LineCountQuery<'_>,
     records: Vec<ChangeRecord>,
 ) -> Result<Vec<ThreadChangeCallerCounts>, JSONRPCErrorError> {
     let mut callers = BTreeMap::<String, Vec<ChangeRecord>>::new();
@@ -756,8 +756,8 @@ fn caller_counts(
     }
     let mut counts = Vec::new();
     for (thread_id, records) in callers {
-        let (file_count, additions, deletions) = line_counts
-            .caller_totals(store, &records)
+        let (file_count, additions, deletions) = query
+            .caller_totals(&records)
             .map_err(|err| internal_error(format!("could not read captured edits: {err}")))?;
         counts.push(ThreadChangeCallerCounts {
             thread_id,

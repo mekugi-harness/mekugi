@@ -1,5 +1,6 @@
 mod line_counts;
 pub use line_counts::LineCountCache;
+pub use line_counts::LineCountQuery;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -726,56 +727,6 @@ pub fn compose_endpoint_diff(
         .filter(FileEndpoints::has_change)
         .map(|group| group.load(store).map(ComposedFileTransition::into_diff))
         .collect()
-}
-
-pub fn workspace_line_totals(
-    cache: &LineCountCache,
-    store: &ChangeHistoryStore,
-    records: &[ChangeRecord],
-) -> Result<WorkspaceLineTotals, ChangeHistoryError> {
-    let normalized: Vec<_> = records
-        .iter()
-        .map(|record| {
-            if record.files.iter().any(|file| file.moved_from.is_some()) {
-                let mut logical = record.clone();
-                normalize_review_moves(&mut logical);
-                std::borrow::Cow::Owned(logical)
-            } else {
-                std::borrow::Cow::Borrowed(record)
-            }
-        })
-        .collect();
-    let files = file_endpoints(
-        normalized.iter().map(|record| record.as_ref()),
-        Some(ChangeScope::Workspace),
-    );
-    let mut totals = WorkspaceLineTotals {
-        files: files.iter().filter(|group| group.has_change()).count(),
-        incomplete: files.iter().any(|group| !group.coverage_notes.is_empty()),
-        ..Default::default()
-    };
-    if !totals.incomplete {
-        for file in files {
-            if file.first.before == file.last.after {
-                continue;
-            }
-            let line_counts::PairStats::Counted { added, removed } = cache.inspect(
-                store,
-                file.first_id,
-                &file.first.before,
-                file.last_id,
-                &file.last.after,
-                line_counts::Inspect::CountLines,
-            )?
-            else {
-                totals.incomplete = true;
-                break;
-            };
-            totals.additions += added;
-            totals.deletions += removed;
-        }
-    }
-    Ok(totals)
 }
 
 fn snapshot_text_diff<'a>(

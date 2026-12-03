@@ -274,6 +274,7 @@ git diff rust-v0.173.0 HEAD
   paths, or capture rows. The response also reports the workspace net total
   across callers, or unknown counts for an incomplete chain. Refreshes reuse
   verified line counts for unchanged blob pairs without retaining their text.
+  Both projections share blob metadata observations within each request.
   Per-capture catalog pages expose before/after content identities, scope,
   coverage, and page-local provenance without opening blobs or computing line
   counts. Composed and per-capture reads can filter absolute paths, including move

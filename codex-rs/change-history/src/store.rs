@@ -248,13 +248,32 @@ impl ChangeHistoryStore {
         let index = self.read_index_locked()?;
         let known_ids: std::collections::HashSet<_> =
             index.entries.iter().map(|entry| &entry.id).collect();
-        let mut records = Vec::with_capacity(ids.len());
-        for id in ids {
+        self.load_ordered_records(ids.iter().map(|id| {
             if !known_ids.contains(id) {
                 return Err(ChangeHistoryError::UnknownChangeId(id.to_string()));
             }
-            records.push(self.read_record_unlocked(id)?);
-        }
+            Ok(id)
+        }))
+    }
+
+    /// Load IDs already selected from this store's index, in capture order.
+    /// Records are immutable once published, but are still checked for missing
+    /// and corrupt evidence when read.
+    pub fn load_indexed_records(
+        &self,
+        ids: &[ChangeId],
+    ) -> Result<Vec<ChangeRecord>, ChangeHistoryError> {
+        let _lock = self.acquire_shared_lock()?;
+        self.load_ordered_records(ids.iter().map(Ok))
+    }
+
+    fn load_ordered_records<'a>(
+        &self,
+        ids: impl Iterator<Item = Result<&'a ChangeId, ChangeHistoryError>>,
+    ) -> Result<Vec<ChangeRecord>, ChangeHistoryError> {
+        let mut records = ids
+            .map(|id| self.read_record_unlocked(id?))
+            .collect::<Result<Vec<_>, _>>()?;
         records.sort_by_key(|record| record.sequence);
         records.dedup_by(|a, b| a.id == b.id);
         Ok(records)
