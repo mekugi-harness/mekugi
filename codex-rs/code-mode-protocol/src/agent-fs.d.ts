@@ -1,4 +1,3 @@
-// Proposed global in a Mekugi JS cell.
 declare const fs: {
   readFile(path: string, encoding: "utf8"): Promise<string>;
   writeFile(

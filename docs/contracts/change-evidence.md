@@ -15,9 +15,11 @@ Rewind is not a workspace checkpoint.
 
 ## Proposed producer
 
-**Design only.** In a stock JS cell, use the global `fs` for authored
-changes. Its [seven methods](agent-fs.d.ts) are the entire
-proposed interface. No import is needed. Read text with
+Stock JS cells declare the [seven-method `fs` global][fs] for
+authored changes. The declaration is in the model's tool catalog.
+Execution, previews and new saved evidence are not implemented yet.
+
+The proposed workflow needs no import. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
 to `fs.writeFile`. Use the other methods directly for filesystem entries.
 Agent shell runs use a separate [Git comparison](#agent-shell-runs),
@@ -28,6 +30,8 @@ const path = "settings.ini";
 const old = await fs.readFile(path, "utf8");
 await fs.writeFile(path, old.replace(/mode=.+/, "mode=manual"));
 ```
+
+[fs]: ../../codex-rs/code-mode-protocol/src/agent-fs.d.ts
 
 ### Calls and evidence
 

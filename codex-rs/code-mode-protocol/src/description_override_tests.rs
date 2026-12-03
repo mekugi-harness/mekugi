@@ -3,6 +3,7 @@
 use super::CodeModeToolKind;
 use super::DEFERRED_NESTED_TOOLS_GUIDANCE;
 use super::DeferredToolDiscovery;
+use super::FS_DESCRIPTION;
 use super::ImageDetailVisibility;
 use super::LEGACY_IMAGE_HELPER_DESCRIPTION;
 use super::MCP_TYPESCRIPT_PREAMBLE;
@@ -85,7 +86,8 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
             [
                 description_override,
                 "No deferred tools; omit this.",
-                "Shared MCP Types:\n```ts\nNo MCP tools; omit this.\n```"
+                "Shared MCP Types:\n```ts\nNo MCP tools; omit this.\n```",
+                FS_DESCRIPTION,
             ]
             .into_iter()
             .filter(|section| !section.is_empty())
@@ -124,9 +126,11 @@ fn exec_override_preserves_runtime_sections() {
             }
         })),
     }];
-    let declaration = "### `alpha`\nFirst tool\n\nexec tool declaration:\n```ts\ndeclare const tools: { alpha(args: unknown): Promise<unknown>; };\n```";
+    let declaration = format!(
+        "{FS_DESCRIPTION}\n\n### `alpha`\nFirst tool\n\nexec tool declaration:\n```ts\ndeclare const tools: {{ alpha(args: unknown): Promise<unknown>; }};\n```"
+    );
     for (code_mode_only, guidance, preamble, expected) in [
-        (true, Some(""), Some(""), declaration.to_string()),
+        (true, Some(""), Some(""), declaration.clone()),
         (
             true,
             None,
@@ -224,6 +228,14 @@ fn ranked_search_guidance_honors_overrides() {
                     ..Default::default()
                 }),
             );
+            let expected = [
+                expected.as_str(),
+                if code_mode_only { FS_DESCRIPTION } else { "" },
+            ]
+            .into_iter()
+            .filter(|section| !section.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
             assert_eq!(description, expected);
         }
     }
@@ -316,6 +328,11 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             (Some(""), ""),
         ] {
             let prompt = render(&[], code_mode_only, guidance);
+            let expected = [expected, if code_mode_only { FS_DESCRIPTION } else { "" }]
+                .into_iter()
+                .filter(|section| !section.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
             assert_eq!(prompt, expected);
             assert_eq!(prompt, render(&deferred_tools, code_mode_only, guidance));
         }

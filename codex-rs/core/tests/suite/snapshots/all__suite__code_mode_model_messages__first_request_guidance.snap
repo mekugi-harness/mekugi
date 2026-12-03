@@ -160,8 +160,8 @@ A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or a
 # functions.exec
 Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript, not JSON, quoted source or Markdown fences. Each call
-  runs as an async module in a fresh V8 isolate without Node, file system,
-  network access or console. Unawaited promises are discarded on completion.
+  runs as an async module in a fresh V8 isolate without Node, network access
+  or console. Unawaited promises are discarded on completion.
 - Call nested tools by their normalized names on `tools`, e.g.
   `await tools.exec_command(...)`. Their declarations give argument and result
   types.
@@ -297,6 +297,39 @@ type CallToolResult<TStructured = { [key: string]: unknown }> = {
   isError?: boolean;
   structuredContent?: TStructured;
   [key: string]: unknown;
+};
+```
+
+### `fs`
+Use the global `fs` for edits you author. Its methods follow `node:fs/promises`
+for the signatures below. Relative paths start at the turn cwd. For text edits,
+read, transform and write in the same cell:
+
+```js
+const path = "settings.ini";
+const src = await fs.readFile(path, "utf8");
+await fs.writeFile(path, src.replace(/^mode=off$/m, "mode=manual"));
+```
+
+```ts
+declare const fs: {
+  readFile(path: string, encoding: "utf8"): Promise<string>;
+  writeFile(
+    path: string, data: string, options?: { flag?: "w" | "wx" }
+  ): Promise<void>;
+  rename(oldPath: string, newPath: string): Promise<void>;
+  copyFile(src: string, dest: string): Promise<void>;
+  rm(
+    path: string, options?: { recursive?: boolean; force?: boolean }
+  ): Promise<void>;
+  mkdir(
+    path: string, options: { recursive: true }
+  ): Promise<string | undefined>;
+  mkdir(path: string, options?: { recursive?: false }): Promise<void>;
+  mkdir(
+    path: string, options: { recursive?: boolean }
+  ): Promise<string | undefined>;
+  chmod(path: string, mode: string | number): Promise<void>;
 };
 ```
 

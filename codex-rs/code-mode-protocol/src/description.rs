@@ -23,8 +23,8 @@ const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string |
 const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Appends an image item. `image_url` should be a base64-encoded `data:` URL. To forward an MCP tool image, pass an individual `ImageContent` block from `result.content`, for example `image(result.content[0])`."#;
 const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript, not JSON, quoted source or Markdown fences. Each call
-  runs as an async module in a fresh V8 isolate without Node, file system,
-  network access or console. Unawaited promises are discarded on completion.
+  runs as an async module in a fresh V8 isolate without Node, network access
+  or console. Unawaited promises are discarded on completion.
 - Call nested tools by their normalized names on `tools`, e.g.
   `await tools.exec_command(...)`. Their declarations give argument and result
   types.
@@ -77,6 +77,23 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `clearTimeout(timeoutId?: number)`: cancels a timeout created by `setTimeout`.
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
 - `yield_control()`: yields the accumulated output to the model immediately while the script keeps running."#;
+const FS_DESCRIPTION: &str = concat!(
+    r#"### `fs`
+Use the global `fs` for edits you author. Its methods follow `node:fs/promises`
+for the signatures below. Relative paths start at the turn cwd. For text edits,
+read, transform and write in the same cell:
+
+```js
+const path = "settings.ini";
+const src = await fs.readFile(path, "utf8");
+await fs.writeFile(path, src.replace(/^mode=off$/m, "mode=manual"));
+```
+
+```ts
+"#,
+    include_str!("agent-fs.d.ts"),
+    "```"
+);
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
   For a shell session ID, poll `tools.write_stdin` with empty `chars` instead.
 - Each wait returns only new output. Reuse the same `cell_id` after another
@@ -192,7 +209,7 @@ pub struct ToolNamespaceDescription {
 /// One complete tool definition or namespace instruction and its identity in an update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecDefinition {
-    /// Stable identity (`Tool: tools.<name>` or `Namespace instructions: <name>`) used for diffing.
+    /// Stable identity for diffing global, namespace and nested tool definitions.
     pub key: String,
     /// Complete rendered entry, including its heading, used to replace an earlier definition.
     pub description: String,
@@ -368,7 +385,14 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(format!("Shared MCP Types:\n```ts\n{preamble}\n```"));
     }
 
+    sections.push(FS_DESCRIPTION.to_string());
     let mut entries = Vec::new();
+    if incremental_exec_enabled {
+        entries.push(ExecDefinition {
+            key: "Global: fs".to_string(),
+            description: FS_DESCRIPTION.to_string(),
+        });
+    }
     if !enabled_tools.is_empty() {
         let mut current_namespace: Option<&str> = None;
         let mut seen_namespaces = BTreeSet::new();
@@ -930,12 +954,13 @@ bar"
                 .map(|entry| entry.key.as_str())
                 .collect::<Vec<_>>(),
             vec![
+                "Global: fs",
                 "Namespace instructions: mcp__sample",
                 "Tool: tools.mcp__sample__alpha_tool",
                 "Tool: tools.mcp__sample__beta",
             ]
         );
-        let catalog_start = description.find("## mcp__sample\n").unwrap();
+        let catalog_start = description.find(super::FS_DESCRIPTION).unwrap();
         assert_eq!(
             entries
                 .iter()
@@ -970,7 +995,7 @@ bar"
                 .iter()
                 .filter(|entry| entry.key.starts_with("Namespace instructions:"))
                 .collect::<Vec<_>>(),
-            vec![&entries[0]],
+            vec![&entries[1]],
         );
     }
 
