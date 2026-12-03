@@ -732,3 +732,56 @@ async fn user_shell_command_preserves_arg0_path_dir_when_login_profile_resets_pa
 
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn user_shell_command_runs_when_login_profile_marks_path_readonly_with_errexit()
+-> anyhow::Result<()> {
+    let Some(bash_shell) = codex_core::shell::get_shell(codex_core::shell::ShellType::Bash) else {
+        return Ok(());
+    };
+    let home = TempDir::new()?;
+    std::fs::write(
+        home.path().join(".bash_profile"),
+        "export PATH='/usr/bin:/bin'\nreadonly PATH\nset -e\n",
+    )?;
+
+    let server = responses::start_mock_server().await;
+    let home_path = home.path().to_string_lossy().into_owned();
+    let mut builder = test_codex()
+        .with_user_shell(bash_shell)
+        .with_config(move |config| {
+            config
+                .features
+                .disable(Feature::ShellSnapshot)
+                .expect("test config should allow feature update");
+            config
+                .permissions
+                .shell_environment_policy
+                .r#set
+                .insert("HOME".to_string(), home_path);
+        });
+    let test = builder.build(&server).await?;
+
+    test.codex
+        .submit(Op::RunUserShellCommand {
+            command: "printf 'readonly-path-ok'".to_string(),
+            timeout_ms: None,
+        })
+        .await?;
+
+    let ExecCommandEndEvent {
+        exit_code,
+        aggregated_output,
+        ..
+    } = wait_for_event_match(&test.codex, |ev| match ev {
+        EventMsg::ExecCommandEnd(event) => Some(event.clone()),
+        _ => None,
+    })
+    .await;
+
+    assert_eq!(exit_code, 0, "output={aggregated_output:?}");
+    assert_eq!(aggregated_output.trim(), "readonly-path-ok");
+
+    Ok(())
+}

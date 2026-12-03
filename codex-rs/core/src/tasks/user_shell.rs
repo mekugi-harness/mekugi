@@ -468,7 +468,10 @@ fn prepare_user_shell_exec_command_with_path_prepend(
         if !exports.is_empty()
             && let Some(script) = command.get_mut(2)
         {
-            *script = format!("{exports}\n{script}");
+            // Probe in a subshell before mutating PATH: login startup may mark PATH
+            // read-only (fatal in dash, or in bash with `set -e`), and the user's
+            // command should still execute when PATH cannot be modified.
+            *script = format!("if (export PATH=) 2>/dev/null; then\n{exports}\nfi\n{script}");
         }
     }
     command
