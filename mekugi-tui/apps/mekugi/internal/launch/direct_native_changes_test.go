@@ -4,19 +4,10 @@ import (
 	"testing"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
-	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	changes "github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/presentation"
 )
 
-func TestDirectNativeSetEditReceiptCollapsesExternalAndEphemeralFiles(t *testing.T) {
-	conn := &directNativeConnection{}
-	rec := &directItemRecord{
-		itemType: "commandExecution",
-		entry: activity.Entry{
-			Values: []activity.Value{{}},
-		},
-	}
-
+func TestDirectNativeEditReceiptCollapsesExternalAndEphemeralFiles(t *testing.T) {
 	files := []nativeCapturedFile{
 		{
 			path:    "/repo/main.go",
@@ -49,15 +40,13 @@ func TestDirectNativeSetEditReceiptCollapsesExternalAndEphemeralFiles(t *testing
 		},
 	}
 
-	conn.setEditReceiptLocked(rec, files)
-	got := rec.entry.Values[0].Changes
-	if len(got) != 2 {
-		t.Fatalf("expected 1 workspace row + 1 collapsed external summary row, got %d: %+v", len(got), got)
+	receipt := nativeEditReceipt{files: files}
+	receipt.project()
+	if len(receipt.edits) != 1 || receipt.edits[0].Path != files[0].path || receipt.edits[0].Label != "`main.go` +3 -1" {
+		t.Fatalf("unexpected workspace rows: %+v", receipt.edits)
 	}
-	if got[0].CapturePath != files[0].path || got[0].Label != "main.go" || got[0].Added != 3 || got[0].Removed != 1 {
-		t.Fatalf("unexpected workspace row: %+v", got[0])
-	}
-	if got[1].Verb != "Captured" || got[1].Label != "2 external files" || got[1].Note != "mchanges amber1 --summary" {
-		t.Fatalf("unexpected collapsed external row: %+v", got[1])
+	got := receipt.external
+	if len(got) != 1 || got[0].Verb != "Captured" || got[0].Label != "2 external files" || got[0].Note != "mchanges amber1 --summary" {
+		t.Fatalf("unexpected collapsed external row: %+v", got)
 	}
 }

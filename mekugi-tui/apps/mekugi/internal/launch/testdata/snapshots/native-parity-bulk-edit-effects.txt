@@ -1,0 +1,15 @@
+├ You Ran     ./rebuild-assets
+│   Added   4 files
+│   Deleted 3 files
+└ Added   2 files
+  Deleted 2 files
+  Edited  2 files
+  Moved   2 files
+
+
+
+────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

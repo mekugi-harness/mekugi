@@ -1,6 +1,6 @@
 "\x1b[2m├ \x1b[22;1mRan\x1b[m     \x1b[34mpwd\x1b[39;2m · \x1b[32;22mApproved\x1b[m                                                                      "
-"\x1b[2m└ \x1b[31;22;1mRun\x1b[m     \x1b[34mfalse\x1b[m \x1b[2m· \x1b[31;22mfailed\x1b[39;2m · \x1b[31;22mDenied\x1b[m                                                             "
-"\x1b[2m  \x1b[m  \x1b[32;1mCreated\x1b[m \x1b[1mnotes.txt\x1b[m \x1b[32m+1\x1b[39;2m · \x1b[32;22mApproved for this session\x1b[m                                          "
+"\x1b[2m├ \x1b[31;22;1mRun\x1b[m     \x1b[34mfalse\x1b[m \x1b[2m· \x1b[31;22mfailed\x1b[39;2m · \x1b[31;22mDenied\x1b[m                                                             "
+"\x1b[2m└ \x1b[32;22;1mAdded\x1b[m   \x1b[1mnotes.txt\x1b[m \x1b[32m+1\x1b[39;2m · \x1b[32;22mApproved for this session\x1b[m                                            "
 "                                                                                              "
 "                                                                                              "
 "                                                                                              "

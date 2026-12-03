@@ -79,11 +79,12 @@ func mergeDirectChangeOrigin(dst, src directChangeOrigin) directChangeOrigin {
 }
 
 type directThreadChangesResponse struct {
-	Workspace  string               `json:"workspace"`
-	Incomplete bool                 `json:"incomplete"`
-	Changes    []directChangeOrigin `json:"changes"`
-	Files      []directChangeFile   `json:"files"`
-	NextCursor string               `json:"nextCursor"`
+	Workspace   string               `json:"workspace"`
+	Incomplete  bool                 `json:"incomplete"`
+	Changes     []directChangeOrigin `json:"changes"`
+	Files       []directChangeFile   `json:"files"`
+	PathEffects []directPathEffect   `json:"pathEffects"`
+	NextCursor  string               `json:"nextCursor"`
 }
 
 type directChangeFile struct {
@@ -207,6 +208,7 @@ func (c *directNativeConnection) readChangePages(ctx context.Context, params map
 	err := c.walkChangePages(ctx, params, func(page directThreadChangesResponse) {
 		response.Workspace = cmp.Or(response.Workspace, page.Workspace)
 		response.Incomplete = response.Incomplete || page.Incomplete
+		response.PathEffects = append(response.PathEffects, page.PathEffects...)
 		for _, origin := range page.Changes {
 			if idx, exists := originIndex[origin.ChangeID]; exists {
 				response.Changes[idx] = mergeDirectChangeOrigin(response.Changes[idx], origin)
@@ -249,7 +251,8 @@ func (c *directNativeConnection) walkChangePages(ctx context.Context, params map
 			visitPage(page)
 		}
 		for _, file := range page.Files {
-			if pending == nil || pending.AbsolutePath != file.AbsolutePath || !slices.Equal(pending.ChangeIDs, file.ChangeIDs) {
+			if pending == nil || cmp.Or(pending.AbsolutePath, pending.Path) != cmp.Or(file.AbsolutePath, file.Path) ||
+				!slices.Equal(pending.ChangeIDs, file.ChangeIDs) {
 				if err := flush(); err != nil {
 					return err
 				}
@@ -508,61 +511,6 @@ func (c *directNativeConnection) composeReviewFile(ctx context.Context, params m
 	return nil, nil
 }
 
-func (c *directNativeConnection) setEditReceiptLocked(rec *directItemRecord, files []nativeCapturedFile) {
-	if rec.itemType != "commandExecution" || len(rec.entry.Values) == 0 {
-		return
-	}
-	var rows []activity.ChangeRow
-	var externalCount int
-	var externalIDs []string
-	for _, file := range files {
-		chunk := file.chunk
-		if !isWorkspaceScope(file.scope) {
-			externalCount++
-			if chunk.Change != "" && !slices.Contains(externalIDs, chunk.Change) {
-				externalIDs = append(externalIDs, chunk.Change)
-			}
-			continue
-		}
-		capturePath := file.path
-		if !filepath.IsAbs(capturePath) {
-			capturePath = filepath.Join(chunk.Workspace, capturePath)
-		}
-		rows = append(rows, activity.ChangeRow{
-			Verb:        chunk.Review.Action().Title(),
-			CapturePath: capturePath,
-			Label:       pathdisplay.ForWorkspace(chunk.Workspace, file.path),
-			Added:       file.added, Removed: file.removed,
-			Note: capturedFileNote(chunk),
-		})
-	}
-	if externalCount > 0 {
-		noun := "external files"
-		if externalCount == 1 {
-			noun = "external file"
-		}
-		note := ""
-		if len(externalIDs) > 0 {
-			note = "mchanges " + strings.Join(externalIDs, " ") + " --summary"
-		}
-		rows = append(rows, activity.ChangeRow{
-			Verb:  "Captured",
-			Label: fmt.Sprintf("%d %s", externalCount, noun),
-			Note:  note,
-		})
-	}
-	index := len(rec.entry.Values) - 1
-	value := rec.entry.Values[index]
-	if slices.Equal(value.Changes, rows) {
-		return
-	}
-	value.Changes = rows
-	rec.entry.Values = slices.Clone(rec.entry.Values)
-	rec.entry.Values[index] = value
-	rec.entry.Revision++
-	c.refreshCommandDetailsLocked(rec)
-}
-
 func capturedFileNote(chunk changes.Chunk) string {
 	note := chunk.Source + " · " + chunk.Change
 	if chunk.Review.Incomplete != "" {
@@ -576,12 +524,12 @@ func capturedFileNote(chunk changes.Chunk) string {
 
 func (c *directNativeConnection) capturedDetailValuesLocked(rec *directItemRecord) []activity.Value {
 	key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
-	captures := c.editReceipts[key]
-	values := make([]activity.Value, 0, len(captures))
-	for _, file := range captures {
+	receipt := c.editReceipts[key]
+	values := make([]activity.Value, 0, len(receipt.files)+len(receipt.paths))
+	for _, file := range receipt.files {
 		chunk := file.chunk
 		values = append(values, activity.Value{
-			Path: file.path, Workdir: chunk.Workspace, Effect: true, Exited: true, CaptureID: chunk.Change,
+			Path: file.absolutePath(), Workdir: chunk.Workspace, Effect: true, Exited: true, CaptureID: chunk.Change,
 			Content: activityfeed.Content{
 				Kind: "op", Verb: chunk.Review.Action().Title(),
 				Label: pathdisplay.ForWorkspace(chunk.Workspace, file.path),
@@ -589,6 +537,11 @@ func (c *directNativeConnection) capturedDetailValuesLocked(rec *directItemRecor
 				Code:  chunk.Review.Diff, Lang: "diff",
 			},
 		})
+	}
+	for _, path := range receipt.paths {
+		value := path.value()
+		value.Body = path.source + " · " + path.ChangeID + " · path metadata"
+		values = append(values, value)
 	}
 	return values
 }

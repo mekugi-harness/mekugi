@@ -76,6 +76,7 @@ type directItemRecord struct {
 	itemType             string
 	seq                  uint64
 	entry                activity.Entry
+	patchActivity        []activity.Value
 	output               string
 	processID            string
 	started              time.Time
@@ -299,7 +300,7 @@ type directNativeConnection struct {
 	rosterCountsPending chan struct{}
 	threadNetCounts     map[string]diffmodel.Counts
 	rosterCounts        map[string]diffmodel.Counts // Native author thread IDs, independent of the selected transcript.
-	editReceipts        map[nativeEditItem][]nativeCapturedFile
+	editReceipts        map[nativeEditItem]nativeEditReceipt
 	receiptQueue        map[nativeEditItem]struct{}
 	receiptPending      chan struct{}
 	mainQueue           directQueueState
@@ -1188,6 +1189,9 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	}
 	for _, rec := range records {
 		entry := rec.entry
+		if rec.patchActivity != nil {
+			entry.Values = rec.patchActivity
+		}
 		replies.correlate(rec, entries, &entry)
 		entry.Spans = slices.Clone(entry.Spans)
 		entry.Images = slices.Clone(entry.Images)
@@ -1226,6 +1230,28 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 				}
 				for i := range values {
 					applyDirectActivityApproval(&values[i], approval)
+				}
+			}
+			if rec.itemType == "commandExecution" {
+				key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
+				receipt := c.editReceipts[key]
+				tail := &entry.Values[len(entry.Values)-1]
+				if len(receipt.external) > 0 {
+					tail.Changes = append(slices.Clone(tail.Changes), receipt.external...)
+				}
+				// A quiet run with one settled edit can name its result directly.
+				// Otherwise the command owns the actor label and its effects nest below it.
+				if len(receipt.edits) == 1 && receipt.edits[0].EditAction != "" &&
+					len(entry.Values) == 1 && tail.Verb == "Run" && tail.Exited && !tail.FailedOutcome() &&
+					tail.Output == 0 && tail.Approval == "" && len(tail.Changes) == 0 {
+					edit := receipt.edits[0]
+					edit.Source, edit.UserShell, edit.Effect = rec.seq, tail.UserShell, false
+					entry.Values[0] = edit
+				} else {
+					for _, edit := range receipt.edits {
+						edit.Source = rec.seq
+						entry.Values = append(entry.Values, edit)
+					}
 				}
 			}
 		}

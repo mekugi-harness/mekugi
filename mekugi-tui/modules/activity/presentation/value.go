@@ -8,6 +8,7 @@ import (
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/observation"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/markdownsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
@@ -16,6 +17,9 @@ import (
 var directoryDeletionPattern = regexp.MustCompile(`^ • [0-9]+ files?(?: · .*)?$`)
 
 func (b Value) DirectoryDeletion() bool {
+	if b.EditDirectory {
+		return true
+	}
 	_, end, ok := markdownsyntax.CodeSpan(b.Label, 0)
 	return b.Verb == "Delete" && ok && directoryDeletionPattern.MatchString(b.Label[end:])
 }
@@ -69,7 +73,9 @@ type Value struct {
 	ExitCode                                      int
 	Approval                                      string
 	BatchExit                                     bool
-	EditTarget                                    string `json:",omitempty"` // Original native target, including both move endpoints.
+	EditTarget                                    string                 `json:",omitempty"` // Original native target, including both move endpoints.
+	EditAction                                    diffmodel.ReviewAction `json:",omitempty"` // Settled authored effect, not source intent.
+	EditDirectory                                 bool                   `json:",omitempty"`
 	EditOutcome                                   string
 	Running, Requested, Segment, Skipped, Pending bool
 	Tail                                          []string
@@ -259,12 +265,6 @@ func (b Value) Committed() bool {
 
 // Source: modules/activity/terminalview/blocks.go:126:179@f7b0377da.
 func (b Value) RowVerb() string {
-	if b.UserShell {
-		if b.Running {
-			return "You running"
-		}
-		return "You ran"
-	}
 	if b.Hook != nil {
 		switch b.Hook.Status {
 		case "running":
@@ -292,8 +292,14 @@ func (b Value) RowVerb() string {
 	case b.Kind == "op" && b.Verb == "Run" && !b.Running && strings.HasPrefix(b.Approval, "Pending Approval"):
 		return "Run"
 	case b.Kind == "op" && b.Verb == "Run" && b.Running:
+		if b.UserShell {
+			return "You Running"
+		}
 		return "Running"
 	case b.Kind == "op" && b.Verb == "Run" && !b.Skipped:
+		if b.UserShell {
+			return "You Ran"
+		}
 		return "Ran"
 	case b.Committed():
 		return "Committed"
@@ -308,6 +314,21 @@ func (b Value) RowVerb() string {
 func (b Value) EditVerb() string {
 	if b.GroupHeader != "Edited" {
 		return b.Verb
+	}
+	if b.EditAction != "" {
+		verb := "Edited"
+		switch b.EditAction {
+		case diffmodel.ReviewAdd:
+			verb = "Added"
+		case diffmodel.ReviewDelete:
+			verb = "Deleted"
+		case diffmodel.ReviewMove:
+			verb = "Moved"
+		}
+		if b.UserShell {
+			return "You " + verb
+		}
+		return verb
 	}
 	switch b.Verb {
 	case "Create":

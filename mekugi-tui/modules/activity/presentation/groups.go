@@ -167,7 +167,9 @@ func GroupOperations(blocks []Value) []Value {
 			}
 		}
 		b.GroupHeader = heading
-		b.GroupStart = heading != "" && (heading != previous || b.EditSource != previousSource || b.Workdir != last.Workdir || b.Effect != last.Effect || b.Effect && b.Source != last.Source)
+		b.GroupStart = heading != "" && (heading != previous || b.EditSource != previousSource ||
+			b.Workdir != last.Workdir || b.UserShell != last.UserShell || b.Effect != last.Effect ||
+			(b.Effect || b.EditAction != "") && b.Source != last.Source)
 		previous, previousSource = heading, b.EditSource
 		if b.GroupStart {
 			start = i

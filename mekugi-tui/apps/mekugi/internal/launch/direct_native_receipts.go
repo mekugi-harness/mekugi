@@ -65,7 +65,7 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 	c.mu.Lock()
 	workspace, caller := c.workspaceForThreadLocked(thread), c.threadCallers[thread]
 	c.mu.Unlock()
-	receipts := make(map[nativeEditItem][]nativeCapturedFile)
+	receipts := make(map[nativeEditItem]nativeEditReceipt)
 	for _, file := range response.Files {
 		if len(file.ChangeIDs) != 1 {
 			continue
@@ -76,12 +76,29 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		}
 		key := nativeEditItem{thread, origin.TurnID, origin.ItemID}
 		captured := capturedFileFor(file, origin, cmp.Or(response.Workspace, workspace), caller)
-		receipts[key] = append(receipts[key], captured)
+		receipt := receipts[key]
+		receipt.files = append(receipt.files, captured)
+		receipts[key] = receipt
 	}
-	for _, files := range receipts {
-		slices.SortStableFunc(files, func(a, b nativeCapturedFile) int {
+	for _, effect := range response.PathEffects {
+		origin := origins[effect.ChangeID]
+		if origin.ThreadID != thread || origin.ItemID == "" || !effect.valid() {
+			continue
+		}
+		key := nativeEditItem{thread, origin.TurnID, origin.ItemID}
+		receipt := receipts[key]
+		receipt.paths = append(receipt.paths, nativeCapturedPath{
+			directPathEffect: effect, workspace: cmp.Or(origin.Workspace, response.Workspace, workspace),
+			source: origin.SourceLabel,
+		})
+		receipts[key] = receipt
+	}
+	for key, receipt := range receipts {
+		slices.SortStableFunc(receipt.files, func(a, b nativeCapturedFile) int {
 			return cmp.Compare(a.chunk.CaptureOrder, b.chunk.CaptureOrder)
 		})
+		receipt.project()
+		receipts[key] = receipt
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -89,7 +106,7 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		return err
 	}
 	if c.editReceipts == nil {
-		c.editReceipts = make(map[nativeEditItem][]nativeCapturedFile)
+		c.editReceipts = make(map[nativeEditItem]nativeEditReceipt)
 	}
 	changed := false
 	for _, key := range keys {
@@ -97,10 +114,10 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		if rec == nil || rec.turnID != key.turn {
 			continue
 		}
-		files := receipts[key]
-		c.editReceipts[key] = files
-		if len(files) != 0 {
-			c.setEditReceiptLocked(rec, files)
+		receipt := receipts[key]
+		c.editReceipts[key] = receipt
+		if len(receipt.files)+len(receipt.paths) != 0 {
+			rec.entry.Revision++
 			changed = true
 		}
 	}

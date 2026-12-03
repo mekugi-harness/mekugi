@@ -1,6 +1,6 @@
-└   Created added.go   +1    ━━━━━━━━
-            parser.go  +1 -1 ━━━━━━━━
-    Deleted old.go     -1    ━━━━━━━━
+└ Added   added.go   +1    ━━━━━━━━
+          parser.go  +1 -1 ━━━━━━━━
+  Deleted old.go     -1    ━━━━━━━━
 
 
 

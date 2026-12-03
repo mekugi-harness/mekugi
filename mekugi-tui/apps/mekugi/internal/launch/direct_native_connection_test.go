@@ -1764,13 +1764,14 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 	})
 	ev := awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool {
 		return event.Frame.Main != nil && len(event.Frame.Main.Entries) > 0 &&
-			len(event.Frame.Main.Entries[0].Values[0].Changes) > 0
+			len(event.Frame.Main.Entries[0].Values) == 2
 	})
 	entry := ev.Frame.Main.Entries[0]
-	rows := entry.Values[0].Changes
-	if len(rows) != 2 || rows[1].Label != "2 external files" || rows[1].Note != "mchanges amber1 --summary" || rows[0].Label != "main.go" || rows[0].Added != 2 ||
-		rows[0].Removed != 1 || rows[0].Note != "Shell · amber1" {
-		t.Fatalf("native execution did not retain its captured edit: %+v", rows)
+	run, edit := entry.Values[0], entry.Values[1]
+	if len(run.Changes) != 1 || run.Changes[0].Label != "2 external files" ||
+		run.Changes[0].Note != "mchanges amber1 --summary" || !run.ExitFailed() ||
+		edit.Label != "`main.go` +2 -1" || edit.EditAction != diffmodel.ReviewUpdate {
+		t.Fatalf("native execution did not retain its captured edit: %+v", entry.Values)
 	}
 	if err := conn.handleOpenDetails(t.Context(), sessionapi.NativeDetailRequest{Source: entry.Seq}); err != nil {
 		t.Fatal(err)
@@ -1824,14 +1825,14 @@ func TestDirectNativeEditReceiptWithUnavailableSavedDiff(t *testing.T) {
 			return mockRPCError("saved diff exceeds the terminal renderer's source limit")
 		}
 		return map[string]any{
-			"changes": []map[string]any{{"changeId": "amber1", "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "Shell", "workspace": "/tmp/ws"}},
-			"files":   []map[string]any{{"path": "main.go", "changeIds": []string{"amber1"}, "additions": 2, "deletions": 1}},
+			"changes": []map[string]any{{"changeId": "amber1", "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "User shell", "workspace": "/tmp/ws"}},
+			"files":   []map[string]any{{"path": "main.go", "status": "D", "changeIds": []string{"amber1"}, "deletions": 1}},
 		}
 	}
 	mock.overrides["thread/resume"] = func(jsontext.Value) any {
 		return map[string]any{"thread": map[string]any{"id": "thr-main", "cwd": "/tmp/ws",
 			"turns": []map[string]any{{"id": "turn-1", "status": "completed", "items": []map[string]any{{
-				"type": "commandExecution", "id": "captured-command", "command": "update main.go", "status": "failed", "exitCode": 1,
+				"type": "commandExecution", "id": "captured-command", "command": "rm main.go", "source": "userShell", "status": "completed", "exitCode": 0,
 			}}}},
 		}}
 	}
@@ -1841,17 +1842,20 @@ func TestDirectNativeEditReceiptWithUnavailableSavedDiff(t *testing.T) {
 	}
 	defer conn.Close()
 	ev := awaitDirectEvent(t, conn, func(event sessionapi.NativeEvent) bool {
-		return event.Frame.Review != nil && event.Frame.Review.Failure != "" && event.Frame.Main != nil && len(event.Frame.Main.Entries) > 0 &&
-			len(event.Frame.Main.Entries[0].Values[0].Changes) > 0
+		if event.Frame.Review == nil || event.Frame.Review.Failure == "" || event.Frame.Main == nil || len(event.Frame.Main.Entries) == 0 {
+			return false
+		}
+		values := event.Frame.Main.Entries[0].Values
+		return len(values) == 1 && values[0].EditAction == diffmodel.ReviewDelete
 	})
 	entry := ev.Frame.Main.Entries[0]
 	if !entry.Restored {
 		t.Fatal("expected restored Activity")
 	}
-	rows := entry.Values[0].Changes
-	if len(rows) != 1 || rows[0].Label != "main.go" || rows[0].Added != 2 ||
-		rows[0].Removed != 1 || rows[0].Note != "Shell · amber1" {
-		t.Fatalf("native execution did not retain its captured edit: %+v", rows)
+	value := entry.Values[0]
+	if !value.UserShell || value.Effect ||
+		value.EditPath() != "/tmp/ws/main.go" || value.EditLabel() != "`main.go` +0 -1" {
+		t.Fatalf("restored deletion did not publish its own captured effect: %+v", value)
 	}
 }
 
@@ -1890,13 +1894,13 @@ func TestDirectNativeRetainedRunLink(t *testing.T) {
 	}
 	const editPath = "/repo/sub/b"
 	const editDiff = "@@ -1 +1 @@\n-old\n+new\n"
-	conn.editReceipts = map[nativeEditItem][]nativeCapturedFile{
-		{"thr-main", "turn-1", run}: {{
+	conn.editReceipts = map[nativeEditItem]nativeEditReceipt{
+		{"thr-main", "turn-1", run}: {files: []nativeCapturedFile{{
 			path: editPath,
 			chunk: changes.Chunk{Workspace: "/repo", Review: diffmodel.ReviewFile{
 				BeforePath: editPath, AfterPath: editPath, Diff: editDiff,
 			}},
-		}},
+		}}},
 	}
 	if err := conn.handleOpenDetails(t.Context(), sessionapi.NativeDetailRequest{
 		Source: visible.Seq, Operation: visible.Values[1].Operation, Path: editPath, Edit: true,

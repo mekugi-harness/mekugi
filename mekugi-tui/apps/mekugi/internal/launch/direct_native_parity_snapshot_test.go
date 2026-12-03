@@ -845,6 +845,134 @@ func TestUISnapshotNativeReasoningAndCommands(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-reasoning-and-commands.txt", rows, width)
 }
 
+func TestUISnapshotNativeUserShellDeletionReceipt(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.mu.Lock()
+	f.server.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var args struct {
+			IDs    []string `json:"receiptItemIds"`
+			Cursor string   `json:"cursor"`
+		}
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return jsontext.Value(`{}`)
+		}
+		if slices.Equal(args.IDs, []string{"add"}) {
+			return jsontext.Value(`{"workspace":"/tmp/ws","changes":[
+				{"changeId":"addition","threadId":"thr-main","turnId":"turn-2","itemId":"add"}
+			],"pathEffects":[
+				{"changeId":"addition","kind":"file","action":"add","scope":"workspace","absolutePath":"/tmp/ws/a.bin","fileCount":null},
+				{"changeId":"addition","kind":"file","action":"add","scope":"workspace","absolutePath":"/tmp/ws/b.bin","fileCount":null}
+			]}`)
+		}
+		if !slices.Equal(args.IDs, []string{"delete"}) {
+			return jsontext.Value(`{"workspace":"/tmp/ws","changes":[],"files":[]}`)
+		}
+		if args.Cursor == "structure" {
+			return jsontext.Value(`{"workspace":"/tmp/ws","pathEffects":[
+				{"changeId":"wrong-turn","kind":"directory","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/path/to/directory","fileCount":9},
+				{"changeId":"actual","kind":"directory","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/path/to/directory","fileCount":3},
+				{"changeId":"actual","kind":"directory","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/path/to/directory/empty","fileCount":0},
+				{"changeId":"actual","kind":"file","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/path/to/directory/nested/asset.bin","fileCount":null},
+				{"changeId":"actual","kind":"file","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/path/to/directory/old.txt","fileCount":null},
+				{"changeId":"actual","kind":"file","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/path/to/directory/other.txt","fileCount":null}
+			]}`)
+		}
+		return jsontext.Value(`{"workspace":"/tmp/ws","changes":[
+			{"changeId":"wrong-turn","threadId":"thr-main","turnId":"turn-0","itemId":"delete","sourceLabel":"User shell"},
+			{"changeId":"actual","threadId":"thr-main","turnId":"turn-1","itemId":"delete","sourceLabel":"User shell"}
+		],"files":[
+			{"path":"path/to/directory/old.txt","status":"D","scope":"workspace","changeIds":["actual"],"deletions":1},
+			{"path":"path/to/directory/other.txt","status":"D","scope":"workspace","changeIds":["actual"],"deletions":2}
+		],"nextCursor":"structure"}`)
+	}
+	f.server.mu.Unlock()
+	const item = `{"id":"delete","type":"commandExecution","source":"userShell","cwd":"/tmp/ws",
+		"command":"/bin/bash -lc 'rm -rf path/to/directory'","display":{"script":"rm -rf path/to/directory","stepKinds":["run"]}`
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1","item":`+item+`,"status":"inProgress"}}`)
+	pending := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 && ev.Frame.Main.Entries[0].Running
+	})
+	f.assert("user-shell-deletion-pending", pending, 76, 12)
+
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":`+item+`,"status":"completed","exitCode":0}}`)
+	settled := f.await(func(ev sessionapi.NativeEvent) bool {
+		if ev.Frame.Main == nil || len(ev.Frame.Main.Entries) != 1 {
+			return false
+		}
+		values := ev.Frame.Main.Entries[0].Values
+		return len(values) == 1 && values[0].EditDirectory
+	})
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-2","item":{
+		"id":"add","type":"commandExecution","source":"userShell","cwd":"/tmp/ws",
+		"command":"touch a.bin b.bin","status":"completed","exitCode":0
+	}}`)
+	editRows := f.await(func(ev sessionapi.NativeEvent) bool {
+		if ev.Frame.Main == nil || len(ev.Frame.Main.Entries) != 2 {
+			return false
+		}
+		values := ev.Frame.Main.Entries[1].Values
+		return len(values) == 1 && values[0].EditAction != ""
+	})
+	f.assert("user-shell-deletion-settled", editRows, 76, 12)
+
+	f.send(sessionapi.NativeOperation{Details: &sessionapi.NativeDetailRequest{
+		Kind: sessionapi.NativeEntryDetails, Source: settled.Frame.Main.Entries[0].Seq,
+		Edit: true, Path: "/tmp/ws/path/to/directory",
+	}})
+	details := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.Details != nil }).Frame.Details
+	pages := details.View.Pages
+	if len(pages) != 6 || details.Selected != pages[3].ID || pages[3].PatchPending ||
+		pages[5].Path != "/tmp/ws/path/to/directory/nested/asset.bin" || pages[5].PatchPending ||
+		!pages[1].PatchPending || !pages[2].PatchPending {
+		t.Fatalf("directory Details must keep individual paths and fetch patches only for text evidence: %+v", details)
+	}
+}
+
+func TestUISnapshotNativeBulkEditEffects(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.mu.Lock()
+	f.server.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var args struct {
+			IDs []string `json:"receiptItemIds"`
+		}
+		if err := json.Unmarshal(raw, &args); err != nil || !slices.Contains(args.IDs, "user") {
+			return jsontext.Value(`{}`)
+		}
+		return jsontext.Value(`{"workspace":"/tmp/ws","changes":[
+			{"changeId":"shell-capture","threadId":"thr-main","turnId":"turn-1","itemId":"user"}
+		],"pathEffects":[
+			{"changeId":"shell-capture","kind":"file","action":"add","scope":"workspace","absolutePath":"/tmp/ws/new-a.bin","fileCount":null},
+			{"changeId":"shell-capture","kind":"file","action":"add","scope":"workspace","absolutePath":"/tmp/ws/new-b.bin","fileCount":null},
+			{"changeId":"shell-capture","kind":"file","action":"add","scope":"workspace","absolutePath":"/tmp/ws/new-c.bin","fileCount":null},
+			{"changeId":"shell-capture","kind":"file","action":"add","scope":"workspace","absolutePath":"/tmp/ws/new-d.bin","fileCount":null},
+			{"changeId":"shell-capture","kind":"file","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/old-a.bin","fileCount":null},
+			{"changeId":"shell-capture","kind":"file","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/old-b.bin","fileCount":null},
+			{"changeId":"shell-capture","kind":"file","action":"delete","scope":"workspace","absolutePath":"/tmp/ws/old-c.bin","fileCount":null}
+		]}`)
+	}
+	f.server.mu.Unlock()
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"user","type":"commandExecution","source":"userShell","command":"./rebuild-assets","cwd":"/tmp/ws","status":"completed","exitCode":0
+	}}`)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"agent","type":"fileChange","status":"completed","changes":[
+			{"path":"b/new-a.go","kind":{"type":"add"},"diff":"new\n"},
+			{"path":"b/old-a.go","kind":{"type":"delete"},"diff":"old\n"},
+			{"path":"b/old-b.go","kind":{"type":"delete"},"diff":"old\n"},
+			{"path":"b/new-b.go","kind":{"type":"add"},"diff":"new\n"},
+			{"path":"b/update-a.go","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-old\n+new"},
+			{"path":"b/update-b.go","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-old\n+new"},
+			{"path":"b/from-a.go","kind":{"type":"update","move_path":"b/to-a.go"},"diff":""},
+			{"path":"b/from-b.go","kind":{"type":"update","move_path":"b/to-b.go"},"diff":""}
+		]
+	}}`)
+	published := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2 &&
+			len(ev.Frame.Main.Entries[0].Values) == 3 && len(ev.Frame.Main.Entries[1].Values) == 4
+	})
+	f.assert("bulk-edit-effects", published, 76, 15)
+}
+
 func TestUISnapshotNativeFileChangeDetails(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("item/completed", `{

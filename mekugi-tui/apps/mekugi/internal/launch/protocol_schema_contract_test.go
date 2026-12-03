@@ -484,6 +484,7 @@ func TestLaunchWireStructsMatchRustJSONSchema(t *testing.T) {
 		{name: "directChangeOrigin", typ: reflect.TypeFor[directChangeOrigin](), schemas: []string{"ThreadChangeOrigin"}},
 		{name: "directThreadChangesResponse", typ: reflect.TypeFor[directThreadChangesResponse](), schemas: []string{"ThreadChangesReadResponse"}},
 		{name: "directChangeFile", typ: reflect.TypeFor[directChangeFile](), schemas: []string{"ThreadChangeFileDiff"}},
+		{name: "directPathEffect", typ: reflect.TypeFor[directPathEffect](), schemas: []string{"ThreadChangePathEffect"}},
 		{name: "directWireModel", typ: reflect.TypeFor[directWireModel](), schemas: []string{"Model"}},
 		{name: "directRateLimitWindow", typ: reflect.TypeFor[directRateLimitWindow](), schemas: []string{"RateLimitWindow"}},
 		{name: "directRateLimitSnapshot", typ: reflect.TypeFor[directRateLimitSnapshot](), schemas: []string{"RateLimitSnapshot"}},

@@ -1,4 +1,4 @@
-└ Ran     printf scan
+└ You Ran     printf scan
 
 ▶ main → worker started · gpt-6 · high                                             22:15:01
 │ Review the terminal transcript.

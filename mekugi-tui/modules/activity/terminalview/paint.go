@@ -840,7 +840,7 @@ func exitText(theme diffrender.Theme, code int) string {
 
 // editGroupRow lays out one file row of an edit group. Rows share one verb
 // cell: the first row names the group's verb, source, and any unconfirmed
-// outcome, and later rows name only a verb that differs from Edit.
+// outcome. Keep the action visible on bulk summaries and non-Edit rows.
 func (p *Painter) editGroupRow(block Block, width int) []string {
 	if block.HiddenEdits > 0 {
 		unit := "files"
@@ -863,7 +863,7 @@ func (p *Painter) editGroupRow(block Block, width int) []string {
 	}
 	cell := max(block.cell("Edit"), block.VerbAlign+1)
 	lead := strings.Repeat(" ", cell)
-	if start || block.Verb != "Edit" {
+	if start || block.Verb != "Edit" || block.EditAction != "" && block.Path == "" {
 		lead = color + "\x1b[1m" + verb + terminalui.Reset + strings.Repeat(" ", cell-ansi.StringWidth(verb))
 	}
 	block.Label = block.EditLabel()
@@ -1520,8 +1520,8 @@ func verbCells(verb string) int {
 	switch {
 	case verb == "Run" || verb == "Ran" || verb == "Pending" || verb == "Skipped":
 		return len("Running")
-	case verb == "You ran":
-		return len("You running")
+	case verb == "You Ran":
+		return len("You Running")
 	case strings.HasPrefix(verb, "Hook "):
 		return max(ansi.StringWidth(verb), len("Hook Running"))
 	}

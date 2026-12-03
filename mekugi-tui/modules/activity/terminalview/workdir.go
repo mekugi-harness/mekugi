@@ -154,7 +154,7 @@ func paintInWorkdir(block Block, dir string) Block {
 }
 
 func editWithin(block Block, dir string) string {
-	if !block.EditOperation() {
+	if !block.EditOperation() || block.EditAction != "" && block.Path == "" {
 		return ""
 	}
 	trim := func(path string) string {

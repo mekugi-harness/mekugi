@@ -1,6 +1,6 @@
-└   Created new.go                +3    ━━━━━━━━
-    Deleted old.go                -2    ━━━━━━━━
-    Moved   parser.go => next.go  +2 -1 ━━━━━━━━
+└ Added   new.go                +3    ━━━━━━━━
+  Deleted old.go                -2    ━━━━━━━━
+  Moved   parser.go => next.go  +2 -1 ━━━━━━━━
 
 
 

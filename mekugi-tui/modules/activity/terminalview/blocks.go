@@ -35,7 +35,7 @@ type Annotation struct {
 // compactSingleLine reports a settled successful operation that default view
 // renders as one dense line without multi-line source, change lists, or output tails.
 func (b Block) compactSingleLine() bool {
-	if !b.Compact || b.UserShell || b.Running || b.Pending || b.Requested ||
+	if !b.Compact || b.UserShell && b.EditAction == "" || b.Running || b.Pending || b.Requested ||
 		b.FailedOutcome() || b.ExitUnknown() ||
 		strings.HasPrefix(b.Approval, "Pending Approval") ||
 		len(b.Questions) > 0 {

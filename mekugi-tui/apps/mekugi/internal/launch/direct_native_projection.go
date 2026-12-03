@@ -1467,6 +1467,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				Fenced: strings.Contains(command, "\n"),
 			},
 			Workdir:     displayWorkdir,
+			UserShell:   decodeJSONString(fields["source"]) == "userShell",
 			ShowWorkdir: displayWorkdir != "",
 			Running:     running,
 			Exited:      exitCode != nil,
@@ -1571,6 +1572,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				step := activity.Value{
 					Content:     activityfeed.Content{Kind: "op", Verb: "Run", Code: source, Lang: "bash", Fenced: strings.Contains(source, "\n")},
 					Workdir:     val.Workdir,
+					UserShell:   val.UserShell,
 					ShowWorkdir: i == 0 && val.ShowWorkdir,
 					Operation:   i + 2,
 					Running:     running,
@@ -1659,9 +1661,21 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 				Running: running,
 				Exited:  exited,
 			})
+			if status == "completed" {
+				vals[len(vals)-1].EditAction = diff.Action()
+			}
 		}
 		rec.entry.Values = vals
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
+		if status == "completed" {
+			rec.patchActivity = activity.CompactEditEffects(vals)
+			for i := range rec.patchActivity {
+				// A native patch has no parent command in Activity.
+				rec.patchActivity[i].Effect = false
+			}
+		} else {
+			rec.patchActivity = nil
+		}
 		rec.entry.Outcome = status
 		rec.entry.OutputComplete = exited
 		if exited && rec.entry.Completed.IsZero() {
@@ -1912,11 +1926,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	rec.entry.Revision++
 	if (itemType == "commandExecution" || itemType == "fileChange") && complete && rec.entry.OutputComplete {
 		key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
-		if files, known := c.editReceipts[key]; known {
-			if len(files) > 0 {
-				c.setEditReceiptLocked(rec, files)
-			}
-		} else {
+		if _, known := c.editReceipts[key]; !known {
 			c.queueReceiptLocked(key)
 		}
 	}
@@ -2254,7 +2264,8 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 	if kind == "" || kind == "run" || kind == "stage" || kind == "commit" {
 		if projected := activity.Operations(activity.ShellSource(source, workDir)); len(projected) == 1 {
 			p := projected[0]
-			if p.Kind == "reads" || p.VCS() || p.Verb != "Run" || p.Label != "" || len(p.Timeouts) > 0 || (p.Lang != "" && p.Lang != "bash") {
+			if (p.EditSource == "" || val.Running || val.Requested) &&
+				(p.Kind == "reads" || p.VCS() || p.Verb != "Run" || p.Label != "" || len(p.Timeouts) > 0 || (p.Lang != "" && p.Lang != "bash")) {
 				val.Content = p.Content
 				if p.Kind == "reads" || p.Label != "" {
 					val.DetailCode = fullCommand
