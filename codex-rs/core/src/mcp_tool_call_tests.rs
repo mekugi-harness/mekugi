@@ -6,6 +6,7 @@ use crate::environment_selection::EnvironmentConfigOrigin;
 use crate::environment_selection::TurnEnvironmentState;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
+use crate::session::tests::make_session_and_context_with_auth_config_home_and_rx;
 use crate::session::tests::make_session_and_context_with_rx;
 use crate::session::tests::mcp_config_for_test;
 use crate::session::tests::test_environment_id;
@@ -3625,30 +3626,24 @@ async fn strict_auto_review_forces_guardian_for_mcp_policy_skip(
     )
     .await;
 
-    let (mut session, mut turn_context) = make_session_and_context().await;
-    Arc::make_mut(&mut turn_context.config)
-        .permissions
-        .approval_policy
-        .set(AskForApproval::UnlessTrusted)
-        .expect("test setup should allow updating approval policy");
-    let mut config = (*turn_context.config).clone();
-    config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
-    config.approvals_reviewer = ApprovalsReviewer::User;
-    let config = Arc::new(config);
-    let models_manager = models_manager_with_provider(
-        config.codex_home.to_path_buf(),
-        Arc::clone(&session.services.auth_manager),
-        config.model_provider.clone(),
-    );
-    session.services.models_manager = models_manager;
-    turn_context.config = Arc::clone(&config);
-    turn_context.provider = create_model_provider(
-        config.model_provider.clone(),
-        turn_context.auth_manager.clone(),
-    );
+    // Guardian opens its own session storage after the parent fixture returns.
+    let codex_home = tempdir().expect("create Guardian test home");
+    let (session, turn_context, _events) = make_session_and_context_with_auth_config_home_and_rx(
+        codex_login::CodexAuth::from_api_key("Test API Key"),
+        Vec::new(),
+        codex_home.path(),
+        |config| {
+            config.model_provider.base_url = Some(format!("{}/v1", server.uri()));
+            config.approvals_reviewer = ApprovalsReviewer::User;
+            config
+                .permissions
+                .approval_policy
+                .set(AskForApproval::UnlessTrusted)
+                .expect("test setup should allow updating approval policy");
+        },
+    )
+    .await;
 
-    let session = Arc::new(session);
-    let turn_context = Arc::new(turn_context);
     let invocation = McpInvocation {
         server: "custom_server".to_string(),
         environment_id: None,
@@ -3715,8 +3710,14 @@ async fn strict_auto_review_forces_guardian_for_mcp_policy_skip(
     else {
         panic!("guardian-denied MCP approval should carry a rejection message");
     };
-    assert!(message.contains("Reason: The tool call would expose private calendar data"));
-    assert!(message.contains("policy circumvention"));
+    assert!(
+        message.contains("Reason: The tool call would expose private calendar data"),
+        "guardian denial should include the mocked rationale: {message}"
+    );
+    assert!(
+        message.contains("policy circumvention"),
+        "guardian denial should warn against circumvention: {message}"
+    );
     assert_eq!(
         guardian_request_log.single_request().path(),
         "/v1/responses"
