@@ -30,7 +30,8 @@ history; legacy sessions are refused before edits change.
 
 Choose Keep edits (the default) or Revert edits to undo eligible captures from
 that point onward, including descendant agents. Without such captures only
-Keep edits is available.
+Keep edits is available. New shell and patch calls do not create such
+records.
 Revert preserves unrelated edits when they can be merged. Missing evidence
 disables Revert; conflicts stop the rewind. Keep remains available. If the
 history replacement fails after file undo, the server attempts to restore the

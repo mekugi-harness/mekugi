@@ -15,7 +15,7 @@ pub(crate) const CURRENT_SCHEMA_VERSION: u32 = 1;
 pub enum ChangeAuthor {
     /// Authored by a specific agent thread (gets its own stream, e.g. `amber1`).
     Agent { thread_id: String },
-    /// User shell mode (`!` / `/shell`): emits a change ID (`shell1`) attributed to nobody.
+    /// No agent owns this change (for example, a manual `mchanges revert`).
     Unattributed,
 }
 
@@ -155,40 +155,19 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 pub enum ChangeSourceKind {
     /// Captured from stock `apply_patch` (direct, intercepted, or inside JS `exec`).
     ApplyPatch,
-    /// Captured from shell-write observation (MEKUGI-801).
-    ShellWrite,
-    /// Captured from interactive user-shell (`!`) execution.
-    UserShell,
     /// Captured from `mchanges revert`.
     MchangesRevert,
     /// Captured from `mchanges apply`.
     MchangesApply,
-    /// Diagnostic VCS mutation (e.g. `git checkout`/`merge`); visible in `--history` only.
-    VcsDiagnostic,
 }
 
 impl ChangeSourceKind {
-    /// Whether this record counts as an authored edit (included in default review and counts).
-    pub fn is_authored(self) -> bool {
-        match self {
-            Self::ApplyPatch
-            | Self::ShellWrite
-            | Self::UserShell
-            | Self::MchangesRevert
-            | Self::MchangesApply => true,
-            Self::VcsDiagnostic => false,
-        }
-    }
-
     /// Short human-readable label for CLI listings and history output.
     pub fn label(self) -> &'static str {
         match self {
             Self::ApplyPatch => "apply_patch",
-            Self::ShellWrite => "shell_write",
-            Self::UserShell => "user_shell",
             Self::MchangesRevert => "mchanges_revert",
             Self::MchangesApply => "mchanges_apply",
-            Self::VcsDiagnostic => "vcs_diagnostic",
         }
     }
 
@@ -196,11 +175,8 @@ impl ChangeSourceKind {
     pub fn review_source(self) -> (&'static str, &'static str) {
         match self {
             Self::ApplyPatch => ("ApplyPatch", "apply_patch"),
-            Self::ShellWrite => ("ShellWrite", "Shell"),
-            Self::UserShell => ("UserShell", "User shell"),
             Self::MchangesRevert => ("MchangesRevert", "mchanges revert"),
             Self::MchangesApply => ("MchangesApply", "mchanges apply"),
-            Self::VcsDiagnostic => ("VcsDiagnostic", "VCS diagnostic"),
         }
     }
 }
@@ -367,9 +343,6 @@ pub struct ChangeMetadata {
     pub exit_code: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-    /// Optional deduplication/claim key shared across patch and shell-write observers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_key: Option<String>,
 }
 
 impl ChangeMetadata {
@@ -384,49 +357,6 @@ impl ChangeMetadata {
     pub fn is_unattributed(&self) -> bool {
         self.effective_author().is_unattributed()
     }
-
-    /// Conservatively classifies shell captures whose authored command consists
-    /// solely of git worktree setup/cleanup (and optional read-only/branch
-    /// housekeeping) without any other file-writing commands.
-    /// Never blacklists paths such as `.worktrees/` and never hides mixed
-    /// commands that also perform unrelated writes.
-    pub fn is_retained_vcs_diagnostic(&self) -> bool {
-        if !matches!(
-            self.source_kind,
-            ChangeSourceKind::ShellWrite | ChangeSourceKind::UserShell
-        ) {
-            return false;
-        }
-        let Some(script) = self.summary.as_deref() else {
-            return false;
-        };
-        is_pure_git_worktree_script(script)
-    }
-}
-
-/// Verified endpoint transition for command receipts, independent of diff eligibility.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PathEffect {
-    pub abs_path: PathBuf,
-    pub scope: ChangeScope,
-    pub kind: PathEffectKind,
-    pub action: PathEffectAction,
-    /// Distinct verified file endpoints under this directory; absent if unknown.
-    pub file_count: Option<u32>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PathEffectKind {
-    File,
-    Directory,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PathEffectAction {
-    Add,
-    Delete,
 }
 
 /// Immutable published record for a single captured change event.
@@ -440,62 +370,6 @@ pub struct ChangeRecord {
     pub recorded_at_ms: Option<i64>,
     pub metadata: ChangeMetadata,
     pub files: Vec<FileEvidence>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub path_effects: Vec<PathEffect>,
-}
-
-impl ChangeRecord {
-    /// See [`ChangeMetadata::is_retained_vcs_diagnostic`].
-    pub fn is_retained_vcs_diagnostic(&self) -> bool {
-        self.metadata.is_retained_vcs_diagnostic()
-    }
-}
-
-fn is_pure_git_worktree_script(script: &str) -> bool {
-    let Some(commands) = codex_shell_command::bash::parse_sequential_shell_commands(script) else {
-        return false;
-    };
-    let mut saw_worktree_mutation = false;
-    for tokens in commands {
-        if is_git_worktree_mutation(&tokens) {
-            saw_worktree_mutation = true;
-        } else if !is_benign_worktree_companion(&tokens) {
-            return false;
-        }
-    }
-    saw_worktree_mutation
-}
-
-fn git_subcommand(tokens: &[String]) -> Option<(&str, &[String])> {
-    if tokens.first().map(String::as_str) != Some("git") {
-        return None;
-    }
-    let inv = codex_shell_command::git_argv::scan_git_invocation(&tokens[1..], &[])?;
-    Some((inv.command.as_str(), inv.rest))
-}
-
-fn is_git_worktree_mutation(tokens: &[String]) -> bool {
-    let Some((sub, rest)) = git_subcommand(tokens) else {
-        return false;
-    };
-    if sub != "worktree" {
-        return false;
-    }
-    rest.first()
-        .is_some_and(codex_shell_command::git_argv::is_git_worktree_mutating_op)
-}
-
-fn is_benign_worktree_companion(tokens: &[String]) -> bool {
-    if matches!(
-        tokens.first().map(String::as_str),
-        Some("cd" | "pwd" | "true")
-    ) {
-        return true;
-    }
-    let Some((sub, _)) = git_subcommand(tokens) else {
-        return false;
-    };
-    matches!(sub, "branch" | "status" | "rev-parse" | "worktree")
 }
 
 /// Lightweight index entry stored in `index.json` for fast listing and lookup.

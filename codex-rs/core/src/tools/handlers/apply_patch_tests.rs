@@ -111,8 +111,7 @@ fn diff_consumer_streams_apply_patch_changes() {
 
     let event = consumer
         .push_delta("call-1".to_string(), "*** Add File: hello.txt\n+hello")
-        .expect("progress event")
-        .provisional();
+        .expect("progress event");
     assert_eq!(
         (event.call_id, event.changes),
         (
@@ -140,8 +139,7 @@ fn diff_consumer_streams_apply_patch_changes() {
     let event = consumer
         .finish_update_on_complete()
         .expect("finish parser")
-        .expect("progress event")
-        .provisional();
+        .expect("progress event");
     assert_eq!(
         (event.call_id, event.changes),
         (
@@ -170,8 +168,7 @@ fn diff_consumer_streams_apply_patch_changes_with_environment_header() {
 
     let event = consumer
         .push_delta("call-1".to_string(), "*** Add File: hello.txt\n+hello")
-        .expect("progress event")
-        .provisional();
+        .expect("progress event");
     assert_eq!(
         event.changes,
         HashMap::from([(
@@ -184,13 +181,44 @@ fn diff_consumer_streams_apply_patch_changes_with_environment_header() {
 }
 
 #[test]
+fn diff_consumer_streams_only_authored_update_lines() {
+    let mut consumer = ApplyPatchArgumentDiffConsumer::default();
+    consumer.push_delta(
+        "call-1".to_string(),
+        concat!(
+            "*** Begin Patch\n",
+            "*** Update File: old.txt\n",
+            "*** Move to: new.txt\n",
+            "@@ anchor\n",
+            " context\n",
+            "-before\n",
+            "+after\n",
+            "*** End Patch\n",
+        ),
+    );
+    let event = consumer
+        .finish_update_on_complete()
+        .expect("finish parser")
+        .expect("final update");
+    assert_eq!(
+        event.changes,
+        HashMap::from([(
+            PathBuf::from("old.txt"),
+            FileChange::Update {
+                unified_diff: "@@ anchor\n context\n-before\n+after\n".to_string(),
+                move_path: Some(PathBuf::from("new.txt")),
+            },
+        )])
+    );
+}
+
+#[test]
 fn diff_consumer_sends_next_update_after_buffer_interval() {
     let mut consumer = ApplyPatchArgumentDiffConsumer::default();
     consumer.push_delta("call-1".to_string(), "*** Begin Patch\n");
     let first = consumer
         .push_delta("call-1".to_string(), "*** Add File: hello.txt\n+hello")
-        .expect("first progress event")
-        .provisional();
+        .expect("first progress event");
     assert_eq!(
         first.changes,
         HashMap::from([(
@@ -205,8 +233,7 @@ fn diff_consumer_sends_next_update_after_buffer_interval() {
         Some(std::time::Instant::now() - APPLY_PATCH_ARGUMENT_DIFF_BUFFER_INTERVAL);
     let second = consumer
         .push_delta("call-1".to_string(), "\n+world")
-        .expect("second progress event")
-        .provisional();
+        .expect("second progress event");
     assert_eq!(
         second.changes,
         HashMap::from([(

@@ -233,11 +233,11 @@ test-host:
     set -- TestAppServerSteerAndQueueNativeCodex \
         TestAppServerNativeMRunAndPTY \
         TestAppServerNativeLoadedSkills \
-        TestMChangesNestedNativeCodexE2E \
-        TestAppServerExecTrackNativeCodex \
-        TestAppServerExecTrackNativeCodexDash \
-        TestAppServerExecTrackNativeCodexMovedWorkspace \
-        TestAppServerExecTrackNativeCodexSandbox \
+        TestNestedNativeToolsExecuteWithoutChangeCapture \
+        TestAppServerNativeHookedShellGuard \
+        TestAppServerNativeDashCommandDetails \
+        TestAppServerNativeShellMovedWorkspace \
+        TestAppServerNativeSandboxCommandDetails \
         TestAppServerResumeNativeCodex \
         TestComposerPickersNativeCodexE2E \
         TestNativeApprovalDenialSameTurnCodexE2E \
@@ -287,21 +287,14 @@ update-ui-snapshots packages='@snapshots' pattern='^TestUISnapshot':
 [script('sh')]
 _test-env +command:
     set -eu
-    clean_path=$(printf '%s:' "$PATH" | awk -v RS=: -v ORS=: -v startup="${BASH_ENV-}" '
-        BEGIN {
-            if (startup ~ /\/frontend-bash-env$/) {
-                sub(/\/frontend-bash-env$/, "", startup)
-                frontend = startup
-            }
-        }
-        !(frontend && ($0 == frontend || index($0, frontend "/") == 1)) &&
-            ($0 == "" || ($0 != ENVIRON["CODEX_SHELL_GUARD_VCS_DIR"] && $0 != ENVIRON["CODEX_SHELL_GUARD_SUDO_DIR"]))
+    clean_path=$(printf '%s:' "$PATH" | awk -v RS=: -v ORS=: '
+        ($0 == "" || ($0 != ENVIRON["CODEX_SHELL_GUARD_VCS_DIR"] && $0 != ENVIRON["CODEX_SHELL_GUARD_SUDO_DIR"]))
     ' | sed 's/:$//')
     exec env -u BASH_ENV -u COLORFGBG -u CODEX_THREAD_ID -u CODEX_ROLLOUT_TRACE_ROOT \
         -u CODEX_SHELL_GUARD_SOCKET -u CODEX_SHELL_GUARD_VCS_DIR -u CODEX_SHELL_GUARD_SUDO_DIR \
         -u CODEX_SHELL_GUARD_SUDO_COMMAND -u MEKUGI_AX_OUTPUT -u MEKUGI_BASE_URL \
-        -u MEKUGI_CONTROL_SOCKET -u MEKUGI_EXEC_TRACK -u MEKUGI_SH_TRACKER \
-        -u MEKUGI_UPDATE_UI_SNAPSHOTS -u MEKUGI_USER_BASH_ENV -u MEKUGI_VCS_GUARD_HOOK \
+        -u MEKUGI_CONTROL_SOCKET \
+        -u MEKUGI_UPDATE_UI_SNAPSHOTS \
         TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" PATH="$clean_path" "$@"
 
 # Rust maintenance excludes upstream clients and SDKs.

@@ -2834,7 +2834,6 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::WebSearchEnd(_)
         | EventMsg::ExecCommandBegin(_)
         | EventMsg::BackgroundTerminalRegistered
-        | EventMsg::ExecCommandChangesUpdated { .. }
         | EventMsg::ExecCommandOutputDelta(_)
         | EventMsg::TerminalInteraction(_)
         | EventMsg::ExecCommandEnd(_)
@@ -3364,7 +3363,6 @@ async fn try_run_sampling_request(
         Option<codex_protocol::ResponseItemId>,
         String,
         Box<dyn ToolArgumentDiffConsumer>,
-        crate::tools::handlers::live_diff::PreviewBaselines,
     )> = None;
     let mut should_emit_token_count = false;
     const MAX_ANALYTICS_TOOL_CALL_IDS_PER_RESPONSE: usize = 256;
@@ -3609,15 +3607,11 @@ async fn try_run_sampling_request(
                         analytics_tool_call_ids.push(call_id.to_string());
                     }
                 }
-                if let Some((_, _, mut consumer, mut baselines)) =
-                    active_tool_argument_diff_consumer.take()
+                if let Some((_, _, mut consumer)) = active_tool_argument_diff_consumer.take()
                     && let Ok(events) = consumer.finish()
                 {
                     for preview in events {
-                        let event = baselines
-                            .render(preview, &step_context.environments, &cancellation_token)
-                            .await;
-                        sess.send_event(&turn_context, event).await;
+                        sess.send_event(&turn_context, preview.into_event()).await;
                     }
                 }
                 let previously_active_item = active_item.take();
@@ -3815,9 +3809,7 @@ async fn try_run_sampling_request(
                         let tool_name = ToolName::new(namespace.clone(), name.as_str());
                         active_tool_argument_diff_consumer = tool_runtime
                             .create_diff_consumer(&tool_name)
-                            .map(|consumer| {
-                                (id.clone(), call_id.clone(), consumer, Default::default())
-                            });
+                            .map(|consumer| (id.clone(), call_id.clone(), consumer));
                     }
                 } else if matches!(
                     &item,
@@ -4087,7 +4079,7 @@ async fn try_run_sampling_request(
                 call_id,
                 delta,
             } => {
-                let Some((active_item_id, active_call_id, consumer, baselines)) =
+                let Some((active_item_id, active_call_id, consumer)) =
                     active_tool_argument_diff_consumer.as_mut()
                 else {
                     continue;
@@ -4105,10 +4097,7 @@ async fn try_run_sampling_request(
                     }
                 };
                 for preview in consumer.consume_diff(step_context.as_ref(), call_id, &delta) {
-                    let event = baselines
-                        .render(preview, &step_context.environments, &cancellation_token)
-                        .await;
-                    sess.send_event(&turn_context, event).await;
+                    sess.send_event(&turn_context, preview.into_event()).await;
                 }
             }
             ResponseEvent::ReasoningSummaryDelta {

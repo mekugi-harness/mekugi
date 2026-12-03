@@ -18,7 +18,6 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::models::function_call_output_content_items_to_text;
 use codex_tools::LoadableToolSpec;
-pub use codex_tools::ToolChangeNotice;
 use codex_tools::ToolName;
 use codex_utils_audio::estimate_tool_audio_tokens;
 use codex_utils_output_truncation::TruncationPolicy;
@@ -27,7 +26,6 @@ use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -422,115 +420,13 @@ impl ToolOutput for FunctionToolOutput {
     }
 }
 
-pub(crate) fn tool_change_notice_from_record(
-    record: &codex_change_history::ChangeRecord,
-) -> Option<ToolChangeNotice> {
-    enum GroupedFiles<'a> {
-        One(&'a str),
-        Two(&'a str, &'a str),
-        Many {
-            first: &'a str,
-            second: &'a str,
-            count: usize,
-        },
-    }
-
-    if !record.metadata.source_kind.is_authored() || record.is_retained_vcs_diagnostic() {
-        return None;
-    }
-    let files: Vec<_> = record
-        .files
-        .iter()
-        .filter(|file| !file.is_binary())
-        .collect();
-    if files.is_empty() {
-        return None;
-    }
-    let mut grouped_indices: HashMap<&str, usize> = HashMap::new();
-    let mut grouped_reasons: Vec<(&str, GroupedFiles<'_>)> = Vec::new();
-    for file in files {
-        let reason = match &file.coverage {
-            codex_change_history::CoverageStatus::Complete => continue,
-            codex_change_history::CoverageStatus::Partial { reason }
-            | codex_change_history::CoverageStatus::MissingBaseline { reason } => reason.as_str(),
-        };
-        if let Some(&idx) = grouped_indices.get(reason) {
-            let entry = &mut grouped_reasons[idx].1;
-            *entry = match *entry {
-                GroupedFiles::One(first) => GroupedFiles::Two(first, file.rel_path.as_str()),
-                GroupedFiles::Two(first, second) => GroupedFiles::Many {
-                    first,
-                    second,
-                    count: 3,
-                },
-                GroupedFiles::Many {
-                    first,
-                    second,
-                    count,
-                } => GroupedFiles::Many {
-                    first,
-                    second,
-                    count: count + 1,
-                },
-            };
-        } else {
-            let idx = grouped_reasons.len();
-            grouped_indices.insert(reason, idx);
-            grouped_reasons.push((reason, GroupedFiles::One(file.rel_path.as_str())));
-        }
-    }
-    let incomplete_notes = grouped_reasons
-        .into_iter()
-        .map(|(reason, group)| match group {
-            GroupedFiles::One(only_path) => format!("{only_path:?}: {reason}"),
-            GroupedFiles::Two(first, second) => {
-                format!("{reason} (2 files: {first:?}, {second:?})")
-            }
-            GroupedFiles::Many {
-                first,
-                second,
-                count,
-            } => format!("{reason} ({count} files, e.g. {first:?}, {second:?})"),
-        })
-        .collect();
-    Some(ToolChangeNotice {
-        change_id: record.id.to_string(),
-        incomplete_notes,
-    })
-}
-
-fn text_response_with_notice(
-    call_id: &str,
-    payload: &ToolPayload,
-    text: String,
-    change_notice: Option<&ToolChangeNotice>,
-) -> ResponseInputItem {
-    let mut items = vec![FunctionCallOutputContentItem::InputText { text }];
-    if let Some(text) = change_notice
-        .map(ToolChangeNotice::format_notice)
-        .filter(|s| !s.is_empty())
-    {
-        items.push(FunctionCallOutputContentItem::InputText { text });
-    }
-    function_tool_response(call_id, payload, items, Some(true))
-}
-
 pub struct ApplyPatchToolOutput {
     pub text: String,
-    pub change_notice: Option<ToolChangeNotice>,
 }
 
 impl ApplyPatchToolOutput {
     pub fn from_text(text: String) -> Self {
-        Self {
-            text,
-            change_notice: None,
-        }
-    }
-
-    pub fn with_change_notice(mut self, change_notice: Option<ToolChangeNotice>) -> Self {
-        self.change_notice = change_notice;
-        self
+        Self { text }
     }
 }
 
@@ -544,11 +440,13 @@ impl ToolOutput for ApplyPatchToolOutput {
     }
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        text_response_with_notice(
+        function_tool_response(
             call_id,
             payload,
-            self.text.clone(),
-            self.change_notice.as_ref(),
+            vec![FunctionCallOutputContentItem::InputText {
+                text: self.text.clone(),
+            }],
+            Some(true),
         )
     }
 
@@ -557,34 +455,7 @@ impl ToolOutput for ApplyPatchToolOutput {
     }
 
     fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
-        #[derive(Serialize)]
-        struct ApplyPatchCodeModeResult<'a> {
-            output: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            change_id: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            capture_incomplete: Option<&'a [String]>,
-        }
-
-        let result = ApplyPatchCodeModeResult {
-            output: &self.text,
-            change_id: self
-                .change_notice
-                .as_ref()
-                .map(|notice| notice.change_id.as_str()),
-            capture_incomplete: self
-                .change_notice
-                .as_ref()
-                .filter(|notice| !notice.incomplete_notes.is_empty())
-                .map(|notice| notice.incomplete_notes.as_slice()),
-        };
-        serde_json::to_value(result).unwrap_or_else(|err| {
-            JsonValue::String(format!("failed to serialize apply_patch result: {err}"))
-        })
-    }
-
-    fn change_notice(&self) -> Option<ToolChangeNotice> {
-        self.change_notice.clone()
+        serde_json::json!({ "output": self.text })
     }
 }
 
@@ -643,8 +514,6 @@ pub struct ExecCommandToolOutput {
     pub tool_cwd: Option<PathUri>,
     /// Optional `$SESSION_TMP/truncated_output` directory for spilling truncated output.
     pub truncated_output_dir: Option<PathBuf>,
-    /// Durable change-history receipt allocated when the command finished.
-    pub change_notice: Option<ToolChangeNotice>,
 }
 
 impl ToolOutput for ExecCommandToolOutput {
@@ -661,11 +530,13 @@ impl ToolOutput for ExecCommandToolOutput {
     }
 
     fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        text_response_with_notice(
+        function_tool_response(
             call_id,
             payload,
-            self.response_text(),
-            self.change_notice.as_ref(),
+            vec![FunctionCallOutputContentItem::InputText {
+                text: self.response_text(),
+            }],
+            Some(true),
         )
     }
 
@@ -712,10 +583,6 @@ impl ToolOutput for ExecCommandToolOutput {
             #[serde(skip_serializing_if = "Option::is_none")]
             original_token_count: Option<usize>,
             output: String,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            change_id: Option<String>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            capture_incomplete: Option<Vec<String>>,
         }
 
         let result = UnifiedExecCodeModeResult {
@@ -733,24 +600,11 @@ impl ToolOutput for ExecCommandToolOutput {
                 ),
                 None => self.raw_output.text.clone(),
             },
-            change_id: self
-                .change_notice
-                .as_ref()
-                .map(|notice| notice.change_id.clone()),
-            capture_incomplete: self
-                .change_notice
-                .as_ref()
-                .filter(|notice| !notice.incomplete_notes.is_empty())
-                .map(|notice| notice.incomplete_notes.clone()),
         };
 
         serde_json::to_value(result).unwrap_or_else(|err| {
             JsonValue::String(format!("failed to serialize exec result: {err}"))
         })
-    }
-
-    fn change_notice(&self) -> Option<ToolChangeNotice> {
-        self.change_notice.clone()
     }
 }
 

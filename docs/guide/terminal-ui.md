@@ -150,10 +150,10 @@ you reopen the thread. A recommended option is not submitted for you.
 
 ## Live diff pane
 
-Supported patches appear provisionally as input streams. Use `/live` to toggle
-previews. Captured shell edits are available after the command settles.
-Open a patch or command in Activity for its details, or use `mchanges` to
-read the captured history.
+Use `/live` to toggle available patch previews. A patch invoked from
+JavaScript appears when the tool runs, not while the agent writes the JS.
+Open the patch or command in Activity for its result. Neither creates a
+Saved Diff entry. Use `mchanges` to review retained patches and reversals.
 
 Saved Diff lists workspace files and loads the selected file’s net patch.
 For example, if one command adds a line and another removes it, Saved Diff

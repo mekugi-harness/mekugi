@@ -1809,43 +1809,6 @@ pub struct CommandExecutionOutputDeltaNotification {
     pub delta: String,
 }
 
-/// Replaces the running shell item's preview with the currently observed file diffs.
-/// Every diff is a unified diff, including additions and deletions.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct CommandExecutionChangesUpdatedNotification {
-    #[serde(flatten)]
-    pub update: LiveCommandChanges,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct LiveCommandChanges {
-    pub thread_id: String,
-    pub turn_id: String,
-    pub item_id: String,
-    pub source: CommandExecutionSource,
-    /// The authored shell script, bounded for preview; not the execution wrapper.
-    pub command: String,
-    pub changes: Vec<FileUpdateChange>,
-}
-
-impl LiveCommandChanges {
-    /// Apply the command item's redaction policy before bounding the display text.
-    pub fn with_redacted_command(mut self) -> Self {
-        const MAX_COMMAND_BYTES: usize = 4096;
-        let mut command = codex_secrets::redact_secrets(self.command);
-        if command.len() > MAX_COMMAND_BYTES {
-            command.truncate(command.floor_char_boundary(MAX_COMMAND_BYTES - '…'.len_utf8()));
-            command.push('…');
-        }
-        self.command = command;
-        self
-    }
-}
-
 /// Deprecated legacy notification for `apply_patch` textual output.
 ///
 /// The server no longer emits this notification.

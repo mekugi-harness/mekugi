@@ -803,10 +803,11 @@ fn compaction_config(server_uri: &str, auto_compact_limit: i64) -> MockResponses
 }
 
 #[tokio::test]
-async fn new_context_and_child_preload_acquire_native_patch_bytes_by_retained_id() -> Result<()> {
+async fn new_context_and_child_preload_acquire_retained_edit_bytes_by_id() -> Result<()> {
     use app_test_support::write_models_cache_with_models;
     use codex_models_manager::model_info::model_info_from_slug;
     use codex_protocol::openai_models::ApplyPatchToolType;
+    core_test_support::skip_if_remote!(Ok(()), "seeds the app-server host change store");
     skip_if_no_network!(Ok(()));
     let provider = responses::start_mock_server().await;
     let home = TempDir::new()?;
@@ -844,6 +845,36 @@ async fn new_context_and_child_preload_acquire_native_patch_bytes_by_retained_id
     send_turn_and_wait(&mut server, &id, "Create the file.").await?;
     let file = workspace.path().join("captured.txt");
     assert_eq!(std::fs::read_to_string(&file)?, "immutable reset bytes\n");
+    let store = codex_change_history::ChangeHistoryStore::open(
+        codex_protocol::shell_environment::session_tmp_path(
+            codex_protocol::ThreadId::from_string(&id)?.into(),
+        )
+        .join("change-history"),
+    )?;
+    let record = store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: id.clone(),
+            session_id: id.clone(),
+            turn_id: "retained-turn".into(),
+            call_id: "retained-edit".into(),
+            author: None,
+            source_kind: codex_change_history::ChangeSourceKind::MchangesApply,
+            workspace_root: workspace.path().to_path_buf(),
+            created_at: 1,
+            exit_code: Some(0),
+            summary: None,
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: "captured.txt".into(),
+            abs_path: file.clone(),
+            moved_from: None,
+            before: codex_change_history::FileSnapshot::Missing,
+            after: codex_change_history::FileSnapshot::Present(b"immutable reset bytes\n".to_vec()),
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+    assert_eq!(record.id.as_str(), "amber1");
     std::fs::write(file, "unrelated live bytes")?;
     send_turn_and_wait(&mut server, &id, "Reload the captured edit.").await?;
     let requests = mock.requests();

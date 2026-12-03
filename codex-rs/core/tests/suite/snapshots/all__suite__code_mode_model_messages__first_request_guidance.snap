@@ -361,10 +361,6 @@ declare const tools: { exec_command(args: {
   // Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.
   yield_time_ms?: number;
 }): Promise<{
-  // Incomplete capture coverage warnings (grouped when multiple files share a reason), when any.
-  capture_incomplete?: Array<string>;
-  // Durable change-history ID allocated when the command persisted file edits.
-  change_id?: string;
   // Chunk identifier included when the response reports one.
   chunk_id?: string;
   // Command run ID, unchanged across write_stdin calls.
@@ -461,10 +457,6 @@ declare const tools: { write_stdin(args: {
   // Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default.
   yield_time_ms?: number;
 }): Promise<{
-  // Incomplete capture coverage warnings (grouped when multiple files share a reason), when any.
-  capture_incomplete?: Array<string>;
-  // Durable change-history ID allocated when the command persisted file edits.
-  change_id?: string;
   // Chunk identifier included when the response reports one.
   chunk_id?: string;
   // Command run ID, unchanged across write_stdin calls.

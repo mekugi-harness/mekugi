@@ -23,7 +23,7 @@
   from one request view without retiring records needed by another branch.
 - **Owner boundaries**: Native `mekugi-app-server` owns namespaces,
   catalogs, leases, retention, and helper delivery (`codex-arg0`);
-  [Change evidence](change-evidence.md) owns capture reconciliation.
+  [Change evidence](change-evidence.md) defines which edits can supply review records.
 
 ## Current approach (replaceable)
 

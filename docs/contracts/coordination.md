@@ -11,7 +11,8 @@ Inherited from [product requirements](../product.md#user-requirements):
 - Fresh delegates can start preloaded with selected sources under their own permissions; assignments
   and messages can snapshot explicit source references at send time.
 - Parents can wait for any or all current descendant outcomes without polling; addressed messages
-  wake waits; opt-in progress yields pair changed-agent summaries with exact captured changes.
+  wake waits. A timed progress summary requires new retained edit evidence
+  and includes those edits.
 - Side questions (`btw`) answer from cloned context without mutating or steering primary work.
 
 ## Boundary contract

@@ -10,8 +10,4 @@ export type ThreadFamilyParams = {
 /**
  * For the custom-only launcher, reject an effective OpenAI route.
  */
-requireCustomProvider?: boolean,
-/**
- * Optional launcher shell observer, appended after the caller's hooks.
- */
-trackingCommand?: string | null, environment: { [key in string]?: string }, profile?: string | null, };
+requireCustomProvider?: boolean, environment: { [key in string]?: string }, profile?: string | null, };

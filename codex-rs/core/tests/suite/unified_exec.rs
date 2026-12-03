@@ -616,16 +616,8 @@ async fn session_tmp_matches_world_facts_and_survives_exec_calls() -> Result<()>
             .filter_map(|part| part["text"].as_str())
             .any(|text| text.contains(&scratch))
     );
-    let store =
-        codex_change_history::ChangeHistoryStore::open_existing(path.join("change-history"))?;
-    let ids: Vec<_> = store
-        .list_entries()?
-        .into_iter()
-        .map(|entry| entry.id)
-        .collect();
-    let diffs = codex_change_history::compose_diff(&store, &store.load_records(&ids)?, &[])?;
-    assert_eq!(diffs.len(), 1);
-    assert!(diffs[0].unified_diff.contains("-before\n+scratch\n"));
+    assert_eq!(fs::read_to_string(path.join("probe"))?, "scratch\n");
+    assert!(!path.join("change-history").exists());
     fs::remove_dir_all(path)?;
     Ok(())
 }
@@ -871,6 +863,10 @@ async fn unified_exec_intercepts_apply_patch_exec_command() -> Result<()> {
         "hello from unified exec\n"
     );
 
+    let scratch = codex_protocol::shell_environment::session_tmp_path(
+        test.session_configured.thread_id.into(),
+    );
+    assert!(!scratch.join("change-history").exists());
     Ok(())
 }
 

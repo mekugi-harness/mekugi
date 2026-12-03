@@ -177,7 +177,7 @@ func routerFaultCodexEnvironment(t *testing.T) []string {
 		case "HOME", "ZDOTDIR", "CODEX_HOME", "XDG_CONFIG_HOME", "BASH_ENV", "TMPDIR", "CODEX_ARG0_PATH_DIR", "MEKUGI_AUTO_TITLE":
 			continue
 		case "PATH":
-			entry = "PATH=" + execTrackPath()
+			entry = "PATH=" + hostFixtureShellPath()
 		}
 		environment = append(environment, entry)
 	}

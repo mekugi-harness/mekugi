@@ -3,6 +3,9 @@
 package launch
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
 	"fmt"
 	"image"
 	"image/png"
@@ -74,7 +77,9 @@ func TestDetailLinksAndReferenceThroughNativeBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted := make(chan struct{}, 1)
-	created := make(chan struct{}, 1)
+	created := make(chan string, 1)
+	sessionRoot := shortTempDir(t)
+	var native *nativeAppServerWire
 	oneOffThread := make(chan string, 1)
 	const oneOffTask = "Check the One-off file link."
 	provider := &toolFrontendCodexProvider{
@@ -101,7 +106,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_tim
 		}
 		if strings.Contains(string(body), "First browser message.") {
 			select {
-			case created <- struct{}{}:
+			case created <- headers.Get(fixtureThreadIDHeader):
 			default:
 			}
 		}
@@ -118,9 +123,16 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_tim
 	runAppServerPreviewWith(t, provider, nil, appServerPreview{
 		managedRuntime: true, integration: &integration, workspace: workspace,
 		completedText: "Reference me.", saveBeforePrompt: true,
-		environment: []string{"SHELL=/bin/bash", "CODEX_HOME=" + t.TempDir()},
+		environment: []string{"SHELL=/bin/bash", "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + sessionRoot},
 		beforePrompt: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
-			bridge, err := connector.New(connector.Options{SocketPath: <-connect, TokenFile: tokenFile, Origins: []string{browser.url}})
+			socket := <-connect
+			var err error
+			native, err = dialNativeAppServer(ctx, socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = native.Close() })
+			bridge, err := connector.New(connector.Options{SocketPath: socket, TokenFile: tokenFile, Origins: []string{browser.url}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -319,8 +331,12 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_tim
 				checkDraftImageToken(steps, "#new-text", "First browser message. ", "[Image browser-image.png]")
 				steps.clickRole("button", "Start thread")
 			})
+			var manualThread string
 			select {
-			case <-created:
+			case manualThread = <-created:
+				if manualThread == "" {
+					t.Fatal("the browser's new thread had no request identity")
+				}
 			case <-time.After(8 * time.Second):
 				t.Fatal("the browser's new thread did not submit its first message")
 			}
@@ -328,7 +344,13 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_tim
 				steps.waitFor(`[...document.querySelectorAll('[data-entry]')].some(row => row.textContent.includes('First browser message.'))`)
 				steps.waitFor(`[...document.querySelectorAll('[data-kind=user]')].some(row => row.textContent.includes('[Image browser-image.png]') && row.querySelector('img')?.naturalWidth === 2)`)
 			})
+			if err := native.Call(ctx, "thread/resume", map[string]any{
+				"threadId": manualThread, "excludeTurns": true,
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
 			release := filepath.Join(t.TempDir(), "release-shell")
+			var retainedIndex []map[string]any
 			for _, test := range []struct {
 				message, path, action string
 			}{
@@ -383,6 +405,9 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_tim
 						t.Fatal(err)
 					}
 				}
+				turn, item := browserCompletedShell(ctx, t, native, manualThread, test.path)
+				retainedIndex = seedBrowserSavedDiff(t, sessionRoot, manualThread, manualWorkspace,
+					test.path, "captured", turn, item, retainedIndex)
 				browser.steps(func(steps *browserSteps) {
 					if test.action == "Keep edits" {
 						steps.clickRole("button", "Changes")
@@ -391,7 +416,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_tim
 						const file = [...(panel?.querySelectorAll('[data-file]') ?? [])].find(
 							entry => entry.querySelector('summary')?.textContent.includes('keep.txt'));
 						return !document.querySelector('[aria-label="Live edits"]') &&
-							file?.textContent.includes('User shell') &&
+							file?.textContent.includes('mchanges apply') &&
 							file.querySelector('.bg-add')?.textContent.includes('captured');
 					})()`)
 						steps.clickRole("button", "Changes")
@@ -563,4 +588,94 @@ func checkComposerPresets(t *testing.T, browser *browserSteps) {
 	browser.action("page.emulateMedia({ colorScheme: %q })", "light")
 	browser.waitFor(`!matchMedia('(prefers-color-scheme: dark)').matches`)
 	setBrowserViewport(t, browser, 1280, 900)
+}
+
+// Use the completed native shell item to seed the retained rewind fixture.
+func browserCompletedShell(ctx context.Context, t *testing.T, native *nativeAppServerWire, thread, filename string) (turn, item string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		select {
+		case message, ok := <-native.Events():
+			if !ok {
+				t.Fatal("native connection closed while waiting for the shell")
+			}
+			if message.Method != "item/completed" {
+				continue
+			}
+			var completed struct {
+				ThreadID string `json:"threadId"`
+				TurnID   string `json:"turnId"`
+				Item     struct {
+					ID      string `json:"id"`
+					Type    string `json:"type"`
+					Command string `json:"command"`
+					Status  string `json:"status"`
+				} `json:"item"`
+			}
+			if err := json.Unmarshal(message.Params, &completed); err != nil {
+				t.Fatal(err)
+			}
+			if completed.ThreadID == thread && completed.Item.Type == "commandExecution" &&
+				completed.Item.Status == "completed" && strings.Contains(completed.Item.Command, filename) {
+				return completed.TurnID, completed.Item.ID
+			}
+		case <-ctx.Done():
+			t.Fatalf("native notification did not complete the shell for %q: %v", filename, ctx.Err())
+		}
+	}
+}
+
+// Append a retained fixture record without relying on a runtime capture producer.
+func seedBrowserSavedDiff(t *testing.T, sessionRoot, thread, workspace, name, contents, turn, item string, entries []map[string]any) []map[string]any {
+	t.Helper()
+	now := time.Now()
+	dir := filepath.Join(sessionRoot, "mekugi-session-"+thread, "change-history")
+	for _, sub := range []string{"blobs", "records"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeJSON := func(path string, value any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeHostFixture(t, filepath.Join(dir, path), string(data), 0600)
+	}
+	sequence := len(entries) + 1
+	id := fmt.Sprintf("shell%d", sequence)
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(contents)))
+	writeHostFixture(t, filepath.Join(dir, "blobs", hash), contents, 0600)
+	author := map[string]any{"kind": "unattributed"}
+	writeJSON("records/"+id+".json", map[string]any{
+		"schema_version": 1, "id": id, "sequence": sequence, "recorded_at_ms": now.UnixMilli(),
+		"metadata": map[string]any{
+			"thread_id": thread, "session_id": thread, "turn_id": turn, "call_id": item,
+			"author": author, "source_kind": "mchanges_apply", "workspace_root": workspace,
+			"created_at": now.Unix(),
+		},
+		"files": []map[string]any{{
+			"rel_path": name, "abs_path": filepath.Join(workspace, name),
+			"kind": map[string]any{"kind": "add"}, "before": map[string]any{"state": "missing"},
+			"after":    map[string]any{"state": "present", "blob_hash": hash, "byte_len": len(contents), "is_binary": false},
+			"coverage": map[string]any{"status": "complete"}, "scope": "workspace",
+		}},
+	})
+	entries = append(entries, map[string]any{
+		"id": id, "sequence": sequence, "thread_id": thread, "call_id": item,
+		"author": author, "source_kind": "mchanges_apply", "created_at": now.Unix(),
+		"file_paths": []string{name}, "has_incomplete_coverage": false,
+	})
+	writeJSON("fixture-index.json", map[string]any{
+		"schema_version": 1, "next_sequence": sequence + 1, "thread_streams": map[string]string{},
+		"stream_next": map[string]int{"shell": sequence + 1},
+		"entries": entries,
+	})
+	if err := os.Rename(filepath.Join(dir, "fixture-index.json"), filepath.Join(dir, "index.json")); err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }

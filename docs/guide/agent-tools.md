@@ -58,8 +58,7 @@ queries can exceed the shared 30-second deadline.
 
 ## Captured changes
 
-Captured edits are not a live Git diff. Named ignored files are included; unknown-target
-commands capture observed effects, possibly from other writers. Previews are
-provisional; missing evidence is labeled. Ignored untracked files require explicit named
-targets to be retained and reverted/reapplied. Revert merges later edits, may create conflicts, and
-is captured too. See [changes](../../mekugi-tui/modules/changehistory/SPEC.md) and [capture coverage](../contracts/change-evidence.md).
+Use `mchanges` for edits that already have a change ID. Running a patch or
+shell command does not create one. To inspect current changes in a Git
+worktree, use `git diff` and `git status`; these show workspace state, not
+which agent made an edit. See [change history](../../mekugi-tui/modules/changehistory/SPEC.md).

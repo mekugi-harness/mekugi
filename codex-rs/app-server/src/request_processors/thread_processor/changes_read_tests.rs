@@ -41,12 +41,11 @@ fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(
                 turn_id: "turn".into(),
                 call_id: name.into(),
                 author: None,
-                source_kind: ChangeSourceKind::ShellWrite,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.to_path_buf(),
                 created_at: 0,
                 exit_code: Some(0),
                 summary: None,
-                claim_key: None,
             },
             files
                 .into_iter()
@@ -82,12 +81,11 @@ fn family_roster_counts_are_scoped_to_each_author_without_patches() {
                     turn_id: "turn".into(),
                     call_id: "edit".into(),
                     author: None,
-                    source_kind: ChangeSourceKind::ShellWrite,
+                    source_kind: ChangeSourceKind::MchangesApply,
                     workspace_root: workspace.path().to_owned(),
                     created_at: 0,
                     exit_code: Some(0),
                     summary: None,
-                    claim_key: None,
                 },
                 vec![PendingFileChange {
                     rel_path: thread_id.into(),
@@ -517,7 +515,6 @@ fn capture_pages_paginate_large_rename_with_long_source_path() {
                 created_at: 0,
                 exit_code: Some(0),
                 summary: None,
-                claim_key: None,
             },
             vec![PendingFileChange {
                 rel_path: "a.txt".into(),
@@ -680,12 +677,11 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 turn_id: "turn-1".to_string(),
                 call_id: "call-bin-only".to_string(),
                 author: None,
-                source_kind: ChangeSourceKind::ShellWrite,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.clone(),
                 created_at: 1,
                 exit_code: Some(0),
                 summary: Some("sqlite3".to_string()),
-                claim_key: None,
             },
             vec![PendingFileChange {
                 rel_path: ".codex/logs_2.sqlite-shm".to_string(),
@@ -707,12 +703,11 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 turn_id: "turn-2".to_string(),
                 call_id: "call-mixed".to_string(),
                 author: None,
-                source_kind: ChangeSourceKind::ShellWrite,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.clone(),
                 created_at: 2,
                 exit_code: Some(0),
                 summary: Some("build".to_string()),
-                claim_key: None,
             },
             vec![
                 PendingFileChange {

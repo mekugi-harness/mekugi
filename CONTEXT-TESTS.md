@@ -30,9 +30,9 @@ just test ./mekugi-tui/backends/codex/appserver \
   only when `mekugi-webui/` changes, scopes `just test` to touched Go packages,
   and runs `just test-rust --locked` scoped to touched Rust crates (falling back
   to `just test-native` for workspace-level Rust manifest/lockfile changes).
-- Prefer `just test` inside an active Mekugi shell: it drops per-session
-  variables and frontend `PATH` entries to bypass live hooks and reuse cached
-  results. Raw `go test` needs at least `env -u BASH_ENV -u MEKUGI_EXEC_TRACK`.
+- Prefer `just test` inside an active Mekugi shell. It clears session
+  variables and removes shell-guard directories from `PATH` so tests can
+  reuse cached results. Raw `go test` needs at least `env -u BASH_ENV`.
 - Tests neither generate assets nor install binaries. Interpreter/query fixtures need Node.js and `ripgrep`.
 - CI runs the offline suite on Linux amd64; other platforms run command/version checks.
 - Report wall time for full runs (cold build/race/live separately); do not rerun passing tests to chase the ~30s warm-cache target.
@@ -68,5 +68,7 @@ just test ./mekugi-tui/backends/codex/appserver \
   like `justfile` and `.githooks` through `testdata` symlinks so edits invalidate
   cached results. Never `t.Chdir` into the repository root.
 - Isolate mutable thread/workspace/process state; reuse immutable registries. Disposable Git fixtures must isolate global/system config to avoid personal hooks/signing.
-- Resolve fixture shells via `execTrackShellExecutable` (`mekugi-tui/apps/mekugi/internal/launch/exec_track_test.go`): `exec.Command` resolves executables before `Cmd.Env`, so env isolation alone can hit the live approval guard.
+- Resolve host fixture shells via `hostFixtureShellExecutable` in the launch
+  package's `codex_e2e_harness_test.go`. Go resolves executables before
+  `Cmd.Env`, so environment isolation alone can hit the live approval guard.
 - Use controlled time for lifetimes/locks; keep subtests and parallel scheduling outside `synctest` bubbles (create/clean up workers inside).

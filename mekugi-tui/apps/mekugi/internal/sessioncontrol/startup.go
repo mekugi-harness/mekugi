@@ -2,7 +2,6 @@ package sessioncontrol
 
 // ThreadFamily carries private invocation inputs only to native admission.
 type ThreadFamily struct {
-	TrackingCommand       string            `json:"trackingCommand,omitempty"`
 	RequireCustomProvider bool              `json:"requireCustomProvider,omitempty"`
 	Environment           map[string]string `json:"environment"`
 	Profile               string            `json:"profile,omitempty"`

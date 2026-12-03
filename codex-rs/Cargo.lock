@@ -2197,7 +2197,6 @@ dependencies = [
  "codex-apply-patch",
  "codex-async-utils",
  "codex-exec-server",
- "codex-exec-track",
  "codex-install-context",
  "codex-linux-sandbox",
  "codex-mekugi-tools",
@@ -2323,7 +2322,6 @@ dependencies = [
 name = "codex-change-history"
 version = "0.173.0"
 dependencies = [
- "codex-shell-command",
  "codex-utils-absolute-path",
  "diffy 0.4.2",
  "lru",
@@ -2603,7 +2601,6 @@ dependencies = [
  "codex-direct-tool-timing",
  "codex-exec-server",
  "codex-exec-server-test-support",
- "codex-exec-track",
  "codex-execpolicy",
  "codex-extension-api",
  "codex-extension-items",
@@ -2924,19 +2921,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "wiremock",
-]
-
-[[package]]
-name = "codex-exec-track"
-version = "0.173.0"
-dependencies = [
- "codex-change-history",
- "codex-shell-command",
- "codex-utils-absolute-path",
- "ctor 0.6.3",
- "libc",
- "pretty_assertions",
- "tempfile",
 ]
 
 [[package]]

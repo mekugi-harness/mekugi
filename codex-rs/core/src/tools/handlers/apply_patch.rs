@@ -18,11 +18,9 @@ use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
-use crate::tools::context::tool_change_notice_from_record;
 use crate::tools::events::ToolEmitter;
 use crate::tools::events::ToolEventCtx;
 use crate::tools::handlers::apply_granted_turn_permissions;
-use crate::tools::handlers::apply_patch_capture::ApplyPatchCapture;
 use crate::tools::handlers::apply_patch_spec::create_apply_patch_freeform_tool;
 use crate::tools::handlers::file_system_sandbox_policy_context_for_cwd;
 use crate::tools::handlers::resolve_tool_environment;
@@ -39,7 +37,6 @@ use crate::tools::runtimes::apply_patch::ApplyPatchRequest;
 use crate::tools::runtimes::apply_patch::ApplyPatchRuntime;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::ToolCtx;
-use crate::tools::sandboxing::ToolError;
 use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
 use codex_apply_patch::ApplyPatchAction;
 use codex_apply_patch::ApplyPatchFileChange;
@@ -48,8 +45,10 @@ use codex_exec_server::ExecutorFileSystem;
 use codex_features::Feature;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::FileSystemPermissions;
+use codex_protocol::protocol::PatchApplyUpdatedEvent;
 
-use super::live_diff::{ArgumentPreview, PatchPreview};
+use super::live_diff::ArgumentPreview;
+use super::live_diff::patch_preview;
 
 use codex_sandboxing::policy_transforms::effective_file_system_sandbox_policy;
 use codex_sandboxing::policy_transforms::normalize_additional_permissions;
@@ -109,7 +108,7 @@ impl ToolArgumentDiffConsumer for ApplyPatchArgumentDiffConsumer {
 }
 
 impl ApplyPatchArgumentDiffConsumer {
-    fn push_delta(&mut self, call_id: String, delta: &str) -> Option<PatchPreview> {
+    fn push_delta(&mut self, call_id: String, delta: &str) -> Option<PatchApplyUpdatedEvent> {
         let hunks = self.parser.push_delta(delta).ok()?;
         if hunks.is_empty() {
             return None;
@@ -124,29 +123,17 @@ impl ApplyPatchArgumentDiffConsumer {
         self.pending = None;
         self.last_sent_at = Some(now);
         self.last_call_id = Some(call_id.clone());
-        Some(PatchPreview::patch(
-            call_id,
-            hunks,
-            self.parser.environment_id(),
-            None,
-            /*complete*/ false,
-        ))
+        Some(patch_preview(call_id, hunks, /*complete*/ false))
     }
 
-    fn finish_update_on_complete(&mut self) -> Result<Option<PatchPreview>, FunctionCallError> {
+    fn finish_update_on_complete(
+        &mut self,
+    ) -> Result<Option<PatchApplyUpdatedEvent>, FunctionCallError> {
         let hunks = self.parser.finish().map_err(|err| {
             FunctionCallError::RespondToModel(format!("failed to parse apply_patch: {err}"))
         })?;
         let call_id = self.pending.take().or_else(|| self.last_call_id.take());
-        Ok(call_id.map(|id| {
-            PatchPreview::patch(
-                id,
-                hunks,
-                self.parser.environment_id(),
-                None,
-                /*complete*/ true,
-            )
-        }))
+        Ok(call_id.map(|id| patch_preview(id, hunks, /*complete*/ true)))
     }
 }
 
@@ -271,11 +258,8 @@ impl ApplyPatchHandler {
             call_id,
             tool_name,
         };
-        let (content, change_notice) =
-            execute_prepared_patch(request, Some(&tracker), tool_ctx).await?;
-        Ok(boxed_tool_output(
-            ApplyPatchToolOutput::from_text(content).with_change_notice(change_notice),
-        ))
+        let content = execute_prepared_patch(request, Some(&tracker), tool_ctx).await?;
+        Ok(boxed_tool_output(ApplyPatchToolOutput::from_text(content)))
     }
 }
 
@@ -386,10 +370,8 @@ pub(crate) async fn intercept_apply_patch(
         call_id: call_id.to_string(),
         tool_name: ToolName::plain(tool_name),
     };
-    let (content, change_notice) = execute_prepared_patch(request, tracker, tool_ctx).await?;
-    Ok(Some(
-        ApplyPatchToolOutput::from_text(content).with_change_notice(change_notice),
-    ))
+    let content = execute_prepared_patch(request, tracker, tool_ctx).await?;
+    Ok(Some(ApplyPatchToolOutput::from_text(content)))
 }
 
 pub(crate) async fn prepare_intercepted_patch(
@@ -529,7 +511,7 @@ async fn execute_prepared_patch(
     request: ApplyPatchRequest,
     tracker: Option<&SharedTurnDiffTracker>,
     tool_ctx: ToolCtx,
-) -> Result<(String, Option<codex_tools::ToolChangeNotice>), FunctionCallError> {
+) -> Result<String, FunctionCallError> {
     let emitter = ToolEmitter::apply_patch_for_environment(
         request.changes.as_ref().clone(),
         matches!(
@@ -547,25 +529,16 @@ async fn execute_prepared_patch(
     );
     emitter.begin(event_ctx).await;
 
-    let fs = request.turn_environment.environment().get_filesystem();
-    let capture = ApplyPatchCapture::capture_baselines(fs.as_ref(), &request.file_paths).await;
-
     let mut orchestrator = ToolOrchestrator::new();
     let mut runtime = ApplyPatchRuntime::new();
     let result = orchestrator
         .run(&mut runtime, &request, &tool_ctx)
         .await
         .map(|result| result.output);
-    let (result, delta, exit_code) = match result {
-        Ok(output) => {
-            let exit_code = Some(output.exec_output.exit_code);
-            (Ok(output.exec_output), Some(output.delta), exit_code)
-        }
-        Err(error) => (Err(error), Some(runtime.committed_delta().clone()), Some(1)),
+    let (result, delta) = match result {
+        Ok(output) => (Ok(output.exec_output), output.delta),
+        Err(error) => (Err(error), runtime.committed_delta().clone()),
     };
-    let persist_result = capture
-        .persist_for_request(fs.as_ref(), &request, delta.as_ref(), exit_code, &tool_ctx)
-        .await;
     let event_ctx = ToolEventCtx::new(
         tool_ctx.session.as_ref(),
         tool_ctx.step_context.turn.as_ref(),
@@ -573,29 +546,7 @@ async fn execute_prepared_patch(
         &tool_ctx.call_id,
         tracker,
     );
-    let (finish_input, persisted_record, persist_error) = match persist_result {
-        Ok(record) => {
-            if record.is_some() {
-                tool_ctx.session.capture_publication().mark();
-            }
-            (result, record, None)
-        }
-        Err(err) => {
-            let msg = format!("failed to persist change evidence: {err}");
-            (Err(ToolError::Rejected(msg.clone())), None, Some(msg))
-        }
-    };
-    let finish_result = emitter
-        .finish(event_ctx, finish_input, delta.as_ref())
-        .await;
-    if let Some(msg) = persist_error {
-        return Err(FunctionCallError::RespondToModel(msg));
-    }
-    let content = finish_result?;
-    let change_notice = persisted_record
-        .as_ref()
-        .and_then(tool_change_notice_from_record);
-    Ok((content, change_notice))
+    emitter.finish(event_ctx, result, Some(&delta)).await
 }
 
 fn require_environment_id(

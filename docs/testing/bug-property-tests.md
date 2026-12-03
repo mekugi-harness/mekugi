@@ -2,6 +2,9 @@
 
 This document audits every bug-fix commit in the Mekugi fork history (`b9fd145634..bbdaeca10b`, 259 total commits, **110 conventional `fix` commits** plus 3 non-conventional candidates audited) and maps each behavioral bug class to deterministic-seed property-based tests across Rust (`codex-rs/`), Go (`mekugi-tui/`), and TypeScript/WebUI (`mekugi-webui/`).
 
+The matrix describes the audited revision. Use that revision for the retired
+shell observer, worktree classifier and their property tests.
+
 ## Summary Counts
 
 - **Total Mekugi commits audited (`b9fd145634^..HEAD`)**: 259
@@ -82,7 +85,7 @@ Each proof temporarily reverted the exact production fix (or disabled its guard)
 
 ## Complete 110-Commit Traceability Matrix
 
-| # | SHA | Commit Subject | Category | Bug Class | Universal Invariant | Test Reference | Status |
+| # | SHA | Commit Subject | Category | Bug Class | Universal Invariant | Test at `bbdaeca10b` | Status at `bbdaeca10b` |
 | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `569579af42` | fix(prompts): apply policy across all models (MEKUGI-685) | Non-Code (Prompts/Catalog) | Prompt policy scope | Model catalog / prompt text fix | `N/A (prompt catalog)` | Audited |
 | 2 | `80c0be04fb` | fix(agents): retain role guidance with hosted tools (MEKUGI-685) | Non-Code (Prompts/Catalog) | Hosted role guidance | Prompt guidance retention | `N/A (prompt text)` | Audited |

@@ -4999,18 +4999,6 @@
       ],
       "type": "object"
     },
-    "ThreadChangesLiveParams": {
-      "description": "Request the current provisional shell edits for this exact thread.",
-      "properties": {
-        "threadId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "threadId"
-      ],
-      "type": "object"
-    },
     "ThreadChangesReadParams": {
       "description": "Request composed saved changes from the native change-history store for a thread.",
       "properties": {
@@ -5183,13 +5171,6 @@
         "requireCustomProvider": {
           "description": "For the custom-only launcher, reject an effective OpenAI route.",
           "type": "boolean"
-        },
-        "trackingCommand": {
-          "description": "Optional launcher shell observer, appended after the caller's hooks.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [
@@ -7972,30 +7953,6 @@
         "params"
       ],
       "title": "Thread/subtree/listRequest",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "id": {
-          "$ref": "#/definitions/RequestId"
-        },
-        "method": {
-          "enum": [
-            "thread/changes/live"
-          ],
-          "title": "Thread/changes/liveRequestMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/ThreadChangesLiveParams"
-        }
-      },
-      "required": [
-        "id",
-        "method",
-        "params"
-      ],
-      "title": "Thread/changes/liveRequest",
       "type": "object"
     },
     {

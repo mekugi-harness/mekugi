@@ -5,8 +5,8 @@
 - Keep Codex as root execution authority and preserve stock JavaScript execution (`exec`),
   `exec_command`, `apply_patch`, permissions, sandboxing, processes, continuations, and
   batch/parallel execution.
-- Support bounded/batched reads, captured-change review, live diffs, and retained capture of shell
-  writes without replacing stock tools with custom edit languages (e.g. hashline) or transports.
+- Support bounded/batched reads, captured-change review and live diffs without
+  replacing stock JavaScript execution or its transport.
 
 ## Current approach (replaceable)
 
@@ -27,8 +27,6 @@
 
 ### Native shell hooks and approvals
 
-- `backends/codex/shellhook` owns the `PreToolUse` command-hook schema and `config/read` discovery
-  used for optional command-segment tracking and native boundary observation.
 - `backends/codex/binding` decodes native v2 `shellGuard/requestApproval` and
   `shellGuard/requestSecret` server requests emitted by `mekugi-app-server`'s built-in shell guard
   (VCS remote writes, `sudo`, and `gpg`/`gpg2`), which runs inside `codex-core` after user

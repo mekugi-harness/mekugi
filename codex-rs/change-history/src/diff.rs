@@ -395,7 +395,6 @@ fn captured_file_transition(
     files: &[&FileEvidence],
 ) -> Result<Option<ComposedFileTransition>, ChangeHistoryError> {
     let selected = ChangeRecord {
-        path_effects: Vec::new(),
         schema_version: record.schema_version,
         id: record.id.clone(),
         sequence: record.sequence,

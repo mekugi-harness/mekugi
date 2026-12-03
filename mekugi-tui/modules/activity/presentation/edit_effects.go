@@ -7,8 +7,7 @@ import (
 )
 
 // CompactEditEffects groups observed file effects by action within one
-// invocation. A directory is already an exact structural effect, not a common
-// ancestor guessed from file paths. Details keep the individual effects.
+// invocation. Details keep the individual effects.
 func CompactEditEffects(values []Value) []Value {
 	type fileGroup struct {
 		index int
@@ -17,7 +16,7 @@ func CompactEditEffects(values []Value) []Value {
 	var groups map[diffmodel.ReviewAction]fileGroup
 	shown := make([]Value, 0, len(values))
 	for _, value := range values {
-		if value.EditAction == "" || value.EditDirectory {
+		if value.EditAction == "" {
 			shown = append(shown, value)
 			continue
 		}

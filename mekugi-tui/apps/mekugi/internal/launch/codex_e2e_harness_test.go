@@ -310,7 +310,7 @@ func quoteShellWord(value string) string {
 	return "'" + string(bytes.ReplaceAll([]byte(value), []byte("'"), []byte(`'\''`))) + "'"
 }
 
-func execTrackPath() string {
+func hostFixtureShellPath() string {
 	entries := filepath.SplitList(os.Getenv("PATH"))
 	entries = slices.DeleteFunc(entries, func(entry string) bool {
 		base := filepath.Base(entry)
@@ -319,9 +319,9 @@ func execTrackPath() string {
 	return strings.Join(entries, string(os.PathListSeparator))
 }
 
-func execTrackShellExecutable(t *testing.T, name string) string {
+func hostFixtureShellExecutable(t *testing.T, name string) string {
 	t.Helper()
-	for _, directory := range filepath.SplitList(execTrackPath()) {
+	for _, directory := range filepath.SplitList(hostFixtureShellPath()) {
 		candidate, err := filepath.Abs(filepath.Join(directory, name))
 		if err != nil {
 			t.Fatal(err)

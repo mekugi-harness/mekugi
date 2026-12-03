@@ -3907,7 +3907,6 @@ async fn assert_reset_publishes_and_retains_source_receipt(partial_changes: bool
                     created_at: 1,
                     exit_code: Some(0),
                     summary: None,
-                    claim_key: None,
                 },
                 vec![codex_change_history::PendingFileChange {
                     rel_path: "partial.txt".into(),

@@ -4,7 +4,6 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::live_diff::ArgumentPreview;
-use crate::tools::handlers::unified_exec::CodeModeEditProjector;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::registry::ToolExecutor;
@@ -156,11 +155,6 @@ impl CodeModeExecuteHandler {
         code_cell_trace.record_initial_response(&response);
         // Yielded cells keep running, so terminal lifecycle is only emitted
         // here when the first response also ended the runtime.
-        let change_notices = exec
-            .session
-            .services
-            .code_mode_service
-            .take_cell_change_notices(&cell_id);
         if matches!(response, codex_code_mode::RuntimeResponse::Yielded { .. }) {
             telemetry.record_cell_timing(
                 &cell_id,
@@ -222,7 +216,6 @@ impl CodeModeExecuteHandler {
             Some(&codex_utils_output_truncation::truncated_output_dir(
                 &crate::exec_env::session_tmp_path(exec.session.session_id()),
             )),
-            &change_notices,
         ))
     }
 }
@@ -321,50 +314,30 @@ impl CoreToolRuntime for CodeModeExecuteHandler {
 #[derive(Default)]
 struct CodeModeInputPreview {
     offset: u32,
-    edits: CodeModeEditProjector,
 }
 
 impl ToolArgumentDiffConsumer for CodeModeInputPreview {
     fn consume_diff(
         &mut self,
-        step: &StepContext,
+        _step: &StepContext,
         call_id: String,
         diff: &str,
     ) -> Vec<ArgumentPreview> {
         const MAX_PREVIEW_BYTES: u32 = 256 << 10;
-        let mut events = Vec::new();
-        let cwd = step
-            .environments
-            .primary()
-            .map(|env| env.selection.cwd.to_path_buf())
-            .unwrap_or_default();
-        if let Some(patch_event) = self.edits.consume_diff(&cwd, call_id.clone(), diff) {
-            events.push(ArgumentPreview::Patch(patch_event));
-        }
         let len = u32::try_from(diff.len()).unwrap_or(u32::MAX);
         if len == 0 {
-            return events;
+            return Vec::new();
         }
         if len > MAX_PREVIEW_BYTES - self.offset {
             self.offset = MAX_PREVIEW_BYTES;
-            return events;
+            return Vec::new();
         }
         let offset = self.offset;
         self.offset += len;
-        events.push(ArgumentPreview::Code(CodeModeInputDeltaEvent {
+        vec![ArgumentPreview::Code(CodeModeInputDeltaEvent {
             call_id,
             offset,
             delta: diff.to_owned(),
-        }));
-        events
-    }
-
-    fn finish(&mut self) -> Result<Vec<ArgumentPreview>, FunctionCallError> {
-        Ok(self
-            .edits
-            .finish()
-            .map(ArgumentPreview::Patch)
-            .into_iter()
-            .collect())
+        })]
     }
 }

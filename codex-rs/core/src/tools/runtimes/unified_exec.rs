@@ -491,47 +491,26 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .config
             .codex_self_exe
             .as_deref());
-        let prepared_exec_track = if !environment_is_remote
+        let skill_read_receipt = if cfg!(unix)
+            && !environment_is_remote
             && let [_, flag, _, ..] = command.as_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
-            && let Ok(native_cwd) = prepared.cwd.to_abs_path()
+            && prepared.cwd.to_abs_path().is_ok()
+            && requested_shell.is_posix()
+            && prepared.hook_command.contains("skills-mgr")
+            && let Some(helper) = skill_helper
+            && let Some(skills) = ctx
+                .session
+                .services
+                .thread_extension_data
+                .get::<codex_skills_extension::SkillsThreadState>()
         {
-            Some(
-                crate::unified_exec::exec_track::ExecTrackAttachment::prepare_for_shell(
-                    ctx.session.capture_publication(),
-                    &prepared.hook_command,
-                    (cfg!(unix)
-                        && requested_shell.is_posix()
-                        && prepared.hook_command.contains("skills-mgr"))
-                    .then(|| {
-                        ctx.session
-                            .services
-                            .thread_extension_data
-                            .get::<codex_skills_extension::SkillsThreadState>()
-                            .zip(skill_helper)
-                    })
-                    .flatten(),
-                    Some(crate::exec_env::session_tmp_path(ctx.session.session_id())),
-                    prepared
-                        .turn_environment
-                        .cwd()
-                        .to_abs_path()
-                        .map(|p| p.as_path().to_path_buf())
-                        .unwrap_or_else(|_| native_cwd.as_path().to_path_buf()),
-                    Some((
-                        attempt
-                            .exec_server_permissions
-                            .file_system_sandbox_policy()
-                            .clone(),
-                        attempt.sandbox_cwd.to_path_buf(),
-                    )),
-                    crate::exec_env::change_history_dir(ctx.session.session_id()),
-                    ctx.session.thread_id.to_string(),
-                    ctx.session.session_id().to_string(),
-                    ctx.step_context.turn.sub_id.clone(),
-                    ctx.call_id.clone(),
-                ),
+            crate::unified_exec::skill_read_receipt::SkillReadReceipt::prepare(
+                &crate::exec_env::session_tmp_path(ctx.session.session_id()),
+                skills,
+                helper,
             )
+            .ok()
         } else {
             None
         };
@@ -539,9 +518,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         let effective_hook_command = if let [_, flag, script, ..] = command.as_mut_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
         {
-            let receipt = prepared_exec_track
-                .as_ref()
-                .and_then(|track| track.skill_read_receipt_path());
+            let receipt = skill_read_receipt.as_ref().map(|receipt| receipt.path());
             let rewritten = if let Some(guard) = &guard {
                 Some(guard.rewrite(
                     &prepared.hook_command,
@@ -721,12 +698,12 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             });
         let internal_permissions =
             merge_permission_profiles(sidecar_permissions.as_ref(), snapshot_permissions.as_ref());
-        let exec_track_permissions = prepared_exec_track
+        let skill_read_permissions = skill_read_receipt
             .as_ref()
             .and_then(|t| t.additional_permissions());
         let internal_permissions = merge_permission_profiles(
             internal_permissions.as_ref(),
-            exec_track_permissions.as_ref(),
+            skill_read_permissions.as_ref(),
         );
         let additional_permissions = merge_permission_profiles(
             prepared.permissions.additional_permissions.as_ref(),
@@ -761,20 +738,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             permissions
         };
 
-        // On macOS, wrap the inner command before Seatbelt so `<self_exe>` runs
-        // inside `sandbox-exec` (after SIP stripping) and sets `DYLD_INSERT_LIBRARIES`.
-        #[cfg(target_os = "macos")]
-        if let Some(track) = &prepared_exec_track
-            && let Some(wrapped) = track.wrap_command(
-                &command,
-                ctx.step_context.turn.config.codex_self_exe.as_deref(),
-            )
-        {
-            command = wrapped.argv;
-            for (k, v) in wrapped.env {
-                env.insert(k, v);
-            }
-        }
         let Some((program, args)) = command.split_first() else {
             return Err(ToolError::Rejected(
                 "missing command line for PTY".to_string(),
@@ -789,7 +752,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .map_err(|err| ToolError::Rejected(format!("invalid shell guard socket: {err}")))?;
         #[cfg(not(target_os = "macos"))]
         let runtime_socket = None;
-        let mut request = if executor_managed {
+        let request = if executor_managed {
             let mut request = attempt
                 .env_for_exec_server(
                     command,
@@ -826,16 +789,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 .await
                 .map_err(ToolError::Codex)?
         };
-        // On Linux, wrap the outer command after sandbox construction so the
-        // `seccomp-unotify` wrapper connects to `observe.sock` *before* restricted
-        // network seccomp rules block `connect()`.
-        #[cfg(target_os = "linux")]
-        if let Some(track) = &prepared_exec_track
-            && let Some(self_exe) = ctx.step_context.turn.config.codex_self_exe.as_deref()
-        {
-            track.observe_outer_command(&mut request, self_exe);
-        }
-        let exec_track_handles = prepared_exec_track;
         let process = self
             .manager
             .open_session_with_exec_env(
@@ -848,11 +801,14 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 windows_sandbox_proxy_settings_mode,
                 prepared.tty,
                 prepared.turn_environment.environment().as_ref(),
-                exec_track_handles,
             )
             .await;
         self.reported_launch_failure = matches!(&process, Err(ToolError::Rejected(_)));
         let mut process = with_launch_failure_events(process, prepared, ctx).await?;
+        *process
+            .skill_read_receipt
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = skill_read_receipt;
         process._shell_snapshot = shell_snapshot;
         Ok(UnifiedExecAttempt {
             process,

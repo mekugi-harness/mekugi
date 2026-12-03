@@ -64,7 +64,6 @@ use crate::unified_exec::async_watcher::emit_failed_exec_end_for_unified_exec;
 use crate::unified_exec::async_watcher::spawn_exit_watcher;
 use crate::unified_exec::async_watcher::start_streaming_output;
 use crate::unified_exec::clamp_yield_time;
-use crate::unified_exec::exec_track::ExecTrackAttachment;
 use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::process::OutputBuffers;
 use crate::unified_exec::process::OutputHandles;
@@ -757,7 +756,7 @@ impl UnifiedExecProcessManager {
             return Err(UnifiedExecError::process_failed(message));
         }
         let process_id = request.process_id;
-        let (response_process_id, exit_code, change_notice) = if process_stored {
+        let (response_process_id, exit_code) = if process_stored {
             let retention = if completion.is_some() {
                 OutputRetention::UntilExit
             } else {
@@ -771,7 +770,7 @@ impl UnifiedExecProcessManager {
                     exit_code,
                     process_id,
                     ..
-                } => (Some(process_id), exit_code, None),
+                } => (Some(process_id), exit_code),
                 ProcessStatus::Exited { exit_code, entry } => {
                     entry.process.cancellation_token().cancel();
                     let trailing = std::mem::take(&mut output_buffer.lock().await.pending);
@@ -812,8 +811,7 @@ impl UnifiedExecProcessManager {
                         .plugin_metrics_sidecar
                         .as_ref()
                         .and_then(take_plugin_metrics_sidecar);
-                    entry.process.settle_exec_track(exit_code);
-                    let change_notice = entry.process.take_exec_track_change_notice();
+                    entry.process.record_skill_reads();
                     finish_and_track_measurements(
                         metrics_sidecar,
                         exit_code.unwrap_or(-1),
@@ -823,7 +821,7 @@ impl UnifiedExecProcessManager {
                         &context.call_id,
                     )
                     .await;
-                    (None, exit_code, change_notice)
+                    (None, exit_code)
                 }
                 ProcessStatus::Unknown => {
                     return Err(UnifiedExecError::UnknownProcessId { process_id });
@@ -856,8 +854,7 @@ impl UnifiedExecProcessManager {
             }
             let exit_code = process.exit_code();
             let exit = exit_code.unwrap_or(-1);
-            process.settle_exec_track(exit_code);
-            let change_notice = process.take_exec_track_change_notice();
+            process.record_skill_reads();
             initial_exec_command_guard
                 .finish_plugin_metrics(context, exit)
                 .await;
@@ -886,7 +883,7 @@ impl UnifiedExecProcessManager {
                 .map_err(|err| {
                     err.with_output_collection_metadata(original_token_count, output_omitted_bytes)
                 })?;
-            (None, exit_code, change_notice)
+            (None, exit_code)
         };
 
         let response = ExecCommandToolOutput {
@@ -910,7 +907,6 @@ impl UnifiedExecProcessManager {
             truncated_output_dir: Some(codex_utils_output_truncation::truncated_output_dir(
                 &crate::exec_env::session_tmp_path(context.session.session_id()),
             )),
-            change_notice,
         };
 
         Ok(response)
@@ -1135,12 +1131,12 @@ impl UnifiedExecProcessManager {
         let status = self
             .refresh_process_state(process_id, locked_process, OutputRetention::UntilCollected)
             .await;
-        let (process_id, exit_code, event_call_id, change_notice) = match status {
+        let (process_id, exit_code, event_call_id) = match status {
             ProcessStatus::Alive {
                 exit_code,
                 call_id,
                 process_id,
-            } => (Some(process_id), exit_code, call_id, None),
+            } => (Some(process_id), exit_code, call_id),
             ProcessStatus::Exited { exit_code, entry } => {
                 entry.process.cancellation_token().cancel();
                 let trailing = std::mem::take(&mut output.output_buffer.lock().await.pending);
@@ -1152,21 +1148,19 @@ impl UnifiedExecProcessManager {
                     .unwrap_or(usize::MAX);
                     collected = CapturedStream::from(&collected_output);
                 }
-                entry.process.settle_exec_track(exit_code);
-                let change_notice = entry.process.take_exec_track_change_notice();
+                entry.process.record_skill_reads();
                 let call_id = entry.call_id.clone();
                 if let Err(message) =
                     finish_network_approval_after_process_exit_for_entry(&entry).await
                 {
                     return Err(fail_process_with_message(entry.process.as_ref(), message));
                 }
-                (None, exit_code, call_id, change_notice)
+                (None, exit_code, call_id)
             }
             ProcessStatus::Unknown => {
                 if process.has_exited() {
-                    process.settle_exec_track(process.exit_code());
-                    let change_notice = process.take_exec_track_change_notice();
-                    (None, process.exit_code(), call_id, change_notice)
+                    process.record_skill_reads();
+                    (None, process.exit_code(), call_id)
                 } else {
                     return Err(UnifiedExecError::UnknownProcessId { process_id });
                 }
@@ -1188,7 +1182,6 @@ impl UnifiedExecProcessManager {
             truncated_output_dir: Some(codex_utils_output_truncation::truncated_output_dir(
                 &crate::exec_env::session_tmp_path(context.session.session_id()),
             )),
-            change_notice,
         };
 
         let should_emit_interaction = !request.input.is_empty() || response.process_id.is_some();
@@ -1384,7 +1377,6 @@ impl UnifiedExecProcessManager {
         windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
         tty: bool,
         environment: &codex_exec_server::Environment,
-        exec_track: Option<Arc<ExecTrackAttachment>>,
     ) -> Result<UnifiedExecProcess, ToolError> {
         let network_policy_decider = request
             .exec_server_network_proxy
@@ -1393,7 +1385,7 @@ impl UnifiedExecProcessManager {
             .and_then(|launch| network?.remote_policy_decider(launch.proxy.allow_local_binding));
         request.exec_server_env_config = exec_server_env_config;
         request.exec_server_shell_snapshot = shell_snapshot;
-        self.open_session_with_prepared_exec_env_tracked(
+        self.open_session_with_prepared_exec_env(
             process_id,
             &request,
             Some(tool_ctx),
@@ -1401,7 +1393,6 @@ impl UnifiedExecProcessManager {
             network_policy_decider,
             tty,
             environment,
-            exec_track,
         )
         .await
         .map_err(|err| match err {
@@ -1415,9 +1406,8 @@ impl UnifiedExecProcessManager {
         })
     }
 
-    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn open_session_with_prepared_exec_env(
+    pub(super) async fn open_session_with_prepared_exec_env(
         &self,
         process_id: i32,
         request: &ExecRequest,
@@ -1426,31 +1416,6 @@ impl UnifiedExecProcessManager {
         network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
         tty: bool,
         environment: &codex_exec_server::Environment,
-    ) -> Result<UnifiedExecProcess, UnifiedExecError> {
-        self.open_session_with_prepared_exec_env_tracked(
-            process_id,
-            request,
-            tool_ctx,
-            windows_sandbox_proxy_settings_mode,
-            network_policy_decider,
-            tty,
-            environment,
-            None,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn open_session_with_prepared_exec_env_tracked(
-        &self,
-        process_id: i32,
-        request: &ExecRequest,
-        tool_ctx: Option<&ToolCtx>,
-        windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
-        network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
-        tty: bool,
-        environment: &codex_exec_server::Environment,
-        exec_track: Option<Arc<ExecTrackAttachment>>,
     ) -> Result<UnifiedExecProcess, UnifiedExecError> {
         if environment.is_remote() || request.exec_server_shell_snapshot.is_some() {
             let backend = environment.get_exec_backend();
@@ -1484,12 +1449,8 @@ impl UnifiedExecProcessManager {
             } else {
                 OutputDrainPolicy::BoundedAfterExit
             };
-            return UnifiedExecProcess::from_exec_server_started_with_exec_track(
-                started,
-                output_drain_policy,
-                exec_track,
-            )
-            .await;
+            return UnifiedExecProcess::from_exec_server_started(started, output_drain_policy)
+                .await;
         }
 
         // TODO(anp): Keep PathUri through the local PTY/process launch boundary.
@@ -1560,8 +1521,7 @@ impl UnifiedExecProcessManager {
         .await;
         let spawned =
             spawn_result.map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
-        UnifiedExecProcess::from_spawned_with_exec_track(spawned, request.sandbox(), exec_track)
-            .await
+        UnifiedExecProcess::from_spawned(spawned, request.sandbox()).await
     }
 
     #[tracing::instrument(

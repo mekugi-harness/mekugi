@@ -1,6 +1,7 @@
 #![allow(clippy::module_inception)]
 
 use std::sync::Arc;
+use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
@@ -34,8 +35,8 @@ use codex_utils_pty::SpawnedPty;
 use super::UNIFIED_EXEC_OUTPUT_MAX_BYTES;
 use super::UNIFIED_EXEC_OUTPUT_MAX_TOKENS;
 use super::UnifiedExecError;
-use super::exec_track::ExecTrackAttachment;
 use super::process_state::ProcessState;
+use super::skill_read_receipt::SkillReadReceipt;
 use crate::shell_snapshot::ShellSnapshotFile;
 
 const EARLY_EXIT_GRACE_PERIOD: Duration = Duration::from_millis(150);
@@ -114,7 +115,7 @@ pub(crate) struct UnifiedExecProcess {
     pub(super) termination_requested: AtomicBool,
     // The shell may still need to replay this file after process startup returns.
     pub(crate) _shell_snapshot: Option<Arc<ShellSnapshotFile>>,
-    pub(super) exec_track: Option<Arc<ExecTrackAttachment>>,
+    pub(crate) skill_read_receipt: StdMutex<Option<SkillReadReceipt>>,
 }
 
 impl std::fmt::Debug for UnifiedExecProcess {
@@ -160,7 +161,7 @@ impl UnifiedExecProcess {
             timed_out: AtomicBool::new(false),
             termination_requested: AtomicBool::new(false),
             _shell_snapshot: None,
-            exec_track: None,
+            skill_read_receipt: StdMutex::new(None),
         }
     }
 
@@ -243,24 +244,20 @@ impl UnifiedExecProcess {
     fn finish_termination(&self) {
         self.termination_requested.store(true, Ordering::Release);
         self.output.cancellation_token.cancel();
-        if let Some(exec_track) = &self.exec_track {
-            exec_track.stop();
-        }
         if let Some(output_task) = &self.output_task {
             output_task.abort();
         }
     }
 
-    pub(super) fn settle_exec_track(&self, exit_code: Option<i32>) {
-        if let Some(exec_track) = &self.exec_track {
-            exec_track.settle_once(exit_code);
+    pub(super) fn record_skill_reads(&self) {
+        let receipt = self
+            .skill_read_receipt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(receipt) = receipt {
+            receipt.record();
         }
-    }
-
-    pub(super) fn take_exec_track_change_notice(
-        &self,
-    ) -> Option<crate::tools::context::ToolChangeNotice> {
-        self.exec_track.as_ref()?.take_change_notice()
     }
 
     pub(super) fn terminate(&self) {
@@ -390,18 +387,9 @@ impl UnifiedExecProcess {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) async fn from_spawned(
         spawned: SpawnedPty,
         sandbox_type: SandboxType,
-    ) -> Result<Self, UnifiedExecError> {
-        Self::from_spawned_with_exec_track(spawned, sandbox_type, None).await
-    }
-
-    pub(super) async fn from_spawned_with_exec_track(
-        spawned: SpawnedPty,
-        sandbox_type: SandboxType,
-        exec_track: Option<Arc<ExecTrackAttachment>>,
     ) -> Result<Self, UnifiedExecError> {
         let SpawnedPty {
             session: process_handle,
@@ -414,7 +402,6 @@ impl UnifiedExecProcess {
             Some(sandbox_type),
             OutputDrainPolicy::BoundedAfterExit,
         );
-        managed.exec_track = exec_track;
         managed.output_task = Some(Self::spawn_local_output_task(
             stdout_rx,
             stderr_rx,
@@ -455,25 +442,15 @@ impl UnifiedExecProcess {
         Ok(managed)
     }
 
-    #[cfg(test)]
     pub(super) async fn from_exec_server_started(
         started: StartedExecProcess,
         output_drain_policy: OutputDrainPolicy,
-    ) -> Result<Self, UnifiedExecError> {
-        Self::from_exec_server_started_with_exec_track(started, output_drain_policy, None).await
-    }
-
-    pub(super) async fn from_exec_server_started_with_exec_track(
-        started: StartedExecProcess,
-        output_drain_policy: OutputDrainPolicy,
-        exec_track: Option<Arc<ExecTrackAttachment>>,
     ) -> Result<Self, UnifiedExecError> {
         let process_handle = ProcessHandle::ExecServer(Arc::clone(&started.process));
         // Older peers do not report this field. In that case, skip local
         // classification rather than attributing a violation to a guessed backend.
         let sandbox_type = started.sandbox_type;
         let mut managed = Self::new(process_handle, sandbox_type, output_drain_policy);
-        managed.exec_track = exec_track;
         let output_handles = managed.output_handles().clone();
         managed.output_task = Some(Self::spawn_exec_server_output_task(
             started,

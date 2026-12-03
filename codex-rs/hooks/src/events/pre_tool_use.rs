@@ -7,7 +7,6 @@ use codex_protocol::protocol::HookOutputEntry;
 use codex_protocol::protocol::HookOutputEntryKind;
 use codex_protocol::protocol::HookRunStatus;
 use codex_protocol::protocol::HookRunSummary;
-use codex_protocol::protocol::HookSource;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use serde_json::Value;
@@ -35,8 +34,6 @@ pub struct PreToolUseRequest {
     pub model: String,
     pub permission_mode: String,
     pub tool_name: String,
-    /// Runtime-owned shell path for the private Mekugi capture hook only.
-    pub mekugi_session_tmp: Option<String>,
     pub matcher_aliases: Vec<String>,
     pub tool_use_id: String,
     pub tool_input: Value,
@@ -96,7 +93,7 @@ pub(crate) async fn run(
         };
     }
 
-    let mut input = match command_input(&request) {
+    let input = match command_input(&request) {
         Ok(input) => input,
         Err(error) => {
             let hook_events = common::serialization_failure_hook_events_for_tool_use(
@@ -109,18 +106,9 @@ pub(crate) async fn run(
         }
     };
 
-    // The Go host's session-layer observer instruments the effective script.
-    // User hooks retain stock concurrency and completion-order precedence.
-    let (tracking, handlers): (Vec<_>, Vec<_>) = matched.into_iter().partition(|handler| {
-        handler.source == HookSource::SessionFlags
-            && handler
-                .matcher
-                .as_ref()
-                .is_some_and(|matcher| matcher.as_str() == "Bash|MekugiCommandTracking")
-    });
-    let mut results = dispatcher::execute_handlers(
+    let results = dispatcher::execute_handlers(
         engine,
-        handlers,
+        matched,
         &input,
         request.cwd.as_path(),
         Some(request.turn_id.clone()),
@@ -128,26 +116,6 @@ pub(crate) async fn run(
     )
     .await;
     let mut updated_input = latest_updated_input(&results);
-    if !tracking.is_empty() {
-        if let Some(effective) = &updated_input {
-            input["tool_input"].clone_from(effective);
-        }
-        if let Some(path) = &request.mekugi_session_tmp {
-            input["mekugi_session_tmp"] = Value::String(path.clone());
-        }
-        let tracked = dispatcher::execute_handlers(
-            engine,
-            tracking,
-            &input,
-            request.cwd.as_path(),
-            Some(request.turn_id.clone()),
-            parse_completed,
-        )
-        .await;
-        updated_input = latest_updated_input(&tracked).or(updated_input);
-        results.extend(tracked);
-    }
-
     let should_block = results.iter().any(|result| result.data.should_block);
     let block_reason = results
         .iter()
@@ -392,14 +360,6 @@ mod tests {
         let input = command_input(&request).expect("serialize command input");
 
         assert_eq!(input["tool_name"], "apply_patch");
-    }
-
-    #[test]
-    fn ordinary_hook_input_omits_mekugi_scratch_path() {
-        let mut request = request_for_tool_use("call-shell");
-        let ordinary = command_input(&request).unwrap();
-        request.mekugi_session_tmp = Some("/tmp/mekugi-session-fixture".to_string());
-        assert_eq!(command_input(&request).unwrap(), ordinary);
     }
 
     #[test]
@@ -901,7 +861,6 @@ mod tests {
             model: "gpt-test".to_string(),
             permission_mode: "default".to_string(),
             tool_name: "Bash".to_string(),
-            mekugi_session_tmp: None,
             matcher_aliases: Vec::new(),
             tool_use_id: tool_use_id.to_string(),
             tool_input: serde_json::json!({ "command": "echo hello" }),

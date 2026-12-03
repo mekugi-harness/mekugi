@@ -38,30 +38,16 @@ untouched.
   and captured changes already loaded under their own permissions, with no wasted
   first turns rediscovering parent context.
 - **Non-polling waits with progress check-ins.** Parents wait for any or all
-  descendants without polling loops. Optional progress yields pair brief
-  developer status summaries with exact captured changes so coordinators catch
-  wrong turns early.
+  descendants without polling loops. When retained change evidence is
+  available, progress yields can pair a status summary with those edits.
 - **Side questions & isolated one-offs.** Ask quick read-only questions with
   `/btw` or spin up an isolated work-capable `/oneoff` branch without polluting
   Main's transcript, and coordinate across active sessions.
 
-### Exact change tracking & surgical undo
-
-- **Every edit gets a short ID.** Observed patches and shell writes are
-  captured as durable change IDs (`mchanges`). Hand exact ranges (like
-  `amber1..amber3`) to reviewers or across compaction instead of dumping a noisy
-  worktree diff mixed with your own edits.
-- **Revert only what you reject.** Undo specific captured edits (optionally
-  scoped to individual paths) with three-way merging that preserves your
-  uncommitted edits and other agents' work. Every revert is captured too and
-  can be reapplied anytime. `/rewind` can roll back conversation turns and
-  their captured edits together.
-
 ### Live visibility, control & safety guards
 
-- **Watch edits stream live.** Code changes stream into the
-  [Live Diff pane](docs/guide/terminal-ui.md#live-diff-pane) as the agent
-  writes them. Operations appear under the reasoning that led to them, and the
+- **Inspect the agent's edits.** Open a patch in Activity to see what it
+  changed. Operations appear under the reasoning that led to them, and the
   [Agents sheet](docs/guide/terminal-ui.md#agents) lets you inspect subagent
   transcripts, metrics, and steer them live.
 - **Intervene before mistakes land.** Steer the running turn (`Enter`), queue

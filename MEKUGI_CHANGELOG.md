@@ -40,26 +40,10 @@ git diff rust-v0.173.0 HEAD
   the family available for client reconnects. Prompts stay pending, shell-guard
   deadlines pause, and async questions hold model continuation while Away. A
   new user message or an accepted prompt answer clears the mode.
-- Native change history retains pre- and post-edit evidence for `apply_patch`
-  and observed agent and user shell writes, including writes before a failed
-  exit, in non-Git directories, or outside the working directory. Shell write
-  capture runs on Linux and macOS, including Apple Silicon `arm64e` processes.
-  Temp-path writes are excluded from default history but are addressable by
-  change ID. Interactive user-shell changes use unattributed `shellN` IDs and
-  are excluded from `--mine` and agent handoffs. On Linux and macOS, observed Git
-  worktree operations and restores are recorded as VCS diagnostics, separate
-  from authored sibling edits. Read-only macOS system utilities no longer
-  mark unrelated edits as partially captured. Retained worktree-only
-  setup and cleanup captures from older sessions are excluded from Saved Diff,
-  `mchanges`, rewind, progress delivery, and child handoffs, while retaining
-  captures with unrelated writes. Binary files
-  (including >8 MiB binaries) and non-regular files (symlinks, directories,
-  FIFOs, sockets, and device nodes) are excluded from content snapshots and
-  line counts. Retained binary evidence is omitted from diffs, summaries,
-  listings, Saved Diff, and rewind. Older runtimes reject indexes containing the
-  `user_shell` source kind. Model-facing incomplete-coverage notices group
-  shared reasons across files and bound the formatted suffix to 5 distinct
-  notes / 512 bytes with an explicit overflow count.
+- Patch and shell execution do not snapshot files or assign change IDs. The
+  store skips old shell-write, user-shell and VCS diagnostic records.
+  Historical patch IDs and IDs from `mchanges revert` and `apply` remain readable and reversible.
+  Binary evidence is excluded from text review.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable
@@ -147,16 +131,9 @@ git diff rust-v0.173.0 HEAD
   requires an endpoint, cannot redirect inference or catalog requests, and has
   no built-in price. Native exchange measurements feed launch-wide diagnostics
   without retaining prompts, tool input, or response text in the private log.
-- The runtime streams provisional edit patches as the model generates tool input
-  (`apply_patch`, `exec_command`, and nested Code Mode `exec` calls writing
-  via `cat`/`tee` heredocs or Python `open`/`read_text` -> `replace` ->
-  `write_text`/`write`) through `item/fileChange/patchUpdated`. Baseline
-  previews project multi-occurrence and literal-counted Python `.replace()`
-  edits (bounded by output size, match count, and diff timeout) and classify
-  writes to existing oversized or binary files as `update` rather than `add`.
-  `item/commandExecution/changesUpdated` is no longer sent.
-  `thread/changes/live` remains callable and returns empty; settled evidence
-  comes from `thread/changes/read`.
+- The runtime streams direct patch input through `item/fileChange/patchUpdated`.
+  Code Mode reports the nested patch operation when invoked; it does not
+  infer edits from JavaScript or shell source. A preview is not a saved edit.
 - When session naming is enabled, new persistent Main threads can receive a
   native title from a one-shot, untooled request carrying `thread_title` turn
   metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget
@@ -184,8 +161,6 @@ git diff rust-v0.173.0 HEAD
   `SESSION_TMP`, and appends it to `PATH` (reported via `on_path="true"` on
   `<session_tmp>`). The native skills extension uses the local `skills-mgr`
   catalog where configured and otherwise retains stock skill discovery.
-- Native shell capture uses the runtime's `SESSION_TMP` path to resolve
-  direct output redirects without changing ordinary hook input.
 - Model requests reuse repeated tool output and source text without replacing
   the original retained records, preferring a single-base unified diff over
   fragmented multi-segment references when savings stay within a bounded
@@ -267,7 +242,6 @@ git diff rust-v0.173.0 HEAD
   details. Agent-to-agent actions can include bare recipient names. Clients
   subscribed to any family member receive `thread/activity/updated` without
   opening child transcripts. Hooks do not replace the current action.
-  The notification flags settled edits only after capture is persisted.
   Memory-only V2 children publish activity without a transcript subscriber
   and remain available for follow-up across the idle-unload deadline.
 - `thread/files/search` returns fuzzy matches in the selected thread's
@@ -289,18 +263,15 @@ git diff rust-v0.173.0 HEAD
   counts. Composed and per-capture reads can filter absolute paths, including move
   sources, to load a selected patch independently of other captured files.
   `receiptItemIds` returns per-capture file metadata and counts without patch
-  text for the requested command items in the selected thread. Its pages also
-  include verified shell additions and deletions not represented by text diffs,
-  including directories and binary files. Directory receipts count observed
-  file endpoints when coverage permits. External and ephemeral receipts are
-  available with the corresponding scope flags.
+  text for the requested command items in the selected thread. External and
+  ephemeral files are available with the corresponding scope flags.
   Composed and caller-filtered pages keep their totals and continue at the
   next file when a reply would exceed the connector limit; the first composed
   page also returns `filePaths` for all files in that snapshot. An oversized
   individual patch returns metadata with a display-limit note.
   Oversized unpaged replies return an RPC error instead of closing the client.
 - `thread/queue/shellCommand` places a standalone user-shell turn in queue
-  order, preserving native edit capture without submitting a model prompt.
+  order without submitting a model prompt.
   Existing queued prompts retain their stored format.
 - `thread/queue/take` returns waiting drafts in order for editing. Queued shell
   commands cannot steer the model.
@@ -326,9 +297,8 @@ git diff rust-v0.173.0 HEAD
   Batch status and output still belong to the whole invocation, not to
   individual segments.
 - `item/fileChange/patchUpdated` carries an optional `complete` boolean
-  (omitted when false) signaled when an edit argument stream or nested
-  code-mode edit call finishes so live diff panes can settle and close
-  automatically after deltas stop.
+  (omitted when false) when the patch argument stream finishes, so a live
+  preview can settle when deltas stop.
 - `thread/inputHistory/read` and `thread/inputHistory/append` access native
   input history without submitting a turn and honor its configured persistence.
 - The private Unix control socket serves a restricted remote-human WebSocket

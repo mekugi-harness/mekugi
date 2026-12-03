@@ -1785,9 +1785,6 @@ impl MessageProcessor {
             ClientRequest::ThreadSubtreeList { params, .. } => {
                 self.thread_processor.thread_subtree_list(params).await
             }
-            ClientRequest::ThreadChangesLive { params, .. } => {
-                self.thread_processor.thread_changes_live(params).await
-            }
             ClientRequest::ThreadChangesRead { params, .. } => {
                 self.thread_processor.thread_changes_read(params).await
             }
@@ -2349,7 +2346,6 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/subtree/list"
             | "featureUse/read"
             | "server/diagnostics"
-            | "thread/changes/live"
             | "thread/changes/read"
             | "thread/files/search"
             | "thread/read"

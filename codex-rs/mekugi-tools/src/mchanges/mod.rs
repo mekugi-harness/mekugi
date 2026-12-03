@@ -36,7 +36,6 @@ enum CommandMode {
 struct ParsedArgs {
     mode: CommandMode,
     mine: bool,
-    include_history_in_list: bool,
     store_dir: Option<PathBuf>,
     thread_id: Option<String>,
     ids: Vec<ChangeId>,
@@ -157,7 +156,6 @@ fn resolve_store_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
 fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
     let mut mode = CommandMode::Diff;
     let mut mine = false;
-    let mut include_history_in_list = false;
     let mut store_dir = None;
     let mut thread_id = None;
     let mut ids = Vec::new();
@@ -207,9 +205,7 @@ fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
                 if matches!(mode, CommandMode::Revert | CommandMode::Apply) {
                     return Err("--history cannot be combined with revert/apply".to_string());
                 }
-                if mode == CommandMode::List {
-                    include_history_in_list = true;
-                } else {
+                if mode != CommandMode::List {
                     mode = CommandMode::History;
                 }
             }
@@ -257,7 +253,6 @@ fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
     Ok(Some(ParsedArgs {
         mode,
         mine,
-        include_history_in_list,
         store_dir,
         thread_id,
         ids,
@@ -300,11 +295,6 @@ fn run_read(
         }
     }
 
-    let include_diagnostics = match view {
-        ReadView::List => parsed.include_history_in_list,
-        ReadView::History => true,
-        ReadView::Diff | ReadView::Summary => explicit_ids,
-    };
     let restrict_thread = match view {
         ReadView::List => parsed.mine,
         ReadView::Diff | ReadView::Summary | ReadView::History => {
@@ -312,8 +302,7 @@ fn run_read(
         }
     };
     let visible = |entry: &ChangeIndexEntry| {
-        (include_diagnostics || entry.source_kind.is_authored())
-            && (explicit_ids || !entry.ephemeral_only)
+        (explicit_ids || !entry.ephemeral_only)
             && (!restrict_thread
                 || (!entry.is_unattributed() && thread_id.is_none_or(|id| entry.thread_id == id)))
     };
@@ -344,9 +333,7 @@ fn run_read(
                 continue;
             }
         };
-        if (explicit_ids && !visible(entry))
-            || (!include_diagnostics && record.is_retained_vcs_diagnostic())
-        {
+        if explicit_ids && !visible(entry) {
             continue;
         }
         record.files.retain(|file| {

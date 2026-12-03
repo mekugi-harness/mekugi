@@ -7,10 +7,6 @@
         "null"
       ]
     },
-    "editsSettled": {
-      "description": "At least one new capture was persisted for this thread. Refresh its edit counts; the capture need not belong to the displayed activity.",
-      "type": "boolean"
-    },
     "rootThreadId": {
       "description": "Root of the observed agent family.",
       "type": "string"
@@ -20,7 +16,6 @@
     }
   },
   "required": [
-    "editsSettled",
     "rootThreadId",
     "threadId"
   ],

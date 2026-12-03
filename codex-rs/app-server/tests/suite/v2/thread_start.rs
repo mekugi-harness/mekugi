@@ -535,7 +535,6 @@ tui.notifications = false
         .await?;
     let admission = |key: &str| codex_app_server_protocol::ThreadFamilyParams {
         require_custom_provider: true,
-        tracking_command: Some("/bin/true".into()),
         environment: [
             ("CODEX_HOME".into(), caller.path().display().to_string()),
             ("FAMILY_TEST_KEY".into(), key.into()),
@@ -605,13 +604,7 @@ tui.notifications = false
         })
         .collect::<Vec<_>>();
     use codex_app_server_protocol::HookTrustStatus;
-    assert_eq!(
-        approvals,
-        vec![
-            ("Bash", &HookTrustStatus::Untrusted),
-            ("Bash|MekugiCommandTracking", &HookTrustStatus::Trusted)
-        ]
-    );
+    assert_eq!(approvals, vec![("Bash", &HookTrustStatus::Untrusted),]);
     std::fs::write(&profile, "invalid TOML!")?;
     let tree: codex_app_server_protocol::ThreadListResponse = server
         .request(|request_id| ClientRequest::ThreadSubtreeList {

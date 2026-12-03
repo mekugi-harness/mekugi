@@ -205,8 +205,7 @@ impl ThreadRequestProcessor {
             let ids: Vec<_> = entries
                 .into_iter()
                 .filter(|entry| {
-                    entry.source_kind.is_authored()
-                        && members.contains(&entry.thread_id)
+                    members.contains(&entry.thread_id)
                         && !entry.ephemeral_only
                         && entry.created_at.saturating_add(1).saturating_mul(1000) > boundary
                 })
@@ -216,12 +215,8 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
-            // Receipt scope includes structural endpoints. Rewind admits records
-            // by byte evidence only, keeping mixed byte records intact for validation.
-            records.retain(|record| {
-                !record.is_retained_vcs_diagnostic()
-                    && record.files.iter().any(|file| !file.scope.is_ephemeral())
-            });
+            // Keep mixed records intact so validation sees all their files.
+            records.retain(|record| record.files.iter().any(|file| !file.scope.is_ephemeral()));
             if records
                 .iter()
                 .all(|record| record.files.iter().all(FileEvidence::is_binary))

@@ -18,7 +18,7 @@ import (
 
 func TestNativeApprovalDenialSameTurnCodexE2E(t *testing.T) {
 	const reason = "Use the existing result instead."
-	shell := execTrackShellExecutable(t, "bash")
+	shell := hostFixtureShellExecutable(t, "bash")
 	workspace := t.TempDir()
 	const marker = "approval-command-ran"
 	writeHostFixture(t, filepath.Join(workspace, "git"), "#!/bin/sh\ntouch "+marker+"\n", 0700)
@@ -26,7 +26,7 @@ func TestNativeApprovalDenialSameTurnCodexE2E(t *testing.T) {
 	var original fixtureRequestMetadata
 	requests := 0
 	provider := &toolFrontendCodexProvider{
-		program:   hostTrackedCommand(shell, "./git push origin main", 1),
+		program:   hostShellCommandProbe(shell, "./git push origin main", 1),
 		expected:  []string{denied, "HOST_RESULT_VERIFIED"},
 		finalText: "Recovered after a retry.",
 		observeRequest: func(body []byte, headers http.Header) error {

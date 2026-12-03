@@ -4,13 +4,8 @@
 import type { ThreadChangeCallerCounts } from "./ThreadChangeCallerCounts";
 import type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";
 import type { ThreadChangeOrigin } from "./ThreadChangeOrigin";
-import type { ThreadChangePathEffect } from "./ThreadChangePathEffect";
 
 export type ThreadChangesReadResponse = { threadId: string, workspace: string | null, changes: Array<ThreadChangeOrigin>, files: Array<ThreadChangeFileDiff>,
-/**
- * Additional verified endpoints, paged alongside files on receiptItemIds reads.
- */
-pathEffects: Array<ThreadChangePathEffect>,
 /**
  * All composed file paths in this review snapshot (populated on the first composed page).
  */

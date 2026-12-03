@@ -20,8 +20,8 @@ command, change, usage, process and coordination facts; clients present those
 facts without inventing measurements or changing their scope.
 
 Both clients show captured-edit provenance and signed change counts. Web Live
-shows available edits during patch, shell and delegated work, labelled by
-caller, and hands settled changes to paged Saved Diff, filtered by caller. Web
+shows provisional patch edits labelled by caller. Saved Diff reads retained
+evidence, filtered by caller; it is not a recording of shell activity. Web
 also shows each agent's edits and skills. Navigate directly to a child thread,
 without a combined or fallback agent transcript. Terminal Details retains
 saved command and edit receipts, including source and caller. Run links open

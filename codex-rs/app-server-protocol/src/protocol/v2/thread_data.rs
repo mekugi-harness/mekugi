@@ -186,9 +186,6 @@ pub struct ThreadActivityUpdatedNotification {
     pub root_thread_id: String,
     pub thread_id: String,
     pub activity: Option<String>,
-    /// At least one new capture was persisted for this thread. Refresh its
-    /// edit counts; the capture need not belong to the displayed activity.
-    pub edits_settled: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

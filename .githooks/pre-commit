@@ -43,13 +43,13 @@ if [ -s "$snapshot_tree/rust_changed" ]; then
 fi
 if [ "$docs_changed" -eq 1 ]; then
     printf 'Checking documentation in the staged tree...\n'
-    if ! env -u BASH_ENV -u MEKUGI_EXEC_TRACK TMPDIR="$snapshot_tree/tmp" just docs-check; then
+    if ! env -u BASH_ENV TMPDIR="$snapshot_tree/tmp" just docs-check; then
         printf '%s\n' 'Commit blocked: fix documentation links and heading anchors, then stage the corrections.' >&2
         exit 1
     fi
 fi
 printf 'Checking UI snapshots in the staged tree...\n'
-if ! env -u BASH_ENV -u MEKUGI_EXEC_TRACK -u MEKUGI_UPDATE_UI_SNAPSHOTS -u COLORFGBG TMPDIR="$snapshot_tree/tmp" \
+if ! env -u BASH_ENV -u MEKUGI_UPDATE_UI_SNAPSHOTS -u COLORFGBG TMPDIR="$snapshot_tree/tmp" \
     MEKUGI_STAGED_SNAPSHOT_CHANGED_PATHS="$snapshot_tree/changed" \
     just test-ui-snapshots; then
     printf '%s\n' 'Commit blocked: fix the reported test failure; update snapshot baselines only for intended rendering changes.' >&2

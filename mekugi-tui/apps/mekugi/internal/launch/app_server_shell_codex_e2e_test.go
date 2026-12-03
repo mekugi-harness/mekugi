@@ -25,7 +25,7 @@ func TestAppServerNativeMRunAndPTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bash := execTrackShellExecutable(t, "bash")
+	bash := hostFixtureShellExecutable(t, "bash")
 	command := `test "$(command -v mrun)" = "$CODEX_ARG0_PATH_DIR/mrun" || exit 1
 printf 'piped input\n' | mrun --max-tokens 1024 -- sh -c 'printf "%s|%s|%s|%s|" "$PWD" "$MEKUGI_FRONTEND_TEST" "$1" "$2"; cat' sh one 'two words'`
 	provider := &toolFrontendCodexProvider{
@@ -52,7 +52,7 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(
 }
 
 func TestAppServerNativeLoadedSkills(t *testing.T) {
-	bash := execTrackShellExecutable(t, "bash")
+	bash := hostFixtureShellExecutable(t, "bash")
 	workspace := t.TempDir()
 	writeHostFixture(t, filepath.Join(workspace, "AGENTS.md"), "Fixture guidance.\n", 0600)
 	typedSkill := filepath.Join(workspace, ".agents", "skills", "typed-fixture")
@@ -139,7 +139,7 @@ text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(c
 		codexArgs: []string{"-c", `sandbox_mode="workspace-write"`,
 			"-c", `approval_policy="never"`,
 			"-c", fmt.Sprintf(`shell_environment_policy.set.BASH_ENV=%q`, bashEnv),
-			"-c", fmt.Sprintf(`shell_environment_policy.set.PATH=%q`, workspace+":"+execTrackPath()),
+			"-c", fmt.Sprintf(`shell_environment_policy.set.PATH=%q`, workspace+":"+hostFixtureShellPath()),
 			"-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, workspace)},
 		completedText: provider.finalText,
 		afterPrompt: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {
@@ -157,8 +157,8 @@ text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(c
 	}
 }
 
-func TestAppServerExecTrackNativeCodex(t *testing.T) {
-	bash := execTrackShellExecutable(t, "bash")
+func TestAppServerNativeHookedShellGuard(t *testing.T) {
+	bash := hostFixtureShellExecutable(t, "bash")
 	home, workspace := t.TempDir(), t.TempDir()
 	marker, hook := filepath.Join(home, "hook-ran"), filepath.Join(home, "rewrite")
 	writeHostFixture(t, filepath.Join(workspace, "git"), "#!/bin/sh\ntouch target-ran\n", 0700)
@@ -181,7 +181,7 @@ func TestAppServerExecTrackNativeCodex(t *testing.T) {
 		hookCommand, configPath+":pre_tool_use:0:0", sha256.Sum256(encoded))
 	writeTestFile(t, configPath, config)
 	provider := &toolFrontendCodexProvider{
-		program:   hostTrackedCommand(bash, "echo MODEL_ORIGINAL", 1),
+		program:   hostShellCommandProbe(bash, "echo MODEL_ORIGINAL", 1),
 		expected:  []string{"HOOK_ONE", "remote write denied: fixture denial", "HOOK_RECOVERED", "HOOK_TWO", "HOST_RESULT_VERIFIED"},
 		finalText: "Hooked command recovered after denial.",
 	}
@@ -222,7 +222,7 @@ func TestAppServerExecTrackNativeCodex(t *testing.T) {
 	}
 }
 
-func TestAppServerExecTrackNativeCodexDash(t *testing.T) {
+func TestAppServerNativeDashCommandDetails(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks("/bin/sh")
 	if err != nil || filepath.Base(resolved) != "dash" {
 		t.Skip("requires dash-backed /bin/sh")
@@ -231,7 +231,7 @@ func TestAppServerExecTrackNativeCodexDash(t *testing.T) {
 	gate := filepath.Join(workspace, "continue")
 	const command = `printf '%s_%s\n' DASH FIRST; until test -f continue; do sleep .05; done; printf '%s_%s\n' DASH SECOND >&2; false && touch skipped`
 	provider := &toolFrontendCodexProvider{
-		program:   hostTrackedCommand("/bin/sh", command, 1),
+		program:   hostShellCommandProbe("/bin/sh", command, 1),
 		expected:  []string{"DASH_FIRST", "DASH_SECOND", "HOST_RESULT_VERIFIED"},
 		finalText: "Dash compound command completed.",
 	}
@@ -266,38 +266,30 @@ func TestAppServerExecTrackNativeCodexDash(t *testing.T) {
 	}
 }
 
-func TestAppServerExecTrackNativeCodexMovedWorkspace(t *testing.T) {
-	bash := execTrackShellExecutable(t, "bash")
+func TestAppServerNativeShellMovedWorkspace(t *testing.T) {
+	bash := hostFixtureShellExecutable(t, "bash")
 	root := shortTempDir(t)
 	workspace, moved := filepath.Join(root, "original"), filepath.Join(root, "relocated")
 	if err := os.Mkdir(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(workspace, "workspace.txt"), "Moved workspace evidence.\n")
-	const before = `printf 'capture before move\n' > before-move.txt`
+	const before = `printf 'edit before move\n' > before-move.txt`
 	const after = `test -f workspace.txt && printf 'edit after move\n' > after-move.txt; cat workspace.txt; false && touch skipped`
-	// The edit under the original workspace stays visible. The new temporary
-	// location is outside that workspace and must not join its saved changes.
 	provider := &toolFrontendCodexProvider{
 		program: fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
 const shell = %s;
 const before = await tools.exec_command({cmd:%s,shell,login:false});
 if (before.exit_code !== 0) throw new Error(JSON.stringify(before));
-const list = {cmd:"mchanges --mine --list",shell,login:false};
-const retained = await tools.exec_command(list);
-if (retained.exit_code !== 0 || !retained.output.includes("before-move.txt")) throw new Error(JSON.stringify(retained));
 const moved = await tools.exec_command({cmd:%s,shell,login:false});
 if (moved.exit_code !== 0) throw new Error(JSON.stringify(moved));
 const workdir = %s;
 const after = await tools.exec_command({cmd:%s,shell,login:false,workdir});
 if (after.exit_code !== 1) throw new Error(JSON.stringify(after));
 text(after.output);
-const listed = await tools.exec_command({...list,workdir});
-if (listed.exit_code !== 0 || listed.output !== retained.output) throw new Error(JSON.stringify(listed));
-text(listed.output);
 text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(before), e2eMustMarshalJSON(`mv "$PWD" `+quoteShellWord(moved)),
 			e2eMustMarshalJSON(moved), e2eMustMarshalJSON(after)),
-		expected:  []string{"Moved workspace evidence.", "before-move.txt", "HOST_RESULT_VERIFIED"},
+		expected:  []string{"Moved workspace evidence.", "HOST_RESULT_VERIFIED"},
 		finalText: "Explicit workspace still works after relocation.",
 	}
 	runAppServerPreviewWith(t, provider, nil, appServerPreview{
@@ -308,26 +300,26 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bef
 			expandHostActivity(t, outer)
 			awaitFrame(func(frame string) bool {
 				return !strings.Contains(frame, "combined output") &&
-					hostRowsInOrder(frame, "In "+moved, "cat workspace.txt", "false", "touch skipped")
+					hostRowsInOrder(frame, "in "+moved, "Read    workspace.txt", "false", "touch skipped")
 			})
-			openHostCommandDetails(t, outer, screen, "cat workspace.txt")
+			openHostCommandDetails(t, outer, screen, "Read    workspace.txt")
 			awaitFrame(func(frame string) bool {
 				return strings.Contains(frame, "exit 1") && strings.Contains(frame, "┆ Moved workspace evidence.")
 			})
 		},
 	})
-	assertHostFile(t, filepath.Join(moved, "before-move.txt"), "capture before move\n")
+	assertHostFile(t, filepath.Join(moved, "before-move.txt"), "edit before move\n")
 	assertHostFile(t, filepath.Join(moved, "after-move.txt"), "edit after move\n")
 	if _, err := os.Stat(filepath.Join(moved, "skipped")); !os.IsNotExist(err) {
 		t.Fatalf("short-circuited command ran: %v", err)
 	}
 }
 
-func TestAppServerExecTrackNativeCodexSandbox(t *testing.T) {
+func TestAppServerNativeSandboxCommandDetails(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("asserts the Linux sandbox boundary")
 	}
-	bash := execTrackShellExecutable(t, "bash")
+	bash := hostFixtureShellExecutable(t, "bash")
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +334,7 @@ func TestAppServerExecTrackNativeCodexSandbox(t *testing.T) {
 				t.Fatal(err)
 			}
 			provider := &toolFrontendCodexProvider{
-				program:   hostTrackedCommand(bash, command, 1),
+				program:   hostShellCommandProbe(bash, command, 1),
 				expected:  []string{"SANDBOX_ONE", "SANDBOX_TWO", "HOST_RESULT_VERIFIED"},
 				finalText: "Sandboxed command delivered its output.",
 			}
@@ -410,7 +402,7 @@ func hostRowsInOrder(frame string, rows ...string) bool {
 	return len(rows) == 0
 }
 
-func hostTrackedCommand(shell, command string, exit int) string {
+func hostShellCommandProbe(shell, command string, exit int) string {
 	return fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
 const result = await tools.exec_command({cmd:%s,shell:%s,login:false,yield_time_ms:25000});
 if (result.exit_code !== %d) throw new Error(JSON.stringify(result));

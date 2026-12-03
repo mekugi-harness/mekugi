@@ -6,15 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestMChangesNestedNativeCodexE2E(t *testing.T) {
+func TestNestedNativeToolsExecuteWithoutChangeCapture(t *testing.T) {
 	workspace, sessionRoot := t.TempDir(), shortTempDir(t)
-	bash := execTrackShellExecutable(t, "bash")
+	bash := hostFixtureShellExecutable(t, "bash")
 	const patch = "*** Begin Patch\n*** Add File: nested-patch.txt\n+patch-result\n*** End Patch\n"
 	const rejected = "*** Begin Patch\n*** Update File: nested-patch.txt\n@@\n-absent-before-line\n+replacement\n*** End Patch\n"
 	const shellWrite = "printf 'command-result\\n' >nested-command.txt"
@@ -40,11 +38,11 @@ if (pending.exit_code !== 0 || pending.output.includes("nested-yielded.txt")) th
 const resumed = await tools.write_stdin({session_id:started.session_id,chars:"done\n",yield_time_ms:5000});
 if (resumed.exit_code !== 0) throw new Error(JSON.stringify(resumed));
 const seen = await tools.exec_command(list);
-if (seen.exit_code !== 0) throw new Error(JSON.stringify(seen));
+if (seen.exit_code !== 0 || seen.output.trim() !== "No captured changes.") throw new Error(JSON.stringify(seen));
 text(seen.output);
 text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(patch), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(shellWrite), e2eMustMarshalJSON(rejected), e2eMustMarshalJSON(partialWrite), e2eMustMarshalJSON(yieldedWrite)),
-		expected:  []string{"nested-patch.txt", "nested-command.txt", "nested-partial.txt", "nested-yielded.txt", "exit=7", "HOST_RESULT_VERIFIED"},
-		finalText: "Nested edits are visible to the author.",
+		expected:  []string{"No captured changes.", "HOST_RESULT_VERIFIED"},
+		finalText: "Nested commands and patch completed.",
 		observeRequest: func(_ []byte, headers http.Header) error {
 			metadata, _ := fixtureTurnMetadata(headers)
 			if metadata.ThreadID == "" {
@@ -72,62 +70,7 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(patch), e2eMustMarshalJSON(ba
 	assertHostFile(t, filepath.Join(workspace, "nested-partial.txt"), "partial-result\n")
 	assertHostFile(t, filepath.Join(workspace, "nested-yielded.txt"), "yielded-result\n")
 	stores, err := filepath.Glob(filepath.Join(sessionRoot, "mekugi-session-*", "change-history"))
-	if err != nil || len(stores) != 1 {
-		t.Fatalf("durable native store = %v: %v", stores, err)
-	}
-	native, err := exec.LookPath("mekugi-app-server")
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := func(thread string, args ...string) string {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), native, args...)
-		cmd.Args[0] = "mchanges"
-		cmd.Dir = workspace
-		cmd.Env = append(cmd.Environ(), "CODEX_THREAD_ID="+thread, "MEKUGI_CHANGE_HISTORY_DIR="+stores[0])
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("mchanges %v: %v\n%s", args, err, output)
-		}
-		return string(output)
-	}
-	provider.mu.Lock()
-	author := threadID
-	provider.mu.Unlock()
-	list := read(author, "--mine", "--list")
-	lines := strings.Split(strings.TrimSpace(list), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("expected four durable effects, including only the shell's failed effect:\n%s", list)
-	}
-	var ids []string
-	for _, line := range lines {
-		id, _, _ := strings.Cut(line, "\t")
-		ids = append(ids, id)
-	}
-	diff := read(author, "--mine")
-	for _, want := range []string{"+patch-result", "+command-result", "+partial-result", "+yielded-result"} {
-		if !strings.Contains(diff, want) {
-			t.Fatalf("author diff lacks %q:\n%s", want, diff)
-		}
-	}
-	other := "00000000-0000-4000-8000-000000000001"
-	if got := read(other, "--mine", "--list"); strings.Contains(got, "nested-") {
-		t.Fatalf("reviewer's own view leaked author changes:\n%s", got)
-	}
-	history := read(other, append(ids, "--history")...)
-	for _, want := range []string{"[apply_patch]", "[shell_write]", "exit=7", "nested-patch.txt", shellWrite, partialWrite, yieldedWrite} {
-		if !strings.Contains(history, want) {
-			t.Fatalf("reviewer history lacks %q:\n%s", want, history)
-		}
-	}
-	calls := make(map[string]bool)
-	for _, line := range strings.Split(history, "\n") {
-		if _, receipt, ok := strings.Cut(line, " thread="+author+" call="); ok {
-			call, _, _ := strings.Cut(receipt, " ")
-			calls[call] = true
-		}
-	}
-	if len(calls) != len(ids) || calls[""] {
-		t.Fatalf("expected a distinct host receipt for each change:\n%s", history)
+	if err != nil || len(stores) != 0 {
+		t.Fatalf("nested tools created a capture store: %v: %v", stores, err)
 	}
 }

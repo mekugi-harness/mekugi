@@ -1,8 +1,7 @@
 //! Durable native change-history store for Mekugi.
 //! Persists immutable pre-edit baseline bytes and post-edit snapshot bytes per
 //! affected file under monotonic stream-scoped Mekugi change IDs (e.g. `amber1`).
-//! Shared across `apply_patch` capture, future shell-write capture, and the
-//! native `mchanges` review/revert/apply CLI.
+//! Supplies retained edits to review, rewind, agent handoffs and `mchanges`.
 
 mod diff;
 mod error;
@@ -44,9 +43,6 @@ pub use model::FileChangeKind;
 pub use model::FileEvidence;
 pub use model::FileSnapshot;
 pub use model::FileState;
-pub use model::PathEffect;
-pub use model::PathEffectAction;
-pub use model::PathEffectKind;
 pub use model::PendingFileChange;
 pub use model::classify_change_scope;
 pub use ops::MutationDirection;

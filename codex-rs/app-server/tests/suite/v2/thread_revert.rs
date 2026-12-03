@@ -52,6 +52,7 @@ use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
 use codex_change_history::ChangeRecord;
 use codex_change_history::ChangeSourceKind;
+use codex_change_history::FileSnapshot;
 use codex_features::Feature;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::CollaborationMode;
@@ -77,7 +78,7 @@ const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 #[test_case::test_case(false; "keep_edits")]
 #[test_case::test_case(true; "revert_edits")]
 #[tokio::test]
-async fn thread_revert_can_keep_or_undo_native_shell_captures(undo: bool) -> Result<()> {
+async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> Result<()> {
     skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");
     let provider = create_mock_responses_server_repeating_assistant("Saved answer").await;
     let codex_home = TempDir::new()?;
@@ -127,7 +128,15 @@ async fn thread_revert_can_keep_or_undo_native_shell_captures(undo: bool) -> Res
                 "printf 'prior edit' > {}",
                 shlex::try_quote(&prior_output.to_string_lossy())?
             );
-            let (exit, turn) = run_rewind_shell(&mut app, &thread_id, command).await?;
+            let (exit, turn) = run_rewind_shell_with_retained_edit(
+                &mut app,
+                &thread_id,
+                command,
+                &prior_output,
+                None,
+                Some(b"prior edit"),
+            )
+            .await?;
             assert_eq!(exit, 0);
             prior_shell_turn = turn;
         }
@@ -137,7 +146,15 @@ async fn thread_revert_can_keep_or_undo_native_shell_captures(undo: bool) -> Res
         "printf 'captured edit' > {}",
         shlex::try_quote(&output.to_string_lossy())?
     );
-    let (exit, captured_turn) = run_rewind_shell(&mut app, &thread_id, command).await?;
+    let (exit, captured_turn) = run_rewind_shell_with_retained_edit(
+        &mut app,
+        &thread_id,
+        command,
+        &output,
+        None,
+        Some(b"captured edit"),
+    )
+    .await?;
     assert_eq!(exit, 0);
     assert_eq!(std::fs::read_to_string(&output)?, "captured edit");
 
@@ -340,7 +357,15 @@ async fn thread_revert_can_keep_or_undo_native_shell_captures(undo: bool) -> Res
             "printf 'follow-up edit' > {}",
             shlex::try_quote(&output.to_string_lossy())?
         );
-        let (exit, shell_turn) = run_rewind_shell(&mut app, &thread_id, command).await?;
+        let (exit, shell_turn) = run_rewind_shell_with_retained_edit(
+            &mut app,
+            &thread_id,
+            command,
+            &output,
+            Some(b"captured edit"),
+            Some(b"follow-up edit"),
+        )
+        .await?;
         assert_eq!(exit, 0);
         let history_db = codex_state::open_thread_history_db(
             &codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
@@ -415,11 +440,23 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
             ..Default::default()
         })
         .await?;
-    for command in ["printf 'captured' > net-zero.txt", "rm net-zero.txt"] {
-        let (exit, _) = run_rewind_shell(&mut app, &thread.id, command.into()).await?;
+    let file = workspace.path().join("net-zero.txt");
+    let bytes = b"captured".as_slice();
+    for (command, before, after) in [
+        ("printf 'captured' > net-zero.txt", None, Some(bytes)),
+        ("rm net-zero.txt", Some(bytes), None),
+    ] {
+        let (exit, _) = run_rewind_shell_with_retained_edit(
+            &mut app,
+            &thread.id,
+            command.into(),
+            &file,
+            before,
+            after,
+        )
+        .await?;
         assert_eq!(exit, 0);
     }
-    let file = workspace.path().join("net-zero.txt");
     std::fs::write(&file, "recreated outside the captured commands")?;
 
     let before_turn_id = completed.turn.id;
@@ -475,133 +512,6 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
 }
 
 #[tokio::test]
-async fn thread_revert_ignores_retained_vcs_diagnostic_worktree_captures() -> Result<()> {
-    skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");
-    let provider = create_mock_responses_server_repeating_assistant("Saved answer").await;
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&provider.uri()).write(codex_home.path())?;
-    let workspace = TempDir::new()?;
-    let mut app = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build()
-        .await?;
-    initialize_experimental(&mut app).await?;
-    let ThreadStartResponse { thread, .. } = app
-        .request(|request_id| ClientRequest::ThreadStart {
-            request_id,
-            params: ThreadStartParams {
-                cwd: Some(workspace.path().display().to_string()),
-                ..Default::default()
-            },
-        })
-        .await?;
-    let completed = app
-        .start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: thread.id.clone(),
-            input: vec![UserInput::Text {
-                text: "Turn with retained worktree capture".into(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        })
-        .await?;
-    let before_turn_id = completed.turn.id;
-
-    // Seed a retained ShellWrite pure git-worktree capture (pre-PR-#101 or macOS).
-    let wt_file = workspace.path().join(".worktrees/task/checked.txt");
-    std::fs::create_dir_all(wt_file.parent().expect("parent"))?;
-    std::fs::write(&wt_file, "from worktree\n")?;
-    let capture_dir = codex_protocol::shell_environment::session_tmp_path(
-        ThreadId::from_string(&thread.id)?.into(),
-    )
-    .join("change-history");
-    let store = ChangeHistoryStore::open(&capture_dir)?;
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs() as i64;
-    let wt_record = store.record_change(
-        codex_change_history::ChangeMetadata {
-            thread_id: thread.id.clone(),
-            session_id: thread.id.clone(),
-            turn_id: before_turn_id.clone(),
-            call_id: "retained-wt-call".into(),
-            author: None,
-            source_kind: ChangeSourceKind::ShellWrite,
-            workspace_root: workspace.path().to_path_buf(),
-            created_at: now_secs + 60,
-            exit_code: Some(0),
-            summary: Some("git worktree add .worktrees/task -b task".into()),
-            claim_key: None,
-        },
-        vec![codex_change_history::PendingFileChange {
-            rel_path: ".worktrees/task/checked.txt".into(),
-            abs_path: wt_file.clone(),
-            moved_from: None,
-            before: codex_change_history::FileSnapshot::Missing,
-            after: codex_change_history::FileSnapshot::Present(b"from worktree\n".to_vec()),
-            coverage: codex_change_history::CoverageStatus::Complete,
-            scope: codex_change_history::ChangeScope::Workspace,
-        }],
-    )?;
-
-    // With only the retained worktree capture, rewind preview reports no edits to revert.
-    let wt_only_preview: ThreadRevertPreviewResponse = app
-        .request(|request_id| ClientRequest::ThreadRevertPreview {
-            request_id,
-            params: ThreadRevertPreviewParams {
-                thread_id: thread.id.clone(),
-                before_turn_id: before_turn_id.clone(),
-                before_item_id: None,
-            },
-        })
-        .await?;
-    assert!(wt_only_preview.change_ids.is_empty());
-    assert_eq!(
-        wt_only_preview.reason.as_deref(),
-        Some("No captured edits to revert")
-    );
-
-    // Add a real authored shell edit and verify rewind reverts only it while leaving the worktree file untouched.
-    let real_file = workspace.path().join("real-edit.txt");
-    let command = format!(
-        "printf 'real edit' > {}",
-        shlex::try_quote(&real_file.to_string_lossy())?
-    );
-    let (exit, _) = run_rewind_shell(&mut app, &thread.id, command).await?;
-    assert_eq!(exit, 0);
-    assert_eq!(std::fs::read_to_string(&real_file)?, "real edit");
-
-    let preview: ThreadRevertPreviewResponse = app
-        .request(|request_id| ClientRequest::ThreadRevertPreview {
-            request_id,
-            params: ThreadRevertPreviewParams {
-                thread_id: thread.id.clone(),
-                before_turn_id: before_turn_id.clone(),
-                before_item_id: None,
-            },
-        })
-        .await?;
-    assert_eq!(preview.reason, None);
-    assert_eq!(preview.change_ids.len(), 1);
-    assert_ne!(preview.change_ids[0], wt_record.id.as_str());
-
-    let _: ThreadRevertResponse = app
-        .request(|request_id| ClientRequest::ThreadRevert {
-            request_id,
-            params: ThreadRevertParams {
-                thread_id: thread.id,
-                before_turn_id,
-                before_item_id: None,
-                expected_change_ids: Some(preview.change_ids),
-            },
-        })
-        .await?;
-    assert!(!real_file.exists());
-    assert_eq!(std::fs::read_to_string(&wt_file)?, "from worktree\n");
-    Ok(())
-}
-
-#[tokio::test]
 async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_captures() -> Result<()> {
     skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");
     let provider = create_mock_responses_server_repeating_assistant("Saved answer").await;
@@ -653,12 +563,11 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             turn_id: before_turn_id.clone(),
             call_id: "retained-binary-only-call".into(),
             author: None,
-            source_kind: ChangeSourceKind::ShellWrite,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: now_secs + 60,
             exit_code: Some(0),
             summary: Some("sqlite runtime sidecar".into()),
-            claim_key: None,
         },
         vec![codex_change_history::PendingFileChange {
             rel_path: "logs.sqlite-shm".into(),
@@ -695,7 +604,15 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
         "printf 'real edit' > {}",
         shlex::try_quote(&real_file.to_string_lossy())?
     );
-    let (exit, _) = run_rewind_shell(&mut app, &thread.id, command).await?;
+    let (exit, _) = run_rewind_shell_with_retained_edit(
+        &mut app,
+        &thread.id,
+        command,
+        &real_file,
+        None,
+        Some(b"real edit"),
+    )
+    .await?;
     assert_eq!(exit, 0);
     assert_eq!(std::fs::read_to_string(&real_file)?, "real edit");
 
@@ -736,12 +653,11 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             turn_id: shell_record.metadata.turn_id.clone(),
             call_id: shell_record.metadata.call_id.clone(),
             author: None,
-            source_kind: ChangeSourceKind::ShellWrite,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: now_secs + 61,
             exit_code: Some(0),
             summary: Some("mixed workspace text and tmp binary".into()),
-            claim_key: Some("mixed-ephemeral-binary".into()),
         },
         vec![
             codex_change_history::PendingFileChange {
@@ -779,12 +695,11 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             turn_id: shell_record.metadata.turn_id.clone(),
             call_id: shell_record.metadata.call_id.clone(),
             author: None,
-            source_kind: ChangeSourceKind::ShellWrite,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: now_secs + 62,
             exit_code: Some(0),
             summary: Some("remove binary report".into()),
-            claim_key: Some("split-binary-delete".into()),
         },
         vec![codex_change_history::PendingFileChange {
             rel_path: "report".into(),
@@ -805,12 +720,11 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             turn_id: shell_record.metadata.turn_id.clone(),
             call_id: shell_record.metadata.call_id.clone(),
             author: None,
-            source_kind: ChangeSourceKind::ShellWrite,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: now_secs + 63,
             exit_code: Some(0),
             summary: Some("write text report".into()),
-            claim_key: Some("split-text-create".into()),
         },
         vec![codex_change_history::PendingFileChange {
             rel_path: "report".into(),
@@ -836,12 +750,11 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             turn_id: shell_record.metadata.turn_id.clone(),
             call_id: shell_record.metadata.call_id.clone(),
             author: None,
-            source_kind: ChangeSourceKind::ShellWrite,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: now_secs + 64,
             exit_code: Some(0),
             summary: Some("remove binary moved-report".into()),
-            claim_key: Some("rename-binary-delete".into()),
         },
         vec![codex_change_history::PendingFileChange {
             rel_path: "moved-report".into(),
@@ -867,7 +780,6 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             created_at: now_secs + 65,
             exit_code: Some(0),
             summary: Some("rename draft.txt to moved-report".into()),
-            claim_key: Some("rename-into-binary-path".into()),
         },
         vec![
             codex_change_history::PendingFileChange {
@@ -984,7 +896,7 @@ async fn run_rewind_shell(
     app: &mut TestAppServer,
     thread_id: &str,
     command: String,
-) -> Result<(i32, String)> {
+) -> Result<(i32, ItemCompletedNotification)> {
     let _: ThreadShellCommandResponse = app
         .request(|request_id| ClientRequest::ThreadShellCommand {
             request_id,
@@ -1030,7 +942,60 @@ async fn run_rewind_shell(
         }),
     )
     .await??;
-    Ok((exit_code, completed.turn_id))
+    Ok((exit_code, completed))
+}
+
+async fn run_rewind_shell_with_retained_edit(
+    app: &mut TestAppServer,
+    thread_id: &str,
+    command: String,
+    path: &std::path::Path,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+) -> Result<(i32, String)> {
+    let (exit, completed) = run_rewind_shell(app, thread_id, command.clone()).await?;
+    let workspace = path.parent().expect("fixture workspace");
+    let store = ChangeHistoryStore::open(
+        codex_protocol::shell_environment::session_tmp_path(
+            ThreadId::from_string(thread_id)?.into(),
+        )
+        .join("change-history"),
+    )?;
+    let snapshot = |bytes: Option<&[u8]>| {
+        bytes.map_or(FileSnapshot::Missing, |bytes| {
+            FileSnapshot::Present(bytes.to_vec())
+        })
+    };
+    store.record_change(
+        codex_change_history::ChangeMetadata {
+            thread_id: thread_id.to_owned(),
+            session_id: thread_id.to_owned(),
+            turn_id: completed.turn_id.clone(),
+            call_id: completed.item.id().to_owned(),
+            author: Some(codex_change_history::ChangeAuthor::Unattributed),
+            source_kind: ChangeSourceKind::MchangesApply,
+            workspace_root: workspace.to_owned(),
+            created_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs() as i64,
+            exit_code: Some(exit),
+            summary: Some(command),
+        },
+        vec![codex_change_history::PendingFileChange {
+            rel_path: path
+                .file_name()
+                .expect("fixture filename")
+                .to_string_lossy()
+                .into_owned(),
+            abs_path: path.to_owned(),
+            moved_from: None,
+            before: snapshot(before),
+            after: snapshot(after),
+            coverage: codex_change_history::CoverageStatus::Complete,
+            scope: codex_change_history::ChangeScope::Workspace,
+        }],
+    )?;
+    Ok((exit, completed.turn_id))
 }
 
 #[test_case::test_case(None; "default_paginated")]

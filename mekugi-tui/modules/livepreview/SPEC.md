@@ -2,22 +2,20 @@
 
 ## Requirements
 
-- Stream provisional live diffs while the agent writes stock patches and supported shell edits,
-  before host completion.
-- Allow preview code content to scroll independently while keeping file headers accessible.
-- Previews are strictly display-only: they never execute source, allocate change IDs, or establish
-  durable evidence.
+- Show provisional diffs when native patch input supplies hunks.
+- Allow preview content to scroll while keeping file headers accessible.
+- Previews are display-only: they do not execute source, allocate change
+  IDs or establish durable evidence.
 
 ## Current approach (replaceable)
 
-- Projects native code-mode input events with producible hunks (stock
-  `apply_patch`, literal `cat`/`tee` heredocs, and statically bounded Python/JS/TS file writes)
-  against bounded pre-edit baselines. Native change capture owns actual tool results; moves,
-  copies, removals, formatters, and binaries do not have predictive cards.
-- Buffers incomplete syntax statements/lines before revealing hunks, collapses large deletion
-  blocks to a hidden-line marker while following additions (keeping subsequent rows visible),
-  withdraws unprojectable completed patches, and holds each completed card for a brief settling
-  window (1.5s) before returning to the transcript.
-- Main displays previews for its admitted session family with source attribution; a selected child
-  shows only its own previews. State is bounded and attachment-local (not persisted on resume or
-  shown in replay), and `/live` toggles visibility without affecting capture.
+- Render patch updates from the runtime. A direct patch can stream as its
+  arguments arrive. A patch called from JavaScript appears when the tool
+  runs. Do not predict file writes from JavaScript or shell source, or read
+  the working file to fill in missing preview content.
+- Collapse large deletion blocks to a hidden-line marker while following
+  additions. Withdraw a completed patch with no displayable hunks and hold
+  completed cards for 1.5 seconds before returning to the transcript.
+- Main shows attributed previews for its session family; a selected child
+  shows its own. Preview state is bounded and local to the attachment, not
+  persisted on resume or shown in replay. Use `/live` to toggle visibility.

@@ -276,13 +276,6 @@
         "requireCustomProvider": {
           "description": "For the custom-only launcher, reject an effective OpenAI route.",
           "type": "boolean"
-        },
-        "trackingCommand": {
-          "description": "Optional launcher shell observer, appended after the caller's hooks.",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [

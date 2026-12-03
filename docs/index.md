@@ -22,7 +22,7 @@ documented by their code and tests rather than standalone specs.
   side questions, and cross-session delivery.
 - [Workspace composition](contracts/composition.md): Go workspace layout, descriptors, lifetimes,
   and import boundaries.
-- [Change evidence](contracts/change-evidence.md): passive capture authority, scope, and delivery.
+- [Change evidence](contracts/change-evidence.md): review and undo of retained edits.
 - [Record publication](contracts/record-publication.md): durability, retention, and cross-owner
   publication ordering.
 - [Responses transport](contracts/responses-transport.md): HTTP/WebSocket admission, projection,

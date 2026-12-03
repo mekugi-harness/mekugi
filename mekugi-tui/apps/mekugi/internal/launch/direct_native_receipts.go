@@ -80,19 +80,6 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		receipt.files = append(receipt.files, captured)
 		receipts[key] = receipt
 	}
-	for _, effect := range response.PathEffects {
-		origin := origins[effect.ChangeID]
-		if origin.ThreadID != thread || origin.ItemID == "" || !effect.valid() {
-			continue
-		}
-		key := nativeEditItem{thread, origin.TurnID, origin.ItemID}
-		receipt := receipts[key]
-		receipt.paths = append(receipt.paths, nativeCapturedPath{
-			directPathEffect: effect, workspace: cmp.Or(origin.Workspace, response.Workspace, workspace),
-			source: origin.SourceLabel,
-		})
-		receipts[key] = receipt
-	}
 	for key, receipt := range receipts {
 		slices.SortStableFunc(receipt.files, func(a, b nativeCapturedFile) int {
 			return cmp.Compare(a.chunk.CaptureOrder, b.chunk.CaptureOrder)
@@ -116,7 +103,7 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		}
 		receipt := receipts[key]
 		c.editReceipts[key] = receipt
-		if len(receipt.files)+len(receipt.paths) != 0 {
+		if len(receipt.files) != 0 {
 			rec.entry.Revision++
 			changed = true
 		}

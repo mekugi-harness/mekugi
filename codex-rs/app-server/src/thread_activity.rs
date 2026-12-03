@@ -9,7 +9,7 @@ use codex_app_server_protocol::ThreadActivityUpdatedNotification;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_core::CodexThread;
 use codex_protocol::ThreadId;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Weak;
 
 const MAX_LABEL_BYTES: usize = 160;
 
@@ -17,16 +17,11 @@ const MAX_LABEL_BYTES: usize = 160;
 pub(crate) struct FamilyActivity {
     thread: Weak<CodexThread>,
     thread_id: ThreadId,
-    pending_patch: Arc<Mutex<Option<String>>>,
 }
 
 impl FamilyActivity {
     pub(crate) fn new(thread: Weak<CodexThread>, thread_id: ThreadId) -> Self {
-        Self {
-            thread,
-            thread_id,
-            pending_patch: Arc::default(),
-        }
+        Self { thread, thread_id }
     }
 
     pub(crate) async fn publish(
@@ -39,7 +34,6 @@ impl FamilyActivity {
                 let Some(action) = action(&n.item.payload, &self.thread) else {
                     return;
                 };
-                *self.pending_patch.lock().expect("activity patch") = None;
                 Some(action)
             }
             ServerNotification::ItemCompleted(n) => {
@@ -48,21 +42,11 @@ impl FamilyActivity {
                 };
                 Some(action)
             }
-            ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => {
-                *self.pending_patch.lock().expect("activity patch") = None;
-                None
-            }
+            ServerNotification::TurnStarted(_) | ServerNotification::TurnCompleted(_) => None,
             ServerNotification::FileChangePatchUpdated(n) if !n.changes.is_empty() => {
-                *self.pending_patch.lock().expect("activity patch") = Some(n.item_id.clone());
                 Some("Preparing edits".to_owned())
             }
             ServerNotification::CodeModeInputDelta(n) if n.offset == 0 => {
-                // One delta may already have produced a more specific edit label.
-                let mut pending_patch = self.pending_patch.lock().expect("activity patch");
-                if pending_patch.as_deref() == Some(n.call_id.as_str()) {
-                    return;
-                }
-                *pending_patch = None;
                 Some("Preparing a tool call".to_owned())
             }
             _ => return,
@@ -70,21 +54,16 @@ impl FamilyActivity {
         let Some(thread) = self.thread.upgrade() else {
             return;
         };
-        let edits_settled = matches!(notification, ServerNotification::ItemCompleted(n)
-            if matches!(n.item.payload, ThreadItemPayload::CommandExecution { .. } | ThreadItemPayload::FileChange { .. }))
-            && thread.take_published_capture();
         let root = thread.agent_root_id();
         let update = ThreadActivityUpdatedNotification {
             root_thread_id: root.to_string(),
             thread_id: self.thread_id.to_string(),
             activity: action,
-            edits_settled,
         };
         if !thread
             .thread_extension_data()
             .insert_if(update.clone(), |previous| {
-                edits_settled
-                    || previous.and_then(|n| n.activity.as_ref()) != update.activity.as_ref()
+                previous.and_then(|n| n.activity.as_ref()) != update.activity.as_ref()
             })
         {
             return;

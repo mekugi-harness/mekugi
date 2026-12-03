@@ -186,7 +186,7 @@ func (m *mockNativeAppServer) handleCall(method string, params jsontext.Value) a
 			"changes": []map[string]any{
 				{"changeId": "amber1", "sequence": 1, "threadId": "thr-main",
 					"authorThreadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command",
-					"sourceKind": "ShellWrite", "sourceLabel": "Shell", "workspace": "/tmp/ws"},
+					"sourceKind": "MchangesApply", "sourceLabel": "mchanges apply", "workspace": "/tmp/ws"},
 			},
 			"files": []map[string]any{
 				{"path": "main.go", "absolutePath": "/tmp/ws/main.go", "changeIds": []string{"amber1"},
@@ -415,7 +415,7 @@ func TestDirectNativeConnectionEndToEnd(t *testing.T) {
 	}
 	file := initial.Frame.Review.Unfiltered[initial.Frame.Review.Files[0].Key()]
 	if len(file.Origins) != 1 || file.Origins[0].Caller != "/root" ||
-		file.Origins[0].Change != "amber1" || file.Origins[0].Source != "Shell" {
+		file.Origins[0].Change != "amber1" || file.Origins[0].Source != "mchanges apply" {
 		t.Fatalf("unexpected saved change provenance: %+v", file.Origins)
 	}
 	if counts := file.NetCounts(); counts.Added != 2 || counts.Removed != 1 {
@@ -1731,7 +1731,7 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 		if p.ThreadID != "thr-main" || !p.IncludeExternal || !p.IncludeEphemeral {
 			return map[string]any{}
 		}
-		origin := map[string]any{"changeId": "amber1", "sequence": 1, "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "Shell", "workspace": "/tmp/ws"}
+		origin := map[string]any{"changeId": "amber1", "sequence": 1, "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "mchanges apply", "workspace": "/tmp/ws"}
 		paths := []string{"/tmp/ws/main.go", "/external/note.txt", "/tmp/scratch.txt"}
 		scopes := []string{"workspace", "external", "ephemeral"}
 		var files []map[string]any
@@ -1825,7 +1825,7 @@ func TestDirectNativeEditReceiptWithUnavailableSavedDiff(t *testing.T) {
 			return mockRPCError("saved diff exceeds the terminal renderer's source limit")
 		}
 		return map[string]any{
-			"changes": []map[string]any{{"changeId": "amber1", "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "User shell", "workspace": "/tmp/ws"}},
+			"changes": []map[string]any{{"changeId": "amber1", "threadId": "thr-main", "turnId": "turn-1", "itemId": "captured-command", "sourceLabel": "mchanges apply", "workspace": "/tmp/ws"}},
 			"files":   []map[string]any{{"path": "main.go", "status": "D", "changeIds": []string{"amber1"}, "deletions": 1}},
 		}
 	}

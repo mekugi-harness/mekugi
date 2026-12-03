@@ -90,7 +90,6 @@ impl Fixture {
                     created_at: 1_700_000_000,
                     exit_code: Some(0),
                     summary: summary.map(str::to_string),
-                    claim_key: None,
                 },
                 files,
             )
@@ -158,6 +157,57 @@ fn list_summary_diff_history_and_path_scoped_revert_apply() {
     let corrupt_out = f.run(&["amber1"]);
     assert_eq!(corrupt_out.exit_code, 1);
     assert!(corrupt_out.stderr.contains("missing change evidence"));
+}
+
+#[test]
+fn mixed_index_keeps_readable_records_and_does_not_reuse_retired_ids() {
+    let f = Fixture::new();
+    let record = f.record(
+        "thread-1",
+        "call-1",
+        None,
+        ChangeSourceKind::MchangesApply,
+        None,
+        vec![f.file("keep.txt", None, Some(b"keep\n"))],
+    );
+    let path = f.store_dir.join("index.json");
+    let mut index: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let entries = index["entries"].as_array_mut().unwrap();
+    for (i, source) in ["shell_write", "user_shell", "vcs_diagnostic"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut retired = entries[0].clone();
+        retired["source_kind"] = source.into();
+        retired["id"] = format!("amber{}", i + 2).into();
+        retired["sequence"] = (i + 2).into();
+        entries.push(retired);
+    }
+    index["next_sequence"] = 5.into();
+    index["stream_next"][record.id.stream()] = 5.into();
+    fs::write(&path, serde_json::to_vec(&index).unwrap()).unwrap();
+
+    let list = f.run(&["--list"]);
+    assert_eq!(list.exit_code, 0, "{}", list.stderr);
+    assert_eq!(list.stdout.lines().count(), 1);
+    let read = f.run(&["amber1..4"]);
+    assert_eq!(read.exit_code, 1);
+    assert!(read.stdout.contains("+keep"));
+    for id in ["amber2", "amber3", "amber4"] {
+        assert!(
+            read.stderr.contains(&format!("unknown change ID `{id}`")),
+            "{}",
+            read.stderr
+        );
+    }
+    fs::write(f.ws.join("keep.txt"), b"keep\n").unwrap();
+    let undo = f.run(&["revert", "--thread", "thread-1", record.id.as_str()]);
+    assert_eq!(undo.exit_code, 0, "{}", undo.stderr);
+    assert!(!f.ws.join("keep.txt").exists());
+    let entries = f.store.list_entries().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].id.as_str(), "amber5");
+    assert_eq!(entries[1].sequence, 5);
 }
 
 #[test]
@@ -336,7 +386,7 @@ fn range_summary_omits_reverted_files_and_flags_external_write_gaps() {
         "thread-1",
         "c2",
         None,
-        ChangeSourceKind::VcsDiagnostic,
+        ChangeSourceKind::MchangesRevert,
         None,
         vec![f.file("restored.rs", Some(b"dirty\n"), Some(b"orig\n"))],
     );
@@ -348,14 +398,6 @@ fn range_summary_omits_reverted_files_and_flags_external_write_gaps() {
         None,
         vec![f.file("gap.rs", Some(b"g1-external\n"), Some(b"g2\n"))],
     );
-
-    let list_default = f.run(&["--list"]);
-    assert_eq!(list_default.exit_code, 0);
-    assert!(!list_default.stdout.contains("amber2"));
-
-    let list_history = f.run(&["--list", "--history"]);
-    assert_eq!(list_history.exit_code, 0);
-    assert!(list_history.stdout.contains("amber2\tvcs_diagnostic"));
 
     let sum = f.run(&["amber1..amber3", "--summary"]);
     assert_eq!(sum.exit_code, 0, "stderr: {}", sum.stderr);
@@ -375,7 +417,7 @@ fn mchanges_hides_ephemeral_and_unattributed_from_agent_views_but_allows_explici
         Some(ChangeAuthor::Agent {
             thread_id: "agent-a".into(),
         }),
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![
             f.file("app.rs", None, Some(b"fn main() {}\n")),
@@ -386,7 +428,7 @@ fn mchanges_hides_ephemeral_and_unattributed_from_agent_views_but_allows_explici
         "agent-a",
         "c2",
         None,
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![f.ephemeral("/tmp/only.txt", b"ephemeral\n")],
     );
@@ -394,7 +436,7 @@ fn mchanges_hides_ephemeral_and_unattributed_from_agent_views_but_allows_explici
         "",
         "c3",
         Some(ChangeAuthor::Unattributed),
-        ChangeSourceKind::UserShell,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![f.file("manual.txt", None, Some(b"by-user\n"))],
     );
@@ -427,7 +469,7 @@ fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() 
         "agent-a",
         "c1",
         None,
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         Some("sqlite"),
         vec![f.file("state.sqlite-shm", None, Some(b"\x00\x01binary"))],
     );
@@ -435,7 +477,7 @@ fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() 
         "agent-a",
         "c2",
         None,
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         Some("edit"),
         vec![
             f.file(
@@ -463,114 +505,4 @@ fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() 
             );
         }
     }
-}
-
-#[test]
-fn mchanges_filters_retained_vcs_diagnostic_worktree_captures_consistently() {
-    let f = Fixture::new();
-    let real = f.record(
-        "agent-a",
-        "c1",
-        None,
-        ChangeSourceKind::ApplyPatch,
-        Some("edit"),
-        vec![f.file("real.rs", None, Some(b"fn real() {}\n"))],
-    );
-    let retained_wt = f.record(
-        "agent-a",
-        "c2",
-        None,
-        ChangeSourceKind::ShellWrite,
-        Some("git worktree add .worktrees/task -b task"),
-        vec![f.file(".worktrees/task/checked.rs", None, Some(b"fn wt() {}\n"))],
-    );
-    let mixed = f.record(
-        "agent-a",
-        "c3",
-        None,
-        ChangeSourceKind::ShellWrite,
-        Some("git worktree add .worktrees/task2 -b task2 && echo hi > mixed.rs"),
-        vec![f.file("mixed.rs", None, Some(b"hi\n"))],
-    );
-    let native_vcs = f.record(
-        "agent-a",
-        "c4",
-        None,
-        ChangeSourceKind::VcsDiagnostic,
-        Some("git checkout -- restored.rs"),
-        vec![f.file("restored.rs", None, Some(b"restored\n"))],
-    );
-    let user_wt = f.record(
-        "",
-        "c5",
-        Some(ChangeAuthor::Unattributed),
-        ChangeSourceKind::UserShell,
-        Some("git worktree remove --force .worktrees/task"),
-        vec![f.file(".worktrees/task/removed.rs", None, Some(b"bye\n"))],
-    );
-
-    let list = f.run(&["--list"]);
-    assert_eq!(list.exit_code, 0);
-    for shown in [&real.id, &mixed.id] {
-        assert!(list.stdout.contains(shown.as_str()), "{}", list.stdout);
-    }
-    for hidden in [&retained_wt.id, &native_vcs.id, &user_wt.id] {
-        assert!(!list.stdout.contains(hidden.as_str()), "{}", list.stdout);
-    }
-
-    assert_eq!(
-        f.run(&["--list", retained_wt.id.as_str()]).stdout,
-        "No captured changes.\n"
-    );
-    assert_eq!(
-        f.run(&["--list", native_vcs.id.as_str()]).stdout,
-        "No captured changes.\n"
-    );
-
-    let list_hist = f.run(&["--list", "--history"]);
-    assert_eq!(list_hist.exit_code, 0);
-    for id in [
-        &real.id,
-        &retained_wt.id,
-        &mixed.id,
-        &native_vcs.id,
-        &user_wt.id,
-    ] {
-        assert!(
-            list_hist.stdout.contains(id.as_str()),
-            "{}",
-            list_hist.stdout
-        );
-    }
-    assert!(
-        f.run(&["--list", "--history", retained_wt.id.as_str()])
-            .stdout
-            .contains(retained_wt.id.as_str())
-    );
-
-    for cmd in [&[][..], &["--summary"]] {
-        let out = f.run(cmd);
-        assert_eq!(out.exit_code, 0, "cmd={cmd:?} stderr={}", out.stderr);
-        assert!(
-            out.stdout.contains("real.rs") && out.stdout.contains("mixed.rs"),
-            "{}",
-            out.stdout
-        );
-        for hidden in ["checked.rs", "restored.rs", "removed.rs"] {
-            assert!(!out.stdout.contains(hidden), "{}", out.stdout);
-        }
-    }
-
-    let hist = f.run(&["--history"]);
-    assert_eq!(hist.exit_code, 0);
-    for id in [&retained_wt.id, &native_vcs.id, &user_wt.id] {
-        assert!(hist.stdout.contains(id.as_str()), "{}", hist.stdout);
-    }
-    let explicit_summary = f.run(&[retained_wt.id.as_str(), "--summary"]);
-    assert_eq!(explicit_summary.exit_code, 0);
-    assert!(
-        explicit_summary
-            .stdout
-            .contains(".worktrees/task/checked.rs")
-    );
 }

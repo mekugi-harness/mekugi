@@ -321,7 +321,6 @@ func TestLiveDiffNewFileRegionsStayCompact(t *testing.T) {
 	for _, i := range []int{0, 312, 335, 339} {
 		rows[i] = ""
 	}
-	// Retained creation captures still render, although stock apply_patch also edits existing files.
 	path := filepath.Join(workspace, "review_highlight_test.txt")
 	initial := presentation.Chunk{
 		Key: "create", Review: diffmodel.ReviewFile{

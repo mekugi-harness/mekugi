@@ -168,7 +168,6 @@ impl ChangeHistoryStore {
                     created_at,
                     exit_code: Some(0),
                     summary: Some(format!("mchanges {verb} {id_list}")),
-                    claim_key: None,
                 },
                 pending_files,
             )

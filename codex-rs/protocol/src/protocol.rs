@@ -1770,17 +1770,6 @@ pub enum EventMsg {
     /// Incremental chunk of output from a running command.
     ExecCommandOutputDelta(ExecCommandOutputDeltaEvent),
 
-    /// Best-effort, live-only observed changes for a running shell command.
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    ExecCommandChangesUpdated {
-        call_id: String,
-        source: ExecCommandSource,
-        command: String,
-        changes: Vec<crate::items::FileUpdateChange>,
-    },
-
     /// Terminal interaction for an in-progress command (stdin sent and stdout observed).
     TerminalInteraction(TerminalInteractionEvent),
 
@@ -1856,7 +1845,7 @@ pub enum EventMsg {
     /// Latest model-generated structured changes for an `apply_patch` call.
     PatchApplyUpdated(PatchApplyUpdatedEvent),
 
-    /// Provisional JavaScript input for client-side edit previews.
+    /// Provisional JavaScript input for a tool call.
     CodeModeInputDelta(CodeModeInputDeltaEvent),
 
     /// Notification that a patch application has finished.

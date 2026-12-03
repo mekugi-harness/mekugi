@@ -27,7 +27,6 @@ use crate::model::FileChangeKind;
 use crate::model::FileEvidence;
 use crate::model::FileSnapshot;
 use crate::model::FileState;
-use crate::model::PathEffect;
 use crate::model::PendingFileChange;
 
 const BLOBS_DIR: &str = "blobs";
@@ -43,10 +42,39 @@ struct StoreIndex {
     thread_streams: BTreeMap<String, String>,
     /// Maps `stream_name -> next_number` (1-based).
     stream_next: BTreeMap<String, u64>,
-    /// Maps `claim_key -> ChangeId` to prevent double-counting overlapping patch/shell writes.
-    claimed: BTreeMap<String, ChangeId>,
     /// Ordered list of published change entries.
+    #[serde(deserialize_with = "read_entries")]
     entries: Vec<ChangeIndexEntry>,
+}
+
+// Read mixed indexes without reusing retired IDs or accepting malformed current entries.
+fn read_entries<'de, D>(deserializer: D) -> Result<Vec<ChangeIndexEntry>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    enum RetiredSource {
+        #[serde(rename = "shell_write", alias = "user_shell", alias = "vcs_diagnostic")]
+        Capture,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StoredEntry {
+        Current(ChangeIndexEntry),
+        Retired {
+            #[serde(rename = "source_kind")]
+            _source: RetiredSource,
+        },
+    }
+
+    Ok(Vec::<StoredEntry>::deserialize(deserializer)?
+        .into_iter()
+        .filter_map(|entry| match entry {
+            StoredEntry::Current(entry) => Some(entry),
+            StoredEntry::Retired { .. } => None,
+        })
+        .collect())
 }
 
 impl StoreIndex {
@@ -56,7 +84,6 @@ impl StoreIndex {
             next_sequence: 1,
             thread_streams: BTreeMap::new(),
             stream_next: BTreeMap::new(),
-            claimed: BTreeMap::new(),
             entries: Vec::new(),
         }
     }
@@ -110,36 +137,15 @@ impl ChangeHistoryStore {
 
     /// Persist all file baselines/snapshots and publish a new [`ChangeRecord`].
     ///
-    /// If `metadata.claim_key` (or the default `(thread_id, call_id)` key when
-    /// `call_id` is non-empty) has already been published, returns the existing
-    /// record without double-counting.
-    ///
     /// Persist-before-publish: if any blob or record write fails, `index.json`
     /// is untouched and the error is returned explicitly.
     pub fn record_change(
         &self,
-        metadata: ChangeMetadata,
-        pending_files: Vec<PendingFileChange>,
-    ) -> Result<ChangeRecord, ChangeHistoryError> {
-        self.record_change_with_effects(metadata, pending_files, Vec::new())
-    }
-
-    /// Atomically publish file evidence and the command's structural receipts.
-    pub fn record_change_with_effects(
-        &self,
         mut metadata: ChangeMetadata,
         pending_files: Vec<PendingFileChange>,
-        path_effects: Vec<PathEffect>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
         let _lock = self.acquire_exclusive_lock()?;
         let mut index = self.read_index_locked()?;
-
-        let effective_claim = effective_claim_key(&metadata);
-        if let Some(claim_key) = &effective_claim
-            && let Some(existing_id) = index.claimed.get(claim_key).cloned()
-        {
-            return self.read_record_unlocked(&existing_id);
-        }
 
         // Step 1: Persist all immutable before/after blobs BEFORE allocating or publishing.
         let mut files = Vec::with_capacity(pending_files.len());
@@ -193,7 +199,6 @@ impl ChangeHistoryStore {
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok()),
             metadata,
             files,
-            path_effects,
         };
 
         // Step 3: Atomically persist the immutable record file BEFORE updating index.json.
@@ -205,20 +210,13 @@ impl ChangeHistoryStore {
         // Step 4: Update and atomically publish index.json.
         index.stream_next.insert(stream, next_num + 1);
         index.next_sequence = sequence + 1;
-        if let Some(claim_key) = effective_claim {
-            index.claimed.insert(claim_key, id.clone());
-        }
         let file_paths = record.files.iter().map(|f| f.rel_path.clone()).collect();
         let has_incomplete_coverage = record.files.iter().any(|f| !f.coverage.is_complete());
-        let ephemeral_only = (!record.files.is_empty() || !record.path_effects.is_empty())
+        let ephemeral_only = !record.files.is_empty()
             && record
                 .files
                 .iter()
-                .all(|f| f.scope == ChangeScope::Ephemeral)
-            && record
-                .path_effects
-                .iter()
-                .all(|e| e.scope == ChangeScope::Ephemeral);
+                .all(|file| file.scope == ChangeScope::Ephemeral);
         index.entries.push(ChangeIndexEntry {
             id,
             sequence,
@@ -495,18 +493,6 @@ impl ChangeHistoryStore {
     fn record_path(&self, id: &ChangeId) -> PathBuf {
         self.root.join(RECORDS_DIR).join(format!("{id}.json"))
     }
-}
-
-fn effective_claim_key(metadata: &ChangeMetadata) -> Option<String> {
-    if let Some(claim) = &metadata.claim_key
-        && !claim.is_empty()
-    {
-        return Some(claim.clone());
-    }
-    if !metadata.call_id.is_empty() {
-        return Some(format!("call:{}:{}", metadata.thread_id, metadata.call_id));
-    }
-    None
 }
 
 fn classify_change_kind(

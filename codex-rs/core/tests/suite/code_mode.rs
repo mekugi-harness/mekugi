@@ -7412,7 +7412,11 @@ async fn code_mode_can_apply_patch_via_nested_tool() -> Result<()> {
         ),
         text_item(&items, /*index*/ 0),
     );
-    assert_eq!(text_item(&items, /*index*/ 1), "{}");
+    let result: serde_json::Value = serde_json::from_str(text_item(&items, /*index*/ 1))?;
+    let output = result["output"].as_str().expect("native patch output");
+    assert!(output.contains("Success. Updated the following files:"));
+    assert!(output.contains(&format!("A {file_name}")));
+    assert_eq!(result, serde_json::json!({ "output": output }));
 
     let file_path = test.cwd_path().join(file_name);
     assert_eq!(fs::read_to_string(&file_path)?, "hello from code_mode\n");

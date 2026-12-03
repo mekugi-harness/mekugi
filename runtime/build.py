@@ -476,7 +476,6 @@ def main():
     env.update(resolve_codex_v8_cargo_env(spec, cache_root=v8_cache_root))
     if args.action in {"check", "test", "nextest", "clippy"}:
         env.pop("BASH_ENV", None)
-        env.pop("MEKUGI_EXEC_TRACK", None)
         # Match the fork's test runner: large async test futures need this stack.
         env.setdefault("RUST_MIN_STACK", "8388608")
         if not env.get("CI"):

@@ -271,13 +271,6 @@ jobs:
             context_sources::tests mekugi_guidance::tests
           bash .github/scripts/native-cargo.sh test -- -p codex-core --test all -- \
             suite::code_mode_model_messages::first_request_guidance_snapshot --exact
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            # Exercise observation with instrumentable tools; stock tools stay protected.
-            brew list --versions bash >/dev/null || brew install bash
-            brew list --versions git >/dev/null || brew install git
-            PATH="$(brew --prefix git)/bin:$PATH" \
-              bash .github/scripts/native-cargo.sh test -- -p codex-exec-track --lib --test git_provenance
-          fi
           printf '%s\n' "${{ steps.native_key.outputs.tests }}" > "$RUNNER_TEMP/native-tests-passed"
       - &native_receipt
         name: Upload native test receipt

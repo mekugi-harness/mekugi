@@ -206,15 +206,6 @@ fn unified_exec_output_schema() -> Value {
             "output": {
                 "type": "string",
                 "description": "Command output text, possibly truncated."
-            },
-            "change_id": {
-                "type": "string",
-                "description": "Durable change-history ID allocated when the command persisted file edits."
-            },
-            "capture_incomplete": {
-                "type": "array",
-                "items": { "type": "string" },
-                "description": "Incomplete capture coverage warnings (grouped when multiple files share a reason), when any."
             }
         },
         "required": ["wall_time_seconds", "output"],
