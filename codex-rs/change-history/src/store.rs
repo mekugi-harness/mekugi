@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::fs;
 use std::fs::File;
 use std::fs::OpenOptions;
+use std::io;
+use std::io::Read;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -23,6 +26,7 @@ use crate::model::ChangeIndexEntry;
 use crate::model::ChangeMetadata;
 use crate::model::ChangeRecord;
 use crate::model::ChangeScope;
+use crate::model::EntryKind;
 use crate::model::FileChangeKind;
 use crate::model::FileEvidence;
 use crate::model::FileSnapshot;
@@ -127,11 +131,23 @@ impl ChangeHistoryStore {
     /// Open an existing store without creating missing directories.
     pub fn open_existing(root: impl Into<PathBuf>) -> Result<Self, ChangeHistoryError> {
         let root = root.into();
-        if !root.is_dir() {
-            return Err(ChangeHistoryError::Storage(format!(
-                "change-history store does not exist: {}",
-                root.display()
-            )));
+        match fs::metadata(&root) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(err) if missing_entry(&root, &err) => {
+                return Err(ChangeHistoryError::MissingStore(root));
+            }
+            Ok(_) => {
+                return Err(ChangeHistoryError::Storage(format!(
+                    "not a directory: {}",
+                    root.display()
+                )));
+            }
+            Err(err) => {
+                return Err(ChangeHistoryError::Storage(format!(
+                    "inspect store {}: {err}",
+                    root.display()
+                )));
+            }
         }
         Ok(Self { root })
     }
@@ -146,31 +162,103 @@ impl ChangeHistoryStore {
     /// is untouched and the error is returned explicitly.
     pub fn record_change(
         &self,
-        mut metadata: ChangeMetadata,
+        metadata: ChangeMetadata,
         pending_files: Vec<PendingFileChange>,
+    ) -> Result<ChangeRecord, ChangeHistoryError> {
+        self.publish(metadata, None, None, || {
+            let mut files = Vec::with_capacity(pending_files.len());
+            for pending in pending_files {
+                let before = self.persist_snapshot(&pending.before)?;
+                let after = self.persist_snapshot(&pending.after)?;
+                let kind = match &pending.moved_from {
+                    Some(from) => FileChangeKind::Move { from: from.clone() },
+                    None => FileChangeKind::from_endpoints(&before, &after),
+                };
+                files.push(FileEvidence {
+                    rel_path: pending.rel_path,
+                    abs_path: pending.abs_path,
+                    moved_from: pending.moved_from,
+                    kind,
+                    before,
+                    after,
+                    coverage: pending.coverage,
+                    scope: pending.scope,
+                });
+            }
+            Ok(files)
+        })
+    }
+
+    /// Stage the raw bytes of one endpoint without retaining them in memory.
+    /// Symlinks carry their target bytes, directories carry an empty stream.
+    /// Staging alone does not allocate or publish a change ID.
+    pub fn stage_blob(
+        &self,
+        mut reader: impl Read,
+        entry: EntryKind,
+    ) -> Result<FileState, ChangeHistoryError> {
+        let mut writer = self.blob_writer(entry)?;
+        io::copy(&mut reader, &mut writer)
+            .map_err(|err| ChangeHistoryError::Storage(format!("stage blob: {err}")))?;
+        writer.finish()
+    }
+
+    /// Begin a staged endpoint from a producer that delivers chunks by writing.
+    pub fn blob_writer(&self, entry: EntryKind) -> Result<StagedBlobWriter, ChangeHistoryError> {
+        let blobs = self.root.join(BLOBS_DIR);
+        let tmp = tempfile::NamedTempFile::new_in(&blobs).map_err(|err| {
+            ChangeHistoryError::Storage(format!("stage blob in {}: {err}", blobs.display()))
+        })?;
+        Ok(StagedBlobWriter {
+            entry,
+            writer: BlobWriter::new(tmp),
+        })
+    }
+
+    /// Verify staged endpoints in this store before publishing their operation.
+    /// Staging and verification do not hold the index lock or block another reader.
+    pub fn record_evidence(
+        &self,
+        metadata: ChangeMetadata,
+        files: Vec<FileEvidence>,
+        started_at_ms: Option<i64>,
+        incomplete: Option<String>,
+    ) -> Result<ChangeRecord, ChangeHistoryError> {
+        let mut verified = HashSet::new();
+        for file in &files {
+            for state in [&file.before, &file.after] {
+                if let Some(blob) = state.blob() {
+                    validate_entry_length(state.entry_kind(), blob.1)?;
+                    if verified.insert(blob) {
+                        self.copy_verified_blob(&metadata.call_id, blob, io::sink())?;
+                    }
+                } else if matches!(state, FileState::Unknown)
+                    && file.coverage.is_complete()
+                    && incomplete.is_none()
+                {
+                    return Err(ChangeHistoryError::Storage(format!(
+                        "unknown endpoint with complete coverage: {}",
+                        file.abs_path.display()
+                    )));
+                }
+            }
+        }
+        self.publish(metadata, started_at_ms, incomplete, || Ok(files))
+    }
+
+    fn publish(
+        &self,
+        mut metadata: ChangeMetadata,
+        started_at_ms: Option<i64>,
+        incomplete: Option<String>,
+        prepare_files: impl FnOnce() -> Result<Vec<FileEvidence>, ChangeHistoryError>,
     ) -> Result<ChangeRecord, ChangeHistoryError> {
         let _lock = self.acquire_exclusive_lock()?;
         let mut index = self.read_index_locked()?;
 
-        // Step 1: Persist all immutable before/after blobs BEFORE allocating or publishing.
-        let mut files = Vec::with_capacity(pending_files.len());
-        for pending in pending_files {
-            let before = self.persist_snapshot(&pending.before)?;
-            let after = self.persist_snapshot(&pending.after)?;
-            let kind = classify_change_kind(&pending.moved_from, &before, &after);
-            files.push(FileEvidence {
-                rel_path: pending.rel_path,
-                abs_path: pending.abs_path,
-                moved_from: pending.moved_from,
-                kind,
-                before,
-                after,
-                coverage: pending.coverage,
-                scope: pending.scope,
-            });
-        }
+        let files = prepare_files()?;
 
-        // Step 2: Allocate stream and monotonic ChangeId in memory.
+        // Allocate stream and monotonic ChangeId in memory.
         let author = metadata.effective_author();
         let (stream, next_num, id) = if author.is_unattributed() {
             metadata.author = Some(ChangeAuthor::Unattributed);
@@ -198,25 +286,28 @@ impl ChangeHistoryStore {
             schema_version: CURRENT_SCHEMA_VERSION,
             id: id.clone(),
             sequence,
+            started_at_ms,
             recorded_at_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .ok()
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok()),
             metadata,
             files,
+            incomplete,
         };
 
-        // Step 3: Atomically persist the immutable record file BEFORE updating index.json.
+        // Atomically persist the immutable record file BEFORE updating index.json.
         let record_path = self.record_path(&id);
         let record_bytes = serde_json::to_vec_pretty(&record)
             .map_err(|err| ChangeHistoryError::Storage(format!("serialize record {id}: {err}")))?;
         atomic_write(&record_path, &record_bytes)?;
 
-        // Step 4: Update and atomically publish index.json.
+        // Update and atomically publish index.json.
         index.stream_next.insert(stream, next_num + 1);
         index.next_sequence = sequence + 1;
         let file_paths = record.files.iter().map(|f| f.rel_path.clone()).collect();
-        let has_incomplete_coverage = record.files.iter().any(|f| !f.coverage.is_complete());
+        let has_incomplete_coverage =
+            record.incomplete.is_some() || record.files.iter().any(|f| !f.coverage.is_complete());
         let ephemeral_only = !record.files.is_empty()
             && record
                 .files
@@ -337,68 +428,89 @@ impl ChangeHistoryStore {
         record_id: &ChangeId,
         state: &FileState,
     ) -> Result<FileSnapshot, ChangeHistoryError> {
-        match state {
-            FileState::Missing => Ok(FileSnapshot::Missing),
-            FileState::Present {
-                blob_hash,
-                byte_len,
-                ..
-            } => {
-                let bytes = self.read_blob_verified(record_id, blob_hash)?;
-                if bytes.len() as u64 != *byte_len {
-                    return Err(ChangeHistoryError::CorruptEvidence {
-                        id: record_id.to_string(),
-                        detail: format!(
-                            "blob {blob_hash} length mismatch (expected {byte_len}, got {})",
-                            bytes.len()
-                        ),
-                    });
-                }
-                Ok(FileSnapshot::Present(bytes))
-            }
+        if matches!(state, FileState::Missing) {
+            return Ok(FileSnapshot::Missing);
         }
+        let mut bytes = Vec::new();
+        self.copy_file_state(record_id, state, &mut bytes)?;
+        Ok(FileSnapshot::Present(bytes))
     }
 
-    fn read_blob_verified(
+    /// Copy a present endpoint and verify its length and SHA-256 in bounded memory.
+    /// A failure can follow writes. Restore into a temporary destination and only
+    /// install it after success. Neither unknown nor absent endpoints carry bytes.
+    pub fn copy_file_state(
         &self,
         record_id: &ChangeId,
-        blob_hash: &str,
-    ) -> Result<Vec<u8>, ChangeHistoryError> {
-        if !is_valid_sha256_hex(blob_hash) {
-            return Err(ChangeHistoryError::CorruptEvidence {
+        state: &FileState,
+        destination: impl Write,
+    ) -> Result<(), ChangeHistoryError> {
+        let blob = state
+            .blob()
+            .ok_or_else(|| ChangeHistoryError::MissingEvidence {
                 id: record_id.to_string(),
-                detail: format!("invalid blob hash `{blob_hash}`"),
-            });
+                detail: "endpoint has no retained content".into(),
+            })?;
+        self.copy_verified_blob(record_id.as_str(), blob, destination)
+    }
+
+    fn copy_verified_blob(
+        &self,
+        id: &str,
+        (blob_hash, byte_len, is_binary): (&str, u64, bool),
+        destination: impl Write,
+    ) -> Result<(), ChangeHistoryError> {
+        let corrupt = |detail| ChangeHistoryError::CorruptEvidence {
+            id: id.to_string(),
+            detail,
+        };
+        if !is_valid_sha256_hex(blob_hash) {
+            return Err(corrupt(format!("invalid blob hash `{blob_hash}`")));
         }
         let path = self.blob_path(blob_hash);
-        let bytes = fs::read(&path).map_err(|err| {
-            if err.kind() == std::io::ErrorKind::NotFound {
+        let mut file = File::open(&path).map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
                 ChangeHistoryError::MissingEvidence {
-                    id: record_id.to_string(),
+                    id: id.to_string(),
                     detail: format!("missing blob {blob_hash}"),
                 }
             } else {
                 ChangeHistoryError::Storage(format!(
-                    "read blob {} for `{record_id}`: {err}",
+                    "open blob {} for `{id}`: {err}",
                     path.display()
                 ))
             }
         })?;
-        let actual = sha256_hex(&bytes);
+        let mut writer = BlobWriter::new(destination);
+        io::copy(&mut file, &mut writer).map_err(|err| {
+            ChangeHistoryError::Storage(format!("copy blob {blob_hash} for `{id}`: {err}"))
+        })?;
+        let info = writer.fingerprint;
+        let actual = format!("{:x}", info.hash.finalize());
         if actual != blob_hash {
-            return Err(ChangeHistoryError::CorruptEvidence {
-                id: record_id.to_string(),
-                detail: format!("blob {blob_hash} checksum mismatch (got {actual})"),
-            });
+            return Err(corrupt(format!(
+                "blob {blob_hash} checksum mismatch (got {actual})"
+            )));
         }
-        Ok(bytes)
+        if info.byte_len != byte_len {
+            return Err(corrupt(format!(
+                "blob {blob_hash} length mismatch (expected {byte_len}, got {})",
+                info.byte_len
+            )));
+        }
+        if (info.is_binary || !info.utf8_tail.is_empty()) != is_binary {
+            return Err(corrupt(format!(
+                "blob {blob_hash} binary classification mismatch"
+            )));
+        }
+        Ok(())
     }
 
     fn persist_snapshot(&self, snapshot: &FileSnapshot) -> Result<FileState, ChangeHistoryError> {
         match snapshot {
             FileSnapshot::Missing => Ok(FileState::Missing),
             FileSnapshot::Present(bytes) => {
-                let hash = sha256_hex(bytes);
+                let hash = format!("{:x}", Sha256::digest(bytes));
                 let path = self.blob_path(&hash);
                 if !path.exists() {
                     atomic_write(&path, bytes)?;
@@ -447,7 +559,7 @@ impl ChangeHistoryStore {
                     detail: format!("corrupt store index: {err}"),
                 })
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StoreIndex::new()),
+            Err(err) if missing_entry(&path, &err) => Ok(StoreIndex::new()),
             Err(err) => Err(ChangeHistoryError::Storage(format!(
                 "read index {}: {err}",
                 path.display()
@@ -500,30 +612,139 @@ impl ChangeHistoryStore {
     }
 }
 
-fn classify_change_kind(
-    moved_from: &Option<String>,
-    before: &FileState,
-    after: &FileState,
-) -> FileChangeKind {
-    if let Some(from) = moved_from {
-        return FileChangeKind::Move { from: from.clone() };
+/// Streaming receiver for an endpoint. Dropping it before `finish` discards the
+/// temporary file. A finished blob still needs a record before it has a change ID.
+pub struct StagedBlobWriter {
+    entry: EntryKind,
+    writer: BlobWriter<tempfile::NamedTempFile>,
+}
+
+impl Write for StagedBlobWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.writer.write(bytes)
     }
-    match (before, after) {
-        (FileState::Missing, FileState::Present { .. }) => FileChangeKind::Add,
-        (FileState::Present { .. }, FileState::Missing) => FileChangeKind::Delete,
-        (FileState::Present { .. }, FileState::Present { .. })
-        | (FileState::Missing, FileState::Missing) => FileChangeKind::Modify,
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
+impl StagedBlobWriter {
+    pub fn finish(self) -> Result<FileState, ChangeHistoryError> {
+        let BlobWriter {
+            output: tmp,
+            fingerprint,
+        } = self.writer;
+        let byte_len = fingerprint.byte_len;
+        validate_entry_length(Some(&self.entry), byte_len)?;
+        let is_binary = fingerprint.is_binary || !fingerprint.utf8_tail.is_empty();
+        let blob_hash = format!("{:x}", fingerprint.hash.finalize());
+        let path = tmp.path().with_file_name(&blob_hash);
+        if !path.exists() {
+            tmp.as_file().sync_all().map_err(|err| {
+                ChangeHistoryError::Storage(format!("sync staged blob {blob_hash}: {err}"))
+            })?;
+            tmp.persist(&path).map_err(|err| {
+                ChangeHistoryError::Storage(format!(
+                    "persist staged blob {blob_hash}: {}",
+                    err.error
+                ))
+            })?;
+        }
+        Ok(FileState::Entry {
+            entry: self.entry,
+            blob_hash,
+            byte_len,
+            is_binary,
+        })
     }
-    out
+}
+
+fn missing_entry(path: &Path, err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::NotFound
+        && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
+fn validate_entry_length(
+    entry: Option<&EntryKind>,
+    byte_len: u64,
+) -> Result<(), ChangeHistoryError> {
+    if matches!(entry, Some(EntryKind::Directory { .. })) && byte_len != 0 {
+        return Err(ChangeHistoryError::Storage(
+            "directory endpoint has content".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct BlobWriter<W> {
+    output: W,
+    fingerprint: BlobFingerprint,
+}
+
+impl<W: Write> BlobWriter<W> {
+    fn new(output: W) -> Self {
+        Self {
+            output,
+            fingerprint: BlobFingerprint::default(),
+        }
+    }
+}
+
+impl<W: Write> Write for BlobWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.output.write(bytes)?;
+        self.fingerprint.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+#[derive(Default)]
+struct BlobFingerprint {
+    hash: Sha256,
+    byte_len: u64,
+    is_binary: bool,
+    utf8_tail: Vec<u8>,
+}
+
+impl BlobFingerprint {
+    fn update(&mut self, mut bytes: &[u8]) {
+        self.hash.update(bytes);
+        let sniff = (FileSnapshot::BINARY_SNIFF_LEN as u64).saturating_sub(self.byte_len) as usize;
+        self.byte_len += bytes.len() as u64;
+        self.is_binary |= bytes[..sniff.min(bytes.len())].contains(&0);
+        if self.is_binary {
+            return;
+        }
+        // Finish at most one code point split across writes before validating the
+        // remainder in place, even when a producer writes a very large chunk.
+        if let Some(first) = self.utf8_tail.first() {
+            let needed = first.leading_ones() as usize - self.utf8_tail.len();
+            let (continuation, rest) = bytes.split_at(needed.min(bytes.len()));
+            self.utf8_tail.extend_from_slice(continuation);
+            if continuation.len() != needed {
+                return;
+            }
+            if std::str::from_utf8(&self.utf8_tail).is_err() {
+                self.is_binary = true;
+                return;
+            }
+            self.utf8_tail.clear();
+            bytes = rest;
+        }
+        if let Err(err) = std::str::from_utf8(bytes) {
+            if err.error_len().is_some() {
+                self.is_binary = true;
+            } else {
+                self.utf8_tail
+                    .extend_from_slice(&bytes[err.valid_up_to()..]);
+            }
+        }
+    }
 }
 
 pub(crate) fn is_valid_sha256_hex(s: &str) -> bool {

@@ -108,6 +108,7 @@ pub(crate) struct UnifiedExecProcess {
     interaction_lock: Arc<Mutex<()>>,
     state_tx: watch::Sender<ProcessState>,
     state_rx: watch::Receiver<ProcessState>,
+    evidence_finished: Option<tokio_util::sync::CancellationToken>,
     output_task: Option<JoinHandle<()>>,
     sandbox_type: Option<SandboxType>,
     timed_out: AtomicBool,
@@ -156,6 +157,7 @@ impl UnifiedExecProcess {
             interaction_lock: Arc::new(Mutex::new(())),
             state_tx,
             state_rx,
+            evidence_finished: None,
             output_task: None,
             sandbox_type,
             timed_out: AtomicBool::new(false),
@@ -198,6 +200,53 @@ impl UnifiedExecProcess {
         self.output_rx
             .take()
             .expect("unified exec output has one streaming consumer")
+    }
+
+    pub(super) fn capture_shell_exit(
+        &mut self,
+        interval: super::shell_evidence::ShellInterval,
+        tasks: &tokio_util::task::TaskTracker,
+        context: &super::UnifiedExecContext,
+    ) {
+        let session = Arc::downgrade(&context.session);
+        let turn = Arc::clone(&context.step_context.turn);
+        let mut state = self.state_rx.clone();
+        let finished = tokio_util::sync::CancellationToken::new();
+        let guard = finished.clone().drop_guard();
+        self.evidence_finished = Some(finished);
+        tasks.spawn(async move {
+            let _finished = guard;
+            let exit_code = state
+                .wait_for(|status| status.has_exited)
+                .await
+                .ok()
+                .and_then(|status| status.exit_code);
+            let result = tokio::task::spawn_blocking(move || interval.finish(exit_code)).await;
+            if let Err(err) = result
+                .map_err(|err| err.to_string())
+                .and_then(|r| r.map_err(|err| err.to_string()))
+            {
+                tracing::warn!(%err, "could not save shell evidence");
+                if let Some(session) = session.upgrade() {
+                    session
+                        .send_event(
+                            &turn,
+                            codex_protocol::protocol::EventMsg::Warning(
+                                codex_protocol::protocol::WarningEvent {
+                                    message: format!("Could not save shell evidence: {err}"),
+                                },
+                            ),
+                        )
+                        .await;
+                }
+            }
+        });
+    }
+
+    pub(super) async fn wait_for_evidence(&self) {
+        if let Some(finished) = &self.evidence_finished {
+            finished.cancelled().await;
+        }
     }
 
     pub(super) fn cancellation_token(&self) -> CancellationToken {

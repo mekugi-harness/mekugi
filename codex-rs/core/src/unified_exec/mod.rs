@@ -53,6 +53,7 @@ mod process_manager;
 pub(crate) mod skill_read_receipt;
 pub(crate) use process_manager::exec_env_policy_from_shell_policy;
 mod process_state;
+pub(crate) mod shell_evidence;
 mod shell_snapshot;
 mod stdin_approval;
 
@@ -161,12 +162,19 @@ impl ProcessStore {
 pub(crate) struct UnifiedExecProcessManager {
     process_store: Mutex<ProcessStore>,
     max_write_stdin_yield_time_ms: u64,
+    pub(crate) shell_roots: shell_evidence::ShellEvidenceRoots,
+    publications: tokio_util::task::TaskTracker,
 }
 
 impl UnifiedExecProcessManager {
-    pub(crate) fn new(max_write_stdin_yield_time_ms: u64) -> Self {
+    pub(crate) fn new(
+        max_write_stdin_yield_time_ms: u64,
+        shell_roots: shell_evidence::ShellEvidenceRoots,
+    ) -> Self {
         Self {
             process_store: Mutex::new(ProcessStore::default()),
+            shell_roots,
+            publications: tokio_util::task::TaskTracker::new(),
             max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
                 .max(MIN_EMPTY_YIELD_TIME_MS),
         }
@@ -175,7 +183,10 @@ impl UnifiedExecProcessManager {
 
 impl Default for UnifiedExecProcessManager {
     fn default() -> Self {
-        Self::new(DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS)
+        Self::new(
+            DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS,
+            Default::default(),
+        )
     }
 }
 

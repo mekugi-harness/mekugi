@@ -21,6 +21,7 @@ pub(super) async fn execute(
     mut request: AgentFsRequest,
 ) -> io::Result<AgentFsResult> {
     let handle_id = Uuid::new_v4().simple().to_string();
+    let receipt = crate::agent_fs_receipt::Receipt::for_request(&request).await;
     let contents = take_write_body(&mut request.op);
     let stream_write = contents.is_some();
     // Start acknowledges helper admission, not completion of the FS call.
@@ -52,7 +53,7 @@ pub(super) async fn execute(
     })
     .await
     .map_err(io::Error::other)??;
-    consume(registration, contents).await
+    consume(registration, contents, receipt).await
 }
 
 impl AgentExchange for RemoteHandle {

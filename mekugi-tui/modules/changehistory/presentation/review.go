@@ -254,9 +254,9 @@ func (file File) Compose(caller string, captures iter.Seq[Chunk]) (File, error) 
 			continue
 		}
 		directoryChunk = -1
-		if chunk.Review.Incomplete != "" {
-			// Unknown bytes end this composition epoch. Keep known captures
-			// on either side separate rather than hiding all later edits.
+		if chunk.Review.Incomplete != "" || len(chunk.Review.EntryNotes()) != 0 {
+			// Text hunks cannot compose unknown bytes or changes to entry
+			// metadata. Keep this capture and start a new text epoch after it.
 			for _, region := range composition.FilesWithHighlights() {
 				visible.Chunks = append(visible.Chunks, Chunk{
 					Review: region.ReviewFile, Highlighted: region.Highlighted,
@@ -264,9 +264,9 @@ func (file File) Compose(caller string, captures iter.Seq[Chunk]) (File, error) 
 			}
 			composition = diffmodel.ReviewComposition{}
 			if !baselineChunk {
-				status := "incomplete history: " + chunk.Review.Incomplete
-				if chunk.Review.Origin != "" || chunk.Review.Directory {
-					status = chunk.Review.Incomplete
+				status := chunk.Review.Incomplete
+				if status != "" && chunk.Review.Origin == "" {
+					status = "incomplete history: " + status
 				}
 				visible.Chunks = append(visible.Chunks, Chunk{
 					Status: status,

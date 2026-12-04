@@ -74,7 +74,7 @@ pub(crate) fn execute(args: &[String]) -> ToolOutput {
 
     let store = match ChangeHistoryStore::open_existing(&store_dir) {
         Ok(store) => store,
-        Err(_)
+        Err(ChangeHistoryError::MissingStore(_))
             if matches!(
                 parsed.mode,
                 CommandMode::List | CommandMode::Diff | CommandMode::Summary | CommandMode::History
@@ -337,11 +337,19 @@ fn run_read(
             continue;
         }
         record.files.retain(|file| {
-            !file.is_binary()
+            file.is_reviewable()
                 && (view == ReadView::List || explicit_ids || file.scope != ChangeScope::Ephemeral)
         });
         if record.files.is_empty() {
-            continue;
+            let Some(reason) = &record.incomplete else {
+                continue;
+            };
+            if !parsed.paths.is_empty() {
+                continue;
+            }
+            if matches!(view, ReadView::Diff | ReadView::Summary) {
+                let _ = writeln!(&mut output.stdout, "{}: incomplete ({reason})", record.id);
+            }
         }
         if view == ReadView::List {
             render_list_entry(&mut output.stdout, entry, &record);
@@ -387,9 +395,17 @@ fn run_read(
 }
 
 fn render_list_entry(stdout: &mut String, entry: &ChangeIndexEntry, record: &ChangeRecord) {
+    let tree_roots = record.tree_roots();
     let file_paths: Vec<&str> = record
         .files
         .iter()
+        .filter(|file| {
+            !file
+                .abs_path
+                .ancestors()
+                .skip(1)
+                .any(|path| tree_roots.contains(path))
+        })
         .map(|file| file.rel_path.as_str())
         .collect();
     let exit_suffix = match entry.exit_code {
@@ -406,7 +422,7 @@ fn render_list_entry(stdout: &mut String, entry: &ChangeIndexEntry, record: &Cha
         "{}\t{}\t{} files{exit_suffix}{incomplete}\t{}",
         entry.id,
         entry.source_kind.label(),
-        file_paths.len(),
+        record.files.len(),
         file_paths.join(", ")
     );
 }
@@ -448,6 +464,13 @@ fn run_mutate(
 ) -> ToolOutput {
     match store.mutate_workspace(direction, ids, paths, actor_thread_id, actor_session_id) {
         Ok(outcome) => {
+            let Some(record) = outcome.recorded else {
+                return ToolOutput {
+                    stdout: "No changes needed.\n".into(),
+                    stderr: String::new(),
+                    exit_code: 0,
+                };
+            };
             let verb = match direction {
                 MutationDirection::Revert => "Reverted",
                 MutationDirection::Apply => "Applied",
@@ -457,9 +480,9 @@ fn run_mutate(
                 &mut stdout,
                 "{verb} {} file(s) as {}:\n  {}\nundo: mchanges revert {}",
                 outcome.affected_paths.len(),
-                outcome.recorded.id,
+                record.id,
                 outcome.affected_paths.join("\n  "),
-                outcome.recorded.id
+                record.id
             );
             ToolOutput {
                 stdout,

@@ -276,6 +276,7 @@ pub(crate) fn prepare(
     path: &str,
     recursive: bool,
     force: bool,
+    before: impl FnOnce(),
 ) -> Result<Removal, Failure> {
     let operand = if path.is_empty() {
         PathBuf::new()
@@ -286,6 +287,7 @@ pub(crate) fn prepare(
         Err(e) if e.kind() == io::ErrorKind::NotFound && force => return Ok(Removal::Done),
         Err(e) => return Err(Failure::at(e, "lstat", Some(path), None)),
         Ok(metadata) if !metadata.is_dir() => {
+            before();
             match fs::remove_file(operand) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -343,6 +345,7 @@ pub(crate) fn prepare(
             if !local {
                 return Err(e.into());
             }
+            before();
             remove_unsearchable(&parent, name, &target, path.as_bytes())?;
             return Ok(Removal::Done);
         }
@@ -360,7 +363,7 @@ pub(crate) fn prepare(
         directory,
     };
     if local {
-        tree.remove(home)?;
+        tree.remove(home, before)?;
         Ok(Removal::Done)
     } else {
         tree.verify(home)?;
@@ -387,7 +390,7 @@ impl PreparedTree {
         home.check(&self.directory, &self.canonical)
     }
 
-    pub(crate) fn remove(self, home: &ProtectedHome) -> Result<(), Failure> {
+    pub(crate) fn remove(self, home: &ProtectedHome, before: impl FnOnce()) -> Result<(), Failure> {
         self.verify(home)?;
         // A trailing slash forces even NOFOLLOW lookups to resolve a link.
         // Keep it for admission above, but never pass it to a mutating call:
@@ -399,6 +402,7 @@ impl PreparedTree {
                 return Ok(());
             }
         }
+        before();
         // Node appends "/" and raw entry names to the original operand,
         // even if it already ends in "/". Retain one spelling for the stack.
         let mut spelling = self.authored.as_bytes().to_vec();

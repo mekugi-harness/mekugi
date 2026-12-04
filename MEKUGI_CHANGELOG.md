@@ -41,10 +41,10 @@ git diff rust-v0.173.0 HEAD
   deadlines pause, and async questions hold model continuation while Away. A
   new user message or an accepted prompt answer clears the mode.
 - Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
-  calls do not snapshot files or receive change IDs. The store skips old
-  patch, shell-write, user-shell and VCS diagnostic records. IDs from
-  `mchanges revert` and `apply` remain readable and reversible.
-  Binary evidence is excluded from text review.
+  runs in sessions started at a Git worktree root compare private Git
+  trees across the command's execution. Interactive user shell is not
+  tracked. Old patch, shell-write, user-shell and VCS diagnostic records
+  are skipped without reusing their IDs.
 - Stock JS cells run a
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
   on the turn executor, subject to its permissions. External recursive
@@ -52,8 +52,9 @@ git diff rust-v0.173.0 HEAD
   A trailing slash on a directory symlink does not authorize deleting its
   target, including on macOS. During generation, an isolated V8 replay
   sends provisional fs hunks through `item/fileChange/patchUpdated`.
-  It cannot run tools or publish saved evidence. Calls do not yet create
-  change IDs.
+  Replay cannot run tools or publish saved evidence. Real mutations
+  retain observed bytes, entry types and modes for review and rewind.
+  Incomplete evidence is not undo data.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable

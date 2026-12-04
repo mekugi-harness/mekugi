@@ -52,6 +52,7 @@ impl PreparedTree {
     pub(crate) fn remove(
         self,
         _home: &ProtectedHome,
+        _before: impl FnOnce(),
     ) -> Result<(), crate::agent_fs_error::Failure> {
         Err(io::Error::from(io::ErrorKind::Unsupported).into())
     }
@@ -64,6 +65,7 @@ pub(crate) fn prepare(
     _path: &str,
     _recursive: bool,
     _force: bool,
+    _before: impl FnOnce(),
 ) -> Result<Removal, crate::agent_fs_error::Failure> {
     Err(io::Error::from(io::ErrorKind::Unsupported).into())
 }

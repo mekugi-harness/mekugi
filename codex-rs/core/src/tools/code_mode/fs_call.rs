@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use codex_change_history::CapturedEvidence;
 use codex_file_system::AgentFsRequest;
 use codex_file_system::AgentFsResult;
 use serde_json::Value;
@@ -28,39 +29,93 @@ pub(super) async fn execute(
     let grants = step
         .turn
         .granted_permissions(&environment.selection.environment_id);
+    let capture = !matches!(op, codex_file_system::AgentFsOp::ReadFile { .. });
+    let receipt = capture
+        .then(|| environment.cwd().to_abs_path())
+        .transpose()
+        .map_err(|err| err.to_string())?
+        .map(|cwd| {
+            crate::change_evidence::Operation::start(
+                &session,
+                &step,
+                call_id.clone(),
+                codex_change_history::ChangeSourceKind::AgentFs,
+                cwd.into_path_buf(),
+            )
+        });
     let request = AgentFsRequest {
+        capture,
         op,
         sandbox: environment.sandbox_context(grants),
         session_id: session.session_id(),
     };
     let filesystem = environment.environment().get_filesystem();
-    let operation = async {
-        let result = filesystem
-            .agent_fs(request)
-            .await
-            .map_err(|err| err.to_string())?;
-        let result = match result {
-            AgentFsResult::Review { path, pending } => {
-                if let Err(message) =
-                    approve_external_tree(&session, &step, &call_id, &path, &cancellation).await
-                {
-                    return Ok(json!({"error": {"code": "EACCES", "message": message}}));
-                }
-                pending.await.map_err(|err| err.to_string())?
-            }
-            other => other,
-        };
-        match result {
-            AgentFsResult::Done { value } => Ok(json!({ "value": value })),
-            AgentFsResult::Error(error) => Ok(json!({ "error": error })),
-            AgentFsResult::Review { .. } => {
-                Err("executor requested another review for an admitted fs call".to_owned())
-            }
-        }
-    };
-    tokio::select! {
-        biased;
-        _ = cancellation.cancelled() => Err("fs call cancelled".to_owned()),
-        response = operation => response,
+    if cancellation.is_cancelled() {
+        return Err("fs call cancelled".into());
     }
+    let result = run(&cancellation, filesystem.agent_fs(request)).await;
+    let result = match result {
+        Ok(AgentFsResult::Review { path, pending }) => {
+            if let Err(message) =
+                approve_external_tree(&session, &step, &call_id, &path, &cancellation).await
+            {
+                return Ok(json!({"error": {"code": "EACCES", "message": message}}));
+            }
+            if cancellation.is_cancelled() {
+                return Err("fs call cancelled".into());
+            }
+            run(&cancellation, pending).await
+        }
+        other => other,
+    };
+
+    // Cancellation drops the helper, not its filesystem effects. Without a
+    // confirmed result, an admitted mutation must not look safe to rewind.
+    let (result, evidence) = match result {
+        Ok(AgentFsResult::Captured { result, evidence }) => (Ok(*result), Some(evidence)),
+        Err(err) => {
+            let evidence = CapturedEvidence {
+                files: Vec::new(),
+                incomplete: Some(format!("Filesystem outcome unconfirmed: {err}")),
+            };
+            (Err(err), Some(evidence))
+        }
+        other => (other, None),
+    };
+    if let (Some(receipt), Some(evidence)) = (receipt, evidence) {
+        let publication = tokio::task::spawn_blocking(move || receipt.publish(evidence)).await;
+        if let Err(message) = publication
+            .map_err(|err| err.to_string())
+            .and_then(|r| r.map_err(|err| err.to_string()))
+        {
+            session
+                .send_event(
+                    &step.turn,
+                    codex_protocol::protocol::EventMsg::Warning(
+                        codex_protocol::protocol::WarningEvent {
+                            message: format!("Could not save filesystem evidence: {message}"),
+                        },
+                    ),
+                )
+                .await;
+        }
+    }
+    match result? {
+        AgentFsResult::Done { value } => Ok(json!({ "value": value })),
+        AgentFsResult::Error(error) => Ok(json!({ "error": error })),
+        AgentFsResult::Captured { .. } | AgentFsResult::Review { .. } => {
+            Err("invalid terminal fs result".into())
+        }
+    }
+}
+
+async fn run(
+    cancellation: &CancellationToken,
+    execution: impl Future<Output = std::io::Result<AgentFsResult>>,
+) -> Result<AgentFsResult, String> {
+    cancellation
+        .run_until_cancelled(execution)
+        .await
+        .ok_or_else(|| "fs call cancelled".to_owned())?
+        .map_err(|err| err.to_string())
 }

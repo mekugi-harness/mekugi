@@ -1,0 +1,333 @@
+use std::fs;
+use std::io;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+
+use pretty_assertions::assert_eq;
+use tempfile::TempDir;
+
+use super::GitWorkspace;
+use super::checked;
+use super::git;
+use crate::ChangeHistoryStore;
+use crate::ChangeId;
+use crate::EntryKind;
+use crate::FileEvidence;
+use crate::FileSnapshot;
+use crate::FileState;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    private: PathBuf,
+    store: ChangeHistoryStore,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).expect("create worktree");
+        git_in(&root, &["init", "--template=", "-q"]);
+        Self {
+            root,
+            private: dir.path().join("private"),
+            store: ChangeHistoryStore::open(dir.path().join("store")).expect("open store"),
+            _dir: dir,
+        }
+    }
+
+    fn snapshot(&self) -> String {
+        GitWorkspace::snapshot(&self.root, &self.private, |_| true).expect("snapshot")
+    }
+
+    fn compare(&self, before: &str, after: &str) -> Vec<FileEvidence> {
+        GitWorkspace::compare(&self.root, &self.private, before, after, &self.store)
+            .expect("compare")
+    }
+
+    fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        fs::write(self.root.join(path), bytes).expect("write")
+    }
+
+    fn bytes(&self, state: &FileState) -> FileSnapshot {
+        self.store
+            .read_file_state(&ChangeId::new("a", 1).expect("id"), state)
+            .expect("staged blob")
+    }
+}
+
+fn git_in(root: &Path, args: &[&str]) -> Vec<u8> {
+    checked(
+        git(root)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args),
+    )
+    .expect("fixture Git")
+}
+
+#[test]
+fn discovers_only_actual_worktree_roots() {
+    let f = Fixture::new();
+    let root = f.root.canonicalize().expect("resolve");
+    assert_eq!(
+        GitWorkspace::discover(&root).expect("discover"),
+        Some(root.clone())
+    );
+    let child = root.join("child");
+    fs::create_dir(&child).expect("child");
+    assert_eq!(GitWorkspace::discover(&child).expect("subdir"), None);
+    assert_eq!(
+        GitWorkspace::discover(f._dir.path()).expect("non-repository"),
+        None
+    );
+    let bare = f._dir.path().join("bare");
+    git_in(f._dir.path(), &["init", "--bare", "--template=", "bare"]);
+    assert_eq!(GitWorkspace::discover(&bare).expect("bare"), None);
+
+    git_in(&root, &["commit", "--allow-empty", "-m", "initial"]);
+    git_in(&root, &["worktree", "add", "--detach", "../linked"]);
+    let linked = f._dir.path().join("linked").canonicalize().expect("linked");
+    assert_eq!(
+        GitWorkspace::discover(&linked).expect("linked root"),
+        Some(linked)
+    );
+    git_in(
+        &child,
+        &[
+            "init",
+            "--template=",
+            "--separate-git-dir=../../modules-admin",
+        ],
+    );
+    assert_eq!(
+        GitWorkspace::discover(&child).expect("submodule-style gitfile"),
+        Some(child)
+    );
+}
+
+#[test]
+fn private_index_keeps_working_bytes_and_user_git_state() {
+    let f = Fixture::new();
+    f.write(".gitattributes", "*.txt text eol=lf\n");
+    f.write("dirty.txt", "staged\n");
+    git_in(&f.root, &["add", "."]);
+    git_in(&f.root, &["commit", "-m", "initial"]);
+    git_in(
+        &f.root,
+        &["update-index", "--assume-unchanged", "dirty.txt"],
+    );
+    git_in(&f.root, &["config", "core.fileMode", "false"]);
+    git_in(
+        &f.root,
+        &["config", "core.fsmonitor", "nonexistent-monitor"],
+    );
+    fs::create_dir_all(f.root.join(".git/info")).expect("Git exclude directory");
+    f.write(".git/info/exclude", "new*\n");
+    let index = fs::read(f.root.join(".git/index")).expect("user index");
+    let objects = git_in(&f.root, &["count-objects", "-v"]);
+    let head = git_in(&f.root, &["rev-parse", "HEAD"]);
+    f.write("dirty.txt", "before\r\n");
+    let before = f.snapshot();
+    f.write("dirty.txt", "after\r\n");
+    let untracked = "new\t\nfile";
+    f.write(untracked, b"\0\xff");
+    let middle = f.snapshot();
+    f.write("dirty.txt", "last\n");
+    fs::remove_file(f.root.join(untracked)).expect("remove");
+    let after = f.snapshot();
+
+    // Overlapping invocations retain independent before-trees. Comparison no
+    // longer uses the live workspace or the most recently refreshed index.
+    let first = f.compare(&before, &middle);
+    assert_eq!(first.len(), 2);
+    assert_eq!(
+        f.bytes(&first[0].before),
+        FileSnapshot::Present(b"before\r\n".to_vec())
+    );
+    assert_eq!(
+        f.bytes(&first[0].after),
+        FileSnapshot::Present(b"after\r\n".to_vec())
+    );
+    assert_eq!(first[1].rel_path.as_str(), untracked);
+    assert_eq!(first[1].before, FileState::Missing);
+    assert_eq!(
+        f.bytes(&first[1].after),
+        FileSnapshot::Present(vec![0, 255])
+    );
+
+    let outer = f.compare(&before, &after);
+    assert_eq!(outer.len(), 1);
+    assert_eq!(
+        f.bytes(&outer[0].before),
+        FileSnapshot::Present(b"before\r\n".to_vec())
+    );
+    assert_eq!(
+        f.bytes(&outer[0].after),
+        FileSnapshot::Present(b"last\n".to_vec())
+    );
+    assert!(f.compare(&after, &f.snapshot()).is_empty());
+    assert_eq!(
+        fs::read(f.root.join(".git/index")).expect("user index"),
+        index
+    );
+    assert_eq!(git_in(&f.root, &["count-objects", "-v"]), objects);
+    assert_eq!(git_in(&f.root, &["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn honors_exclusions_across_nested_checkouts_and_ignore_changes() {
+    let f = Fixture::new();
+    let nested = f.root.join("nested");
+    fs::create_dir(&nested).expect("nested dir");
+    git_in(&nested, &["init", "--template="]);
+    fs::create_dir(nested.join("build")).expect("nested build");
+    f.write("nested/build/tracked", "excluded");
+    f.write("nested/secret", "excluded");
+    f.write("nested/local", "edit me");
+    git_in(&nested, &["add", "."]);
+    git_in(&nested, &["commit", "-m", "nested"]);
+    f.write(".gitignore", "build/\nlocal.env\n");
+    f.write("nested/.ignore", "secret\n");
+    f.write("local.env", "already present");
+    f.write("old-visible", "already present");
+    let allowed = |path: &Path| !path.ends_with("tracked") && !path.ends_with("secret");
+    let before = GitWorkspace::snapshot(&f.root, &f.private, allowed)
+        .expect("ignored contents need no read");
+    f.write(".gitignore", "build/\nold-visible\n");
+    f.write("nested.local", "outside");
+    f.write("nested/local", "modified");
+    f.write("nested/secret", "never snapshot");
+    let after = GitWorkspace::snapshot(&f.root, &f.private, allowed).expect("snapshot");
+    let paths: Vec<_> = f
+        .compare(&before, &after)
+        .into_iter()
+        .map(|f| f.rel_path)
+        .collect();
+    assert_eq!(paths, [".gitignore", "nested.local", "nested/local"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_ignore_rules_only_read_an_admitted_workspace_file() {
+    let f = Fixture::new();
+    f.write("rules", "secret\n");
+    f.write("secret", "excluded contents");
+    let link = f.root.join(".ignore");
+    std::os::unix::fs::symlink("rules", &link).expect("link rules");
+    GitWorkspace::snapshot(&f.root, &f.private, |p| !p.ends_with("secret"))
+        .expect("linked rule excludes the secret before reading it");
+    let denied = GitWorkspace::snapshot(&f.root, &f.private, |p| !p.ends_with("rules"));
+    assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    let outside = f._dir.path().join("rules");
+    fs::write(&outside, "secret\n").unwrap();
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(outside, link).unwrap();
+    assert!(GitWorkspace::snapshot(&f.root, &f.private, |_| true).is_err());
+}
+
+#[test]
+fn failed_acquisition_and_store_errors_cannot_establish_absence() {
+    let f = Fixture::new();
+    f.write("file", "before");
+    let before = f.snapshot();
+    f.write("file", "after");
+    for denied in ["file", ".gitignore"] {
+        let error = GitWorkspace::snapshot(&f.root, &f.private, |p| !p.ends_with(denied))
+            .expect_err("must be incomplete");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+    let after = f.snapshot();
+    fs::remove_dir(f.store.root().join("blobs")).expect("simulate unavailable storage");
+    assert!(GitWorkspace::compare(&f.root, &f.private, &before, &after, &f.store).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn snapshots_link_targets_and_only_the_git_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::symlink;
+
+    let f = Fixture::new();
+    f.write("file", b"same");
+    let file = f.root.join("file");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("mode");
+    let link = f.root.join("link");
+    symlink("first-missing", &link).expect("symlink");
+    let before = f.snapshot();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("mode");
+    assert!(f.compare(&before, &f.snapshot()).is_empty());
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o754)).expect("mode");
+    fs::remove_file(&link).expect("unlink");
+    symlink("second-missing", &link).expect("retarget");
+    let files = f.compare(&before, &f.snapshot());
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[0].before.entry_kind(),
+        Some(&EntryKind::GitRegular { executable: false })
+    );
+    assert_eq!(
+        files[0].after.entry_kind(),
+        Some(&EntryKind::GitRegular { executable: true })
+    );
+    assert_eq!(files[1].before.entry_kind(), Some(&EntryKind::Symlink));
+    assert_eq!(
+        f.bytes(&files[1].before),
+        FileSnapshot::Present(b"first-missing".to_vec())
+    );
+    assert_eq!(
+        f.bytes(&files[1].after),
+        FileSnapshot::Present(b"second-missing".to_vec())
+    );
+}
+
+#[test]
+fn concurrent_first_scans_use_one_private_index_and_deduplicate_objects() {
+    let f = Fixture::new();
+    f.write("file", b"contents");
+    let pins = std::thread::scope(|s| {
+        let first = s.spawn(|| f.snapshot());
+        let second = s.spawn(|| f.snapshot());
+        [first.join().expect("first"), second.join().expect("second")]
+    });
+    assert_eq!(pins[0], pins[1]);
+    let object_count = || git_in(&f.private.join("index.git"), &["count-objects", "-v"]);
+    let cold = object_count();
+    assert!(f.compare(&pins[0], &f.snapshot()).is_empty());
+    assert_eq!(object_count(), cold);
+}
+
+#[test]
+#[ignore = "stages and verifies a 4 GiB binary"]
+fn retains_a_replaced_four_gibibyte_blob() {
+    let f = Fixture::new();
+    let mut big = fs::File::create(f.root.join("binary")).expect("open");
+    big.write_all(b"large\0").expect("header");
+    let size = 1_u64 << 32;
+    big.set_len(size).expect("sparse contents");
+    drop(big);
+    let before = f.snapshot();
+    f.write("binary", b"\0replacement");
+    let files = f.compare(&before, &f.snapshot());
+    assert_eq!(files.len(), 1);
+    assert!(
+        matches!(files[0].before, FileState::Entry { byte_len, is_binary: true, .. } if byte_len == size)
+    );
+    f.store
+        .copy_file_state(
+            &ChangeId::new("a", 1).expect("id"),
+            &files[0].before,
+            io::sink(),
+        )
+        .expect("verify all retained bytes");
+    assert_eq!(
+        f.bytes(&files[0].after),
+        FileSnapshot::Present(b"\0replacement".to_vec())
+    );
+}

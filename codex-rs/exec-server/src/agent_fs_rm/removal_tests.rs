@@ -24,7 +24,8 @@ fn final_component_and_force_match_node() -> anyhow::Result<()> {
     fs::write(cwd.join("file"), "keep")?;
     symlink("dir", cwd.join("link"))?;
     let trusted = roots(fixture.path(), &cwd);
-    let rm = |path: &str, recursive, force| prepare(&cwd, Some(&trusted), path, recursive, force);
+    let rm =
+        |path: &str, recursive, force| prepare(&cwd, Some(&trusted), path, recursive, force, || {});
     assert_eq!(
         rm("link/", false, true).unwrap_err().source.raw_os_error(),
         Some(libc::EISDIR)
@@ -95,7 +96,7 @@ fn rejects_home_root_and_aliases_before_mutation() -> anyhow::Result<()> {
     let trusted = roots(&home, &cwd);
     for target in ["/", "..", "../..", "alias/", "alias/project/.."] {
         assert_eq!(
-            prepare(&cwd, Some(&trusted), target, true, true)
+            prepare(&cwd, Some(&trusted), target, true, true, || {})
                 .unwrap_err()
                 .source
                 .kind(),
@@ -105,7 +106,7 @@ fn rejects_home_root_and_aliases_before_mutation() -> anyhow::Result<()> {
     fs::create_dir(cwd.join("local"))?;
     let unavailable = roots(&home.join("absent"), &cwd);
     assert_eq!(
-        prepare(&cwd, Some(&unavailable), "local", true, true)
+        prepare(&cwd, Some(&unavailable), "local", true, true, || {})
             .unwrap_err()
             .source
             .kind(),
@@ -114,12 +115,12 @@ fn rejects_home_root_and_aliases_before_mutation() -> anyhow::Result<()> {
     assert!(cwd.join("local").is_dir());
     assert!(cwd.join("alias").is_symlink());
     assert!(matches!(
-        prepare(&cwd, Some(&unavailable), "alias", true, false)?,
+        prepare(&cwd, Some(&unavailable), "alias", true, false, || {})?,
         Removal::Done
     ));
     fs::write(cwd.join("ordinary"), "data")?;
     assert!(matches!(
-        prepare(&cwd, None, "ordinary", false, false)?,
+        prepare(&cwd, None, "ordinary", false, false, || {})?,
         Removal::Done
     ));
     assert!(!cwd.join("ordinary").exists());
@@ -141,7 +142,7 @@ fn reviews_external_parent_aliases_and_pins_the_directory() -> anyhow::Result<()
     symlink(&outside, temp.join("local/link"))?;
     fs::write(outside.join("tree/file"), "original")?;
     let trusted = roots(home, &temp);
-    let rm = |path: &str| prepare(&cwd, Some(&trusted), path, true, false);
+    let rm = |path: &str| prepare(&cwd, Some(&trusted), path, true, false, || {});
     assert!(matches!(rm("../session/local")?, Removal::Done));
     let Removal::Review { path, tree } = rm("alias/tree")? else {
         panic!("external tree requires review");
@@ -151,7 +152,7 @@ fn reviews_external_parent_aliases_and_pins_the_directory() -> anyhow::Result<()
     fs::create_dir(outside.join("tree"))?;
     fs::write(outside.join("tree/file"), "replacement")?;
     assert_eq!(
-        tree.remove(&ProtectedHome::capture(home)?)
+        tree.remove(&ProtectedHome::capture(home)?, || {})
             .unwrap_err()
             .source
             .raw_os_error(),
@@ -165,14 +166,17 @@ fn reviews_external_parent_aliases_and_pins_the_directory() -> anyhow::Result<()
     };
     let refreshed_home = ProtectedHome::capture(&outside.join("tree"))?;
     assert_eq!(
-        tree.remove(&refreshed_home).unwrap_err().source.kind(),
+        tree.remove(&refreshed_home, || {})
+            .unwrap_err()
+            .source
+            .kind(),
         io::ErrorKind::PermissionDenied
     );
     assert_eq!(fs::read(outside.join("tree/file"))?, b"replacement");
     let Removal::Review { tree, .. } = rm("alias/tree")? else {
         panic!("external tree requires review");
     };
-    tree.remove(&ProtectedHome::capture(home)?)?;
+    tree.remove(&ProtectedHome::capture(home)?, || {})?;
     assert!(!outside.join("tree").exists());
     Ok(())
 }
@@ -211,14 +215,14 @@ fn same_device_mount_requires_review_and_stops_enclosing_walk() -> anyhow::Resul
         assert!(mask.status.success(), "{mask:?}");
         fs::create_dir(cache.join("live"))?;
         assert_eq!(
-            prepare(&cwd, Some(&bind_home), "tree/cache/live", true, true)
+            prepare(&cwd, Some(&bind_home), "tree/cache/live", true, true, || {})
                 .unwrap_err()
                 .source
                 .kind(),
             io::ErrorKind::PermissionDenied
         );
         assert_eq!(
-            prepare(&cwd, Some(&bind_home), "../physical", true, true)
+            prepare(&cwd, Some(&bind_home), "../physical", true, true, || {})
                 .unwrap_err()
                 .source
                 .kind(),
@@ -230,7 +234,8 @@ fn same_device_mount_requires_review_and_stops_enclosing_walk() -> anyhow::Resul
                 Some(&bind_home),
                 "../physical/volume/live",
                 true,
-                true
+                true,
+                || {}
             )
             .unwrap_err()
             .source
@@ -239,13 +244,13 @@ fn same_device_mount_requires_review_and_stops_enclosing_walk() -> anyhow::Resul
         );
         fs::create_dir(cwd.join("local"))?;
         assert!(matches!(
-            prepare(&cwd, Some(&bind_home), "local", true, true)?,
+            prepare(&cwd, Some(&bind_home), "local", true, true, || {})?,
             Removal::Done
         ));
         let unmask = Command::new("umount").arg(&cache).output()?;
         assert!(unmask.status.success(), "{unmask:?}");
         let trusted = roots(home, &cwd);
-        let rm = |path| prepare(&cwd, Some(&trusted), path, true, true);
+        let rm = |path| prepare(&cwd, Some(&trusted), path, true, true, || {});
         assert!(matches!(rm("tree/cache/live")?, Removal::Review { .. }));
         assert_eq!(
             rm("tree").unwrap_err().source.raw_os_error(),
@@ -254,7 +259,7 @@ fn same_device_mount_requires_review_and_stops_enclosing_walk() -> anyhow::Resul
         assert!(!cwd.join("tree/ordinary").exists());
         assert_eq!(fs::read(volume.join("live/data"))?, b"keep");
         assert!(matches!(
-            prepare(&cache, Some(&trusted), "live", true, false)?,
+            prepare(&cache, Some(&trusted), "live", true, false, || {})?,
             Removal::Done
         ));
         assert!(!volume.join("live").exists());

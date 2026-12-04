@@ -1977,6 +1977,11 @@ impl Session {
                 mcp_handler_cache: Default::default(),
                 unified_exec_manager: UnifiedExecProcessManager::new(
                     config.background_terminal_max_timeout,
+                    crate::unified_exec::shell_evidence::ShellEvidenceRoots::at_session_start(
+                        &resolved_environments,
+                        session_id,
+                    )
+                    .await,
                 ),
                 elicitations: crate::elicitation::ElicitationService::new(),
                 analytics_events_client,

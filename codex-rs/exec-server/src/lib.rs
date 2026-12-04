@@ -1,7 +1,9 @@
 mod agent_fs_dispatch;
 mod agent_fs_error;
+mod agent_fs_evidence;
 mod agent_fs_ops;
 mod agent_fs_preview;
+mod agent_fs_receipt;
 mod agent_fs_rm;
 mod arg0_exec_helper;
 mod capability_discovery;

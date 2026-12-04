@@ -6,6 +6,7 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 mod apps;
+mod change_evidence;
 mod client;
 mod client_common;
 mod model_request;

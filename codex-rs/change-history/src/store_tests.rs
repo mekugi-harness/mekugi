@@ -488,6 +488,144 @@ fn revert_and_apply_handle_creation_deletion_and_deletion_restoration() {
 }
 
 #[test]
+fn staged_endpoints_roundtrip_bytes_across_chunk_boundaries() {
+    use std::io::Write;
+
+    use crate::EntryKind;
+
+    let f = Fixture::new();
+    let regular = EntryKind::Regular { mode: 0o751 };
+    let four_byte_char = "𓆏".as_bytes();
+    let cases = [
+        (regular, four_byte_char),
+        (
+            EntryKind::GitRegular { executable: true },
+            &four_byte_char[..3],
+        ),
+        (EntryKind::Symlink, b"../\xffpath".as_slice()),
+        (EntryKind::Directory { mode: 0o750 }, b"".as_slice()),
+    ];
+    for (n, (entry, raw)) in cases.into_iter().enumerate() {
+        let mut writer = f.store.blob_writer(entry).unwrap();
+        for byte in raw {
+            writer.write_all(std::slice::from_ref(byte)).unwrap();
+        }
+        let state = writer.finish().unwrap();
+        let rel_path = format!("entry{n}");
+        let record = f
+            .store
+            .record_evidence(
+                test_metadata(&f.ws, "t1", &format!("c{n}"), ChangeSourceKind::AgentFs),
+                vec![crate::FileEvidence {
+                    abs_path: f.ws.join(&rel_path),
+                    rel_path,
+                    moved_from: None,
+                    kind: crate::FileChangeKind::Add,
+                    before: FileState::Missing,
+                    after: state.clone(),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+        let retained = f.store.get_record(&record.id).unwrap();
+        assert_eq!(retained.files[0].after, state);
+        assert_eq!(state.entry_kind(), Some(&entry));
+        assert_eq!(state.is_binary(), FileSnapshot::is_binary(raw));
+        let mut restored = Vec::new();
+        f.store
+            .copy_file_state(&record.id, &state, &mut restored)
+            .unwrap();
+        assert_eq!(restored, raw);
+    }
+}
+
+#[test]
+fn incomplete_records_preserve_unknown_endpoints_without_inventing_additions() {
+    let f = Fixture::new();
+    let after = f
+        .store
+        .stage_blob(&b"data"[..], crate::EntryKind::Regular { mode: 0o644 })
+        .unwrap();
+    let mut metadata = test_metadata(&f.ws, "t1", "shell", ChangeSourceKind::GitShell);
+    metadata.summary = Some("git worktree add nested".into());
+    let kind = crate::FileChangeKind::from_endpoints(&FileState::Unknown, &after);
+    let record = f
+        .store
+        .record_evidence(
+            metadata,
+            vec![crate::FileEvidence {
+                abs_path: f.ws.join("file"),
+                rel_path: "file".into(),
+                moved_from: None,
+                kind,
+                before: FileState::Unknown,
+                after,
+                coverage: CoverageStatus::MissingBaseline {
+                    reason: "baseline unavailable".into(),
+                },
+                scope: ChangeScope::Workspace,
+            }],
+            None,
+            Some("incomplete scan".into()),
+        )
+        .unwrap();
+    let loaded = f.store.get_record(&record.id).unwrap();
+    assert_eq!(loaded.incomplete.as_deref(), Some("incomplete scan"));
+    assert_eq!(loaded.files[0].kind, crate::FileChangeKind::Modify);
+    assert!(
+        f.store
+            .read_file_state(&record.id, &loaded.files[0].before)
+            .is_err()
+    );
+    assert!(f.store.list_entries().unwrap()[0].has_incomplete_coverage);
+}
+
+#[test]
+fn unpublished_staged_blobs_cannot_publish_missing_or_corrupt_dependencies() {
+    let f = Fixture::new();
+    let after = f
+        .store
+        .stage_blob(
+            &b"before"[..],
+            crate::EntryKind::GitRegular { executable: false },
+        )
+        .unwrap();
+    assert!(f.store.list_entries().unwrap().is_empty());
+    let blob = f.store.blob_path(after.content_hash().unwrap());
+    let publish = || {
+        f.store.record_evidence(
+            test_metadata(&f.ws, "t1", "shell", ChangeSourceKind::GitShell),
+            vec![crate::FileEvidence {
+                abs_path: f.ws.join("file"),
+                rel_path: "file".into(),
+                moved_from: None,
+                kind: crate::FileChangeKind::Add,
+                before: FileState::Missing,
+                after: after.clone(),
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+            None,
+            None,
+        )
+    };
+    fs::write(&blob, b"inside").unwrap();
+    assert!(matches!(
+        publish(),
+        Err(ChangeHistoryError::CorruptEvidence { .. })
+    ));
+    fs::remove_file(&blob).unwrap();
+    assert!(matches!(
+        publish(),
+        Err(ChangeHistoryError::MissingEvidence { .. })
+    ));
+    assert!(f.store.list_entries().unwrap().is_empty());
+}
+
+#[test]
 fn persist_before_publish_leaves_index_clean_on_storage_failure() {
     let f = Fixture::new();
     let blobs = f.dir.path().join("store/blobs");

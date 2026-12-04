@@ -153,6 +153,10 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeSourceKind {
+    /// One explicit agent filesystem operation.
+    AgentFs,
+    /// Working-tree changes during an agent shell invocation.
+    GitShell,
     /// Captured from `mchanges revert`.
     MchangesRevert,
     /// Captured from `mchanges apply`.
@@ -163,6 +167,8 @@ impl ChangeSourceKind {
     /// Short human-readable label for CLI listings and history output.
     pub fn label(self) -> &'static str {
         match self {
+            Self::AgentFs => "agent_fs",
+            Self::GitShell => "git_shell",
             Self::MchangesRevert => "mchanges_revert",
             Self::MchangesApply => "mchanges_apply",
         }
@@ -171,6 +177,8 @@ impl ChangeSourceKind {
     /// Stable saved-review source kind and its user-facing label, in that order.
     pub fn review_source(self) -> (&'static str, &'static str) {
         match self {
+            Self::AgentFs => ("AgentFs", "fs"),
+            Self::GitShell => ("GitShell", "Shell"),
             Self::MchangesRevert => ("MchangesRevert", "mchanges revert"),
             Self::MchangesApply => ("MchangesApply", "mchanges apply"),
         }
@@ -248,12 +256,33 @@ impl FileSnapshot {
     }
 }
 
+/// The filesystem entry and permissions that an endpoint observation can restore.
+/// Git tracks only executability, while explicit filesystem calls retain the mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EntryKind {
+    Regular { mode: u32 },
+    GitRegular { executable: bool },
+    Symlink,
+    Directory { mode: u32 },
+}
+
 /// Durable content-addressed reference to a persisted file snapshot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum FileState {
+    /// The entry was observed to be absent.
     Missing,
+    /// This endpoint could not be observed.
+    Unknown,
+    /// Byte-only endpoint from a legacy capture.
     Present {
+        blob_hash: String,
+        byte_len: u64,
+        is_binary: bool,
+    },
+    Entry {
+        entry: EntryKind,
         blob_hash: String,
         byte_len: u64,
         is_binary: bool,
@@ -261,14 +290,118 @@ pub enum FileState {
 }
 
 impl FileState {
-    pub fn is_binary(&self) -> bool {
+    pub(crate) fn is_regular(&self) -> bool {
         matches!(
             self,
-            Self::Present {
-                is_binary: true,
-                ..
-            }
+            FileState::Present { .. }
+                | FileState::Entry {
+                    entry: EntryKind::Regular { .. } | EntryKind::GitRegular { .. },
+                    ..
+                }
         )
+    }
+
+    pub(crate) fn is_directory(&self) -> bool {
+        matches!(self.entry_kind(), Some(EntryKind::Directory { .. }))
+    }
+
+    pub(crate) fn executable(&self) -> Option<bool> {
+        match self.entry_kind()? {
+            EntryKind::Regular { mode } => Some(mode & 0o100 != 0),
+            EntryKind::GitRegular { executable } => Some(*executable),
+            EntryKind::Symlink | EntryKind::Directory { .. } => None,
+        }
+    }
+
+    pub(crate) fn mode(&self) -> Option<u32> {
+        match self.entry_kind()? {
+            EntryKind::Regular { mode } | EntryKind::Directory { mode } => Some(*mode),
+            EntryKind::GitRegular { .. } | EntryKind::Symlink => None,
+        }
+    }
+
+    pub(crate) fn with_mode(&self, kind: EntryKind) -> FileState {
+        let (hash, byte_len, is_binary) = self.blob().expect("present entry");
+        FileState::Entry {
+            entry: kind,
+            blob_hash: hash.into(),
+            byte_len,
+            is_binary,
+        }
+    }
+
+    // Carry mode information across transitions observed by different producers.
+    // A Git edit controls executability, not the file's read and write bits.
+    pub(crate) fn inherit_mode(&mut self, source: &FileState) {
+        if !self.is_regular() || !source.is_regular() || self.mode().is_some() {
+            return;
+        }
+        if let Some(mut inherited) = source.mode() {
+            if let Some(exec) = self.executable()
+                && (inherited & 0o100 != 0) != exec
+            {
+                if exec {
+                    inherited |= 0o100 | ((inherited & 0o444) >> 2);
+                } else {
+                    inherited &= !0o111;
+                }
+            }
+            *self = self.with_mode(EntryKind::Regular { mode: inherited });
+        } else if matches!(self, FileState::Present { .. })
+            && let Some(executable) = source.executable()
+        {
+            *self = self.with_mode(EntryKind::GitRegular { executable });
+        }
+    }
+
+    /// Compare facts observable by both endpoint formats. An unknown endpoint
+    /// does not establish continuity, including with another unknown endpoint.
+    pub fn compatible(&self, right: &FileState) -> bool {
+        if matches!(self, FileState::Unknown) || matches!(right, FileState::Unknown) {
+            return false;
+        }
+        if self.is_regular() && right.is_regular() {
+            self.content_hash() == right.content_hash()
+                && self.mode().zip(right.mode()).is_none_or(|(a, b)| a == b)
+                && self
+                    .executable()
+                    .zip(right.executable())
+                    .is_none_or(|(a, b)| a == b)
+        } else {
+            self == right
+        }
+    }
+
+    pub fn is_binary(&self) -> bool {
+        self.blob().is_some_and(|(_, _, binary)| binary)
+    }
+
+    pub fn content_hash(&self) -> Option<&str> {
+        self.blob().map(|(hash, _, _)| hash)
+    }
+
+    pub fn entry_kind(&self) -> Option<&EntryKind> {
+        match self {
+            Self::Entry { entry, .. } => Some(entry),
+            Self::Missing | Self::Unknown | Self::Present { .. } => None,
+        }
+    }
+
+    pub(crate) fn blob(&self) -> Option<(&str, u64, bool)> {
+        match self {
+            Self::Present {
+                blob_hash,
+                byte_len,
+                is_binary,
+            }
+            | Self::Entry {
+                blob_hash,
+                byte_len,
+                is_binary,
+                ..
+            } => Some((blob_hash, *byte_len, *is_binary)),
+            Self::Missing | Self::Unknown => None,
+        }
     }
 }
 
@@ -280,6 +413,19 @@ pub enum FileChangeKind {
     Modify,
     Delete,
     Move { from: String },
+}
+
+impl FileChangeKind {
+    /// Describe known additions and deletions without treating an unknown as absent.
+    pub fn from_endpoints(before: &FileState, after: &FileState) -> Self {
+        match (before, after) {
+            (FileState::Missing, FileState::Present { .. } | FileState::Entry { .. }) => Self::Add,
+            (FileState::Present { .. } | FileState::Entry { .. }, FileState::Missing) => {
+                Self::Delete
+            }
+            _ => Self::Modify,
+        }
+    }
 }
 
 /// Input describing one observed per-file change to persist.
@@ -355,17 +501,48 @@ impl ChangeMetadata {
     }
 }
 
+/// Observed operation endpoints ready for publication after the blobs are staged.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CapturedEvidence {
+    pub files: Vec<FileEvidence>,
+    pub incomplete: Option<String>,
+}
+
 /// Immutable published record for a single captured change event.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ChangeRecord {
     pub schema_version: u32,
     pub id: ChangeId,
     pub sequence: u64,
+    /// Start of a real operation, when its producer observed dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
     /// Unix milliseconds when the completed capture was published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at_ms: Option<i64>,
     pub metadata: ChangeMetadata,
     pub files: Vec<FileEvidence>,
+    /// The operation has effects for which a complete reversal cannot be offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<String>,
+}
+
+impl ChangeRecord {
+    /// Directory additions and removals whose descendants belong to the same fs operation.
+    pub fn tree_roots(&self) -> std::collections::HashSet<PathBuf> {
+        if self.metadata.source_kind != ChangeSourceKind::AgentFs {
+            return Default::default();
+        }
+        self.files
+            .iter()
+            .filter(|file| match file.kind {
+                FileChangeKind::Add => file.after.is_directory(),
+                FileChangeKind::Delete => file.before.is_directory(),
+                FileChangeKind::Modify | FileChangeKind::Move { .. } => false,
+            })
+            .map(|file| file.abs_path.clone())
+            .collect()
+    }
 }
 
 /// Lightweight index entry stored in `index.json` for fast listing and lookup.

@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use codex_change_history::{
     ChangeAuthor, ChangeHistoryStore, ChangeMetadata, ChangeRecord, ChangeScope, ChangeSourceKind,
-    CoverageStatus, FileSnapshot, FileState, PendingFileChange,
+    CoverageStatus, EntryKind, FileChangeKind, FileEvidence, FileSnapshot, FileState,
+    PendingFileChange,
 };
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -505,4 +506,117 @@ fn mchanges_excludes_retained_binary_files_from_list_summary_diff_and_history() 
             );
         }
     }
+}
+
+#[test]
+fn mchanges_reviews_entry_identity_separately_from_text_lines() {
+    let f = Fixture::new();
+    let blob = |bytes: &[u8], kind| f.store.stage_blob(bytes, kind).unwrap();
+    let entry = |path: &str, before: FileState, after: FileState| FileEvidence {
+        rel_path: path.into(),
+        abs_path: f.ws.join(path),
+        kind: FileChangeKind::from_endpoints(&before, &after),
+        moved_from: None,
+        before,
+        after,
+        scope: ChangeScope::Workspace,
+        coverage: CoverageStatus::Complete,
+    };
+    let regular = EntryKind::GitRegular { executable: false };
+    let chmod = entry(
+        "script",
+        blob(b"run\n", regular),
+        blob(b"run\n", EntryKind::GitRegular { executable: true }),
+    );
+    let bin = entry(
+        "artifact",
+        blob(b"\x00old", regular),
+        blob(b"\x00new", regular),
+    );
+    let link = entry(
+        "link",
+        FileState::Missing,
+        blob(b"script", EntryKind::Symlink),
+    );
+    let dir = entry(
+        "empty",
+        FileState::Missing,
+        blob(b"", EntryKind::Directory { mode: 0o750 }),
+    );
+    f.store
+        .record_evidence(
+            ChangeMetadata {
+                thread_id: "worker".into(),
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+                call_id: "format".into(),
+                author: None,
+                source_kind: ChangeSourceKind::GitShell,
+                workspace_root: f.ws.clone(),
+                created_at: 1,
+                exit_code: Some(1),
+                summary: Some("git worktree add .worktrees/work".into()),
+            },
+            vec![chmod, bin, link, dir],
+            None,
+            None,
+        )
+        .unwrap();
+    for mode in [vec!["--list"], vec!["--summary"], vec!["--history"], vec![]] {
+        let out = f.run(&mode);
+        assert_eq!(out.exit_code, 0, "{}", out.stderr);
+        for path in ["script", "artifact", "link", "empty"] {
+            assert!(out.stdout.contains(path), "{mode:?}: {}", out.stdout);
+        }
+    }
+    let patch = f.run(&["amber1"]).stdout;
+    for fragment in [
+        "old entry file -x\nnew entry file +x",
+        "Binary files a/artifact and b/artifact differ",
+        "new entry directory 0750",
+        "new entry symlink",
+        "+script",
+    ] {
+        assert!(patch.contains(fragment), "{patch}");
+    }
+    assert!(!patch.contains('\0'));
+    assert_eq!(
+        f.run(&["--summary", "amber1", "script"]).stdout,
+        "M script\t(+0/-0)\nTotal: 1 files (+0/-0)\n"
+    );
+}
+
+#[test]
+fn absent_store_is_empty_but_invalid_stores_report_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("history");
+    let read = || {
+        run_mchanges(&[
+            "--list".into(),
+            "--store".into(),
+            root.display().to_string(),
+        ])
+    };
+    let missing = read();
+    assert_eq!(missing.exit_code, 0);
+    assert_eq!(missing.stdout, "No captured changes.\n");
+    fs::write(&root, b"not a directory").unwrap();
+    let invalid = read();
+    assert_ne!(invalid.exit_code, 0);
+    assert!(invalid.stdout.is_empty());
+    assert!(invalid.stderr.contains("not a directory"));
+    fs::remove_file(&root).unwrap();
+    fs::create_dir(&root).unwrap();
+    #[cfg(unix)]
+    {
+        let index = root.join("index.json");
+        std::os::unix::fs::symlink("missing", &index).unwrap();
+        assert_ne!(read().exit_code, 0);
+        fs::remove_file(index).unwrap();
+    }
+    fs::create_dir(root.join("index.json")).unwrap();
+    let unreadable = read();
+    assert_ne!(unreadable.exit_code, 0);
+    assert!(unreadable.stdout.is_empty());
+    assert!(unreadable.stderr.contains("read index"));
 }

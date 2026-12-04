@@ -2,14 +2,15 @@
 
 ## Execution and review
 
-Agent commands and interactive user shell can change files without
-taking evidence snapshots or creating a durable change ID. Mekugi does
-not provide an `apply_patch` tool or CLI.
+Agent filesystem calls and qualifying agent shell runs publish verified
+changes for `mchanges`, Saved Diff, rewind and agent handoffs. Interactive
+user shell does not publish changes. Mekugi does not provide an
+`apply_patch` tool or CLI.
 
-`mchanges`, Saved Diff, rewind and agent handoffs can still consume
-[retained records](../../mekugi-tui/modules/changehistory/SPEC.md) from
-`mchanges revert` and `apply`. Old patch, shell-write, user-shell and VCS
-diagnostic records are skipped. Their IDs are not reused.
+The [change store](../../mekugi-tui/modules/changehistory/SPEC.md) also
+retains reversals from `mchanges revert` and `apply`. Old patch,
+shell-write, user-shell and VCS diagnostic records are skipped without
+reusing their IDs.
 An empty Saved Diff means no saved evidence, not an unchanged workspace.
 Rewind is not a workspace checkpoint.
 
@@ -20,13 +21,12 @@ executor. In the full tool catalog, the supported call forms follow the
 global helpers. Agents use `fs` rather than shell or Python for edits
 they author. [Live Diff](#live-diff-during-generation) previews the changes
 in memory while the cell is being written. Only the finished cell can
-change real files. Those calls do not yet produce saved evidence.
+change real files and publish their observed effects.
 
 The global needs no import. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
 to `fs.writeFile`. Use the other methods directly for filesystem entries.
-There is no `edit` helper. The [Git comparison for shell runs](#agent-shell-runs)
-is not yet implemented.
+There is no `edit` helper.
 
 ```js
 const path = "settings.ini";
@@ -87,6 +87,8 @@ ID. Several awaited calls are not a transaction.
 
 Use only workspace `.ignore` and `.gitignore` files for evidence
 exclusions, not `.git/info/exclude` or a user's global excludes file.
+A linked rules file must resolve to a readable file inside the workspace.
+If its rules cannot be verified, evidence is incomplete.
 Check before taking any snapshot, including the referent of a followed
 link, each affected side of a rename and each descendant of a tree.
 Rewind a followed write against
@@ -95,7 +97,9 @@ Ignored files can still change. Show a confirmed tree operation as one
 review item, not one per leaf. A path or count is not undo data. Offer
 rewind only for representations that can restore the affected bytes,
 entries or modes. If a tree removal included an ignored file, do not
-offer Revert for that tree. Do not present a partial restore as undo.
+offer Revert for that tree. An fs write that changes a hard-linked file's
+contents also has no Revert because restoring one name would leave the
+others changed. Do not present a partial restore as undo.
 For complete records, keep the existing [rewind behavior](../guide/sessions.md).
 Preserve unrelated edits that can be merged and stop on conflicts.
 

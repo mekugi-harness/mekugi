@@ -5,6 +5,9 @@ use thiserror::Error;
 /// Errors surfaced by the durable change-history store and `mchanges` operations.
 #[derive(Debug, Error)]
 pub enum ChangeHistoryError {
+    #[error("change-history store does not exist: {}", .0.display())]
+    MissingStore(PathBuf),
+
     #[error("change history storage failure: {0}")]
     Storage(String),
 

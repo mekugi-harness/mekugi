@@ -557,6 +557,7 @@ impl UnifiedExecProcessManager {
         let prepared = &request.prepared;
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
+        let evidence = self.shell_roots.begin(&request, context).await;
         let process = self.open_session_with_sandbox(&request, context).await;
 
         let (attempt, mut deferred_network_approval) = match process {
@@ -571,6 +572,9 @@ impl UnifiedExecProcessManager {
             metrics_sidecar,
             permissions,
         } = attempt;
+        if let Some(interval) = evidence {
+            process.capture_shell_exit(interval, &self.publications, context);
+        }
         let output_receiver = process.take_output_receiver();
         let process = Arc::new(process);
         if let Some(completion) = completion.as_ref() {
@@ -849,6 +853,7 @@ impl UnifiedExecProcessManager {
             }
             let exit_code = process.exit_code();
             let exit = exit_code.unwrap_or(-1);
+            process.wait_for_evidence().await;
             process.record_skill_reads();
             initial_exec_command_guard
                 .finish_plugin_metrics(context, exit)
@@ -881,6 +886,9 @@ impl UnifiedExecProcessManager {
             (None, exit_code)
         };
 
+        if response_process_id.is_none() {
+            process.wait_for_evidence().await;
+        }
         let response = ExecCommandToolOutput {
             event_call_id: context.call_id.clone(),
             chunk_id,
@@ -1162,6 +1170,9 @@ impl UnifiedExecProcessManager {
             }
         };
 
+        if process_id.is_none() {
+            process.wait_for_evidence().await;
+        }
         let response = ExecCommandToolOutput {
             event_call_id,
             chunk_id,
@@ -1898,6 +1909,8 @@ impl UnifiedExecProcessManager {
             unregister_network_approval_for_entry(&entry).await;
             entry.process.terminate();
         }
+        self.publications.close();
+        self.publications.wait().await;
     }
 
     pub(crate) async fn resolve_terminal(

@@ -65,9 +65,9 @@ pub(crate) async fn read_change_source(
         for record in &mut records {
             record
                 .files
-                .retain(|file| !file.is_binary() && file.scope != ChangeScope::Ephemeral);
+                .retain(|file| file.is_reviewable() && file.scope != ChangeScope::Ephemeral);
         }
-        records.retain(|record| !record.files.is_empty());
+        records.retain(|record| !record.files.is_empty() || record.incomplete.is_some());
         render_composed_change_source(&store, &records, crate::context_sources::MAX_SOURCE_BYTES)?
             .ok_or_else(|| anyhow::anyhow!("source exceeded the retained change attachment budget"))
     })
@@ -85,10 +85,9 @@ fn render_composed_change_source(
     ordered.sort_by_key(|record| record.sequence);
 
     let mut body = String::new();
-    if ordered
-        .iter()
-        .any(|record| record.files.iter().any(|file| !file.coverage.is_complete()))
-    {
+    if ordered.iter().any(|record| {
+        record.incomplete.is_some() || record.files.iter().any(|file| !file.coverage.is_complete())
+    }) {
         let notice = "Incomplete capture coverage.\n";
         if notice.len() > limit {
             return Ok(None);
@@ -104,9 +103,11 @@ fn render_composed_change_source(
         for file in &record.files {
             let key = normalize_abs_path(&file.abs_path);
             let single_file = ChangeRecord {
+                incomplete: record.incomplete.clone(),
                 schema_version: record.schema_version,
                 id: record.id.clone(),
                 sequence: record.sequence,
+                started_at_ms: record.started_at_ms,
                 recorded_at_ms: record.recorded_at_ms,
                 metadata: record.metadata.clone(),
                 files: vec![file.clone()],
@@ -121,7 +122,7 @@ fn render_composed_change_source(
                             .iter()
                             .all(|prev_file| prev_file.moved_from.is_none())
                     })
-                    && *last_after == file.before
+                    && last_after.compatible(&file.before)
                 {
                     *last_seq = record.sequence;
                     *last_after = file.after.clone();
@@ -154,7 +155,7 @@ fn render_change_record(
     limit: usize,
 ) -> anyhow::Result<Option<String>> {
     let mut body = String::new();
-    if record.files.iter().any(|file| !file.coverage.is_complete()) {
+    if record.incomplete.is_some() || record.files.iter().any(|file| !file.coverage.is_complete()) {
         let notice = "Incomplete capture coverage.\n";
         if notice.len() > limit {
             return Ok(None);
@@ -229,7 +230,12 @@ impl FinalCaptureAttachment {
                     .parse::<ChangeId>()
                     .ok()
                     .and_then(|id| loaded.get(&id))
-                    .is_none_or(|record| record.files.iter().any(|file| !file.is_binary()))
+                    .is_none_or(|record| {
+                        record.incomplete.is_some()
+                            || record.files.iter().any(|file| {
+                                file.is_reviewable() && file.scope != ChangeScope::Ephemeral
+                            })
+                    })
             });
             Ok((
                 Self {
@@ -262,9 +268,12 @@ impl FinalCaptureAttachment {
         let ids: Result<Vec<ChangeId>, _> = intervals.iter().map(|i| i.change_id.parse()).collect();
         let rendered = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
             let store = ChangeHistoryStore::open_existing(dir)?;
-            let records = store.load_records(&ids?)?;
+            let mut records = store.load_records(&ids?)?;
             let mut text = String::new();
-            for record in &records {
+            for record in &mut records {
+                record
+                    .files
+                    .retain(|file| file.scope != ChangeScope::Ephemeral);
                 let Some(body) =
                     render_change_record(&store, record, 16_000usize.saturating_sub(text.len()))?
                 else {
@@ -346,10 +355,12 @@ impl Session {
                 .read_records_best_effort(&entry_ids)
                 .unwrap_or_default();
             for entry in entries {
-                if loaded
-                    .get(&entry.id)
-                    .is_some_and(|record| record.files.iter().all(|file| file.is_binary()))
-                {
+                if loaded.get(&entry.id).is_some_and(|record| {
+                    record.incomplete.is_none()
+                        && !record.files.iter().any(|file| {
+                            file.is_reviewable() && file.scope != ChangeScope::Ephemeral
+                        })
+                }) {
                     continue;
                 }
                 if let Some(&i) = positions.get(&entry.thread_id) {
@@ -634,6 +645,68 @@ mod tests {
 
         // Output budget is enforced for composed reads too.
         assert!(render_composed_change_source(&store, &[first, second], 10)?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn child_handoff_and_progress_include_a_binary_only_operation() -> anyhow::Result<()> {
+        use codex_change_history::{
+            ChangeMetadata, ChangeSourceKind, CoverageStatus, EntryKind, FileChangeKind,
+            FileEvidence,
+        };
+        let (session, _context, _events) =
+            crate::session::tests::make_session_and_context_with_rx().await;
+        let worker = ThreadId::new();
+        let session_id = session.session_id();
+        let workspace = tempfile::tempdir()?;
+        let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(session_id))?;
+        let record = store.record_evidence(
+            ChangeMetadata {
+                thread_id: worker.to_string(),
+                session_id: session_id.to_string(),
+                turn_id: "turn".into(),
+                call_id: "copy".into(),
+                author: None,
+                source_kind: ChangeSourceKind::AgentFs,
+                workspace_root: workspace.path().to_owned(),
+                created_at: 1,
+                exit_code: None,
+                summary: None,
+            },
+            vec![FileEvidence {
+                rel_path: "output.bin".into(),
+                abs_path: workspace.path().join("output.bin"),
+                moved_from: None,
+                kind: FileChangeKind::Add,
+                before: FileState::Missing,
+                after: store.stage_blob(&b"\x00raw"[..], EntryKind::Regular { mode: 0o640 })?,
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+            None,
+            None,
+        )?;
+        let (attachment, notes) = FinalCaptureAttachment::freeze(
+            session_id,
+            session.thread_id,
+            vec![format!("mchanges:{}", record.id)],
+        )
+        .await?;
+        assert!(notes.is_empty(), "{notes:?}");
+        let (body, delivered) = attachment.project(&[]).await;
+        assert!(
+            body.contains("Binary files /dev/null and b/output.bin differ"),
+            "{body}"
+        );
+        assert_eq!(delivered, vec![interval(&record.id, record.sequence)]);
+        let progress = session
+            .select_progress_ranges(vec![ProgressActor {
+                thread_id: worker,
+                task_name: "/root/worker".into(),
+            }])
+            .await?;
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0].entries[0].id, record.id);
         Ok(())
     }
 }

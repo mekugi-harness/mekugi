@@ -511,6 +511,140 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
     Ok(())
 }
 
+#[test_case::test_case(false; "complete_tree")]
+#[test_case::test_case(true; "tree_with_ignored_child")]
+#[tokio::test]
+async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool) -> Result<()> {
+    skip_if_remote!(Ok(()), "uses the local executor and Git worktree");
+    let workspace = TempDir::new()?;
+    let root = workspace.path();
+    let init = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["init", "--quiet"])
+        .current_dir(root)
+        .output()?;
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    std::fs::create_dir(root.join("tree"))?;
+    std::fs::write(root.join("tree/data"), b"\xff\0before")?;
+    std::fs::write(root.join("shell.bin"), b"\x80\0original")?;
+    if ignored_child {
+        std::fs::write(root.join(".ignore"), "private\n")?;
+        std::fs::write(root.join("tree/private"), b"excluded")?;
+    }
+
+    let provider = responses::start_mock_server().await;
+    responses::mount_sse_sequence(
+        &provider,
+        vec![
+            responses::sse(vec![
+                responses::ev_custom_tool_call(
+                    "edit",
+                    "exec",
+                    r#"await fs.rm("tree", {recursive:true});
+                       const run = await tools.exec_command({cmd:"printf '\\0changed' > shell.bin; read answer; exit 7", tty:true, yield_time_ms:1});
+                       const during = await tools.exec_command({cmd:"mchanges --list"});
+                       if (!during.output.includes("agent_fs") || during.output.includes("git_shell")) throw Error(during.output);
+                       const done = await tools.write_stdin({session_id:run.session_id, chars:"finish\n"});
+                       if (done.exit_code !== 7) throw Error(JSON.stringify(done));"#,
+                ),
+                responses::ev_completed("edit-complete"),
+            ]),
+            responses::sse_completed("turn-done"),
+        ],
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&provider.uri())
+        .enable_feature(Feature::CodeModeOnly)
+        .with_sandbox_mode("workspace-write")
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build()
+        .await?;
+    initialize_experimental(&mut app).await?;
+    let started: ThreadStartResponse = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(root.display().to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let thread = started.thread;
+    let turn = app
+        .start_turn_and_wait_for_completion(TurnStartParams {
+            thread_id: thread.id.clone(),
+            input: vec![UserInput::Text {
+                text: "Remove the tree and change the binary".into(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?
+        .turn;
+    assert!(!root.join("tree").exists());
+    assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\0changed");
+
+    let store = ChangeHistoryStore::open_existing(
+        &codex_protocol::shell_environment::session_tmp_path(
+            ThreadId::from_string(&thread.id)?.into(),
+        )
+        .join("change-history"),
+    )?;
+    let entries = store.list_entries()?;
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.source_kind)
+            .collect::<Vec<_>>(),
+        [ChangeSourceKind::AgentFs, ChangeSourceKind::GitShell]
+    );
+    assert_eq!(entries[1].exit_code, Some(7));
+    let ids: Vec<_> = entries.iter().map(|entry| entry.id.to_string()).collect();
+    let preview: ThreadRevertPreviewResponse = app
+        .request(|request_id| ClientRequest::ThreadRevertPreview {
+            request_id,
+            params: ThreadRevertPreviewParams {
+                thread_id: thread.id.clone(),
+                before_turn_id: turn.id.clone(),
+                before_item_id: None,
+            },
+        })
+        .await?;
+    let revert = ThreadRevertParams {
+        thread_id: thread.id,
+        before_turn_id: turn.id,
+        before_item_id: None,
+        expected_change_ids: Some(ids.clone()),
+    };
+    if ignored_child {
+        assert!(preview.change_ids.is_empty());
+        assert!(preview.reason.is_some());
+        rewind_error(&mut app, &revert).await?;
+        assert!(!root.join("tree").exists());
+        assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\0changed");
+    } else {
+        assert_eq!(preview.reason, None);
+        assert_eq!(preview.change_ids, ids);
+        let _: ThreadRevertResponse = app
+            .request(|request_id| ClientRequest::ThreadRevert {
+                request_id,
+                params: revert,
+            })
+            .await?;
+        assert_eq!(std::fs::read(root.join("tree/data"))?, b"\xff\0before");
+        assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\x80\0original");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_captures() -> Result<()> {
     skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");

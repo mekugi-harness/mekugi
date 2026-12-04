@@ -20,7 +20,6 @@ use codex_change_history::ComposedFileDiff;
 use codex_change_history::CoverageStatus;
 use codex_change_history::FileChangeKind;
 use codex_change_history::FileEvidence;
-use codex_change_history::FileState;
 use codex_change_history::LineCountCache;
 use codex_change_history::LineCountQuery;
 use codex_change_history::captured_diff_files;
@@ -218,8 +217,19 @@ fn read_changes(
             codex_change_history::ChangeScope::External => include_external,
             codex_change_history::ChangeScope::Ephemeral => include_ephemeral,
         };
+        let roots = if !params.caller_counts_only && selected_paths.is_none() {
+            record.tree_roots()
+        } else {
+            HashSet::new()
+        };
         record.files.retain(|file| {
-            !file.is_binary()
+            file.is_reviewable()
+                && (roots.is_empty()
+                    || !file
+                        .abs_path
+                        .ancestors()
+                        .skip(1)
+                        .any(|path| roots.contains(path)))
                 && selected_paths.as_ref().is_none_or(|paths| {
                     paths.contains(file.abs_path.as_path())
                         || (params.item_id.is_none()
@@ -229,11 +239,12 @@ fn read_changes(
                 })
                 && in_scope(file.scope)
         });
-        !record.files.is_empty()
+        !record.files.is_empty() || (record.incomplete.is_some() && selected_paths.is_none())
     });
     if let Some(caller) = params.caller_thread_id.as_ref() {
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
+    response.incomplete = records.iter().any(|r| r.incomplete.is_some());
     if params.caller_counts_only {
         let mut query = line_counts.query(&store);
         let totals = query.workspace_totals(&records).map_err(read_error)?;
@@ -306,7 +317,7 @@ fn read_changes(
         .iter()
         .map(|diff| diff.stats.deletions as i64)
         .sum();
-    response.incomplete = composed
+    response.incomplete |= composed
         .iter()
         .any(|diff| !diff.stats.coverage_notes.is_empty());
     // The upper sequence keeps later pages on the same append-only snapshot.
@@ -435,7 +446,8 @@ fn wire_origin(record: &ChangeRecord, paths: Vec<String>) -> ThreadChangeOrigin 
         source_label: source_label.to_string(),
         created_at: record.metadata.created_at,
         paths,
-        incomplete: record.files.iter().any(|file| !file.coverage.is_complete()),
+        incomplete: record.incomplete.is_some()
+            || record.files.iter().any(|file| !file.coverage.is_complete()),
     }
 }
 
@@ -480,13 +492,6 @@ enum CapturePageMode {
     Catalog,
 }
 
-fn snapshot_identity(state: &FileState) -> Option<String> {
-    match state {
-        FileState::Missing => None,
-        FileState::Present { blob_hash, .. } => Some(blob_hash.clone()),
-    }
-}
-
 fn capture_metadata(
     record: &ChangeRecord,
     files: &[&FileEvidence],
@@ -504,11 +509,12 @@ fn capture_metadata(
                 Some(format!("{}: missing baseline ({reason})", record.id))
             }
         })
+        .chain(record.incomplete.iter().cloned())
         .collect();
     ThreadChangeFileDiff {
         catalog_state: (*mode == CapturePageMode::Catalog).then(|| ThreadChangeCatalogState {
-            before: snapshot_identity(&first.before),
-            after: snapshot_identity(&first.after),
+            before: first.before.review_identity(),
+            after: first.after.review_identity(),
         }),
         path: first.rel_path.clone(),
         absolute_path: first.abs_path.display().to_string(),
@@ -524,7 +530,7 @@ fn capture_metadata(
         unified_diff: String::new(),
         additions: -1,
         deletions: -1,
-        is_binary: false,
+        is_binary: files.iter().any(|file| file.is_binary()),
         coverage_notes,
         scope: first.scope.as_str().to_string(),
     }

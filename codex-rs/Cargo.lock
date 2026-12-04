@@ -2320,6 +2320,7 @@ version = "0.173.0"
 dependencies = [
  "codex-utils-absolute-path",
  "diffy 0.4.2",
+ "ignore",
  "lru",
  "pretty_assertions",
  "serde",
@@ -2831,6 +2832,7 @@ dependencies = [
  "clatter",
  "codex-api",
  "codex-build-info",
+ "codex-change-history",
  "codex-config",
  "codex-core-plugin-common",
  "codex-exec-server-protocol",
@@ -2896,6 +2898,7 @@ name = "codex-exec-server-protocol"
 version = "0.173.0"
 dependencies = [
  "base64 0.22.1",
+ "codex-change-history",
  "codex-file-system",
  "codex-install-context",
  "codex-mxc-sandbox",
@@ -3067,6 +3070,7 @@ version = "0.173.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "codex-change-history",
  "codex-protocol",
  "codex-utils-absolute-path",
  "codex-utils-path-uri",

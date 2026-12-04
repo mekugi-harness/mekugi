@@ -10,10 +10,11 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
 - **Native (`codex-rs`)**: family admission (app-server), root/child execution,
   coordination (`core/src/{agent,thread_manager}`), direct provider requests and
   usage (model client, `core/src/session/usage_metrics.rs`, and
-  `app-server/src/request_processors/token_usage_replay.rs`), retained edits (`change-history`),
+  `app-server/src/request_processors/token_usage_replay.rs`), retained edits and private Git tree comparison (`change-history`),
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   executor filesystem observations and effects (`exec-server`),
+  invocation-scoped shell comparison (`core/src/unified_exec`),
   model templates (`models-manager`), helper/child-reply guidance (`core/src/mekugi_guidance`),
   native helper tools (`mcat`, `mchanges`, `mfinspect`, `msymbol`, `mrun`), native shell guard
   (`codex-shell-guard`, `features.shell_guard`, `codex-arg0` guard shims, v2 `shellGuard/*`),

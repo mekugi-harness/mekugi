@@ -52,6 +52,8 @@ pub enum AgentFsWriteFlag {
 #[serde(rename_all = "camelCase")]
 pub struct AgentFsRequest {
     pub op: AgentFsOp,
+    #[serde(default)]
+    pub capture: bool,
     pub sandbox: FileSystemSandboxContext,
     pub session_id: SessionId,
 }
@@ -76,6 +78,10 @@ pub struct AgentFsError {
     pub dest: Option<String>,
 }
 pub enum AgentFsResult {
+    Captured {
+        result: Box<AgentFsResult>,
+        evidence: codex_change_history::CapturedEvidence,
+    },
     Done {
         value: Option<String>,
     },

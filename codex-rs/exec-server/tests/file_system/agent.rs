@@ -39,6 +39,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
     let request = |op| AgentFsRequest {
         op,
         sandbox: sandbox.clone(),
+        capture: false,
         session_id,
     };
     let mut data = "\0".repeat(3 * FILE_WRITE_CHUNK_SIZE - 1);
@@ -106,6 +107,7 @@ async fn restricted_read_helper_removes_local_tree_without_reading_executor_home
     let request = |op| AgentFsRequest {
         op,
         sandbox: sandbox.clone(),
+        capture: false,
         session_id,
     };
     let result = context
@@ -180,6 +182,7 @@ async fn external_tree_review_is_one_shot_and_keeps_session_write_policy(
                 ),
                 PathUri::from_host_native_path(&cwd)?,
             ),
+            capture: false,
             session_id,
         })
     };
@@ -233,6 +236,7 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
             PermissionProfile::Disabled,
             PathUri::from_host_native_path(tmp.path())?,
         ),
+        capture: false,
         session_id: SessionId::new(),
     };
     let fs = std::sync::Arc::clone(&context.file_system);
@@ -272,5 +276,93 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
     .await
     .context("cancelled operation retained the FIFO reader")??;
     drop(writer);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test_case(FileSystemImplementation::Local; "local")]
+#[test_case(FileSystemImplementation::Remote; "remote")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
+    implementation: FileSystemImplementation,
+) -> Result<()> {
+    let context = create_file_system_context(implementation).await?;
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path().canonicalize()?;
+    std::fs::write(root.join("target"), b"\xff\0before")?;
+    std::os::unix::fs::symlink("target", root.join("alias"))?;
+    std::fs::write(root.join(".ignore"), "private\n")?;
+    let session_id = SessionId::new();
+    let sandbox = FileSystemSandboxContext::from_permission_profile(
+        PermissionProfile::Disabled,
+        PathUri::from_host_native_path(&root)?,
+    );
+    let data = "x".repeat(FILE_WRITE_CHUNK_SIZE + 1);
+    let request = |path: &str, contents: &str| AgentFsRequest {
+        op: AgentFsOp::WriteFile {
+            path: path.into(),
+            data: contents.into(),
+            flag: AgentFsWriteFlag::W,
+        },
+        capture: true,
+        session_id,
+        sandbox: sandbox.clone(),
+    };
+    let result = context
+        .file_system
+        .agent_fs(request("alias", &data))
+        .await?;
+    let AgentFsResult::Captured { evidence, result } = result else {
+        bail!("missing fs evidence")
+    };
+    assert!(matches!(*result, AgentFsResult::Done { value: None }));
+    assert_eq!(evidence.incomplete, None);
+    assert_eq!(evidence.files.len(), 1);
+    let file = &evidence.files[0];
+    assert_eq!(&file.abs_path, &root.join("target"));
+    let store = codex_change_history::ChangeHistoryStore::open_existing(
+        codex_protocol::shell_environment::session_tmp_path(session_id).join("change-history"),
+    )?;
+    let id = codex_change_history::ChangeId::new("amber", 1)?;
+    assert_eq!(
+        store.read_file_state(&id, &file.before)?,
+        codex_change_history::FileSnapshot::Present(b"\xff\0before".to_vec())
+    );
+    assert_eq!(
+        store.read_file_state(&id, &file.after)?,
+        codex_change_history::FileSnapshot::Present(data.clone().into_bytes())
+    );
+    assert!(matches!(
+        context
+            .file_system
+            .agent_fs(request("alias", &data))
+            .await?,
+        AgentFsResult::Done { value: None }
+    ));
+    let blobs = store.root().join("blobs");
+    let blob_count = std::fs::read_dir(&blobs)?.count();
+    std::fs::write(root.join("private"), "excluded before")?;
+    let ignored = request("private", "excluded after");
+    assert!(matches!(
+        context.file_system.agent_fs(ignored).await?,
+        AgentFsResult::Done { value: None }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("private"))?,
+        "excluded after"
+    );
+    assert_eq!(std::fs::read_dir(blobs)?.count(), blob_count);
+
+    std::fs::hard_link(root.join("target"), root.join("second-name"))?;
+    let linked = context
+        .file_system
+        .agent_fs(request("target", "shared bytes"))
+        .await?;
+    assert_eq!(std::fs::read(root.join("second-name"))?, b"shared bytes");
+    let AgentFsResult::Captured { evidence, .. } = linked else {
+        bail!("missing hard-link evidence")
+    };
+    assert!(evidence.incomplete.is_some());
+    assert_eq!(evidence.files.len(), 1);
     Ok(())
 }

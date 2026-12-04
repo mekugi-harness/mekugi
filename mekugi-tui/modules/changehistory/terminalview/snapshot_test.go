@@ -100,6 +100,23 @@ func TestUISnapshotDependencyDirectoryNavigation(t *testing.T) {
 	assertRowsSnapshot(t, "dependency-directory-navigation", nav.Render(files, []diffmodel.Counts{file.NetCounts()}, 0, 50, 5, diffrender.DarkTheme))
 }
 
+func TestUISnapshotEntryModeReview(t *testing.T) {
+	const path = "/repo/tool"
+	view := presentation.View{Files: []presentation.File{{
+		Path: path, Chunks: []presentation.Chunk{{
+			Review: diffmodel.ReviewFile{BeforePath: path, AfterPath: path,
+				Diff: "diff --git a/tool b/tool\nold entry file 0644\nnew entry file 0755\n"},
+		}},
+	}}}
+	view.RefreshVisible()
+	render, err := new(Renderer).Render(t.Context(), diffrender.DarkTheme,
+		[]presentation.File{view.Visible[path]}, "/repo", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRowsSnapshot(t, "entry-mode-review", render.Lines)
+}
+
 func TestUISnapshotWordDiff(t *testing.T) {
 	const before = "Keep each listed task small and bounded. Record results as they become known.\n"
 	const after = "Keep each listed task small and checkable. At 70% context use, split the current slice. Record results as they become known.\n"

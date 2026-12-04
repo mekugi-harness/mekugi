@@ -14,12 +14,10 @@
 
 ### Retained evidence
 
-- `mchanges` reads immutable evidence from the native change store. Ordinary
-  patch and shell execution do not add records. The
-  [edit evidence contract](../../../docs/contracts/change-evidence.md)
-  describes the planned producer.
-- Only records from `mchanges revert` and `apply` remain available. Old
-  observer IDs are skipped without renumbering other records.
+- `mchanges` reads immutable evidence from explicit fs operations,
+  qualifying agent shell runs and `mchanges revert` or `apply`. See the
+  [edit evidence contract](../../../docs/contracts/change-evidence.md).
+- Old observer IDs are skipped without renumbering other records.
 
 ### `mchanges` command
 

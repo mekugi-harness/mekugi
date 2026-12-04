@@ -15,6 +15,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
 
 use crate::agent_fs_error::Failure;
+use crate::agent_fs_evidence::{Capture, CaptureContext, HelperEvidence};
+use crate::agent_fs_receipt::Receipt;
 use crate::agent_fs_rm::ProtectedHome;
 use crate::agent_fs_rm::Removal;
 use crate::agent_fs_rm::RemovalRoots;
@@ -33,6 +35,7 @@ pub(crate) struct HelperCall {
     op: AgentFsOp,
     // Resolve executor facts before the helper's environment is filtered.
     roots: Option<RemovalRoots>,
+    capture: Option<CaptureContext>,
     stream_write: bool,
 }
 
@@ -51,6 +54,7 @@ async fn helper_call(request: AgentFsRequest, stream_write: bool) -> HelperCall 
         op,
         sandbox,
         session_id,
+        capture,
     } = request;
     let roots = if matches!(
         op,
@@ -67,6 +71,11 @@ async fn helper_call(request: AgentFsRequest, stream_write: bool) -> HelperCall 
         None
     };
     HelperCall {
+        capture: (capture && !matches!(op, AgentFsOp::ReadFile { .. })).then(|| CaptureContext {
+            token: uuid::Uuid::new_v4(),
+            sandbox: sandbox.clone(),
+            session_tmp: session_tmp_path(session_id),
+        }),
         cwd: sandbox.cwd,
         op,
         roots,
@@ -97,18 +106,20 @@ pub(crate) async fn execute(
             "authored file operations require executor helper runtime paths",
         )
     })?;
+    let receipt = Receipt::for_request(&request).await;
     let contents = take_write_body(&mut request.op);
     let session = AgentPipe::start(local, request, contents.is_some()).await?;
-    consume(session, contents).await
+    consume(session, contents, receipt).await
 }
 
 fn final_result(response: FsAgentResponse) -> io::Result<AgentFsResult> {
     match response {
         FsAgentResponse::Done { value } => Ok(AgentFsResult::Done { value }),
         FsAgentResponse::Error(error) => Ok(AgentFsResult::Error(error)),
-        FsAgentResponse::Ready | FsAgentResponse::Review { .. } | FsAgentResponse::Chunk { .. } => {
-            Err(io::Error::other("invalid terminal fs result"))
-        }
+        FsAgentResponse::Evidence { .. }
+        | FsAgentResponse::Ready
+        | FsAgentResponse::Review { .. }
+        | FsAgentResponse::Chunk { .. } => Err(io::Error::other("invalid terminal fs result")),
     }
 }
 
@@ -120,11 +131,27 @@ struct RemovalGrant {
 }
 
 pub(crate) async fn serve_helper(
-    call: HelperCall,
+    mut call: HelperCall,
     mut stdin: BufReader<tokio::io::Stdin>,
 ) -> io::Result<()> {
+    let cwd = call.cwd.to_abs_path()?;
+    let mut capture = call
+        .capture
+        .take()
+        .and_then(|context| Capture::new(context, cwd.as_path(), &call.op));
     if matches!(call.op, AgentFsOp::ReadFile { .. }) || call.stream_write {
-        return match stream_helper(call, &mut stdin).await {
+        if let Some(capture) = &mut capture {
+            capture.before();
+        }
+        let streaming_write = call.stream_write;
+        let result = stream_helper(call, &mut stdin).await;
+        if let Some(capture) = &mut capture {
+            capture.after();
+        }
+        return match result {
+            Ok(()) if streaming_write => {
+                write_response(FsAgentResponse::Done { value: None }).await
+            }
             Ok(()) => Ok(()),
             Err(err) if err.is_syscall() => {
                 write_response(FsAgentResponse::Error(err.into_error())).await
@@ -132,18 +159,30 @@ pub(crate) async fn serve_helper(
             Err(err) => Err(err.source),
         };
     }
-    let cwd = call.cwd.to_abs_path()?;
     let result = if let AgentFsOp::Rm {
         path,
         recursive,
         force,
     } = call.op
     {
-        let prepared = tokio::task::spawn_blocking(move || {
-            crate::agent_fs_rm::prepare(cwd.as_path(), call.roots.as_ref(), &path, recursive, force)
+        let (prepared, returned_capture) = tokio::task::spawn_blocking(move || {
+            let result = crate::agent_fs_rm::prepare(
+                cwd.as_path(),
+                call.roots.as_ref(),
+                &path,
+                recursive,
+                force,
+                || {
+                    if let Some(capture) = &mut capture {
+                        capture.before();
+                    }
+                },
+            );
+            (result, capture)
         })
         .await
         .map_err(io::Error::other)?;
+        capture = returned_capture;
         match prepared {
             Ok(Removal::Done) => Ok(None),
             Ok(Removal::Review { path, tree }) => {
@@ -156,25 +195,44 @@ pub(crate) async fn serve_helper(
                     return Ok(());
                 }
                 let grant: RemovalGrant = serde_json::from_slice(&line)?;
-                tokio::task::spawn_blocking(move || {
-                    let home = grant.home.map_err(|reason| {
-                        io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            format!("cannot establish executor home: {reason}"),
-                        )
-                    })?;
-                    tree.remove(&home).map(|()| None)
+                let (result, returned_capture) = tokio::task::spawn_blocking(move || {
+                    let result = grant
+                        .home
+                        .map_err(|reason| {
+                            io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                format!("cannot establish executor home: {reason}"),
+                            )
+                        })
+                        .map_err(Failure::from)
+                        .and_then(|home| {
+                            tree.remove(&home, || {
+                                if let Some(capture) = &mut capture {
+                                    capture.before();
+                                }
+                            })
+                        })
+                        .map(|()| None);
+                    (result, capture)
                 })
                 .await
-                .map_err(io::Error::other)?
+                .map_err(io::Error::other)?;
+                capture = returned_capture;
+                result
             }
             Err(err) => Err(err),
         }
     } else {
+        if let Some(capture) = &mut capture {
+            capture.before();
+        }
         tokio::task::spawn_blocking(move || crate::agent_fs_ops::execute(cwd.as_path(), &call.op))
             .await
             .map_err(io::Error::other)?
     };
+    if let Some(capture) = &mut capture {
+        capture.after();
+    }
     write_response(match result {
         Ok(value) => FsAgentResponse::Done { value },
         Err(error) => FsAgentResponse::Error(error.into_error()),
@@ -252,7 +310,6 @@ async fn stream_helper(
             }
             #[cfg(unix)]
             close_target(file).await?;
-            write_response(FsAgentResponse::Done { value: None }).await?;
             Ok(())
         }
         _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid stream operation").into()),
@@ -288,8 +345,31 @@ pub(crate) trait AgentExchange: Send + 'static {
 pub(crate) async fn consume(
     mut session: impl AgentExchange,
     contents: Option<String>,
+    mut receipt: Option<Receipt>,
 ) -> io::Result<AgentFsResult> {
-    let mut response = session.step(FsAgentCommand::Next).await?;
+    async fn advance(
+        session: &mut impl AgentExchange,
+        command: FsAgentCommand,
+        receipt: &mut Option<Receipt>,
+    ) -> io::Result<FsAgentResponse> {
+        let mut response = session.step(command).await?;
+        while let FsAgentResponse::Evidence { frame } = response {
+            receipt
+                .as_mut()
+                .ok_or_else(|| io::Error::other("unexpected evidence"))?
+                .ingest(frame);
+            response = session.step(FsAgentCommand::Next).await?;
+        }
+        Ok(response)
+    }
+    fn finish(response: FsAgentResponse, receipt: Option<Receipt>) -> io::Result<AgentFsResult> {
+        let result = final_result(response)?;
+        Ok(match receipt {
+            Some(receipt) => receipt.finish(result),
+            None => result,
+        })
+    }
+    let mut response = advance(&mut session, FsAgentCommand::Next, &mut receipt).await?;
     match response {
         FsAgentResponse::Ready => {
             let data = contents.ok_or_else(|| io::Error::other("unexpected fs write stream"))?;
@@ -297,22 +377,28 @@ pub(crate) async fn consume(
                 .as_bytes()
                 .chunks(codex_file_system::FILE_WRITE_CHUNK_SIZE)
             {
-                response = session
-                    .step(FsAgentCommand::WriteChunk {
+                response = advance(
+                    &mut session,
+                    FsAgentCommand::WriteChunk {
                         chunk: bytes.to_vec().into(),
-                    })
-                    .await?;
+                    },
+                    &mut receipt,
+                )
+                .await?;
                 if !matches!(response, FsAgentResponse::Ready) {
-                    return final_result(response);
+                    return finish(response, receipt);
                 }
             }
-            final_result(session.step(FsAgentCommand::FinishWrite).await?)
+            finish(
+                advance(&mut session, FsAgentCommand::FinishWrite, &mut receipt).await?,
+                receipt,
+            )
         }
         FsAgentResponse::Chunk { .. } => {
             let mut bytes = Vec::new();
             loop {
                 let FsAgentResponse::Chunk { chunk, eof } = response else {
-                    return final_result(response);
+                    return finish(response, receipt);
                 };
                 if chunk.as_ref().len() > codex_file_system::FILE_READ_CHUNK_SIZE
                     || (!eof && chunk.as_ref().is_empty())
@@ -333,11 +419,14 @@ pub(crate) async fn consume(
         }
         FsAgentResponse::Review { path } => Ok(AgentFsResult::Review {
             path,
-            pending: Box::pin(
-                async move { final_result(session.step(FsAgentCommand::Grant).await?) },
-            ),
+            pending: Box::pin(async move {
+                finish(
+                    advance(&mut session, FsAgentCommand::Grant, &mut receipt).await?,
+                    receipt,
+                )
+            }),
         }),
-        response => final_result(response),
+        response => finish(response, receipt),
     }
 }
 
@@ -357,6 +446,7 @@ pub(crate) struct AgentPipe {
     stdout: BufReader<tokio::process::ChildStdout>,
     stderr: tokio::task::JoinHandle<io::Result<Vec<u8>>>,
     awaiting: Awaiting,
+    evidence_token: Option<uuid::Uuid>,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq)]
@@ -386,6 +476,7 @@ impl AgentPipe {
                 .ok_or_else(|| io::Error::other("missing fs helper stdout"))?,
         );
         let stderr = drain_helper_stderr(&mut child);
+        let evidence_token = call.capture.as_ref().map(|ctx| ctx.token);
         let mut bytes = serde_json::to_vec(&FsHelperRequest::Agent(call))?;
         bytes.push(b'\n');
         child
@@ -399,6 +490,7 @@ impl AgentPipe {
             stdout,
             stderr,
             awaiting: Awaiting::Response,
+            evidence_token,
         })
     }
 }
@@ -450,7 +542,20 @@ impl AgentExchange for AgentPipe {
         }
         let mut bytes = Vec::new();
         self.stdout.read_until(b'\n', &mut bytes).await?;
-        let response = serde_json::from_slice(&bytes);
+        let response = match serde_json::from_slice::<FsAgentResponse>(&bytes) {
+            Ok(FsAgentResponse::Evidence { .. }) => {
+                return Err(io::Error::other("unsigned evidence frame"));
+            }
+            Err(_)
+                if let Ok(message) = serde_json::from_slice::<HelperEvidence>(&bytes)
+                    && Some(message.token) == self.evidence_token =>
+            {
+                Ok(FsAgentResponse::Evidence {
+                    frame: message.frame,
+                })
+            }
+            result => result,
+        };
         if response.as_ref().map_or(true, terminal) {
             let child = self.child.take().expect("child in use");
             reap_helper_after_response(child, &mut self.stderr)

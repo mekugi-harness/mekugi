@@ -698,10 +698,40 @@ pub enum FsAgentCommand {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FsAgentResponse {
     Ready,
+    Evidence { frame: FsEvidenceFrame },
     Chunk { chunk: ByteChunk, eof: bool },
     Done { value: Option<String> },
     Error(codex_file_system::AgentFsError),
     Review { path: String },
+}
+
+/// A bounded observation from the selected executor. Only the host stages blobs.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FsEvidenceFrame {
+    Begin {
+        path: String,
+        rel_path: String,
+        scope: codex_change_history::ChangeScope,
+        entry: Option<codex_change_history::EntryKind>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hard_linked: bool,
+    },
+    Bytes {
+        chunk: ByteChunk,
+    },
+    End,
+    After,
+    Exclude {
+        path: String,
+    },
+    Incomplete {
+        reason: String,
+    },
 }
 
 /// Defaults preserve read-only opens for legacy callers.
