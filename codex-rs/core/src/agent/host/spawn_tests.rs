@@ -45,7 +45,6 @@ async fn spawn_call(parent: &CodexThread) -> anyhow::Result<ToolInvocation> {
         turn: Arc::clone(&step.turn),
         step_context: step,
         cancellation_token: CancellationToken::new(),
-        tracker: Default::default(),
         call_id: "spawn-call".into(),
         tool_name: ToolName::plain("host_spawn"),
         source: ToolCallSource::Direct,

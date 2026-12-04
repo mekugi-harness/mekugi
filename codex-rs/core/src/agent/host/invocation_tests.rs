@@ -77,7 +77,7 @@ async fn dispatch_revokes_access_and_holds_call_id_through_callbacks() -> anyhow
         &[],
     );
     let step = StepContext::for_test(turn.clone()).with_tool_router_for_test(Arc::new(router));
-    let runtime = ToolCallRuntime::new(session.clone(), step.clone(), Default::default());
+    let runtime = ToolCallRuntime::new(session.clone(), step.clone());
     let dispatch = |source, token, args: &str| {
         runtime.clone().handle_tool_call_with_source(
             step.clone(),

@@ -30,8 +30,8 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
   types.
 - Locate relevant symbols before reading bodies; read the ranges needed for
   the next decision. Batch those reads, not every file a search matched.
-  Once the change is settled, put its related edits in one patch. Run the
-  full check after those edits; repeat it only for changes it can catch.
+  Group related edits, then run the full check. Repeat it only for changes
+  it can catch.
 - Batch short independent shell commands in one shell call with `;` or newlines.
   Chain shell prerequisites with `&&` up to the next decision.
 - Use `await Promise.allSettled(...)` for independent short operations needing
@@ -52,7 +52,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - Let command stdout/stderr return through `exec_command`/`write_stdin` instead
   of redirecting to `SESSION_TMP` logs; truncated output already spills to
   `$SESSION_TMP/truncated_output/{id}`. Redirect to `SESSION_TMP` only for
-  required file inputs (patches, `--body-file`, scripts) or detached daemon
+  required file inputs (`--body-file`, scripts) or detached daemon
   logs.
 - In JS, select needed fields, lines, or diff hunks before printing large
   results; print each shell result once with its exit code or running session

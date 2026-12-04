@@ -4,7 +4,6 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 #[cfg(test)]
 use crate::session::turn_context::TurnContext;
-use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::context::ToolCallState;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -359,7 +358,6 @@ impl ToolRouter {
         session: Arc<Session>,
         step_context: Arc<StepContext>,
         cancellation_token: CancellationToken,
-        tracker: SharedTurnDiffTracker,
         call: ToolCall,
         source: ToolCallSource,
     ) -> Result<AnyToolResult, FunctionCallError> {
@@ -367,7 +365,6 @@ impl ToolRouter {
             session,
             step_context,
             cancellation_token,
-            tracker,
             call,
             source,
             /*call_state*/ None,
@@ -376,13 +373,11 @@ impl ToolRouter {
     }
 
     #[instrument(level = "trace", skip_all, err)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn dispatch_tool_call_with_state(
         &self,
         session: Arc<Session>,
         step_context: Arc<StepContext>,
         cancellation_token: CancellationToken,
-        tracker: SharedTurnDiffTracker,
         call: ToolCall,
         source: ToolCallSource,
         call_state: Arc<ToolCallState>,
@@ -391,7 +386,6 @@ impl ToolRouter {
             session,
             step_context,
             cancellation_token,
-            tracker,
             call,
             source,
             Some(call_state),
@@ -399,13 +393,11 @@ impl ToolRouter {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn dispatch_tool_call_with_code_mode_result_inner(
         &self,
         session: Arc<Session>,
         step_context: Arc<StepContext>,
         cancellation_token: CancellationToken,
-        tracker: SharedTurnDiffTracker,
         call: ToolCall,
         source: ToolCallSource,
         call_state: Option<Arc<ToolCallState>>,
@@ -425,7 +417,6 @@ impl ToolRouter {
             turn,
             step_context,
             cancellation_token,
-            tracker,
             call_id,
             tool_name,
             source,

@@ -70,17 +70,12 @@ impl ApprovalStore {
     }
 }
 
-/// Takes a vector of approval keys and returns a ReviewDecision.
-/// There will be one key in most cases, but apply_patch can modify multiple files at once.
-///
-/// - If all keys are already approved for session, we skip prompting.
-/// - If the user approves for session, we store the decision for each key individually
-///   so future requests touching any subset can also skip prompting.
+/// Reuses a session approval, otherwise prompts and remembers any new session approval.
 pub(crate) async fn with_cached_approval<K, F, Fut>(
     services: &SessionServices,
     // Name of the tool, used for metrics collection.
     tool_name: &str,
-    keys: Vec<K>,
+    key: K,
     fetch: F,
 ) -> ReviewDecision
 where
@@ -88,18 +83,10 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = ReviewDecision>,
 {
-    // To be defensive here, don't bother with checking the cache if keys are empty.
-    if keys.is_empty() {
-        return fetch().await;
-    }
-
-    let already_approved = {
-        let store = services.tool_approvals.lock().await;
-        keys.iter()
-            .all(|key| matches!(store.get(key), Some(ReviewDecision::ApprovedForSession)))
-    };
-
-    if already_approved {
+    if matches!(
+        services.tool_approvals.lock().await.get(&key),
+        Some(ReviewDecision::ApprovedForSession)
+    ) {
         return ReviewDecision::ApprovedForSession;
     }
 
@@ -116,9 +103,7 @@ where
 
     if matches!(decision, ReviewDecision::ApprovedForSession) {
         let mut store = services.tool_approvals.lock().await;
-        for key in keys {
-            store.put(key, ReviewDecision::ApprovedForSession);
-        }
+        store.put(key, ReviewDecision::ApprovedForSession);
     }
 
     decision

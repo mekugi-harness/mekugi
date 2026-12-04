@@ -1174,8 +1174,8 @@ async fn sample_returns_null_for_custom_tool_calls() -> Result<()> {
     let server = responses::start_mock_server().await;
     let mut tool = responses::ev_custom_tool_call(
         "call",
-        "apply_patch",
-        "*** Begin Patch\n*** Add File: blocked.txt\n+blocked\n*** End Patch",
+        "exec",
+        r#"await tools.exec_command({cmd: "echo blocked > blocked.txt"})"#,
     );
     tool["type"] = json!("response.output_item.added");
     let mock = responses::mount_sse_sequence(

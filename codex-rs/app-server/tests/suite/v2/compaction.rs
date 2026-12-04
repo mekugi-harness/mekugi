@@ -803,10 +803,16 @@ fn compaction_config(server_uri: &str, auto_compact_limit: i64) -> MockResponses
 }
 
 #[tokio::test]
-async fn new_context_and_child_preload_acquire_retained_edit_bytes_by_id() -> Result<()> {
-    use app_test_support::write_models_cache_with_models;
-    use codex_models_manager::model_info::model_info_from_slug;
-    use codex_protocol::openai_models::ApplyPatchToolType;
+async fn new_context_and_child_preload_acquire_retained_edit_bytes() -> Result<()> {
+    use codex_change_history::ChangeHistoryStore;
+    use codex_change_history::ChangeMetadata;
+    use codex_change_history::ChangeScope;
+    use codex_change_history::ChangeSourceKind;
+    use codex_change_history::CoverageStatus;
+    use codex_change_history::FileSnapshot;
+    use codex_change_history::PendingFileChange;
+    use codex_protocol::ThreadId;
+
     core_test_support::skip_if_remote!(Ok(()), "seeds the app-server host change store");
     skip_if_no_network!(Ok(()));
     let provider = responses::start_mock_server().await;
@@ -819,15 +825,14 @@ async fn new_context_and_child_preload_acquire_retained_edit_bytes_by_id() -> Re
         .enable_feature(Feature::TokenBudget)
         .enable_feature(Feature::MultiAgentV2)
         .write(home.path())?;
-    let mut model = model_info_from_slug("gpt-5.4");
-    model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
-    write_models_cache_with_models(home.path(), vec![model]).await?;
-    let mock = responses::mount_sse_sequence(&provider, vec![
-        responses::sse(vec![responses::ev_custom_tool_call("edit", "exec", r#"await tools.apply_patch("*** Begin Patch\n*** Add File: captured.txt\n+immutable reset bytes\n*** End Patch");"#), responses::ev_completed("edit")]),
-        responses::sse(vec![responses::ev_assistant_message("edited", "Edited."), responses::ev_completed("edited")]),
-        responses::sse(vec![responses::ev_function_call("reset", "new_context", r#"{"reload":{"sources":["mchanges:amber1"]}}"#), responses::ev_completed("reset")]),
-        responses::sse(vec![responses::ev_assistant_message("done", "Reloaded."), responses::ev_completed("done")]),
-    ]).await;
+    let seed = responses::mount_sse_once(
+        &provider,
+        responses::sse(vec![
+            responses::ev_assistant_message("seed", "Ready."),
+            responses::ev_completed("seed"),
+        ]),
+    )
+    .await;
     let mut server = TestAppServer::builder()
         .with_codex_home(home.path())
         .without_auto_env()
@@ -842,51 +847,74 @@ async fn new_context_and_child_preload_acquire_retained_edit_bytes_by_id() -> Re
     let thread: codex_app_server_protocol::ThreadStartResponse =
         server.read_response(request).await?;
     let id = thread.thread.id;
-    send_turn_and_wait(&mut server, &id, "Create the file.").await?;
+    let turn_id = send_turn_and_wait(&mut server, &id, "Start the session.").await?;
+    assert_eq!(seed.requests().len(), 1);
+
+    // A retained edit has retained bytes even when the workspace has moved on.
     let file = workspace.path().join("captured.txt");
-    assert_eq!(std::fs::read_to_string(&file)?, "immutable reset bytes\n");
-    let store = codex_change_history::ChangeHistoryStore::open(
-        codex_protocol::shell_environment::session_tmp_path(
-            codex_protocol::ThreadId::from_string(&id)?.into(),
-        )
-        .join("change-history"),
-    )?;
+    std::fs::write(&file, "unrelated live bytes")?;
+    let capture_dir =
+        codex_protocol::shell_environment::session_tmp_path(ThreadId::from_string(&id)?.into())
+            .join("change-history");
+    let store = ChangeHistoryStore::open(capture_dir)?;
     let record = store.record_change(
-        codex_change_history::ChangeMetadata {
+        ChangeMetadata {
             thread_id: id.clone(),
             session_id: id.clone(),
-            turn_id: "retained-turn".into(),
+            turn_id,
             call_id: "retained-edit".into(),
             author: None,
-            source_kind: codex_change_history::ChangeSourceKind::MchangesApply,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: 1,
             exit_code: Some(0),
             summary: None,
         },
-        vec![codex_change_history::PendingFileChange {
+        vec![PendingFileChange {
             rel_path: "captured.txt".into(),
-            abs_path: file.clone(),
+            abs_path: file,
             moved_from: None,
-            before: codex_change_history::FileSnapshot::Missing,
-            after: codex_change_history::FileSnapshot::Present(b"immutable reset bytes\n".to_vec()),
-            coverage: codex_change_history::CoverageStatus::Complete,
-            scope: codex_change_history::ChangeScope::Workspace,
+            before: FileSnapshot::Missing,
+            after: FileSnapshot::Present(b"immutable reset bytes\n".to_vec()),
+            coverage: CoverageStatus::Complete,
+            scope: ChangeScope::Workspace,
         }],
     )?;
-    assert_eq!(record.id.as_str(), "amber1");
-    std::fs::write(file, "unrelated live bytes")?;
+    let source = format!("mchanges:{}", record.id);
+    let reset = json!({"reload": {"sources": [&source]}}).to_string();
+    let mock = responses::mount_sse_sequence(
+        &provider,
+        vec![
+            responses::sse(vec![
+                responses::ev_function_call("reset", "new_context", &reset),
+                responses::ev_completed("reset"),
+            ]),
+            responses::sse(vec![
+                responses::ev_assistant_message("done", "Reloaded."),
+                responses::ev_completed("done"),
+            ]),
+        ],
+    )
+    .await;
     send_turn_and_wait(&mut server, &id, "Reload the captured edit.").await?;
     let requests = mock.requests();
-    assert_eq!(requests.len(), 4);
-    assert!(requests[3].body_contains_text("+immutable reset bytes"));
-    assert!(!requests[3].body_contains_text("unrelated live bytes"));
-    let spawn = r#"await tools.collaboration__spawn_agent({task_name:"review",message:"Review the edit.",fork_turns:"none",preload:{sources:["mchanges:amber1"]}}); text(await tools.collaboration__wait_agent({}));"#;
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].body_contains_text("+immutable reset bytes"));
+    assert!(!requests[1].body_contains_text("unrelated live bytes"));
+    let spawn_args = json!({
+        "task_name": "review",
+        "message": "Review the edit.",
+        "fork_turns": "none",
+        "preload": {"sources": [source]},
+    });
+    let spawn = format!(
+        "await tools.collaboration__spawn_agent({spawn_args}); text(await tools.collaboration__wait_agent({{}}));",
+    );
     responses::mount_sse_once_match(
         &provider,
         wiremock::matchers::header("thread-id", id.as_str()),
         responses::sse(vec![
-            responses::ev_custom_tool_call("spawn", "exec", spawn),
+            responses::ev_custom_tool_call("spawn", "exec", &spawn),
             responses::ev_completed("spawn"),
         ]),
     )

@@ -63,12 +63,12 @@ async fn decision_binds_before_scheduling_and_does_not_follow_reused_ids(
             trigger: None,
         }
     } else {
-        crate::guardian::GuardianApprovalRequest::ApplyPatch {
+        crate::guardian::GuardianApprovalRequest::RequestPermissions {
             id: "call".to_string(),
             environment_id: "local".to_string(),
-            cwd: codex_utils_path_uri::PathUri::parse("file:///tmp").unwrap(),
-            files: Vec::new(),
-            patch: String::new(),
+            turn_id: turn.sub_id.clone(),
+            reason: None,
+            permissions: Default::default(),
         }
     };
     assert!(

@@ -3,36 +3,27 @@
 use super::*;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
 
-/// Originator routing supplies the actual turn's instructions and tools without changing legacy callers.
+/// Remote capabilities are scoped to the originator while instructions come from the bundle.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()> {
+async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = wiremock::MockServer::start().await;
-    for (originator, instructions, patch_tool) in [
-        ("provider-default", "Default catalog instructions.", None),
-        (
-            "codex_work_cca",
-            "Work catalog instructions.",
-            Some(ApplyPatchToolType::Freeform),
-        ),
-        ("chatgpt_cca", "Chat catalog instructions.", None),
+    for (originator, capability) in [
+        ("provider-default", None),
+        ("codex_work_cca", Some("test_sync_tool")),
+        ("chatgpt_cca", Some("clock")),
     ] {
         let mut model = model_info_from_slug("gpt-5.5");
         model.visibility = ModelVisibility::List;
-        model.use_responses_lite = false;
-        model.tool_mode = Some(ToolMode::Direct);
-        model.apply_patch_tool_type = patch_tool;
-        model
-            .model_messages
-            .get_or_insert_default()
-            .instructions_template = Some(instructions.into());
+        model.experimental_supported_tools = capability.into_iter().map(str::to_owned).collect();
+        model.model_messages.as_mut().unwrap().instructions_template =
+            Some(format!("Remote {originator} instructions."));
         wiremock::Mock::given(wiremock::matchers::method("GET"))
             .and(wiremock::matchers::path("/v1/models"))
             .and(wiremock::matchers::header("originator", originator))
@@ -56,6 +47,11 @@ async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()>
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(|config| {
             configure_scenario_catalog(config);
+            config.model = Some("gpt-5.5".to_string());
+            config
+                .features
+                .disable(Feature::CurrentTimeReminder)
+                .unwrap();
             config.model_catalog = None;
             config
                 .model_provider
@@ -80,45 +76,40 @@ async fn originator_catalogs_control_turn_instructions_and_tools() -> Result<()>
     }
     let requests = mock.requests();
     assert_eq!(requests.len(), 5);
+    let bundled = bundled_models_response()?
+        .models
+        .into_iter()
+        .find(|model| model.slug == "gpt-5.5")
+        .expect("bundled gpt-5.5");
+    let instructions = codex_prompts::render_model_instructions(&bundled);
+    let opening = instructions
+        .lines()
+        .next()
+        .expect("bundled instruction opening");
     for (request, expected) in requests.iter().zip([
-        "Default catalog instructions.",
-        "Work catalog instructions.",
-        "Chat catalog instructions.",
-        "Default catalog instructions.",
-        "Work catalog instructions.",
+        (false, false),
+        (true, false),
+        (false, true),
+        (false, false),
+        (true, false),
     ]) {
-        assert_eq!(request.instructions_text(), expected);
-    }
-    insta::assert_snapshot!(
-        "originator_catalog_instructions_and_tools",
-        context_snapshot::format_request_history_snapshot(
-            "Default, Work, Chat, unsupported, and repeated Work threads use their own catalog instructions and tools. Unsupported callers preserve the default request; repeated Work reuses its catalog.",
-            &requests,
-            &ContextSnapshotOptions::default()
-                .rewrite_known_segments()
-                .include_request_settings(),
-        )
-    );
-    let tools = requests
-        .iter()
-        .map(|request| {
-            request.body_json()["tools"]
-                .as_array()
-                .expect("Responses tool catalog")
-                .clone()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(tools[0], tools[3]);
-    assert_eq!(tools[1], tools[4]);
-    assert_eq!(
-        tools
+        assert!(request.instructions_text().starts_with(opening));
+        let body = request.body_json();
+        let exec = body["tools"]
+            .as_array()
+            .expect("Responses tools")
             .iter()
-            .map(|declarations| declarations
-                .iter()
-                .any(|tool| tool["name"] == "apply_patch"))
-            .collect::<Vec<_>>(),
-        vec![false, true, false, false, true],
-    );
+            .find(|tool| tool["name"] == "exec")
+            .expect("JS execution tool");
+        let description = exec["description"].as_str().expect("exec description");
+        assert_eq!(
+            (
+                description.contains("### `test_sync_tool`"),
+                description.contains("### `clock__curr_time`")
+            ),
+            expected,
+        );
+    }
     server.verify().await;
     Ok(())
 }

@@ -1,9 +1,7 @@
 use crate::function_tool::FunctionCallError;
-use crate::session::step_context::StepContext;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
-use crate::tools::handlers::live_diff::ArgumentPreview;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::registry::ToolExecutor;
@@ -317,27 +315,22 @@ struct CodeModeInputPreview {
 }
 
 impl ToolArgumentDiffConsumer for CodeModeInputPreview {
-    fn consume_diff(
-        &mut self,
-        _step: &StepContext,
-        call_id: String,
-        diff: &str,
-    ) -> Vec<ArgumentPreview> {
+    fn consume_diff(&mut self, call_id: String, diff: &str) -> Option<CodeModeInputDeltaEvent> {
         const MAX_PREVIEW_BYTES: u32 = 256 << 10;
         let len = u32::try_from(diff.len()).unwrap_or(u32::MAX);
         if len == 0 {
-            return Vec::new();
+            return None;
         }
         if len > MAX_PREVIEW_BYTES - self.offset {
             self.offset = MAX_PREVIEW_BYTES;
-            return Vec::new();
+            return None;
         }
         let offset = self.offset;
         self.offset += len;
-        vec![ArgumentPreview::Code(CodeModeInputDeltaEvent {
+        Some(CodeModeInputDeltaEvent {
             call_id,
             offset,
             delta: diff.to_owned(),
-        })]
+        })
     }
 }

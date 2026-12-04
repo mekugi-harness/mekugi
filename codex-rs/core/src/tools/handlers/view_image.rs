@@ -295,7 +295,6 @@ mod tests {
     use crate::session::turn_context::TurnEnvironment;
     use crate::tools::context::ToolCallSource;
     use crate::tools::context::ToolInvocation;
-    use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_protocol::models::PermissionProfile;
     use codex_protocol::permissions::FileSystemAccessMode;
     use codex_protocol::permissions::FileSystemSandboxEntry;
@@ -311,7 +310,6 @@ mod tests {
     use serde_json::json;
     use std::io::Cursor;
     use std::sync::Arc;
-    use tokio::sync::Mutex;
 
     fn replace_primary_environment_cwd(turn: &mut crate::TurnContext, cwd: AbsolutePathBuf) {
         let mut current = turn
@@ -412,7 +410,6 @@ mod tests {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-view-image".to_string(),
                 tool_name: codex_tools::ToolName::plain("view_image"),
                 source: ToolCallSource::Direct,
@@ -444,7 +441,6 @@ mod tests {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-view-image".to_string(),
                 tool_name: codex_tools::ToolName::plain("view_image"),
                 source: ToolCallSource::Direct,
@@ -489,7 +485,6 @@ mod tests {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-view-image".to_string(),
                 tool_name: codex_tools::ToolName::plain("view_image"),
                 source: ToolCallSource::Direct,
@@ -529,7 +524,6 @@ mod tests {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-view-image".to_string(),
                 tool_name: codex_tools::ToolName::plain("view_image"),
                 source: ToolCallSource::CodeMode {

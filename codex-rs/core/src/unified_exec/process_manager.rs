@@ -23,7 +23,6 @@ use crate::exec_env::CODEX_VERSION_ENV_VAR;
 use crate::exec_env::MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR;
 use crate::exec_env::SESSION_TMP_ENV_VAR;
 use crate::exec_env::create_env;
-use crate::exec_env::inject_apply_patch_env;
 use crate::exec_env::inject_permission_profile_env;
 use crate::exec_env::inject_session_env;
 use crate::exec_env::set_tool_call_id_env_var;
@@ -144,7 +143,6 @@ pub(crate) fn exec_env_policy_from_shell_policy(
     exclude.extend([
         CODEX_PERMISSION_PROFILE_ENV_VAR.to_string(),
         CODEX_VERSION_ENV_VAR.to_string(),
-        codex_apply_patch::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR.to_string(),
         PLUGIN_METRICS_OUTPUT_ENV_VAR.to_string(),
     ]);
     let mut r#set = if policy.caller_environment.is_some() {
@@ -156,7 +154,6 @@ pub(crate) fn exec_env_policy_from_shell_policy(
         ![
             CODEX_PERMISSION_PROFILE_ENV_VAR,
             CODEX_VERSION_ENV_VAR,
-            codex_apply_patch::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR,
             PLUGIN_METRICS_OUTPUT_ENV_VAR,
         ]
         .iter()
@@ -194,7 +191,6 @@ fn env_overlay_for_exec_server(
                         | CODEX_VERSION_ENV_VAR
                         | MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR
                         | SESSION_TMP_ENV_VAR
-                        | codex_apply_patch::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR
                 ) || local_policy_env.get(*key) != Some(*value))
         })
         .map(|(key, value)| (key.clone(), value.clone()))
@@ -595,7 +591,6 @@ impl UnifiedExecProcessManager {
             context.step_context.turn.as_ref(),
             &context.step_context.settings.model_info,
             &context.call_id,
-            /*turn_diff_tracker*/ None,
         );
         event_ctx.model_context = Some(&model_context);
         let plugin_attribution = if prepared.turn_environment.environment().is_remote() {
@@ -1547,7 +1542,6 @@ impl UnifiedExecProcessManager {
         );
         set_tool_call_id_env_var(&mut env, Some(&context.call_id));
         inject_session_env(&mut env, context.session.session_id());
-        inject_apply_patch_env(&mut env);
         let active_permission_profile = prepared.turn_environment.active_permission_profile();
         inject_permission_profile_env(&mut env, active_permission_profile.as_ref());
         let mut env = apply_unified_exec_env(env);
@@ -1604,7 +1598,6 @@ impl UnifiedExecProcessManager {
                 context.step_context.turn.as_ref(),
                 &context.step_context.settings.model_info,
                 &context.call_id,
-                /*turn_diff_tracker*/ None,
             );
             let model_context = context.step_context.model_context();
             event_ctx.model_context = Some(&model_context);
@@ -1617,10 +1610,7 @@ impl UnifiedExecProcessManager {
             )
             .emit(
                 event_ctx,
-                ToolEventStage::Failure(ToolEventFailure::Rejected {
-                    message: reason.clone(),
-                    applied_patch_delta: None,
-                }),
+                ToolEventStage::Failure(ToolEventFailure::Rejected(reason.clone())),
             )
             .await;
         }

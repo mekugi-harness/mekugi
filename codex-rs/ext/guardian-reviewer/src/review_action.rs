@@ -22,7 +22,6 @@ impl From<GuardianApprovalRequest> for ReviewAction {
             // Stdin's display target is the launch; freshness belongs to this write.
             GuardianApprovalRequest::WriteStdin { approval_id, .. } => Some(approval_id.clone()),
             GuardianApprovalRequest::ExecCommand { .. }
-            | GuardianApprovalRequest::ApplyPatch { .. }
             | GuardianApprovalRequest::NetworkAccess { .. }
             | GuardianApprovalRequest::McpToolCall { .. }
             | GuardianApprovalRequest::RequestPermissions { .. }

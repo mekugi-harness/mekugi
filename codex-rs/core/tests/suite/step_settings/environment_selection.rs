@@ -308,12 +308,13 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let patch_response = |id, contents| {
+    let read_marker_response = |id| {
         sse(vec![
             ev_response_created(id),
-            ev_apply_patch_custom_tool_call(
+            ev_function_call(
                 id,
-                &format!("*** Begin Patch\n*** Add File: marker.txt\n+{contents}\n*** End Patch\n"),
+                "exec_command",
+                r#"{"cmd":"cat marker.txt","login":false}"#,
             ),
             ev_completed(id),
         ])
@@ -322,9 +323,9 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
         &server,
         vec![
             paused_response("resp-a", "pause-a"),
-            patch_response("active-patch", "active step"),
+            read_marker_response("active-read"),
             sse_completed("active-done"),
-            patch_response("next-turn-patch", "next turn"),
+            read_marker_response("next-turn-read"),
             sse_completed("next-turn-done"),
         ],
     )
@@ -336,7 +337,7 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
                 .set_permission_profile(PermissionProfile::Disabled)
                 .expect("test permissions");
             for model in &mut config.model_catalog.as_mut().expect("models").models {
-                model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
+                model.shell_type = ConfigShellToolType::UnifiedExec;
             }
         })
         .build_with_auto_env(&server)
@@ -354,7 +355,25 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
             /*sandbox*/ None,
         )
         .await?;
-    let next_marker = next_environment.cwd.join("marker.txt")?;
+    for (marker, contents) in [
+        (
+            test.workspace_path_uri("marker.txt")?,
+            b"active step".as_slice(),
+        ),
+        (
+            next_environment.cwd.join("marker.txt")?,
+            b"next turn".as_slice(),
+        ),
+    ] {
+        test.fs()
+            .write_file(
+                &marker,
+                contents.to_vec(),
+                Default::default(),
+                /*sandbox*/ None,
+            )
+            .await?;
+    }
 
     let paused = start_paused_turn(&test.codex).await?;
     submit_thread_settings(
@@ -382,32 +401,26 @@ async fn model_update_preserves_active_environment_and_next_turn_uses_new_select
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    test.submit_text_turn("write in the newly selected environment")
+    test.submit_text_turn("read in the newly selected environment")
         .await?;
 
+    let requests = responses.requests();
     assert_eq!(
-        responses
-            .requests()
+        requests
             .iter()
             .map(|request| request.body_json()["model"].clone())
             .collect::<Vec<_>>(),
         [MODEL_A, MODEL_B, MODEL_B, MODEL_A, MODEL_A].map(|model| json!(model)),
     );
-    assert_eq!(
-        (
-            test.fs()
-                .read_file_text(
-                    &test.workspace_path_uri("marker.txt")?,
-                    Default::default(),
-                    /*sandbox*/ None,
-                )
-                .await?,
-            test.fs()
-                .read_file_text(&next_marker, Default::default(), /*sandbox*/ None)
-                .await?,
-        ),
-        ("active step\n".to_string(), "next turn\n".to_string()),
-    );
+    for (request, call_id, marker) in [
+        (&requests[2], "active-read", "active step"),
+        (&requests[4], "next-turn-read", "next turn"),
+    ] {
+        let output = request
+            .function_call_output_text(call_id)
+            .expect("read result");
+        assert!(output.contains(marker), "{output}");
+    }
     Ok(())
 }
 
@@ -422,12 +435,13 @@ async fn combined_active_model_and_environment_updates_apply_or_reject_together(
             paused_response("pause-before-invalid-update", "pause"),
             paused_response("pause-before-valid-update", "pause-again"),
             sse(vec![
-                ev_response_created("write-in-new-environment"),
-                ev_apply_patch_custom_tool_call(
-                    "write-in-new-environment",
-                    "*** Begin Patch\n*** Add File: marker.txt\n+selected B\n*** End Patch\n",
+                ev_response_created("read-in-new-environment"),
+                ev_function_call(
+                    "read-in-new-environment",
+                    "exec_command",
+                    r#"{"cmd":"cat marker.txt","login":false}"#,
                 ),
-                ev_completed("write-in-new-environment"),
+                ev_completed("read-in-new-environment"),
             ]),
             sse_completed("after-valid-update"),
         ],
@@ -439,6 +453,9 @@ async fn combined_active_model_and_environment_updates_apply_or_reject_together(
                 .permissions
                 .set_permission_profile(PermissionProfile::Disabled)
                 .expect("test permissions");
+            for model in &mut config.model_catalog.as_mut().expect("models").models {
+                model.shell_type = ConfigShellToolType::UnifiedExec;
+            }
         })
         .build_with_auto_env(&server)
         .await?;
@@ -460,7 +477,14 @@ async fn combined_active_model_and_environment_updates_apply_or_reject_together(
             /*sandbox*/ None,
         )
         .await?;
-    let next_marker = next_environment.cwd.join("marker.txt")?;
+    test.fs()
+        .write_file(
+            &next_environment.cwd.join("marker.txt")?,
+            b"selected B".to_vec(),
+            Default::default(),
+            /*sandbox*/ None,
+        )
+        .await?;
     let next_cwd = next_environment.cwd.clone();
 
     let paused = start_paused_turn(&test.codex).await?;
@@ -532,12 +556,10 @@ async fn combined_active_model_and_environment_updates_apply_or_reject_together(
     let rejected_cwd = format!("<cwd>{}</cwd>", next_cwd.inferred_native_path_string());
     assert!(context.iter().any(|text| text.contains(&original_cwd)));
     assert!(!context.iter().any(|text| text.contains(&rejected_cwd)));
-    assert_eq!(
-        test.fs()
-            .read_file_text(&next_marker, Default::default(), /*sandbox*/ None)
-            .await?,
-        "selected B\n",
-    );
+    let output = requests[3]
+        .function_call_output_text("read-in-new-environment")
+        .expect("read result");
+    assert!(output.contains("selected B"), "{output}");
     Ok(())
 }
 

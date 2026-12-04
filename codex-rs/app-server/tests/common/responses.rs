@@ -53,17 +53,6 @@ pub fn create_final_assistant_message_sse_response(message: &str) -> anyhow::Res
     ]))
 }
 
-pub fn create_apply_patch_sse_response(
-    patch_content: &str,
-    call_id: &str,
-) -> anyhow::Result<String> {
-    Ok(responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_apply_patch_exec_command_call_via_heredoc(call_id, patch_content),
-        responses::ev_completed("resp-1"),
-    ]))
-}
-
 pub fn create_exec_command_sse_response(call_id: &str) -> anyhow::Result<String> {
     let (cmd, args) = if cfg!(windows) {
         ("cmd.exe", vec!["/d", "/c", "echo hi"])

@@ -775,7 +775,7 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
             turn_id: shell_record.metadata.turn_id.clone(),
             call_id: shell_record.metadata.call_id.clone(),
             author: None,
-            source_kind: ChangeSourceKind::ApplyPatch,
+            source_kind: ChangeSourceKind::MchangesApply,
             workspace_root: workspace.path().to_path_buf(),
             created_at: now_secs + 65,
             exit_code: Some(0),

@@ -2,7 +2,6 @@ mod file_update;
 mod invocation;
 mod parser;
 mod seek_sequence;
-mod standalone_executable;
 mod streaming_parser;
 mod text_file;
 
@@ -38,25 +37,10 @@ pub use invocation::MaybeApplyPatch;
 pub use invocation::maybe_parse_apply_patch;
 pub use invocation::maybe_parse_apply_patch_verified;
 pub use invocation::verify_apply_patch_args;
-pub use standalone_executable::main;
 
 use crate::invocation::ExtractHeredocError;
 
-/// Special argv[1] flag used when the Codex executable self-invokes to run the
-/// internal `apply_patch` path.
-///
-/// Although this constant lives in `codex-apply-patch` (to avoid forcing
-/// `codex-arg0` to depend on `codex-core`), it remains part of the "codex core"
-/// process-invocation contract for the standalone `apply_patch` command
-/// surface.
-pub const CODEX_CORE_APPLY_PATCH_ARG1: &str = "--codex-run-as-apply-patch";
-
-/// Compatibility opt-in for older standalone `apply_patch` executables.
-/// Current executables always preserve line endings.
-pub const CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR: &str =
-    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS";
-
-/// Policy for one patch application. Standalone callers follow symlinks by default.
+/// Policy for one patch application. Paths follow symlinks by default.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApplyPatchOptions {
     /// Whether filesystem operations may resolve symlinks in any path component.

@@ -117,8 +117,8 @@ fn rewrites_bwrap_helper_command_not_nested_user_command_when_current_exe_appear
         "/tmp/cwd".to_string(),
         "--".to_string(),
         nested_current_exe.clone(),
-        "--codex-run-as-apply-patch".to_string(),
-        "patch".to_string(),
+        "--cwd".to_string(),
+        "/tmp/workspace".to_string(),
     ];
 
     apply_inner_command_argv0_for_launcher(
@@ -137,8 +137,8 @@ fn rewrites_bwrap_helper_command_not_nested_user_command_when_current_exe_appear
             "/tmp/cwd".to_string(),
             "--".to_string(),
             nested_current_exe,
-            "--codex-run-as-apply-patch".to_string(),
-            "patch".to_string(),
+            "--cwd".to_string(),
+            "/tmp/workspace".to_string(),
         ]
     );
 }

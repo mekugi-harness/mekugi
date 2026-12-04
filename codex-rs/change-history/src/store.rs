@@ -54,7 +54,12 @@ where
 {
     #[derive(Deserialize)]
     enum RetiredSource {
-        #[serde(rename = "shell_write", alias = "user_shell", alias = "vcs_diagnostic")]
+        #[serde(
+            rename = "apply_patch",
+            alias = "shell_write",
+            alias = "user_shell",
+            alias = "vcs_diagnostic"
+        )]
         Capture,
     }
 

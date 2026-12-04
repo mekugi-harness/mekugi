@@ -26,7 +26,6 @@ use crate::tools::context::ToolPayload;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolRegistry;
-use crate::turn_diff_tracker::TurnDiffTracker;
 
 struct TestHandler {
     tool_name: codex_tools::ToolName,
@@ -394,7 +393,6 @@ fn test_invocation_with_payload(
         step_context,
         turn,
         cancellation_token: CancellationToken::new(),
-        tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
         call_id: call_id.to_string(),
         tool_name,
         source,

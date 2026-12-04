@@ -44,7 +44,7 @@ pub(crate) fn select_handlers_for_matcher_inputs(
     matcher_inputs: &[&str],
 ) -> Vec<ConfiguredHandler> {
     // Check each configured handler once, even when several compatibility names
-    // match the same regex. A hook like `apply_patch|Write|Edit` should run a
+    // match the same regex. A hook like `spawn_agent|Agent` should run a
     // single time for one tool call, not once per matching alias.
     handlers
         .iter()
@@ -616,43 +616,37 @@ mod tests {
         let handlers = vec![
             make_handler(
                 HookEventName::PreToolUse,
-                Some("^apply_patch$"),
-                "echo apply_patch",
+                Some("^spawn_agent$"),
+                "echo spawn_agent",
                 /*display_order*/ 0,
             ),
             make_handler(
                 HookEventName::PreToolUse,
-                Some("^Write$"),
-                "echo write",
+                Some("^Agent$"),
+                "echo agent",
                 /*display_order*/ 1,
             ),
             make_handler(
                 HookEventName::PreToolUse,
-                Some("^Edit$"),
-                "echo edit",
-                /*display_order*/ 2,
-            ),
-            make_handler(
-                HookEventName::PreToolUse,
-                Some("apply_patch|Write|Edit"),
+                Some("spawn_agent|Agent"),
                 "echo combined",
-                /*display_order*/ 3,
+                /*display_order*/ 2,
             ),
         ];
 
         let selected = select_handlers_for_matcher_inputs(
             &handlers,
             HookEventName::PreToolUse,
-            &["apply_patch", "Write", "Edit"],
+            &["spawn_agent", "Agent"],
         );
 
-        assert_eq!(selected.len(), 4);
+        assert_eq!(selected.len(), 3);
         assert_eq!(
             selected
                 .iter()
                 .map(|handler| handler.display_order)
                 .collect::<Vec<_>>(),
-            vec![0, 1, 2, 3],
+            vec![0, 1, 2],
         );
     }
 

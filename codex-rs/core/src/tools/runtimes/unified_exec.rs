@@ -950,22 +950,63 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn approval_key_includes_environment_id() {
+    async fn session_approval_is_scoped_to_the_exec_environment() {
+        use crate::session::tests::make_session_and_context_with_rx;
+        use crate::tools::ApprovalContext;
+        use codex_protocol::protocol::ReviewDecision;
+
+        let (session, turn, events) = make_session_and_context_with_rx().await;
+        *session.active_turn.lock().await = Some(crate::state::ActiveTurn::default());
         let manager = UnifiedExecProcessManager::default();
         let runtime = UnifiedExecRuntime::new(&manager);
         let mut prepared = test_prepared_command();
-        let approval_key = |prepared: &PreparedExecCommand| {
-            runtime
-                .approval_action(&test_request(prepared), "call-1")
-                .expect("build approval action")
-                .cache_keys()
-        };
-        prepared.turn_environment.selection.environment_id = "remote".to_string();
-        let original_key = approval_key(&prepared);
-        prepared.turn_environment.selection.environment_id = "other".to_string();
-        let other_key = approval_key(&prepared);
 
-        assert_ne!(original_key, other_key);
+        for (id, environment_id, expect_prompt) in [
+            ("first", "remote", true),
+            ("second", "other", true),
+            ("third", "remote", false),
+        ] {
+            prepared.turn_environment.selection.environment_id = environment_id.to_string();
+            let action = runtime
+                .approval_action(&test_request(&prepared), id)
+                .unwrap();
+            let context = ApprovalContext {
+                exec_requirement: None,
+                review_context: (&turn).into(),
+                cancellation_token: None,
+                call_id: id.to_string(),
+                tool_name: codex_tools::ToolName::plain("exec_command"),
+                strict_auto_review: false,
+                approval_reason: None,
+                retry_reason: None,
+                network_approval_context: None,
+            };
+
+            let approval = session.request_user_approval(&action, &context);
+            tokio::pin!(approval);
+            let resolution = tokio::select! {
+                resolution = &mut approval => {
+                    assert!(!expect_prompt, "approval reused across environments");
+                    resolution
+                }
+                request = async {
+                    loop {
+                        if let EventMsg::ExecApprovalRequest(request) = events.recv().await.unwrap().msg {
+                            break request;
+                        }
+                    }
+                } => {
+                    assert!(expect_prompt, "expected the session approval to be reused");
+                    assert_eq!(request.environment_id.as_deref(), Some(environment_id));
+                    session.notify_approval(
+                        &request.call_id,
+                        ReviewDecision::ApprovedForSession,
+                    ).await;
+                    approval.await
+                }
+            };
+            assert_eq!(resolution.decision, ReviewDecision::ApprovedForSession);
+        }
     }
 
     #[tokio::test]

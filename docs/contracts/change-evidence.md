@@ -1,15 +1,14 @@
 # Edit evidence
 
-## Current execution and review
+## Execution and review
 
-A shell command or stock `apply_patch` can change the filesystem without
-taking evidence snapshots or creating a durable change ID. This applies to
-agent commands and interactive user shell. A live patch preview or a
-completed patch in Activity is not a Saved Diff entry.
+Agent commands and interactive user shell can change files without
+taking evidence snapshots or creating a durable change ID. Mekugi does
+not provide an `apply_patch` tool or CLI.
 
 `mchanges`, Saved Diff, rewind and agent handoffs can still consume
 [retained records](../../mekugi-tui/modules/changehistory/SPEC.md) from
-historical patches, `mchanges revert` and `apply`. Old shell-write, user-shell and VCS
+`mchanges revert` and `apply`. Old patch, shell-write, user-shell and VCS
 diagnostic records are skipped. Their IDs are not reused.
 An empty Saved Diff means no saved evidence, not an unchanged workspace.
 Rewind is not a workspace checkpoint.
@@ -21,7 +20,6 @@ changes. Its [seven methods](agent-fs.d.ts) are the entire
 proposed interface. No import is needed. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
 to `fs.writeFile`. Use the other methods directly for filesystem entries.
-Stock `apply_patch` remains available without producing saved evidence.
 Agent shell runs use a separate [Git comparison](#agent-shell-runs),
 not a command recognizer or process-write observer. There is no `edit` helper.
 

@@ -40,9 +40,10 @@ git diff rust-v0.173.0 HEAD
   the family available for client reconnects. Prompts stay pending, shell-guard
   deadlines pause, and async questions hold model continuation while Away. A
   new user message or an accepted prompt answer clears the mode.
-- Patch and shell execution do not snapshot files or assign change IDs. The
-  store skips old shell-write, user-shell and VCS diagnostic records.
-  Historical patch IDs and IDs from `mchanges revert` and `apply` remain readable and reversible.
+- Mekugi provides neither the stock `apply_patch` tool nor its CLI. Shell
+  calls do not snapshot files or receive change IDs. The store skips old
+  patch, shell-write, user-shell and VCS diagnostic records. IDs from
+  `mchanges revert` and `apply` remain readable and reversible.
   Binary evidence is excluded from text review.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
@@ -131,9 +132,6 @@ git diff rust-v0.173.0 HEAD
   requires an endpoint, cannot redirect inference or catalog requests, and has
   no built-in price. Native exchange measurements feed launch-wide diagnostics
   without retaining prompts, tool input, or response text in the private log.
-- The runtime streams direct patch input through `item/fileChange/patchUpdated`.
-  Code Mode reports the nested patch operation when invoked; it does not
-  infer edits from JavaScript or shell source. A preview is not a saved edit.
 - When session naming is enabled, new persistent Main threads can receive a
   native title from a one-shot, untooled request carrying `thread_title` turn
   metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget

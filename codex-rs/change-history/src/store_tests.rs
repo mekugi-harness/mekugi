@@ -272,7 +272,7 @@ fn patch_move_pairs_follow_original_source_independent_of_lexical_order() {
     let mut record = fixture.record(
         "agent",
         "patch",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![destination, source],
     );
     let counts = crate::LineCountCache::default()
@@ -329,7 +329,7 @@ fn missing_or_corrupt_blob_fails_explicitly() {
     let rec = f.record(
         "thread-a",
         "call-1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", None, Some(b"original\n"))],
     );
     let FileState::Present { blob_hash, .. } = &rec.files[0].after else {
@@ -356,7 +356,7 @@ fn composed_diff_and_summary_across_multiple_records() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &f.ws,
             "f.txt",
@@ -367,7 +367,7 @@ fn composed_diff_and_summary_across_multiple_records() {
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &f.ws,
             "f.txt",
@@ -395,7 +395,7 @@ fn path_scoped_revert_preserves_unrelated_edits_and_fails_on_drift_without_marke
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(
                 &f.ws,
@@ -457,7 +457,7 @@ fn revert_and_apply_handle_creation_deletion_and_deletion_restoration() {
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(&f.ws, "new.txt", None, Some(b"created\n")),
             pending(&f.ws, "old.txt", Some(b"deleted\n"), None),
@@ -497,7 +497,7 @@ fn persist_before_publish_leaves_index_clean_on_storage_failure() {
     let err = f
         .store
         .record_change(
-            test_metadata(&f.ws, "t1", "c1", ChangeSourceKind::ApplyPatch),
+            test_metadata(&f.ws, "t1", "c1", ChangeSourceKind::MchangesApply),
             vec![pending(&f.ws, "a.txt", None, Some(b"hello\n"))],
         )
         .expect_err("storage failure");
@@ -512,19 +512,19 @@ fn mutate_rejects_discontinuous_non_contiguous_selection() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", Some(b"v0\n"), Some(b"v1\n"))],
     );
     let _r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", Some(b"v1\n"), Some(b"v2\n"))],
     );
     let r3 = f.record(
         "t1",
         "c3",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", Some(b"v2\n"), Some(b"v3\n"))],
     );
     fs::write(&file, b"v3\n").expect("write live v3");
@@ -594,7 +594,7 @@ fn revert_rename_filtered_by_destination_restores_source() {
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "old.txt", Some(b"original\n"), None), dst],
     );
     fs::write(&new_path, b"renamed\n").expect("write new");
@@ -623,7 +623,7 @@ fn rename_revert_filter_does_not_leak_across_working_directories() {
     let rec_a = f
         .store
         .record_change(
-            test_metadata(&pkg_a, "t1", "c1", ChangeSourceKind::ApplyPatch),
+            test_metadata(&pkg_a, "t1", "c1", ChangeSourceKind::MchangesApply),
             vec![
                 pending_at("old.txt", a_old.clone(), Some(b"a-orig\n"), None),
                 dst,
@@ -665,7 +665,7 @@ fn revert_refuses_to_follow_replacement_symlink() {
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "config", Some(b"old\n"), Some(b"new\n"))],
     );
     fs::write(&shared, b"new\n").expect("write shared");
@@ -684,7 +684,7 @@ fn compose_diff_and_summary_drop_net_noop_reverted_files() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(
                 &f.ws,
@@ -732,14 +732,14 @@ fn compose_diff_and_summary_flag_discontinuous_baseline_from_external_write() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.rs", Some(b"v0\n"), Some(b"v1\n"))],
     );
     // Unobserved external write mutated a.rs (v1 -> v1-ext) before r2 restores v0.
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.rs", Some(b"v1-ext\n"), Some(b"v0\n"))],
     );
 
@@ -763,7 +763,7 @@ fn mutate_skips_net_noop_added_then_deleted_files() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(&f.ws, "keep.rs", Some(b"old\n"), Some(b"new\n")),
             pending(&f.ws, "temp.rs", None, Some(b"scratch\n")),
@@ -772,7 +772,7 @@ fn mutate_skips_net_noop_added_then_deleted_files() {
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "temp.rs", Some(b"scratch\n"), None)],
     );
 

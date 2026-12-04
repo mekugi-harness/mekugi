@@ -36,7 +36,7 @@ func snapshotFiles() []presentation.File {
 		}
 		files = append(files, presentation.File{Path: path, Chunks: []presentation.Chunk{{
 			Key: path, CaptureOrder: uint64(i + 1), Review: review,
-			Change: change, Caller: caller, Source: "apply_patch",
+			Change: change, Caller: caller, Source: "mchanges apply",
 		}}})
 	}
 	return files

@@ -123,7 +123,7 @@ fn live_create_file_hello_txt() {
     }
 
     let (assert, dir) = run_live(
-        "Use the shell tool with the apply_patch command to create a file named hello.txt containing the text 'hello'.",
+        "Use the shell tool to create a file named hello.txt containing the text 'hello'.",
     );
 
     assert.success();

@@ -1305,8 +1305,7 @@ impl CodexThread {
         let history = self.session.clone_history().await;
         let tool_call = history.raw_items().next_back().cloned().ok_or_else(|| {
             CodexErr::InvalidRequest(
-                "expected a final plaintext exec_command, apply_patch, request_permissions, or MCP call"
-                    .into(),
+                "expected a final plaintext exec_command, request_permissions, or MCP call".into(),
             )
         })?;
         crate::guardian::review_tool_call(&self.session, history, &tool_call, cancellation).await

@@ -510,7 +510,7 @@ fn capture_pages_paginate_large_rename_with_long_source_path() {
                 turn_id: "turn".into(),
                 call_id: "large-rename".into(),
                 author: None,
-                source_kind: ChangeSourceKind::ApplyPatch,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.path().to_path_buf(),
                 created_at: 0,
                 exit_code: Some(0),

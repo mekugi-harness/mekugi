@@ -144,13 +144,6 @@ type walkthroughInput struct {
 }
 
 const walkthroughReview = "Review the pane.txt change."
-const walkthroughPatch = `*** Begin Patch
-*** Update File: pane.txt
-@@
--Wait for the first frame before showing the pane.
-+Show the pane while its first frame loads.
-*** End Patch
-`
 
 // Choose the next step from the actual history, so retries and separate
 // threads can interleave without advancing the wrong scenario.
@@ -222,7 +215,7 @@ func (p *walkthroughProvider) serve(w http.ResponseWriter, req *http.Request) {
 	step := walkthroughStep(input.Items)
 	switch step {
 	case "user:demo":
-		execute("edited", "text(await tools.apply_patch(`"+walkthroughPatch+"`));")
+		execute("edited", `text(await tools.exec_command({cmd:"printf '%s\\n' 'Show the pane while its first frame loads.' > pane.txt"}));`)
 	case "edited":
 		execute("delegated", `text(await tools.collaboration__spawn_agent({task_name:"reviewer_`+sequence+`",message:`+
 			strconv.Quote(walkthroughReview)+`,fork_turns:"none"})); text(await tools.collaboration__wait_agent({wait_mode:"all"}));`)
@@ -231,7 +224,7 @@ func (p *walkthroughProvider) serve(w http.ResponseWriter, req *http.Request) {
 	case "reviewed":
 		message("Reviewed pane.txt: the first frame no longer blocks the pane.")
 	case "delegated":
-		message("The pane now opens while its first frame loads. Check pane.txt in Diff.")
+		message("The pane now opens while its first frame loads.")
 	case "user:questions":
 		question("async-question", "request_user_input_async", `{"questions":[
 			{"header":"Audience","question":"Who should receive the release update?","options":[

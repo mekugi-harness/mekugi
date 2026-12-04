@@ -40,7 +40,6 @@ use crate::session::turn_context::TurnContext;
 use crate::tools::ExecutedToolCalls;
 use crate::tools::call_trace;
 use crate::tools::context::FunctionToolOutput;
-use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::context::ToolPayload;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::ToolCall;
@@ -248,7 +247,6 @@ impl CodeModeService {
         &self,
         session: &Arc<Session>,
         step_context: Arc<StepContext>,
-        tracker: SharedTurnDiffTracker,
     ) -> Option<CodeModeDispatchWorker> {
         if !step_context.tool_router.requires_code_mode_worker() {
             return None;
@@ -256,7 +254,7 @@ impl CodeModeService {
 
         Some(
             self.dispatch_broker
-                .start_turn_worker(Arc::clone(session), step_context, tracker),
+                .start_turn_worker(Arc::clone(session), step_context),
         )
     }
 
@@ -537,7 +535,6 @@ mod tests {
     use crate::tools::context::ToolPayload;
     use crate::tools::registry::ToolRegistry;
     use crate::tools::router::ToolRouter;
-    use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_code_mode::CodeModeToolKind;
     use codex_protocol::models::FunctionCallOutputContentItem;
     use codex_protocol::openai_models::ToolMode;
@@ -560,13 +557,11 @@ mod tests {
             &[],
         ));
         let step_context = step_context.with_tool_router_for_test(router);
-        let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
 
-        let worker =
-            session
-                .services
-                .code_mode_service
-                .start_turn_worker(&session, step_context, tracker);
+        let worker = session
+            .services
+            .code_mode_service
+            .start_turn_worker(&session, step_context);
 
         assert!(worker.is_some());
     }

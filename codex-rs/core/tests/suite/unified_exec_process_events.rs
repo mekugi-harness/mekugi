@@ -32,7 +32,6 @@ use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::PathUri;
 use core_test_support::managed_network_requirements_loader;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -100,12 +99,6 @@ enum PushedExecScenario {
     DenyLinux,
     ElevatedPowerShell,
     RejectedLongWindowsDangerousCommand,
-    SandboxedInterceptedPatch,
-    SandboxedDirectPatch,
-    SandboxedDirectPatchDenied,
-    SandboxedDirectPatchRetry,
-    UnsandboxedInterceptedPatch,
-    FullDiskInterceptedPatch,
     LegacyExit,
     ReplayGap,
 }
@@ -273,11 +266,6 @@ async fn serve_exec_with_pushed_events(
     output_ready: Arc<tokio::sync::Notify>,
     drain_read_ready: Arc<tokio::sync::Notify>,
 ) -> PushedExecServerResult {
-    let unrestricted_patch = matches!(
-        scenario,
-        PushedExecScenario::UnsandboxedInterceptedPatch
-            | PushedExecScenario::FullDiskInterceptedPatch
-    );
     let mut websocket = accept_initialized_exec_server(listener).await;
     send_environment_info(&mut websocket, scenario).await;
 
@@ -301,84 +289,6 @@ async fn serve_exec_with_pushed_events(
                     }),
                 )
                 .await;
-            }
-            Some("fs/readFile")
-                if matches!(
-                    scenario,
-                    PushedExecScenario::SandboxedInterceptedPatch
-                        | PushedExecScenario::SandboxedDirectPatch
-                        | PushedExecScenario::SandboxedDirectPatchDenied
-                        | PushedExecScenario::SandboxedDirectPatchRetry
-                ) =>
-            {
-                if !request["params"]["sandbox"].is_null() {
-                    assert_eq!(request["params"]["sandbox"]["cwd"], "file:///C:/workspace");
-                    assert_eq!(
-                        request["params"]["sandbox"]["workspaceRoots"],
-                        json!(["file:///C:/workspace", "file:///D:/other-workspace"])
-                    );
-                    assert_eq!(
-                        request["params"]["sandbox"]["windowsSandboxLevel"],
-                        "restricted-token"
-                    );
-                }
-                send_exec_server_json(
-                    &mut websocket,
-                    json!({
-                        "id": request["id"],
-                        "result": { "dataBase64": BASE64_STANDARD.encode("old\n") }
-                    }),
-                )
-                .await;
-            }
-            Some("fs/readFile") if unrestricted_patch => {
-                send_exec_server_json(
-                    &mut websocket,
-                    json!({
-                        "id": request["id"],
-                        "error": { "code": -32004, "message": "not found" }
-                    }),
-                )
-                .await;
-            }
-            Some("fs/writeFile")
-                if matches!(
-                    scenario,
-                    PushedExecScenario::SandboxedDirectPatchDenied
-                        | PushedExecScenario::SandboxedDirectPatchRetry
-                ) && !request["params"]["sandbox"].is_null() =>
-            {
-                send_exec_server_json(
-                    &mut websocket,
-                    json!({
-                        "id": request["id"],
-                        "error": { "code": -32600, "message": "Access is denied. (os error 5)" }
-                    }),
-                )
-                .await;
-                if matches!(scenario, PushedExecScenario::SandboxedDirectPatchDenied) {
-                    return PushedExecServerResult {
-                        process_read_requests: 0,
-                        process_start: request,
-                    };
-                }
-            }
-            Some("fs/writeFile")
-                if matches!(
-                    scenario,
-                    PushedExecScenario::SandboxedInterceptedPatch
-                        | PushedExecScenario::SandboxedDirectPatch
-                        | PushedExecScenario::SandboxedDirectPatchRetry
-                        | PushedExecScenario::UnsandboxedInterceptedPatch
-                        | PushedExecScenario::FullDiskInterceptedPatch
-                ) =>
-            {
-                send_exec_server_json(&mut websocket, json!({ "id": request["id"], "result": {} }))
-                    .await;
-                return PushedExecServerResult {
-                    process_read_requests: 0,
-                    process_start: request,
-                };
             }
             Some("fs/canonicalize") => {
                 send_exec_server_json(
@@ -642,16 +552,6 @@ async fn serve_exec_with_pushed_events(
                 .await;
             }
         }
-        PushedExecScenario::SandboxedInterceptedPatch
-        | PushedExecScenario::SandboxedDirectPatch
-        | PushedExecScenario::SandboxedDirectPatchDenied
-        | PushedExecScenario::SandboxedDirectPatchRetry => {
-            panic!("cross-platform sandboxed patches must use the remote filesystem")
-        }
-        PushedExecScenario::UnsandboxedInterceptedPatch
-        | PushedExecScenario::FullDiskInterceptedPatch => {
-            panic!("unsandboxed intercepted patches must write through the remote filesystem")
-        }
         PushedExecScenario::LegacyExit => {
             send_exec_server_json(
                 &mut websocket,
@@ -779,16 +679,6 @@ async fn serve_exec_with_pushed_events(
                     PushedExecScenario::RejectedLongWindowsDangerousCommand => {
                         panic!("dangerous command must not read a remote process")
                     }
-                    PushedExecScenario::SandboxedInterceptedPatch
-                    | PushedExecScenario::SandboxedDirectPatch
-                    | PushedExecScenario::SandboxedDirectPatchDenied
-                    | PushedExecScenario::SandboxedDirectPatchRetry => {
-                        panic!("cross-platform sandboxed patches must not read a remote process")
-                    }
-                    PushedExecScenario::UnsandboxedInterceptedPatch
-                    | PushedExecScenario::FullDiskInterceptedPatch => {
-                        panic!("unsandboxed intercepted patches must not read a remote process")
-                    }
                     PushedExecScenario::LegacyExit => json!({
                         "chunks": [],
                         "nextSeq": 3,
@@ -893,12 +783,6 @@ async fn serve_exec_with_pushed_events(
 #[cfg_attr(not(windows), test_case(PushedExecScenario::DenyLinux, ManagedNetworkScenario::None, false ; "linux_deny_read_allows_approved_escalation"))]
 #[test_case(PushedExecScenario::ElevatedPowerShell, ManagedNetworkScenario::None, true ; "windows_elevated_powershell_disables_profile")]
 #[cfg_attr(not(windows), test_case(PushedExecScenario::RejectedLongWindowsDangerousCommand, ManagedNetworkScenario::None, true ; "remote_windows_dangerous_command_rejection_is_bounded"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::SandboxedInterceptedPatch, ManagedNetworkScenario::None, true ; "foreign_windows_intercepted_patch_is_sandboxed"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::SandboxedDirectPatch, ManagedNetworkScenario::None, true ; "foreign_windows_direct_patch_is_sandboxed"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::SandboxedDirectPatchDenied, ManagedNetworkScenario::None, true ; "foreign_windows_direct_patch_denial_requests_approval"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::SandboxedDirectPatchRetry, ManagedNetworkScenario::None, true ; "foreign_windows_direct_patch_denial_approval_retries_unsandboxed"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::UnsandboxedInterceptedPatch, ManagedNetworkScenario::None, true ; "foreign_windows_unsandboxed_intercepted_patch_succeeds"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::FullDiskInterceptedPatch, ManagedNetworkScenario::None, true ; "foreign_windows_full_disk_intercepted_patch_succeeds"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_command_consumes_pushed_remote_process_events(
     scenario: PushedExecScenario,
@@ -960,12 +844,6 @@ async fn exec_command_consumes_pushed_remote_process_events(
             })
             .to_string(),
         ),
-        PushedExecScenario::SandboxedDirectPatch
-        | PushedExecScenario::SandboxedDirectPatchDenied
-        | PushedExecScenario::SandboxedDirectPatchRetry => ev_apply_patch_custom_tool_call(
-            CALL_ID,
-            "*** Begin Patch\n*** Update File: secret.txt\n@@\n-old\n+new\n*** End Patch",
-        ),
         PushedExecScenario::CodexPathWithExplicitOverride | PushedExecScenario::UnusableCodexPath => ev_function_call(
             CALL_ID,
             "exec_command",
@@ -986,13 +864,6 @@ async fn exec_command_consumes_pushed_remote_process_events(
             "exec_command",
             &json!({
                 "cmd": match scenario {
-                    PushedExecScenario::SandboxedInterceptedPatch => {
-                        "apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: secret.txt\n@@\n-old\n+new\n*** End Patch\nPATCH".to_string()
-                    }
-                    PushedExecScenario::UnsandboxedInterceptedPatch
-                    | PushedExecScenario::FullDiskInterceptedPatch => {
-                        "apply_patch <<'PATCH'\n*** Begin Patch\n*** Add File: allowed.txt\n+allowed\n*** End Patch\nPATCH".to_string()
-                    }
                     PushedExecScenario::RejectedLongWindowsDangerousCommand => format!(
                         "Remove-Item test -Force; {}",
                         "Write-Output filler; ".repeat(2_000)
@@ -1232,16 +1103,6 @@ timeout = 900
             assert_eq!(filesystem.for_approved_command(&context), filesystem);
         }
         PermissionProfile::from_runtime_permissions(&filesystem, NetworkSandboxPolicy::Enabled)
-    } else if matches!(scenario, PushedExecScenario::FullDiskInterceptedPatch) {
-        PermissionProfile::from_runtime_permissions(
-            &FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry::new(
-                FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Root,
-                },
-                FileSystemAccessMode::Write,
-            )]),
-            NetworkSandboxPolicy::Enabled,
-        )
     } else if foreign_cwd
         && matches!(
             scenario,
@@ -1264,7 +1125,7 @@ timeout = 900
             ),
         ]);
         PermissionProfile::from_runtime_permissions(&file_system, NetworkSandboxPolicy::Restricted)
-    } else if foreign_cwd && !matches!(scenario, PushedExecScenario::UnsandboxedInterceptedPatch) {
+    } else if foreign_cwd {
         PermissionProfile::workspace_write()
     } else {
         PermissionProfile::Disabled
@@ -1302,20 +1163,11 @@ timeout = 900
                         }],
                     )
                 }),
-                approval_policy: Some(
-                    if managed_network_configured
-                        || matches!(
-                            scenario,
-                            PushedExecScenario::SandboxedDirectPatchDenied
-                                | PushedExecScenario::SandboxedDirectPatchRetry
-                        )
-                        || deny_read
-                    {
-                        AskForApproval::OnRequest
-                    } else {
-                        AskForApproval::Never
-                    },
-                ),
+                approval_policy: Some(if managed_network_configured || deny_read {
+                    AskForApproval::OnRequest
+                } else {
+                    AskForApproval::Never
+                }),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
                 collaboration_mode: Some(CollaborationMode {
@@ -1332,7 +1184,6 @@ timeout = 900
         .await?;
     let mut saw_exec_command_begin = false;
     let mut exec_command_begin_command = None;
-    let mut saw_patch_denial_approval = false;
     let mut command_end = None;
     let mut stopped = false;
     let mut turn_finished = false;
@@ -1378,28 +1229,6 @@ timeout = 900
                             id: approval.effective_approval_id(),
                             turn_id: None,
                             decision: ReviewDecision::Approved,
-                        })
-                        .await?;
-                }
-                EventMsg::ApplyPatchApprovalRequest(approval)
-                    if matches!(
-                        scenario,
-                        PushedExecScenario::SandboxedDirectPatchDenied
-                            | PushedExecScenario::SandboxedDirectPatchRetry
-                    ) =>
-                {
-                    saw_patch_denial_approval = true;
-                    test.codex
-                        .submit(Op::PatchApproval {
-                            id: approval.call_id,
-                            decision: if matches!(
-                                scenario,
-                                PushedExecScenario::SandboxedDirectPatchRetry
-                            ) {
-                                ReviewDecision::Approved
-                            } else {
-                                ReviewDecision::user_denied("denied by test")
-                            },
                         })
                         .await?;
                 }
@@ -1503,123 +1332,6 @@ timeout = 900
         assert!(output.len() < 1_000);
         assert!(output.contains("chars truncated"));
         exec_server.abort();
-        return Ok(());
-    }
-    if matches!(
-        scenario,
-        PushedExecScenario::SandboxedDirectPatchDenied
-            | PushedExecScenario::SandboxedDirectPatchRetry
-    ) {
-        assert!(
-            saw_patch_denial_approval,
-            "executor-managed sandbox denial should request patch approval"
-        );
-        let exec_server_result = timeout(Duration::from_secs(5), exec_server)
-            .await
-            .context("fake exec-server should observe the denied patch write")??;
-        assert_eq!(exec_server_result.process_start["method"], "fs/writeFile");
-        if matches!(scenario, PushedExecScenario::SandboxedDirectPatchRetry) {
-            assert_eq!(
-                exec_server_result.process_start["params"]["sandbox"],
-                Value::Null
-            );
-            let request = response_mock
-                .last_request()
-                .context("model should receive the approved patch result")?;
-            let (output, success) = request
-                .custom_tool_call_output_content_and_success(CALL_ID)
-                .context("approved patch result should be model visible")?;
-            assert_ne!(success, Some(false));
-            assert!(
-                output
-                    .context("approved patch result should contain text")?
-                    .contains("Success. Updated the following files:")
-            );
-        }
-        return Ok(());
-    }
-    if matches!(
-        scenario,
-        PushedExecScenario::SandboxedInterceptedPatch | PushedExecScenario::SandboxedDirectPatch
-    ) {
-        assert!(!saw_exec_command_begin);
-        let request = response_mock
-            .last_request()
-            .context("model should receive the sandboxed patch result")?;
-        let (output, success) = if matches!(scenario, PushedExecScenario::SandboxedDirectPatch) {
-            request.custom_tool_call_output_content_and_success(CALL_ID)
-        } else {
-            request.function_call_output_content_and_success(CALL_ID)
-        }
-        .context("sandboxed patch result should be model visible")?;
-        assert_ne!(success, Some(false));
-        assert!(
-            output
-                .context("sandboxed patch result should contain text")?
-                .contains("Success. Updated the following files:")
-        );
-        let exec_server_result = timeout(Duration::from_secs(5), exec_server)
-            .await
-            .context("fake exec-server should observe the sandboxed patch write")??;
-        let write_request = exec_server_result.process_start;
-        assert_eq!(write_request["method"], "fs/writeFile");
-        assert_eq!(
-            write_request["params"]["path"],
-            "file:///C:/workspace/secret.txt"
-        );
-        assert_eq!(
-            write_request["params"]["sandbox"]["windowsSandboxLevel"],
-            "restricted-token"
-        );
-        assert_eq!(
-            write_request["params"]["sandbox"]["workspaceRoots"],
-            json!(["file:///C:/workspace", "file:///D:/other-workspace"])
-        );
-        assert_eq!(
-            BASE64_STANDARD.decode(
-                write_request["params"]["dataBase64"]
-                    .as_str()
-                    .expect("filesystem write should include encoded contents")
-            )?,
-            b"new\n"
-        );
-        return Ok(());
-    }
-    if matches!(
-        scenario,
-        PushedExecScenario::UnsandboxedInterceptedPatch
-            | PushedExecScenario::FullDiskInterceptedPatch
-    ) {
-        let request = response_mock
-            .last_request()
-            .context("model should receive the unrestricted patch result")?;
-        let (output, success) = request
-            .function_call_output_content_and_success(CALL_ID)
-            .context("unrestricted patch result should be model visible")?;
-        assert_ne!(success, Some(false));
-        let output = output.context("unrestricted patch result should contain text")?;
-        assert!(
-            output.contains("Success. Updated the following files:"),
-            "unrestricted intercepted patch failed: {output}"
-        );
-        let exec_server_result = timeout(Duration::from_secs(5), exec_server)
-            .await
-            .context("fake exec-server should observe the unrestricted patch write")??;
-        let write_request = exec_server_result.process_start;
-        assert_eq!(write_request["method"], "fs/writeFile");
-        assert_eq!(
-            write_request["params"]["path"],
-            "file:///C:/workspace/allowed.txt"
-        );
-        assert_eq!(write_request["params"]["sandbox"], Value::Null);
-        assert_eq!(
-            BASE64_STANDARD.decode(
-                write_request["params"]["dataBase64"]
-                    .as_str()
-                    .expect("filesystem write should include encoded contents")
-            )?,
-            b"allowed\n"
-        );
         return Ok(());
     }
     let cleanup_timeout = if managed_network_enabled {
@@ -1956,16 +1668,6 @@ timeout = 900
             assert!(!saw_exec_command_begin);
             assert!(output.contains("Process exited with code 1"));
             assert_eq!(process_read_requests, 0, "unexpected compatibility read");
-        }
-        PushedExecScenario::SandboxedInterceptedPatch
-        | PushedExecScenario::SandboxedDirectPatch
-        | PushedExecScenario::SandboxedDirectPatchDenied
-        | PushedExecScenario::SandboxedDirectPatchRetry => {
-            unreachable!("sandboxed patch returned early")
-        }
-        PushedExecScenario::UnsandboxedInterceptedPatch
-        | PushedExecScenario::FullDiskInterceptedPatch => {
-            unreachable!("unsandboxed intercepted patch returned early")
         }
         PushedExecScenario::LegacyExit => {
             assert!(!saw_exec_command_begin);

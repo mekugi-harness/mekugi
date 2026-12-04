@@ -30,7 +30,6 @@ use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -2108,12 +2107,6 @@ const SENTINEL_CONTENT: &str = "untouched\n";
 const PERMISSIONS_CALL_ID: &str = "denied-child-permissions-grant";
 const WRITE_CALL_ID: &str = "denied-child-permissions-write";
 
-#[derive(Clone, Copy, Debug)]
-enum WriteTool {
-    ExecCommand,
-    ApplyPatch,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ApprovalMode {
     Prompt,
@@ -2121,15 +2114,12 @@ enum ApprovalMode {
     InlineFeatureDisabled,
 }
 
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Turn, ApprovalMode::Prompt; "exec_command_turn")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Prompt; "exec_command_session")]
-#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Turn, ApprovalMode::Prompt; "apply_patch_turn")]
-#[test_case(WriteTool::ApplyPatch, PermissionGrantScope::Session, ApprovalMode::Prompt; "apply_patch_session")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::Never; "exec_command_session_never")]
-#[test_case(WriteTool::ExecCommand, PermissionGrantScope::Session, ApprovalMode::InlineFeatureDisabled; "exec_command_inline_feature_disabled")]
+#[test_case(PermissionGrantScope::Turn, ApprovalMode::Prompt; "exec_command_turn")]
+#[test_case(PermissionGrantScope::Session, ApprovalMode::Prompt; "exec_command_session")]
+#[test_case(PermissionGrantScope::Session, ApprovalMode::Never; "exec_command_session_never")]
+#[test_case(PermissionGrantScope::Session, ApprovalMode::InlineFeatureDisabled; "exec_command_inline_feature_disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn denied_child_permissions_require_fresh_approval(
-    tool: WriteTool,
     scope: PermissionGrantScope,
     mode: ApprovalMode,
 ) -> Result<()> {
@@ -2189,20 +2179,8 @@ async fn denied_child_permissions_require_fresh_approval(
     };
     let fresh_permissions = requested_directory_write_permissions(target.as_path());
     let command = format!("printf changed > {:?}", target.as_path());
-    let write_event = match tool {
-        WriteTool::ExecCommand => exec_command_event_with_request_permissions(
-            WRITE_CALL_ID,
-            &command,
-            &fresh_permissions,
-        )?,
-        WriteTool::ApplyPatch => ev_apply_patch_custom_tool_call(
-            WRITE_CALL_ID,
-            &format!(
-                "*** Begin Patch\n*** Update File: {}\n@@\n-untouched\n+changed\n*** End Patch\n",
-                target.display()
-            ),
-        ),
-    };
+    let write_event =
+        exec_command_event_with_request_permissions(WRITE_CALL_ID, &command, &fresh_permissions)?;
     let response = |id, event| sse(vec![ev_response_created(id), event, ev_completed(id)]);
     let mut response_sequence = vec![response(
         "grant",
@@ -2269,9 +2247,7 @@ async fn denied_child_permissions_require_fresh_approval(
     let event = wait_for_event(&test.codex, |event| {
         matches!(
             event,
-            EventMsg::ExecApprovalRequest(_)
-                | EventMsg::ApplyPatchApprovalRequest(_)
-                | EventMsg::TurnComplete(_)
+            EventMsg::ExecApprovalRequest(_) | EventMsg::TurnComplete(_)
         ) || (expected_error.is_some() && matches!(event, EventMsg::ExecCommandBegin(_)))
     })
     .await;
@@ -2294,48 +2270,34 @@ async fn denied_child_permissions_require_fresh_approval(
         return Ok(());
     }
 
-    let (decision, reason) = match (tool, event) {
-        (WriteTool::ExecCommand, EventMsg::ExecApprovalRequest(approval)) => {
-            assert_eq!(approval.call_id, WRITE_CALL_ID);
-            let expected_permissions = PermissionProfile {
-                file_system: Some(FileSystemPermissions {
-                    entries: vec![
-                        FileSystemSandboxEntry::new(target.into(), FileSystemAccessMode::Write),
-                        FileSystemSandboxEntry::new(root.into(), FileSystemAccessMode::Write),
-                        FileSystemSandboxEntry::new(denied_root.into(), FileSystemAccessMode::Deny),
-                    ],
-                    glob_scan_max_depth: None,
-                }),
-                ..Default::default()
-            };
-            assert_eq!(approval.additional_permissions, Some(expected_permissions));
-            (
-                Op::ExecApproval {
-                    id: approval.effective_approval_id(),
-                    turn_id: None,
-                    decision: ReviewDecision::denied("denied child is not approved"),
-                },
-                approval.reason,
-            )
-        }
-        (WriteTool::ApplyPatch, EventMsg::ApplyPatchApprovalRequest(approval)) => {
-            assert_eq!(approval.call_id, WRITE_CALL_ID);
-            (
-                Op::PatchApproval {
-                    id: approval.call_id,
-                    decision: ReviewDecision::denied("denied child is not approved"),
-                },
-                approval.reason,
-            )
-        }
-        (_, event) => panic!("expected fresh {tool:?} permission approval, got {event:?}"),
+    let EventMsg::ExecApprovalRequest(approval) = event else {
+        panic!("expected fresh command permission approval, got {event:?}");
     };
+    assert_eq!(approval.call_id, WRITE_CALL_ID);
+    let expected_permissions = PermissionProfile {
+        file_system: Some(FileSystemPermissions {
+            entries: vec![
+                FileSystemSandboxEntry::new(target.into(), FileSystemAccessMode::Write),
+                FileSystemSandboxEntry::new(root.into(), FileSystemAccessMode::Write),
+                FileSystemSandboxEntry::new(denied_root.into(), FileSystemAccessMode::Deny),
+            ],
+            glob_scan_max_depth: None,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(approval.additional_permissions, Some(expected_permissions));
     let content_before_denial = harness.read_file_text(SENTINEL_PATH).await?;
-    test.codex.submit(decision).await?;
+    test.codex
+        .submit(Op::ExecApproval {
+            id: approval.effective_approval_id(),
+            turn_id: None,
+            decision: ReviewDecision::denied("denied child is not approved"),
+        })
+        .await?;
     wait_for_completion(test).await;
 
     assert_eq!(
-        reason, None,
+        approval.reason, None,
         "the first attempt must require approval, not only a retry after sandbox denial"
     );
     assert_eq!(content_before_denial, SENTINEL_CONTENT);

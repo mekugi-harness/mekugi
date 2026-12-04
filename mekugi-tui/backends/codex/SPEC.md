@@ -3,7 +3,7 @@
 ## Requirements
 
 - Keep Codex as root execution authority and preserve stock JavaScript execution (`exec`),
-  `exec_command`, `apply_patch`, permissions, sandboxing, processes, continuations, and
+  `exec_command`, permissions, sandboxing, processes, continuations, and
   batch/parallel execution.
 - Support bounded/batched reads, captured-change review and live diffs without
   replacing stock JavaScript execution or its transport.

@@ -13,21 +13,15 @@ import (
 func TestNestedNativeToolsExecuteWithoutChangeCapture(t *testing.T) {
 	workspace, sessionRoot := t.TempDir(), shortTempDir(t)
 	bash := hostFixtureShellExecutable(t, "bash")
-	const patch = "*** Begin Patch\n*** Add File: nested-patch.txt\n+patch-result\n*** End Patch\n"
-	const rejected = "*** Begin Patch\n*** Update File: nested-patch.txt\n@@\n-absent-before-line\n+replacement\n*** End Patch\n"
 	const shellWrite = "printf 'command-result\\n' >nested-command.txt"
 	const partialWrite = "printf 'partial-result\\n' >nested-partial.txt; exit 7"
 	const yieldedWrite = "printf 'yielded-result\\n' >nested-yielded.txt; IFS= read -r continue"
 	var threadID string
 	provider := &toolFrontendCodexProvider{
 		program: fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
-await tools.apply_patch(%s);
 const shell = %s;
 const written = await tools.exec_command({cmd:%s,shell,login:false});
 if (written.exit_code !== 0) throw new Error(JSON.stringify(written));
-let rejected = false;
-try { await tools.apply_patch(%s); } catch (_) { rejected = true; }
-if (!rejected) throw new Error("invalid patch did not fail");
 const partial = await tools.exec_command({cmd:%s,shell,login:false});
 if (partial.exit_code !== 7) throw new Error(JSON.stringify(partial));
 const started = await tools.exec_command({cmd:%s,shell,login:false,tty:true,yield_time_ms:250});
@@ -40,9 +34,9 @@ if (resumed.exit_code !== 0) throw new Error(JSON.stringify(resumed));
 const seen = await tools.exec_command(list);
 if (seen.exit_code !== 0 || seen.output.trim() !== "No captured changes.") throw new Error(JSON.stringify(seen));
 text(seen.output);
-text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(patch), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(shellWrite), e2eMustMarshalJSON(rejected), e2eMustMarshalJSON(partialWrite), e2eMustMarshalJSON(yieldedWrite)),
+text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(shellWrite), e2eMustMarshalJSON(partialWrite), e2eMustMarshalJSON(yieldedWrite)),
 		expected:  []string{"No captured changes.", "HOST_RESULT_VERIFIED"},
-		finalText: "Nested commands and patch completed.",
+		finalText: "Nested commands completed.",
 		observeRequest: func(_ []byte, headers http.Header) error {
 			metadata, _ := fixtureTurnMetadata(headers)
 			if metadata.ThreadID == "" {
@@ -65,7 +59,6 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(patch), e2eMustMarshalJSON(ba
 	}) {
 		return
 	}
-	assertHostFile(t, filepath.Join(workspace, "nested-patch.txt"), "patch-result\n")
 	assertHostFile(t, filepath.Join(workspace, "nested-command.txt"), "command-result\n")
 	assertHostFile(t, filepath.Join(workspace, "nested-partial.txt"), "partial-result\n")
 	assertHostFile(t, filepath.Join(workspace, "nested-yielded.txt"), "yielded-result\n")

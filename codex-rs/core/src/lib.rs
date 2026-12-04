@@ -5,7 +5,6 @@
 // the TUI or the tracing stack).
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-mod apply_patch;
 mod apps;
 mod client;
 mod client_common;
@@ -237,7 +236,6 @@ pub use agents_md::LOCAL_AGENTS_MD_FILENAME;
 pub use agents_md::LoadedAgentsMd;
 mod rollout;
 mod rollout_budget;
-pub(crate) mod safety;
 mod session_rollout_init_error;
 pub mod shell;
 pub(crate) mod shell_snapshot;
@@ -250,7 +248,6 @@ pub use thread_rollout_truncation::truncate_rollout_after_turn_id;
 pub use thread_rollout_truncation::truncate_rollout_before_turn_id;
 mod observation_clock;
 mod tools;
-pub(crate) mod turn_diff_tracker;
 mod turn_metadata;
 mod turn_timing;
 pub use rollout::ARCHIVED_SESSIONS_SUBDIR;

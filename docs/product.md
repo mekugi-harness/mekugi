@@ -30,9 +30,10 @@ Rank tradeoffs within a change, while preserving correctness:
 
 ### Explicit scope constraints
 
-- **Codex remains the root execution authority.** Keep stock editing (`apply_patch`), command
-  execution (`exec_command` via JavaScript `exec`), sandbox, permissions, process control, and
-  batch/parallel semantics. Do not replace stock tools with custom editing languages or transports.
+- **Codex remains the root execution authority.** Keep command execution
+  (`exec_command` via JavaScript `exec`), sandbox, permissions, process control,
+  and batch/parallel semantics. Mekugi does not ship the stock patch tool or
+  CLI. Do not introduce custom editing languages or transports.
 - **One interactive UI and one stock JavaScript execution interface.** Internal identifiers do not
   introduce extra user-facing modes. Direct execution mode is unsupported.
 - **Product-local session resume.** Mekugi resumes Mekugi sessions; stock Codex resumes stock Codex

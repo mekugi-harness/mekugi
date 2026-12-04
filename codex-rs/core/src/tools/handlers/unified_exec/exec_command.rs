@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use crate::function_tool::FunctionCallError;
 use crate::maybe_emit_implicit_skill_invocation;
 use crate::tools::context::ExecCommandToolOutput;
@@ -8,7 +6,6 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::context::boxed_tool_output;
 use crate::tools::handlers::ToolEnvironmentArgs;
-use crate::tools::handlers::apply_patch::intercept_apply_patch;
 use crate::tools::handlers::function_tool_environment;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::handlers::rewrite_function_string_argument;
@@ -145,7 +142,6 @@ impl ExecCommandHandler {
             session,
             step_context,
             cancellation_token,
-            tracker,
             call_id,
             payload,
             ..
@@ -182,41 +178,6 @@ impl ExecCommandHandler {
         let prepared = parsed.prepare(self.lifetime)?;
         let max_output_tokens = prepared.max_output_tokens;
         let fs = prepared.turn_environment.environment().get_filesystem();
-        let intercepted_patch = intercept_apply_patch(
-            &prepared.resolved.command,
-            &prepared.cwd,
-            fs.as_ref(),
-            &prepared.turn_environment,
-            context.session.clone(),
-            Arc::clone(&context.step_context),
-            context.cancellation_token.clone(),
-            Some(&tracker),
-            &context.call_id,
-            "exec_command",
-        )
-        .await;
-        if let Some(output) = intercepted_patch? {
-            return Ok(boxed_tool_output(ExecCommandToolOutput {
-                event_call_id: String::new(),
-                chunk_id: String::new(),
-                wall_time: std::time::Duration::ZERO,
-                raw_output: CapturedStream {
-                    text: output.text,
-                    omitted_bytes: 0,
-                },
-                truncation_policy: step_context.settings.model_info.truncation_policy.into(),
-                max_output_tokens,
-                process_id: None,
-                exit_code: None,
-                original_token_count: None,
-                hook_command: None,
-                tool_cwd: None,
-                truncated_output_dir: Some(codex_utils_output_truncation::truncated_output_dir(
-                    &crate::exec_env::session_tmp_path(session.session_id()),
-                )),
-            }));
-        }
-
         emit_unified_exec_tty_metric(&step_context.session_telemetry, prepared.tty);
         crate::tools::lifecycle::notify_command_start(
             context.session.as_ref(),

@@ -105,7 +105,7 @@ fn list_summary_diff_history_and_path_scoped_revert_apply() {
         "thread-1",
         "call-1",
         None,
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         Some("update a and b"),
         vec![
             f.file(
@@ -120,7 +120,7 @@ fn list_summary_diff_history_and_path_scoped_revert_apply() {
 
     let list_out = f.run(&["--list"]);
     assert_eq!(list_out.exit_code, 0);
-    assert!(list_out.stdout.contains("amber1") && list_out.stdout.contains("apply_patch"));
+    assert!(list_out.stdout.contains("amber1") && list_out.stdout.contains("mchanges_apply"));
 
     let sum_out = f.run(&["amber1", "--summary"]);
     assert_eq!(sum_out.exit_code, 0);
@@ -173,7 +173,7 @@ fn mixed_index_keeps_readable_records_and_does_not_reuse_retired_ids() {
     let path = f.store_dir.join("index.json");
     let mut index: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let entries = index["entries"].as_array_mut().unwrap();
-    for (i, source) in ["shell_write", "user_shell", "vcs_diagnostic"]
+    for (i, source) in ["shell_write", "user_shell", "apply_patch", "vcs_diagnostic"]
         .into_iter()
         .enumerate()
     {
@@ -183,17 +183,17 @@ fn mixed_index_keeps_readable_records_and_does_not_reuse_retired_ids() {
         retired["sequence"] = (i + 2).into();
         entries.push(retired);
     }
-    index["next_sequence"] = 5.into();
-    index["stream_next"][record.id.stream()] = 5.into();
+    index["next_sequence"] = 6.into();
+    index["stream_next"][record.id.stream()] = 6.into();
     fs::write(&path, serde_json::to_vec(&index).unwrap()).unwrap();
 
     let list = f.run(&["--list"]);
     assert_eq!(list.exit_code, 0, "{}", list.stderr);
     assert_eq!(list.stdout.lines().count(), 1);
-    let read = f.run(&["amber1..4"]);
+    let read = f.run(&["amber1..5"]);
     assert_eq!(read.exit_code, 1);
     assert!(read.stdout.contains("+keep"));
-    for id in ["amber2", "amber3", "amber4"] {
+    for id in ["amber2", "amber3", "amber4", "amber5"] {
         assert!(
             read.stderr.contains(&format!("unknown change ID `{id}`")),
             "{}",
@@ -206,8 +206,8 @@ fn mixed_index_keeps_readable_records_and_does_not_reuse_retired_ids() {
     assert!(!f.ws.join("keep.txt").exists());
     let entries = f.store.list_entries().unwrap();
     assert_eq!(entries.len(), 2);
-    assert_eq!(entries[1].id.as_str(), "amber5");
-    assert_eq!(entries[1].sequence, 5);
+    assert_eq!(entries[1].id.as_str(), "amber6");
+    assert_eq!(entries[1].sequence, 6);
 }
 
 #[test]
@@ -218,7 +218,7 @@ fn reads_keep_valid_ids_and_report_unavailable_ids() {
             "thread-1",
             path,
             None,
-            ChangeSourceKind::ApplyPatch,
+            ChangeSourceKind::MchangesApply,
             None,
             vec![f.file(path, Some(b"before\n"), Some(b"after\n"))],
         );
@@ -286,7 +286,7 @@ fn diff_and_summary_keep_readable_files_when_a_blob_is_missing() {
         "thread-1",
         "before",
         None,
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![f.file("before.txt", None, Some(b"first record\n"))],
     );
@@ -294,7 +294,7 @@ fn diff_and_summary_keep_readable_files_when_a_blob_is_missing() {
         "thread-1",
         "partial",
         None,
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![
             f.file("missing.txt", None, Some(b"lost contents\n")),
@@ -338,7 +338,7 @@ fn apply_and_revert_reject_a_mixed_selection_without_writes() {
         "thread-1",
         "edit",
         None,
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![f.file("AGENTS.md", Some(b"before\n"), Some(b"after\n"))],
     );
@@ -374,7 +374,7 @@ fn range_summary_omits_reverted_files_and_flags_external_write_gaps() {
         "thread-1",
         "c1",
         None,
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![
             f.file("keep.rs", Some(b"old\n"), Some(b"new\n")),
@@ -394,7 +394,7 @@ fn range_summary_omits_reverted_files_and_flags_external_write_gaps() {
         "thread-1",
         "c3",
         None,
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         None,
         vec![f.file("gap.rs", Some(b"g1-external\n"), Some(b"g2\n"))],
     );

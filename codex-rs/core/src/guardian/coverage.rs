@@ -7,7 +7,6 @@ impl ApprovalAction {
     pub(crate) fn guardian_scope(&self) -> GuardianScope {
         match self {
             Self::ExecCommand { .. } | Self::WriteStdin { .. } => GuardianScope::Shell,
-            Self::ApplyPatch { .. } => GuardianScope::FileChanges,
             Self::McpToolCall {
                 server,
                 connector_id,

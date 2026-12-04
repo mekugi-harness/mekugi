@@ -153,8 +153,6 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeSourceKind {
-    /// Captured from stock `apply_patch` (direct, intercepted, or inside JS `exec`).
-    ApplyPatch,
     /// Captured from `mchanges revert`.
     MchangesRevert,
     /// Captured from `mchanges apply`.
@@ -165,7 +163,6 @@ impl ChangeSourceKind {
     /// Short human-readable label for CLI listings and history output.
     pub fn label(self) -> &'static str {
         match self {
-            Self::ApplyPatch => "apply_patch",
             Self::MchangesRevert => "mchanges_revert",
             Self::MchangesApply => "mchanges_apply",
         }
@@ -174,7 +171,6 @@ impl ChangeSourceKind {
     /// Stable saved-review source kind and its user-facing label, in that order.
     pub fn review_source(self) -> (&'static str, &'static str) {
         match self {
-            Self::ApplyPatch => ("ApplyPatch", "apply_patch"),
             Self::MchangesRevert => ("MchangesRevert", "mchanges revert"),
             Self::MchangesApply => ("MchangesApply", "mchanges apply"),
         }

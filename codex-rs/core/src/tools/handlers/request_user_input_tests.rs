@@ -9,7 +9,6 @@ use crate::session::tests::update_turn_settings_for_test;
 use crate::state::ActiveTurn;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_guardian_context::RenderedVerifiedAnswers;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::request_user_input::RequestUserInputAnswer;
@@ -18,7 +17,6 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::sync::Arc;
 use test_case::test_case;
-use tokio::sync::Mutex;
 
 #[tokio::test]
 async fn request_user_input_rejects_restricted_threads() {
@@ -34,7 +32,6 @@ async fn request_user_input_rejects_restricted_threads() {
         step_context: StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
-        tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
         call_id: "call-1".to_string(),
         tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
         source: crate::tools::context::ToolCallSource::Direct,
@@ -97,7 +94,6 @@ async fn request_user_input_returns_ordered_compact_answers_and_continues_ids() 
                     step_context: StepContext::for_test(Arc::clone(&turn)),
                     turn,
                     cancellation_token: tokio_util::sync::CancellationToken::new(),
-                    tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
                     call_id: call.into(),
                     tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                     source: crate::tools::context::ToolCallSource::Direct,
@@ -185,7 +181,6 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
                 call_id: "call-1".to_string(),
                 tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                 source: crate::tools::context::ToolCallSource::Direct,
@@ -312,7 +307,6 @@ async fn request_user_input_sets_blocking_from_turn_mode() {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
                 call_id: "call-1".to_string(),
                 tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
                 source: crate::tools::context::ToolCallSource::Direct,

@@ -2174,7 +2174,6 @@ name = "codex-apply-patch"
 version = "0.173.0"
 dependencies = [
  "anyhow",
- "assert_cmd",
  "assert_matches",
  "codex-exec-server",
  "codex-utils-absolute-path",
@@ -2194,7 +2193,6 @@ name = "codex-arg0"
 version = "0.173.0"
 dependencies = [
  "anyhow",
- "codex-apply-patch",
  "codex-async-utils",
  "codex-exec-server",
  "codex-install-context",
@@ -2203,12 +2201,10 @@ dependencies = [
  "codex-sandboxing",
  "codex-shell-guard",
  "codex-utils-absolute-path",
- "codex-utils-cargo-bin",
  "codex-utils-home-dir",
  "codex-utils-pty",
  "codex-windows-sandbox",
  "dotenvy",
- "pathdiff",
  "pretty_assertions",
  "tempfile",
  "tokio",
@@ -2586,7 +2582,6 @@ dependencies = [
  "codex-analytics",
  "codex-api",
  "codex-app-server-protocol",
- "codex-apply-patch",
  "codex-async-utils",
  "codex-attachment-store",
  "codex-backend-client",
@@ -10383,12 +10378,6 @@ name = "pastey"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b867cad97c0791bbd3aaa6472142568c6c9e8f71937e98379f584cfb0cf35bec"
-
-[[package]]
-name = "pathdiff"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
 
 [[package]]
 name = "pbkdf2"

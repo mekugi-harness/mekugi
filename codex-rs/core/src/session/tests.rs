@@ -17,9 +17,6 @@ mod network_policy_tests;
 #[path = "notification_tests.rs"]
 mod notification_tests;
 
-#[path = "patch_approval_tests.rs"]
-mod patch_approval_tests;
-
 use super::mcp_refresh::McpRefresh;
 #[path = "turn_start_mcp_tests.rs"]
 mod turn_start_mcp_tests;
@@ -147,7 +144,6 @@ use crate::tools::handlers::PreparedPermissionRequest;
 use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::router::ToolCallSource;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_config::config_toml::ConfigToml;
 use codex_config::config_toml::ProjectConfig;
 use codex_config::permissions_toml::FilesystemPermissionToml;
@@ -1065,8 +1061,7 @@ async fn test_tool_runtime(
         &Default::default(),
     ));
     let step_context = step_context.with_tool_router_for_test(router);
-    let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
-    ToolCallRuntime::new(session, step_context, tracker)
+    ToolCallRuntime::new(session, step_context)
 }
 
 fn make_connector(id: &str, name: &str) -> AppInfo {
@@ -3902,7 +3897,7 @@ async fn assert_reset_publishes_and_retains_source_receipt(partial_changes: bool
                     turn_id: turn.sub_id.clone(),
                     call_id: "partial-fixture".into(),
                     author: None,
-                    source_kind: codex_change_history::ChangeSourceKind::ApplyPatch,
+                    source_kind: codex_change_history::ChangeSourceKind::MchangesApply,
                     workspace_root: directory.path().to_path_buf(),
                     created_at: 1,
                     exit_code: Some(0),
@@ -7815,13 +7810,11 @@ async fn request_permissions_tool_resolves_legacy_paths_against_selected_environ
         .push(TurnEnvironmentState::Ready(environment));
 
     let registry = ToolRegistry::with_handler_for_test(Arc::new(RequestPermissionsHandler));
-    let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
     let handle = tokio::spawn({
         let session = Arc::clone(&session);
         let turn_context = Arc::clone(&turn_context);
         let step_context = Arc::clone(&step_context);
-        let tracker = Arc::clone(&tracker);
         let call_id = call_id.clone();
         async move {
             let invocation = ToolInvocation {
@@ -7829,7 +7822,6 @@ async fn request_permissions_tool_resolves_legacy_paths_against_selected_environ
                 step_context,
                 turn: turn_context,
                 cancellation_token: CancellationToken::new(),
-                tracker,
                 call_id,
                 tool_name: codex_tools::ToolName::plain("request_permissions"),
                 source: ToolCallSource::Direct,
@@ -7915,7 +7907,6 @@ async fn request_permissions_tool_rejects_invalid_requests(
         step_context,
         turn: turn_context,
         cancellation_token: CancellationToken::new(),
-        tracker: Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
         call_id: "call-1".to_string(),
         tool_name: codex_tools::ToolName::plain("request_permissions"),
         source: ToolCallSource::Direct,
@@ -13358,13 +13349,11 @@ async fn fatal_tool_error_stops_turn_and_reports_error() {
         .build_tool_call(item.clone())
         .expect("build tool call")
         .expect("tool call present");
-    let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
     let err = router
         .dispatch_tool_call_with_code_mode_result(
             Arc::clone(&session),
             step_context,
             CancellationToken::new(),
-            tracker,
             call,
             ToolCallSource::Direct,
         )
@@ -13487,7 +13476,6 @@ async fn sample_rollout(
 #[tokio::test]
 async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request() {
     use crate::sandboxing::SandboxPermissions;
-    use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_protocol::protocol::AskForApproval;
 
     let (session, mut turn_context_raw) = make_session_and_context().await;
@@ -13499,7 +13487,6 @@ async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request()
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context_raw);
     let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
 
     let handler = ExecCommandHandler::default();
     let resp = handler
@@ -13508,7 +13495,6 @@ async fn unified_exec_rejects_escalated_permissions_when_policy_not_on_request()
             turn: Arc::clone(&turn_context),
             step_context,
             cancellation_token: CancellationToken::new(),
-            tracker: Arc::clone(&tracker),
             call_id: "exec-call".to_string(),
             tool_name: codex_tools::ToolName::plain("exec_command"),
             source: crate::tools::context::ToolCallSource::Direct,

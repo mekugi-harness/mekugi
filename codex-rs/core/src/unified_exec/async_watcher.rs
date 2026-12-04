@@ -364,7 +364,6 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
         turn_ref.as_ref(),
         &model_info,
         &call_id,
-        /*turn_diff_tracker*/ None,
     );
     event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(
@@ -375,13 +374,7 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
         plugin_attribution,
     );
     emitter
-        .emit(
-            event_ctx,
-            ToolEventStage::Success {
-                output,
-                applied_patch_delta: None,
-            },
-        )
+        .emit(event_ctx, ToolEventStage::Success(output))
         .await;
 }
 
@@ -424,7 +417,6 @@ pub(crate) async fn emit_failed_exec_end_for_unified_exec(
         turn_ref.as_ref(),
         &model_info,
         &call_id,
-        /*turn_diff_tracker*/ None,
     );
     event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(

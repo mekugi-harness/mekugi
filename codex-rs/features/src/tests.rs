@@ -106,26 +106,6 @@ fn executor_capability_discovery_is_an_opt_in_map_feature() {
 }
 
 #[test]
-fn cwd_relative_turn_diffs_is_an_opt_in_map_feature() {
-    let mut features = Features::with_defaults();
-    assert!(!features.enabled(Feature::CwdRelativeTurnDiffs));
-
-    features.apply_map(&BTreeMap::from([(
-        "cwd_relative_turn_diffs".to_string(),
-        true,
-    )]));
-
-    assert!(features.enabled(Feature::CwdRelativeTurnDiffs));
-
-    features.apply_map(&BTreeMap::from([(
-        "cwd_relative_turn_diffs".to_string(),
-        false,
-    )]));
-
-    assert!(!features.enabled(Feature::CwdRelativeTurnDiffs));
-}
-
-#[test]
 fn codex_apps_mcp_protocol_can_be_enabled_independently_of_generic_mcp() {
     let features_toml = FeaturesToml::from(BTreeMap::from([
         (Feature::CodexAppsMcp20260728.key().to_string(), true),
@@ -964,14 +944,14 @@ server_names = ["history", "notes"]
 fn unstable_warning_event_only_mentions_enabled_under_development_features() {
     let mut configured_features = Table::new();
     configured_features.insert(
-        "apply_patch_streaming_events".to_string(),
+        "exec_permission_approvals".to_string(),
         TomlValue::Boolean(true),
     );
     configured_features.insert("fast_mode".to_string(), TomlValue::Boolean(true));
     configured_features.insert("unknown".to_string(), TomlValue::Boolean(true));
 
     let mut features = Features::with_defaults();
-    features.enable(Feature::ApplyPatchStreamingEvents);
+    features.enable(Feature::ExecPermissionApprovals);
 
     let warning = unstable_features_warning_event(
         Some(&configured_features),
@@ -984,7 +964,7 @@ fn unstable_warning_event_only_mentions_enabled_under_development_features() {
     let EventMsg::Warning(WarningEvent { message }) = warning.msg else {
         panic!("expected warning event");
     };
-    assert!(message.contains("apply_patch_streaming_events"));
+    assert!(message.contains("exec_permission_approvals"));
     assert!(!message.contains("fast_mode"));
     assert!(message.contains("/tmp/config.toml"));
 }

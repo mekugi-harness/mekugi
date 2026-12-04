@@ -14,7 +14,6 @@ use crate::session::tests::tool_registry_for_test_step;
 use crate::session::turn_context::TurnContext;
 use crate::tools::ToolRouter;
 use crate::tools::parallel::ToolCallRuntime;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::TurnItemContributor;
 use codex_features::Feature;
@@ -307,9 +306,7 @@ async fn output_context(session: Arc<Session>, turn_context: Arc<TurnContext>) -
         &Default::default(),
     ));
     let step_context = step_context.with_tool_router_for_test(router);
-    let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
-    let tool_runtime =
-        ToolCallRuntime::new(Arc::clone(&session), Arc::clone(&step_context), tracker);
+    let tool_runtime = ToolCallRuntime::new(Arc::clone(&session), Arc::clone(&step_context));
     HandleOutputCtx {
         sess: session,
         step_context,

@@ -4,7 +4,6 @@ use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::executed_tool_calls::PendingResultBody;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use crate::unified_exec::output::CapturedStream;
 use crate::unified_exec::resolve_max_tokens;
 use codex_extension_api::ToolCallOutcome;
@@ -31,7 +30,6 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
-use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 pub use codex_tools::ToolOutput;
@@ -43,8 +41,6 @@ where
 {
     Box::new(output)
 }
-
-pub type SharedTurnDiffTracker = Arc<Mutex<TurnDiffTracker>>;
 
 /// Host-observed state for one call, owned outside its abortable dispatch task.
 /// Delivery does not finish the call: post-tool hooks can still be cancelled.
@@ -167,7 +163,6 @@ pub struct ToolInvocation {
     pub turn: Arc<TurnContext>,
     pub(crate) step_context: Arc<StepContext>,
     pub cancellation_token: CancellationToken,
-    pub tracker: SharedTurnDiffTracker,
     pub call_id: String,
     pub tool_name: ToolName,
     pub source: ToolCallSource,
@@ -417,45 +412,6 @@ impl ToolOutput for FunctionToolOutput {
 
     fn post_tool_use_response(&self, _call_id: &str, _payload: &ToolPayload) -> Option<JsonValue> {
         self.post_tool_use_response.clone()
-    }
-}
-
-pub struct ApplyPatchToolOutput {
-    pub text: String,
-}
-
-impl ApplyPatchToolOutput {
-    pub fn from_text(text: String) -> Self {
-        Self { text }
-    }
-}
-
-impl ToolOutput for ApplyPatchToolOutput {
-    fn log_output(&self) -> String {
-        self.text.clone()
-    }
-
-    fn success_for_logging(&self) -> bool {
-        true
-    }
-
-    fn to_response_item(&self, call_id: &str, payload: &ToolPayload) -> ResponseInputItem {
-        function_tool_response(
-            call_id,
-            payload,
-            vec![FunctionCallOutputContentItem::InputText {
-                text: self.text.clone(),
-            }],
-            Some(true),
-        )
-    }
-
-    fn post_tool_use_response(&self, _call_id: &str, _payload: &ToolPayload) -> Option<JsonValue> {
-        Some(JsonValue::String(self.text.clone()))
-    }
-
-    fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
-        serde_json::json!({ "output": self.text })
     }
 }
 

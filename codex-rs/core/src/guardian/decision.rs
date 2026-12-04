@@ -87,7 +87,6 @@ pub(crate) fn decide_approval(
             Ok(
                 GuardianApprovalRequest::ExecCommand { .. }
                 | GuardianApprovalRequest::WriteStdin { .. }
-                | GuardianApprovalRequest::ApplyPatch { .. }
                 | GuardianApprovalRequest::McpToolCall { .. }
                 | GuardianApprovalRequest::NativeToolCall { .. }
                 | GuardianApprovalRequest::RequestPermissions { .. },

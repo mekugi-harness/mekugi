@@ -46,13 +46,6 @@ pub enum GuardianApprovalRequest {
         sandbox_permissions: SandboxPermissions,
         additional_permissions: Option<AdditionalPermissionProfile>,
     },
-    ApplyPatch {
-        id: String,
-        environment_id: String,
-        cwd: PathUri,
-        files: Vec<PathUri>,
-        patch: String,
-    },
     NetworkAccess {
         id: String,
         turn_id: String,
@@ -104,7 +97,6 @@ impl GuardianApprovalRequest {
         match self {
             Self::ExecCommand { environment_id, .. }
             | Self::WriteStdin { environment_id, .. }
-            | Self::ApplyPatch { environment_id, .. }
             | Self::RequestPermissions { environment_id, .. }
             | Self::NetworkAccess { environment_id, .. } => Some(environment_id),
             Self::McpToolCall { .. } | Self::NativeToolCall { .. } => None,
@@ -142,7 +134,6 @@ impl GuardianApprovalRequest {
     pub fn guardian_scope(&self) -> GuardianScope {
         match self {
             Self::ExecCommand { .. } | Self::WriteStdin { .. } => GuardianScope::Shell,
-            Self::ApplyPatch { .. } => GuardianScope::FileChanges,
             Self::McpToolCall { server, .. } => GuardianScope::for_mcp_server(server),
             Self::NetworkAccess { .. } => GuardianScope::Network,
             Self::RequestPermissions { .. } => GuardianScope::Permissions,
@@ -185,12 +176,6 @@ pub fn guardian_assessment_action(
             stdin: input.clone(),
             cwd: cwd.clone(),
         },
-        GuardianApprovalRequest::ApplyPatch { cwd, files, .. } => {
-            GuardianAssessmentAction::ApplyPatch {
-                cwd: cwd.clone().into(),
-                files: files.iter().cloned().map(Into::into).collect(),
-            }
-        }
         GuardianApprovalRequest::NetworkAccess {
             id: _id,
             turn_id: _turn_id,
@@ -247,7 +232,6 @@ pub fn guardian_reviewed_action(request: &GuardianApprovalRequest) -> GuardianRe
         GuardianApprovalRequest::WriteStdin { tty, .. } => {
             GuardianReviewedAction::WriteStdin { tty: *tty }
         }
-        GuardianApprovalRequest::ApplyPatch { .. } => GuardianReviewedAction::ApplyPatch {},
         GuardianApprovalRequest::NetworkAccess { protocol, port, .. } => {
             GuardianReviewedAction::NetworkAccess {
                 protocol: *protocol,
@@ -278,7 +262,6 @@ pub fn guardian_request_target_item_id(request: &GuardianApprovalRequest) -> Opt
     match request {
         GuardianApprovalRequest::ExecCommand { id, .. }
         | GuardianApprovalRequest::WriteStdin { id, .. }
-        | GuardianApprovalRequest::ApplyPatch { id, .. }
         | GuardianApprovalRequest::McpToolCall { id, .. }
         | GuardianApprovalRequest::RequestPermissions { id, .. }
         | GuardianApprovalRequest::NativeToolCall { id, .. } => Some(id),
@@ -295,7 +278,6 @@ pub fn guardian_request_turn_id<'a>(
         | GuardianApprovalRequest::RequestPermissions { turn_id, .. } => turn_id,
         GuardianApprovalRequest::ExecCommand { .. }
         | GuardianApprovalRequest::WriteStdin { .. }
-        | GuardianApprovalRequest::ApplyPatch { .. }
         | GuardianApprovalRequest::McpToolCall { .. }
         | GuardianApprovalRequest::NativeToolCall { .. } => default_turn_id,
     }

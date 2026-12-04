@@ -14,7 +14,6 @@ use crate::exec_env::SESSION_TMP_ENV_VAR;
 use crate::sandboxing::SandboxPermissions;
 use crate::shell::Shell;
 use crate::shell::ShellType;
-use codex_apply_patch::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR;
 use codex_core_plugins::PLUGIN_METRICS_OUTPUT_ENV_VAR;
 use codex_file_system::WindowsSandboxSelection;
 #[cfg(unix)]
@@ -42,7 +41,6 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 
-pub(crate) mod apply_patch;
 pub(crate) mod unified_exec;
 
 const SNAPSHOT_ORIGINAL_BASH_ENV_ENV_KEY: &str = "CODEX_NETWORK_PROXY_SNAPSHOT_ORIGINAL_BASH_ENV";
@@ -449,7 +447,6 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
         SESSION_TMP_ENV_VAR,
         MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR,
         CODEX_PERMISSION_PROFILE_ENV_VAR,
-        CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR,
         PLUGIN_METRICS_OUTPUT_ENV_VAR,
         codex_shell_guard::SOCKET_ENV_VAR,
         codex_shell_guard::VCS_DIR_ENV_VAR,
@@ -464,7 +461,6 @@ pub(crate) fn maybe_wrap_shell_lc_with_snapshot(
         &override_env,
         &[
             CODEX_PERMISSION_PROFILE_ENV_VAR,
-            CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR,
             PLUGIN_METRICS_OUTPUT_ENV_VAR,
             CODEX_TOOL_CALL_ID_ENV_VAR,
             CODEX_ARG0_PATH_DIR_ENV_VAR,

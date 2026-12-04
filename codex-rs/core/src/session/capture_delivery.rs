@@ -550,7 +550,7 @@ mod tests {
                         turn_id: "turn".into(),
                         call_id: call_id.into(),
                         author: None,
-                        source_kind: ChangeSourceKind::ApplyPatch,
+                        source_kind: ChangeSourceKind::MchangesApply,
                         workspace_root: workspace.path().to_path_buf(),
                         created_at: 1,
                         exit_code: Some(0),

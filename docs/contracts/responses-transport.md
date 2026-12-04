@@ -2,9 +2,9 @@
 
 ## Requirements
 
-- Codex remains root execution authority with one stock JavaScript execution interface (`exec` with
-  nested stock tools). Top-level `apply_patch`/`exec_command` catalogs and direct execution mode are
-  unsupported.
+- Codex remains the root execution authority with one stock JavaScript
+  interface (`exec` with nested tools). A top-level shell tool and direct
+  execution mode are unsupported.
 - Preserve stock WebSocket/HTTP fallback, prewarm, streaming, steering, interruption, batching, and
   existing features while improving [product outcomes](../product.md#user-requirements).
 

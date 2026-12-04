@@ -30,7 +30,6 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::tools::ExecutedToolCalls;
 use crate::tools::call_trace;
-use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::parallel::ToolCallRuntime;
 
 pub(super) struct CodeModeDispatchBroker {
@@ -119,9 +118,8 @@ impl CodeModeDispatchBroker {
         &self,
         session: Arc<Session>,
         step_context: Arc<StepContext>,
-        tracker: SharedTurnDiffTracker,
     ) -> CodeModeDispatchWorker {
-        let tool_runtime = ToolCallRuntime::new(Arc::clone(&session), step_context, tracker);
+        let tool_runtime = ToolCallRuntime::new(Arc::clone(&session), step_context);
         let host = Arc::new(CoreTurnHost {
             session,
             tool_runtime,

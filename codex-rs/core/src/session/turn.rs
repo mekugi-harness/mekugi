@@ -68,14 +68,12 @@ use crate::stream_events_utils::raw_assistant_output_text_from_item;
 use crate::stream_events_utils::record_completed_response_item_with_finalized_facts;
 use crate::tasks::emit_compact_metric;
 use crate::tools::ToolRouter;
-use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::router::ToolSuggestCandidates;
 use crate::tools::router::ToolSuggestPresentation;
 use crate::tools::router::record_registration_metrics;
 use crate::tools::spec_plan::build_tool_router;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use crate::util::error_or_panic;
 use codex_analytics::AppInvocation;
 use codex_analytics::CompactionPhase;
@@ -91,8 +89,6 @@ use codex_extension_api::TurnInputContext;
 use codex_extension_api::TurnInputEnvironment;
 use codex_features::Feature;
 use codex_file_system::EnvironmentAccess;
-use codex_file_system::FindUpErrorPolicy;
-use codex_file_system::find_nearest_ancestor_with_markers;
 use codex_history::ResponseItemEnvelope;
 use codex_hooks::SamplingKind;
 use codex_login::CodexAuth;
@@ -144,7 +140,6 @@ use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
 use codex_user_input::ResolvedUserInput;
-use codex_utils_path_uri::PathUri;
 use codex_utils_stream_parser::AssistantTextChunk;
 use codex_utils_stream_parser::AssistantTextStreamParser;
 use codex_utils_stream_parser::ProposedPlanSegment;
@@ -379,39 +374,13 @@ pub(crate) async fn run_turn(
         }
         Err(err) => return Err(err),
     };
-    // Record initial context while preparing diff display roots.
-    let (record_context, display_roots) = tokio::join!(
-        preserve_initial_input_during(
-            &sess,
-            &turn_context,
-            &mut input,
-            sess.record_context_updates_and_set_reference_context_item(first_step_context.as_ref()),
-        ),
-        async {
-            // Guardian must not wait for remote Git discovery just to display diff paths.
-            if crate::guardian::is_basic_session_source(&turn_context.session_source)
-                || first_step_context
-                    .turn
-                    .config
-                    .features
-                    .enabled(Feature::CwdRelativeTurnDiffs)
-            {
-                first_step_context
-                    .environments
-                    .turn_environments()
-                    .map(|environment| {
-                        (
-                            environment.selection().environment_id,
-                            environment.cwd().clone(),
-                        )
-                    })
-                    .collect()
-            } else {
-                turn_diff_display_roots(first_step_context.as_ref()).await
-            }
-        },
-    );
-    let mut world_state = record_context??;
+    let mut world_state = preserve_initial_input_during(
+        &sess,
+        &turn_context,
+        &mut input,
+        sess.record_context_updates_and_set_reference_context_item(first_step_context.as_ref()),
+    )
+    .await??;
 
     let Some((injection_items, explicitly_enabled_connectors)) = build_skills_and_plugins(
         &sess,
@@ -555,15 +524,6 @@ pub(crate) async fn run_turn(
     );
     let mut completion_hooks = TurnCompletionHooks::default();
     let mut stop_hook_active = false;
-    // A steer can reopen sampling within the same turn. Keep its aggregate until the turn ends.
-    let turn_diff_tracker = turn_context
-        .extension_data
-        .get_or_init(|| tokio::sync::Mutex::new(TurnDiffTracker::new()));
-    turn_diff_tracker
-        .lock()
-        .await
-        .update_environment_display_roots(display_roots);
-
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
     // Pending input is drained into history before building the next model request.
@@ -690,7 +650,6 @@ pub(crate) async fn run_turn(
                 Arc::clone(&sess),
                 Arc::clone(&step_context),
                 Arc::clone(&turn_context.extension_data),
-                Arc::clone(&turn_diff_tracker),
                 &mut client_session,
                 sampling_request_input,
                 &mut unfinished_plan_id,
@@ -1181,29 +1140,6 @@ impl TurnCompletionHooks {
         }
         Ok(answer)
     }
-}
-
-#[instrument(level = "trace", skip_all)]
-async fn turn_diff_display_roots(step_context: &StepContext) -> Vec<(String, PathUri)> {
-    let mut display_roots = Vec::new();
-    for turn_environment in step_context.environments.turn_environments() {
-        let cwd = turn_environment.cwd();
-        // A turn cwd is expected to be a directory. If it is a file, the failed `<cwd>/.git` probe
-        // is ignored and ancestor search continues from its parent.
-        let root = find_nearest_ancestor_with_markers(
-            turn_environment.environment().get_filesystem().as_ref(),
-            cwd,
-            vec![".git".to_string()],
-            FindUpErrorPolicy::Ignore,
-            /*sandbox*/ None,
-        )
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| cwd.clone());
-        display_roots.push((turn_environment.selection.environment_id.clone(), root));
-    }
-    display_roots
 }
 
 #[instrument(name = "run_hooks_and_record_inputs", level = "trace", skip_all)]
@@ -2226,7 +2162,6 @@ async fn run_sampling_request(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     turn_store: Arc<codex_extension_api::ExtensionData>,
-    turn_diff_tracker: SharedTurnDiffTracker,
     client_session: &mut ModelClientSession,
     input: crate::context_manager::ContextManager,
     unfinished_plan_id: &mut Option<String>,
@@ -2243,16 +2178,11 @@ async fn run_sampling_request(
     };
     let base_instructions = sess.get_step_prompt_base_instructions(&step_context).await;
 
-    let tool_runtime = ToolCallRuntime::new(
-        Arc::clone(&sess),
-        Arc::clone(&step_context),
-        Arc::clone(&turn_diff_tracker),
-    );
-    let _code_mode_worker = sess.services.code_mode_service.start_turn_worker(
-        &sess,
-        Arc::clone(&step_context),
-        turn_diff_tracker,
-    );
+    let tool_runtime = ToolCallRuntime::new(Arc::clone(&sess), Arc::clone(&step_context));
+    let _code_mode_worker = sess
+        .services
+        .code_mode_service
+        .start_turn_worker(&sess, Arc::clone(&step_context));
     let max_retries = turn_context.provider.info().stream_max_retries();
     let incremental_tools = sess
         .current_window_uses_incremental_tools(&step_context)
@@ -3607,13 +3537,7 @@ async fn try_run_sampling_request(
                         analytics_tool_call_ids.push(call_id.to_string());
                     }
                 }
-                if let Some((_, _, mut consumer)) = active_tool_argument_diff_consumer.take()
-                    && let Ok(events) = consumer.finish()
-                {
-                    for preview in events {
-                        sess.send_event(&turn_context, preview.into_event()).await;
-                    }
-                }
+                active_tool_argument_diff_consumer = None;
                 let previously_active_item = active_item.take();
                 let previously_streamed_item = if active_item_is_streaming_to_client {
                     previously_active_item
@@ -4096,8 +4020,9 @@ async fn try_run_sampling_request(
                         active_call_id.clone()
                     }
                 };
-                for preview in consumer.consume_diff(step_context.as_ref(), call_id, &delta) {
-                    sess.send_event(&turn_context, preview.into_event()).await;
+                if let Some(event) = consumer.consume_diff(call_id, &delta) {
+                    sess.send_event(&turn_context, EventMsg::CodeModeInputDelta(event))
+                        .await;
                 }
             }
             ResponseEvent::ReasoningSummaryDelta {

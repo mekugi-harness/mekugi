@@ -15,7 +15,6 @@ use crate::sandboxing::SandboxPermissions;
 use crate::session::NetworkApprovalTurn;
 use crate::session::session::Session;
 use crate::tools::hook_names::HookToolName;
-use crate::tools::runtimes::apply_patch::ApplyPatchApprovalKey;
 use crate::tools::runtimes::unified_exec::UnifiedExecApprovalKey;
 use crate::tools::sandboxing::ApprovalRequestReasons;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -37,7 +36,6 @@ use codex_protocol::mcp_approval_meta::McpApprovalCancellationReason;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::FileChange;
 use codex_protocol::protocol::NetworkPolicyRuleAction;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::request_permissions::RequestPermissionProfile;
@@ -45,8 +43,6 @@ use codex_tools::ToolName;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::error;
@@ -106,16 +102,6 @@ pub(crate) enum ApprovalAction {
         #[serde(skip)]
         additional_permissions_preapproved: bool,
     },
-    ApplyPatch {
-        id: String,
-        environment_id: String,
-        cwd: PathUri,
-        files: Vec<PathUri>,
-        patch: String,
-        #[serde(skip_serializing)]
-        changes: Arc<HashMap<PathBuf, FileChange>>,
-        permissions_preapproved: bool,
-    },
     McpToolCall {
         id: String,
         environment_id: String,
@@ -166,19 +152,11 @@ pub(crate) enum ApprovalAction {
     },
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize)]
-#[serde(untagged)]
-pub(crate) enum ApprovalCacheKey {
-    ExecCommand(UnifiedExecApprovalKey),
-    ApplyPatch(ApplyPatchApprovalKey),
-}
-
 impl ApprovalAction {
     fn hook_environment_id(&self) -> &str {
         match self {
             Self::ExecCommand { environment_id, .. }
             | Self::WriteStdin { environment_id, .. }
-            | Self::ApplyPatch { environment_id, .. }
             | Self::McpToolCall { environment_id, .. }
             | Self::NetworkAccess { environment_id, .. }
             | Self::RequestPermissions { environment_id, .. } => environment_id,
@@ -223,11 +201,6 @@ impl ApprovalAction {
                     "sandbox_permissions": sandbox_permissions,
                     "additional_permissions": additional_permissions,
                 }),
-            },
-            Self::ApplyPatch { patch, .. } => PermissionRequestPayload {
-                tool_name: HookToolName::apply_patch(),
-                tool_cwd: None,
-                tool_input: serde_json::json!({ "command": patch }),
             },
             Self::McpToolCall {
                 hook_tool_name,
@@ -279,46 +252,6 @@ impl ApprovalAction {
             payload.tool_cwd = None;
         }
         payload
-    }
-
-    pub(crate) fn cache_keys(&self) -> Vec<ApprovalCacheKey> {
-        match self {
-            Self::ExecCommand {
-                environment_id,
-                command,
-                cwd,
-                tty,
-                sandbox_permissions,
-                additional_permissions,
-                ..
-            } => vec![ApprovalCacheKey::ExecCommand(UnifiedExecApprovalKey {
-                environment_id: environment_id.clone(),
-                executable: command.first().cloned(),
-                command: canonicalize_command_for_approval(command),
-                cwd: cwd.clone(),
-                tty: *tty,
-                sandbox_permissions: *sandbox_permissions,
-                additional_permissions: additional_permissions.clone(),
-            })],
-            Self::McpToolCall { .. }
-            | Self::NetworkAccess { .. }
-            | Self::RequestPermissions { .. }
-            | Self::WriteStdin { .. } => Vec::new(),
-            Self::ApplyPatch {
-                environment_id,
-                files,
-                ..
-            } => files
-                .iter()
-                .cloned()
-                .map(|path| {
-                    ApprovalCacheKey::ApplyPatch(ApplyPatchApprovalKey {
-                        environment_id: environment_id.clone(),
-                        path,
-                    })
-                })
-                .collect(),
-        }
     }
 
     pub(crate) fn into_guardian_request(
@@ -376,20 +309,6 @@ impl ApprovalAction {
                 tty,
                 sandbox_permissions,
                 additional_permissions,
-            },
-            Self::ApplyPatch {
-                id,
-                environment_id,
-                cwd,
-                files,
-                patch,
-                ..
-            } => crate::guardian::GuardianApprovalRequest::ApplyPatch {
-                id,
-                environment_id,
-                cwd,
-                files,
-                patch,
             },
             Self::McpToolCall {
                 id,
@@ -794,6 +713,8 @@ impl Session {
                 environment_id,
                 command,
                 cwd,
+                tty,
+                sandbox_permissions,
                 additional_permissions,
                 justification,
                 proposed_execpolicy_amendment,
@@ -868,12 +789,22 @@ impl Session {
                         .find(|environment| environment.selection.environment_id == *environment_id)
                         .and_then(|environment| environment.config().exec_policy.as_ref())
                         .map(codex_execpolicy::RequirementsExecPolicy::fingerprint);
-                    let cache_keys = action
-                        .cache_keys()
-                        .into_iter()
-                        .map(|key| (key, &policy_fingerprint))
-                        .collect();
-                    with_cached_approval(&self.services, tool_name, cache_keys, request).await
+                    let key = UnifiedExecApprovalKey {
+                        environment_id: environment_id.clone(),
+                        executable: command.first().cloned(),
+                        command: canonicalize_command_for_approval(command),
+                        cwd: cwd.clone(),
+                        tty: *tty,
+                        sandbox_permissions: *sandbox_permissions,
+                        additional_permissions: additional_permissions.clone(),
+                    };
+                    with_cached_approval(
+                        &self.services,
+                        tool_name,
+                        (key, &policy_fingerprint),
+                        request,
+                    )
+                    .await
                 }
             }
             ApprovalAction::WriteStdin {
@@ -909,45 +840,6 @@ impl Session {
                     /*plugin_attribution_override*/ None,
                 )
                 .await
-            }
-            ApprovalAction::ApplyPatch {
-                changes,
-                permissions_preapproved,
-                ..
-            } => {
-                let reason = ctx
-                    .retry_reason
-                    .clone()
-                    .or_else(|| ctx.approval_reason.clone());
-                if *permissions_preapproved && reason.is_none() {
-                    ReviewDecision::Approved
-                } else if reason.is_some() {
-                    self.request_patch_approval(
-                        ctx.review_context.turn(),
-                        ctx.call_id.clone(),
-                        changes.as_ref().clone(),
-                        reason,
-                        /*grant_root*/ None,
-                    )
-                    .await
-                } else {
-                    with_cached_approval(
-                        &self.services,
-                        "apply_patch",
-                        action.cache_keys(),
-                        || async {
-                            self.request_patch_approval(
-                                ctx.review_context.turn(),
-                                ctx.call_id.clone(),
-                                changes.as_ref().clone(),
-                                /*reason*/ None,
-                                /*grant_root*/ None,
-                            )
-                            .await
-                        },
-                    )
-                    .await
-                }
             }
             ApprovalAction::McpToolCall { .. } => {
                 return request_mcp_tool_user_approval(

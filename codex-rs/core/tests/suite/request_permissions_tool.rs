@@ -22,7 +22,6 @@ use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -43,7 +42,6 @@ use serde_json::Value;
 use serde_json::json;
 use std::fs;
 use std::path::Path;
-use test_case::test_case;
 
 fn absolute_path(path: &Path) -> AbsolutePathBuf {
     AbsolutePathBuf::try_from(path).expect("absolute path")
@@ -69,14 +67,6 @@ fn exec_command_event(call_id: &str, command: &str) -> Result<Value> {
     });
     let args_str = serde_json::to_string(&args)?;
     Ok(ev_function_call(call_id, "exec_command", &args_str))
-}
-
-fn build_add_file_patch(patch_path: &Path, content: &str) -> String {
-    format!(
-        "*** Begin Patch\n*** Add File: {}\n+{}\n*** End Patch\n",
-        patch_path.display(),
-        content
-    )
 }
 
 fn workspace_write_excluding_tmp() -> PermissionProfile {
@@ -163,13 +153,6 @@ async fn submit_turn(
         )
         .await?;
     Ok(())
-}
-
-async fn wait_for_completion(test: &TestCodex) {
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
 }
 
 async fn expect_request_permissions_event(
@@ -317,191 +300,6 @@ async fn approved_folder_write_request_permissions_unblocks_later_exec_without_s
         "touch command should create the file"
     );
     assert_eq!(fs::read_to_string(&requested_file)?, "folder-grant-ok");
-
-    Ok(())
-}
-
-#[test_case(false ; "without_strict_auto_review")]
-#[test_case(true ; "with_strict_auto_review")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[cfg(target_os = "macos")]
-async fn approved_folder_write_request_permissions_unblocks_later_apply_patch(
-    strict_auto_review: bool,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    apply_patch_after_request_permissions(strict_auto_review).await
-}
-
-async fn apply_patch_after_request_permissions(strict_auto_review: bool) -> Result<()> {
-    let server = start_mock_server().await;
-    let approval_policy = AskForApproval::OnRequest;
-    let permission_profile = workspace_write_excluding_tmp();
-    let permission_profile_for_config = permission_profile.clone();
-
-    let mut builder = test_codex().with_config(move |config| {
-        config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-        config
-            .permissions
-            .set_permission_profile(permission_profile_for_config)
-            .expect("set permission profile");
-        config
-            .features
-            .enable(Feature::ExecPermissionApprovals)
-            .expect("test config should allow feature update");
-        config
-            .features
-            .enable(Feature::RequestPermissionsTool)
-            .expect("test config should allow feature update");
-    });
-    let test = builder.build(&server).await?;
-
-    let requested_dir = tempfile::tempdir()?;
-    let requested_file_name = if strict_auto_review {
-        "strict-allowed-patch.txt"
-    } else {
-        "allowed-patch.txt"
-    };
-    let patch_content = if strict_auto_review {
-        "patched-after-strict-review"
-    } else {
-        "patched-via-request-permissions"
-    };
-    let requested_file = requested_dir.path().join(requested_file_name);
-    let requested_permissions = requested_directory_write_permissions(requested_dir.path());
-    let normalized_requested_permissions =
-        requested_directory_write_permissions(requested_dir.path());
-    let patch = build_add_file_patch(&requested_file, patch_content);
-
-    let response_prefix = if strict_auto_review {
-        "resp-strict-request-permissions-patch"
-    } else {
-        "resp-request-permissions-patch"
-    };
-    let mut sse_sequence = vec![
-        sse(vec![
-            ev_response_created(&format!("{response_prefix}-1")),
-            request_permissions_tool_event(
-                "permissions-call",
-                "Allow patching outside the workspace",
-                &requested_permissions,
-            )?,
-            ev_completed(&format!("{response_prefix}-1")),
-        ]),
-        sse(vec![
-            ev_response_created(&format!("{response_prefix}-2")),
-            ev_apply_patch_custom_tool_call("apply-patch-call", &patch),
-            ev_completed(&format!("{response_prefix}-2")),
-        ]),
-    ];
-    if strict_auto_review {
-        sse_sequence.push(sse(vec![
-            ev_response_created(&format!("{response_prefix}-guardian")),
-            ev_assistant_message(
-                "msg-strict-request-permissions-patch-guardian",
-                &serde_json::json!({
-                    "risk_level": "low",
-                    "user_authorization": "high",
-                    "outcome": "allow",
-                    "rationale": "The patch stays within the strict turn grant.",
-                })
-                .to_string(),
-            ),
-            ev_completed(&format!("{response_prefix}-guardian")),
-        ]));
-    }
-    sse_sequence.push(sse(vec![
-        ev_response_created(&format!("{response_prefix}-3")),
-        ev_assistant_message("msg-request-permissions-patch-1", "done"),
-        ev_completed(&format!("{response_prefix}-3")),
-    ]));
-    let responses = mount_sse_sequence(&server, sse_sequence).await;
-
-    submit_turn(
-        &test,
-        "patch outside the workspace",
-        approval_policy,
-        permission_profile,
-        Some(ApprovalsReviewer::User),
-    )
-    .await?;
-
-    let granted_permissions = expect_request_permissions_event(&test, "permissions-call").await;
-    assert_eq!(
-        granted_permissions,
-        normalized_requested_permissions.clone()
-    );
-    test.codex
-        .submit(Op::RequestPermissionsResponse {
-            id: "permissions-call".to_string(),
-            response: RequestPermissionsResponse {
-                permissions: normalized_requested_permissions,
-                scope: PermissionGrantScope::Turn,
-                strict_auto_review,
-            },
-        })
-        .await?;
-
-    if strict_auto_review {
-        wait_for_completion(&test).await;
-        let guardian_request = responses
-            .requests()
-            .into_iter()
-            .find(|request| request.body_contains_text(requested_file_name))
-            .expect("expected guardian request for strict apply_patch");
-        assert!(guardian_request.body_contains_text(requested_file_name));
-        assert!(guardian_request.body_contains_text(patch_content));
-    } else {
-        let event = wait_for_event(&test.codex, |event| {
-            matches!(
-                event,
-                EventMsg::ApplyPatchApprovalRequest(_) | EventMsg::TurnComplete(_)
-            )
-        })
-        .await;
-        match event {
-            EventMsg::TurnComplete(_) => {}
-            EventMsg::ApplyPatchApprovalRequest(approval) => {
-                panic!(
-                    "unexpected apply_patch approval request after granted permissions: {approval:?}",
-                )
-            }
-            other => panic!("unexpected event: {other:?}"),
-        }
-    }
-
-    let patch_output = responses
-        .requests()
-        .into_iter()
-        .find_map(|request| {
-            request
-                .input()
-                .into_iter()
-                .find(|item| {
-                    item.get("type").and_then(Value::as_str) == Some("custom_tool_call_output")
-                        && item.get("call_id").and_then(Value::as_str) == Some("apply-patch-call")
-                })
-                .and_then(|item| {
-                    item.get("output")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-        })
-        .map(|output| json!({ "output": output }))
-        .expect("expected apply-patch-call output");
-    let (exit_code, stdout) = parse_result(&patch_output);
-    assert!(exit_code.is_none() || exit_code == Some(0));
-    assert!(
-        stdout.contains("Success."),
-        "unexpected patch output: {stdout}"
-    );
-    assert_eq!(
-        fs::read_to_string(&requested_file)?,
-        format!("{patch_content}\n")
-    );
-
-    test.codex.shutdown_and_wait().await?;
 
     Ok(())
 }
