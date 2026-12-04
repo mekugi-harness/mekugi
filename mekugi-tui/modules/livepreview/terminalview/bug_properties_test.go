@@ -28,11 +28,11 @@ func TestPropProvisionalLiveDiffNeverCrashesTerminal(t *testing.T) {
 			}
 		}
 		pv := previewmodel.Preview{
-			ID:            fmt.Sprintf("live-%d", i),
-			Workspace:     "/workspace",
-			Caller:        "/root",
-			Status:        previewmodel.PreviewEdit,
-			UnlocatedDiff: true,
+			ID:          fmt.Sprintf("live-%d", i),
+			Workspace:   "/workspace",
+			Caller:      "/root",
+			Status:      previewmodel.PreviewEdit,
+			PatchUpdate: true,
 			Files: []diffmodel.ReviewFile{{
 				BeforePath: "/workspace/src/app.go",
 				AfterPath:  "/workspace/src/app.go",
@@ -68,18 +68,17 @@ func TestPropLocatedLiveDiffPreservesCoordinates(t *testing.T) {
 			fmt.Fprintf(&diff, "+new_%d\n", a)
 		}
 		pv := previewmodel.Preview{
-			ID:            fmt.Sprintf("coord-%d", i),
-			Workspace:     "/workspace",
-			Caller:        "/root",
-			Status:        previewmodel.PreviewEdit,
-			UnlocatedDiff: false,
+			ID:        fmt.Sprintf("coord-%d", i),
+			Workspace: "/workspace",
+			Caller:    "/root",
+			Status:    previewmodel.PreviewEdit,
 			Files: []diffmodel.ReviewFile{{
 				BeforePath: "/workspace/file.go",
 				AfterPath:  "/workspace/file.go",
 				Diff:       diff.String(),
 			}},
 		}
-		rows, err := liveDiffPreviewRows(pv.Files[0], pv.Workspace, false)
+		rows, err := liveDiffPreviewRows(pv.Files[0], false)
 		if err != nil {
 			t.Fatalf("case %d (start=%d): liveDiffPreviewRows error: %v", i, start, err)
 		}

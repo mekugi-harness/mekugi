@@ -55,6 +55,8 @@ mod large_tool_delegate;
 mod network_policy_tests;
 #[path = "grpc/observation_liveness_tests.rs"]
 mod observation_liveness_tests;
+#[path = "grpc/preview_tests.rs"]
+mod preview_tests;
 #[path = "grpc/process_metrics_tests.rs"]
 mod process_metrics_tests;
 #[path = "support/recording_delegate.rs"]

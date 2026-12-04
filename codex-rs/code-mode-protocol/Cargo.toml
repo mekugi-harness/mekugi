@@ -12,8 +12,13 @@ path = "src/lib.rs"
 [lints]
 workspace = true
 
+[features]
+host-process = ["dep:codex-utils-process", "dep:hyper-util", "dep:tower", "dep:tracing", "tokio/io-util", "tokio/process", "tokio/rt"]
+
 [dependencies]
 codex-protocol = { workspace = true }
+codex-utils-process = { workspace = true, optional = true }
+hyper-util = { version = "0.1.20", features = ["tokio"], optional = true }
 prost = "0.14.3"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -21,6 +26,8 @@ tokio = { workspace = true, features = ["sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tonic = { workspace = true }
 tonic-prost = { workspace = true }
+tower = { version = "0.5.3", features = ["util"], optional = true }
+tracing = { workspace = true, optional = true }
 
 [build-dependencies]
 glob = { workspace = true }

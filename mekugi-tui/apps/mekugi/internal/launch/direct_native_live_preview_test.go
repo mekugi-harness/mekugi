@@ -1,7 +1,10 @@
 package launch
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +17,113 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 )
+
+func TestDirectNativeLivePreviewFromCodeModePatchUpdates(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "native.sock")
+	f := openNativeParitySnapshot(t, startMockNativeAppServer(t, socket), socket, "")
+	initial := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Review != nil && len(ev.Frame.Review.Files) != 0
+	})
+	const baseline = "mode=off\nworkers=2\n"
+	workspace := t.TempDir()
+	settings := nativeFileChange{Path: filepath.Join(workspace, "settings.ini"), Kind: nativePatchKind{Type: "update"}}
+	notes := nativeFileChange{Path: filepath.Join(workspace, "notes.txt"), Kind: nativePatchKind{Type: "add"}}
+	if err := os.WriteFile(settings.Path, []byte(baseline), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"turn-live","status":"inProgress"}}`)
+	const callID = "call-exec"
+	offset := 0
+	source := func(delta string) {
+		t.Helper()
+		f.server.send(t, map[string]any{
+			"jsonrpc": "2.0", "method": "item/codeMode/inputDelta",
+			"params": map[string]any{
+				"threadId": "thr-main", "turnId": "turn-live", "callId": callID,
+				"offset": offset, "delta": delta,
+			},
+		})
+		offset += len(delta)
+	}
+	previous := initial.Frame.View.Version.Revision
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	renderer := &f.client.renderer
+	renderer.terminal.Width, renderer.terminal.Height = 120, 40
+	patch := func(changes ...nativeFileChange) string {
+		t.Helper()
+		if changes == nil {
+			changes = []nativeFileChange{}
+		}
+		f.server.send(t, map[string]any{
+			"jsonrpc": "2.0", "method": "item/fileChange/patchUpdated",
+			"params": map[string]any{
+				"threadId": "thr-main", "turnId": "turn-live", "itemId": callID, "changes": changes,
+			},
+		})
+		ev := f.await(func(ev sessionapi.NativeEvent) bool {
+			if ev.Frame.View.Version.Revision <= previous {
+				return false
+			}
+			if len(changes) == 0 {
+				return len(ev.Frame.Live) == 0
+			}
+			return len(ev.Frame.Live) == 1 && len(ev.Frame.Live[0].Files) == len(changes) &&
+				ev.Frame.Live[0].Files[len(changes)-1].Diff == changes[len(changes)-1].reviewFile().Diff
+		})
+		previous = ev.Frame.View.Version.Revision
+		if !ev.Frame.Facts.Busy || ev.Frame.Review == nil || ev.Frame.Review.Revision != initial.Frame.Review.Revision || len(ev.Frame.Main.Entries) != 0 {
+			t.Fatalf("preview changed the active turn, Saved Diff, or transcript: %+v", ev.Frame)
+		}
+		data, err := os.ReadFile(settings.Path)
+		if err != nil || string(data) != baseline {
+			t.Fatalf("workspace file changed during preview: %q, %v", data, err)
+		}
+		if _, err := os.Stat(notes.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("provisional addition reached the workspace: %v", err)
+		}
+		// Allow the existing dock reveal delay to pass without a real-time sleep.
+		renderer.update(ev.Frame, conversation.DraftView{}, conversation.PromptDraftView{}, now)
+		now = now.Add(time.Second)
+		rendered, err := renderer.render(f.ctx, io.Discard, now, "0.172.0")
+		if err != nil || len(rendered.Demands) != 0 {
+			t.Fatalf("could not render the preview: %v, demands %v", err, rendered.Demands)
+		}
+		return ansi.Strip(strings.Join(rendered.Rows, "\n"))
+	}
+	source(fmt.Sprintf(`const path = %q, notePath = %q;
+const old = await fs.readFile(path, "utf8"); await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma`, settings.Path, notes.Path))
+	settings.Diff = "@@ -1,2 +1,2 @@\n-mode=off\n+mode=ma\n workers=2\n"
+	if shown := patch(settings); !strings.Contains(shown, "1│+mode=ma") || !strings.Contains(shown, "2│ workers=2") {
+		t.Fatalf("short regex prefix or retained context missing:\n%s", shown)
+	}
+	source(`nual`)
+	settings.Diff = "@@ -1,2 +1,2 @@\n-mode=off\n+mode=manual\n workers=2\n"
+	if shown := patch(settings); !strings.Contains(shown, "1│+mode=manual") || !strings.Contains(shown, "2│ workers=2") {
+		t.Fatalf("longer regex prefix or retained context missing:\n%s", shown)
+	}
+	source(`")); await fs.writeFile(notePath, "one\n`)
+	notes.Diff = "one\n"
+	if shown := patch(settings, notes); !strings.Contains(shown, "1│+mode=manual") || !strings.Contains(shown, "1│+one") {
+		t.Fatalf("completed first expression did not remain visible during the next expression:\n%s", shown)
+	}
+	source(`two\n`)
+	notes.Diff = "one\ntwo\n"
+	if shown := patch(settings, notes); !strings.Contains(shown, "notes.txt +2 -0") || !strings.Contains(shown, "2│+two") {
+		t.Fatalf("growing new file did not show two added lines:\n%s", shown)
+	}
+	source(`"); await fs.writeFile(path, old);`)
+	if shown := patch(notes); !strings.Contains(shown, "LIVE · 1 file") || strings.Contains(shown, "mode=manual") {
+		t.Fatalf("replacement patch kept the reverted file:\n%s", shown)
+	}
+	source(` await fs.rm(path);`)
+	settings.Kind.Type, settings.Diff = "delete", baseline
+	if shown := patch(notes, settings); !strings.Contains(shown, "1│-mode=off") || !strings.Contains(shown, "2│-workers=2") {
+		t.Fatalf("completed removal was missing its provisional minus rows:\n%s", shown)
+	}
+	if shown := patch(); strings.Contains(shown, "LIVE ·") || strings.Contains(shown, "notes.txt") {
+		t.Fatalf("withdrawal did not clear the preview before turn settlement:\n%s", shown)
+	}
+}
 
 func TestDirectNativeLivePreviewFollowsDisplayedThread(t *testing.T) {
 	socket := filepath.Join(shortTempDir(t), "native.sock")
@@ -68,19 +178,18 @@ func TestDirectNativeLivePreviewFollowsDisplayedThread(t *testing.T) {
 			})
 		}
 	}
+	const sharedCallID = "call-exec"
 	startEdit := func(thread, path, text string) sessionapi.NativeEvent {
 		t.Helper()
 		server.send(t, map[string]any{
-			"jsonrpc": "2.0", "method": "item/started",
+			"jsonrpc": "2.0", "method": "item/fileChange/patchUpdated",
 			"params": map[string]any{
 				"threadId": thread, "turnId": "turn-" + thread,
-				"item": map[string]any{
-					"type": "fileChange", "id": "edit-" + thread, "status": "inProgress",
-					"changes": []map[string]any{{
-						"path": path, "kind": map[string]string{"type": "update"},
-						"diff": "@@ -1 +1 @@\n-old\n+" + text + "\n",
-					}},
-				},
+				"itemId": sharedCallID,
+				"changes": []map[string]any{{
+					"path": path, "kind": map[string]string{"type": "update"},
+					"diff": "@@ -1 +1 @@\n-old\n+" + text + "\n",
+				}},
 			},
 		})
 		return awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
@@ -139,7 +248,7 @@ func TestDirectNativeLivePreviewFollowsDisplayedThread(t *testing.T) {
 		server.send(t, map[string]any{
 			"jsonrpc": "2.0", "method": "item/fileChange/patchUpdated",
 			"params": map[string]any{
-				"threadId": "thr-main", "turnId": "turn-thr-main", "itemId": "edit-thr-main",
+				"threadId": "thr-main", "turnId": "turn-thr-main", "itemId": sharedCallID,
 				"changes": []map[string]any{{
 					"path": "main.go", "kind": map[string]string{"type": tc.kind}, "diff": tc.diff,
 				}},

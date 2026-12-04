@@ -5,6 +5,7 @@ mod find_up;
 mod local_logs;
 mod metadata_batch;
 mod nfs;
+mod preview;
 
 pub use agent_fs::AgentFsError;
 pub use agent_fs::AgentFsOp;
@@ -42,6 +43,9 @@ pub use metadata_batch::MAX_METADATA_BATCH_PROBES;
 pub use metadata_batch::metadata_batch_fits;
 pub use metadata_batch::resolve_metadata_batch;
 pub use nfs::is_nfs;
+pub use preview::PreviewEntry;
+pub use preview::PreviewEntryKind;
+pub use preview::PreviewEntryRequest;
 use serde::Deserialize;
 use serde::Serialize;
 use std::future::Future;
@@ -641,6 +645,15 @@ impl Stream for FileSystemReadStream {
 /// Abstract filesystem access used by components that may operate locally or via
 /// a remote environment.
 pub trait ExecutorFileSystem: Send + Sync {
+    /// Observe a permitted preview baseline without modifying it or prompting.
+    /// Opaque, excluded, or over-budget entries do not establish absence.
+    fn preview_entry(
+        &self,
+        _request: PreviewEntryRequest,
+    ) -> ExecutorFileSystemFuture<'_, Option<PreviewEntry>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Execute an authored filesystem call with the policy and cwd of its turn.
     fn agent_fs(&self, _request: AgentFsRequest) -> ExecutorFileSystemFuture<'_, AgentFsResult> {
         Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })

@@ -144,6 +144,12 @@ pub(crate) fn build_router() -> RpcRouter<ExecServerHandler> {
         },
     );
     router.request(
+        crate::agent_fs_preview::METHOD,
+        |handler: Arc<ExecServerHandler>, params: codex_file_system::PreviewEntryRequest| async move {
+            handler.fs_preview_entry(params).await
+        },
+    );
+    router.request(
         crate::protocol::FS_AGENT_METHOD,
         |handler: Arc<ExecServerHandler>, params: crate::protocol::FsAgentParams| async move {
             handler.fs_agent(params).await

@@ -49,7 +49,11 @@ git diff rust-v0.173.0 HEAD
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
   on the turn executor, subject to its permissions. External recursive
   directory removals require automatic review even under full access.
-  Calls do not yet create change IDs.
+  A trailing slash on a directory symlink does not authorize deleting its
+  target, including on macOS. During generation, an isolated V8 replay
+  sends provisional fs hunks through `item/fileChange/patchUpdated`.
+  It cannot run tools or publish saved evidence. Calls do not yet create
+  change IDs.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable

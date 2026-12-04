@@ -116,7 +116,7 @@ pub(super) fn completion_state(
     }
 }
 
-fn script_origin<'s>(
+pub(super) fn script_origin<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     resource_name_: &str,
 ) -> Result<v8::ScriptOrigin<'s>, String> {

@@ -4,6 +4,17 @@
 use codex_file_system::AgentFsError;
 use std::io;
 
+/// Build the same JS error for a syscall failure established by an overlay.
+/// The caller must know the syscall, operands and executor errno.
+pub fn agent_fs_syscall_error(
+    errno: i32,
+    syscall: &'static str,
+    path: Option<&str>,
+    dest: Option<&str>,
+) -> AgentFsError {
+    Failure::at(io::Error::from_raw_os_error(errno), syscall, path, dest).into_error()
+}
+
 #[derive(Debug)]
 pub(crate) struct Failure {
     pub(crate) source: io::Error,

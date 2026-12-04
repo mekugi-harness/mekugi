@@ -101,7 +101,7 @@ impl RecentIds {
 #[derive(Default)]
 pub(super) struct SessionState {
     // Only a live session owns a share of the worker connection.
-    client: Option<Arc<super::GrpcClient>>,
+    connection: Option<Arc<super::transport::Connection>>,
     executions: HashMap<String, ExecutionRecord>,
     invocations: HashMap<String, ActiveCallback>,
     notifications: usize,
@@ -112,17 +112,17 @@ pub(super) struct SessionState {
 }
 
 impl SessionState {
-    pub(super) fn with_client(client: Arc<super::GrpcClient>) -> Self {
+    pub(super) fn with_connection(connection: Arc<super::transport::Connection>) -> Self {
         Self {
-            client: Some(client),
+            connection: Some(connection),
             ..Self::default()
         }
     }
 
     pub(super) fn client(&self) -> Result<super::GrpcClient, String> {
-        self.client
+        self.connection
             .as_deref()
-            .cloned()
+            .map(super::transport::Connection::host)
             .ok_or_else(|| self.closed_error())
     }
 
@@ -415,7 +415,7 @@ impl SessionState {
             return Vec::new();
         }
         self.closed = true;
-        self.client = None;
+        self.connection = None;
         self.failure = failure;
         self.notifications = 0;
         for (_, callback) in self.invocations.drain() {

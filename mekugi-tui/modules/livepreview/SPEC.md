@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- For the [proposed fs producer](../../../docs/contracts/change-evidence.md#live-diff-during-generation),
+- For the [fs producer](../../../docs/contracts/change-evidence.md#live-diff-during-generation),
   stream diffs of in-memory replay targets as model output arrives. A
   completed diff is not a substitute. Opaque writes remain valid.
 - Allow preview content to scroll while keeping file headers accessible.
@@ -11,9 +11,9 @@
 
 ## Current approach (replaceable)
 
-- The pane can render supplied patch updates. The runtime currently has
-  no live edit producer. Do not read the working file to fill in missing
-  preview content.
+- The runtime publishes cumulative replay hunks for each generating JS
+  call. An empty update withdraws the draft. Neither client reads the
+  working file to fill in missing preview content.
 - Collapse large deletion blocks to a hidden-line marker while following
   additions. Withdraw a completed patch with no displayable hunks and hold
   completed cards for 1.5 seconds before returning to the transcript.

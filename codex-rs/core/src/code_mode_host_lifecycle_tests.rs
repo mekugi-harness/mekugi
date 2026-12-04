@@ -2,7 +2,6 @@
 //! Deterministic child failures around channel selection and session recovery.
 
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -14,6 +13,8 @@ use codex_code_mode::CodeModeProcessMetricsSample;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::FunctionCallOutputContentItem;
 use codex_code_mode::GrpcCodeModeSessionProvider;
+use codex_code_mode::grpc::HostProcess;
+use codex_code_mode::grpc::HostRole;
 use core_test_support::code_mode_host::CodeModeHostRecorder;
 use futures::future::try_join_all;
 use pretty_assertions::assert_eq;
@@ -21,12 +22,9 @@ use tokio::sync::Notify;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
-use tonic::Status;
 use tonic::body::Body;
-use tower::ServiceExt;
 use tower::service_fn;
 
-use super::super::HostTransport;
 use super::super::ProcessOwnedGrpcCodeModeSessionProvider;
 use super::TEST_TIMEOUT;
 use super::execute;
@@ -69,10 +67,7 @@ async fn child_exit_during_initial_connection_retries_admission() -> Result<()> 
 #[tokio::test]
 async fn child_exit_after_channel_selection_does_not_replay_execution() -> Result<()> {
     let recorder = CodeModeHostRecorder::new()?;
-    let transport = Arc::new(HostTransport {
-        host_program: recorder.program(),
-        current: Arc::new(Mutex::new(None)),
-    });
+    let transport = Arc::new(HostProcess::new(recorder.program(), HostRole::Execution));
     let armed = Arc::new(AtomicBool::new(false));
     let selected = Arc::new(Notify::new());
     let dispatch = Arc::new(Semaphore::new(0));
@@ -88,17 +83,13 @@ async fn child_exit_after_channel_selection_does_not_replay_execution() -> Resul
             async move {
                 // Exercise the production selector, pausing exactly between
                 // selecting a live generation and dispatching to that channel.
-                let channel = transport.channel(request.uri().path())?;
-                if request.uri().path() == "/codex.code_mode.v1.CodeModeHost/Execute"
-                    && armed.swap(false, Ordering::SeqCst)
-                {
+                let execute = request.uri().path() == "/codex.code_mode.v1.CodeModeHost/Execute";
+                let pending = transport.send(request);
+                if execute && armed.swap(false, Ordering::SeqCst) {
                     selected.notify_one();
                     dispatch.acquire().await.unwrap().forget();
                 }
-                channel
-                    .oneshot(request)
-                    .await
-                    .map_err(|error| Status::from_error(Box::new(error)))
+                pending.await
             }
         }
     }));

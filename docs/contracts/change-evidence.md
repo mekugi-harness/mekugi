@@ -18,15 +18,15 @@ Rewind is not a workspace checkpoint.
 Stock JS cells expose a [seven-method `fs` global][fs] on the turn
 executor. In the full tool catalog, the supported call forms follow the
 global helpers. Agents use `fs` rather than shell or Python for edits
-they author. Calls affect real files but do not yet produce previews or
-saved evidence.
+they author. [Live Diff](#live-diff-during-generation) previews the changes
+in memory while the cell is being written. Only the finished cell can
+change real files. Those calls do not yet produce saved evidence.
 
 The global needs no import. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
 to `fs.writeFile`. Use the other methods directly for filesystem entries.
 There is no `edit` helper. The [Git comparison for shell runs](#agent-shell-runs)
-and [Live Diff](#live-diff-during-generation) described below are not yet
-implemented.
+is not yet implemented.
 
 ```js
 const path = "settings.ini";
@@ -72,7 +72,11 @@ what a successful call changes.
   same thing. The number `644` is decimal.
 - `rm` unlinks a file or symlink. Removing a directory requires
   `{ recursive: true }` and the [tree rules](#recursive-removal-authorization).
-  Do not traverse symlinks inside it. `force` tolerates a missing target.
+  Do not traverse symlinks inside it. If `link` points to a directory,
+  an admitted `rm("link/", { recursive: true })` leaves the link and its
+  target intact. This differs from Node on macOS, where the trailing
+  slash can cause recursive removal of the target. Use `rm("link")` to
+  remove the link itself. `force` tolerates a missing target.
   It does not bypass authorization or suppress errors such as `EBUSY`.
 
 Publish verified effects to `mchanges`, Saved Diff and handoffs
@@ -231,9 +235,11 @@ or the end of the `exec` call. For growing write data, use provisional
 closing syntax between real boundaries, as above. One-shot operations
 have no partial effect to stream. An unfinished `fs.rm("src-o` is not a
 removal. Do not complete a path, mode or flag to manufacture an effect.
-If the data expression maps an unfinished argument to an opaque result,
-wait for its real expression boundary. For example, do not predict
-`short` or `long` from a helper testing an unfinished string's length.
+A literal, template or string expression can grow provisionally, including
+an unfinished string argument to a built-in function. When a user-defined
+function takes the unfinished argument, wait for the real expression
+boundary. For example, do not predict `short` or `long` from a helper
+testing an unfinished string's length.
 Wait through incomplete escapes. A computed string that has not reached
 an overlay target is not a file change. If later tokens invalidate an
 earlier draft, withdraw or replace it. Arbitrary JS remains valid for
@@ -274,6 +280,9 @@ handle and reject any detected substitution. Recheck the identity of the
 final name before removing the empty directory. On systems with
 name-based removal, a concurrent rename after that check can cause an
 empty replacement directory to be removed, but not its contents.
+If the executor cannot open a directory that requires review, removal
+fails before approval. On macOS this can happen with a mode-`000`
+directory even if its parent would allow removing it.
 
 Apply the first matching rule. “Allow” here does not elevate filesystem
 permissions.

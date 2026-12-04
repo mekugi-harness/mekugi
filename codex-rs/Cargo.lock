@@ -2434,7 +2434,9 @@ name = "codex-code-mode-protocol"
 version = "0.173.0"
 dependencies = [
  "codex-protocol",
+ "codex-utils-process",
  "glob",
+ "hyper-util",
  "pretty_assertions",
  "prost",
  "protoc-bin-vendored",
@@ -2445,6 +2447,8 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "tower",
+ "tracing",
 ]
 
 [[package]]
@@ -2712,6 +2716,8 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "tracing-test",
+ "tree-sitter",
+ "tree-sitter-javascript",
  "url",
  "uuid",
  "walkdir",
@@ -3059,6 +3065,7 @@ dependencies = [
 name = "codex-file-system"
 version = "0.173.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "codex-protocol",
  "codex-utils-absolute-path",

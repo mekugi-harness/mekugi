@@ -121,6 +121,16 @@ impl FileSystemHandler {
             .map_err(|error| invalid_request(error.to_string()))
     }
 
+    pub(crate) async fn preview_entry(
+        &self,
+        request: codex_file_system::PreviewEntryRequest,
+    ) -> Result<Option<codex_file_system::PreviewEntry>, JSONRPCErrorError> {
+        self.file_system
+            .preview_entry(request)
+            .await
+            .map_err(map_fs_error)
+    }
+
     pub(crate) async fn agent(
         &self,
         params: crate::protocol::FsAgentParams,

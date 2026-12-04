@@ -4423,9 +4423,9 @@ pub struct PatchApplyBeginEvent {
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
 pub struct PatchApplyUpdatedEvent {
-    /// Identifier for the originating `apply_patch` tool call.
+    /// Identifier for the originating tool call.
     pub call_id: String,
-    /// Structured file changes parsed from the model-generated patch input so far.
+    /// Provisional changes for this revision. An empty snapshot withdraws it.
     pub changes: HashMap<PathBuf, FileChange>,
     /// True once edit streaming for this call has finished or transitioned to non-edit output.
     #[serde(default)]

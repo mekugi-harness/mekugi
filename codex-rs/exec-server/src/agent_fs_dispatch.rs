@@ -36,7 +36,7 @@ pub(crate) struct HelperCall {
     stream_write: bool,
 }
 
-async fn executor_home() -> Result<ProtectedHome, String> {
+pub(crate) async fn executor_home() -> Result<ProtectedHome, String> {
     tokio::task::spawn_blocking(|| {
         let home = dirs::home_dir().ok_or_else(|| io::Error::other("executor home unavailable"))?;
         ProtectedHome::capture(&home)

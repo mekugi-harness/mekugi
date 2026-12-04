@@ -1,3 +1,4 @@
+use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
 use codex_file_system::AgentFsOp;
@@ -213,7 +214,7 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
     implementation: FileSystemImplementation,
 ) -> Result<()> {
     use rustix::fs::{CWD, Mode, OFlags, openat};
-    use std::os::fd::AsRawFd;
+    use std::time::Duration;
 
     let context = create_file_system_context(implementation).await?;
     let tmp = tempfile::tempdir()?;
@@ -238,17 +239,18 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
     let reader = tokio::spawn(async move { fs.agent_fs(request).await });
     // ENXIO until the executor has opened the other end. Holding this
     // writer without sending bytes then leaves the consumer blocked.
-    let writer = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    let open_writer = || {
+        openat(
+            CWD,
+            &fifo,
+            OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+    };
+    let writer = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            match openat(
-                CWD,
-                &fifo,
-                OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                Mode::empty(),
-            ) {
-                Err(rustix::io::Errno::NXIO) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(10)).await
-                }
+            match open_writer() {
+                Err(rustix::io::Errno::NXIO) => tokio::time::sleep(Duration::from_millis(10)).await,
                 result => break result,
             }
         }
@@ -256,24 +258,19 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
     .await??;
     reader.abort();
     assert!(matches!(reader.await, Err(err) if err.is_cancelled()));
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut descriptor = libc::pollfd {
-            fd: writer.as_raw_fd(),
-            events: 0,
-            revents: 0,
-        };
-        // SAFETY: poll borrows exactly one pollfd and its owned fd stays live.
-        let ready = unsafe { libc::poll(&mut descriptor, 1, 5_000) };
-        if ready == -1 {
-            return Err(std::io::Error::last_os_error().into());
+    // Keep the first writer open so EOF cannot unblock the reader. A new
+    // nonblocking writer gets ENXIO only once the last reader is gone.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match open_writer() {
+                Err(rustix::io::Errno::NXIO) => return Ok(()),
+                Err(err) => return Err(err),
+                Ok(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
         }
-        assert_ne!(
-            descriptor.revents & (libc::POLLERR | libc::POLLHUP),
-            0,
-            "cancelled operation retained the FIFO reader"
-        );
-        Ok(())
     })
-    .await??;
+    .await
+    .context("cancelled operation retained the FIFO reader")??;
+    drop(writer);
     Ok(())
 }

@@ -195,7 +195,7 @@ fn helper_env_key_is_allowed(key: &str) -> bool {
 }
 
 #[tracing::instrument(name = "fs.sandbox_execute", skip_all)]
-async fn run_command(
+pub(crate) async fn run_command(
     command: SandboxExecRequest,
     request_json: Vec<u8>,
 ) -> Result<FsHelperPayload, JSONRPCErrorError> {

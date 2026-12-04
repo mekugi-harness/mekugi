@@ -104,7 +104,11 @@ pub(super) fn install_globals(
     Ok(())
 }
 
-fn run_helpers(scope: &mut v8::PinScope<'_, '_>, helpers: &str, label: &str) -> Result<(), String> {
+pub(super) fn run_helpers(
+    scope: &mut v8::PinScope<'_, '_>,
+    helpers: &str,
+    label: &str,
+) -> Result<(), String> {
     // Uncaught V8 diagnostics go to stdout, which may carry the host protocol.
     // Keep the reported error bounded and avoid invoking a thrown value's getters.
     let tc = std::pin::pin!(v8::TryCatch::new(scope));

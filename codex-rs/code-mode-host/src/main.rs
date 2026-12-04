@@ -5,6 +5,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 #[derive(Debug, Parser)]
 struct Cli {
+    #[arg(long, hide = true, conflicts_with_all = ["listen", "codex_ui_plugin_process"])]
+    preview_worker: bool,
+
     #[arg(long, hide = true, conflicts_with = "listen")]
     codex_ui_plugin_process: bool,
 
@@ -19,6 +22,9 @@ struct Cli {
 
 #[tokio::main(flavor = "current_thread")]
 async fn run(cli: Cli) -> anyhow::Result<()> {
+    if cli.preview_worker {
+        return codex_code_mode_host::run_preview_worker().await;
+    }
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()

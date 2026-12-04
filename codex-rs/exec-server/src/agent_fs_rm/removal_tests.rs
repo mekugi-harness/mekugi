@@ -39,14 +39,30 @@ fn final_component_and_force_match_node() -> anyhow::Result<()> {
     );
     assert!(matches!(rm("link/", true, false)?, Removal::Done));
     assert!(cwd.join("link").is_symlink());
-    assert!(matches!(rm("link", true, false)?, Removal::Done));
     assert!(cwd.join("dir/child").is_dir());
+    assert!(matches!(rm("link", true, false)?, Removal::Done));
     fs::set_permissions(cwd.join("dir/child"), fs::Permissions::from_mode(0))?;
     assert!(matches!(rm("dir/child", true, false)?, Removal::Done));
     fs::create_dir(cwd.join("dir/child"))?;
-    assert!(matches!(rm("dir/child/..", true, false)?, Removal::Done));
+    #[cfg(target_vendor = "apple")]
+    {
+        assert_eq!(
+            rm("dir/child/..", true, false)
+                .unwrap_err()
+                .source
+                .raw_os_error(),
+            Some(libc::EINVAL)
+        );
+        assert!(cwd.join("dir/child").is_dir());
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        assert!(matches!(rm("dir/child/..", true, false)?, Removal::Done));
+        assert!(!cwd.join("dir/child").exists());
+    }
     assert!(cwd.join("dir").is_dir());
-    assert!(!cwd.join("dir/child").exists());
+    fs::create_dir(cwd.join("dir/unsearchable"))?;
+    fs::set_permissions(cwd.join("dir/unsearchable"), fs::Permissions::from_mode(0))?;
     assert!(matches!(rm("dir//", true, false)?, Removal::Done));
     assert!(matches!(rm("", true, true)?, Removal::Done));
     assert_eq!(

@@ -9,6 +9,7 @@ mod v8_init;
 pub(crate) type TaskFailureHandler = std::sync::Arc<dyn Fn(String) + Send + Sync>;
 
 pub use codex_code_mode_protocol::*;
+pub use runtime::replay_source;
 pub use service::InProcessCodeModeSession;
 pub use service::ObservationLiveness;
 pub use service::ToolPreload;

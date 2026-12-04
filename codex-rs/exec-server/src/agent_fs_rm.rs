@@ -16,6 +16,8 @@ pub(crate) use unix::PreparedTree;
 pub(crate) use unix::ProtectedHome;
 #[cfg(unix)]
 pub(crate) use unix::prepare;
+#[cfg(unix)]
+pub(crate) use unix::preview_local_tree;
 
 /// Executor facts used only when the helper encounters an actual directory.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]

@@ -309,6 +309,8 @@ impl CoreToolRuntime for CodeModeExecuteHandler {
     }
 }
 
+pub(super) const MAX_PREVIEW_SOURCE_BYTES: usize = 256 << 10;
+
 #[derive(Default)]
 struct CodeModeInputPreview {
     offset: u32,
@@ -316,7 +318,7 @@ struct CodeModeInputPreview {
 
 impl ToolArgumentDiffConsumer for CodeModeInputPreview {
     fn consume_diff(&mut self, call_id: String, diff: &str) -> Option<CodeModeInputDeltaEvent> {
-        const MAX_PREVIEW_BYTES: u32 = 256 << 10;
+        const MAX_PREVIEW_BYTES: u32 = MAX_PREVIEW_SOURCE_BYTES as u32;
         let len = u32::try_from(diff.len()).unwrap_or(u32::MAX);
         if len == 0 {
             return None;

@@ -3,6 +3,13 @@
 /// Maximum encoded gRPC message size.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
+/// A speculative operation exceeding this budget defers to real execution.
+pub const MAX_PREVIEW_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
+/// Wall time includes cold worker and sandbox helper startup. V8 separately
+/// limits active evaluation time, excluding waits for overlay reads.
+pub const PREVIEW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Maximum number of unresolved delegate callbacks allowed per host connection.
 pub const MAX_PENDING_DELEGATE_CALLS: usize = 4_096;
 

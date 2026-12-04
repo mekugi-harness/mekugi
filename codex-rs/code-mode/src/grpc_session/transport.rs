@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::sync::Weak;
 
-use codex_code_mode_protocol::grpc::code_mode_host_client::CodeModeHostClient;
+use codex_code_mode_protocol::grpc::code_mode_preview_client::CodeModePreviewClient;
 use codex_code_mode_protocol::host::MAX_FRAME_BYTES;
+use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
 use http_body_util::BodyExt;
@@ -24,13 +25,35 @@ use super::SessionAdmission;
 
 pub(super) type GrpcTransport = BoxCloneSyncService<Request<Body>, Response<Body>, Status>;
 
+/// A shared transport and origin, independent of the service addressed on it.
+pub(super) struct Connection {
+    service: GrpcTransport,
+    origin: Uri,
+}
+
+impl Connection {
+    pub(super) fn host(&self) -> GrpcClient {
+        GrpcClient::with_origin(self.service.clone(), self.origin.clone())
+            .accept_compressed(tonic::codec::CompressionEncoding::Zstd)
+            .max_decoding_message_size(MAX_FRAME_BYTES)
+            .max_encoding_message_size(MAX_FRAME_BYTES)
+    }
+
+    pub(super) fn preview(&self) -> CodeModePreviewClient<GrpcTransport> {
+        CodeModePreviewClient::with_origin(self.service.clone(), self.origin.clone())
+            .accept_compressed(tonic::codec::CompressionEncoding::Zstd)
+            .max_encoding_message_size(MAX_PREVIEW_FRAME_BYTES)
+            .max_decoding_message_size(MAX_PREVIEW_FRAME_BYTES)
+    }
+}
+
 pub(super) enum SharedTransport {
     Url {
         endpoint: String,
         http_client_factory: HttpClientFactory,
-        client: tokio::sync::Mutex<Option<(HttpClientFactory, Weak<GrpcClient>)>>,
+        client: tokio::sync::Mutex<Option<(HttpClientFactory, Weak<Connection>)>>,
     },
-    Connected(Arc<GrpcClient>),
+    Connected(Arc<Connection>),
 }
 
 impl SharedTransport {
@@ -44,24 +67,17 @@ impl SharedTransport {
 
     pub(super) fn with_channel(channel: Channel) -> Self {
         let transport = channel.map_err(|error| Status::from_error(Box::new(error)));
-        Self::Connected(Arc::new(
-            CodeModeHostClient::new(BoxCloneSyncService::new(transport))
-                .accept_compressed(tonic::codec::CompressionEncoding::Zstd)
-                .max_decoding_message_size(MAX_FRAME_BYTES)
-                .max_encoding_message_size(MAX_FRAME_BYTES),
-        ))
+        Self::with_transport(BoxCloneSyncService::new(transport))
     }
 
-    pub(super) fn with_transport(transport: GrpcTransport) -> Self {
-        Self::Connected(Arc::new(
-            CodeModeHostClient::new(transport)
-                .accept_compressed(tonic::codec::CompressionEncoding::Zstd)
-                .max_decoding_message_size(MAX_FRAME_BYTES)
-                .max_encoding_message_size(MAX_FRAME_BYTES),
-        ))
+    pub(super) fn with_transport(service: GrpcTransport) -> Self {
+        Self::Connected(Arc::new(Connection {
+            service,
+            origin: Uri::default(),
+        }))
     }
 
-    pub(super) async fn client(&self) -> Result<Arc<GrpcClient>, String> {
+    pub(super) async fn connection(&self) -> Result<Arc<Connection>, String> {
         let (endpoint, http_client_factory, client) = match self {
             Self::Url {
                 endpoint,
@@ -88,7 +104,10 @@ impl SharedTransport {
                 .map_err(|error| format!("invalid gRPC code-mode Unix socket endpoint: {error}"))?
                 .connect_lazy();
             let transport = channel.map_err(|error| Status::from_error(Box::new(error)));
-            CodeModeHostClient::new(BoxCloneSyncService::new(transport))
+            Connection {
+                service: BoxCloneSyncService::new(transport),
+                origin: Uri::default(),
+            }
         } else {
             let target = reqwest::Url::parse(endpoint)
                 .map_err(|error| format!("invalid gRPC code-mode host URL: {error}"))?;
@@ -155,12 +174,11 @@ impl SharedTransport {
                     Ok::<_, Status>(response.map(Body::new))
                 }
             });
-            CodeModeHostClient::with_origin(BoxCloneSyncService::new(transport), origin)
+            Connection {
+                service: BoxCloneSyncService::new(transport),
+                origin,
+            }
         };
-        let client = client
-            .accept_compressed(tonic::codec::CompressionEncoding::Zstd)
-            .max_decoding_message_size(MAX_FRAME_BYTES)
-            .max_encoding_message_size(MAX_FRAME_BYTES);
         // Let the last session release its worker even if the provider stays alive.
         let client = Arc::new(client);
         *cached = Some((bound_factory, Arc::downgrade(&client)));

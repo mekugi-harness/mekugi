@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use codex_code_mode_protocol::CellId;
 use codex_code_mode_protocol::CodeModeOutputTruncation;
+use codex_code_mode_protocol::CodeModePreviewFs;
 use codex_code_mode_protocol::CodeModeSession;
 use codex_code_mode_protocol::CodeModeSessionCellExecutionLimits;
 use codex_code_mode_protocol::CodeModeSessionDelegate;
@@ -50,6 +51,7 @@ mod conversion;
 mod deadline;
 mod generation;
 mod operations;
+mod preview;
 mod process_metrics;
 mod reconnect;
 mod state;
@@ -172,7 +174,8 @@ impl GrpcCodeModeSessionProvider {
         options: &CodeModeSessionOptions,
         pinned_mode: Option<CodeModeOutputTruncation>,
     ) -> Result<Arc<GrpcCodeModeSession>, GrpcSessionOpenError> {
-        let client = deadline::startup("transport connection", self.transport.client()).await?;
+        let connection =
+            deadline::startup("transport connection", self.transport.connection()).await?;
         let requested_mode = pinned_mode.unwrap_or(options.output_truncation);
         let limits = &options.cell_execution_limits;
         let limits = grpc::SessionCellExecutionLimits {
@@ -212,7 +215,7 @@ impl GrpcCodeModeSessionProvider {
                 request.extensions_mut().insert(SessionAdmission);
                 inject_span_traceparent(&mut request, &open_session_span);
                 let result = async {
-                    let response = client.as_ref().clone().open_session(request).await?;
+                    let response = connection.host().open_session(request).await?;
                     let route = response.metadata().get(ROUTE_HEADER).cloned();
                     if route
                         .as_ref()
@@ -293,7 +296,7 @@ impl GrpcCodeModeSessionProvider {
             output_truncation,
             route,
             runtime: tokio::runtime::Handle::current(),
-            state: Mutex::new(SessionState::with_client(client)),
+            state: Mutex::new(SessionState::with_connection(connection)),
             wait_slots: Mutex::new(HashMap::new()),
             observations: deadline::Observations::default(),
             shutdown_requested: AtomicBool::new(false),
@@ -338,6 +341,21 @@ impl GrpcCodeModeSessionProvider {
 }
 
 impl CodeModeSessionProvider for GrpcCodeModeSessionProvider {
+    fn preview<'a>(
+        &'a self,
+        source: String,
+        fs: &'a mut dyn CodeModePreviewFs,
+    ) -> CodeModeSessionResultFuture<'a, ()> {
+        Box::pin(async move {
+            tokio::time::timeout(
+                codex_code_mode_protocol::host::PREVIEW_TIMEOUT,
+                preview::evaluate(self, source, fs),
+            )
+            .await
+            .map_err(|_| "code-mode preview exceeded its deadline".to_string())?
+        })
+    }
+
     fn sample_process_metrics(
         &self,
     ) -> CodeModeSessionResultFuture<'_, codex_code_mode_protocol::CodeModeProcessMetricsSample>

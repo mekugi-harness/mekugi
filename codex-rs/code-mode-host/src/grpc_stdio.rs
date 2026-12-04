@@ -8,19 +8,16 @@ use std::task::Poll;
 
 use anyhow::Context as _;
 use anyhow::Result;
-use codex_code_mode_protocol::grpc::code_mode_host_server::CodeModeHostServer;
-use codex_code_mode_protocol::host::MAX_FRAME_BYTES;
 use futures::StreamExt;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
 use tokio::io::ReadBuf;
 use tokio_util::sync::CancellationToken;
+use tonic::service::Routes;
 use tonic::transport::Server;
 use tonic::transport::server::Connected;
 
-use crate::GrpcCodeModeHost;
-
-pub(crate) async fn run(host: GrpcCodeModeHost) -> Result<()> {
+pub(crate) async fn run(routes: Routes) -> Result<()> {
     let closed = CancellationToken::new();
     let connection = StdioConnection {
         io: tokio::io::join(tokio::io::stdin(), tokio::io::stdout()),
@@ -30,11 +27,7 @@ pub(crate) async fn run(host: GrpcCodeModeHost) -> Result<()> {
     let incoming = futures::stream::once(async { Ok::<_, io::Error>(connection) })
         .chain(futures::stream::pending());
     let server = Server::builder()
-        .add_service(
-            CodeModeHostServer::new(host)
-                .max_decoding_message_size(MAX_FRAME_BYTES)
-                .max_encoding_message_size(MAX_FRAME_BYTES),
-        )
+        .add_routes(routes)
         .serve_with_incoming(incoming);
     tokio::select! {
         result = server => result.context("code-mode gRPC stdio connection failed"),

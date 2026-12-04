@@ -47,10 +47,10 @@ func (p *PreviewPane) batch(caller string) *previewBatch {
 		}
 		for _, file := range files {
 			key := previewFileKey{id, cmp.Or(file.AfterPath, file.BeforePath)}
-			if file.BeforePath != "" && file.AfterPath == "" {
+			if file.BeforePath != "" && file.AfterPath == "" && !call.Current.PatchUpdate {
 				delete(b.files, key)
 				b.order = slices.DeleteFunc(b.order, func(old previewFileKey) bool { return old == key })
-				continue // Deletions have no live source viewport.
+				continue // An incremental deletion retires its previous viewport.
 			}
 			view := b.files[key]
 			if view == nil {
@@ -69,7 +69,7 @@ func (p *PreviewPane) batch(caller string) *previewBatch {
 		}
 	}
 	// A streaming program can move to another file within the same call.
-	// Retain its previous file projections until the call is explicitly withdrawn.
+	// Keep incremental projections until a replacement or withdrawal arrives.
 	b.order = slices.DeleteFunc(b.order, func(key previewFileKey) bool {
 		call := p.Views[key.call]
 		if call == nil || key.path == "" && len(call.Current.Files) > 0 {
@@ -85,6 +85,29 @@ func (p *PreviewPane) batch(caller string) *previewBatch {
 		b.files[b.selected].ScrollRow = 0
 	}
 	return b
+}
+
+// A replacement can undo one provisional edit without withdrawing the call.
+// Compare membership only on updates, without indexing unchanged repaints.
+func (p *PreviewPane) replaceBatchFiles(before, after []diffmodel.ReviewFile, id string) {
+	if len(before) == 0 || slices.EqualFunc(before, after, func(a, b diffmodel.ReviewFile) bool {
+		return a.AfterPath == b.AfterPath && a.BeforePath == b.BeforePath
+	}) {
+		return
+	}
+	retained := make(map[string]bool, len(after))
+	for _, file := range after {
+		retained[cmp.Or(file.AfterPath, file.BeforePath)] = true
+	}
+	for _, batch := range p.batches {
+		batch.order = slices.DeleteFunc(batch.order, func(key previewFileKey) bool {
+			if key.call != id || retained[key.path] {
+				return false
+			}
+			delete(batch.files, key)
+			return true
+		})
+	}
 }
 
 // RenderBatch uses a newest-following window rather than shrinking older files.

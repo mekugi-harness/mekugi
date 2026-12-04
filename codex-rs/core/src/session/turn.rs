@@ -68,6 +68,7 @@ use crate::stream_events_utils::raw_assistant_output_text_from_item;
 use crate::stream_events_utils::record_completed_response_item_with_finalized_facts;
 use crate::tasks::emit_compact_metric;
 use crate::tools::ToolRouter;
+use crate::tools::code_mode::LiveFsPreview;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::router::ToolSuggestCandidates;
@@ -3289,6 +3290,10 @@ async fn try_run_sampling_request(
     let mut needs_follow_up = false;
     let mut last_agent_message = AssistantMessages::default();
     let mut active_item: Option<TurnItem> = None;
+    let mut fs_preview = LiveFsPreview::new(
+        Arc::clone(&step_context),
+        sess.services.code_mode_service.session_provider(),
+    );
     let mut active_tool_argument_diff_consumer: Option<(
         Option<codex_protocol::ResponseItemId>,
         String,
@@ -3339,6 +3344,9 @@ async fn try_run_sampling_request(
         *needs_follow_up = true;
     };
     let outcome: CodexResult<SamplingRequestResult> = loop {
+        if stopping_tools || draining_for_steer || *draining_for_mailbox {
+            fs_preview.retire(&sess).await;
+        }
         if response_completed && resampling.accepted_output.is_empty() {
             if resampling.update_usage_boundary {
                 sess.state.lock().await.history.reset_last_usage_boundary();
@@ -3388,6 +3396,14 @@ async fn try_run_sampling_request(
             Some(output) = in_flight.next(), if stopping_tools && !in_flight.is_empty() => {
                 // Drive cancellation now and record the outputs after the retained item.
                 completed_tools.push(output);
+                continue;
+            }
+            frame = fs_preview.next_frame() => {
+                if tool_cancellation.is_cancelled() || preempt.is_cancelled() {
+                    fs_preview.retire(&sess).await;
+                } else {
+                    sess.send_event(&turn_context, frame).await;
+                }
                 continue;
             }
             event = receive => event,
@@ -3537,6 +3553,7 @@ async fn try_run_sampling_request(
                         analytics_tool_call_ids.push(call_id.to_string());
                     }
                 }
+                fs_preview.retire(&sess).await;
                 active_tool_argument_diff_consumer = None;
                 let previously_active_item = active_item.take();
                 let previously_streamed_item = if active_item_is_streaming_to_client {
@@ -3709,6 +3726,7 @@ async fn try_run_sampling_request(
                 }
             }
             ResponseEvent::OutputItemAdded(mut item) => {
+                fs_preview.retire(&sess).await;
                 between_items = false;
                 sess.assign_missing_response_item_id(&mut item);
                 sess.reserve_assistant_message_order(&turn_context, &item)
@@ -3734,6 +3752,13 @@ async fn try_run_sampling_request(
                         active_tool_argument_diff_consumer = tool_runtime
                             .create_diff_consumer(&tool_name)
                             .map(|consumer| (id.clone(), call_id.clone(), consumer));
+                        if active_tool_argument_diff_consumer.is_some()
+                            && let ResponseItem::CustomToolCall { input, .. } = &item
+                            && crate::tools::code_mode::is_exec_tool_name(&tool_name)
+                        {
+                            fs_preview.begin(&sess, call_id);
+                            fs_preview.append(&sess, input).await;
+                        }
                     }
                 } else if matches!(
                     &item,
@@ -4020,6 +4045,7 @@ async fn try_run_sampling_request(
                         active_call_id.clone()
                     }
                 };
+                fs_preview.append(&sess, &delta).await;
                 if let Some(event) = consumer.consume_diff(call_id, &delta) {
                     sess.send_event(&turn_context, EventMsg::CodeModeInputDelta(event))
                         .await;
@@ -4124,6 +4150,7 @@ async fn try_run_sampling_request(
             }
         }
     };
+    fs_preview.retire(&sess).await;
     if interrupt_at_boundary {
         SamplingInterrupt::unregister(&sess, &turn_context).await;
     }

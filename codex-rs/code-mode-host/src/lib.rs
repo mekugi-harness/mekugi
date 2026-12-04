@@ -53,7 +53,23 @@ impl HostLimits {
 
 /// Runs the code-mode host over gRPC on the configured endpoint.
 pub async fn run_main(listen_url: &str) -> Result<()> {
-    run_main_with_tool_preloads(listen_url, &[]).await
+    transport::run_transport(
+        listen_url,
+        GrpcCodeModeHost::new(),
+        Some(std::env::current_exe()?),
+    )
+    .await
+}
+
+/// Serve only replay on the inherited private gRPC connection.
+pub async fn run_preview_worker() -> Result<()> {
+    use codex_code_mode_protocol::grpc::code_mode_preview_server::CodeModePreviewServer;
+    use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
+
+    let replay = CodeModePreviewServer::new(grpc::PreviewService::new())
+        .max_decoding_message_size(MAX_PREVIEW_FRAME_BYTES)
+        .max_encoding_message_size(MAX_PREVIEW_FRAME_BYTES);
+    grpc_stdio::run(tonic::service::Routes::new(replay)).await
 }
 
 /// Opens each session on the configured transport with the supplied tool helpers.
@@ -70,6 +86,7 @@ pub async fn run_main_with_tool_preloads(
     transport::run_transport(
         listen_url,
         GrpcCodeModeHost::new().with_tool_preloads(tool_preloads),
+        None,
     )
     .await
 }
@@ -82,6 +99,7 @@ pub async fn run_main_with_process_metrics(
     transport::run_transport(
         listen_url,
         GrpcCodeModeHost::with_process_metrics(collector),
+        None,
     )
     .await
 }

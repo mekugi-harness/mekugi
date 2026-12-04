@@ -47,6 +47,7 @@ pub use runtime::WaitToPendingOutcome;
 pub use runtime::WaitToPendingRequest;
 pub use session::CellId;
 pub use session::CodeModeOutputTruncation;
+pub use session::CodeModePreviewFs;
 pub use session::CodeModeSession;
 pub use session::CodeModeSessionCellExecutionLimits;
 pub use session::CodeModeSessionDelegate;

@@ -339,6 +339,21 @@ impl RemoteFileSystem {
 }
 
 impl ExecutorFileSystem for RemoteFileSystem {
+    fn preview_entry(
+        &self,
+        request: codex_file_system::PreviewEntryRequest,
+    ) -> ExecutorFileSystemFuture<'_, Option<codex_file_system::PreviewEntry>> {
+        Box::pin(async move {
+            self.client
+                .get()
+                .await
+                .map_err(map_remote_error)?
+                .fs_preview_entry(request)
+                .await
+                .map_err(map_remote_error)
+        })
+    }
+
     fn agent_fs(
         &self,
         request: codex_file_system::AgentFsRequest,

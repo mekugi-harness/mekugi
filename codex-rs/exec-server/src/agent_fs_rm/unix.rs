@@ -152,25 +152,31 @@ impl ProtectedHome {
         })
     }
 
-    fn check(&self, directory: &OwnedFd, canonical: &Path) -> io::Result<()> {
-        let target = fstat(directory)?;
-        let protected = || {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "cannot remove the filesystem root, home, or a directory containing home",
-            )
-        };
+    fn protected() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "cannot remove the filesystem root, home, or a directory containing home",
+        )
+    }
+
+    fn check_identity(&self, target: &Stat, canonical: &Path) -> io::Result<()> {
         if Path::new(OsStr::from_bytes(&self.canonical)).starts_with(canonical)
             || self.ancestors.contains(&(target.st_dev, target.st_ino))
         {
-            return Err(protected());
+            return Err(Self::protected());
         }
+        Ok(())
+    }
+
+    fn check(&self, directory: &OwnedFd, canonical: &Path) -> io::Result<()> {
+        let target = fstat(directory)?;
+        self.check_identity(&target, canonical)?;
         #[cfg(target_os = "linux")]
         {
             // Restricted-read helpers may also have a synthetic namespace root.
             let root = fstat(open_directory(CWD, OsStr::new("/"), OFlags::NOFOLLOW)?)?;
             if same_object(&target, &root) {
-                return Err(protected());
+                return Err(Self::protected());
             }
             let target_mount = mount_id(directory)?;
             if self.mount != target_mount {
@@ -181,7 +187,7 @@ impl ProtectedHome {
                 if self.device == device
                     && Path::new(OsStr::from_bytes(&self.backing_path)).starts_with(path)
                 {
-                    return Err(protected());
+                    return Err(Self::protected());
                 }
             }
         }
@@ -247,6 +253,23 @@ fn is_local(root: &Path, canonical: &Path, directory: &OwnedFd) -> io::Result<bo
     Ok(root_mount == mount_id(directory)? && same_object(&fstat(&candidate)?, &fstat(directory)?))
 }
 
+/// Read-only classification for replay. A session temp exemption isn't inferred
+/// from the environment of the helper.
+pub(crate) fn preview_local_tree(
+    cwd: &Path,
+    session_tmp: Option<&Path>,
+    path: &Path,
+    home: &ProtectedHome,
+) -> bool {
+    let Ok(directory) = open_directory(CWD, path.as_os_str(), OFlags::NOFOLLOW) else {
+        return false;
+    };
+    home.check(&directory, path).is_ok()
+        && std::iter::once(cwd)
+            .chain(session_tmp)
+            .any(|root| is_local(root, path, &directory).unwrap_or(false))
+}
+
 pub(crate) fn prepare(
     cwd: &Path,
     roots: Option<&RemovalRoots>,
@@ -291,7 +314,40 @@ pub(crate) fn prepare(
         .into());
     }
     let parent = open_directory(CWD, parent, OFlags::empty())?;
-    let directory = open_directory(&parent, name, OFlags::NOFOLLOW)?;
+    let directory = match open_directory(&parent, name, OFlags::NOFOLLOW) {
+        Ok(directory) => directory,
+        #[cfg(target_vendor = "apple")]
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+            // O_SEARCH requires search permission on Darwin. An empty
+            // directory needs only its parent's permission for rmdir.
+            // Without a directory handle we can neither traverse nor review.
+            let name = bare_name(name);
+            let target = statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(target.st_mode) != FileType::Directory
+                || !same_object(
+                    &target,
+                    &statat(CWD, &canonical, AtFlags::SYMLINK_NOFOLLOW)?,
+                )
+            {
+                return Err(e.into());
+            }
+            home.check_identity(&target, &canonical)?;
+            let same_mount = rustix::fs::statfs(&canonical)?.f_fsid == mount_id(&parent)?;
+            let local = [cwd, roots.session_tmp.as_path()].into_iter().any(|root| {
+                fs::canonicalize(root).is_ok_and(|root_path| root_path == canonical)
+                    || same_mount
+                        && canonical
+                            .parent()
+                            .is_some_and(|path| is_local(root, path, &parent).unwrap_or(false))
+            });
+            if !local {
+                return Err(e.into());
+            }
+            remove_unsearchable(&parent, name, &target, path.as_bytes())?;
+            return Ok(Removal::Done);
+        }
+        Err(e) => return Err(e.into()),
+    };
     let local = [cwd, roots.session_tmp.as_path()]
         .into_iter()
         .any(|root| is_local(root, &canonical, &directory).unwrap_or(false));
@@ -333,12 +389,22 @@ impl PreparedTree {
 
     pub(crate) fn remove(self, home: &ProtectedHome) -> Result<(), Failure> {
         self.verify(home)?;
+        // A trailing slash forces even NOFOLLOW lookups to resolve a link.
+        // Keep it for admission above, but never pass it to a mutating call:
+        // Darwin's rmdir("link/") can remove the target directory itself.
+        let name = bare_name(&self.name);
+        if name != self.name {
+            let entry = statat(&self.parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(entry.st_mode) == FileType::Symlink {
+                return Ok(());
+            }
+        }
         // Node appends "/" and raw entry names to the original operand,
         // even if it already ends in "/". Retain one spelling for the stack.
         let mut spelling = self.authored.as_bytes().to_vec();
         let Some(root) = Frame::begin(
             &self.parent,
-            &self.name,
+            name,
             rustix::io::dup(&self.directory)?,
             &spelling,
         )?
@@ -409,9 +475,6 @@ impl Frame {
         verify_directory(&directory, &open_directory(parent, name, OFlags::NOFOLLOW)?)?;
         match unlinkat(parent, name, AtFlags::REMOVEDIR) {
             Ok(()) => return Ok(None),
-            // Node treats rmdir's ENOTDIR after a directory lstat as
-            // success for a symlink to a directory named with trailing /.
-            Err(Errno::NOTDIR) if name.as_bytes().ends_with(b"/") => return Ok(None),
             Err(e @ (Errno::NOTEMPTY | Errno::EXIST | Errno::PERM)) => {
                 if mount_id(parent)? != mount_id(&directory)? {
                     return Err(removal_error(e, "rmdir", spelling));
@@ -466,6 +529,31 @@ fn removal_error(errno: Errno, syscall: &'static str, spelling: &[u8]) -> Failur
     )
 }
 
+fn bare_name(name: &OsStr) -> &OsStr {
+    let bytes = name.as_bytes();
+    let end = bytes.iter().position(|&b| b == b'/').unwrap_or(bytes.len());
+    OsStr::from_bytes(&bytes[..end])
+}
+
+#[cfg(target_vendor = "apple")]
+fn remove_unsearchable(
+    parent: &OwnedFd,
+    name: &OsStr,
+    expected: &Stat,
+    spelling: &[u8],
+) -> Result<(), Failure> {
+    if !same_object(expected, &statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?) {
+        return Err(Errno::STALE.into());
+    }
+    match unlinkat(parent, name, AtFlags::REMOVEDIR) {
+        Ok(()) => Ok(()),
+        Err(Errno::NOTEMPTY | Errno::EXIST) => {
+            Err(removal_error(Errno::ACCESS, "scandir", spelling))
+        }
+        Err(e) => Err(removal_error(e, "rmdir", spelling)),
+    }
+}
+
 fn remove_child(parent: &OwnedFd, name: &OsStr, spelling: &[u8]) -> Result<Option<Frame>, Failure> {
     // Node appends each raw entry name to the original operand. An at-fd
     // call would otherwise delete a child beyond the OS pathname limit.
@@ -475,7 +563,15 @@ fn remove_child(parent: &OwnedFd, name: &OsStr, spelling: &[u8]) -> Result<Optio
     let stat = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
         .map_err(|e| removal_error(e, "unlink", spelling))?;
     if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
-        let directory = open_directory(parent, name, OFlags::NOFOLLOW)?;
+        let directory = match open_directory(parent, name, OFlags::NOFOLLOW) {
+            Ok(directory) => directory,
+            #[cfg(target_vendor = "apple")]
+            Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+                remove_unsearchable(parent, name, &stat, spelling)?;
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        };
         if !same_object(&stat, &fstat(&directory)?) {
             return Err(Errno::STALE.into());
         }

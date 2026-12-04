@@ -29,7 +29,7 @@ codex-change-history = { workspace = true }
 codex-async-utils = { workspace = true }
 codex-attachment-store = { workspace = true }
 codex-client = { workspace = true }
-codex-code-mode = { workspace = true }
+codex-code-mode = { workspace = true, features = ["host-process"] }
 codex-connectors = { workspace = true }
 codex-context-fragments = { workspace = true }
 codex-config = { workspace = true }
@@ -96,7 +96,6 @@ dunce = { workspace = true }
 eventsource-stream = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
-hyper-util = { workspace = true }
 iana-time-zone = { workspace = true }
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
 indexmap = { workspace = true }
@@ -129,8 +128,9 @@ tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
 tonic = { workspace = true }
-tower = { version = "0.5.3", features = ["util"] }
 tracing = { workspace = true, features = ["log"] }
+tree-sitter = { workspace = true }
+tree-sitter-javascript = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4", "v5", "v7"] }
 which = { workspace = true }
@@ -150,6 +150,8 @@ openssl-sys = { workspace = true, features = ["vendored"] }
 openssl-sys = { workspace = true, features = ["vendored"] }
 
 [dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+hyper-util = { workspace = true }
 codex-thread-context-ids-test-support = { workspace = true }
 codex-backend-client = { workspace = true }
 assert_cmd = { workspace = true }

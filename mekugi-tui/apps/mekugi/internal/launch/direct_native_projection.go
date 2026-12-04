@@ -1663,7 +1663,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		} else if exited {
 			if status == "declined" || len(changeList) == 0 {
 				c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false, false)
-			} else if !c.completeNativePreviewLocked(threadID, rec.turnID, "filechange:"+rec.id) {
+			} else if !c.completeNativePreviewLocked(threadID, rec.turnID, nativeFilePreviewID(threadID, rec.turnID, rec.id)) {
 				c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false, false)
 			}
 		}
@@ -2094,8 +2094,12 @@ func (c *directNativeConnection) removeNativePreviewsLocked(match func(preview.P
 	}
 }
 
-func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, itemID string, updates []nativeFileChange, unlocatedDiff, complete bool) {
-	id := "filechange:" + itemID
+func nativeFilePreviewID(threadID, turnID, itemID string) string {
+	return fmt.Sprintf("filechange:%q:%q:%s", threadID, turnID, itemID)
+}
+
+func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, itemID string, updates []nativeFileChange, patchUpdate, complete bool) {
+	id := nativeFilePreviewID(threadID, turnID, itemID)
 	match := func(p preview.Preview) bool { return p.Thread == threadID && p.Turn == turnID && p.ID == id }
 	if len(updates) == 0 {
 		c.removeNativePreviewsLocked(match)
@@ -2111,7 +2115,8 @@ func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, it
 	}
 	edit := preview.Preview{
 		ID: id, Workspace: c.workspace, Caller: cmp.Or(c.threadCallers[threadID], "/root"),
-		Turn: turnID, Thread: threadID, Files: files, DiffText: true, UnlocatedDiff: unlocatedDiff, Status: status, Complete: complete,
+		Turn: turnID, Thread: threadID, Files: files, PatchUpdate: patchUpdate,
+		DiffText: true, Status: status, Complete: complete,
 	}
 	if index := slices.IndexFunc(c.live, match); index >= 0 {
 		c.live[index] = edit

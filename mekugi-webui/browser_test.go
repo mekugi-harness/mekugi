@@ -86,3 +86,7 @@ func compareBrowserBaseline(t *testing.T, name string) {
 func TestBrowserSessionRenderMatrix(t *testing.T) {
 	compareBrowserBaseline(t, "session-render")
 }
+
+func TestBrowserLiveDiff(t *testing.T) {
+	runBrowserFixture(t, "live-diff")
+}

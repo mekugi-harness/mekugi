@@ -993,6 +993,13 @@ impl ExecServerClient {
         .await
     }
 
+    pub(crate) async fn fs_preview_entry(
+        &self,
+        params: codex_file_system::PreviewEntryRequest,
+    ) -> Result<Option<codex_file_system::PreviewEntry>, ExecServerError> {
+        self.call(crate::agent_fs_preview::METHOD, &params).await
+    }
+
     pub(crate) async fn fs_agent(
         &self,
         params: crate::protocol::FsAgentParams,

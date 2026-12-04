@@ -1,6 +1,7 @@
 mod agent_fs_dispatch;
 mod agent_fs_error;
 mod agent_fs_ops;
+mod agent_fs_preview;
 mod agent_fs_rm;
 mod arg0_exec_helper;
 mod capability_discovery;
@@ -71,6 +72,7 @@ use codex_exec_server_protocol as protocol;
 pub const CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE_ENV_VAR: &str =
     "CODEX_EXEC_SERVER_EXIT_ON_STDIN_CLOSE";
 
+pub use agent_fs_error::agent_fs_syscall_error;
 pub use arg0_exec_helper::CODEX_ARG0_EXEC_HELPER_ARG1;
 pub use arg0_exec_helper::main as run_arg0_exec_helper_main;
 pub use capability_discovery::CapabilityDiscoveryError;

@@ -11,6 +11,7 @@ use super::FileSystemSandboxPolicyContext;
 use super::FileSystemSpecialPath;
 #[cfg(target_os = "macos")]
 use super::PROTECTED_METADATA_PATH_NAMES;
+use super::ReadDenyMatcher;
 use super::local_temporary_directories;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
@@ -153,9 +154,42 @@ impl LocalFileSystemPolicyMatcher<'_> {
         })?
     }
 
-    pub(super) fn resolve_access(&self, path: &PathUri) -> FileSystemAccessMode {
+    /// Resolve the configured access mode in this executor's native namespace.
+    /// Use `can_write_path` for writes so metadata protections are also applied.
+    pub fn resolve_access(&self, path: &PathUri) -> FileSystemAccessMode {
         self.with_path(path, |path| self.policy.resolve_access(path, &self.context))
             .unwrap_or(FileSystemAccessMode::Deny)
+    }
+
+    /// Check explicit read masks, independently of grants for traversing directories.
+    pub fn is_read_denied(&self, path: &PathUri) -> io::Result<bool> {
+        let Some(matcher) = ReadDenyMatcher::from_context(&self.policy, &self.context) else {
+            return Ok(false);
+        };
+        #[cfg(target_os = "macos")]
+        let matcher = {
+            let mut matcher = matcher;
+            // Concrete restrictions are already normalized. Globs are configured
+            // in the original cwd/home namespace and may use the same aliases.
+            for pattern in self
+                .policy
+                .deny_read_globs(&self.context)
+                .map_err(io::Error::other)?
+            {
+                let normalized =
+                    AbsolutePathBuf::from_absolute_path(&pattern)?.normalize_system_aliases()?;
+                if normalized.as_path() != Path::new(&pattern) {
+                    let glob = super::build_glob_matcher(
+                        &normalized.to_string_lossy(),
+                        super::PathConvention::Posix,
+                    )
+                    .map_err(io::Error::other)?;
+                    matcher.prepared.deny_read_matchers.push(glob);
+                }
+            }
+            matcher
+        };
+        self.with_path(path, |path| matcher.is_read_denied_uri(path, &self.context))
     }
 
     fn with_path<T>(&self, path: &PathUri, evaluate: impl FnOnce(&PathUri) -> T) -> io::Result<T> {

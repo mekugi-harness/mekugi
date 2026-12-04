@@ -12,6 +12,9 @@ path = "src/lib.rs"
 [lints]
 workspace = true
 
+[features]
+host-process = ["codex-code-mode-protocol/host-process"]
+
 [dependencies]
 codex-code-mode-protocol = { workspace = true }
 codex-http-client = { workspace = true }
