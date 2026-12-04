@@ -166,6 +166,50 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
 }
 
 #[test]
+fn projects_empty_completed_reply_with_normalized_text_and_skips_unlinked_empty_reply() {
+    let mut empty_reply = InterAgentCommunication::new(
+        AgentPath::root().join("worker").unwrap(),
+        AgentPath::root(),
+        Vec::new(),
+        "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\n   \n"
+            .to_owned(),
+        false,
+    );
+    empty_reply.id = Some(codex_protocol::ResponseItemId::with_suffix(
+        "amsg",
+        "empty_reply",
+    ));
+    let mut item = empty_reply.to_model_input_item();
+    item.set_turn_id_if_missing("receiving-turn");
+
+    let linked_metadata = AgentMailMetadata {
+        authored_content_len: None,
+        outcome: Some(AgentMailOutcome::Completed {
+            activity_id: "subagent-completed-empty".to_string(),
+        }),
+    };
+    let (turn_id, projected) = ThreadItem::from_delivered_agent_mail(&item, Some(&linked_metadata))
+        .expect("linked empty reply should project");
+    assert_eq!(turn_id, "receiving-turn");
+    assert_eq!(
+        projected.payload,
+        ThreadItemPayload::AgentMail {
+            id: "amsg_empty_reply".to_owned(),
+            kind: AgentMailKind::Reply,
+            source_receipts: Vec::new(),
+            completion_activity_id: Some("subagent-completed-empty".to_string()),
+            sender: "/root/worker".to_owned(),
+            recipient: "/root".to_owned(),
+            text: String::new(),
+            summary: None,
+            details: None,
+        }
+    );
+
+    assert_eq!(ThreadItem::from_delivered_agent_mail(&item, None), None);
+}
+
+#[test]
 fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_delivery() {
     let mut message = InterAgentCommunication::new(
         AgentPath::root(),

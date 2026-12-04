@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 )
@@ -167,4 +168,86 @@ func assertNativeResetDetails(f *nativeParitySnapshot, frame sessionapi.NativeEv
 	assertMatchingEntryDetails(f, frame, name, "successful reset missing from terminal publication", func(entry activity.Entry) bool {
 		return entry.ContextBoundary && strings.HasPrefix(entry.Values[0].Label, "Context reset")
 	})
+}
+
+func TestNativeSubAgentCompletionPendingAndDelayedDelivery(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	item := func(turn, payload string) {
+		f.notify("item/completed", fmt.Sprintf(`{"threadId":"thr-main","turnId":%q,"item":%s}`, turn, payload))
+	}
+	start := func(id string) {
+		f.notify("turn/started", fmt.Sprintf(`{"threadId":"thr-main","turn":{"id":%q,"startedAt":1700000090}}`, id))
+	}
+
+	const (
+		adjacentStart = `{"type":"subAgentActivity","id":"spawn-adj","kind":"started","agentThreadId":"schema","agentPath":"/root/schema_check","assignment":"Inspect schema."}`
+		adjacentDone  = `{"type":"subAgentActivity","id":"subagent-completed-adj","kind":"completed","agentThreadId":"schema","agentPath":"/root/schema_check"}`
+		followupTask  = `{"type":"collabAgentToolCall","id":"follow-sep","tool":"followupTask","status":"completed","senderThreadId":"thr-main","receiverThreadIds":["schema"],"observation":{"agentNames":["/root/schema_check"]},"prompt":"Verify delayed follow-up."}`
+		parentWork    = `{"type":"commandExecution","id":"cmd-mid","command":"printf retry","status":"completed","exitCode":0,"source":"agent"}`
+		separatedDone = `{"type":"subAgentActivity","id":"subagent-completed-sep","kind":"completed","agentThreadId":"schema","agentPath":"/root/schema_check"}`
+	)
+
+	start("turn-1")
+	for _, step := range []string{adjacentStart, adjacentDone, followupTask, parentWork, separatedDone} {
+		item("turn-1", step)
+	}
+	pendingLive := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 5
+	})
+	pendingScreen := ansi.Strip(strings.Join(f.rows(pendingLive, 92, 40), "\n"))
+	if got := strings.Count(pendingScreen, "finished · reply pending"); got != 2 {
+		t.Fatalf("expected 2 reply-pending rows before mail delivery, got %d:\n%s", got, pendingScreen)
+	}
+	if strings.Contains(pendingScreen, "re: assignment") {
+		t.Fatalf("bodyless completion attached assignment quote:\n%s", pendingScreen)
+	}
+
+	pendingHistory := fmt.Sprintf(`[{"id":"turn-1","status":"completed","items":[%s]}]`,
+		strings.Join([]string{adjacentStart, adjacentDone, followupTask, parentWork, separatedDone}, ","))
+	f.server.mu.Lock()
+	f.server.overrides["thread/resume"] = func(_ jsontext.Value) any {
+		return jsontext.Value(`{"thread":{"id":"thr-main","cwd":"/tmp/ws","name":"Direct Session","turns":` + pendingHistory + `}}`)
+	}
+	f.server.overrides["thread/read"] = f.server.overrides["thread/resume"]
+	f.server.mu.Unlock()
+	if err := f.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopenedPending := openNativeParitySnapshot(t, f.server, f.socket, "thr-main")
+	resumedPendingEv := reopenedPending.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 5
+	})
+	resumedPendingScreen := ansi.Strip(strings.Join(reopenedPending.rows(resumedPendingEv, 92, 40), "\n"))
+	if got := strings.Count(resumedPendingScreen, "finished · reply pending"); got != 2 {
+		t.Fatalf("expected 2 reply-pending rows on resume before mail delivery, got %d:\n%s", got, resumedPendingScreen)
+	}
+	if strings.Contains(resumedPendingScreen, "re: assignment") {
+		t.Fatalf("resumed bodyless completion attached assignment quote:\n%s", resumedPendingScreen)
+	}
+
+	const (
+		adjacentReply = `{"type":"agentMail","id":"amsg-adj","kind":"reply","completionActivityId":"subagent-completed-adj","sender":"/root/schema_check","recipient":"/root","text":"Schema matches."}`
+		emptyReply    = `{"type":"agentMail","id":"amsg-sep","kind":"reply","completionActivityId":"subagent-completed-sep","sender":"/root/schema_check","recipient":"/root","text":"   \n","sourceReceipts":[{"reference":"mchanges:amber1","diagnostic":null}]}`
+	)
+	reopenedPending.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"turn-2","startedAt":1700000120}}`)
+	reopenedPending.notify("item/completed", fmt.Sprintf(`{"threadId":"thr-main","turnId":"turn-2","item":%s}`, adjacentReply))
+	reopenedPending.notify("item/completed", fmt.Sprintf(`{"threadId":"thr-main","turnId":"turn-2","item":%s}`, emptyReply))
+	reopenedPending.notify("turn/completed", `{"threadId":"thr-main","turn":{"id":"turn-2","status":"completed","durationMs":1000}}`)
+
+	deliveredEv := reopenedPending.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 7 && ev.Frame.View.Status.Composer.CompletionKnown
+	})
+	deliveredScreen := ansi.Strip(strings.Join(reopenedPending.rows(deliveredEv, 92, 40), "\n"))
+	if strings.Contains(deliveredScreen, "reply pending") {
+		t.Fatalf("delivered replies did not suppress provisional pending markers:\n%s", deliveredScreen)
+	}
+	if !strings.Contains(deliveredScreen, "Schema matches.") {
+		t.Fatalf("delivered reply body missing:\n%s", deliveredScreen)
+	}
+	if !strings.Contains(deliveredScreen, "finished · no response") {
+		t.Fatalf("empty reply did not render explicit no-response label:\n%s", deliveredScreen)
+	}
+	if !strings.Contains(deliveredScreen, "Attached mchanges:amber1") {
+		t.Fatalf("empty reply dropped source receipts:\n%s", deliveredScreen)
+	}
 }

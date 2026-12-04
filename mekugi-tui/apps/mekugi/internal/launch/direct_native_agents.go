@@ -37,7 +37,7 @@ func (c *directNativeConnection) projectSubAgentLocked(rec *directItemRecord, fi
 	case "interrupted":
 		projectAgentTraffic(rec, "interrupted", from, target, "", "interrupt requested")
 	case "completed":
-		projectAgentTraffic(rec, "final", target, from, "", "")
+		projectAgentTraffic(rec, "final", target, from, "", "finished · reply pending")
 		rec.entry.Agent = target
 	}
 }

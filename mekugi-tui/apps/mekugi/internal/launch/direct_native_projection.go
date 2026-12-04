@@ -1362,18 +1362,26 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			rec.entry.AssignmentTo = recipient
 			rec.entry.AssignmentText = rec.entry.Text
 		}
-		valueKind := "message"
+		valueKind, label := "message", ""
+		body := textsanitize.MarkdownSource(rec.entry.Text)
 		if kind == "final" {
 			valueKind = "final"
 			switch mailKind := decodeJSONString(fields["kind"]); mailKind {
 			case "failed", "interrupted":
 				rec.entry.Outcome = mailKind
+			case "reply":
+				if strings.TrimSpace(body) == "" {
+					body = ""
+					rec.entry.Text = ""
+					label = "finished · no response"
+				}
 			}
 		}
 		rec.entry.Values = []activity.Value{{
 			Content: activityfeed.Content{
-				Kind: valueKind,
-				Body: textsanitize.MarkdownSource(rec.entry.Text),
+				Kind:  valueKind,
+				Body:  body,
+				Label: label,
 			},
 			From:         sender,
 			To:           recipient,

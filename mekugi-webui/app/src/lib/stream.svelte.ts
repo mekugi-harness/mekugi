@@ -514,7 +514,12 @@ export function itemToEntry(
       const traffic = {
         started: { kind: "start", from: owner, to: target, detail: "Started" },
         interacted: { kind: "message", from: owner, to: target, detail: "Contacted" },
-        completed: { kind: "final", from: target, to: owner, detail: "Completed" },
+        completed: {
+          kind: "final",
+          from: target,
+          to: owner,
+          detail: "Completed · reply pending",
+        },
         interrupted: { kind: "interrupted", from: owner, to: target, detail: "Interrupted" },
       }[item.kind];
       const assignment = item.assignment ?? undefined;
@@ -535,10 +540,14 @@ export function itemToEntry(
       };
     }
     case "agentMail": {
+      const emptyReply = item.kind === "reply" && !item.text.trim();
       const traffic = {
         message: { kind: "message", detail: "Message received" },
         assignment: { kind: "message", detail: "Assignment received" },
-        reply: { kind: "final", detail: "Reply delivered" },
+        reply: {
+          kind: "final",
+          detail: emptyReply ? "Reply delivered · no response" : "Reply delivered",
+        },
         failed: { kind: "error", detail: "Failed" },
         interrupted: { kind: "interrupted", detail: "Interrupted" },
       }[item.kind];
@@ -555,7 +564,7 @@ export function itemToEntry(
         values: [
           {
             kind: "message",
-            body: item.text,
+            body: emptyReply ? "" : item.text,
             summary: item.summary ?? undefined,
             details: item.details ?? undefined,
           },

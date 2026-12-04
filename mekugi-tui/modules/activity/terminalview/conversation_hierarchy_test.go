@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/terminalui"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
@@ -150,5 +151,48 @@ func TestUISnapshotConversationOwnAuthor(t *testing.T) {
 			}
 			uisnapshot.AssertTerminal(t, fmt.Sprintf("testdata/snapshots/conversation_own_author_%d.txt", theme), snapshot, 100)
 		})
+	}
+}
+
+func TestActivityViewOmitsEmptyFinalCardForBodylessCompletions(t *testing.T) {
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	v := NewView()
+	v.Conversation = false
+	v.Painter.Theme = diffrender.DarkTheme
+	v.Update(&presentation.Publication{
+		Entries: []presentation.Entry{
+			{
+				Seq:      1,
+				Kind:     "final",
+				Agent:    "/root/schema_check",
+				Observed: now,
+				Values: []presentation.Value{{
+					Content: feed.Content{Kind: "final", Label: "finished · reply pending"},
+					From:    "/root/schema_check",
+					To:      "/root",
+					Owner:   "/root/schema_check",
+				}},
+			},
+			{
+				Seq:       2,
+				Kind:      "final",
+				Agent:     "/root/schema_check",
+				Observed:  now.Add(time.Second),
+				Delivered: true,
+				Values: []presentation.Value{{
+					Content: feed.Content{Kind: "final", Label: "finished · no response"},
+					From:    "/root/schema_check",
+					To:      "/root",
+					Owner:   "/root/schema_check",
+				}},
+			},
+		},
+	}, Display{MainCaller: "/root"})
+	rendered := ansi.Strip(strings.Join(v.RenderFeed(92, 20).Lines, "\n"))
+	if strings.Contains(rendered, "✓ answer") {
+		t.Fatalf("activity view rendered empty answer card:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "finished · reply pending") || !strings.Contains(rendered, "finished · no response") {
+		t.Fatalf("activity view missing explicit labels:\n%s", rendered)
 	}
 }

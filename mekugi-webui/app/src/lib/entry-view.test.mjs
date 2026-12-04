@@ -424,7 +424,7 @@ test("native collaboration uses published lifecycle, all recipients, and reporte
     agentThreadId: "worker",
   };
   const activity = { id: "activity", items: [completion] };
-  assert.equal(buildFeed([activity]).entries[1].traffic.detail, "Completed");
+  assert.equal(buildFeed([activity]).entries[1].traffic.detail, "Completed · reply pending");
   const delivery = {
     id: "delivery",
     items: [
@@ -442,6 +442,29 @@ test("native collaboration uses published lifecycle, all recipients, and reporte
   const feed = buildFeed([activity, delivery]);
   assert.deepEqual(feed.order, [1]);
   assert.equal(feed.entries[1].traffic.detail, "Reply delivered");
+
+  const emptyDelivery = {
+    id: "empty-delivery",
+    items: [
+      {
+        type: "agentMail",
+        id: "empty-reply",
+        kind: "reply",
+        completionActivityId: "finished",
+        sender: "/root/worker",
+        recipient: "/root",
+        text: "   \n",
+      },
+    ],
+  };
+  const emptyFeed = buildFeed([activity, emptyDelivery]);
+  assert.deepEqual(emptyFeed.order, [1]);
+  assert.equal(emptyFeed.entries[1].traffic.detail, "Reply delivered · no response");
+  assert.equal(emptyFeed.entries[1].values[0].body, "");
+  const emptyHtml = render(EntryView, {
+    props: { entry: emptyFeed.entries[1], owner: "/root" },
+  }).body;
+  assert.match(text(emptyHtml), /worker\s*→\s*main\s*Reply delivered · no response/);
 });
 
 test("native collaboration and reset outcomes render in the transcript", () => {
