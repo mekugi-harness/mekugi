@@ -1,6 +1,8 @@
 mod conversions;
 mod delegate;
 mod events;
+mod preview;
+pub(crate) use preview::PreviewService;
 mod routing;
 mod session;
 mod validation;
@@ -204,6 +206,21 @@ impl GrpcCodeModeHost {
                 })?,
             ),
             Some(proto::complete_tool_call_request::Outcome::Failed(error)) => Err(error.message),
+            Some(proto::complete_tool_call_request::Outcome::ReadFileResultChunk(chunk)) => {
+                let Some(parts) = session.receive_read_chunk(invocation_id, chunk)? else {
+                    return Ok(Response::new(proto::CompleteToolCallResponse {}));
+                };
+                Ok(tokio::task::spawn_blocking(move || {
+                    let bytes = parts.concat();
+                    drop(parts);
+                    serde_json::from_slice(&bytes)
+                })
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+                .map_err(|e| {
+                    Status::invalid_argument(format!("invalid fs.readFile output JSON: {e}"))
+                })?)
+            }
             None => {
                 return Err(Status::invalid_argument(
                     "tool completion is missing its outcome",

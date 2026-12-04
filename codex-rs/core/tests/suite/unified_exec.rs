@@ -8,7 +8,6 @@ use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::SandboxPolicy;
 use core_test_support::test_codex::local_requests;
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::sync::OnceLock;
 
@@ -616,16 +615,8 @@ async fn session_tmp_matches_world_facts_and_survives_exec_calls() -> Result<()>
             .filter_map(|part| part["text"].as_str())
             .any(|text| text.contains(&scratch))
     );
-    let store =
-        codex_change_history::ChangeHistoryStore::open_existing(path.join("change-history"))?;
-    let ids: Vec<_> = store
-        .list_entries()?
-        .into_iter()
-        .map(|entry| entry.id)
-        .collect();
-    let diffs = codex_change_history::compose_diff(&store, &store.load_records(&ids)?, &[])?;
-    assert_eq!(diffs.len(), 1);
-    assert!(diffs[0].unified_diff.contains("-before\n+scratch\n"));
+    assert_eq!(fs::read_to_string(path.join("probe"))?, "scratch\n");
+    assert!(!path.join("change-history").exists());
     fs::remove_dir_all(path)?;
     Ok(())
 }
@@ -740,137 +731,51 @@ async fn exec_command_uses_installed_environment_shell_policy_with_explicit_over
     Ok(())
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_intercepts_apply_patch_exec_command() -> Result<()> {
+async fn patch_heredoc_is_delivered_to_the_shell_command() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-    skip_if_host_windows!(Ok(()));
 
-    let builder = test_codex();
-    let harness = TestCodexHarness::with_builder(builder).await?;
-
-    let patch =
-        "*** Begin Patch\n*** Add File: uexec_apply.txt\n+hello from unified exec\n*** End Patch";
-    let command = format!("apply_patch <<'EOF'\n{patch}\nEOF\n");
-    let call_id = "uexec-apply-patch";
-    let args = json!({
-        "cmd": command,
-        // The intercepted apply_patch path spawns a helper process, which can
-        // take longer than a tiny unified-exec yield deadline on CI.
-        "yield_time_ms": 5_000,
+    let bin = tempfile::tempdir()?;
+    let command = bin.path().join("apply_patch");
+    fs::write(&command, "#!/bin/sh\nprintf 'fixture command'\n")?;
+    fs::set_permissions(command, fs::Permissions::from_mode(0o755))?;
+    let command_path = bin.path().to_string_lossy().into_owned();
+    let builder = test_codex().with_config(move |config| {
+        config
+            .permissions
+            .shell_environment_policy
+            .r#set
+            .insert("PATH".into(), command_path);
     });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    ];
-    mount_sse_sequence(harness.server(), responses).await;
-
-    let test = harness.test();
-    let codex = test.codex.clone();
-    let cwd = test.config.cwd.clone();
-    let session_model = test.session_configured.model.clone();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, &cwd);
-
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "apply patch via unified exec".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(cwd)),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    let mut saw_patch_begin = false;
-    let mut patch_end = None;
-    let mut saw_exec_begin = false;
-    let mut saw_exec_end = false;
-    wait_for_event(&codex, |event| match event {
-        EventMsg::PatchApplyBegin(begin) if begin.call_id == call_id => {
-            saw_patch_begin = true;
-            assert!(
-                begin
-                    .changes
-                    .keys()
-                    .any(|path| path.file_name() == Some(OsStr::new("uexec_apply.txt"))),
-                "expected apply_patch changes to target uexec_apply.txt",
-            );
-            false
-        }
-        EventMsg::PatchApplyEnd(end) if end.call_id == call_id => {
-            patch_end = Some(end.clone());
-            false
-        }
-        EventMsg::ExecCommandBegin(event) if event.call_id == call_id => {
-            saw_exec_begin = true;
-            false
-        }
-        EventMsg::ExecCommandEnd(event) if event.call_id == call_id => {
-            saw_exec_end = true;
-            false
-        }
-        EventMsg::TurnComplete(_) => true,
-        _ => false,
-    })
+    let harness = TestCodexHarness::with_builder(builder).await?;
+    let args = json!({
+        "cmd": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: unavailable.txt\n+created\n*** End Patch\nEOF",
+        "login": false,
+    });
+    let id = "shell-command";
+    mount_sse_sequence(
+        harness.server(),
+        vec![
+            sse(vec![
+                ev_function_call(id, "exec_command", &args.to_string()),
+                ev_completed("first"),
+            ]),
+            sse(vec![
+                ev_assistant_message("done", "done"),
+                ev_completed("second"),
+            ]),
+        ],
+    )
     .await;
-
-    assert!(
-        saw_patch_begin,
-        "expected apply_patch to emit PatchApplyBegin"
-    );
-    let patch_end = patch_end.expect("expected apply_patch to emit PatchApplyEnd");
-    assert!(
-        patch_end.success,
-        "expected apply_patch to finish successfully: stdout={:?} stderr={:?}",
-        patch_end.stdout, patch_end.stderr,
-    );
-    assert!(
-        !saw_exec_begin,
-        "apply_patch should be intercepted before exec_command begin"
-    );
-    assert!(
-        !saw_exec_end,
-        "apply_patch should not emit exec_command end events"
-    );
-
-    let output = harness.function_call_stdout(call_id).await;
-    assert!(
-        output.contains("Success. Updated the following files:"),
-        "expected apply_patch output, got: {output:?}"
-    );
-    assert!(
-        output.contains("A uexec_apply.txt"),
-        "expected apply_patch file summary, got: {output:?}"
-    );
-    assert_eq!(
-        fs::read_to_string(harness.path("uexec_apply.txt"))?,
-        "hello from unified exec\n"
-    );
-
+    harness
+        .submit_with_permission_profile("run the command", PermissionProfile::Disabled)
+        .await?;
+    let output = parse_unified_exec_output(&harness.function_call_stdout(id).await)?;
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(output.output.trim(), "fixture command");
+    assert!(!harness.path("unavailable.txt").exists());
     Ok(())
 }
 

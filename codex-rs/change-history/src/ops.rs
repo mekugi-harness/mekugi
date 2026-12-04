@@ -1,9 +1,19 @@
+mod entries;
+
+use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use crate::ChangeScope;
+use crate::EntryKind;
+use crate::FileChangeKind;
+use crate::FileEvidence;
+use crate::FileState;
 use crate::diff::compose_mutation_transitions;
 use crate::error::ChangeHistoryError;
 use crate::identity::ChangeId;
@@ -11,10 +21,8 @@ use crate::model::ChangeMetadata;
 use crate::model::ChangeRecord;
 use crate::model::ChangeSourceKind;
 use crate::model::CoverageStatus;
-use crate::model::FileSnapshot;
-use crate::model::PendingFileChange;
-use crate::model::classify_change_scope;
 use crate::store::ChangeHistoryStore;
+use entries::{conflict, storage};
 
 /// Direction for mutating the workspace from retained change evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +37,7 @@ pub enum MutationDirection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MutationOutcome {
     /// The newly persisted change record capturing this revert/apply.
-    pub recorded: ChangeRecord,
+    pub recorded: Option<ChangeRecord>,
     /// Workspace-relative paths written or deleted.
     pub affected_paths: Vec<String>,
 }
@@ -37,8 +45,10 @@ pub struct MutationOutcome {
 struct PlannedWrite {
     rel_path: String,
     abs_path: PathBuf,
-    live_before: FileSnapshot,
-    target_after: FileSnapshot,
+    live_before: FileState,
+    target_after: FileState,
+    scope: ChangeScope,
+    id: ChangeId,
 }
 
 impl ChangeHistoryStore {
@@ -120,6 +130,12 @@ impl ChangeHistoryStore {
             .unwrap_or_else(|| PathBuf::from("."));
         let planned = self.plan_workspace_mutation(direction, records, path_filters)?;
 
+        if planned.is_empty() {
+            return Ok(MutationOutcome {
+                recorded: None,
+                affected_paths: vec![],
+            });
+        }
         let source_kind = match direction {
             MutationDirection::Revert => ChangeSourceKind::MchangesRevert,
             MutationDirection::Apply => ChangeSourceKind::MchangesApply,
@@ -138,25 +154,32 @@ impl ChangeHistoryStore {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
 
+        let steps = install_steps(&planned);
         let mut written = 0;
         let result = (|| {
-            for write in &planned {
-                apply_snapshot_to_disk(&write.abs_path, &write.target_after)?;
+            for step in &steps {
+                self.install(
+                    &step.write.id,
+                    &step.write.abs_path,
+                    &step.before,
+                    &step.after,
+                )?;
                 written += 1;
             }
-            let pending_files = planned
+            let files = planned
                 .iter()
-                .map(|write| PendingFileChange {
+                .map(|write| FileEvidence {
                     rel_path: write.rel_path.clone(),
                     abs_path: write.abs_path.clone(),
                     moved_from: None,
+                    kind: FileChangeKind::from_endpoints(&write.live_before, &write.target_after),
                     before: write.live_before.clone(),
                     after: write.target_after.clone(),
                     coverage: CoverageStatus::Complete,
-                    scope: classify_change_scope(&write.abs_path, &workspace_root, None),
+                    scope: write.scope,
                 })
                 .collect();
-            self.record_change(
+            self.record_evidence(
                 ChangeMetadata {
                     thread_id: actor_thread_id.to_string(),
                     session_id: actor_session_id.to_string(),
@@ -168,24 +191,37 @@ impl ChangeHistoryStore {
                     created_at,
                     exit_code: Some(0),
                     summary: Some(format!("mchanges {verb} {id_list}")),
-                    claim_key: None,
                 },
-                pending_files,
+                files,
+                None,
+                None,
             )
         })();
 
         match result {
             Ok(recorded) => Ok(MutationOutcome {
-                recorded,
+                recorded: Some(recorded),
                 affected_paths: planned.into_iter().map(|write| write.rel_path).collect(),
             }),
             Err(error) => {
-                let failures: Vec<_> = planned[..written]
-                    .iter()
-                    .rev()
-                    .filter_map(|write| restore_workspace_write(write).err())
-                    .map(|failure| failure.to_string())
-                    .collect();
+                let mut failures = Vec::new();
+                for step in steps[..written].iter().rev() {
+                    let path = &step.write.abs_path;
+                    let restored = (|| {
+                        let live = self.live_entry(path)?;
+                        let restore = self.resolve_entry(
+                            &step.write.id,
+                            path,
+                            &step.after,
+                            &step.before,
+                            &live,
+                        )?;
+                        self.install(&step.write.id, path, &live, &restore)
+                    })();
+                    if let Err(err) = restored {
+                        failures.push(err.to_string());
+                    }
+                }
                 if failures.is_empty() {
                     Err(error)
                 } else {
@@ -204,208 +240,214 @@ impl ChangeHistoryStore {
         records: &[ChangeRecord],
         path_filters: &[String],
     ) -> Result<Vec<PlannedWrite>, ChangeHistoryError> {
+        for record in records {
+            if let Some(detail) = &record.incomplete {
+                return Err(ChangeHistoryError::MissingEvidence {
+                    id: record.id.to_string(),
+                    detail: detail.clone(),
+                });
+            }
+        }
         let transitions = compose_mutation_transitions(self, records, path_filters)?;
         if transitions.is_empty() {
             return Err(ChangeHistoryError::NoMatchingPaths);
         }
-        let mut planned = Vec::with_capacity(transitions.len());
-        for tr in transitions {
-            if tr.before == tr.after && tr.moved_from.is_none() && tr.coverage_notes.is_empty() {
-                continue;
+        // Git records entries, not directories. A file-to-tree replacement has
+        // a missing file plus descendant additions at that endpoint.
+        let mut required_dirs = HashSet::new();
+        let mut baseline_dirs = HashSet::new();
+        for tr in &transitions {
+            let (before, after) = match direction {
+                MutationDirection::Revert => (&tr.after, &tr.before),
+                MutationDirection::Apply => (&tr.before, &tr.after),
+            };
+            for (dirs, state) in [(&mut required_dirs, after), (&mut baseline_dirs, before)] {
+                if !matches!(state, FileState::Missing) {
+                    dirs.extend(tr.abs_path.ancestors().skip(1).map(Path::to_owned));
+                }
             }
+        }
+        let mut planned: BTreeMap<PathBuf, PlannedWrite> = BTreeMap::new();
+        for tr in transitions {
             if !tr.coverage_notes.is_empty() {
                 return Err(ChangeHistoryError::MissingEvidence {
-                    id: tr.rel_path.clone(),
+                    id: tr.rel_path,
                     detail: tr.coverage_notes.join("; "),
                 });
             }
-            let (expected, desired) = match direction {
+            if tr.before == tr.after {
+                continue;
+            }
+            let id = &tr.change_ids[0];
+            let path = &tr.abs_path;
+            if !path.is_absolute() {
+                return Err(conflict(path, "evidence has no absolute workspace path"));
+            }
+            let (mut expected, mut desired) = match direction {
                 MutationDirection::Revert => (tr.after, tr.before),
                 MutationDirection::Apply => (tr.before, tr.after),
             };
-            let live_before = read_live_snapshot(&tr.abs_path)?;
-            let target_after =
-                resolve_target_snapshot(&tr.abs_path, &expected, &desired, &live_before)?;
-            planned.push(PlannedWrite {
-                rel_path: tr.rel_path,
-                abs_path: tr.abs_path,
-                live_before,
-                target_after,
-            });
-        }
-        Ok(planned)
-    }
-}
-
-fn restore_workspace_write(write: &PlannedWrite) -> Result<(), ChangeHistoryError> {
-    let live = read_live_snapshot(&write.abs_path)?;
-    let original = resolve_target_snapshot(
-        &write.abs_path,
-        &write.target_after,
-        &write.live_before,
-        &live,
-    )?;
-    apply_snapshot_to_disk(&write.abs_path, &original)
-}
-
-fn read_live_snapshot(path: &Path) -> Result<FileSnapshot, ChangeHistoryError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "live path is a symlink; refusing to follow or overwrite".to_string(),
-                });
+            let mut missing_parent = false;
+            let mut ancestors: Vec<_> = path.ancestors().skip(1).collect();
+            ancestors.reverse();
+            for ancestor in ancestors {
+                if let Some(ancestor_write) = planned.get(ancestor) {
+                    // The child's live entry is absent under a captured file or
+                    // link. Do not traverse through it to another tree.
+                    missing_parent |= !ancestor_write.live_before.is_directory();
+                    continue;
+                }
+                let dir = if missing_parent {
+                    false
+                } else {
+                    match fs::symlink_metadata(ancestor) {
+                        Ok(meta) if meta.is_dir() => true,
+                        Ok(_) => {
+                            return Err(conflict(ancestor, "an ancestor is no longer a directory"));
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                        Err(e) => return Err(storage(ancestor, e)),
+                    }
+                };
+                missing_parent |= !dir;
+                let create = !dir && required_dirs.contains(ancestor);
+                let remove = dir
+                    && !required_dirs.contains(ancestor)
+                    && ancestor.ancestors().skip(1).any(|parent| {
+                        planned.get(parent).is_some_and(|p| {
+                            p.live_before.is_directory() && !p.target_after.is_directory()
+                        })
+                    });
+                if create || remove {
+                    let (before, after) = if create {
+                        (
+                            FileState::Missing,
+                            self.stage_blob(io::empty(), EntryKind::Directory { mode: 0o755 })?,
+                        )
+                    } else {
+                        (self.live_entry(ancestor)?, FileState::Missing)
+                    };
+                    let relative = records
+                        .iter()
+                        .find(|r| &r.id == id)
+                        .and_then(|r| ancestor.strip_prefix(&r.metadata.workspace_root).ok())
+                        .unwrap_or(ancestor);
+                    planned.insert(
+                        ancestor.to_owned(),
+                        PlannedWrite {
+                            rel_path: relative.display().to_string(),
+                            abs_path: ancestor.to_owned(),
+                            id: id.clone(),
+                            live_before: before,
+                            target_after: after,
+                            scope: tr.scope,
+                        },
+                    );
+                }
             }
-            if !meta.file_type().is_file() {
-                return Err(ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "live path is not a regular file".to_string(),
-                });
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(FileSnapshot::Missing),
-        Err(err) => {
-            return Err(ChangeHistoryError::Storage(format!(
-                "stat workspace file {}: {err}",
-                path.display()
-            )));
-        }
-    }
-    match fs::read(path) {
-        Ok(bytes) => Ok(FileSnapshot::Present(bytes)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FileSnapshot::Missing),
-        Err(err) => Err(ChangeHistoryError::Storage(format!(
-            "read workspace file {}: {err}",
-            path.display()
-        ))),
-    }
-}
-
-fn apply_snapshot_to_disk(path: &Path, snapshot: &FileSnapshot) -> Result<(), ChangeHistoryError> {
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && (meta.file_type().is_symlink() || !meta.file_type().is_file())
-    {
-        return Err(ChangeHistoryError::DriftConflict {
-            path: path.to_path_buf(),
-            reason: "refusing to overwrite symlink or non-regular file".to_string(),
-        });
-    }
-    match snapshot {
-        FileSnapshot::Missing => match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(ChangeHistoryError::Storage(format!(
-                "delete {}: {err}",
-                path.display()
-            ))),
-        },
-        FileSnapshot::Present(bytes) => {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).map_err(|err| {
-                    ChangeHistoryError::Storage(format!(
-                        "create parent dir {}: {err}",
-                        parent.display()
-                    ))
-                })?;
-            }
-            fs::write(path, bytes).map_err(|err| {
-                ChangeHistoryError::Storage(format!("write {}: {err}", path.display()))
-            })
-        }
-    }
-}
-
-fn resolve_target_snapshot(
-    path: &Path,
-    expected: &FileSnapshot,
-    desired: &FileSnapshot,
-    live: &FileSnapshot,
-) -> Result<FileSnapshot, ChangeHistoryError> {
-    if live == expected {
-        return Ok(desired.clone());
-    }
-
-    match (expected, desired, live) {
-        // Creation deletion (expected Present, desired Missing) with drifted or missing live file.
-        (FileSnapshot::Present(_), FileSnapshot::Missing, FileSnapshot::Present(_)) => {
-            Err(ChangeHistoryError::DriftConflict {
-                path: path.to_path_buf(),
-                reason: "file was modified after creation; refusing to delete drifted content"
-                    .to_string(),
-            })
-        }
-        (FileSnapshot::Present(_), FileSnapshot::Missing, FileSnapshot::Missing) => {
-            Err(ChangeHistoryError::DriftConflict {
-                path: path.to_path_buf(),
-                reason: "file is already missing from workspace".to_string(),
-            })
-        }
-        // Deletion restoration / creation reapply (expected Missing, desired Present) when file already exists.
-        (FileSnapshot::Missing, FileSnapshot::Present(_), FileSnapshot::Present(_)) => {
-            Err(ChangeHistoryError::DriftConflict {
-                path: path.to_path_buf(),
-                reason: "file already exists in workspace with different content".to_string(),
-            })
-        }
-        // Modification when live file was deleted externally.
-        (FileSnapshot::Present(_), FileSnapshot::Present(_), FileSnapshot::Missing) => {
-            Err(ChangeHistoryError::DriftConflict {
-                path: path.to_path_buf(),
-                reason: "file is missing from workspace".to_string(),
-            })
-        }
-        // Modification with live workspace edits: attempt clean non-overlapping 3-way merge.
-        (
-            FileSnapshot::Present(base_bytes),
-            FileSnapshot::Present(theirs_bytes),
-            FileSnapshot::Present(ours_bytes),
-        ) => {
-            if FileSnapshot::is_binary(base_bytes)
-                || FileSnapshot::is_binary(theirs_bytes)
-                || FileSnapshot::is_binary(ours_bytes)
+            let live_before = if missing_parent {
+                FileState::Missing
+            } else {
+                self.live_entry(path)?
+            };
+            if matches!(expected, FileState::Missing)
+                && baseline_dirs.contains(path)
+                && live_before.is_directory()
             {
-                return Err(ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "binary file has drifted from expected snapshot".to_string(),
-                });
+                expected = live_before.clone();
             }
-            let base =
-                std::str::from_utf8(base_bytes).map_err(|_| ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "non-UTF-8 baseline cannot be merged".to_string(),
-                })?;
-            let theirs = std::str::from_utf8(theirs_bytes).map_err(|_| {
-                ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "non-UTF-8 target cannot be merged".to_string(),
+            if matches!(desired, FileState::Missing) && required_dirs.contains(path) {
+                desired = self.stage_blob(io::empty(), EntryKind::Directory { mode: 0o755 })?;
+            }
+            let target_after = self.resolve_entry(id, path, &expected, &desired, &live_before)?;
+            if live_before.compatible(&target_after) {
+                continue;
+            }
+            planned.insert(
+                path.clone(),
+                PlannedWrite {
+                    rel_path: tr.rel_path,
+                    abs_path: tr.abs_path,
+                    live_before,
+                    target_after,
+                    scope: tr.scope,
+                    id: id.clone(),
+                },
+            );
+        }
+        for write in planned.values() {
+            if write.live_before.is_directory() && !write.target_after.is_directory() {
+                for child in
+                    fs::read_dir(&write.abs_path).map_err(|e| storage(&write.abs_path, e))?
+                {
+                    let path = child.map_err(|e| storage(&write.abs_path, e))?.path();
+                    if !planned
+                        .get(&path)
+                        .is_some_and(|w| matches!(w.target_after, FileState::Missing))
+                    {
+                        return Err(conflict(&path, "directory contains an unrelated entry"));
+                    }
                 }
-            })?;
-            let ours =
-                std::str::from_utf8(ours_bytes).map_err(|_| ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "non-UTF-8 workspace file cannot be merged".to_string(),
-                })?;
+            }
+        }
+        Ok(planned.into_values().collect())
+    }
+}
 
-            let merged = diffy::merge(base, ours, theirs).map_err(|_| {
-                ChangeHistoryError::DriftConflict {
-                    path: path.to_path_buf(),
-                    reason: "overlapping edits conflict with workspace changes".to_string(),
-                }
-            })?;
-            Ok(FileSnapshot::Present(merged.into_bytes()))
+struct Step<'a> {
+    write: &'a PlannedWrite,
+    before: FileState,
+    after: FileState,
+}
+
+// Open directories top-down before children, close them bottom-up afterwards.
+// Splitting file/directory replacements into steps gives rollback the same
+// dependency order in reverse. No unrecorded descendant is removed.
+fn install_steps(planned: &[PlannedWrite]) -> Vec<Step<'_>> {
+    let mut open = Vec::new();
+    let mut remove = Vec::new();
+    let mut create = Vec::new();
+    let mut close = Vec::new();
+    for write in planned {
+        let step = |before: &FileState, after: &FileState| Step {
+            write,
+            before: before.clone(),
+            after: after.clone(),
+        };
+        let mut before = write.live_before.clone();
+        let after = &write.target_after;
+        if let Some(EntryKind::Directory { mode }) = before.entry_kind() {
+            if mode & 0o700 != 0o700 {
+                let writable = before.with_mode(EntryKind::Directory {
+                    mode: *mode | 0o700,
+                });
+                open.push(step(&before, &writable));
+                before = writable;
+            }
         }
-        // Missing -> Missing with live Present.
-        (FileSnapshot::Missing, FileSnapshot::Missing, FileSnapshot::Present(_)) => {
-            Err(ChangeHistoryError::DriftConflict {
-                path: path.to_path_buf(),
-                reason: "unexpected file present in workspace".to_string(),
-            })
+        if before.is_directory() != after.is_directory() || matches!(after, FileState::Missing) {
+            if !matches!(before, FileState::Missing) {
+                remove.push(step(&before, &FileState::Missing));
+                before = FileState::Missing;
+            }
         }
-        // Handled by `live == expected` above.
-        (FileSnapshot::Missing, FileSnapshot::Present(_), FileSnapshot::Missing)
-        | (FileSnapshot::Missing, FileSnapshot::Missing, FileSnapshot::Missing) => {
-            Ok(desired.clone())
+        if let Some(EntryKind::Directory { mode }) = after.entry_kind() {
+            if !before.is_directory() {
+                let working = after.with_mode(EntryKind::Directory {
+                    mode: *mode | 0o700,
+                });
+                create.push(step(&before, &working));
+                before = working;
+            }
+            if &before != after {
+                close.push(step(&before, after));
+            }
+        } else if !matches!(after, FileState::Missing) {
+            create.push(step(&before, after));
         }
     }
+    open.extend(remove.into_iter().rev());
+    open.extend(create);
+    open.extend(close.into_iter().rev());
+    open
 }

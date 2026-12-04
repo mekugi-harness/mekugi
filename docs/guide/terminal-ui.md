@@ -150,12 +150,16 @@ you reopen the thread. A recommended option is not submitted for you.
 
 ## Live diff pane
 
-Supported patches appear provisionally as input streams. Use `/live` to toggle
-previews. Captured shell edits are available after the command settles.
-Open a patch or command in Activity for its details, or use `mchanges` to
-read the captured history.
+Use `/live` to show or hide previews as the agent writes an `fs` edit.
+For example, you might see `mode=ma` grow to `mode=manual` before the
+file changes. A draft can change or disappear. Interrupting before the
+cell runs leaves the file and Saved Diff untouched. An edit that depends
+on shell output may have no preview.
 
-Saved Diff lists workspace files and loads the selected file’s net patch.
+Shell commands have no live preview. For [eligible agent commands](agent-tools.md#captured-changes),
+look in Activity after exit to see what changed during that run.
+
+Saved Diff lists recorded workspace files. Select one to see its net patch.
 For example, if one command adds a line and another removes it, Saved Diff
 shows no net line change. Open either command in Activity to inspect its
 own edit. A file that is too large to display does not hide other files.

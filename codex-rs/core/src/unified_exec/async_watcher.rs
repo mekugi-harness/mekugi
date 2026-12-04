@@ -191,13 +191,16 @@ pub(crate) fn spawn_exit_watcher(
         }
         let _interaction_guard = interaction_lock.lock_owned().await;
 
+        if process.has_exited() {
+            process.wait_for_evidence().await;
+        }
         let duration = Instant::now().saturating_duration_since(started_at);
         let plugin_metrics_sidecar = plugin_metrics_sidecar
             .as_ref()
             .and_then(take_plugin_metrics_sidecar);
         if let Some(message) = process.failure_message() {
             drop(plugin_metrics_sidecar);
-            process.settle_exec_track(None);
+            process.record_skill_reads();
             emit_failed_exec_end_for_unified_exec(
                 process.sandbox_type(),
                 session_ref,
@@ -217,7 +220,7 @@ pub(crate) fn spawn_exit_watcher(
         } else {
             let exit_code = process.exit_code().unwrap_or(-1);
             let timed_out = process.timed_out();
-            process.settle_exec_track(Some(exit_code));
+            process.record_skill_reads();
             finish_and_track_measurements(
                 plugin_metrics_sidecar,
                 exit_code,
@@ -364,7 +367,6 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
         turn_ref.as_ref(),
         &model_info,
         &call_id,
-        /*turn_diff_tracker*/ None,
     );
     event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(
@@ -375,13 +377,7 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
         plugin_attribution,
     );
     emitter
-        .emit(
-            event_ctx,
-            ToolEventStage::Success {
-                output,
-                applied_patch_delta: None,
-            },
-        )
+        .emit(event_ctx, ToolEventStage::Success(output))
         .await;
 }
 
@@ -424,7 +420,6 @@ pub(crate) async fn emit_failed_exec_end_for_unified_exec(
         turn_ref.as_ref(),
         &model_info,
         &call_id,
-        /*turn_diff_tracker*/ None,
     );
     event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(

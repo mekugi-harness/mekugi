@@ -55,7 +55,7 @@ func TestUISnapshotDiffPreview(t *testing.T) {
 func TestUISnapshotProvisionalDiffCoordinates(t *testing.T) {
 	view := PreviewView{Current: previewmodel.Preview{
 		ID: "edit", Workspace: "/workspace", Status: previewmodel.PreviewEdit,
-		UnlocatedDiff: true,
+		PatchUpdate: true,
 		Files: []diffmodel.ReviewFile{{
 			BeforePath: "/workspace/input.patch", AfterPath: "/workspace/input.patch",
 			Diff: "@@\n--- old\n+++ new\n",

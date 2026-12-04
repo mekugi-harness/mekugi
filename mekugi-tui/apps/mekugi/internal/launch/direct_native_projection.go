@@ -405,10 +405,9 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 
 	case "thread/activity/updated":
 		var p struct {
-			Root         string `json:"rootThreadId"`
-			Thread       string `json:"threadId"`
-			Activity     string `json:"activity"`
-			EditsSettled bool   `json:"editsSettled"`
+			Root     string `json:"rootThreadId"`
+			Thread   string `json:"threadId"`
+			Activity string `json:"activity"`
 		}
 		if json.Unmarshal(msg.Params, &p) == nil && p.Thread != "" {
 			c.mu.Lock()
@@ -416,9 +415,6 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				meta := c.threadMeta[p.Thread]
 				meta.activity, meta.activityLive = p.Activity, true
 				c.threadMeta[p.Thread] = meta
-				if p.EditsSettled {
-					c.requestRosterCounts()
-				}
 				c.publishLocked()
 			}
 			c.mu.Unlock()
@@ -584,27 +580,6 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				}}
 				activity.Identify(rec.entry.Values, rec.entry.Seq)
 				rec.entry.Revision++
-				c.publishLocked()
-			}
-			c.mu.Unlock()
-		}
-
-	case "item/commandExecution/changesUpdated":
-		var p struct {
-			ThreadID string             `json:"threadId"`
-			TurnID   string             `json:"turnId"`
-			ItemID   string             `json:"itemId"`
-			Source   string             `json:"source"`
-			Changes  []nativeFileChange `json:"changes"`
-		}
-		if json.Unmarshal(msg.Params, &p) == nil {
-			c.mu.Lock()
-			threadID := cmp.Or(p.ThreadID, c.mainThread)
-			trackedTurn := threadID == c.mainThread || threadID == c.sideThread
-			item := c.itemsByID[directItemKey{threadID, p.ItemID}]
-			if (!trackedTurn || c.activeTurnForLocked(threadID) == p.TurnID) &&
-				(item == nil || item.entry.Completed.IsZero()) {
-				c.setNativeShellPreviewLocked(threadID, p.TurnID, p.ItemID, p.Source, p.Changes, false)
 				c.publishLocked()
 			}
 			c.mu.Unlock()
@@ -837,22 +812,27 @@ func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.A
 		ID: id,
 		Choices: []prompt.Choice{
 			{ID: 0, Label: "Allow", Approve: true},
-			{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true},
-			{ID: 2, Label: "Deny", Deny: true},
 		},
 	}
+	allowForSession := true
 	if decoded, err := binding.DecodeApprovalRequest(params); err == nil {
+		allowForSession = method != "item/fileChange/requestApproval" ||
+			(decoded.Reason == nil && decoded.GrantRoot == nil)
 		view.Thread = decoded.ThreadID
 		view.Turn = decoded.TurnID
 		view.Item = decoded.ItemID
 		view.Subject = decoded.Command
-		if decoded.Reason != "" {
-			view.Details = append(view.Details, decoded.Reason)
+		if decoded.Reason != nil && *decoded.Reason != "" {
+			view.Details = append(view.Details, *decoded.Reason)
 		}
-		if decoded.GrantRoot != "" {
-			view.Details = append(view.Details, "Grant root: "+decoded.GrantRoot)
+		if decoded.GrantRoot != nil && *decoded.GrantRoot != "" {
+			view.Details = append(view.Details, "Grant root: "+*decoded.GrantRoot)
 		}
 	}
+	if allowForSession {
+		view.Choices = append(view.Choices, prompt.Choice{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true})
+	}
+	view.Choices = append(view.Choices, prompt.Choice{ID: len(view.Choices), Label: "Deny", Deny: true})
 	switch method {
 	case "item/commandExecution/requestApproval":
 		view.Title = "Approve command"
@@ -1608,9 +1588,6 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		} else if rec.entry.OutputComplete && rec.entry.Completed.IsZero() {
 			rec.entry.Completed = time.Now()
 		}
-		if rec.entry.OutputComplete {
-			c.completeNativePreviewLocked(threadID, rec.turnID, "shell:"+rec.id)
-		}
 	case "imageView":
 		path := decodeJSONString(fields["path"])
 		rec.entry.Values = []activity.Value{{
@@ -1694,7 +1671,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		} else if exited {
 			if status == "declined" || len(changeList) == 0 {
 				c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false, false)
-			} else if !c.completeNativePreviewLocked(threadID, rec.turnID, "filechange:"+rec.id) {
+			} else if !c.completeNativePreviewLocked(threadID, rec.turnID, nativeFilePreviewID(threadID, rec.turnID, rec.id)) {
 				c.setNativeFilePreviewLocked(threadID, rec.turnID, rec.id, nil, false, false)
 			}
 		}
@@ -2125,8 +2102,12 @@ func (c *directNativeConnection) removeNativePreviewsLocked(match func(preview.P
 	}
 }
 
-func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, itemID string, updates []nativeFileChange, unlocatedDiff, complete bool) {
-	id := "filechange:" + itemID
+func nativeFilePreviewID(threadID, turnID, itemID string) string {
+	return fmt.Sprintf("filechange:%q:%q:%s", threadID, turnID, itemID)
+}
+
+func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, itemID string, updates []nativeFileChange, patchUpdate, complete bool) {
+	id := nativeFilePreviewID(threadID, turnID, itemID)
 	match := func(p preview.Preview) bool { return p.Thread == threadID && p.Turn == turnID && p.ID == id }
 	if len(updates) == 0 {
 		c.removeNativePreviewsLocked(match)
@@ -2142,49 +2123,8 @@ func (c *directNativeConnection) setNativeFilePreviewLocked(threadID, turnID, it
 	}
 	edit := preview.Preview{
 		ID: id, Workspace: c.workspace, Caller: cmp.Or(c.threadCallers[threadID], "/root"),
-		Turn: turnID, Thread: threadID, Files: files, DiffText: true, UnlocatedDiff: unlocatedDiff, Status: status, Complete: complete,
-	}
-	if index := slices.IndexFunc(c.live, match); index >= 0 {
-		c.live[index] = edit
-	} else {
-		c.live = append(c.live, edit)
-	}
-	c.liveDirty = true
-}
-
-func (c *directNativeConnection) setNativeShellPreviewLocked(threadID, turnID, itemID, source string, updates []nativeFileChange, complete bool) {
-	id := "shell:" + itemID
-	match := func(p preview.Preview) bool { return p.Thread == threadID && p.Turn == turnID && p.ID == id }
-	if len(updates) == 0 {
-		c.removeNativePreviewsLocked(match)
-		return
-	}
-	files := make([]diffmodel.ReviewFile, 0, len(updates))
-	for _, update := range updates {
-		file := diffmodel.ReviewFile{
-			BeforePath: update.Path,
-			AfterPath:  cmp.Or(update.Kind.MovePath, update.Path),
-			Diff:       update.Diff,
-		}
-		switch update.Kind.Type {
-		case "add":
-			file.BeforePath = ""
-		case "delete":
-			file.AfterPath = ""
-		}
-		files = append(files, file)
-	}
-	caller := cmp.Or(c.threadCallers[threadID], "/root")
-	if source == "userShell" {
-		caller = "User shell"
-	}
-	status := "Editing"
-	if complete {
-		status = "Edited"
-	}
-	edit := preview.Preview{
-		ID: id, Tool: "Shell", Workspace: c.workspace, Caller: caller,
-		Turn: turnID, Thread: threadID, Files: files, DiffText: true, Status: status, Complete: complete,
+		Turn: turnID, Thread: threadID, Files: files, PatchUpdate: patchUpdate,
+		DiffText: true, Status: status, Complete: complete,
 	}
 	if index := slices.IndexFunc(c.live, match); index >= 0 {
 		c.live[index] = edit

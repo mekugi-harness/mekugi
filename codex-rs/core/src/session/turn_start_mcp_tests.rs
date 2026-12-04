@@ -339,11 +339,7 @@ async fn mcp_budget_stop_at_handoff(phase: McpPause) -> anyhow::Result<()> {
         encrypted_function_args: None,
         native_call: None,
     };
-    let runtime = ToolCallRuntime::new(
-        session.clone(),
-        step,
-        Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-    );
+    let runtime = ToolCallRuntime::new(session.clone(), step);
     let response = runtime.handle_tool_call(call, cancel);
     tokio::pin!(response);
     tokio::select! {

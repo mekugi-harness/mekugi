@@ -68,7 +68,6 @@ fn test_metadata(
         created_at: 1_700_000_000,
         exit_code: Some(0),
         summary: None,
-        claim_key: None,
     }
 }
 
@@ -111,7 +110,7 @@ fn warm_totals_distinguish_coverage_and_reject_missing_or_corrupt_evidence() {
     let mut record = fixture.record(
         "root",
         "edit",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&fixture.ws, "config", Some(b"old"), Some(b"new"))],
     );
     let cache = crate::LineCountCache::default();
@@ -173,7 +172,7 @@ fn workspace_totals_follow_a_reverted_edit_through_a_rename_and_across_callers()
     let first = fixture.record(
         "root",
         "edit",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &fixture.ws,
             "old",
@@ -186,7 +185,7 @@ fn workspace_totals_follow_a_reverted_edit_through_a_rename_and_across_callers()
     let second = fixture.record(
         "child",
         "rename",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![renamed],
     );
     let cache = crate::LineCountCache::default();
@@ -218,7 +217,7 @@ fn endpoint_review_follows_move_and_path_reuse_without_loading_intermediate_cont
     let edit = fixture.record(
         "root",
         "edit",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &fixture.ws,
             "a",
@@ -228,11 +227,16 @@ fn endpoint_review_follows_move_and_path_reuse_without_loading_intermediate_cont
     );
     let mut moved = pending(&fixture.ws, "b", Some(large.as_bytes()), Some(b"new\n"));
     moved.moved_from = Some("a".into());
-    let rename = fixture.record("child", "rename", ChangeSourceKind::ShellWrite, vec![moved]);
+    let rename = fixture.record(
+        "child",
+        "rename",
+        ChangeSourceKind::MchangesApply,
+        vec![moved],
+    );
     let reuse = fixture.record(
         "root",
         "recreate",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &fixture.ws,
             "a",
@@ -268,7 +272,7 @@ fn patch_move_pairs_follow_original_source_independent_of_lexical_order() {
     let mut record = fixture.record(
         "agent",
         "patch",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![destination, source],
     );
     let counts = crate::LineCountCache::default()
@@ -320,43 +324,12 @@ fn identity_parsing_and_range_expansion() {
 }
 
 #[test]
-fn monotonic_ids_per_thread_and_claim_deduplication() {
-    let f = Fixture::new();
-    let r1 = f.record(
-        "thread-a",
-        "call-1",
-        ChangeSourceKind::ApplyPatch,
-        vec![pending(&f.ws, "a.txt", None, Some(b"hello\n"))],
-    );
-    assert_eq!(r1.id.as_str(), "amber1");
-
-    // Duplicate recording for the same (thread, call_id) must not double-count.
-    let dup = f.record(
-        "thread-a",
-        "call-1",
-        ChangeSourceKind::ShellWrite,
-        vec![pending(&f.ws, "a.txt", None, Some(b"hello\n"))],
-    );
-    assert_eq!(dup.id, r1.id);
-    assert_eq!(f.store.list_entries().expect("list").len(), 1);
-
-    // Second thread gets its own stream (`apple1`).
-    let r2 = f.record(
-        "thread-b",
-        "call-2",
-        ChangeSourceKind::ApplyPatch,
-        vec![pending(&f.ws, "b.txt", None, Some(b"world\n"))],
-    );
-    assert_eq!(r2.id.as_str(), "apple1");
-}
-
-#[test]
 fn missing_or_corrupt_blob_fails_explicitly() {
     let f = Fixture::new();
     let rec = f.record(
         "thread-a",
         "call-1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", None, Some(b"original\n"))],
     );
     let FileState::Present { blob_hash, .. } = &rec.files[0].after else {
@@ -383,7 +356,7 @@ fn composed_diff_and_summary_across_multiple_records() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &f.ws,
             "f.txt",
@@ -394,7 +367,7 @@ fn composed_diff_and_summary_across_multiple_records() {
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &f.ws,
             "f.txt",
@@ -422,7 +395,7 @@ fn path_scoped_revert_preserves_unrelated_edits_and_fails_on_drift_without_marke
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(
                 &f.ws,
@@ -484,7 +457,7 @@ fn revert_and_apply_handle_creation_deletion_and_deletion_restoration() {
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(&f.ws, "new.txt", None, Some(b"created\n")),
             pending(&f.ws, "old.txt", Some(b"deleted\n"), None),
@@ -515,6 +488,144 @@ fn revert_and_apply_handle_creation_deletion_and_deletion_restoration() {
 }
 
 #[test]
+fn staged_endpoints_roundtrip_bytes_across_chunk_boundaries() {
+    use std::io::Write;
+
+    use crate::EntryKind;
+
+    let f = Fixture::new();
+    let regular = EntryKind::Regular { mode: 0o751 };
+    let four_byte_char = "𓆏".as_bytes();
+    let cases = [
+        (regular, four_byte_char),
+        (
+            EntryKind::GitRegular { executable: true },
+            &four_byte_char[..3],
+        ),
+        (EntryKind::Symlink, b"../\xffpath".as_slice()),
+        (EntryKind::Directory { mode: 0o750 }, b"".as_slice()),
+    ];
+    for (n, (entry, raw)) in cases.into_iter().enumerate() {
+        let mut writer = f.store.blob_writer(entry).unwrap();
+        for byte in raw {
+            writer.write_all(std::slice::from_ref(byte)).unwrap();
+        }
+        let state = writer.finish().unwrap();
+        let rel_path = format!("entry{n}");
+        let record = f
+            .store
+            .record_evidence(
+                test_metadata(&f.ws, "t1", &format!("c{n}"), ChangeSourceKind::AgentFs),
+                vec![crate::FileEvidence {
+                    abs_path: f.ws.join(&rel_path),
+                    rel_path,
+                    moved_from: None,
+                    kind: crate::FileChangeKind::Add,
+                    before: FileState::Missing,
+                    after: state.clone(),
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+        let retained = f.store.get_record(&record.id).unwrap();
+        assert_eq!(retained.files[0].after, state);
+        assert_eq!(state.entry_kind(), Some(&entry));
+        assert_eq!(state.is_binary(), FileSnapshot::is_binary(raw));
+        let mut restored = Vec::new();
+        f.store
+            .copy_file_state(&record.id, &state, &mut restored)
+            .unwrap();
+        assert_eq!(restored, raw);
+    }
+}
+
+#[test]
+fn incomplete_records_preserve_unknown_endpoints_without_inventing_additions() {
+    let f = Fixture::new();
+    let after = f
+        .store
+        .stage_blob(&b"data"[..], crate::EntryKind::Regular { mode: 0o644 })
+        .unwrap();
+    let mut metadata = test_metadata(&f.ws, "t1", "shell", ChangeSourceKind::GitShell);
+    metadata.summary = Some("git worktree add nested".into());
+    let kind = crate::FileChangeKind::from_endpoints(&FileState::Unknown, &after);
+    let record = f
+        .store
+        .record_evidence(
+            metadata,
+            vec![crate::FileEvidence {
+                abs_path: f.ws.join("file"),
+                rel_path: "file".into(),
+                moved_from: None,
+                kind,
+                before: FileState::Unknown,
+                after,
+                coverage: CoverageStatus::MissingBaseline {
+                    reason: "baseline unavailable".into(),
+                },
+                scope: ChangeScope::Workspace,
+            }],
+            None,
+            Some("incomplete scan".into()),
+        )
+        .unwrap();
+    let loaded = f.store.get_record(&record.id).unwrap();
+    assert_eq!(loaded.incomplete.as_deref(), Some("incomplete scan"));
+    assert_eq!(loaded.files[0].kind, crate::FileChangeKind::Modify);
+    assert!(
+        f.store
+            .read_file_state(&record.id, &loaded.files[0].before)
+            .is_err()
+    );
+    assert!(f.store.list_entries().unwrap()[0].has_incomplete_coverage);
+}
+
+#[test]
+fn unpublished_staged_blobs_cannot_publish_missing_or_corrupt_dependencies() {
+    let f = Fixture::new();
+    let after = f
+        .store
+        .stage_blob(
+            &b"before"[..],
+            crate::EntryKind::GitRegular { executable: false },
+        )
+        .unwrap();
+    assert!(f.store.list_entries().unwrap().is_empty());
+    let blob = f.store.blob_path(after.content_hash().unwrap());
+    let publish = || {
+        f.store.record_evidence(
+            test_metadata(&f.ws, "t1", "shell", ChangeSourceKind::GitShell),
+            vec![crate::FileEvidence {
+                abs_path: f.ws.join("file"),
+                rel_path: "file".into(),
+                moved_from: None,
+                kind: crate::FileChangeKind::Add,
+                before: FileState::Missing,
+                after: after.clone(),
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+            None,
+            None,
+        )
+    };
+    fs::write(&blob, b"inside").unwrap();
+    assert!(matches!(
+        publish(),
+        Err(ChangeHistoryError::CorruptEvidence { .. })
+    ));
+    fs::remove_file(&blob).unwrap();
+    assert!(matches!(
+        publish(),
+        Err(ChangeHistoryError::MissingEvidence { .. })
+    ));
+    assert!(f.store.list_entries().unwrap().is_empty());
+}
+
+#[test]
 fn persist_before_publish_leaves_index_clean_on_storage_failure() {
     let f = Fixture::new();
     let blobs = f.dir.path().join("store/blobs");
@@ -524,7 +635,7 @@ fn persist_before_publish_leaves_index_clean_on_storage_failure() {
     let err = f
         .store
         .record_change(
-            test_metadata(&f.ws, "t1", "c1", ChangeSourceKind::ApplyPatch),
+            test_metadata(&f.ws, "t1", "c1", ChangeSourceKind::MchangesApply),
             vec![pending(&f.ws, "a.txt", None, Some(b"hello\n"))],
         )
         .expect_err("storage failure");
@@ -539,19 +650,19 @@ fn mutate_rejects_discontinuous_non_contiguous_selection() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", Some(b"v0\n"), Some(b"v1\n"))],
     );
     let _r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", Some(b"v1\n"), Some(b"v2\n"))],
     );
     let r3 = f.record(
         "t1",
         "c3",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.txt", Some(b"v2\n"), Some(b"v3\n"))],
     );
     fs::write(&file, b"v3\n").expect("write live v3");
@@ -577,7 +688,7 @@ fn same_rel_path_different_abs_paths_do_not_collide() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending_at(
             "README.md",
             a_readme.clone(),
@@ -588,7 +699,7 @@ fn same_rel_path_different_abs_paths_do_not_collide() {
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending_at(
             "README.md",
             b_readme.clone(),
@@ -621,7 +732,7 @@ fn revert_rename_filtered_by_destination_restores_source() {
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "old.txt", Some(b"original\n"), None), dst],
     );
     fs::write(&new_path, b"renamed\n").expect("write new");
@@ -650,7 +761,7 @@ fn rename_revert_filter_does_not_leak_across_working_directories() {
     let rec_a = f
         .store
         .record_change(
-            test_metadata(&pkg_a, "t1", "c1", ChangeSourceKind::ApplyPatch),
+            test_metadata(&pkg_a, "t1", "c1", ChangeSourceKind::MchangesApply),
             vec![
                 pending_at("old.txt", a_old.clone(), Some(b"a-orig\n"), None),
                 dst,
@@ -660,7 +771,7 @@ fn rename_revert_filter_does_not_leak_across_working_directories() {
     let rec_b = f
         .store
         .record_change(
-            test_metadata(&pkg_b, "t1", "c2", ChangeSourceKind::ShellWrite),
+            test_metadata(&pkg_b, "t1", "c2", ChangeSourceKind::MchangesApply),
             vec![pending_at(
                 "old.txt",
                 b_old.clone(),
@@ -692,7 +803,7 @@ fn revert_refuses_to_follow_replacement_symlink() {
     let rec = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "config", Some(b"old\n"), Some(b"new\n"))],
     );
     fs::write(&shared, b"new\n").expect("write shared");
@@ -706,42 +817,12 @@ fn revert_refuses_to_follow_replacement_symlink() {
 }
 
 #[test]
-fn user_shell_source_kind_is_authored_and_roundtrips() {
-    assert!(ChangeSourceKind::UserShell.is_authored());
-    assert_eq!(ChangeSourceKind::UserShell.label(), "user_shell");
-    let json = serde_json::to_string(&ChangeSourceKind::UserShell).expect("serialize");
-    assert_eq!(json, "\"user_shell\"");
-    assert_eq!(
-        serde_json::from_str::<ChangeSourceKind>(&json).expect("deserialize"),
-        ChangeSourceKind::UserShell
-    );
-
-    let f = Fixture::new();
-    let rec = f.record(
-        "t-user",
-        "call-user",
-        ChangeSourceKind::UserShell,
-        vec![pending(&f.ws, "note.txt", None, Some(b"from user shell\n"))],
-    );
-
-    let entries = f.store.list_entries().expect("list");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].source_kind, ChangeSourceKind::UserShell);
-    assert!(entries[0].source_kind.is_authored());
-
-    let loaded = f.store.get_record(&rec.id).expect("get record");
-    assert_eq!(loaded.metadata.source_kind, ChangeSourceKind::UserShell);
-    let history = render_history(&[loaded], &[]);
-    assert!(history.contains("[user_shell]"), "{history}");
-}
-
-#[test]
 fn compose_diff_and_summary_drop_net_noop_reverted_files() {
     let f = Fixture::new();
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(
                 &f.ws,
@@ -761,7 +842,7 @@ fn compose_diff_and_summary_drop_net_noop_reverted_files() {
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::VcsDiagnostic,
+        ChangeSourceKind::MchangesRevert,
         vec![
             pending(
                 &f.ws,
@@ -789,14 +870,14 @@ fn compose_diff_and_summary_flag_discontinuous_baseline_from_external_write() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.rs", Some(b"v0\n"), Some(b"v1\n"))],
     );
     // Unobserved external write mutated a.rs (v1 -> v1-ext) before r2 restores v0.
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "a.rs", Some(b"v1-ext\n"), Some(b"v0\n"))],
     );
 
@@ -820,7 +901,7 @@ fn mutate_skips_net_noop_added_then_deleted_files() {
     let r1 = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(&f.ws, "keep.rs", Some(b"old\n"), Some(b"new\n")),
             pending(&f.ws, "temp.rs", None, Some(b"scratch\n")),
@@ -829,7 +910,7 @@ fn mutate_skips_net_noop_added_then_deleted_files() {
     let r2 = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ApplyPatch,
+        ChangeSourceKind::MchangesApply,
         vec![pending(&f.ws, "temp.rs", Some(b"scratch\n"), None)],
     );
 
@@ -866,7 +947,7 @@ fn unattributed_author_allocates_shell_stream_and_ephemeral_only_index_flag() {
         &f.ws,
         "calling-thread",
         "call-u1",
-        ChangeSourceKind::UserShell,
+        ChangeSourceKind::MchangesApply,
     );
     meta.author = Some(ChangeAuthor::Unattributed);
     let mut change = pending_at(
@@ -897,78 +978,6 @@ fn unattributed_author_allocates_shell_stream_and_ephemeral_only_index_flag() {
 }
 
 #[test]
-fn retained_worktree_diagnostic_classifier_preserves_mixed_and_delegate_edits() {
-    let f = Fixture::new();
-    let make = |source_kind, summary: Option<&str>| ChangeRecord {
-        path_effects: Vec::new(),
-        schema_version: 1,
-        id: ChangeId::new("amber", 1).expect("id"),
-        sequence: 1,
-        recorded_at_ms: Some(0),
-        metadata: ChangeMetadata {
-            summary: summary.map(str::to_string),
-            ..test_metadata(&f.ws, "t1", "c1", source_kind)
-        },
-        files: vec![],
-    };
-    for script in [
-        "git worktree add .worktrees/task -b task",
-        "git -C '/Client Project' worktree remove --force .worktrees/task && git branch -D task",
-        "git -C '/Research & Development; (QA)|<draft>' worktree add .worktrees/task",
-        r#"git -C "/Research && Notes; \"Draft\"" worktree remove .worktrees/task"#,
-        "git worktree add --detach '.worktrees/QA task'",
-        r"git worktree add --detach .worktrees/QA\ task",
-        r"git -C ~/Research\ \&\ Development\ \[QA\] worktree prune",
-        "cd ~/repo\ngit worktree prune # remove stale entries",
-    ] {
-        assert!(
-            make(ChangeSourceKind::ShellWrite, Some(script)).is_retained_vcs_diagnostic(),
-            "{script}"
-        );
-    }
-    for script in [
-        "git -C '/Client Project' worktree add .worktrees/task -b task && echo hi > real.txt",
-        "git -C '/Research & Development' worktree add .worktrees/task; touch keep.txt",
-        r"git worktree add --detach .worktrees/QA\ task && touch keep.txt",
-        "git worktree add --detach .worktrees/QA*",
-        "git worktree add .worktrees/task | git status",
-        "git worktree add .worktrees/task &",
-        "git worktree add .worktrees/task || git status",
-        "git -C \"$(touch keep.txt)\" worktree add .worktrees/task",
-        r#"python3 -c 'open(".worktrees/task/a.rs", "w").write("ok")'"#,
-    ] {
-        assert!(
-            !make(ChangeSourceKind::ShellWrite, Some(script)).is_retained_vcs_diagnostic(),
-            "{script}"
-        );
-    }
-    assert!(
-        make(
-            ChangeSourceKind::UserShell,
-            Some("git worktree add .worktrees/task -b task")
-        )
-        .metadata
-        .is_retained_vcs_diagnostic()
-    );
-    assert!(
-        !make(
-            ChangeSourceKind::VcsDiagnostic,
-            Some("git worktree add .worktrees/task -b task")
-        )
-        .metadata
-        .is_retained_vcs_diagnostic()
-    );
-    assert!(
-        !make(
-            ChangeSourceKind::ApplyPatch,
-            Some("git worktree add .worktrees/task -b task")
-        )
-        .metadata
-        .is_retained_vcs_diagnostic()
-    );
-}
-
-#[test]
 fn binary_prefix_handles_nul_invalid_utf8_and_split_multibyte_boundary() {
     assert!(FileSnapshot::is_binary_prefix(
         b"\x7fELF\x02\x01\x01\x00",
@@ -991,7 +1000,7 @@ fn retained_binary_files_are_excluded_from_diff_summary_stats_and_history() {
     let binary_only = f.record(
         "t1",
         "c1",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![pending(
             &f.ws,
             "logs.sqlite-shm",
@@ -1002,7 +1011,7 @@ fn retained_binary_files_are_excluded_from_diff_summary_stats_and_history() {
     let mixed = f.record(
         "t1",
         "c2",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(&f.ws, "app.bin", None, Some(b"\x7fELF\x02\x01\x01\x00")),
             pending(&f.ws, "notes.txt", None, Some(b"hello\n")),
@@ -1053,7 +1062,7 @@ fn mutate_workspace_records_uses_filtered_evidence_without_reloading() {
     let mut mixed = f.record(
         "t1",
         "mixed",
-        ChangeSourceKind::ShellWrite,
+        ChangeSourceKind::MchangesApply,
         vec![
             pending(&f.ws, "app.bin", None, Some(b"\x7fELF\x02\x01\x01\x00")),
             pending(&f.ws, "notes.txt", None, Some(b"hello\n")),
@@ -1098,59 +1107,6 @@ mod bug_properties {
         }
         fn usize(&mut self, max: usize) -> usize {
             (self.next_u64() as usize) % max
-        }
-    }
-
-    /// Property test for 40be45866d, d8162f5d51, 42160a176f: pure git worktree commands
-    /// (including quoted paths with spaces and global git flags) are always classified as
-    /// retained VCS diagnostics, whereas mixed commands with file writes never are.
-    #[test]
-    fn prop_vcs_diagnostic_worktree_with_quoted_paths() {
-        let mut rng = SplitMix64(0xd816_2f5d_5100_0001);
-        let ops = ["add", "remove", "move", "repair", "prune", "lock", "unlock"];
-        let paths = [
-            "'/tmp/my worktree'",
-            "\"/tmp/space dir/wt\"",
-            ".worktrees/feature-1",
-            "'../other dir/wt 2'",
-        ];
-
-        for case in 0..256 {
-            let op = ops[rng.usize(ops.len())];
-            let p = paths[rng.usize(paths.len())];
-            let prefix = if rng.usize(2) == 0 {
-                "git -C '/repo dir' "
-            } else {
-                "git "
-            };
-            let pure_script = format!("{prefix}worktree {op} {p}");
-            let pure_meta = ChangeMetadata {
-                thread_id: "thr-1".to_string(),
-                session_id: "sess-1".to_string(),
-                author: None,
-                turn_id: "turn-1".to_string(),
-                call_id: "call-1".to_string(),
-                source_kind: ChangeSourceKind::ShellWrite,
-                workspace_root: PathBuf::from("/repo"),
-                created_at: 1_700_000_000,
-                exit_code: Some(0),
-                summary: Some(pure_script.clone()),
-                claim_key: None,
-            };
-            assert!(
-                pure_meta.is_retained_vcs_diagnostic(),
-                "case {case}: expected VCS diagnostic for {pure_script:?}"
-            );
-
-            let mixed_script = format!("{pure_script} && echo hi > src/app.rs");
-            let mixed_meta = ChangeMetadata {
-                summary: Some(mixed_script.clone()),
-                ..pure_meta
-            };
-            assert!(
-                !mixed_meta.is_retained_vcs_diagnostic(),
-                "case {case}: mixed script with write wrongly classified as VCS diagnostic: {mixed_script:?}"
-            );
         }
     }
 

@@ -85,6 +85,21 @@ func (file ReviewFile) UnifiedDiff() string {
 	return file.Diff
 }
 
+// EntryNotes returns the native patch headers that describe non-text changes.
+func (file ReviewFile) EntryNotes() []string {
+	var notes []string
+	for line := range strings.SplitSeq(file.Diff, "\n") {
+		if strings.HasPrefix(line, "@@") {
+			break
+		}
+		if strings.HasPrefix(line, "old entry ") || strings.HasPrefix(line, "new entry ") ||
+			strings.HasPrefix(line, "Binary files ") {
+			notes = append(notes, line)
+		}
+	}
+	return notes
+}
+
 // LineCounts counts added and removed source rows in a captured review projection.
 // File headers, context, and missing-final-newline markers are not source changes.
 // Incomplete captures return -1 for both counts.

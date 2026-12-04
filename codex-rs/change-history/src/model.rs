@@ -15,7 +15,7 @@ pub(crate) const CURRENT_SCHEMA_VERSION: u32 = 1;
 pub enum ChangeAuthor {
     /// Authored by a specific agent thread (gets its own stream, e.g. `amber1`).
     Agent { thread_id: String },
-    /// User shell mode (`!` / `/shell`): emits a change ID (`shell1`) attributed to nobody.
+    /// No agent owns this change (for example, a manual `mchanges revert`).
     Unattributed,
 }
 
@@ -153,54 +153,34 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeSourceKind {
-    /// Captured from stock `apply_patch` (direct, intercepted, or inside JS `exec`).
-    ApplyPatch,
-    /// Captured from shell-write observation (MEKUGI-801).
-    ShellWrite,
-    /// Captured from interactive user-shell (`!`) execution.
-    UserShell,
+    /// One explicit agent filesystem operation.
+    AgentFs,
+    /// Working-tree changes during an agent shell invocation.
+    GitShell,
     /// Captured from `mchanges revert`.
     MchangesRevert,
     /// Captured from `mchanges apply`.
     MchangesApply,
-    /// Diagnostic VCS mutation (e.g. `git checkout`/`merge`); visible in `--history` only.
-    VcsDiagnostic,
 }
 
 impl ChangeSourceKind {
-    /// Whether this record counts as an authored edit (included in default review and counts).
-    pub fn is_authored(self) -> bool {
-        match self {
-            Self::ApplyPatch
-            | Self::ShellWrite
-            | Self::UserShell
-            | Self::MchangesRevert
-            | Self::MchangesApply => true,
-            Self::VcsDiagnostic => false,
-        }
-    }
-
     /// Short human-readable label for CLI listings and history output.
     pub fn label(self) -> &'static str {
         match self {
-            Self::ApplyPatch => "apply_patch",
-            Self::ShellWrite => "shell_write",
-            Self::UserShell => "user_shell",
+            Self::AgentFs => "agent_fs",
+            Self::GitShell => "git_shell",
             Self::MchangesRevert => "mchanges_revert",
             Self::MchangesApply => "mchanges_apply",
-            Self::VcsDiagnostic => "vcs_diagnostic",
         }
     }
 
     /// Stable saved-review source kind and its user-facing label, in that order.
     pub fn review_source(self) -> (&'static str, &'static str) {
         match self {
-            Self::ApplyPatch => ("ApplyPatch", "apply_patch"),
-            Self::ShellWrite => ("ShellWrite", "Shell"),
-            Self::UserShell => ("UserShell", "User shell"),
+            Self::AgentFs => ("AgentFs", "fs"),
+            Self::GitShell => ("GitShell", "Shell"),
             Self::MchangesRevert => ("MchangesRevert", "mchanges revert"),
             Self::MchangesApply => ("MchangesApply", "mchanges apply"),
-            Self::VcsDiagnostic => ("VcsDiagnostic", "VCS diagnostic"),
         }
     }
 }
@@ -276,12 +256,33 @@ impl FileSnapshot {
     }
 }
 
+/// The filesystem entry and permissions that an endpoint observation can restore.
+/// Git tracks only executability, while explicit filesystem calls retain the mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EntryKind {
+    Regular { mode: u32 },
+    GitRegular { executable: bool },
+    Symlink,
+    Directory { mode: u32 },
+}
+
 /// Durable content-addressed reference to a persisted file snapshot.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum FileState {
+    /// The entry was observed to be absent.
     Missing,
+    /// This endpoint could not be observed.
+    Unknown,
+    /// Byte-only endpoint from a legacy capture.
     Present {
+        blob_hash: String,
+        byte_len: u64,
+        is_binary: bool,
+    },
+    Entry {
+        entry: EntryKind,
         blob_hash: String,
         byte_len: u64,
         is_binary: bool,
@@ -289,14 +290,118 @@ pub enum FileState {
 }
 
 impl FileState {
-    pub fn is_binary(&self) -> bool {
+    pub(crate) fn is_regular(&self) -> bool {
         matches!(
             self,
-            Self::Present {
-                is_binary: true,
-                ..
-            }
+            FileState::Present { .. }
+                | FileState::Entry {
+                    entry: EntryKind::Regular { .. } | EntryKind::GitRegular { .. },
+                    ..
+                }
         )
+    }
+
+    pub(crate) fn is_directory(&self) -> bool {
+        matches!(self.entry_kind(), Some(EntryKind::Directory { .. }))
+    }
+
+    pub(crate) fn executable(&self) -> Option<bool> {
+        match self.entry_kind()? {
+            EntryKind::Regular { mode } => Some(mode & 0o100 != 0),
+            EntryKind::GitRegular { executable } => Some(*executable),
+            EntryKind::Symlink | EntryKind::Directory { .. } => None,
+        }
+    }
+
+    pub(crate) fn mode(&self) -> Option<u32> {
+        match self.entry_kind()? {
+            EntryKind::Regular { mode } | EntryKind::Directory { mode } => Some(*mode),
+            EntryKind::GitRegular { .. } | EntryKind::Symlink => None,
+        }
+    }
+
+    pub(crate) fn with_mode(&self, kind: EntryKind) -> FileState {
+        let (hash, byte_len, is_binary) = self.blob().expect("present entry");
+        FileState::Entry {
+            entry: kind,
+            blob_hash: hash.into(),
+            byte_len,
+            is_binary,
+        }
+    }
+
+    // Carry mode information across transitions observed by different producers.
+    // A Git edit controls executability, not the file's read and write bits.
+    pub(crate) fn inherit_mode(&mut self, source: &FileState) {
+        if !self.is_regular() || !source.is_regular() || self.mode().is_some() {
+            return;
+        }
+        if let Some(mut inherited) = source.mode() {
+            if let Some(exec) = self.executable()
+                && (inherited & 0o100 != 0) != exec
+            {
+                if exec {
+                    inherited |= 0o100 | ((inherited & 0o444) >> 2);
+                } else {
+                    inherited &= !0o111;
+                }
+            }
+            *self = self.with_mode(EntryKind::Regular { mode: inherited });
+        } else if matches!(self, FileState::Present { .. })
+            && let Some(executable) = source.executable()
+        {
+            *self = self.with_mode(EntryKind::GitRegular { executable });
+        }
+    }
+
+    /// Compare facts observable by both endpoint formats. An unknown endpoint
+    /// does not establish continuity, including with another unknown endpoint.
+    pub fn compatible(&self, right: &FileState) -> bool {
+        if matches!(self, FileState::Unknown) || matches!(right, FileState::Unknown) {
+            return false;
+        }
+        if self.is_regular() && right.is_regular() {
+            self.content_hash() == right.content_hash()
+                && self.mode().zip(right.mode()).is_none_or(|(a, b)| a == b)
+                && self
+                    .executable()
+                    .zip(right.executable())
+                    .is_none_or(|(a, b)| a == b)
+        } else {
+            self == right
+        }
+    }
+
+    pub fn is_binary(&self) -> bool {
+        self.blob().is_some_and(|(_, _, binary)| binary)
+    }
+
+    pub fn content_hash(&self) -> Option<&str> {
+        self.blob().map(|(hash, _, _)| hash)
+    }
+
+    pub fn entry_kind(&self) -> Option<&EntryKind> {
+        match self {
+            Self::Entry { entry, .. } => Some(entry),
+            Self::Missing | Self::Unknown | Self::Present { .. } => None,
+        }
+    }
+
+    pub(crate) fn blob(&self) -> Option<(&str, u64, bool)> {
+        match self {
+            Self::Present {
+                blob_hash,
+                byte_len,
+                is_binary,
+            }
+            | Self::Entry {
+                blob_hash,
+                byte_len,
+                is_binary,
+                ..
+            } => Some((blob_hash, *byte_len, *is_binary)),
+            Self::Missing | Self::Unknown => None,
+        }
     }
 }
 
@@ -308,6 +413,19 @@ pub enum FileChangeKind {
     Modify,
     Delete,
     Move { from: String },
+}
+
+impl FileChangeKind {
+    /// Describe known additions and deletions without treating an unknown as absent.
+    pub fn from_endpoints(before: &FileState, after: &FileState) -> Self {
+        match (before, after) {
+            (FileState::Missing, FileState::Present { .. } | FileState::Entry { .. }) => Self::Add,
+            (FileState::Present { .. } | FileState::Entry { .. }, FileState::Missing) => {
+                Self::Delete
+            }
+            _ => Self::Modify,
+        }
+    }
 }
 
 /// Input describing one observed per-file change to persist.
@@ -367,9 +485,6 @@ pub struct ChangeMetadata {
     pub exit_code: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-    /// Optional deduplication/claim key shared across patch and shell-write observers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_key: Option<String>,
 }
 
 impl ChangeMetadata {
@@ -384,49 +499,13 @@ impl ChangeMetadata {
     pub fn is_unattributed(&self) -> bool {
         self.effective_author().is_unattributed()
     }
-
-    /// Conservatively classifies shell captures whose authored command consists
-    /// solely of git worktree setup/cleanup (and optional read-only/branch
-    /// housekeeping) without any other file-writing commands.
-    /// Never blacklists paths such as `.worktrees/` and never hides mixed
-    /// commands that also perform unrelated writes.
-    pub fn is_retained_vcs_diagnostic(&self) -> bool {
-        if !matches!(
-            self.source_kind,
-            ChangeSourceKind::ShellWrite | ChangeSourceKind::UserShell
-        ) {
-            return false;
-        }
-        let Some(script) = self.summary.as_deref() else {
-            return false;
-        };
-        is_pure_git_worktree_script(script)
-    }
 }
 
-/// Verified endpoint transition for command receipts, independent of diff eligibility.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PathEffect {
-    pub abs_path: PathBuf,
-    pub scope: ChangeScope,
-    pub kind: PathEffectKind,
-    pub action: PathEffectAction,
-    /// Distinct verified file endpoints under this directory; absent if unknown.
-    pub file_count: Option<u32>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PathEffectKind {
-    File,
-    Directory,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PathEffectAction {
-    Add,
-    Delete,
+/// Observed operation endpoints ready for publication after the blobs are staged.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CapturedEvidence {
+    pub files: Vec<FileEvidence>,
+    pub incomplete: Option<String>,
 }
 
 /// Immutable published record for a single captured change event.
@@ -435,67 +514,35 @@ pub struct ChangeRecord {
     pub schema_version: u32,
     pub id: ChangeId,
     pub sequence: u64,
+    /// Start of a real operation, when its producer observed dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
     /// Unix milliseconds when the completed capture was published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_at_ms: Option<i64>,
     pub metadata: ChangeMetadata,
     pub files: Vec<FileEvidence>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub path_effects: Vec<PathEffect>,
+    /// The operation has effects for which a complete reversal cannot be offered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<String>,
 }
 
 impl ChangeRecord {
-    /// See [`ChangeMetadata::is_retained_vcs_diagnostic`].
-    pub fn is_retained_vcs_diagnostic(&self) -> bool {
-        self.metadata.is_retained_vcs_diagnostic()
-    }
-}
-
-fn is_pure_git_worktree_script(script: &str) -> bool {
-    let Some(commands) = codex_shell_command::bash::parse_sequential_shell_commands(script) else {
-        return false;
-    };
-    let mut saw_worktree_mutation = false;
-    for tokens in commands {
-        if is_git_worktree_mutation(&tokens) {
-            saw_worktree_mutation = true;
-        } else if !is_benign_worktree_companion(&tokens) {
-            return false;
+    /// Directory additions and removals whose descendants belong to the same fs operation.
+    pub fn tree_roots(&self) -> std::collections::HashSet<PathBuf> {
+        if self.metadata.source_kind != ChangeSourceKind::AgentFs {
+            return Default::default();
         }
+        self.files
+            .iter()
+            .filter(|file| match file.kind {
+                FileChangeKind::Add => file.after.is_directory(),
+                FileChangeKind::Delete => file.before.is_directory(),
+                FileChangeKind::Modify | FileChangeKind::Move { .. } => false,
+            })
+            .map(|file| file.abs_path.clone())
+            .collect()
     }
-    saw_worktree_mutation
-}
-
-fn git_subcommand(tokens: &[String]) -> Option<(&str, &[String])> {
-    if tokens.first().map(String::as_str) != Some("git") {
-        return None;
-    }
-    let inv = codex_shell_command::git_argv::scan_git_invocation(&tokens[1..], &[])?;
-    Some((inv.command.as_str(), inv.rest))
-}
-
-fn is_git_worktree_mutation(tokens: &[String]) -> bool {
-    let Some((sub, rest)) = git_subcommand(tokens) else {
-        return false;
-    };
-    if sub != "worktree" {
-        return false;
-    }
-    rest.first()
-        .is_some_and(codex_shell_command::git_argv::is_git_worktree_mutating_op)
-}
-
-fn is_benign_worktree_companion(tokens: &[String]) -> bool {
-    if matches!(
-        tokens.first().map(String::as_str),
-        Some("cd" | "pwd" | "true")
-    ) {
-        return true;
-    }
-    let Some((sub, _)) = git_subcommand(tokens) else {
-        return false;
-    };
-    matches!(sub, "branch" | "status" | "rev-parse" | "worktree")
 }
 
 /// Lightweight index entry stored in `index.json` for fast listing and lookup.

@@ -13,7 +13,6 @@ pub struct ThreadFamily {
     pub profile: Option<ProfileV2Name>,
     pub caller_home: Option<PathBuf>,
     require_custom_provider: bool,
-    pub tracking_command: Option<String>,
     pub flags: Vec<(String, toml::Value)>,
     credentials: OnceCell<Arc<AuthManager>>,
     pub(crate) runtime_auth: crate::runtime_auth::RuntimeAuthSlot,
@@ -26,7 +25,6 @@ impl ThreadFamily {
         caller_home: Option<PathBuf>,
         flags: Vec<(String, toml::Value)>,
         require_custom_provider: bool,
-        tracking_command: Option<String>,
     ) -> Self {
         Self {
             environment,
@@ -34,7 +32,6 @@ impl ThreadFamily {
             caller_home,
             flags,
             require_custom_provider,
-            tracking_command,
             credentials: OnceCell::new(),
             runtime_auth: Default::default(),
         }

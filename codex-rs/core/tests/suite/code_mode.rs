@@ -4,6 +4,14 @@
 mod dynamic_tools;
 
 #[cfg(unix)]
+#[path = "code_mode_fs_tests.rs"]
+mod fs_subset;
+
+#[cfg(unix)]
+#[path = "code_mode_live_preview_tests.rs"]
+mod live_preview;
+
+#[cfg(unix)]
 #[path = "code_mode_host_recovery_tests.rs"]
 mod host_recovery;
 
@@ -293,7 +301,12 @@ async fn run_code_mode_turn_with_builder(
     mut builder: TestCodexBuilder,
 ) -> Result<(TestCodex, ResponseMock)> {
     let test = builder.build(server).await?;
+    let follow_up = mount_code_mode_turn(server, code).await;
+    test.submit_turn(prompt).await?;
+    Ok((test, follow_up))
+}
 
+async fn mount_code_mode_turn(server: &MockServer, code: &str) -> ResponseMock {
     responses::mount_sse_once(
         server,
         sse(vec![
@@ -304,17 +317,14 @@ async fn run_code_mode_turn_with_builder(
     )
     .await;
 
-    let second_mock = responses::mount_sse_once(
+    responses::mount_sse_once(
         server,
         sse(vec![
             ev_assistant_message("msg-1", "done"),
             ev_completed("resp-2"),
         ]),
     )
-    .await;
-
-    test.submit_turn(prompt).await?;
-    Ok((test, second_mock))
+    .await
 }
 
 fn code_mode_test_builder(disabled_features: &'static [Feature]) -> TestCodexBuilder {
@@ -4513,6 +4523,40 @@ text(JSON.stringify({
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn legacy_patch_capability_does_not_expose_a_nested_tool() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[]).with_model_info_override("gpt-5.4", |model| {
+        model.apply_patch_tool_type =
+            Some(codex_protocol::openai_models::ApplyPatchToolType::Freeform);
+    });
+    let (test, result) = run_code_mode_turn_with_builder(
+        &server,
+        "inspect the available tools",
+        r#"let rejected = false;
+try {
+  await tools.apply_patch("*** Begin Patch\n*** Add File: unavailable.txt\n+created\n*** End Patch");
+} catch (error) {
+  rejected = error instanceof TypeError;
+}
+text({
+  listed: ALL_TOOLS.some(({ name }) => name === "apply_patch"),
+  callable: typeof tools.apply_patch === "function",
+  rejected,
+});"#,
+        builder,
+    )
+    .await?;
+    let (body, _) = custom_tool_output_body_and_success(&result.single_request(), "call-1");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body)?,
+        serde_json::json!({"listed": false, "callable": false, "rejected": true})
+    );
+    assert!(!test.workspace_path("unavailable.txt").exists());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_update_plan_nested_tool_result_is_empty_object() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -7376,46 +7420,6 @@ image(imageItem);
         items[1].get("detail").and_then(Value::as_str),
         Some("original")
     );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_can_apply_patch_via_nested_tool() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let file_name = "code_mode_apply_patch.txt";
-    let patch = format!(
-        "*** Begin Patch\n*** Add File: {file_name}\n+hello from code_mode\n*** End Patch\n"
-    );
-    let code = format!("text(await tools.apply_patch({patch:?}));\n");
-
-    let (test, second_mock) =
-        run_code_mode_turn(&server, "use exec to run apply_patch", &code).await?;
-
-    let req = second_mock.single_request();
-    let items = custom_tool_output_items(&req, "call-1");
-    let (_, success) = req
-        .custom_tool_call_output_content_and_success("call-1")
-        .expect("custom tool output should be present");
-    assert_ne!(
-        success,
-        Some(false),
-        "exec apply_patch call failed unexpectedly: {items:?}"
-    );
-    assert_eq!(items.len(), 2);
-    assert_regex_match(
-        concat!(
-            r"(?s)\A",
-            r"Script completed\nWall time \d+\.\d seconds\nOutput:\n\z"
-        ),
-        text_item(&items, /*index*/ 0),
-    );
-    assert_eq!(text_item(&items, /*index*/ 1), "{}");
-
-    let file_path = test.cwd_path().join(file_name);
-    assert_eq!(fs::read_to_string(&file_path)?, "hello from code_mode\n");
 
     Ok(())
 }

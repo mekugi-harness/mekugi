@@ -1,15 +1,16 @@
 use anyhow::Context;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cargo_bin::find_resource;
+use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use tempfile::tempdir;
 
-#[test]
-fn test_apply_patch_scenarios() -> anyhow::Result<()> {
+#[tokio::test]
+async fn test_apply_patch_scenarios() -> anyhow::Result<()> {
     let scenarios_marker = find_resource!("tests/fixtures/scenarios/.gitattributes")?;
     let scenarios_dir = scenarios_marker
         .parent()
@@ -21,6 +22,7 @@ fn test_apply_patch_scenarios() -> anyhow::Result<()> {
         let path = scenario.path();
         if path.is_dir() {
             run_apply_patch_scenario(&path)
+                .await
                 .with_context(|| format!("failed to run scenario {}", path.display()))?;
         }
     }
@@ -29,7 +31,7 @@ fn test_apply_patch_scenarios() -> anyhow::Result<()> {
 
 /// Reads a scenario directory, copies the input files to a temporary directory, runs apply-patch,
 /// and asserts that the final state matches the expected state exactly.
-fn run_apply_patch_scenario(dir: &Path) -> anyhow::Result<()> {
+async fn run_apply_patch_scenario(dir: &Path) -> anyhow::Result<()> {
     let tmp = tempdir()?;
 
     // Copy the input files to the temporary directory
@@ -43,14 +45,17 @@ fn run_apply_patch_scenario(dir: &Path) -> anyhow::Result<()> {
     let patch = fs::read_to_string(&patch_path)
         .with_context(|| format!("failed to read {}", patch_path.display()))?;
 
-    // Run apply_patch in the temporary directory. We intentionally do not assert
-    // on the exit status here; the scenarios are specified purely in terms of
-    // final filesystem state, which we compare below.
-    Command::new(codex_utils_cargo_bin::cargo_bin("apply_patch")?)
-        .arg(patch)
-        .current_dir(tmp.path())
-        .output()
-        .with_context(|| format!("failed to run scenario {}", dir.display()))?;
+    // Scenarios specify final filesystem state, even when the patch fails.
+    let cwd = AbsolutePathBuf::from_absolute_path(tmp.path())?;
+    let _ = codex_apply_patch::apply_patch(
+        &patch,
+        &PathUri::from_abs_path(&cwd),
+        &mut std::io::sink(),
+        &mut std::io::sink(),
+        codex_exec_server::LOCAL_FS.as_ref(),
+        /*sandbox*/ None,
+    )
+    .await;
 
     // Assert that the final state matches the expected state exactly
     let expected_dir = dir.join("expected");

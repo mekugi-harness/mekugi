@@ -9,8 +9,6 @@ use codex_app_server_protocol::AdditionalPermissionProfile;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
-use codex_app_server_protocol::FileChangeApprovalDecision;
-use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::PermissionGrantScope;
 use codex_app_server_protocol::PermissionsRequestApprovalResponse;
@@ -27,7 +25,6 @@ use codex_exec_server::ReadFileOptions;
 use codex_features::Feature;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_protocol::models::FileSystemPermissions;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::request_permissions::PermissionGrantScope as CorePermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
@@ -265,7 +262,6 @@ async fn steps_capture_permission_grants_and_preserve_their_scope(
         .enable_feature(Feature::CodeModeOnly)
         .write(codex_home.path())?;
     let mut model = model_info_from_slug("gpt-5.4");
-    model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
     model.experimental_supported_tools = vec!["test_sync_tool".to_string()];
     write_models_cache_with_models(codex_home.path(), vec![model]).await?;
     let mut app = TestAppServer::builder()
@@ -302,10 +298,10 @@ await tools.request_permissions({permissions: {file_system: {write: ["."]}}});"#
                         "exec",
                         &format!(
                             r#"// @exec: {{"yield_time_ms": 60000}}
-text(await tools.apply_patch("*** Begin Patch\n*** Add File: first.txt\n+first turn\n*** End Patch"));
+text(await tools.exec_command({{cmd: "echo first turn > first.txt"}}));
 yield_control();
 {barrier}
-text(await tools.apply_patch("*** Begin Patch\n*** Add File: original.txt\n+original turn\n*** End Patch"));"#,
+text(await tools.exec_command({{cmd: "echo original turn > original.txt"}}));"#,
                         ),
                     ),
                     responses::ev_completed("first-turn"),
@@ -321,7 +317,7 @@ text(await tools.apply_patch("*** Begin Patch\n*** Add File: original.txt\n+orig
                         &format!(
                             r#"// @exec: {{"yield_time_ms": 60000}}
 {barrier}
-text(await tools.apply_patch("*** Begin Patch\n*** Add File: next.txt\n+next turn\n*** End Patch"));"#,
+text(await tools.exec_command({{cmd: "echo next turn > next.txt"}}));"#,
                         ),
                     ),
                     responses::ev_completed("next-turn"),
@@ -374,23 +370,6 @@ text(await tools.apply_patch("*** Begin Patch\n*** Add File: next.txt\n+next tur
                             )
                             .await?;
                         }
-                        ServerRequest::FileChangeRequestApproval { request_id, params } => {
-                            assert_eq!(
-                                (turn_index, scope, saw_approval),
-                                (1, PermissionGrantScope::Turn, false)
-                            );
-                            assert_eq!(
-                                (&params.thread_id, &params.turn_id),
-                                (&thread.id, &turn.id)
-                            );
-                            app.send_response(
-                                request_id,
-                                serde_json::to_value(FileChangeRequestApprovalResponse {
-                                    decision: FileChangeApprovalDecision::Decline,
-                                })?,
-                            )
-                            .await?;
-                        }
                         request => anyhow::bail!("unexpected server request: {request:?}"),
                     }
                     saw_approval = true;
@@ -414,10 +393,7 @@ text(await tools.apply_patch("*** Begin Patch\n*** Add File: next.txt\n+next tur
                 _ => {}
             }
         }
-        assert_eq!(
-            saw_approval,
-            turn_index == 0 || scope == PermissionGrantScope::Turn
-        );
+        assert_eq!(saw_approval, turn_index == 0);
         if turn_index == 0 {
             assert_eq!(
                 fs.read_file(
@@ -482,7 +458,7 @@ text(await tools.apply_patch("*** Begin Patch\n*** Add File: next.txt\n+next tur
                     /*sandbox*/ None
                 )
                 .await
-                .expect_err("the declined write must not create a file")
+                .expect_err("the ungranted write must not create a file")
                 .kind(),
                 std::io::ErrorKind::NotFound,
             );
@@ -515,7 +491,6 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
         .enable_feature(Feature::GuardianApproval)
         .write(codex_home.path())?;
     let mut model = model_info_from_slug("gpt-5.4");
-    model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
     model.experimental_supported_tools = vec!["test_sync_tool".to_string()];
     write_models_cache_with_models(codex_home.path(), vec![model]).await?;
     let mut app = TestAppServer::builder()
@@ -528,7 +503,7 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
     let operation = if strict_auto_review {
         r#"text(await tools.exec_command({cmd: "echo background-cell-review"}));"#
     } else {
-        r#"text(await tools.apply_patch("*** Begin Patch\n*** Add File: granted.txt\n+background-cell-grant\n*** End Patch"));"#
+        r#"text(await tools.exec_command({cmd: "echo background-cell-grant > granted.txt"}));"#
     };
     let started = r#"await tools.test_sync_tool({barrier: {
         id: "next-turn-started", participants: 2, timeout_ms: 60000
@@ -660,12 +635,12 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
                     .await?;
                     saw_permission_request = true;
                 }
-                ServerRequest::FileChangeRequestApproval { request_id, params } => {
+                ServerRequest::CommandExecutionRequestApproval { request_id, params } => {
                     unexpected_approvals.push(params.turn_id);
                     app.send_response(
                         request_id,
-                        serde_json::to_value(FileChangeRequestApprovalResponse {
-                            decision: FileChangeApprovalDecision::Decline,
+                        serde_json::to_value(CommandExecutionRequestApprovalResponse {
+                            decision: CommandExecutionApprovalDecision::Decline,
                         })?,
                     )
                     .await?;

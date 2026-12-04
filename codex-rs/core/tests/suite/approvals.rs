@@ -28,7 +28,6 @@ use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::protocol::ApplyPatchApprovalRequestEvent;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecApprovalRequestEvent;
@@ -40,7 +39,6 @@ use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::user_input::UserInput;
 use core_test_support::managed_network_requirements_loader;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -84,16 +82,10 @@ enum TargetPath {
 }
 
 impl TargetPath {
-    fn resolve_for_patch(self, test: &TestCodex) -> (PathBuf, String) {
+    fn resolve(self, test: &TestCodex) -> PathBuf {
         match self {
-            TargetPath::Workspace(name) => {
-                let path = test.cwd.path().join(name);
-                (path, name.to_string())
-            }
-            TargetPath::OutsideWorkspace(name) => {
-                let path = test.home.path().join(name);
-                (path.clone(), path.display().to_string())
-            }
+            TargetPath::Workspace(name) => test.cwd.path().join(name),
+            TargetPath::OutsideWorkspace(name) => test.home.path().join(name),
         }
     }
 }
@@ -127,14 +119,6 @@ enum ActionKind {
         command: &'static str,
         justification: Option<&'static str>,
     },
-    ApplyPatchFreeform {
-        target: TargetPath,
-        content: &'static str,
-    },
-    ApplyPatchShell {
-        target: TargetPath,
-        content: &'static str,
-    },
 }
 
 const DEFAULT_UNIFIED_EXEC_JUSTIFICATION: &str =
@@ -151,9 +135,7 @@ impl ActionKind {
             | ActionKind::FetchUrl { .. }
             | ActionKind::RunCommand { .. }
             | ActionKind::RunCommandWithPrefixRule { .. }
-            | ActionKind::RunUnifiedExecCommand { .. }
-            | ActionKind::ApplyPatchFreeform { .. }
-            | ActionKind::ApplyPatchShell { .. } => None,
+            | ActionKind::RunUnifiedExecCommand { .. } => None,
         }
     }
 
@@ -163,10 +145,10 @@ impl ActionKind {
         server: &MockServer,
         call_id: &str,
         sandbox_permissions: SandboxPermissions,
-    ) -> Result<(Value, Option<String>)> {
+    ) -> Result<(Value, String)> {
         match self {
             ActionKind::WriteFile { target, content } => {
-                let (path, _) = target.resolve_for_patch(test);
+                let path = target.resolve(test);
                 let _ = fs::remove_file(&path);
                 let path_str = path.display().to_string();
                 let script = format!(
@@ -179,7 +161,7 @@ impl ActionKind {
                     /*timeout_ms*/ 5_000,
                     sandbox_permissions,
                 )?;
-                Ok((event, Some(command)))
+                Ok((event, command))
             }
             ActionKind::FetchUrl {
                 endpoint,
@@ -206,7 +188,7 @@ impl ActionKind {
                     /*timeout_ms*/ 5_000,
                     sandbox_permissions,
                 )?;
-                Ok((event, Some(command)))
+                Ok((event, command))
             }
             ActionKind::FetchUrlNoProxy {
                 endpoint,
@@ -233,7 +215,7 @@ impl ActionKind {
                     /*timeout_ms*/ 5_000,
                     sandbox_permissions,
                 )?;
-                Ok((event, Some(command)))
+                Ok((event, command))
             }
             ActionKind::RunCommand { command } => {
                 // Linux CI runners can be heavily oversubscribed while this
@@ -245,7 +227,7 @@ impl ActionKind {
                     /*timeout_ms*/ 30_000,
                     sandbox_permissions,
                 )?;
-                Ok((event, Some(command.to_string())))
+                Ok((event, command.to_string()))
             }
             ActionKind::RunCommandWithPolicy { command, .. } => {
                 // Linux CI runners can be heavily oversubscribed while this
@@ -257,7 +239,7 @@ impl ActionKind {
                     /*timeout_ms*/ 30_000,
                     sandbox_permissions,
                 )?;
-                Ok((event, Some(command.to_string())))
+                Ok((event, command.to_string()))
             }
             ActionKind::RunCommandWithPrefixRule {
                 command,
@@ -270,7 +252,7 @@ impl ActionKind {
                     sandbox_permissions,
                     Some(prefix_rule.iter().map(|part| (*part).to_string()).collect()),
                 )?;
-                Ok((event, Some(command.to_string())))
+                Ok((event, command.to_string()))
             }
             ActionKind::RunUnifiedExecCommand {
                 command,
@@ -283,42 +265,10 @@ impl ActionKind {
                     sandbox_permissions,
                     *justification,
                 )?;
-                Ok((event, Some(command.to_string())))
-            }
-            ActionKind::ApplyPatchFreeform { target, content } => {
-                let (path, patch_path) = target.resolve_for_patch(test);
-                let _ = fs::remove_file(&path);
-                let patch = build_add_file_patch(&patch_path, content);
-                Ok((ev_apply_patch_custom_tool_call(call_id, &patch), None))
-            }
-            ActionKind::ApplyPatchShell { target, content } => {
-                let (path, patch_path) = target.resolve_for_patch(test);
-                let _ = fs::remove_file(&path);
-                let patch = build_add_file_patch(&patch_path, content);
-                let command = shell_apply_patch_command(&patch);
-                // This can launch the configured Codex helper binary
-                // to apply the verified patch, which can exceed the normal
-                // short command timeout on slower CI runners.
-                let timeout_ms = 30_000;
-                let event = shell_event(call_id, &command, timeout_ms, sandbox_permissions)?;
-                Ok((event, Some(command)))
+                Ok((event, command.to_string()))
             }
         }
     }
-}
-
-fn build_add_file_patch(patch_path: &str, content: &str) -> String {
-    format!("*** Begin Patch\n*** Add File: {patch_path}\n+{content}\n*** End Patch\n")
-}
-
-fn shell_apply_patch_command(patch: &str) -> String {
-    let mut script = String::from("apply_patch <<'PATCH'\n");
-    script.push_str(patch);
-    if !patch.ends_with('\n') {
-        script.push('\n');
-    }
-    script.push_str("PATCH\n");
-    script
 }
 
 fn shell_event(
@@ -390,10 +340,6 @@ enum Expectation {
         target: TargetPath,
         content: &'static str,
     },
-    PatchApplied {
-        target: TargetPath,
-        content: &'static str,
-    },
     FileNotCreated {
         target: TargetPath,
         message_contains: &'static [&'static str],
@@ -422,7 +368,7 @@ impl Expectation {
     fn verify(&self, test: &TestCodex, result: &CommandResult) -> Result<()> {
         match self {
             Expectation::FileCreated { target, content } => {
-                let (path, _) = target.resolve_for_patch(test);
+                let path = target.resolve(test);
                 assert_eq!(
                     result.exit_code,
                     Some(0),
@@ -441,7 +387,7 @@ impl Expectation {
                 let _ = fs::remove_file(path);
             }
             Expectation::FileCreatedNoExitCode { target, content } => {
-                let (path, _) = target.resolve_for_patch(test);
+                let path = target.resolve(test);
                 assert!(
                     result.exit_code.is_none() || result.exit_code == Some(0),
                     "expected no exit code for {path:?}",
@@ -458,35 +404,11 @@ impl Expectation {
                 );
                 let _ = fs::remove_file(path);
             }
-            Expectation::PatchApplied { target, content } => {
-                let (path, _) = target.resolve_for_patch(test);
-                match result.exit_code {
-                    Some(0) | None => {
-                        if result.exit_code.is_none() {
-                            assert!(
-                                result.stdout.contains("Success."),
-                                "patch output missing success indicator: {}",
-                                result.stdout
-                            );
-                        }
-                    }
-                    Some(code) => panic!(
-                        "expected successful patch exit for {:?}, got {code} with stdout {}",
-                        path, result.stdout
-                    ),
-                }
-                let file_contents = fs::read_to_string(&path)?;
-                assert!(
-                    file_contents.contains(content),
-                    "patched file missing {content:?}: {file_contents}"
-                );
-                let _ = fs::remove_file(path);
-            }
             Expectation::FileNotCreated {
                 target,
                 message_contains,
             } => {
-                let (path, _) = target.resolve_for_patch(test);
+                let path = target.resolve(test);
                 assert_ne!(
                     result.exit_code,
                     Some(0),
@@ -629,10 +551,6 @@ enum Outcome {
         expected_reason: Option<&'static str>,
         expected_execpolicy_amendment: Option<ExpectedExecPolicyAmendment>,
     },
-    PatchApproval {
-        decision: ReviewDecision,
-        expected_reason: Option<&'static str>,
-    },
 }
 
 #[derive(Clone)]
@@ -652,7 +570,6 @@ enum ScenarioGroup {
     DangerFullAccess,
     ReadOnly,
     WorkspaceWrite,
-    ApplyPatch,
     UnifiedExec,
 }
 
@@ -803,37 +720,6 @@ async fn expect_exec_approval(
             approval
         }
         EventMsg::TurnComplete(_) => panic!("expected approval request before completion"),
-        other => panic!("unexpected event: {other:?}"),
-    }
-}
-
-async fn expect_patch_approval(
-    test: &TestCodex,
-    expected_call_id: &str,
-) -> ApplyPatchApprovalRequestEvent {
-    let event = wait_for_event_with_timeout(
-        &test.codex,
-        |event| {
-            matches!(
-                event,
-                EventMsg::ApplyPatchApprovalRequest(_)
-                    | EventMsg::ExecApprovalRequest(_)
-                    | EventMsg::Error(_)
-                    | EventMsg::TurnAborted(_)
-                    | EventMsg::ShutdownComplete
-                    | EventMsg::TurnComplete(_)
-            )
-        },
-        Duration::from_secs(15),
-    )
-    .await;
-
-    match event {
-        EventMsg::ApplyPatchApprovalRequest(approval) => {
-            assert_eq!(approval.call_id, expected_call_id);
-            approval
-        }
-        EventMsg::TurnComplete(_) => panic!("expected patch approval request before completion"),
         other => panic!("unexpected event: {other:?}"),
     }
 }
@@ -1398,151 +1284,6 @@ fn scenarios() -> Vec<ScenarioSpec> {
             },
         },
         ScenarioSpec {
-            name: "apply_patch_exec_command_requires_patch_approval",
-            approval_policy: UnlessTrusted,
-            sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchShell {
-                target: TargetPath::Workspace("apply_patch_shell.txt"),
-                content: "shell-apply-patch",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::PatchApproval {
-                decision: ReviewDecision::Approved,
-                expected_reason: None,
-            },
-            expectation: Expectation::PatchApplied {
-                target: TargetPath::Workspace("apply_patch_shell.txt"),
-                content: "shell-apply-patch",
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_freeform_auto_inside_workspace",
-            approval_policy: OnRequest,
-            sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchFreeform {
-                target: TargetPath::Workspace("apply_patch_freeform.txt"),
-                content: "freeform-apply-patch",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::Auto,
-            expectation: Expectation::PatchApplied {
-                target: TargetPath::Workspace("apply_patch_freeform.txt"),
-                content: "freeform-apply-patch",
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_freeform_danger_allows_outside_workspace",
-            approval_policy: OnRequest,
-            sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchFreeform {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_danger.txt"),
-                content: "freeform-patch-danger",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::Auto,
-            expectation: Expectation::PatchApplied {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_danger.txt"),
-                content: "freeform-patch-danger",
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_freeform_outside_requires_patch_approval",
-            approval_policy: OnRequest,
-            sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchFreeform {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside.txt"),
-                content: "freeform-patch-outside",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::PatchApproval {
-                decision: ReviewDecision::Approved,
-                expected_reason: None,
-            },
-            expectation: Expectation::PatchApplied {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside.txt"),
-                content: "freeform-patch-outside",
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_freeform_outside_denied_blocks_patch",
-            approval_policy: OnRequest,
-            sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchFreeform {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside_denied.txt"),
-                content: "freeform-patch-outside-denied",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::PatchApproval {
-                decision: ReviewDecision::denied("rejected by user"),
-                expected_reason: None,
-            },
-            expectation: Expectation::FileNotCreated {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_outside_denied.txt"),
-                message_contains: &["patch rejected by user"],
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_exec_command_outside_requires_patch_approval",
-            approval_policy: OnRequest,
-            sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchShell {
-                target: TargetPath::OutsideWorkspace("apply_patch_shell_outside.txt"),
-                content: "shell-patch-outside",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::PatchApproval {
-                decision: ReviewDecision::Approved,
-                expected_reason: None,
-            },
-            expectation: Expectation::PatchApplied {
-                target: TargetPath::OutsideWorkspace("apply_patch_shell_outside.txt"),
-                content: "shell-patch-outside",
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_freeform_unless_trusted_requires_patch_approval",
-            approval_policy: UnlessTrusted,
-            sandbox_policy: SandboxPolicy::DangerFullAccess,
-            action: ActionKind::ApplyPatchFreeform {
-                target: TargetPath::Workspace("apply_patch_freeform_unless_trusted.txt"),
-                content: "freeform-patch-unless-trusted",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::PatchApproval {
-                decision: ReviewDecision::Approved,
-                expected_reason: None,
-            },
-            expectation: Expectation::PatchApplied {
-                target: TargetPath::Workspace("apply_patch_freeform_unless_trusted.txt"),
-                content: "freeform-patch-unless-trusted",
-            },
-        },
-        ScenarioSpec {
-            name: "apply_patch_freeform_never_rejects_outside_workspace",
-            approval_policy: Never,
-            sandbox_policy: workspace_write(false),
-            action: ActionKind::ApplyPatchFreeform {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_never.txt"),
-                content: "freeform-patch-never",
-            },
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            features: vec![],
-            outcome: Outcome::Auto,
-            expectation: Expectation::FileNotCreated {
-                target: TargetPath::OutsideWorkspace("apply_patch_freeform_never.txt"),
-                message_contains: &[
-                    "patch rejected: writing outside of the project; rejected by user approval settings",
-                ],
-            },
-        },
-        ScenarioSpec {
             name: "read_only_never_reports_sandbox_failure",
             approval_policy: Never,
             sandbox_policy: SandboxPolicy::new_read_only_policy(),
@@ -1918,7 +1659,6 @@ fn scenarios() -> Vec<ScenarioSpec> {
 #[test_case(ScenarioGroup::DangerFullAccess ; "danger_full_access")]
 #[test_case(ScenarioGroup::ReadOnly ; "read_only")]
 #[test_case(ScenarioGroup::WorkspaceWrite ; "workspace_write")]
-#[test_case(ScenarioGroup::ApplyPatch ; "apply_patch")]
 #[test_case(ScenarioGroup::UnifiedExec ; "unified_exec")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approval_matrix_covers_group(group: ScenarioGroup) -> Result<()> {
@@ -1945,9 +1685,6 @@ async fn run_scenario_group(group: ScenarioGroup) -> Result<()> {
 
 fn scenario_group(scenario: &ScenarioSpec) -> ScenarioGroup {
     match &scenario.action {
-        ActionKind::ApplyPatchFreeform { .. } | ActionKind::ApplyPatchShell { .. } => {
-            ScenarioGroup::ApplyPatch
-        }
         ActionKind::RunUnifiedExecCommand { .. } => ScenarioGroup::UnifiedExec,
         ActionKind::WriteFile { .. }
         | ActionKind::FetchUrlNoProxy { .. }
@@ -2018,9 +1755,10 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
         .action
         .prepare(&test, &server, call_id, scenario.sandbox_permissions)
         .await?;
-    if let Some(command) = expected_command.as_deref() {
-        eprintln!("approval scenario {} command: {command}", scenario.name);
-    }
+    eprintln!(
+        "approval scenario {} command: {expected_command}",
+        scenario.name
+    );
 
     let _ = mount_sse_once(
         &server,
@@ -2056,10 +1794,7 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
             decision,
             expected_reason,
         } => {
-            let command = expected_command
-                .as_deref()
-                .expect("exec approval requires shell command");
-            let approval = expect_exec_approval(&test, command).await;
+            let approval = expect_exec_approval(&test, &expected_command).await;
             if let Some(expected_reason) = expected_reason {
                 assert_eq!(
                     approval.reason.as_deref(),
@@ -2082,10 +1817,7 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
             expected_reason,
             expected_execpolicy_amendment,
         } => {
-            let command = expected_command
-                .as_deref()
-                .expect("exec approval requires shell command");
-            let approval = expect_exec_approval(&test, command).await;
+            let approval = expect_exec_approval(&test, &expected_command).await;
             if let Some(expected_reason) = expected_reason {
                 assert_eq!(
                     approval.reason.as_deref(),
@@ -2117,35 +1849,9 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
                 .await?;
             wait_for_completion(&test).await;
         }
-        Outcome::PatchApproval {
-            decision,
-            expected_reason,
-        } => {
-            let approval = expect_patch_approval(&test, call_id).await;
-            if let Some(expected_reason) = expected_reason {
-                assert_eq!(
-                    approval.reason.as_deref(),
-                    Some(*expected_reason),
-                    "unexpected patch approval reason for {}",
-                    scenario.name
-                );
-            }
-            test.codex
-                .submit(Op::PatchApproval {
-                    id: approval.call_id,
-                    decision: decision.clone(),
-                })
-                .await?;
-            wait_for_completion(&test).await;
-        }
     }
 
-    let output_request = results_mock.single_request();
-    let output_item = if matches!(scenario.action, ActionKind::ApplyPatchFreeform { .. }) {
-        output_request.custom_tool_call_output(call_id)
-    } else {
-        output_request.function_call_output(call_id)
-    };
+    let output_item = results_mock.single_request().function_call_output(call_id);
     let result = parse_result(&output_item);
     eprintln!(
         "approval scenario {} result: exit_code={:?} stdout={:?}",
@@ -2154,136 +1860,6 @@ async fn run_scenario(scenario: &ScenarioSpec) -> Result<()> {
     let verification_result = scenario.expectation.verify(&test, &result);
     test.codex.shutdown_and_wait().await?;
     verification_result
-}
-
-#[tokio::test(flavor = "current_thread")]
-#[cfg(unix)]
-async fn approving_apply_patch_for_session_skips_future_prompts_for_same_file() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let approval_policy = AskForApproval::UnlessTrusted;
-    let sandbox_policy = SandboxPolicy::DangerFullAccess;
-    let sandbox_policy_for_config = sandbox_policy.clone();
-
-    let mut builder = test_codex()
-        .with_model("gpt-5.5")
-        .with_config(move |config| {
-            config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-            config.workspace_roots_explicit = false;
-            let permission_profile = PermissionProfile::from_legacy_sandbox_policy_for_cwd(
-                &sandbox_policy_for_config,
-                config.cwd.as_path(),
-            );
-            config
-                .permissions
-                .can_set_permission_profile(&permission_profile)
-                .expect("set permission profile");
-            config
-                .permissions
-                .set_workspace_roots(vec![config.cwd.clone()]);
-            config
-                .permissions
-                .set_permission_profile(permission_profile)
-                .expect("set permission profile");
-            config.workspace_roots = config.permissions.workspace_roots().to_vec();
-            config.approvals_reviewer = ApprovalsReviewer::User;
-        });
-    let test = builder.build(&server).await?;
-
-    let target = TargetPath::OutsideWorkspace("apply_patch_allow_session.txt");
-    let (path, patch_path) = target.resolve_for_patch(&test);
-    let _path_cleanup = tempfile::TempPath::try_from_path(path.clone())?;
-    let _ = fs::remove_file(&path);
-
-    let patch_add = build_add_file_patch(&patch_path, "before");
-    let patch_update = format!(
-        "*** Begin Patch\n*** Update File: {patch_path}\n@@\n-before\n+after\n*** End Patch\n"
-    );
-
-    let call_id_1 = "apply_patch_allow_session_1";
-    let call_id_2 = "apply_patch_allow_session_2";
-
-    let _ = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_apply_patch_custom_tool_call(call_id_1, &patch_add),
-            ev_completed("resp-1"),
-        ]),
-    )
-    .await;
-    let _ = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-2"),
-        ]),
-    )
-    .await;
-
-    submit_turn(
-        &test,
-        "apply_patch allow session",
-        approval_policy,
-        sandbox_policy.clone(),
-    )
-    .await?;
-    let approval = expect_patch_approval(&test, call_id_1).await;
-    test.codex
-        .submit(Op::PatchApproval {
-            id: approval.call_id,
-            decision: ReviewDecision::ApprovedForSession,
-        })
-        .await?;
-    wait_for_completion(&test).await;
-    assert!(fs::read_to_string(&path)?.contains("before"));
-
-    let _ = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_apply_patch_custom_tool_call(call_id_2, &patch_update),
-            ev_completed("resp-3"),
-        ]),
-    )
-    .await;
-    let _ = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-2", "done"),
-            ev_completed("resp-4"),
-        ]),
-    )
-    .await;
-
-    submit_turn(
-        &test,
-        "apply_patch allow session followup",
-        approval_policy,
-        sandbox_policy.clone(),
-    )
-    .await?;
-
-    let event = wait_for_event(&test.codex, |event| {
-        matches!(
-            event,
-            EventMsg::ApplyPatchApprovalRequest(_) | EventMsg::TurnComplete(_)
-        )
-    })
-    .await;
-    match event {
-        EventMsg::TurnComplete(_) => {}
-        EventMsg::ApplyPatchApprovalRequest(event) => {
-            panic!("unexpected patch approval request: {:?}", event.call_id)
-        }
-        other => panic!("unexpected event: {other:?}"),
-    }
-
-    assert!(fs::read_to_string(&path)?.contains("after"));
-    let _ = fs::remove_file(path);
-
-    Ok(())
 }
 
 #[cfg(unix)]
@@ -2358,8 +1934,6 @@ async fn approving_execpolicy_amendment_emits_one_saved_prefix_notice(
         SandboxPermissions::RequireEscalated,
     )
     .await?;
-    let expected_command =
-        expected_command.expect("execpolicy amendment scenario should produce a shell command");
     let expected_execpolicy_amendment = ExecPolicyAmendment::new(vec![
         "touch".to_string(),
         "permissions-prefix.txt".to_string(),
@@ -2485,8 +2059,6 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
         SandboxPermissions::UseDefault,
     )
     .await?;
-    let expected_command =
-        expected_command.expect("execpolicy amendment scenario should produce a shell command");
     let expected_execpolicy_amendment =
         ExecPolicyAmendment::new(vec!["touch".to_string(), "allow-prefix.txt".to_string()]);
 
@@ -2579,7 +2151,7 @@ async fn approving_execpolicy_amendment_persists_policy_and_skips_future_prompts
         SandboxPermissions::UseDefault,
     )
     .await?;
-    assert_eq!(second_command.as_deref(), Some(expected_command.as_str()));
+    assert_eq!(second_command, expected_command);
 
     let _ = mount_sse_once(
         &server,
@@ -4856,8 +4428,6 @@ async fn compound_command_with_one_safe_command_still_requires_approval() -> Res
     let (event, expected_command) = ActionKind::RunCommand { command }
         .prepare(&test, &server, call_id, SandboxPermissions::UseDefault)
         .await?;
-    let expected_command =
-        expected_command.expect("compound command should produce a shell command");
 
     let _ = mount_sse_once(
         &server,

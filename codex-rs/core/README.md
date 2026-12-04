@@ -73,12 +73,6 @@ Policies that would require direct explicit unreadable carveouts (`none`) or
 reopened writable descendants under read-only carveouts still fail closed
 instead of running with weaker enforcement.
 
-### All Platforms
-
-Expects the binary containing `codex-core` to simulate the virtual
-`apply_patch` CLI when `arg1` is `--codex-run-as-apply-patch`. See the
-`codex-arg0` crate for details.
-
 ## Runtime authentication (experimental)
 
 Runtime authentication is off by default. To enable it in `config.toml`:

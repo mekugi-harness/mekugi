@@ -19,7 +19,6 @@ use super::process_manager::apply_unified_exec_env;
 use super::process_manager::exec_env_policy_from_shell_policy;
 use crate::config::NetworkProxySpec;
 use crate::exec_env::CODEX_THREAD_ID_ENV_VAR;
-use crate::exec_env::inject_apply_patch_env;
 use crate::exec_env::inject_permission_profile_env;
 use crate::exec_env::inject_session_env;
 use crate::session::session::Session;
@@ -110,7 +109,6 @@ impl Session {
                     session.thread_id().to_string(),
                 );
                 inject_session_env(&mut env, session.session_id());
-                inject_apply_patch_env(&mut env);
                 inject_permission_profile_env(
                     &mut env,
                     environment.active_permission_profile().as_ref(),

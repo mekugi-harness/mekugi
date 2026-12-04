@@ -121,6 +121,45 @@ impl FileSystemHandler {
             .map_err(|error| invalid_request(error.to_string()))
     }
 
+    pub(crate) async fn preview_entry(
+        &self,
+        request: codex_file_system::PreviewEntryRequest,
+    ) -> Result<Option<codex_file_system::PreviewEntry>, JSONRPCErrorError> {
+        self.file_system
+            .preview_entry(request)
+            .await
+            .map_err(map_fs_error)
+    }
+
+    pub(crate) async fn agent(
+        &self,
+        params: crate::protocol::FsAgentParams,
+    ) -> Result<crate::protocol::FsAgentResponse, JSONRPCErrorError> {
+        use crate::protocol::FsAgentCommand;
+        use crate::protocol::FsAgentResponse;
+
+        validate_file_handle_id(&params.handle_id)?;
+        if let FsAgentCommand::Start {
+            request,
+            stream_write,
+        } = params.command
+        {
+            let local = self.file_system.sandboxed().map_err(map_fs_error)?;
+            self.file_handles
+                .open_agent(
+                    params.handle_id,
+                    crate::agent_fs_dispatch::AgentPipe::start(local, request, stream_write),
+                )
+                .await
+                .map_err(map_fs_error)?;
+            return Ok(FsAgentResponse::Ready);
+        }
+        self.file_handles
+            .agent_step(&params.handle_id, params.command)
+            .await
+            .map_err(map_fs_error)
+    }
+
     pub(crate) async fn open(
         &self,
         params: FsOpenParams,

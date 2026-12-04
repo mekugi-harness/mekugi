@@ -13,7 +13,6 @@ use crate::tools::registry::ToolExposure;
 use crate::tools::spec_plan::append_source_tools;
 use crate::tools::spec_plan::build_core_tool_registry;
 use crate::tools::spec_plan::extension_tool_executors;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::ExtensionRegistryBuilder;
@@ -687,7 +686,6 @@ async fn extension_tool_executors_are_model_visible_and_dispatchable() -> anyhow
             Arc::new(session),
             step_context,
             CancellationToken::new(),
-            Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
             call,
             ToolCallSource::Direct,
         )

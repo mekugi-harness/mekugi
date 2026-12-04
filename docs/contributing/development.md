@@ -55,9 +55,7 @@ PATH="$PWD/bin/native:$PATH" just test-browser
 ```
 
 On Linux, the browser installer accepts `--with-deps` if system browser
-libraries are missing. Run full acceptance from a regular terminal, not from
-an already observed Mekugi shell: Linux will reject the nested write observer
-needed for the Details/Reference shell capture.
+libraries are missing.
 
 `just test-browser-renders` only needs the built assets and Playwright with
 Chromium; WebUI-only CI uses it without building the native runtime.

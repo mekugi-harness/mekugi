@@ -84,23 +84,6 @@
       detail: formatSummary(choice.count, choice.counts),
     })),
   ]);
-  function sourceLabel(source: string): string {
-    switch (source) {
-      case "ApplyPatch":
-        return "apply_patch";
-      case "ShellWrite":
-        return "Shell";
-      case "UserShell":
-        return "User shell";
-      case "MchangesApply":
-        return "mchanges apply";
-      case "MchangesRevert":
-        return "mchanges revert";
-      default:
-        return source;
-    }
-  }
-
   // Every file starts expanded by default; an IntersectionObserver preloads
   // diff views as the reader scrolls near them so large reviews stay snappy.
   let toggled = $state<Record<string, boolean>>({});
@@ -317,7 +300,7 @@
                               current=""
                               quiet
                             />{/if}
-                          <span>{sourceLabel(origin.Source)}</span>
+                          <span>{origin.Source}</span>
                           <span class="font-mono">{origin.Change}</span>
                         </li>
                       {/each}

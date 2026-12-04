@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-#[cfg(any(windows, test))]
 use std::time::Duration;
 
 use codex_exec_server_protocol::JSONRPCErrorError;
@@ -17,7 +16,6 @@ use codex_utils_pty::DescriptorPolicy;
 use codex_utils_pty::SpawnFallback;
 #[cfg(any(windows, test))]
 use tokio::io::AsyncBufReadExt;
-#[cfg(any(windows, test))]
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
@@ -31,9 +29,7 @@ use crate::rpc::internal_error;
 use crate::rpc::invalid_request;
 
 const FS_HELPER_ENV_ALLOWLIST: &[&str] = &["PATH", "TMPDIR", "TMP", "TEMP"];
-#[cfg(any(windows, test))]
 const FS_HELPER_EXIT_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 2);
-#[cfg(any(windows, test))]
 const MAX_FS_HELPER_STDERR_BYTES: u64 = 4096;
 
 #[derive(Clone, Debug)]
@@ -70,6 +66,25 @@ impl FileSystemSandboxRunner {
         Ok(command)
     }
 
+    pub(crate) async fn prepare_agent_command(
+        &self,
+        sandbox: &FileSystemSandboxContext,
+    ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
+        if sandbox.should_read_from_sandbox() || sandbox.should_write_into_sandbox() {
+            return self.prepare_command(sandbox).await;
+        }
+        let command = self.command_for_selection(
+            sandbox,
+            SandboxManager::new(),
+            (
+                codex_sandboxing::SandboxSelection::Explicit(codex_sandboxing::SandboxType::None),
+                codex_protocol::config_types::WindowsSandboxLevel::Disabled,
+            ),
+        )?;
+        crate::run_integrity_checks((&command).into()).await;
+        Ok(command)
+    }
+
     #[tracing::instrument(
         name = "fs.sandbox_prepare",
         skip_all,
@@ -79,15 +94,29 @@ impl FileSystemSandboxRunner {
         &self,
         sandbox: &FileSystemSandboxContext,
     ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
+        self.command_for_selection(
+            sandbox,
+            SandboxManager::for_file_system_helpers(),
+            crate::sandbox_selection::sandbox_selection(sandbox),
+        )
+    }
+
+    fn command_for_selection(
+        &self,
+        sandbox: &FileSystemSandboxContext,
+        sandbox_manager: SandboxManager,
+        (selection, windows_sandbox_level): (
+            codex_sandboxing::SandboxSelection,
+            codex_protocol::config_types::WindowsSandboxLevel,
+        ),
+    ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
         let helper = &self.runtime_paths.codex_self_exe;
-        let sandbox_manager = SandboxManager::for_file_system_helpers()
+        let sandbox_manager = sandbox_manager
             .with_linux_sandbox_pid_namespace(self.runtime_paths.linux_sandbox_pid_namespace);
         #[cfg(target_os = "macos")]
         let sandbox_manager = sandbox_manager.with_allowed_symlinked_codex_home(
             self.runtime_paths.allowed_symlinked_codex_home.clone(),
         );
-        let (selection, windows_sandbox_level) =
-            crate::sandbox_selection::sandbox_selection(sandbox);
         // Requests use absolute paths. Start at the filesystem root even if the policy cwd was
         // removed, retaining its drive or share on Windows and handling opaque native paths.
         let helper_cwd = sandbox
@@ -166,7 +195,7 @@ fn helper_env_key_is_allowed(key: &str) -> bool {
 }
 
 #[tracing::instrument(name = "fs.sandbox_execute", skip_all)]
-async fn run_command(
+pub(crate) async fn run_command(
     command: SandboxExecRequest,
     request_json: Vec<u8>,
 ) -> Result<FsHelperPayload, JSONRPCErrorError> {
@@ -227,7 +256,6 @@ pub(crate) async fn read_helper_response(
     Ok(response)
 }
 
-#[cfg(any(windows, test))]
 pub(crate) fn drain_helper_stderr(
     child: &mut Child,
 ) -> tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>> {
@@ -245,10 +273,11 @@ pub(crate) fn drain_helper_stderr(
     })
 }
 
-#[cfg(any(windows, test))]
 pub(crate) async fn reap_helper_after_response(
     mut child: Child,
-    stderr: tokio::task::JoinHandle<Result<Vec<u8>, std::io::Error>>,
+    stderr: impl std::future::Future<
+        Output = Result<Result<Vec<u8>, std::io::Error>, tokio::task::JoinError>,
+    >,
 ) -> Result<(), JSONRPCErrorError> {
     let (status, stderr) = match tokio::time::timeout(FS_HELPER_EXIT_TIMEOUT, async {
         tokio::try_join!(child.wait(), async {

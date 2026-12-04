@@ -1,7 +1,6 @@
 use super::ActivePermissionProfile;
 use super::ApprovalsReviewer;
 use super::AskForApproval;
-use super::LiveCommandChanges;
 use super::SandboxMode;
 use super::SandboxPolicy;
 use super::Thread;
@@ -64,9 +63,6 @@ pub struct ThreadFamilyParams {
     /// For the custom-only launcher, reject an effective OpenAI route.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require_custom_provider: bool,
-    /// Optional launcher shell observer, appended after the caller's hooks.
-    #[ts(optional = nullable)]
-    pub tracking_command: Option<String>,
     pub environment: HashMap<String, String>,
     #[ts(optional = nullable)]
     pub profile: Option<String>,
@@ -2765,22 +2761,6 @@ pub struct ThreadInspectParams {
     pub thread_id: String,
 }
 
-/// Request the current provisional shell edits for this exact thread.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadChangesLiveParams {
-    pub thread_id: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadChangesLiveResponse {
-    /// The latest nonempty snapshots for currently running commands, oldest update first.
-    pub data: Vec<LiveCommandChanges>,
-}
-
 /// Request composed saved changes from the native change-history store for a thread.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
@@ -2885,35 +2865,6 @@ pub struct ThreadChangeFileDiff {
     pub scope: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum ThreadPathEffectKind {
-    File,
-    Directory,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub enum ThreadPathEffectAction {
-    Add,
-    Delete,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadChangePathEffect {
-    pub change_id: String,
-    pub absolute_path: String,
-    pub scope: String,
-    pub kind: ThreadPathEffectKind,
-    pub action: ThreadPathEffectAction,
-    /// Verified contained files for a directory, or null if unknown or not a directory.
-    pub file_count: Option<u32>,
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
@@ -2922,9 +2873,6 @@ pub struct ThreadChangesReadResponse {
     pub workspace: Option<String>,
     pub changes: Vec<ThreadChangeOrigin>,
     pub files: Vec<ThreadChangeFileDiff>,
-    /// Additional verified endpoints, paged alongside files on receiptItemIds reads.
-    #[serde(default)]
-    pub path_effects: Vec<ThreadChangePathEffect>,
     /// All composed file paths in this review snapshot (populated on the first composed page).
     #[serde(default)]
     pub file_paths: Vec<String>,

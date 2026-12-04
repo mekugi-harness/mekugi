@@ -1003,30 +1003,6 @@
             },
             "method": {
               "enum": [
-                "thread/changes/live"
-              ],
-              "title": "Thread/changes/liveRequestMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/v2/ThreadChangesLiveParams"
-            }
-          },
-          "required": [
-            "id",
-            "method",
-            "params"
-          ],
-          "title": "Thread/changes/liveRequest",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "id": {
-              "$ref": "#/definitions/v2/RequestId"
-            },
-            "method": {
-              "enum": [
                 "thread/changes/read"
               ],
               "title": "Thread/changes/readRequestMethod",
@@ -5970,26 +5946,6 @@
           "properties": {
             "method": {
               "enum": [
-                "item/commandExecution/changesUpdated"
-              ],
-              "title": "Item/commandExecution/changesUpdatedNotificationMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/v2/CommandExecutionChangesUpdatedNotification"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "title": "Item/commandExecution/changesUpdatedNotification",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "item/commandExecution/outputDelta"
               ],
               "title": "Item/commandExecution/outputDeltaNotificationMethod",
@@ -10757,44 +10713,6 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "description": "Empty success response for `command/exec/write`.",
         "title": "CommandExecWriteResponse",
-        "type": "object"
-      },
-      "CommandExecutionChangesUpdatedNotification": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "description": "Replaces the running shell item's preview with the currently observed file diffs. Every diff is a unified diff, including additions and deletions.",
-        "properties": {
-          "changes": {
-            "items": {
-              "$ref": "#/definitions/v2/FileUpdateChange"
-            },
-            "type": "array"
-          },
-          "command": {
-            "description": "The authored shell script, bounded for preview; not the execution wrapper.",
-            "type": "string"
-          },
-          "itemId": {
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/definitions/v2/CommandExecutionSource"
-          },
-          "threadId": {
-            "type": "string"
-          },
-          "turnId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "changes",
-          "command",
-          "itemId",
-          "source",
-          "threadId",
-          "turnId"
-        ],
-        "title": "CommandExecutionChangesUpdatedNotification",
         "type": "object"
       },
       "CommandExecutionOutputDeltaNotification": {
@@ -16545,41 +16463,6 @@
           "data"
         ],
         "title": "ListMcpServerStatusResponse",
-        "type": "object"
-      },
-      "LiveCommandChanges": {
-        "properties": {
-          "changes": {
-            "items": {
-              "$ref": "#/definitions/v2/FileUpdateChange"
-            },
-            "type": "array"
-          },
-          "command": {
-            "description": "The authored shell script, bounded for preview; not the execution wrapper.",
-            "type": "string"
-          },
-          "itemId": {
-            "type": "string"
-          },
-          "source": {
-            "$ref": "#/definitions/v2/CommandExecutionSource"
-          },
-          "threadId": {
-            "type": "string"
-          },
-          "turnId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "changes",
-          "command",
-          "itemId",
-          "source",
-          "threadId",
-          "turnId"
-        ],
         "type": "object"
       },
       "LocalShellAction": {
@@ -24806,10 +24689,6 @@
               "null"
             ]
           },
-          "editsSettled": {
-            "description": "At least one new capture was persisted for this thread. Refresh its edit counts; the capture need not belong to the displayed activity.",
-            "type": "boolean"
-          },
           "rootThreadId": {
             "description": "Root of the observed agent family.",
             "type": "string"
@@ -24819,7 +24698,6 @@
           }
         },
         "required": [
-          "editsSettled",
           "rootThreadId",
           "threadId"
         ],
@@ -25425,73 +25303,6 @@
         ],
         "type": "object"
       },
-      "ThreadChangePathEffect": {
-        "properties": {
-          "absolutePath": {
-            "type": "string"
-          },
-          "action": {
-            "$ref": "#/definitions/v2/ThreadPathEffectAction"
-          },
-          "changeId": {
-            "type": "string"
-          },
-          "fileCount": {
-            "description": "Verified contained files for a directory, or null if unknown or not a directory.",
-            "format": "uint32",
-            "minimum": 0.0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "kind": {
-            "$ref": "#/definitions/v2/ThreadPathEffectKind"
-          },
-          "scope": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "absolutePath",
-          "action",
-          "changeId",
-          "kind",
-          "scope"
-        ],
-        "type": "object"
-      },
-      "ThreadChangesLiveParams": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "description": "Request the current provisional shell edits for this exact thread.",
-        "properties": {
-          "threadId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "threadId"
-        ],
-        "title": "ThreadChangesLiveParams",
-        "type": "object"
-      },
-      "ThreadChangesLiveResponse": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "properties": {
-          "data": {
-            "description": "The latest nonempty snapshots for currently running commands, oldest update first.",
-            "items": {
-              "$ref": "#/definitions/v2/LiveCommandChanges"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "ThreadChangesLiveResponse",
-        "type": "object"
-      },
       "ThreadChangesReadParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "description": "Request composed saved changes from the native change-history store for a thread.",
@@ -25623,14 +25434,6 @@
               "string",
               "null"
             ]
-          },
-          "pathEffects": {
-            "default": [],
-            "description": "Additional verified endpoints, paged alongside files on receiptItemIds reads.",
-            "items": {
-              "$ref": "#/definitions/v2/ThreadChangePathEffect"
-            },
-            "type": "array"
           },
           "threadId": {
             "type": "string"
@@ -25850,13 +25653,6 @@
           "requireCustomProvider": {
             "description": "For the custom-only launcher, reject an effective OpenAI route.",
             "type": "boolean"
-          },
-          "trackingCommand": {
-            "description": "Optional launcher shell observer, appended after the caller's hooks.",
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -28009,20 +27805,6 @@
         ],
         "title": "ThreadNameUpdatedNotification",
         "type": "object"
-      },
-      "ThreadPathEffectAction": {
-        "enum": [
-          "add",
-          "delete"
-        ],
-        "type": "string"
-      },
-      "ThreadPathEffectKind": {
-        "enum": [
-          "file",
-          "directory"
-        ],
-        "type": "string"
       },
       "ThreadPresetWriteParams": {
         "$schema": "http://json-schema.org/draft-07/schema#",

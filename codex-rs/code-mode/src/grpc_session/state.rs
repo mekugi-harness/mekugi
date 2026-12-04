@@ -10,12 +10,19 @@ use codex_code_mode_protocol::grpc;
 use codex_code_mode_protocol::host::MAX_PENDING_DELEGATE_CALLS;
 use codex_protocol::ToolName;
 use codex_protocol::protocol::W3cTraceContext;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const MAX_RECENT_CALLBACK_IDS: usize = 4_096;
 
+struct PendingWriteInput {
+    buffer: grpc::FsChunkBuffer,
+    ready: oneshot::Sender<Vec<Vec<u8>>>,
+}
+
 struct ActiveCallback {
+    write_input: Option<Box<PendingWriteInput>>,
     execution_id: String,
     cancellation: CancellationToken,
 }
@@ -94,7 +101,7 @@ impl RecentIds {
 #[derive(Default)]
 pub(super) struct SessionState {
     // Only a live session owns a share of the worker connection.
-    client: Option<Arc<super::GrpcClient>>,
+    connection: Option<Arc<super::transport::Connection>>,
     executions: HashMap<String, ExecutionRecord>,
     invocations: HashMap<String, ActiveCallback>,
     notifications: usize,
@@ -105,17 +112,17 @@ pub(super) struct SessionState {
 }
 
 impl SessionState {
-    pub(super) fn with_client(client: Arc<super::GrpcClient>) -> Self {
+    pub(super) fn with_connection(connection: Arc<super::transport::Connection>) -> Self {
         Self {
-            client: Some(client),
+            connection: Some(connection),
             ..Self::default()
         }
     }
 
     pub(super) fn client(&self) -> Result<super::GrpcClient, String> {
-        self.client
+        self.connection
             .as_deref()
-            .cloned()
+            .map(super::transport::Connection::host)
             .ok_or_else(|| self.closed_error())
     }
 
@@ -248,7 +255,7 @@ impl SessionState {
         };
         let tool_name =
             ToolName::new(name.namespace.clone(), name.name.clone()).with_default_namespace();
-        if execution.enabled_tools.get(&tool_name) != Some(&call.tool_kind) {
+        if !call.is_fs_call() && execution.enabled_tools.get(&tool_name) != Some(&call.tool_kind) {
             return Ok(CallbackAdmission::Rejected(format!(
                 "code-mode tool {tool_name} is not enabled for this execution"
             )));
@@ -262,6 +269,7 @@ impl SessionState {
         self.invocations.insert(
             call.invocation_id.clone(),
             ActiveCallback {
+                write_input: None,
                 execution_id: call.execution_id.clone(),
                 cancellation: cancellation.clone(),
             },
@@ -271,6 +279,43 @@ impl SessionState {
             Arc::clone(&execution.delegate),
             execution.trace.clone(),
         ))
+    }
+
+    pub(super) fn begin_write_input(
+        &mut self,
+        invocation_id: &str,
+        size: u64,
+    ) -> Result<oneshot::Receiver<Vec<Vec<u8>>>, String> {
+        let callback = self
+            .invocations
+            .get_mut(invocation_id)
+            .ok_or("fs.writeFile header was not admitted")?;
+        let (ready, receiver) = oneshot::channel();
+        callback.write_input = Some(Box::new(PendingWriteInput {
+            buffer: grpc::FsChunkBuffer::with_size(size),
+            ready,
+        }));
+        Ok(receiver)
+    }
+
+    pub(super) fn receive_write_chunk(
+        &mut self,
+        invocation_id: &str,
+        chunk: grpc::FsDataChunk,
+    ) -> Result<(), String> {
+        let Some(callback) = self.invocations.get_mut(invocation_id) else {
+            // Cancellation or closure on the lease can overtake queued data.
+            return Ok(());
+        };
+        let pending = callback
+            .write_input
+            .as_mut()
+            .ok_or("unexpected fs.writeFile input chunk")?;
+        if let Some(parts) = pending.buffer.push(chunk)? {
+            let pending = callback.write_input.take().expect("pending write input");
+            let _ = pending.ready.send(parts);
+        }
+        Ok(())
     }
 
     pub(super) fn admit_notification(
@@ -370,7 +415,7 @@ impl SessionState {
             return Vec::new();
         }
         self.closed = true;
-        self.client = None;
+        self.connection = None;
         self.failure = failure;
         self.notifications = 0;
         for (_, callback) in self.invocations.drain() {

@@ -221,6 +221,21 @@ impl RequestDispatcher {
             return RequestTaskResult::Completed;
         };
 
+        // Even an inline connection must accept fs/close while an authored
+        // call waits on a FIFO. Bound these out-of-line requests before spawn.
+        let inline_agent =
+            self.initialized && self.lanes.is_none() && method == crate::protocol::FS_AGENT_METHOD;
+        if inline_agent && self.tasks.len() >= crate::file_handle::MAX_OPEN_FILES {
+            let response = RpcServerOutboundMessage::Error {
+                request_id: request.id,
+                error: invalid_request("too many active agent filesystem requests".to_string()),
+            };
+            return if self.outgoing_tx.send(response).await.is_ok() {
+                RequestTaskResult::Completed
+            } else {
+                RequestTaskResult::ConnectionClosed
+            };
+        }
         request_span.record("otel.name", method);
         let route_setup_started_at = Instant::now();
         let route = route(Arc::clone(&self.handler), request);
@@ -282,6 +297,10 @@ impl RequestDispatcher {
             RequestTaskResult::Completed
         };
 
+        if inline_agent {
+            self.tasks.spawn(task);
+            return RequestTaskResult::Completed;
+        }
         let Some(RequestLanes { ordinary, control }) = &self.lanes else {
             // Keep requests ordered when concurrent dispatch is not enabled.
             return task.await;

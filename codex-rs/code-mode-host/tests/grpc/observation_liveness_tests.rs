@@ -219,6 +219,9 @@ async fn an_unresponsive_host_still_expires_after_acknowledging_a_paused_observa
         .status()
         .await?;
     assert!(stopped.success());
+    // The host can no longer make progress. Let only the client's clock
+    // advance to its observation deadline without a minute of wall time.
+    tokio::time::pause();
     let error = timeout(Duration::from_secs(61), outcome)
         .await?
         .expect_err("stalled host must not finish the observation");

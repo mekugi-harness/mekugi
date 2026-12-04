@@ -38,12 +38,24 @@ impl CodeModeSessionDelegate for GrpcDelegate {
             let execution_id = session
                 .execution_id(invocation.cell_id.as_str(), &cancellation)
                 .await?;
-            let input_json = invocation
-                .input
-                .as_ref()
-                .map(serde_json::to_vec)
-                .transpose()
-                .map_err(|error| format!("failed to encode code-mode tool input: {error}"))?;
+            let write_file = invocation.fs_operation() == Some("writeFile");
+            let encode = move || {
+                let input_json = invocation
+                    .input
+                    .as_ref()
+                    .map(serde_json::to_vec)
+                    .transpose()
+                    .map_err(|error| format!("failed to encode code-mode tool input: {error}"))?;
+                Ok::<_, String>((_permit, invocation, input_json))
+            };
+            let (_permit, invocation, input_json) = if write_file {
+                // Encoding a JS-generated write can be arbitrarily expensive.
+                tokio::task::spawn_blocking(encode)
+                    .await
+                    .map_err(|e| e.to_string())??
+            } else {
+                encode()?
+            };
             let invocation_id = Uuid::new_v4();
             let (response, receiver) = oneshot::channel();
             session

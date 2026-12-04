@@ -6,9 +6,4 @@ export type ThreadActivityUpdatedNotification = {
 /**
  * Root of the observed agent family.
  */
-rootThreadId: string, threadId: string, activity: string | null,
-/**
- * At least one new capture was persisted for this thread. Refresh its
- * edit counts; the capture need not belong to the displayed activity.
- */
-editsSettled: boolean, };
+rootThreadId: string, threadId: string, activity: string | null, };

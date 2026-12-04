@@ -6,7 +6,6 @@ use crate::plugins::test_support::write_openai_api_curated_marketplace;
 use crate::plugins::test_support::write_plugins_feature_config;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::config_toml::ConfigToml;
 use codex_config::types::ToolSuggestConfig;
@@ -25,7 +24,6 @@ use rmcp::model::ElicitationAction;
 use serde_json::json;
 use tempfile::tempdir;
 use test_case::test_case;
-use tokio::sync::Mutex;
 
 #[test_case(ToolSuggestPresentation::ListTool; "legacy install")]
 #[test_case(ToolSuggestPresentation::RecommendationContext; "recommended plugin")]
@@ -53,7 +51,6 @@ async fn request_plugin_install_rejects_restricted_threads(presentation: ToolSug
             step_context: StepContext::for_test(Arc::clone(&turn)),
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
-            tracker: Arc::new(Mutex::new(TurnDiffTracker::default())),
             call_id: "call-1".to_string(),
             tool_name: codex_tools::ToolName::plain(REQUEST_PLUGIN_INSTALL_TOOL_NAME),
             source: crate::tools::context::ToolCallSource::Direct,

@@ -14,7 +14,7 @@ const STREAM_WORDS: [&str; 26] = [
     "frost", "glass", "gold", "green",
 ];
 
-/// Reserved stream name for unattributed user-shell (`!`) change IDs (`shell1`, `shell2`, ...).
+/// Reserved stream name for unattributed change IDs (`shell1`, `shell2`, ...).
 pub const UNATTRIBUTED_STREAM: &str = "shell";
 
 /// Convert a 0-based stream index to a bijective base-26 lowercase stream name

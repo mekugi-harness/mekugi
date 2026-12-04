@@ -3,7 +3,7 @@
 //! Hook stdin exposes one canonical `tool_name`, but matcher selection may also
 //! need to recognize names from adjacent tool ecosystems. Keeping those two
 //! concepts together prevents handlers from accidentally serializing a
-//! compatibility alias, such as `Write`, as the stable hook payload name.
+//! compatibility alias, such as `Agent`, as the stable hook payload name.
 
 /// Identifies a tool in hook payloads and hook matcher selection.
 ///
@@ -22,19 +22,6 @@ impl HookToolName {
         Self {
             name: name.into(),
             matcher_aliases: Vec::new(),
-        }
-    }
-
-    /// Returns the hook identity for file edits performed through `apply_patch`.
-    ///
-    /// The serialized name remains `apply_patch` so logs and policies can key
-    /// off the actual Codex tool. `Write` and `Edit` are accepted as matcher
-    /// aliases for compatibility with hook configurations that describe edits
-    /// using Claude Code-style names.
-    pub(crate) fn apply_patch() -> Self {
-        Self {
-            name: "apply_patch".to_string(),
-            matcher_aliases: vec!["Write".to_string(), "Edit".to_string()],
         }
     }
 

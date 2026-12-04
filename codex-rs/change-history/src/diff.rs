@@ -16,6 +16,7 @@ use crate::identity::ChangeId;
 use crate::model::ChangeRecord;
 use crate::model::ChangeScope;
 use crate::model::CoverageStatus;
+use crate::model::EntryKind;
 use crate::model::FileEvidence;
 use crate::model::FileSnapshot;
 use crate::model::FileState;
@@ -60,7 +61,7 @@ pub(crate) struct ComposedFileTransition<T = FileSnapshot> {
     pub(crate) after: T,
     pub(crate) coverage_notes: Vec<String>,
     pub(crate) scope: ChangeScope,
-    change_ids: Vec<ChangeId>,
+    pub(crate) change_ids: Vec<ChangeId>,
 }
 
 impl<T: Eq> ComposedFileTransition<T> {
@@ -153,31 +154,145 @@ pub(crate) fn compose_mutation_transitions(
     store: &ChangeHistoryStore,
     records: &[ChangeRecord],
     path_filters: &[String],
-) -> Result<Vec<ComposedFileTransition>, ChangeHistoryError> {
-    compose_transitions(store, records, path_filters, CompositionMode::Mutation)
+) -> Result<Vec<ComposedFileTransition<FileState>>, ChangeHistoryError> {
+    let mut verified = BTreeSet::new();
+    fold_transitions(
+        records,
+        path_filters,
+        &mut CompositionMode::Mutation,
+        |record, file| {
+            for state in [&file.before, &file.after] {
+                if matches!(state, FileState::Unknown) {
+                    return Err(ChangeHistoryError::MissingEvidence {
+                        id: record.id.to_string(),
+                        detail: format!("unknown endpoint for {}", file.rel_path),
+                    });
+                }
+                if let Some(blob) = state.blob()
+                    && verified.insert(blob)
+                {
+                    store.copy_file_state(&record.id, state, std::io::sink())?;
+                }
+            }
+            Ok(Some((file.before.clone(), file.after.clone())))
+        },
+    )
 }
 
-fn compose_transitions(
-    store: &ChangeHistoryStore,
-    records: &[ChangeRecord],
-    path_filters: &[String],
-    mode: CompositionMode<'_>,
-) -> Result<Vec<ComposedFileTransition>, ChangeHistoryError> {
-    let mutation = matches!(mode, CompositionMode::Mutation);
-    fold_transitions(records, path_filters, mode, |record, file| {
-        let before = store.read_file_state(&record.id, &file.before)?;
-        let after = store.read_file_state(&record.id, &file.after)?;
-        Ok(
-            (mutation || !(before.is_binary_snapshot() || after.is_binary_snapshot()))
-                .then_some((before, after)),
-        )
-    })
+impl FileEvidence {
+    /// Old byte-only binary captures were excluded from review. Typed entry
+    /// captures always have a reviewable identity, even without a text patch.
+    pub fn is_reviewable(&self) -> bool {
+        !self.is_binary() || self.before.entry_kind().is_some() || self.after.entry_kind().is_some()
+    }
 }
 
-fn fold_transitions<'a, T: Eq>(
+impl FileState {
+    /// Opaque identity for catalog composition. Absence alone maps to null.
+    pub fn review_identity(&self) -> Option<String> {
+        match self {
+            Self::Missing => None,
+            Self::Unknown => Some("unknown".to_owned()),
+            Self::Present { blob_hash, .. } => Some(blob_hash.clone()),
+            Self::Entry {
+                entry, blob_hash, ..
+            } => Some(format!("{}:{blob_hash}", entry_label(*entry))),
+        }
+    }
+}
+
+fn entry_label(entry: EntryKind) -> String {
+    match entry {
+        EntryKind::Regular { mode } => format!("file {mode:04o}"),
+        EntryKind::GitRegular { executable: true } => "file +x".to_string(),
+        EntryKind::GitRegular { executable: false } => "file -x".to_string(),
+        EntryKind::Directory { mode } => format!("directory {mode:04o}"),
+        EntryKind::Symlink => "symlink".to_string(),
+    }
+}
+
+struct ReviewEndpoint {
+    state: FileState,
+    // Metadata-only transitions don't need the content. A later transition
+    // can still need this endpoint to render the net text change.
+    content: Option<FileSnapshot>,
+}
+
+impl PartialEq for ReviewEndpoint {
+    fn eq(&self, other: &Self) -> bool {
+        self.state == other.state
+    }
+}
+
+impl Eq for ReviewEndpoint {}
+
+impl ReviewEndpoint {
+    fn new(state: &FileState) -> Self {
+        Self {
+            state: state.clone(),
+            content: None,
+        }
+    }
+
+    fn read_text_pair(
+        store: &ChangeHistoryStore,
+        before_id: &ChangeId,
+        before: &mut Self,
+        after_id: &ChangeId,
+        after: &mut Self,
+    ) -> Result<(), ChangeHistoryError> {
+        if before.state.is_binary()
+            || after.state.is_binary()
+            || matches!(before.state, FileState::Unknown)
+            || matches!(after.state, FileState::Unknown)
+            || before.state.content_hash() == after.state.content_hash()
+        {
+            return Ok(());
+        }
+        for (endpoint, id) in [(before, before_id), (after, after_id)] {
+            if endpoint.content.is_none() {
+                endpoint.content = Some(store.read_file_state(id, &endpoint.state)?);
+            }
+        }
+        Ok(())
+    }
+}
+
+trait FoldEndpoint: Eq {
+    fn join(first: &mut Self, last: &Self, next: &Self, end: &mut Self) -> bool {
+        let _ = (first, end);
+        last == next
+    }
+}
+
+impl FoldEndpoint for ReviewEndpoint {
+    fn join(first: &mut Self, last: &Self, next: &Self, end: &mut Self) -> bool {
+        FileState::join(&mut first.state, &last.state, &next.state, &mut end.state)
+    }
+}
+impl FoldEndpoint for &FileState {
+    fn join(_: &mut Self, last: &Self, next: &Self, _: &mut Self) -> bool {
+        last.compatible(next)
+    }
+}
+
+impl FoldEndpoint for FileState {
+    fn join(first: &mut Self, last: &Self, next: &Self, end: &mut Self) -> bool {
+        if !last.compatible(next) {
+            return false;
+        }
+        if last.is_regular() {
+            first.inherit_mode(next);
+            end.inherit_mode(last);
+        }
+        true
+    }
+}
+
+fn fold_transitions<'a, T: FoldEndpoint>(
     records: &'a [ChangeRecord],
     path_filters: &[String],
-    mut mode: CompositionMode<'_>,
+    mode: &mut CompositionMode<'_>,
     mut states: impl FnMut(
         &ChangeRecord,
         &'a FileEvidence,
@@ -191,7 +306,7 @@ fn fold_transitions<'a, T: Eq>(
     let mut by_path: BTreeMap<PathBuf, (u64, ComposedFileTransition<T>)> = BTreeMap::new();
     for record in ordered {
         for file in &record.files {
-            if !require_continuity && file.is_binary() {
+            if !require_continuity && !file.is_reviewable() {
                 continue;
             }
             let key = normalize_abs_path(&file.abs_path);
@@ -200,10 +315,10 @@ fn fold_transitions<'a, T: Eq>(
             {
                 continue;
             }
-            let (before, after) = match states(record, file) {
+            let (before, mut after) = match states(record, file) {
                 Ok(Some(pair)) => pair,
                 Ok(None) => continue,
-                Err(err) => match &mut mode {
+                Err(err) => match mode {
                     CompositionMode::Review(report) => {
                         report(err);
                         continue;
@@ -220,6 +335,10 @@ fn fold_transitions<'a, T: Eq>(
                     Some(format!("{}: missing baseline ({reason})", record.id))
                 }
             };
+            let incomplete = record
+                .incomplete
+                .as_ref()
+                .map(|reason| format!("{}: partial ({reason})", record.id));
             if let Some((last_seq, existing)) = by_path.get_mut(&key) {
                 if *last_seq == record.sequence {
                     // Duplicate path spelling within the same record: coalesce without
@@ -229,7 +348,7 @@ fn fold_transitions<'a, T: Eq>(
                     }
                     continue;
                 }
-                if existing.after != before {
+                if !T::join(&mut existing.before, &existing.after, &before, &mut after) {
                     if require_continuity {
                         return Err(ChangeHistoryError::DriftConflict {
                             path: file.abs_path.clone(),
@@ -244,6 +363,7 @@ fn fold_transitions<'a, T: Eq>(
                         record.id
                     ));
                 }
+                existing.coverage_notes.extend(incomplete);
                 *last_seq = record.sequence;
                 existing.change_ids.push(record.id.clone());
                 existing.after = after;
@@ -256,7 +376,7 @@ fn fold_transitions<'a, T: Eq>(
                     existing.coverage_notes.push(note);
                 }
             } else {
-                let mut coverage_notes = Vec::new();
+                let mut coverage_notes: Vec<_> = incomplete.into_iter().collect();
                 if let Some(note) = note {
                     coverage_notes.push(note);
                 }
@@ -323,7 +443,7 @@ fn compose_diffs(
 pub fn captured_diff_files(record: &ChangeRecord) -> impl Iterator<Item = Vec<&FileEvidence>> {
     let mut by_path = BTreeMap::<_, Vec<_>>::new();
     for file in &record.files {
-        if file.is_binary() {
+        if !file.is_reviewable() {
             continue;
         }
         by_path
@@ -335,6 +455,7 @@ pub fn captured_diff_files(record: &ChangeRecord) -> impl Iterator<Item = Vec<&F
         let first = files[0];
         first.before != first.after
             || first.moved_from.is_some()
+            || record.incomplete.is_some()
             || files.iter().any(|file| !file.coverage.is_complete())
     })
 }
@@ -393,12 +514,13 @@ fn captured_file_transition(
     store: &ChangeHistoryStore,
     record: &ChangeRecord,
     files: &[&FileEvidence],
-) -> Result<Option<ComposedFileTransition>, ChangeHistoryError> {
+) -> Result<Option<ComposedFileTransition<ReviewEndpoint>>, ChangeHistoryError> {
     let selected = ChangeRecord {
-        path_effects: Vec::new(),
+        incomplete: record.incomplete.clone(),
         schema_version: record.schema_version,
         id: record.id.clone(),
         sequence: record.sequence,
+        started_at_ms: record.started_at_ms,
         recorded_at_ms: record.recorded_at_ms,
         metadata: record.metadata.clone(),
         files: files.iter().map(|file| (*file).clone()).collect(),
@@ -464,11 +586,35 @@ fn compose_changed_files(
     store: &ChangeHistoryStore,
     records: &[ChangeRecord],
     path_filters: &[String],
-    mode: CompositionMode<'_>,
-) -> Result<impl Iterator<Item = ComposedFileTransition>, ChangeHistoryError> {
-    Ok(compose_transitions(store, records, path_filters, mode)?
+    mut mode: CompositionMode<'_>,
+) -> Result<impl Iterator<Item = ComposedFileTransition<ReviewEndpoint>>, ChangeHistoryError> {
+    let transitions = fold_transitions(records, path_filters, &mut mode, |record, file| {
+        let mut before = ReviewEndpoint::new(&file.before);
+        let mut after = ReviewEndpoint::new(&file.after);
+        ReviewEndpoint::read_text_pair(store, &record.id, &mut before, &record.id, &mut after)?;
+        Ok(Some((before, after)))
+    })?;
+    let mut changed = Vec::new();
+    for mut tr in transitions
         .into_iter()
-        .filter(ComposedFileTransition::has_change))
+        .filter(ComposedFileTransition::has_change)
+    {
+        let last = tr.change_ids.last().expect("transition has an origin");
+        match ReviewEndpoint::read_text_pair(
+            store,
+            &tr.change_ids[0],
+            &mut tr.before,
+            last,
+            &mut tr.after,
+        ) {
+            Ok(()) => changed.push(tr),
+            Err(err) => match &mut mode {
+                CompositionMode::Review(report) => report(err),
+                CompositionMode::StrictRead | CompositionMode::Mutation => return Err(err),
+            },
+        }
+    }
+    Ok(changed.into_iter())
 }
 
 /// Render chronological per-record history (including diagnostic records and exit codes).
@@ -483,14 +629,14 @@ pub fn render_history(records: &[ChangeRecord], path_filters: &[String]) -> Stri
             .files
             .iter()
             .filter(|f| {
-                !f.is_binary()
+                f.is_reviewable()
                     && match &matched_abs {
                         Some(allowed) => allowed.contains(&normalize_abs_path(&f.abs_path)),
                         None => true,
                     }
             })
             .collect();
-        if matched_files.is_empty() {
+        if matched_files.is_empty() && (record.incomplete.is_none() || !path_filters.is_empty()) {
             continue;
         }
         let exit_str = match record.metadata.exit_code {
@@ -506,6 +652,9 @@ pub fn render_history(records: &[ChangeRecord], path_filters: &[String]) -> Stri
             record.metadata.call_id,
             exit_str
         );
+        if let Some(reason) = &record.incomplete {
+            let _ = writeln!(&mut out, "  coverage: incomplete ({reason})");
+        }
         if let Some(summary) = &record.metadata.summary {
             let _ = writeln!(&mut out, "  summary: {summary}");
         }
@@ -623,19 +772,28 @@ impl FileEndpoints<'_> {
     fn load(
         self,
         store: &ChangeHistoryStore,
-    ) -> Result<ComposedFileTransition, ChangeHistoryError> {
+    ) -> Result<ComposedFileTransition<ReviewEndpoint>, ChangeHistoryError> {
         let moved_from = self.moved().then(|| self.first_rel_path.to_owned());
         let (rel_path, abs_path) = if matches!(self.last.after, FileState::Missing) {
             (self.first_rel_path.to_owned(), self.first_path)
         } else {
             (self.last.rel_path.clone(), self.last.abs_path.clone())
         };
+        let mut before = ReviewEndpoint::new(&self.first.before);
+        let mut after = ReviewEndpoint::new(&self.last.after);
+        ReviewEndpoint::read_text_pair(
+            store,
+            self.first_id,
+            &mut before,
+            self.last_id,
+            &mut after,
+        )?;
         Ok(ComposedFileTransition {
             rel_path,
             abs_path,
             moved_from,
-            before: store.read_file_state(self.first_id, &self.first.before)?,
-            after: store.read_file_state(self.last_id, &self.last.after)?,
+            before,
+            after,
             change_ids: self.change_ids,
             coverage_notes: self.coverage_notes,
             scope: self.last.scope,
@@ -669,7 +827,7 @@ fn file_endpoints<'a>(
                 current.remove(&source)
             };
             let index = if let Some(index) = previous {
-                if files[index].last.after != file.before {
+                if !files[index].last.after.compatible(&file.before) {
                     files[index].coverage_notes.push(format!(
                         "{}: discontinuous baseline (unobserved write before this change)",
                         record.id
@@ -694,6 +852,11 @@ fn file_endpoints<'a>(
             let group = &mut files[index];
             if group.change_ids.last() != Some(&record.id) {
                 group.change_ids.push(record.id.clone());
+                if let Some(reason) = &record.incomplete {
+                    group
+                        .coverage_notes
+                        .push(format!("{}: partial ({reason})", record.id));
+                }
             }
             group
                 .coverage_notes
@@ -743,9 +906,15 @@ fn snapshot_text_diff<'a>(
     Some(TextDiff::from_lines(text(before)?, text(after)?))
 }
 
-impl ComposedFileTransition {
+impl ComposedFileTransition<ReviewEndpoint> {
     fn text_diff(&self) -> Option<TextDiff<'_, '_, '_, str>> {
-        snapshot_text_diff(&self.before, &self.after)
+        if self.before.state.content_hash() == self.after.state.content_hash()
+            || matches!(self.before.state, FileState::Unknown)
+            || matches!(self.after.state, FileState::Unknown)
+        {
+            return None;
+        }
+        snapshot_text_diff(self.before.content.as_ref()?, self.after.content.as_ref()?)
     }
 
     fn into_diff(self) -> ComposedFileDiff {
@@ -762,11 +931,11 @@ impl ComposedFileTransition {
         let status = if self.moved_from.is_some() {
             'R'
         } else {
-            match (&self.before, &self.after) {
-                (FileSnapshot::Missing, FileSnapshot::Present(_)) => 'A',
-                (FileSnapshot::Present(_), FileSnapshot::Missing) => 'D',
-                (FileSnapshot::Present(_), FileSnapshot::Present(_))
-                | (FileSnapshot::Missing, FileSnapshot::Missing) => 'M',
+            match crate::FileChangeKind::from_endpoints(&self.before.state, &self.after.state) {
+                crate::FileChangeKind::Add => 'A',
+                crate::FileChangeKind::Delete => 'D',
+                crate::FileChangeKind::Modify => 'M',
+                crate::FileChangeKind::Move { .. } => 'R',
             }
         };
         let (additions, deletions) = text_counts.unwrap_or_default();
@@ -778,7 +947,7 @@ impl ComposedFileTransition {
             status,
             additions,
             deletions,
-            is_binary: text_counts.is_none(),
+            is_binary: self.before.state.is_binary() || self.after.state.is_binary(),
             coverage_notes: self.coverage_notes,
             scope: self.scope,
         }
@@ -799,7 +968,7 @@ fn count_lines(diff: &TextDiff<'_, '_, '_, str>) -> (usize, usize) {
 }
 
 fn render_transition_diff<'a>(
-    tr: &ComposedFileTransition,
+    tr: &ComposedFileTransition<ReviewEndpoint>,
     diff: Option<&'a TextDiff<'a, 'a, 'a, str>>,
 ) -> String {
     let mut out = String::new();
@@ -809,7 +978,7 @@ fn render_transition_diff<'a>(
 
 fn write_transition_diff<'a>(
     out: &mut impl fmt::Write,
-    tr: &ComposedFileTransition,
+    tr: &ComposedFileTransition<ReviewEndpoint>,
     diff: Option<&'a TextDiff<'a, 'a, 'a, str>>,
 ) -> fmt::Result {
     let from_header = tr.moved_from.as_deref().unwrap_or(tr.rel_path.as_str());
@@ -822,24 +991,43 @@ fn write_transition_diff<'a>(
         writeln!(out, "# coverage: {note}")?;
     }
 
+    let before = &tr.before.state;
+    let after = &tr.after.state;
+    if before.entry_kind() != after.entry_kind() {
+        if let Some(kind) = before.entry_kind() {
+            writeln!(out, "old entry {}", entry_label(*kind))?;
+        }
+        if let Some(kind) = after.entry_kind() {
+            writeln!(out, "new entry {}", entry_label(*kind))?;
+        }
+    }
+    if matches!(before, FileState::Unknown) {
+        writeln!(out, "# before endpoint unknown")?;
+    }
+    if matches!(after, FileState::Unknown) {
+        writeln!(out, "# after endpoint unknown")?;
+    }
     if let Some(diff) = diff {
         write_text_hunks(
             out,
             diff,
-            matches!(tr.before, FileSnapshot::Present(_)).then_some(from_header),
-            matches!(tr.after, FileSnapshot::Present(_)).then_some(tr.rel_path.as_str()),
-        )
-    } else {
-        let old_label = match &tr.before {
-            FileSnapshot::Missing => "/dev/null".to_string(),
-            FileSnapshot::Present(_) => format!("a/{from_header}"),
-        };
-        let new_label = match &tr.after {
-            FileSnapshot::Missing => "/dev/null".to_string(),
-            FileSnapshot::Present(_) => format!("b/{}", tr.rel_path),
-        };
-        writeln!(out, "Binary files {old_label} and {new_label} differ")
+            before.content_hash().map(|_| from_header),
+            after.content_hash().map(|_| tr.rel_path.as_str()),
+        )?;
+    } else if (before.is_binary() || after.is_binary())
+        && before.content_hash() != after.content_hash()
+        && !matches!(before, FileState::Unknown)
+        && !matches!(after, FileState::Unknown)
+    {
+        let old_label = before
+            .content_hash()
+            .map_or_else(|| "/dev/null".to_string(), |_| format!("a/{from_header}"));
+        let new_label = after
+            .content_hash()
+            .map_or_else(|| "/dev/null".to_string(), |_| format!("b/{}", tr.rel_path));
+        writeln!(out, "Binary files {old_label} and {new_label} differ")?;
     }
+    Ok(())
 }
 
 struct BudgetedDiffRange<F> {

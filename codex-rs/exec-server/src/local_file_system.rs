@@ -258,6 +258,23 @@ impl LocalFileSystem {
 }
 
 impl ExecutorFileSystem for LocalFileSystem {
+    fn preview_entry(
+        &self,
+        request: codex_file_system::PreviewEntryRequest,
+    ) -> ExecutorFileSystemFuture<'_, Option<codex_file_system::PreviewEntry>> {
+        Box::pin(async move { crate::agent_fs_preview::execute(self.sandboxed()?, request).await })
+    }
+
+    fn agent_fs(
+        &self,
+        request: codex_file_system::AgentFsRequest,
+    ) -> ExecutorFileSystemFuture<'_, codex_file_system::AgentFsResult> {
+        Box::pin(crate::agent_fs_dispatch::execute(
+            self.sandboxed.as_ref(),
+            request,
+        ))
+    }
+
     fn write_file_stream<'a>(
         &'a self,
         path: &'a PathUri,

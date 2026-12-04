@@ -236,13 +236,12 @@ fn persisted_event_msg(
         | EventMsg::ExecCommandBegin(_)
         | EventMsg::BackgroundTerminalRegistered
         | EventMsg::TerminalInteraction(_)
-        | EventMsg::ExecCommandChangesUpdated { .. }
         | EventMsg::ExecCommandOutputDelta(_)
         | EventMsg::ExecApprovalRequest(_)
         | EventMsg::RequestPermissions(_)
         | EventMsg::ElicitationRequest(_)
         | EventMsg::ElicitationAbandoned(_)
-        | EventMsg::NetworkApprovalResolved { .. }
+        | EventMsg::ApprovalPromptResolved { .. }
         | EventMsg::ShellGuardApprovalRequest(_)
         | EventMsg::ShellGuardSecretRequest(_)
         | EventMsg::ShellGuardRequestResolved { .. }

@@ -13,22 +13,6 @@ use codex_protocol::{SessionId, ThreadId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// One coalesced notification for records published since the last roster update.
-#[derive(Default)]
-pub(crate) struct PublishedCapture(AtomicBool);
-
-impl PublishedCapture {
-    pub(crate) fn mark(&self) {
-        self.0.store(true, Ordering::Release);
-    }
-
-    pub(crate) fn take(&self) -> bool {
-        self.0.swap(false, Ordering::AcqRel)
-    }
-}
 
 #[derive(Clone)]
 pub(crate) struct ProgressActor {
@@ -75,18 +59,15 @@ pub(crate) async fn read_change_source(
         if let Some(recipient) = recipient {
             let recipient = recipient.to_string();
             records.retain(|record| {
-                !record.metadata.is_unattributed()
-                    && record.metadata.thread_id != recipient
-                    && record.metadata.source_kind.is_authored()
-                    && !record.is_retained_vcs_diagnostic()
+                !record.metadata.is_unattributed() && record.metadata.thread_id != recipient
             });
         }
         for record in &mut records {
             record
                 .files
-                .retain(|file| !file.is_binary() && file.scope != ChangeScope::Ephemeral);
+                .retain(|file| file.is_reviewable() && file.scope != ChangeScope::Ephemeral);
         }
-        records.retain(|record| !record.files.is_empty());
+        records.retain(|record| !record.files.is_empty() || record.incomplete.is_some());
         render_composed_change_source(&store, &records, crate::context_sources::MAX_SOURCE_BYTES)?
             .ok_or_else(|| anyhow::anyhow!("source exceeded the retained change attachment budget"))
     })
@@ -104,10 +85,9 @@ fn render_composed_change_source(
     ordered.sort_by_key(|record| record.sequence);
 
     let mut body = String::new();
-    if ordered
-        .iter()
-        .any(|record| record.files.iter().any(|file| !file.coverage.is_complete()))
-    {
+    if ordered.iter().any(|record| {
+        record.incomplete.is_some() || record.files.iter().any(|file| !file.coverage.is_complete())
+    }) {
         let notice = "Incomplete capture coverage.\n";
         if notice.len() > limit {
             return Ok(None);
@@ -123,10 +103,11 @@ fn render_composed_change_source(
         for file in &record.files {
             let key = normalize_abs_path(&file.abs_path);
             let single_file = ChangeRecord {
-                path_effects: Vec::new(),
+                incomplete: record.incomplete.clone(),
                 schema_version: record.schema_version,
                 id: record.id.clone(),
                 sequence: record.sequence,
+                started_at_ms: record.started_at_ms,
                 recorded_at_ms: record.recorded_at_ms,
                 metadata: record.metadata.clone(),
                 files: vec![file.clone()],
@@ -141,7 +122,7 @@ fn render_composed_change_source(
                             .iter()
                             .all(|prev_file| prev_file.moved_from.is_none())
                     })
-                    && *last_after == file.before
+                    && last_after.compatible(&file.before)
                 {
                     *last_seq = record.sequence;
                     *last_after = file.after.clone();
@@ -174,7 +155,7 @@ fn render_change_record(
     limit: usize,
 ) -> anyhow::Result<Option<String>> {
     let mut body = String::new();
-    if record.files.iter().any(|file| !file.coverage.is_complete()) {
+    if record.incomplete.is_some() || record.files.iter().any(|file| !file.coverage.is_complete()) {
         let notice = "Incomplete capture coverage.\n";
         if notice.len() > limit {
             return Ok(None);
@@ -222,7 +203,6 @@ impl FinalCaptureAttachment {
                             if !entry.is_unattributed()
                                 && !entry.ephemeral_only
                                 && entry.thread_id != recipient
-                                && entry.source_kind.is_authored()
                             {
                                 changes.push(interval(&id, entry.sequence));
                             }
@@ -251,8 +231,10 @@ impl FinalCaptureAttachment {
                     .ok()
                     .and_then(|id| loaded.get(&id))
                     .is_none_or(|record| {
-                        !record.is_retained_vcs_diagnostic()
-                            && record.files.iter().any(|file| !file.is_binary())
+                        record.incomplete.is_some()
+                            || record.files.iter().any(|file| {
+                                file.is_reviewable() && file.scope != ChangeScope::Ephemeral
+                            })
                     })
             });
             Ok((
@@ -286,9 +268,12 @@ impl FinalCaptureAttachment {
         let ids: Result<Vec<ChangeId>, _> = intervals.iter().map(|i| i.change_id.parse()).collect();
         let rendered = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
             let store = ChangeHistoryStore::open_existing(dir)?;
-            let records = store.load_records(&ids?)?;
+            let mut records = store.load_records(&ids?)?;
             let mut text = String::new();
-            for record in &records {
+            for record in &mut records {
+                record
+                    .files
+                    .retain(|file| file.scope != ChangeScope::Ephemeral);
                 let Some(body) =
                     render_change_record(&store, record, 16_000usize.saturating_sub(text.len()))?
                 else {
@@ -324,12 +309,6 @@ impl FinalCaptureAttachment {
 }
 
 impl Session {
-    pub(crate) fn capture_publication(&self) -> Arc<PublishedCapture> {
-        self.services
-            .thread_extension_data
-            .get_or_init(PublishedCapture::default)
-    }
-
     pub(crate) async fn capture_context(&self) -> (String, Vec<CaptureCursor>) {
         let state = self.state.lock().await;
         let context_id = self.current_window_from_state(&state).2.to_string();
@@ -365,8 +344,7 @@ impl Session {
                 .list_entries()?
                 .into_iter()
                 .filter(|entry| {
-                    entry.source_kind.is_authored()
-                        && !entry.is_unattributed()
+                    !entry.is_unattributed()
                         && !entry.ephemeral_only
                         && positions.contains_key(&entry.thread_id)
                         && !seen.contains(&format!("native:{}", entry.id))
@@ -378,8 +356,10 @@ impl Session {
                 .unwrap_or_default();
             for entry in entries {
                 if loaded.get(&entry.id).is_some_and(|record| {
-                    record.is_retained_vcs_diagnostic()
-                        || record.files.iter().all(|file| file.is_binary())
+                    record.incomplete.is_none()
+                        && !record.files.iter().any(|file| {
+                            file.is_reviewable() && file.scope != ChangeScope::Ephemeral
+                        })
                 }) {
                     continue;
                 }
@@ -581,12 +561,11 @@ mod tests {
                         turn_id: "turn".into(),
                         call_id: call_id.into(),
                         author: None,
-                        source_kind: ChangeSourceKind::ApplyPatch,
+                        source_kind: ChangeSourceKind::MchangesApply,
                         workspace_root: workspace.path().to_path_buf(),
                         created_at: 1,
                         exit_code: Some(0),
                         summary: None,
-                        claim_key: None,
                     },
                     vec![PendingFileChange {
                         rel_path: "notes.txt".into(),
@@ -670,157 +649,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retained_vcs_diagnostic_captures_excluded_from_handoff_preload_and_progress()
-    -> anyhow::Result<()> {
+    async fn child_handoff_and_progress_include_a_binary_only_operation() -> anyhow::Result<()> {
         use codex_change_history::{
-            ChangeMetadata, ChangeSourceKind, CoverageStatus, FileSnapshot, PendingFileChange,
+            ChangeMetadata, ChangeSourceKind, CoverageStatus, EntryKind, FileChangeKind,
+            FileEvidence,
         };
-
         let (session, _context, _events) =
             crate::session::tests::make_session_and_context_with_rx().await;
-        let session_id = session.session_id();
-        let recipient = session.thread_id;
         let worker = ThreadId::new();
-        let wt_only_worker = ThreadId::new();
+        let session_id = session.session_id();
         let workspace = tempfile::tempdir()?;
         let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(session_id))?;
-
-        let record = |thread: ThreadId,
-                      call_id: &str,
-                      source_kind: ChangeSourceKind,
-                      summary: Option<&str>,
-                      rel: &str,
-                      body: &[u8]| {
-            store.record_change(
-                ChangeMetadata {
-                    thread_id: thread.to_string(),
-                    session_id: session_id.to_string(),
-                    turn_id: "turn-1".into(),
-                    call_id: call_id.into(),
-                    author: None,
-                    source_kind,
-                    workspace_root: workspace.path().to_path_buf(),
-                    created_at: 1,
-                    exit_code: Some(0),
-                    summary: summary.map(str::to_string),
-                    claim_key: None,
-                },
-                vec![PendingFileChange {
-                    rel_path: rel.into(),
-                    abs_path: workspace.path().join(rel),
-                    moved_from: None,
-                    before: FileSnapshot::Missing,
-                    after: FileSnapshot::Present(body.to_vec()),
-                    coverage: CoverageStatus::Complete,
-                    scope: ChangeScope::Workspace,
-                }],
-            )
-        };
-
-        let real = record(
-            worker,
-            "c1",
-            ChangeSourceKind::ApplyPatch,
+        let record = store.record_evidence(
+            ChangeMetadata {
+                thread_id: worker.to_string(),
+                session_id: session_id.to_string(),
+                turn_id: "turn".into(),
+                call_id: "copy".into(),
+                author: None,
+                source_kind: ChangeSourceKind::AgentFs,
+                workspace_root: workspace.path().to_owned(),
+                created_at: 1,
+                exit_code: None,
+                summary: None,
+            },
+            vec![FileEvidence {
+                rel_path: "output.bin".into(),
+                abs_path: workspace.path().join("output.bin"),
+                moved_from: None,
+                kind: FileChangeKind::Add,
+                before: FileState::Missing,
+                after: store.stage_blob(&b"\x00raw"[..], EntryKind::Regular { mode: 0o640 })?,
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
             None,
-            "real.txt",
-            b"real edit\n",
+            None,
         )?;
-        let retained_wt = record(
-            worker,
-            "c2",
-            ChangeSourceKind::ShellWrite,
-            Some("git worktree add .worktrees/task -b task"),
-            ".worktrees/task/wt.txt",
-            b"checked out\n",
-        )?;
-        let mixed = record(
-            worker,
-            "c3",
-            ChangeSourceKind::ShellWrite,
-            Some("git worktree add .worktrees/task2 -b task2 && echo hi > mixed.txt"),
-            "mixed.txt",
-            b"mixed edit\n",
-        )?;
-        let _wt_only = record(
-            wt_only_worker,
-            "c4",
-            ChangeSourceKind::ShellWrite,
-            Some("git worktree add .worktrees/only -b only"),
-            ".worktrees/only/wt.txt",
-            b"only worktree\n",
-        )?;
-
-        // read_change_source with a recipient excludes retained worktree captures
-        // while keeping mixed commands and real edits.
-        let combined = read_change_source(
+        let (attachment, notes) = FinalCaptureAttachment::freeze(
             session_id,
-            vec![
-                real.id.to_string(),
-                retained_wt.id.to_string(),
-                mixed.id.to_string(),
-            ],
-            Some(recipient),
-        )
-        .await
-        .map_err(anyhow::Error::msg)?;
-        assert!(combined.contains("real.txt"), "{combined}");
-        assert!(combined.contains("mixed.txt"), "{combined}");
-        assert!(!combined.contains("wt.txt"), "{combined}");
-
-        let wt_only_read = read_change_source(
-            session_id,
-            vec![retained_wt.id.to_string()],
-            Some(recipient),
-        )
-        .await
-        .map_err(anyhow::Error::msg)?;
-        assert!(wt_only_read.is_empty(), "{wt_only_read}");
-
-        // FinalCaptureAttachment::freeze drops retained worktree records from handoffs.
-        let (frozen, diagnostics) = FinalCaptureAttachment::freeze(
-            session_id,
-            recipient,
-            vec![format!(
-                "mchanges:{},{},{}",
-                real.id, retained_wt.id, mixed.id
-            )],
+            session.thread_id,
+            vec![format!("mchanges:{}", record.id)],
         )
         .await?;
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        assert_eq!(
-            frozen
-                .changes
-                .iter()
-                .map(|c| c.change_id.as_str())
-                .collect::<Vec<_>>(),
-            vec![real.id.as_str(), mixed.id.as_str()]
+        assert!(notes.is_empty(), "{notes:?}");
+        let (body, delivered) = attachment.project(&[]).await;
+        assert!(
+            body.contains("Binary files /dev/null and b/output.bin differ"),
+            "{body}"
         );
-
-        // Session::select_progress_ranges excludes retained worktree records and omits
-        // delegates whose only captures are retained worktree records.
+        assert_eq!(delivered, vec![interval(&record.id, record.sequence)]);
         let progress = session
-            .select_progress_ranges(vec![
-                ProgressActor {
-                    thread_id: worker,
-                    task_name: "/root/worker".into(),
-                },
-                ProgressActor {
-                    thread_id: wt_only_worker,
-                    task_name: "/root/wt-only".into(),
-                },
-            ])
+            .select_progress_ranges(vec![ProgressActor {
+                thread_id: worker,
+                task_name: "/root/worker".into(),
+            }])
             .await?;
         assert_eq!(progress.len(), 1);
-        assert_eq!(progress[0].actor.thread_id, worker);
-        assert_eq!(
-            progress[0]
-                .entries
-                .iter()
-                .map(|e| e.id.as_str())
-                .collect::<Vec<_>>(),
-            vec![real.id.as_str(), mixed.id.as_str()]
-        );
-
+        assert_eq!(progress[0].entries[0].id, record.id);
         Ok(())
     }
 }

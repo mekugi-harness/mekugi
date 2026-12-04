@@ -185,36 +185,6 @@ await tools.exec_command({
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_holds_yielded_result_during_patch_approval() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let harness = CodeModeElicitationHarness::start(
-        r#"// @exec: {"yield_time_ms": 1000}
-await tools.apply_patch("*** Begin Patch\n*** Add File: code_mode_patch_approval.txt\n+held\n*** End Patch\n");"#,
-        PermissionProfile::read_only(),
-        |_| {},
-    )
-    .await?;
-    let approval = wait_for_event_match(&harness.test.codex, |event| match event {
-        EventMsg::ApplyPatchApprovalRequest(approval) => Some(approval.clone()),
-        _ => None,
-    })
-    .await;
-
-    harness.assert_result_held().await;
-    harness
-        .test
-        .codex
-        .submit(Op::PatchApproval {
-            id: approval.call_id,
-            decision: ReviewDecision::Approved,
-        })
-        .await?;
-    harness.finish().await;
-    Ok(())
-}
-
 #[cfg_attr(
     target_os = "linux",
     ignore = "request_permissions tool integration is not supported on Linux"

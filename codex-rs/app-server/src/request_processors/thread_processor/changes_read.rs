@@ -11,13 +11,8 @@ use codex_app_server_protocol::ThreadChangeCallerCounts;
 use codex_app_server_protocol::ThreadChangeCatalogState;
 use codex_app_server_protocol::ThreadChangeFileDiff;
 use codex_app_server_protocol::ThreadChangeOrigin;
-use codex_app_server_protocol::ThreadChangePathEffect;
-use codex_app_server_protocol::ThreadChangesLiveParams;
-use codex_app_server_protocol::ThreadChangesLiveResponse;
 use codex_app_server_protocol::ThreadChangesReadParams;
 use codex_app_server_protocol::ThreadChangesReadResponse;
-use codex_app_server_protocol::ThreadPathEffectAction;
-use codex_app_server_protocol::ThreadPathEffectKind;
 use codex_change_history::ChangeAuthor;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeRecord;
@@ -25,11 +20,8 @@ use codex_change_history::ComposedFileDiff;
 use codex_change_history::CoverageStatus;
 use codex_change_history::FileChangeKind;
 use codex_change_history::FileEvidence;
-use codex_change_history::FileState;
 use codex_change_history::LineCountCache;
 use codex_change_history::LineCountQuery;
-use codex_change_history::PathEffectAction;
-use codex_change_history::PathEffectKind;
 use codex_change_history::captured_diff_files;
 use codex_change_history::captured_diff_range_by;
 use codex_change_history::captured_file_stats;
@@ -53,27 +45,6 @@ const MAX_RESPONSE_BYTES: usize = 60 << 20;
 mod tests;
 
 impl ThreadRequestProcessor {
-    #[tracing::instrument(level = "debug", skip(self))]
-    pub(crate) async fn thread_changes_live(
-        &self,
-        params: ThreadChangesLiveParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let id = ThreadId::from_string(&params.thread_id)
-            .map_err(|error| invalid_request(format!("invalid thread ID: {error}")))?;
-        let data = if let Ok(thread) = self.thread_manager.get_thread(id).await {
-            self.thread_state_manager
-                .live_command_changes(id, &thread)
-                .await
-        } else {
-            self.read_stored_thread_for_read(id, /*include_history*/ false)
-                .await
-                .map_err(thread_read_view_error)?
-                .ok_or_else(|| invalid_request(format!("unknown thread: {id}")))?;
-            Vec::new()
-        };
-        Ok(Some(ThreadChangesLiveResponse { data }.into()))
-    }
-
     pub(crate) async fn thread_changes_read(
         &self,
         params: ThreadChangesReadParams,
@@ -171,7 +142,6 @@ fn read_changes(
         workspace,
         changes: Vec::new(),
         files: Vec::new(),
-        path_effects: Vec::new(),
         file_paths: Vec::new(),
         file_count: 0,
         next_cursor: None,
@@ -220,7 +190,6 @@ fn read_changes(
         .into_iter()
         .filter(|entry| {
             entry.sequence <= sequence
-                && entry.source_kind.is_authored()
                 && (include_ephemeral || !entry.ephemeral_only)
                 && member_scope
                     .as_ref()
@@ -240,9 +209,6 @@ fn read_changes(
     }
     let mut records = store.load_indexed_records(&ids).map_err(read_error)?;
     records.retain_mut(|record| {
-        if record.is_retained_vcs_diagnostic() {
-            return false;
-        }
         if params.item_id.is_none() && (params.catalog_only || selected_paths.is_some()) {
             codex_change_history::normalize_review_moves(record);
         }
@@ -251,13 +217,19 @@ fn read_changes(
             codex_change_history::ChangeScope::External => include_external,
             codex_change_history::ChangeScope::Ephemeral => include_ephemeral,
         };
-        record.path_effects.retain(|effect| {
-            mode == CapturePageMode::Receipts
-                && !params.caller_counts_only
-                && in_scope(effect.scope)
-        });
+        let roots = if !params.caller_counts_only && selected_paths.is_none() {
+            record.tree_roots()
+        } else {
+            HashSet::new()
+        };
         record.files.retain(|file| {
-            !file.is_binary()
+            file.is_reviewable()
+                && (roots.is_empty()
+                    || !file
+                        .abs_path
+                        .ancestors()
+                        .skip(1)
+                        .any(|path| roots.contains(path)))
                 && selected_paths.as_ref().is_none_or(|paths| {
                     paths.contains(file.abs_path.as_path())
                         || (params.item_id.is_none()
@@ -267,11 +239,12 @@ fn read_changes(
                 })
                 && in_scope(file.scope)
         });
-        !record.files.is_empty() || !record.path_effects.is_empty()
+        !record.files.is_empty() || (record.incomplete.is_some() && selected_paths.is_none())
     });
     if let Some(caller) = params.caller_thread_id.as_ref() {
         records.retain(|record| author_thread(record).as_ref() == Some(caller));
     }
+    response.incomplete = records.iter().any(|r| r.incomplete.is_some());
     if params.caller_counts_only {
         let mut query = line_counts.query(&store);
         let totals = query.workspace_totals(&records).map_err(read_error)?;
@@ -344,7 +317,7 @@ fn read_changes(
         .iter()
         .map(|diff| diff.stats.deletions as i64)
         .sum();
-    response.incomplete = composed
+    response.incomplete |= composed
         .iter()
         .any(|diff| !diff.stats.coverage_notes.is_empty());
     // The upper sequence keeps later pages on the same append-only snapshot.
@@ -473,7 +446,8 @@ fn wire_origin(record: &ChangeRecord, paths: Vec<String>) -> ThreadChangeOrigin 
         source_label: source_label.to_string(),
         created_at: record.metadata.created_at,
         paths,
-        incomplete: record.files.iter().any(|file| !file.coverage.is_complete()),
+        incomplete: record.incomplete.is_some()
+            || record.files.iter().any(|file| !file.coverage.is_complete()),
     }
 }
 
@@ -518,13 +492,6 @@ enum CapturePageMode {
     Catalog,
 }
 
-fn snapshot_identity(state: &FileState) -> Option<String> {
-    match state {
-        FileState::Missing => None,
-        FileState::Present { blob_hash, .. } => Some(blob_hash.clone()),
-    }
-}
-
 fn capture_metadata(
     record: &ChangeRecord,
     files: &[&FileEvidence],
@@ -542,11 +509,12 @@ fn capture_metadata(
                 Some(format!("{}: missing baseline ({reason})", record.id))
             }
         })
+        .chain(record.incomplete.iter().cloned())
         .collect();
     ThreadChangeFileDiff {
         catalog_state: (*mode == CapturePageMode::Catalog).then(|| ThreadChangeCatalogState {
-            before: snapshot_identity(&first.before),
-            after: snapshot_identity(&first.after),
+            before: first.before.review_identity(),
+            after: first.after.review_identity(),
         }),
         path: first.rel_path.clone(),
         absolute_path: first.abs_path.display().to_string(),
@@ -562,7 +530,7 @@ fn capture_metadata(
         unified_diff: String::new(),
         additions: -1,
         deletions: -1,
-        is_binary: false,
+        is_binary: files.iter().any(|file| file.is_binary()),
         coverage_notes,
         scope: first.scope.as_str().to_string(),
     }
@@ -734,61 +702,6 @@ fn read_capture_page(
         if let Some(next) = next_patch {
             response.next_cursor = Some(format_capture_cursor(sequence, index, next));
             break;
-        }
-    }
-    // Receipt cursors traverse the immutable text-file rows, then the additional
-    // structural endpoints. Each effects page carries its own exact origins.
-    if mode == CapturePageMode::Receipts && response.next_cursor.is_none() {
-        let file_rows = response.file_count as usize;
-        let start = offset.saturating_sub(file_rows);
-        for (i, (record, effect)) in records
-            .iter()
-            .flat_map(|record| {
-                record
-                    .path_effects
-                    .iter()
-                    .map(move |effect| (record, effect))
-            })
-            .enumerate()
-            .skip(start)
-        {
-            let index = file_rows + i;
-            if response.files.len() + response.path_effects.len() == limit {
-                response.next_cursor = Some(format_capture_cursor(sequence, index, 0));
-                break;
-            }
-            let wire = ThreadChangePathEffect {
-                change_id: record.id.to_string(),
-                absolute_path: effect.abs_path.display().to_string(),
-                scope: effect.scope.as_str().to_string(),
-                kind: match effect.kind {
-                    PathEffectKind::File => ThreadPathEffectKind::File,
-                    PathEffectKind::Directory => ThreadPathEffectKind::Directory,
-                },
-                action: match effect.action {
-                    PathEffectAction::Add => ThreadPathEffectAction::Add,
-                    PathEffectAction::Delete => ThreadPathEffectAction::Delete,
-                },
-                file_count: effect.file_count,
-            };
-            let origin = (!response
-                .changes
-                .iter()
-                .any(|o| o.change_id == record.id.as_str()))
-            .then(|| wire_origin(record, Vec::new()));
-            let mut remaining = budget;
-            if serde_json::to_writer(&mut remaining, &(&wire, &origin)).is_err() {
-                if response.files.is_empty() && response.path_effects.is_empty() {
-                    return Err(invalid_request(
-                        "captured edit metadata exceeds the response limit",
-                    ));
-                }
-                response.next_cursor = Some(format_capture_cursor(sequence, index, 0));
-                break;
-            }
-            budget = remaining;
-            response.changes.extend(origin);
-            response.path_effects.push(wire);
         }
     }
     Ok(())

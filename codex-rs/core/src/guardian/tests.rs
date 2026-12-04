@@ -1252,14 +1252,7 @@ async fn cancelled_guardian_review_emits_terminal_abort_without_warning(
         Arc::clone(&session),
         &turn,
         "review-cancelled-guardian".to_string(),
-        GuardianApprovalRequest::ApplyPatch {
-            environment_id: "local".to_string(),
-            id: "patch-1".to_string(),
-            cwd: test_path_buf("/tmp").abs().into(),
-            files: vec![test_path_buf("/tmp/guardian.txt").abs().into()],
-            patch: "*** Begin Patch\n*** Update File: guardian.txt\n@@\n+hello\n*** End Patch"
-                .to_string(),
-        },
+        guardian_exec_command_request("cancelled-command"),
         ApprovalRequestReasons {
             approval: None,
             retry: None,
@@ -2730,9 +2723,6 @@ async fn guardian_review_retries_two_parse_failures_then_approves() -> anyhow::R
         step_context: crate::session::step_context::StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: CancellationToken::new(),
-        tracker: Arc::new(tokio::sync::Mutex::new(
-            crate::turn_diff_tracker::TurnDiffTracker::new(),
-        )),
         call_id: "action".to_owned(),
         tool_name: codex_tools::ToolName::namespaced("team", "send_message"),
         source: crate::tools::context::ToolCallSource::Direct,

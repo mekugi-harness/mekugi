@@ -2534,8 +2534,10 @@ async fn astra_settings_release_check_with_direct_and_code_mode_tools() -> Resul
     )?;
     wait_for_mcp_server(&test.codex, "rmcp").await?;
 
-    let patch = "*** Begin Patch\n*** Update File: release/status.md\n@@\n-Status: pending\n+Status: blocked\n+Reason: expected Apply; observed Save\n+MCP: reachable\n*** End Patch\n";
-    let patch_code = format!("text(await tools.apply_patch(`{patch}`));");
+    let write_status = r#"text((await tools.exec_command({
+  cmd: "printf '%s\\n' 'Status: blocked' 'Reason: expected Apply; observed Save' 'MCP: reachable' > release/status.md",
+  login: false,
+})).exit_code);"#;
     let mock = mount_sse_sequence(
         &server,
         vec![
@@ -2568,9 +2570,9 @@ text(`MCP: ${ping.structuredContent?.echo ?? "missing"}`);"#,
                 ev_completed("image-response"),
             ]),
             sse(vec![
-                ev_response_created("patch-response"),
-                ev_custom_tool_call("patch-call", "exec", &patch_code),
-                ev_completed("patch-response"),
+                ev_response_created("status-response"),
+                ev_custom_tool_call("status-call", "exec", write_status),
+                ev_completed("status-response"),
             ]),
             sse(vec![
                 ev_response_created("readback-response"),

@@ -2,7 +2,6 @@ use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
-use app_test_support::create_apply_patch_sse_response;
 use app_test_support::create_command_execution_sse_response;
 use app_test_support::create_fake_paginated_rollout;
 use app_test_support::create_fake_rollout;
@@ -26,17 +25,12 @@ use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionRequestApprovalResponse;
 use codex_app_server_protocol::DeprecationNoticeNotification;
-use codex_app_server_protocol::FileChangeApprovalDecision;
-use codex_app_server_protocol::FileChangeRequestApprovalResponse;
 use codex_app_server_protocol::GeneratedImageRef;
 use codex_app_server_protocol::ItemCompletedNotification;
-use codex_app_server_protocol::ItemStartedNotification;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::JSONRPCResponse;
 use codex_app_server_protocol::McpToolCallAppContext;
-use codex_app_server_protocol::PatchApplyStatus;
-use codex_app_server_protocol::PatchChangeKind;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::SandboxMode;
 use codex_app_server_protocol::SandboxPolicy as AppSandboxPolicy;
@@ -44,7 +38,6 @@ use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::SessionSource;
 use codex_app_server_protocol::SortDirection;
-use codex_app_server_protocol::ThreadActiveFlag;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadGoalClearResponse;
@@ -72,7 +65,6 @@ use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStatus;
-use codex_app_server_protocol::ThreadStatusChangedNotification;
 use codex_app_server_protocol::ThreadTurnsListParams;
 use codex_app_server_protocol::ThreadTurnsListResponse;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
@@ -6451,196 +6443,6 @@ async fn thread_resume_replays_pending_command_execution_request_approval() -> R
     )
     .await??;
     wait_for_responses_request_count(&server, /*expected_count*/ 3).await?;
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_resume_replays_pending_file_change_request_approval() -> Result<()> {
-    // TODO(anp): Remove after apply-patch approval fixtures use a target-native workspace.
-    skip_if_remote!(
-        Ok(()),
-        "apply-patch approval fixture is only materialized on the host"
-    );
-
-    let tmp = TempDir::new()?;
-    let codex_home = tmp.path().join("codex_home");
-    std::fs::create_dir(&codex_home)?;
-    let workspace = tmp.path().join("workspace");
-    std::fs::create_dir(&workspace)?;
-
-    let patch = r#"*** Begin Patch
-*** Add File: README.md
-+new line
-*** End Patch
-"#;
-    let responses = vec![
-        create_final_assistant_message_sse_response("seeded")?,
-        create_apply_patch_sse_response(patch, "patch-call")?,
-        create_final_assistant_message_sse_response("done")?,
-    ];
-    let server = create_mock_responses_server_sequence_unchecked(responses).await;
-    mock_responses_config(&server.uri())
-        .disable_feature(Feature::ShellSnapshot)
-        .write(&codex_home)?;
-
-    let mut primary = TestAppServer::builder()
-        .with_codex_home(&codex_home)
-        .build_initialized()
-        .await?;
-
-    let start_id = primary
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("gpt-5.4".to_string()),
-            cwd: Some(workspace.to_string_lossy().into_owned()),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, primary.read_response(start_id)).await??;
-
-    let seed_turn_id = primary
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "seed history".to_string(),
-                text_elements: Vec::new(),
-            }],
-            cwd: Some(workspace.clone()),
-            ..Default::default()
-        })
-        .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        primary.read_stream_until_response_message(RequestId::Integer(seed_turn_id)),
-    )
-    .await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        primary.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-    primary.clear_message_buffer();
-
-    let running_turn_id = primary
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "apply patch".to_string(),
-                text_elements: Vec::new(),
-            }],
-            cwd: Some(workspace.clone()),
-            approval_policy: Some(AskForApproval::UnlessTrusted),
-            ..Default::default()
-        })
-        .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        primary.read_stream_until_response_message(RequestId::Integer(running_turn_id)),
-    )
-    .await??;
-
-    let original_started = timeout(DEFAULT_READ_TIMEOUT, async {
-        loop {
-            let notification = primary
-                .read_stream_until_notification_message("item/started")
-                .await?;
-            let started: ItemStartedNotification =
-                serde_json::from_value(notification.params.clone().expect("item/started params"))?;
-            if let ThreadItemPayload::FileChange { .. } = started.item.payload {
-                return Ok::<ThreadItemPayload, anyhow::Error>(started.item.payload);
-            }
-        }
-    })
-    .await??;
-    let expected_readme_path = workspace.join("README.md");
-    let expected_file_change = ThreadItemPayload::FileChange {
-        id: "patch-call".to_string(),
-        changes: vec![codex_app_server_protocol::FileUpdateChange {
-            path: expected_readme_path.to_string_lossy().into_owned(),
-            kind: PatchChangeKind::Add,
-            diff: "new line\n".to_string(),
-        }],
-        status: PatchApplyStatus::InProgress,
-    };
-    assert_eq!(original_started, expected_file_change);
-
-    let original_request = timeout(
-        DEFAULT_READ_TIMEOUT,
-        primary.read_stream_until_request_message(),
-    )
-    .await??;
-    let ServerRequest::FileChangeRequestApproval { .. } = &original_request else {
-        panic!("expected FileChangeRequestApproval request, got {original_request:?}");
-    };
-
-    timeout(DEFAULT_READ_TIMEOUT, async {
-        loop {
-            let notification: ThreadStatusChangedNotification =
-                primary.read_notification("thread/status/changed").await?;
-            if notification.thread_id == thread.id
-                && matches!(
-                    notification.status,
-                    ThreadStatus::Active { active_flags }
-                        if active_flags.contains(&ThreadActiveFlag::WaitingOnApproval)
-                )
-            {
-                return Ok::<(), anyhow::Error>(());
-            }
-        }
-    })
-    .await??;
-
-    let resume_id = primary
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread.id.clone(),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadResumeResponse {
-        thread: resumed_thread,
-        ..
-    } = timeout(DEFAULT_READ_TIMEOUT, primary.read_response(resume_id)).await??;
-    assert_eq!(resumed_thread.id, thread.id);
-    assert!(
-        resumed_thread
-            .turns
-            .iter()
-            .any(|turn| matches!(turn.status, TurnStatus::InProgress))
-    );
-
-    let replayed_request = timeout(
-        DEFAULT_READ_TIMEOUT,
-        primary.read_stream_until_request_message(),
-    )
-    .await??;
-    assert_eq!(replayed_request, original_request);
-
-    let ServerRequest::FileChangeRequestApproval { request_id, .. } = replayed_request else {
-        panic!("expected FileChangeRequestApproval request");
-    };
-    primary
-        .send_response(
-            request_id,
-            serde_json::to_value(FileChangeRequestApprovalResponse {
-                decision: FileChangeApprovalDecision::Accept,
-            })?,
-        )
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        primary.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-    wait_for_responses_request_count(&server, /*expected_count*/ 3).await?;
-    let status = timeout(DEFAULT_READ_TIMEOUT, primary.shutdown_gracefully()).await??;
-    anyhow::ensure!(
-        status.success(),
-        "app-server exited unsuccessfully: {status}"
-    );
 
     Ok(())
 }

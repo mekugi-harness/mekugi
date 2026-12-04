@@ -19,7 +19,10 @@ We audited Mekugi's five core subsystems for implicit invariants — safety, con
   1. `codex-rs/shell-guard/src/rewriter.rs`: AST-wide `|=` propagation of `bare_skill_exec_clears_env` suppresses `with_skill_read_path` for sibling bare `skills-mgr` commands.
   2. `codex-rs/utils/output-truncation/src/lib.rs`: `annotate_marker_with_spill` appends 23 bytes (` (id: <16-hex>)`) without reserving from `Bytes(B)`, exceeding `with_serialization_allowance(Bytes(B)) = floor(1.2 * B)` for small budgets (`B <= 239`).
 
-## Complete Invariant Inventory
+## Current proof inventory
+
+The current suite retains 16 proofs. Proofs 06 and 13 covered the retired
+shell capture classifier and preview.
 
 | # | Proof File | Subsystem & Location | Z3 Result | Status |
 |---|---|---|---|---|
@@ -28,14 +31,12 @@ We audited Mekugi's five core subsystems for implicit invariants — safety, con
 | 03 | `03_shell_guard_skill_exec_clears_env_scope.smt2` | `codex-rs/shell-guard/src/rewriter.rs` | `sat` | **COUNTEREXAMPLE → WITNESS TESTED** (`bare_skill_exec_clears_env` global `|=`) |
 | 04 | `04_shell_guard_secret_redaction.smt2` | `codex-rs/shell-guard/src/secret.rs` | `unsat` | **PROVED** — `Debug` constant non-interference & `Drop` zeroize |
 | 05 | `05_change_history_scope_confinement.smt2` | `codex-rs/change-history/src/model.rs` | `sat` | **COUNTEREXAMPLE → FIXED + TESTED** (`..` & symlink escape classified as `Workspace`) |
-| 06 | `06_change_history_vcs_diagnostic_filtering.smt2` | 6 default consumers across `app-server`, `core`, `mekugi-tools` | `unsat` | **PROVED** — all 6 default consumers enforce `is_authored() && !is_retained_vcs_diagnostic()` |
 | 07 | `07_change_history_attribution_separation.smt2` | `codex-rs/change-history/src/{model,identity}.rs` | `unsat` | **PROVED** — `shellN` (`Unattributed`) never matches agent `--mine` |
 | 08 | `08_change_history_rewind_monotonicity.smt2` | `codex-rs/change-history/src/ops.rs`, `rewind_changes.rs` | `unsat` | **PROVED** — rewind excludes pre-boundary/binary-only records and rejects symlinks/drift before writing |
 | 09 | `09_core_truncation_spill_budget_overrun.smt2` | `codex-rs/utils/output-truncation/src/lib.rs` | `sat` | **COUNTEREXAMPLE → WITNESS TESTED** (small `B <= 239` exceeds `1.2 * B` allowance) |
 | 10 | `10_core_code_mode_clamp_budget.smt2` | `codex-rs/core/src/tools/code_mode/mod.rs` | `unsat` | **PROVED** — `clamp_code_mode_max_output_tokens` keeps `clamped + overhead <= history_budget` |
 | 11 | `11_core_compact_token_budget_lifecycle.smt2` | `codex-rs/core/src/compact_token_budget.rs` | `unsat` | **PROVED** — summary-free reload never installs window on hook-stop or cancellation |
 | 12 | `12_core_executed_tool_calls_eviction.smt2` | `codex-rs/core/src/tools/executed_tool_calls.rs` | `unsat` | **PROVED** — `register_cell` never evicts active/referenced cells or exceeds `MAX_PENDING_EXECUTED_TOOL_CALLS` |
-| 13 | `13_core_live_diff_bounds.smt2` | `codex-rs/core/src/tools/handlers/unified_exec/shell_edit_stream.rs` | `unsat` | **PROVED** — `ThrottledPatchEmitter` suppresses empty first emit and guarantees terminal `complete` signal |
 | 14 | `14_core_blocking_choice_one_based.smt2` | `codex-rs/protocol/src/request_user_input.rs` | `unsat` | **PROVED** — `is_valid_for` enforces strict 3-way partition and `1 <= choice <= options.len()` |
 | 15 | `15_app_server_attachment_confinement.smt2` | `codex-rs/app-server/src/http_resources.rs` | `unsat` | **PROVED** — `open_confined_unix` rejects `..`/`/` and enforces `O_NOFOLLOW` + `O_NONBLOCK` |
 | 16 | `16_app_server_changes_read_page_budget.smt2` | `codex-rs/app-server/src/request_processors/thread_processor/changes_read.rs` | `unsat` | **PROVED** — `read_capture_page` enforces `limit ∈ [1, 100]`, `<= 4 MiB`, and `origin.paths` coverage |

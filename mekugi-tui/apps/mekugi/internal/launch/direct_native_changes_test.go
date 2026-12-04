@@ -17,7 +17,7 @@ func TestDirectNativeEditReceiptCollapsesExternalAndEphemeralFiles(t *testing.T)
 			chunk: changes.Chunk{
 				Workspace: "/repo",
 				Review:    diffmodel.ReviewFile{BeforePath: "/repo/main.go", AfterPath: "/repo/main.go"},
-				Origin:    changes.Origin{Change: "amber1", Source: "Shell"},
+				Origin:    changes.Origin{Change: "amber1", Source: "mchanges apply"},
 			},
 		},
 		{
@@ -26,7 +26,7 @@ func TestDirectNativeEditReceiptCollapsesExternalAndEphemeralFiles(t *testing.T)
 			chunk: changes.Chunk{
 				Workspace: "/repo",
 				Review:    diffmodel.ReviewFile{AfterPath: "/home/user/.local/state/agent-work/note.md"},
-				Origin:    changes.Origin{Change: "amber1", Source: "Shell"},
+				Origin:    changes.Origin{Change: "amber1", Source: "mchanges apply"},
 			},
 		},
 		{
@@ -35,7 +35,7 @@ func TestDirectNativeEditReceiptCollapsesExternalAndEphemeralFiles(t *testing.T)
 			chunk: changes.Chunk{
 				Workspace: "/repo",
 				Review:    diffmodel.ReviewFile{AfterPath: "/tmp/scratch.txt"},
-				Origin:    changes.Origin{Change: "amber1", Source: "Shell"},
+				Origin:    changes.Origin{Change: "amber1", Source: "mchanges apply"},
 			},
 		},
 	}

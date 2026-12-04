@@ -12,6 +12,7 @@ use codex_app_server_protocol::ThreadRevertPreviewResponse;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeId;
 use codex_change_history::ChangeRecord;
+use codex_change_history::ChangeSourceKind;
 use codex_change_history::FileEvidence;
 use codex_change_history::MutationDirection;
 use codex_change_history::normalize_abs_path;
@@ -60,11 +61,7 @@ impl RewindEdits {
                     &session_id,
                 )
                 .map_err(change_error)?;
-            Ok((!outcome.affected_paths.is_empty()).then_some((
-                store,
-                outcome.recorded,
-                session_id,
-            )))
+            Ok(outcome.recorded.map(|record| (store, record, session_id)))
         })
         .await
         .map_err(change_error)?
@@ -205,9 +202,10 @@ impl ThreadRequestProcessor {
             let ids: Vec<_> = entries
                 .into_iter()
                 .filter(|entry| {
-                    entry.source_kind.is_authored()
-                        && members.contains(&entry.thread_id)
-                        && !entry.ephemeral_only
+                    members.contains(&entry.thread_id)
+                        && (!entry.ephemeral_only
+                            || (is_whole_operation(entry.source_kind)
+                                && entry.has_incomplete_coverage))
                         && entry.created_at.saturating_add(1).saturating_mul(1000) > boundary
                 })
                 .map(|entry| entry.id)
@@ -216,16 +214,13 @@ impl ThreadRequestProcessor {
                 return Err(invalid_request("No captured edits to revert"));
             }
             let mut records = store.load_records(&ids).map_err(change_error)?;
-            // Receipt scope includes structural endpoints. Rewind admits records
-            // by byte evidence only, keeping mixed byte records intact for validation.
+            // The index already scoped whole operations, including structural and
+            // incomplete evidence. Legacy directory receipts alone are not undo data.
             records.retain(|record| {
-                !record.is_retained_vcs_diagnostic()
-                    && record.files.iter().any(|file| !file.scope.is_ephemeral())
+                is_whole_operation(record.metadata.source_kind)
+                    || record.files.iter().any(|file| !file.scope.is_ephemeral())
             });
-            if records
-                .iter()
-                .all(|record| record.files.iter().all(FileEvidence::is_binary))
-            {
+            if records.iter().all(is_legacy_binary_only) {
                 return Err(invalid_request("No captured edits to revert"));
             }
             Ok((store, records))
@@ -237,8 +232,18 @@ impl ThreadRequestProcessor {
         let mut selected_indices = Vec::new();
         let mut binary_paths = HashSet::new();
         for (index, record) in records.iter().enumerate() {
-            let binary_only = record.files.iter().all(FileEvidence::is_binary);
+            let binary_only = is_legacy_binary_only(record);
             let metadata = &record.metadata;
+            if let Some(started) = record.started_at_ms {
+                if started >= boundary {
+                    selected_indices.push(index);
+                } else if !record.recorded_at_ms.is_some_and(|end| end < boundary) {
+                    return Err(invalid_request(
+                        "A captured edit overlaps the selected message",
+                    ));
+                }
+                continue;
+            }
             let evidence = evidence_by_turn
                 .get(&(metadata.thread_id.as_str(), metadata.turn_id.as_str()))
                 .and_then(|items| items.get(&metadata.call_id));
@@ -290,19 +295,31 @@ impl ThreadRequestProcessor {
             .enumerate()
             .filter_map(|(index, record)| selected_indices.next_if_eq(&index).map(|_| record))
             .collect();
-        expand_rename_paths(&records, &mut binary_paths);
-        records.retain_mut(|record| {
-            record.files.retain(|file| {
-                !file.is_binary()
-                    && !binary_paths.contains(&normalize_abs_path(&file.abs_path))
-                    && file.moved_from.as_deref().is_none_or(|from| {
-                        !binary_paths.contains(&normalize_abs_path(
-                            &record.metadata.workspace_root.join(from),
-                        ))
-                    })
+        if !binary_paths.is_empty() {
+            expand_rename_paths(&records, &mut binary_paths);
+            for record in &mut records {
+                let touches_excluded_path = |file: &FileEvidence| {
+                    binary_paths.contains(&normalize_abs_path(&file.abs_path))
+                        || file.moved_from.as_deref().is_some_and(|from| {
+                            binary_paths.contains(&normalize_abs_path(
+                                &record.metadata.workspace_root.join(from),
+                            ))
+                        })
+                };
+                if is_whole_operation(record.metadata.source_kind) {
+                    if record.files.iter().any(touches_excluded_path) {
+                        return Err(invalid_request(
+                            "A captured edit depends on excluded legacy binary evidence",
+                        ));
+                    }
+                } else {
+                    record.files.retain(|file| !touches_excluded_path(file));
+                }
+            }
+            records.retain(|record| {
+                is_whole_operation(record.metadata.source_kind) || !record.files.is_empty()
             });
-            !record.files.is_empty()
-        });
+        }
         if records.is_empty() {
             return Err(invalid_request("No captured edits after this message"));
         }
@@ -374,7 +391,10 @@ impl ThreadRequestProcessor {
         let mut grouped = HashMap::<_, HashSet<_>>::new();
         for record in records {
             let metadata = &record.metadata;
-            if metadata.turn_id.is_empty() || metadata.call_id.is_empty() {
+            if record.started_at_ms.is_some()
+                || metadata.turn_id.is_empty()
+                || metadata.call_id.is_empty()
+            {
                 continue;
             }
             grouped
@@ -420,7 +440,22 @@ fn change_error(error: impl std::fmt::Display) -> JSONRPCErrorError {
     invalid_request(format!("Captured edits cannot be reverted: {error}"))
 }
 
+fn is_whole_operation(source: ChangeSourceKind) -> bool {
+    matches!(
+        source,
+        ChangeSourceKind::AgentFs | ChangeSourceKind::GitShell
+    )
+}
+
+fn is_legacy_binary_only(record: &ChangeRecord) -> bool {
+    !is_whole_operation(record.metadata.source_kind)
+        && record.files.iter().all(FileEvidence::is_binary)
+}
+
 fn collect_binary_paths(record: &ChangeRecord, paths: &mut HashSet<PathBuf>) {
+    if is_whole_operation(record.metadata.source_kind) {
+        return;
+    }
     for file in &record.files {
         if !file.is_binary() {
             continue;

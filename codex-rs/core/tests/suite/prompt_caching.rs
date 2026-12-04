@@ -263,7 +263,6 @@ async fn prompt_tools_are_consistent_across_requests(
     }
     expected_tools_names.extend([
         "request_user_input",
-        "apply_patch",
         "view_image",
         "tool_search",
         "web_search",
@@ -293,7 +292,7 @@ async fn prompt_tools_are_consistent_across_requests(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn gpt_5_tools_without_apply_patch_append_apply_patch_instructions() -> anyhow::Result<()> {
+async fn gpt_5_base_instructions_are_stable_across_turns() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     use pretty_assertions::assert_eq;
 

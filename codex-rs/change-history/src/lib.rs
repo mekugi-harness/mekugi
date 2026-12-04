@@ -1,11 +1,12 @@
 //! Durable native change-history store for Mekugi.
 //! Persists immutable pre-edit baseline bytes and post-edit snapshot bytes per
 //! affected file under monotonic stream-scoped Mekugi change IDs (e.g. `amber1`).
-//! Shared across `apply_patch` capture, future shell-write capture, and the
-//! native `mchanges` review/revert/apply CLI.
+//! Supplies retained edits to review, rewind, agent handoffs and `mchanges`.
 
 mod diff;
 mod error;
+mod exclusions;
+mod git_tree;
 mod identity;
 mod model;
 mod ops;
@@ -29,10 +30,13 @@ pub use diff::normalize_abs_path;
 pub use diff::normalize_review_moves;
 pub use diff::render_history;
 pub use error::ChangeHistoryError;
+pub use exclusions::EvidenceExclusions;
+pub use git_tree::GitWorkspace;
 pub use identity::ChangeId;
 pub use identity::UNATTRIBUTED_STREAM;
 pub use identity::expand_id_spec;
 pub use identity::stream_name_from_index;
+pub use model::CapturedEvidence;
 pub use model::ChangeAuthor;
 pub use model::ChangeIndexEntry;
 pub use model::ChangeMetadata;
@@ -40,18 +44,17 @@ pub use model::ChangeRecord;
 pub use model::ChangeScope;
 pub use model::ChangeSourceKind;
 pub use model::CoverageStatus;
+pub use model::EntryKind;
 pub use model::FileChangeKind;
 pub use model::FileEvidence;
 pub use model::FileSnapshot;
 pub use model::FileState;
-pub use model::PathEffect;
-pub use model::PathEffectAction;
-pub use model::PathEffectKind;
 pub use model::PendingFileChange;
 pub use model::classify_change_scope;
 pub use ops::MutationDirection;
 pub use ops::MutationOutcome;
 pub use store::ChangeHistoryStore;
+pub use store::StagedBlobWriter;
 
 /// Environment variable pointing child shells and `mchanges` at the active
 /// session's native change-history store directory.

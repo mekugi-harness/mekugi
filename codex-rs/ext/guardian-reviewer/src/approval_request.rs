@@ -17,6 +17,11 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq)]
 pub enum GuardianApprovalRequest {
+    ExternalTreeRemoval {
+        id: String,
+        environment_id: String,
+        canonical_path: String,
+    },
     NativeToolCall {
         id: String,
         call: Box<codex_protocol::models::ResponseItem>,
@@ -45,13 +50,6 @@ pub enum GuardianApprovalRequest {
         tty: bool,
         sandbox_permissions: SandboxPermissions,
         additional_permissions: Option<AdditionalPermissionProfile>,
-    },
-    ApplyPatch {
-        id: String,
-        environment_id: String,
-        cwd: PathUri,
-        files: Vec<PathUri>,
-        patch: String,
     },
     NetworkAccess {
         id: String,
@@ -102,9 +100,9 @@ impl GuardianApprovalRequest {
     /// The environment owning this action, independent of the reviewer's default environment.
     pub fn target_environment_id(&self) -> Option<&str> {
         match self {
-            Self::ExecCommand { environment_id, .. }
+            Self::ExternalTreeRemoval { environment_id, .. }
+            | Self::ExecCommand { environment_id, .. }
             | Self::WriteStdin { environment_id, .. }
-            | Self::ApplyPatch { environment_id, .. }
             | Self::RequestPermissions { environment_id, .. }
             | Self::NetworkAccess { environment_id, .. } => Some(environment_id),
             Self::McpToolCall { .. } | Self::NativeToolCall { .. } => None,
@@ -142,11 +140,12 @@ impl GuardianApprovalRequest {
     pub fn guardian_scope(&self) -> GuardianScope {
         match self {
             Self::ExecCommand { .. } | Self::WriteStdin { .. } => GuardianScope::Shell,
-            Self::ApplyPatch { .. } => GuardianScope::FileChanges,
             Self::McpToolCall { server, .. } => GuardianScope::for_mcp_server(server),
             Self::NetworkAccess { .. } => GuardianScope::Network,
             Self::RequestPermissions { .. } => GuardianScope::Permissions,
-            Self::NativeToolCall { .. } => GuardianScope::NativeTool,
+            Self::NativeToolCall { .. } | Self::ExternalTreeRemoval { .. } => {
+                GuardianScope::NativeTool
+            }
         }
     }
 }
@@ -167,7 +166,8 @@ pub fn guardian_assessment_action(
     action: &GuardianApprovalRequest,
 ) -> Option<GuardianAssessmentAction> {
     Some(match action {
-        GuardianApprovalRequest::NativeToolCall { .. } => return None,
+        GuardianApprovalRequest::NativeToolCall { .. }
+        | GuardianApprovalRequest::ExternalTreeRemoval { .. } => return None,
         GuardianApprovalRequest::ExecCommand {
             command,
             guardian_cwd,
@@ -185,12 +185,6 @@ pub fn guardian_assessment_action(
             stdin: input.clone(),
             cwd: cwd.clone(),
         },
-        GuardianApprovalRequest::ApplyPatch { cwd, files, .. } => {
-            GuardianAssessmentAction::ApplyPatch {
-                cwd: cwd.clone().into(),
-                files: files.iter().cloned().map(Into::into).collect(),
-            }
-        }
         GuardianApprovalRequest::NetworkAccess {
             id: _id,
             turn_id: _turn_id,
@@ -233,7 +227,10 @@ pub fn guardian_assessment_action(
 
 pub fn guardian_reviewed_action(request: &GuardianApprovalRequest) -> GuardianReviewedAction {
     match request {
-        GuardianApprovalRequest::NativeToolCall { .. } => GuardianReviewedAction::NativeToolCall {},
+        GuardianApprovalRequest::NativeToolCall { .. }
+        | GuardianApprovalRequest::ExternalTreeRemoval { .. } => {
+            GuardianReviewedAction::NativeToolCall {}
+        }
         GuardianApprovalRequest::ExecCommand {
             sandbox_permissions,
             additional_permissions,
@@ -247,7 +244,6 @@ pub fn guardian_reviewed_action(request: &GuardianApprovalRequest) -> GuardianRe
         GuardianApprovalRequest::WriteStdin { tty, .. } => {
             GuardianReviewedAction::WriteStdin { tty: *tty }
         }
-        GuardianApprovalRequest::ApplyPatch { .. } => GuardianReviewedAction::ApplyPatch {},
         GuardianApprovalRequest::NetworkAccess { protocol, port, .. } => {
             GuardianReviewedAction::NetworkAccess {
                 protocol: *protocol,
@@ -278,9 +274,9 @@ pub fn guardian_request_target_item_id(request: &GuardianApprovalRequest) -> Opt
     match request {
         GuardianApprovalRequest::ExecCommand { id, .. }
         | GuardianApprovalRequest::WriteStdin { id, .. }
-        | GuardianApprovalRequest::ApplyPatch { id, .. }
         | GuardianApprovalRequest::McpToolCall { id, .. }
         | GuardianApprovalRequest::RequestPermissions { id, .. }
+        | GuardianApprovalRequest::ExternalTreeRemoval { id, .. }
         | GuardianApprovalRequest::NativeToolCall { id, .. } => Some(id),
         GuardianApprovalRequest::NetworkAccess { .. } => None,
     }
@@ -295,8 +291,8 @@ pub fn guardian_request_turn_id<'a>(
         | GuardianApprovalRequest::RequestPermissions { turn_id, .. } => turn_id,
         GuardianApprovalRequest::ExecCommand { .. }
         | GuardianApprovalRequest::WriteStdin { .. }
-        | GuardianApprovalRequest::ApplyPatch { .. }
         | GuardianApprovalRequest::McpToolCall { .. }
+        | GuardianApprovalRequest::ExternalTreeRemoval { .. }
         | GuardianApprovalRequest::NativeToolCall { .. } => default_turn_id,
     }
 }

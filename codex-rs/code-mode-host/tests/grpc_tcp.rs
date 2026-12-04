@@ -153,6 +153,7 @@ async fn tcp_listener_opens_a_grpc_session() -> Result<()> {
                 observation_liveness: false,
                 max_pending_delegate_calls: None,
                 cell_execution_limits: None,
+                truncated_output_dir: None,
                 output_truncation: None,
             })
             .await

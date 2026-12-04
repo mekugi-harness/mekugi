@@ -3,6 +3,7 @@ mod callbacks;
 mod event_channel;
 mod globals;
 mod module_loader;
+mod replay;
 mod timers;
 mod value;
 
@@ -24,6 +25,7 @@ use codex_protocol::ToolName;
 pub(crate) use event_channel::RuntimeEventReceiver;
 pub(crate) use event_channel::RuntimeEventSender;
 pub(crate) use event_channel::runtime_event_channel;
+pub use replay::replay_source;
 use serde_json::Value as JsonValue;
 
 #[derive(Debug)]

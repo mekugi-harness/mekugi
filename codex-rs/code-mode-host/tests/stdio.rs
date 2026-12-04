@@ -770,6 +770,81 @@ async fn oversized_execute_request_does_not_close_the_shared_host() {
     session.shutdown().await.expect("shutdown remote session");
 }
 
+// Model the executor boundary, retaining exactly what reached the delegate.
+#[derive(Default)]
+struct FsRoundTripDelegate(std::sync::Mutex<Option<serde_json::Value>>);
+
+impl CodeModeSessionDelegate for FsRoundTripDelegate {
+    fn invoke_tool<'a>(
+        &'a self,
+        invocation: CodeModeNestedToolCall,
+        _cancellation: CancellationToken,
+    ) -> ToolInvocationFuture<'a> {
+        Box::pin(async move {
+            assert_eq!(
+                invocation.tool_name,
+                ToolName::namespaced("__mekugi_fs", "call")
+            );
+            let mut input = invocation.input.expect("fs input");
+            assert_eq!(input["path"], "large");
+            let mut file = self.0.lock().unwrap();
+            match input["op"].as_str() {
+                Some("writeFile") => {
+                    assert_eq!(input["flag"], "wx");
+                    assert!(file.replace(input["data"].take()).is_none());
+                    Ok(json!({}))
+                }
+                Some("readFile") => Ok(json!({ "value": file.take().expect("file written") })),
+                _ => Err("unexpected fs operation".to_string()),
+            }
+        })
+    }
+
+    fn notify<'a>(
+        &'a self,
+        _: String,
+        _: CellId,
+        _: String,
+        _: CancellationToken,
+    ) -> NotificationFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn cell_closed(&self, _: &CellId) {}
+}
+
+#[tokio::test]
+async fn oversized_fs_input_and_result_reach_the_delegate_and_cell_intact() {
+    let provider = ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(
+        codex_utils_cargo_bin::cargo_bin("codex-code-mode-host").expect("host binary"),
+    );
+    let session = provider
+        .create_session()
+        .await
+        .expect("create remote session");
+    // NUL escapes expand to six JSON bytes and cross arbitrary chunk boundaries.
+    let source = format!(
+        r#"
+        const original = "begin" + "\0".repeat({MAX_FRAME_BYTES} / 6 + 1) + "🦀end";
+        const written = await fs.writeFile("large", original, {{flag: "wx"}});
+        const contents = await fs.readFile("large", "utf8");
+        text(written === undefined && contents === original);
+    "#
+    );
+    let actual = execute_to_terminal(
+        &session,
+        execute_request(&source),
+        Arc::new(FsRoundTripDelegate::default()),
+    )
+    .await;
+    assert!(
+        matches!(&actual, RuntimeResponse::Result { error_text: None, content_items, .. }
+        if content_items == &[FunctionCallOutputContentItem::InputText { text: "true".to_string() }]),
+        "{actual:?}"
+    );
+    session.shutdown().await.expect("shutdown remote session");
+}
+
 #[tokio::test]
 async fn oversized_delegate_payloads_fail_only_the_tool_call() {
     let provider = ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(

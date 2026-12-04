@@ -35,7 +35,6 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ApprovalMessages;
 use codex_protocol::openai_models::CodeModeToolMessages;
 use codex_protocol::openai_models::ConfigShellToolType;
@@ -80,7 +79,6 @@ use codex_utils_output_truncation::truncate_text;
 use core_test_support::apps_test_server::AppsTestServer;
 use core_test_support::apps_test_server::recorded_apps_tool_calls;
 use core_test_support::responses::ResponsesRequest;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_function_call;
@@ -172,8 +170,6 @@ fn direct_tool_settings_test() -> TestCodexBuilder {
         for model in &mut config.model_catalog.as_mut().expect("test models").models {
             model.tool_mode = Some(ToolMode::Direct);
             model.use_responses_lite = false;
-            model.apply_patch_tool_type =
-                (model.slug != MODEL_A).then_some(ApplyPatchToolType::Freeform);
         }
     })
 }
@@ -1416,11 +1412,9 @@ async fn mcp_confirmation_policy_follows_step_model_changes() -> Result<()> {
 async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
-    let call_id = "delayed-b-patch";
-    let file_name = "retained-model.txt";
-    let patch =
-        format!("*** Begin Patch\n*** Add File: {file_name}\n+written by B\n*** End Patch\n");
-    let (release_patch, patch_gate) = tokio::sync::oneshot::channel();
+    let call_id = "delayed-b-exec";
+    let command = r#"{"cmd":"echo executed-by-b","login":false}"#;
+    let (release_exec, exec_gate) = tokio::sync::oneshot::channel();
     let (streaming_server, _) = start_streaming_sse_server(vec![
         vec![StreamingSseChunk {
             gate: None,
@@ -1432,9 +1426,9 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
                 body: sse(vec![ev_response_created("resp-b"), pause_call("pause-b")]),
             },
             StreamingSseChunk {
-                gate: Some(patch_gate),
+                gate: Some(exec_gate),
                 body: sse(vec![
-                    ev_apply_patch_custom_tool_call(call_id, &patch),
+                    ev_function_call(call_id, "exec_command", command),
                     ev_completed("resp-b"),
                 ]),
             },
@@ -1456,9 +1450,9 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             for model in &mut config.model_catalog.as_mut().expect("models").models {
                 model.use_responses_lite = true;
                 model.shell_type = if model.slug == MODEL_B {
-                    ConfigShellToolType::Disabled
-                } else {
                     ConfigShellToolType::UnifiedExec
+                } else {
+                    ConfigShellToolType::Disabled
                 };
             }
             // Use the gated model response with the automatically selected executor.
@@ -1496,8 +1490,8 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
         },
     )
     .await?;
-    // B's response issues its patch after A is active, so dispatch must retain B's router.
-    release_patch.send(()).expect("release B's patch call");
+    // B's response issues its command after A is active, so dispatch must retain B's router.
+    release_exec.send(()).expect("release B's exec call");
     answer_paused_turn(&test.codex, &paused).await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
@@ -1527,17 +1521,13 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
                     .iter()
                     .rfind(|item| item["type"] == "additional_tools")
                     .expect("latest tool declaration");
-                ["apply_patch", "exec_command", "write_stdin"]
+                ["exec_command", "write_stdin"]
                     .into_iter()
                     .filter(|name| namespace_child_tool(declaration, "functions", name).is_some())
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>(),
-        vec![
-            vec!["exec_command", "write_stdin"],
-            vec!["apply_patch"],
-            vec!["exec_command", "write_stdin"]
-        ],
+        vec![vec![], vec!["exec_command", "write_stdin"], vec![],],
     );
     let metadata = requests
         .iter()
@@ -1554,7 +1544,7 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             .iter()
             .map(|metadata| {
                 metadata["tool_namespaces_info"]["functions"]["functions"]
-                    .get("apply_patch")
+                    .get("exec_command")
                     .is_some()
             })
             .collect::<Vec<_>>(),
@@ -1566,18 +1556,12 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             .expect("provider input")
             .iter()
             .any(|item| {
-                item["type"] == "custom_tool_call_output" && item["call_id"] == call_id
+                item["type"] == "function_call_output"
+                    && item["call_id"] == call_id
+                    && item["output"]
+                        .as_str()
+                        .is_some_and(|output| output.contains("executed-by-b"))
             })
-    );
-    assert_eq!(
-        test.fs()
-            .read_file_text(
-                &test.workspace_path_uri(file_name)?,
-                Default::default(),
-                /*sandbox*/ None,
-            )
-            .await?,
-        "written by B\n",
     );
     streaming_server.shutdown().await;
     Ok(())

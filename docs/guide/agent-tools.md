@@ -1,6 +1,29 @@
 # Agent tools and change review
 
-Helpers available to agents in wrapped sessions, and how captured changes behave.
+## Filesystem edits
+
+Agents edit files in JavaScript with the built-in `fs` promises subset.
+Paths are relative to the turn's working directory unless absolute. For
+example, the agent can read a setting, change it, and write it back:
+
+```js
+const old = await fs.readFile("settings.ini", "utf8");
+await fs.writeFile("settings.ini", old.replace("mode=off", "mode=manual"));
+```
+
+`readFile` returns the whole file as UTF-8 text. `writeFile` replaces
+the contents by default. Pass `{ flag: "wx" }` to create a file only if
+it doesn't exist. Use `copyFile` to copy bytes, including binary files,
+`rename` to move an entry, and `chmod` to set its mode. `mkdir` can
+create missing parents with `{ recursive: true }`. `rm` removes a file
+or link, and needs `{ recursive: true }` to remove a directory.
+
+`fs` needs no import. Mekugi does not ship an `apply_patch` tool or CLI.
+Filesystem calls use the session's permissions. A write through a symlink
+changes its target. Recursive removal does not follow links in the tree
+and can fail after removing some entries. See the
+[removal rules](../contracts/change-evidence.md#recursive-removal-authorization)
+for protected directories and approval outside local roots.
 
 ## Wrapped-session helpers
 
@@ -25,8 +48,6 @@ temporary storage; keep durable deliverables elsewhere. Use distinct names when
 agents work concurrently.
 
 ```sh
-mchanges amber1..amber3 --summary
-mchanges revert amber2
 mcat --number source.ts 10-20 40:60
 mfinspect source.ts
 ```
@@ -58,8 +79,42 @@ queries can exceed the shared 30-second deadline.
 
 ## Captured changes
 
-Captured edits are not a live Git diff. Named ignored files are included; unknown-target
-commands capture observed effects, possibly from other writers. Previews are
-provisional; missing evidence is labeled. Ignored untracked files require explicit named
-targets to be retained and reverted/reapplied. Revert merges later edits, may create conflicts, and
-is captured too. See [changes](../../mekugi-tui/modules/changehistory/SPEC.md) and [capture coverage](../contracts/change-evidence.md).
+Filesystem edits can produce change IDs even outside Git. To capture agent
+**shell** changes too, start the session at the root of a Git worktree.
+Starting in a subdirectory does not qualify. Later commands can change
+directories without changing the root being compared.
+
+For example, if the agent runs a formatter, Mekugi compares eligible files
+at launch and confirmed exit, including dirty and untracked files. Its
+private Git index leaves your staging area alone. An edit you make while
+the formatter runs can appear in the same record. A nonzero exit can
+still have a diff. A running command has no final diff, and a command
+that changes nothing gets no ID. Interactive user shell (`!`) does not
+produce its own records.
+
+Both sources exclude paths matched by workspace `.ignore` or `.gitignore`
+rules, even if tracked. Exclusion affects evidence, not what can change.
+An empty Saved Diff is not proof that the workspace is unchanged. Older
+patch and shell-observer records no longer appear in change history.
+
+Ask the agent to run `mchanges --list` to find IDs or `mchanges` to see
+its own composed diff. If `amber2` is the formatter run, for example,
+the agent can inspect it alongside other edits without changing any files.
+
+```sh
+mchanges amber1..amber3 --summary
+mchanges amber2 settings.ini
+mchanges amber1..amber3 --history
+```
+
+The summary lists net changes across the range. The second command shows
+only the recorded patch for that file. History shows each operation even
+when later edits cancel it out. Pass IDs to another agent in the session
+to review the same evidence without relying on the current working files.
+
+To undo just the formatter's change to that file, ask the agent to run
+`mchanges revert amber2 settings.ini`. To reapply the original change,
+use `mchanges apply amber2 settings.ini`. Both write to the workspace
+and record successful reversals. They require restorable evidence and
+stop on conflicts rather than overwriting later edits. See the
+[edit evidence contract](../contracts/change-evidence.md) for capture limits.

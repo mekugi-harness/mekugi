@@ -149,7 +149,6 @@ use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::protocol::FileChange;
 use codex_protocol::protocol::HasLegacyEvent;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::ItemCompletedEvent;
@@ -400,7 +399,6 @@ use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
-use codex_protocol::protocol::ApplyPatchApprovalRequestEvent;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::DeprecationNoticeEvent;
@@ -3652,6 +3650,58 @@ impl Session {
         )
     }
 
+    #[tracing::instrument(level = "debug", skip_all)]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "active turn checks and approval registration must remain atomic"
+    )]
+    pub(crate) async fn request_file_change_approval(
+        &self,
+        turn: &TurnContext,
+        call_id: &str,
+        reason: String,
+        cancellation: &CancellationToken,
+    ) -> ReviewDecision {
+        let approval_id = uuid::Uuid::new_v4().to_string();
+        let (sender, receiver) = oneshot::channel();
+        let _prompt = {
+            let active = self.active_turn.lock().await;
+            let Some(active) = active.as_ref() else {
+                return ReviewDecision::Abort;
+            };
+            let mut state = active.turn_state.lock().await;
+            state.insert_pending_approval(
+                approval_id.clone(),
+                sender,
+                crate::state::PendingApprovalKind::FileChange,
+                turn.sub_id.clone(),
+            );
+            state.track_approval_prompt(&self.tx_event, &turn.sub_id, &approval_id)
+        };
+        let _elicitation = self.services.elicitations.register();
+        let timing_owner = self.user_wait_timing_owner(turn, Some(call_id));
+        let _user_wait = self.start_user_wait_timing(turn, timing_owner.as_deref());
+        self.send_event(
+            turn,
+            EventMsg::ApplyPatchApprovalRequest(
+                codex_protocol::protocol::ApplyPatchApprovalRequestEvent {
+                    call_id: approval_id.clone(),
+                    turn_id: turn.sub_id.clone(),
+                    started_at_ms: now_unix_timestamp_ms(),
+                    changes: Default::default(),
+                    reason: Some(reason),
+                    grant_root: None,
+                },
+            ),
+        )
+        .await;
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => ReviewDecision::Abort,
+            decision = receiver => decision.unwrap_or(ReviewDecision::Abort),
+        }
+    }
+
     /// Emit an exec approval request event and await the user's decision.
     ///
     /// The request is keyed by `call_id` + `approval_id` so matching responses
@@ -3714,11 +3764,11 @@ impl Session {
                     let prev = ts.insert_pending_approval(
                         effective_approval_id.clone(),
                         tx_approve,
-                        kind,
+                        crate::state::PendingApprovalKind::Command(kind),
                         turn_context.sub_id.clone(),
                     );
                     let prompt = network_approval_context.as_ref().map(|_| {
-                        ts.track_network_prompt(
+                        ts.track_approval_prompt(
                             &self.tx_event,
                             &turn_context.sub_id,
                             &effective_approval_id,
@@ -3783,61 +3833,6 @@ impl Session {
             additional_permissions,
             available_decisions: Some(available_decisions),
             parsed_cmd,
-        });
-        let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
-        self.send_event(turn_context, event).await;
-        let decision = rx_approve.await.unwrap_or(ReviewDecision::Abort);
-        if let Some(approval) = ItemApproval::from_review_decision(&decision) {
-            self.record_item_approval(&turn_context.sub_id, item_id, approval)
-                .await;
-        }
-        decision
-    }
-
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "active turn checks and turn state updates must remain atomic"
-    )]
-    pub async fn request_patch_approval(
-        &self,
-        turn_context: &TurnContext,
-        call_id: String,
-        changes: HashMap<PathBuf, FileChange>,
-        reason: Option<String>,
-        grant_root: Option<PathBuf>,
-    ) -> ReviewDecision {
-        let user_wait_owner = self.user_wait_timing_owner(turn_context, Some(&call_id));
-        let _elicitation = self.services.elicitations.register();
-        // Add the tx_approve callback to the map before sending the request.
-        let (tx_approve, rx_approve) = oneshot::channel();
-        let item_id = call_id.clone();
-        let approval_id = call_id.clone();
-        let prev_entry = {
-            let mut active = self.active_turn.lock().await;
-            match active.as_mut() {
-                Some(at) => {
-                    let mut ts = at.turn_state.lock().await;
-                    ts.insert_pending_approval(
-                        approval_id.clone(),
-                        tx_approve,
-                        ExecApprovalKind::Command,
-                        turn_context.sub_id.clone(),
-                    )
-                }
-                None => None,
-            }
-        };
-        if prev_entry.is_some() {
-            warn!("Overwriting existing pending approval for call_id: {approval_id}");
-        }
-
-        let event = EventMsg::ApplyPatchApprovalRequest(ApplyPatchApprovalRequestEvent {
-            call_id,
-            turn_id: turn_context.sub_id.clone(),
-            started_at_ms: now_unix_timestamp_ms(),
-            changes,
-            reason,
-            grant_root,
         });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;

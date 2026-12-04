@@ -94,47 +94,24 @@ func expandReasoningShortcuts(args []string) []string {
 	return result
 }
 
-const userBashEnvEnvironment = "MEKUGI_USER_BASH_ENV"
-const frontendBashEnvMarker = "# Mekugi frontend shell startup\n"
-
-// withoutInheritedFrontend removes invocation-owned shell state and restores
-// the user's startup file before launching a child process.
+// Strip invocation-owned thread and guard state before launching a child.
 func withoutInheritedFrontend(environment []string) []string {
 	values := map[string]string{}
 	for _, entry := range environment {
 		key, value, _ := strings.Cut(entry, "=")
 		values[key] = value
 	}
-	frontendDirectory := ""
-	if path := values["BASH_ENV"]; filepath.Base(path) == "frontend-bash-env" {
-		if body, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(body), frontendBashEnvMarker) {
-			frontendDirectory = filepath.Dir(path)
-		}
-	}
 	vcsGuard, sudoGuard := values["CODEX_SHELL_GUARD_VCS_DIR"], values["CODEX_SHELL_GUARD_SUDO_DIR"]
 	result := make([]string, 0, len(environment))
 	for _, entry := range environment {
 		key, value, _ := strings.Cut(entry, "=")
-		if slices.Contains([]string{"CODEX_THREAD_ID", userBashEnvEnvironment, "MEKUGI_EXEC_TRACK", "MEKUGI_SH_TRACKER", "CODEX_SHELL_GUARD_SOCKET", "CODEX_SHELL_GUARD_VCS_DIR", "CODEX_SHELL_GUARD_SUDO_DIR"}, key) {
+		if slices.Contains([]string{"CODEX_THREAD_ID", "CODEX_SHELL_GUARD_SOCKET", "CODEX_SHELL_GUARD_VCS_DIR", "CODEX_SHELL_GUARD_SUDO_DIR"}, key) {
 			continue
 		}
-		if key == "BASH_ENV" && frontendDirectory != "" {
-			if previous := values[userBashEnvEnvironment]; previous != "" {
-				result = append(result, "BASH_ENV="+previous)
-			}
-			continue
-		}
-		if key == "PATH" && (frontendDirectory != "" || vcsGuard != "" || sudoGuard != "") {
+		if key == "PATH" && (vcsGuard != "" || sudoGuard != "") {
 			paths := filepath.SplitList(value)
 			paths = slices.DeleteFunc(paths, func(path string) bool {
-				if path != "" && (path == vcsGuard || path == sudoGuard) {
-					return true
-				}
-				if frontendDirectory == "" {
-					return false
-				}
-				relative, err := filepath.Rel(frontendDirectory, path)
-				return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+				return path != "" && (path == vcsGuard || path == sudoGuard)
 			})
 			entry = "PATH=" + strings.Join(paths, string(os.PathListSeparator))
 		}

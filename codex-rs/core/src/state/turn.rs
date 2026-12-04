@@ -126,24 +126,37 @@ pub(crate) struct TurnState {
     pub(crate) last_known_step_context: Option<Arc<StepContext>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingApprovalKind {
+    Command(codex_protocol::approvals::ExecApprovalKind),
+    FileChange,
+}
+
 pub(crate) struct PendingApproval {
     pub(crate) sender: oneshot::Sender<ReviewDecision>,
-    pub(crate) kind: codex_protocol::approvals::ExecApprovalKind,
+    pub(crate) kind: PendingApprovalKind,
     // A yielded cell can emit a prompt for its original turn while a later turn services it.
     pub(crate) turn_id: String,
 }
 
 impl PendingApproval {
     pub(crate) fn validate(&self, decision: ReviewDecision) -> ReviewDecision {
-        if self.kind == codex_protocol::approvals::ExecApprovalKind::HumanCommand
-            && !matches!(
-                decision,
-                ReviewDecision::Approved | ReviewDecision::Denied { .. } | ReviewDecision::Abort
-            )
-        {
-            ReviewDecision::denied("Managed command policy requires a one-time human approval.")
-        } else {
-            decision
+        if matches!(
+            decision,
+            ReviewDecision::Approved | ReviewDecision::Denied { .. } | ReviewDecision::Abort
+        ) {
+            return decision;
+        }
+        match self.kind {
+            PendingApprovalKind::Command(
+                codex_protocol::approvals::ExecApprovalKind::HumanCommand,
+            ) => {
+                ReviewDecision::denied("Managed command policy requires a one-time human approval.")
+            }
+            PendingApprovalKind::FileChange => {
+                ReviewDecision::denied("Directory removal requires a one-time approval.")
+            }
+            PendingApprovalKind::Command(_) => decision,
         }
     }
 }
@@ -166,14 +179,14 @@ pub(crate) struct PendingRequestPermissions {
 type PendingApprovals = SyncMutex<HashMap<String, PendingApproval>>;
 
 /// The originating turn and its unique prompt ID stay valid even if the active turn changes.
-pub(crate) struct NetworkApprovalPrompt<'a> {
+pub(crate) struct ApprovalPromptGuard<'a> {
     approvals: Weak<PendingApprovals>,
     events: &'a async_channel::Sender<Event>,
     turn_id: &'a str,
     approval_id: &'a str,
 }
 
-impl Drop for NetworkApprovalPrompt<'_> {
+impl Drop for ApprovalPromptGuard<'_> {
     fn drop(&mut self) {
         if let Some(approvals) = self.approvals.upgrade() {
             approvals
@@ -184,7 +197,7 @@ impl Drop for NetworkApprovalPrompt<'_> {
         // The session channel is unbounded. Enqueue resolution before a same-host waiter can prompt.
         let _ = self.events.try_send(Event {
             id: self.turn_id.to_owned(),
-            msg: EventMsg::NetworkApprovalResolved {
+            msg: EventMsg::ApprovalPromptResolved {
                 approval_id: self.approval_id.to_owned(),
             },
         });
@@ -192,13 +205,13 @@ impl Drop for NetworkApprovalPrompt<'_> {
 }
 
 impl TurnState {
-    pub(crate) fn track_network_prompt<'a>(
+    pub(crate) fn track_approval_prompt<'a>(
         &self,
         events: &'a async_channel::Sender<Event>,
         turn_id: &'a str,
         approval_id: &'a str,
-    ) -> NetworkApprovalPrompt<'a> {
-        NetworkApprovalPrompt {
+    ) -> ApprovalPromptGuard<'a> {
+        ApprovalPromptGuard {
             approvals: Arc::downgrade(&self.pending_approvals),
             events,
             turn_id,
@@ -210,7 +223,7 @@ impl TurnState {
         &mut self,
         key: String,
         tx: oneshot::Sender<ReviewDecision>,
-        kind: codex_protocol::approvals::ExecApprovalKind,
+        kind: PendingApprovalKind,
         turn_id: String,
     ) -> Option<PendingApproval> {
         self.pending_approvals

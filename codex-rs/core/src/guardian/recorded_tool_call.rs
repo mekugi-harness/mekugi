@@ -25,8 +25,6 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::handlers::PreparedPermissionRequest;
 use crate::tools::handlers::ToolEnvironmentArgs;
-use crate::tools::handlers::apply_patch::prepare_intercepted_patch;
-use crate::tools::handlers::apply_patch::prepare_patch_request;
 use crate::tools::handlers::parse_arguments;
 use crate::tools::handlers::resolve_tool_environment;
 use crate::tools::handlers::selected_executor;
@@ -57,22 +55,9 @@ pub(crate) async fn review_tool_call(
             matches!(name.as_str(), "exec_command" | "request_permissions")
                 && ToolName::new(namespace.clone(), name).is_default_namespace()
         }
-        ResponseItem::CustomToolCall {
-            call_id,
-            name,
-            namespace,
-            status,
-            ..
-        } if name == "apply_patch"
-            && ToolName::new(namespace.clone(), name).is_default_namespace()
-            && !call_id.trim().is_empty()
-            && matches!(status.as_deref(), None | Some("completed")) =>
-        {
-            true
-        }
         _ => {
             return Err(CodexErr::InvalidRequest(
-                "expected a completed plaintext exec_command, apply_patch, request_permissions, or MCP call with a nonempty call ID".into(),
+                "expected a completed plaintext exec_command, request_permissions, or MCP call with a nonempty call ID".into(),
             ));
         }
     };
@@ -100,8 +85,7 @@ pub(crate) async fn review_tool_call(
             .map_err(tool_error)?
             .ok_or_else(|| {
                 CodexErr::InvalidRequest(
-                    "expected an exec_command, apply_patch, request_permissions, or MCP call"
-                        .into(),
+                    "expected an exec_command, request_permissions, or MCP call".into(),
                 )
             })?;
         let tool = step
@@ -123,7 +107,6 @@ pub(crate) async fn review_tool_call(
             turn: Arc::clone(&step.turn),
             step_context: Arc::clone(&step),
             cancellation_token: cancellation.clone(),
-            tracker: Default::default(),
             call_id: parsed_call.call_id,
             tool_name: parsed_call.tool_name,
             source,
@@ -168,34 +151,9 @@ pub(crate) async fn review_tool_call(
                         ExecCommandLifetime::OneShot
                     };
                     let prepared = parsed.prepare(lifetime).map_err(tool_error)?;
-                    let fs = prepared.turn_environment.environment().get_filesystem();
-                    if let Some(patch) = prepare_intercepted_patch(
-                        &prepared.resolved.command,
-                        &prepared.cwd,
-                        fs.as_ref(),
-                        &prepared.turn_environment,
-                        step,
-                    )
-                    .await
-                    .map_err(tool_error)?
-                    {
-                        let action = patch.approval_action(&invocation.call_id);
-                        (Some(patch.exec_approval_requirement), action)
-                    } else {
-                        let requirement = prepared.approval_requirement(session, step).await;
-                        let action = prepared.approval_action(&invocation.call_id, &requirement);
-                        (Some(requirement), action)
-                    }
-                }
-                ("apply_patch", ToolPayload::Custom { input }) => {
-                    let environment =
-                        selected_executor(&invocation.environments, &step.environments)
-                            .map_err(tool_error)?;
-                    let prepared = prepare_patch_request(input, environment, step)
-                        .await
-                        .map_err(tool_error)?;
-                    let action = prepared.approval_action(&invocation.call_id);
-                    (Some(prepared.exec_approval_requirement), action)
+                    let requirement = prepared.approval_requirement(session, step).await;
+                    let action = prepared.approval_action(&invocation.call_id, &requirement);
+                    (Some(requirement), action)
                 }
                 ("request_permissions", ToolPayload::Function { arguments }) => {
                     let environment =

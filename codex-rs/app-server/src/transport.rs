@@ -174,7 +174,6 @@ async fn send_message_to_connection(
             if matches!(
                 &envelope.notification,
                 ServerNotification::ThreadSearchPartial(_)
-                    | ServerNotification::CommandExecutionChangesUpdated(_)
             )
     );
     let queued_message = QueuedOutgoingMessage {

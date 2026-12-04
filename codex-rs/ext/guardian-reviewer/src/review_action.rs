@@ -22,10 +22,10 @@ impl From<GuardianApprovalRequest> for ReviewAction {
             // Stdin's display target is the launch; freshness belongs to this write.
             GuardianApprovalRequest::WriteStdin { approval_id, .. } => Some(approval_id.clone()),
             GuardianApprovalRequest::ExecCommand { .. }
-            | GuardianApprovalRequest::ApplyPatch { .. }
             | GuardianApprovalRequest::NetworkAccess { .. }
             | GuardianApprovalRequest::McpToolCall { .. }
             | GuardianApprovalRequest::RequestPermissions { .. }
+            | GuardianApprovalRequest::ExternalTreeRemoval { .. }
             | GuardianApprovalRequest::NativeToolCall { .. } => {
                 guardian_request_target_item_id(&request).map(str::to_owned)
             }

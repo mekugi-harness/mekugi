@@ -1,7 +1,13 @@
 mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
+mod fs_call;
+mod fs_review;
+mod live_preview;
 mod output;
+mod preview_diff;
+mod preview_fs;
+mod preview_source;
 mod response_adapter;
 mod telemetry;
 mod tool_definitions;
@@ -40,8 +46,6 @@ use crate::session::turn_context::TurnContext;
 use crate::tools::ExecutedToolCalls;
 use crate::tools::call_trace;
 use crate::tools::context::FunctionToolOutput;
-use crate::tools::context::SharedTurnDiffTracker;
-use crate::tools::context::ToolChangeNotice;
 use crate::tools::context::ToolPayload;
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::ToolCall;
@@ -58,6 +62,7 @@ use delegate::CodeModeCellDelegate;
 use delegate::CodeModeDispatchBroker;
 use delegate::CodeModeDispatchWorker;
 pub(crate) use execute_handler::CodeModeExecuteHandler;
+pub(crate) use live_preview::LiveFsPreview;
 use output::CodeModeToolOutput;
 use response_adapter::into_function_call_output_content_items;
 pub(crate) use tool_definitions::prepare_code_mode_tool_definitions;
@@ -241,10 +246,6 @@ impl CodeModeService {
         self.dispatch_broker.close_cell(cell_id);
     }
 
-    pub(crate) fn take_cell_change_notices(&self, cell_id: &CellId) -> Vec<ToolChangeNotice> {
-        self.dispatch_broker.take_cell_change_notices(cell_id)
-    }
-
     pub(crate) fn has_active_cells(&self) -> bool {
         !self.dispatch_broker.active_cell_ids().is_empty()
     }
@@ -253,7 +254,6 @@ impl CodeModeService {
         &self,
         session: &Arc<Session>,
         step_context: Arc<StepContext>,
-        tracker: SharedTurnDiffTracker,
     ) -> Option<CodeModeDispatchWorker> {
         if !step_context.tool_router.requires_code_mode_worker() {
             return None;
@@ -261,7 +261,7 @@ impl CodeModeService {
 
         Some(
             self.dispatch_broker
-                .start_turn_worker(Arc::clone(session), step_context, tracker),
+                .start_turn_worker(Arc::clone(session), step_context),
         )
     }
 
@@ -330,7 +330,6 @@ fn handle_runtime_response(
     wall_time: Duration,
     experimental_show_cell_overhead: bool,
     truncated_output_dir: Option<&Path>,
-    change_notices: &[ToolChangeNotice],
 ) -> CodeModeToolOutput {
     let script_status = format_script_status(&response);
     let supports_original = can_request_original_image_detail(model_info);
@@ -358,10 +357,6 @@ fn handle_runtime_response(
         }
         content_items =
             truncate_code_mode_result(content_items, max_output_tokens, truncated_output_dir);
-    }
-    let notice_text = ToolChangeNotice::format_many(change_notices);
-    if !notice_text.is_empty() {
-        content_items.push(FunctionCallOutputContentItem::InputText { text: notice_text });
     }
     CodeModeToolOutput::new(
         FunctionToolOutput::from_content(content_items, Some(success)),
@@ -411,9 +406,7 @@ fn submit_nested_tool(
     call_id: String,
     cancellation_token: CancellationToken,
 ) -> Result<
-    impl std::future::Future<Output = Result<(Option<ToolChangeNotice>, JsonValue), FunctionCallError>>
-    + Send
-    + 'static,
+    impl std::future::Future<Output = Result<JsonValue, FunctionCallError>> + Send + 'static,
     FunctionCallError,
 > {
     let dispatch_started = std::time::Instant::now();
@@ -490,8 +483,7 @@ fn submit_nested_tool(
     );
     Ok(async move {
         let output = result.await?;
-        let change_notice = output.change_notice();
-        Ok((change_notice, output.code_mode_result()))
+        Ok(output.code_mode_result())
     })
 }
 
@@ -550,7 +542,6 @@ mod tests {
     use crate::tools::context::ToolPayload;
     use crate::tools::registry::ToolRegistry;
     use crate::tools::router::ToolRouter;
-    use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_code_mode::CodeModeToolKind;
     use codex_protocol::models::FunctionCallOutputContentItem;
     use codex_protocol::openai_models::ToolMode;
@@ -573,13 +564,11 @@ mod tests {
             &[],
         ));
         let step_context = step_context.with_tool_router_for_test(router);
-        let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
 
-        let worker =
-            session
-                .services
-                .code_mode_service
-                .start_turn_worker(&session, step_context, tracker);
+        let worker = session
+            .services
+            .code_mode_service
+            .start_turn_worker(&session, step_context);
 
         assert!(worker.is_some());
     }

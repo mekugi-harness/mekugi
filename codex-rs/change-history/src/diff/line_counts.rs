@@ -114,25 +114,20 @@ pub struct LineCountQuery<'a> {
 
 impl LineCountQuery<'_> {
     fn endpoint(&mut self, state: &FileState) -> Option<Endpoint> {
-        let FileState::Present {
-            blob_hash,
-            byte_len,
-            ..
-        } = state
-        else {
-            return Some(Endpoint::Missing);
+        let Some((blob_hash, byte_len, _)) = state.blob() else {
+            return matches!(state, FileState::Missing).then_some(Endpoint::Missing);
         };
         let observation = match self.blobs.get(blob_hash) {
             Some(observation) => *observation,
             None => {
                 let observation = BlobObservation::read(self.store, blob_hash);
-                self.blobs.insert(blob_hash.clone(), observation);
+                self.blobs.insert(blob_hash.to_string(), observation);
                 observation
             }
         }?;
         // Every record must agree with the observed size, even for a shared hash.
-        (observation.byte_len == *byte_len).then(|| Endpoint::Blob {
-            hash: blob_hash.clone(),
+        (observation.byte_len == byte_len).then(|| Endpoint::Blob {
+            hash: blob_hash.to_owned(),
             fingerprint: observation.fingerprint,
         })
     }
@@ -145,6 +140,19 @@ impl LineCountQuery<'_> {
         after: &FileState,
         purpose: Inspect,
     ) -> Result<PairStats, ChangeHistoryError> {
+        // Typed binary, unknown and mode-only transitions have no text hunks.
+        // These metadata queries do not need to open or hash multi-GiB blobs.
+        if before.is_binary()
+            || after.is_binary()
+            || matches!(before, FileState::Unknown)
+            || matches!(after, FileState::Unknown)
+            || before.content_hash() == after.content_hash()
+        {
+            return Ok(PairStats::Counted {
+                added: 0,
+                removed: 0,
+            });
+        }
         // A deleted or replaced blob must still go through the store's normal
         // missing/corrupt evidence checks even if its counts were cached.
         let key = self
@@ -204,7 +212,8 @@ impl LineCountQuery<'_> {
         );
         let mut totals = WorkspaceLineTotals {
             files: files.iter().filter(|group| group.has_change()).count(),
-            incomplete: files.iter().any(|group| !group.coverage_notes.is_empty()),
+            incomplete: records.iter().any(|record| record.incomplete.is_some())
+                || files.iter().any(|group| !group.coverage_notes.is_empty()),
             ..Default::default()
         };
         if !totals.incomplete {
@@ -240,16 +249,21 @@ impl LineCountQuery<'_> {
             .iter()
             .map(|r| (&r.id, &r.metadata.workspace_root))
             .collect();
-        let files = fold_transitions(records, &[], CompositionMode::StrictRead, |record, file| {
-            let stats = self.inspect(
-                &record.id,
-                &file.before,
-                &record.id,
-                &file.after,
-                Inspect::TextOnly,
-            )?;
-            Ok((!matches!(stats, PairStats::Binary)).then_some((&file.before, &file.after)))
-        })?;
+        let files = fold_transitions(
+            records,
+            &[],
+            &mut CompositionMode::StrictRead,
+            |record, file| {
+                let stats = self.inspect(
+                    &record.id,
+                    &file.before,
+                    &record.id,
+                    &file.after,
+                    Inspect::TextOnly,
+                )?;
+                Ok((!matches!(stats, PairStats::Binary)).then_some((&file.before, &file.after)))
+            },
+        )?;
         let (mut files_changed, mut added, mut removed) = (0, 0, 0);
         for file in files {
             if !file.has_change() {

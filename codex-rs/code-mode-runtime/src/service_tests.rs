@@ -1698,6 +1698,7 @@ async fn global_scope_contains_only_allowed_items() {
         "escape",
         "exit",
         "eval",
+        "fs",
         "generatedImage",
         "globalThis",
         "image",
@@ -1722,6 +1723,57 @@ async fn global_scope_contains_only_allowed_items() {
             "unexpected global {global} in {globals:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn fs_invalid_arguments_reject_without_invoking_a_tool() {
+    let response = execute(
+        &InProcessCodeModeSession::new(),
+        ExecuteRequest {
+            source: r#"
+const invalidCalls = [
+  [() => fs.readFile(null, "utf8"), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.readFile("file", "hex"), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "append", {flag: "a"}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", 12), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.rename("file", "bad\0name"), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.copyFile("src", "dest", 1), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.rm("dir", {recursive: 1}), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.mkdir("dir", {recursive: null}), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.chmod("file", "0o644"), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.chmod("file", 2 ** 32), "ERR_OUT_OF_RANGE"],
+];
+for (const [invoke, code] of invalidCalls) {
+  const result = invoke();
+  if (!(result instanceof Promise)) throw new Error("expected a promise");
+  try { await result; } catch (err) {
+    if (err instanceof Error && err.code === code) continue;
+    throw err;
+  }
+  throw new Error("invalid arguments succeeded");
+}
+text([Object.keys(tools), ALL_TOOLS]);
+"#
+            .to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        content_items,
+        error_text: None,
+        ..
+    } = response
+    else {
+        panic!("filesystem argument validation failed: {response:?}");
+    };
+    assert_eq!(
+        content_items,
+        vec![FunctionCallOutputContentItem::InputText {
+            text: "[[],[]]".into()
+        }]
+    );
 }
 
 #[tokio::test]

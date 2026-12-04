@@ -16,7 +16,6 @@ use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelVisibility;
@@ -34,7 +33,6 @@ use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_protocol::user_input::UserInput;
 use core_test_support::TempDirExt;
-use core_test_support::responses::ev_apply_patch_custom_tool_call;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -465,8 +463,8 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
             },
         },
     });
-    let patch_call_id = "auto-review-patch-call";
-    let patch = "*** Begin Patch\n*** Add File: auto-review-model-override.txt\n+exercise Guardian model selection\n*** End Patch\n";
+    let command_call_id = "auto-review-command-call";
+    let command = "echo exercise-guardian-model-selection";
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -481,7 +479,11 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
             ]),
             sse(vec![
                 ev_response_created("resp-parent-2"),
-                ev_apply_patch_custom_tool_call(patch_call_id, patch),
+                ev_function_call(
+                    command_call_id,
+                    "exec_command",
+                    &json!({ "cmd": command }).to_string(),
+                ),
                 ev_completed("resp-parent-2"),
             ]),
             sse(vec![
@@ -492,7 +494,7 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
                         "risk_level": "low",
                         "user_authorization": "high",
                         "outcome": "allow",
-                        "rationale": "The patch only exercises Guardian model selection.",
+                        "rationale": "The command only exercises Guardian model selection.",
                     })
                     .to_string(),
                 ),
@@ -616,10 +618,10 @@ async fn remote_model_override_uses_catalog_model_for_strict_auto_review() -> Re
         .requests()
         .into_iter()
         .find(|request| {
-            request.body_contains_text("auto-review-model-override.txt")
+            request.body_contains_text(command)
                 && request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian"
         })
-        .expect("expected Guardian request for apply_patch");
+        .expect("expected Guardian request for exec_command");
     assert_eq!(
         guardian_request.body_json()["model"].as_str(),
         Some(review_model)
@@ -672,7 +674,7 @@ fn remote_model_with_auto_review_override(slug: &str, review_model: &str) -> Mod
         support_verbosity: false,
         default_verbosity: None,
         availability_nux: None,
-        apply_patch_tool_type: Some(ApplyPatchToolType::Freeform),
+        apply_patch_tool_type: None,
         web_search_tool_type: Default::default(),
         truncation_policy: TruncationPolicyConfig::bytes(/*limit*/ 10_000),
         supports_image_detail_original: false,

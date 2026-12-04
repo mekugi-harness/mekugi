@@ -315,31 +315,6 @@ func TestDirectNativeIssue114LivePreviewCompletionAndShellChanges(t *testing.T) 
 		t.Fatal("expired live preview was reopened when another edit for the same caller was active")
 	}
 
-	// TUI handles item/commandExecution/changesUpdated shell-write samples and settles on completion.
-	f.notify("item/commandExecution/changesUpdated", `{
-		"threadId":"thr-main","turnId":"turn-live","itemId":"cmd-edit","source":"command",
-		"changes":[{"path":"notes.txt","kind":{"type":"update"},"diff":"@@ -1 +1 @@\n-old\n+new\n"}]
-	}`)
-	ev = f.await(func(ev sessionapi.NativeEvent) bool {
-		for _, edit := range ev.Frame.Live {
-			if edit.ID == "shell:cmd-edit" && edit.Tool == "Shell" && !edit.Complete {
-				return true
-			}
-		}
-		return false
-	})
-	f.notify("item/completed", `{
-		"threadId":"thr-main","turnId":"turn-live",
-		"item":{"id":"cmd-edit","type":"commandExecution","command":"echo new > notes.txt","status":"completed","exitCode":0}
-	}`)
-	_ = f.await(func(ev sessionapi.NativeEvent) bool {
-		for _, edit := range ev.Frame.Live {
-			if edit.ID == "shell:cmd-edit" && edit.Complete {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 func TestDirectNativeIssue114StatusNonBlockingAndExpansionSettle(t *testing.T) {

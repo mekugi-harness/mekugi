@@ -227,7 +227,7 @@ async fn adds_weighted_initial_and_threshold_reminders(
 async fn invalid_provider_rollout_budget_units_fail_without_retry() -> Result<()> {
     use codex_history::RolloutItem;
     use codex_protocol::models::ResponseItem;
-    use core_test_support::responses::ev_apply_patch_custom_tool_call;
+    use core_test_support::responses::ev_exec_command_call;
 
     skip_if_no_network!(Ok(()));
 
@@ -238,10 +238,7 @@ async fn invalid_provider_rollout_budget_units_fail_without_retry() -> Result<()
         &server,
         vec![sse(vec![
             ev_response_created("invalid-units"),
-            ev_apply_patch_custom_tool_call(
-                "unbilled-patch",
-                "*** Begin Patch\n*** Add File: unbilled-tool-ran\n+unexpected\n*** End Patch",
-            ),
+            ev_exec_command_call("unbilled-write", "echo unexpected > unbilled-tool-ran"),
             completed,
         ])],
     )
@@ -287,8 +284,8 @@ async fn invalid_provider_rollout_budget_units_fail_without_retry() -> Result<()
     let history = test.codex.load_history(/*include_archived*/ false).await?;
     assert!(!history.items.iter().any(|item| matches!(item,
         RolloutItem::ResponseItem(envelope) if matches!(&envelope.item,
-            ResponseItem::CustomToolCall { call_id, .. }
-            | ResponseItem::CustomToolCallOutput { call_id, .. } if call_id == "unbilled-patch"
+            ResponseItem::FunctionCall { call_id, .. }
+            | ResponseItem::FunctionCallOutput { call_id: Some(call_id), .. } if call_id == "unbilled-write"
         )
     )));
 

@@ -20,9 +20,9 @@ use tonic::codegen::http::Response;
 use tower::service_fn;
 use tower::util::BoxCloneSyncService;
 
-use super::super::GrpcClient;
 use super::super::MAX_IN_FLIGHT_COMPLETIONS;
 use super::super::state::SessionState;
+use super::super::transport::GrpcTransport;
 use super::super::transport::SharedTransport;
 use super::super::wait_for_watch;
 use super::SessionInner;
@@ -31,18 +31,19 @@ use super::SessionInner;
 async fn missing_invocation_completion_racing_cancellation_preserves_session() {
     let cancellation = CancellationToken::new();
     let completion_cancellation = cancellation.clone();
-    let client = GrpcClient::new(BoxCloneSyncService::new(service_fn(move |_request| {
+    let client = BoxCloneSyncService::new(service_fn(move |_request| {
         // Cancel after the biased select has polled cancellation, before the RPC fails.
         completion_cancellation.cancel();
         async { Ok(tonic::Status::not_found("unknown code-mode tool invocation").into_http()) }
-    })));
-    let session = session(client);
+    }));
+    let session = session(client).await;
 
     session
         .complete_tool_call(
             "invocation".to_string(),
             cancellation,
             Ok(serde_json::Value::Null),
+            /*read_file*/ false,
         )
         .await;
 
@@ -51,10 +52,10 @@ async fn missing_invocation_completion_racing_cancellation_preserves_session() {
 
 #[tokio::test]
 async fn tool_call_heartbeats_do_not_enter_callback_admission() {
-    let client = GrpcClient::new(BoxCloneSyncService::new(service_fn(|_request| async {
+    let client = BoxCloneSyncService::new(service_fn(|_request| async {
         panic!("heartbeat must not send an RPC");
-    })));
-    let session = session(client);
+    }));
+    let session = session(client).await;
     let heartbeat = grpc::ToolCall {
         session_id: session.id.clone(),
         heartbeat: Some(grpc::StreamHeartbeat {}),
@@ -70,15 +71,16 @@ async fn tool_call_heartbeats_do_not_enter_callback_admission() {
     );
 }
 
-fn session(client: GrpcClient) -> Arc<SessionInner> {
-    let client = Arc::new(client);
+async fn session(service: GrpcTransport) -> Arc<SessionInner> {
+    let transport = Arc::new(SharedTransport::with_transport(service));
+    let connection = transport.connection().await.unwrap();
     Arc::new(SessionInner {
         catalog: None,
         id: "session".to_string(),
         output_truncation: CodeModeOutputTruncation::Client,
         route: None,
         runtime: tokio::runtime::Handle::current(),
-        state: Mutex::new(SessionState::with_client(Arc::clone(&client))),
+        state: Mutex::new(SessionState::with_connection(connection)),
         wait_slots: Mutex::new(HashMap::new()),
         observations: super::deadline::Observations::default(),
         shutdown_requested: AtomicBool::new(/*v*/ false),
@@ -86,16 +88,16 @@ fn session(client: GrpcClient) -> Arc<SessionInner> {
         stopped: CancellationToken::new(),
         stream_tasks: TaskTracker::new(),
         completion_permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT_COMPLETIONS)),
-        _transport: Arc::new(SharedTransport::Connected(client)),
+        _transport: transport,
     })
 }
 
 #[tokio::test]
 async fn cancelled_completion_does_not_wait_for_delivery_capacity() {
-    let client = GrpcClient::new(BoxCloneSyncService::new(service_fn(|_request| async {
+    let client = BoxCloneSyncService::new(service_fn(|_request| async {
         Ok(tonic::Status::internal("a queued completion must not send an RPC").into_http())
-    })));
-    let session = session(client);
+    }));
+    let session = session(client).await;
     let _capacity = session
         .completion_permits
         .acquire_many(MAX_IN_FLIGHT_COMPLETIONS as u32)
@@ -106,6 +108,7 @@ async fn cancelled_completion_does_not_wait_for_delivery_capacity() {
         "queued".to_string(),
         cancellation.clone(),
         Ok(serde_json::Value::Null),
+        /*read_file*/ false,
     );
     tokio::pin!(completion);
     assert!(futures::poll!(completion.as_mut()).is_pending());
@@ -121,7 +124,7 @@ async fn shutdown_is_ordered_with_session_failure() {
     let finish_close = Arc::new(Notify::new());
     let started = Arc::clone(&close_started);
     let finish = Arc::clone(&finish_close);
-    let client = GrpcClient::new(BoxCloneSyncService::new(service_fn(move |_request| {
+    let client = BoxCloneSyncService::new(service_fn(move |_request| {
         let started = Arc::clone(&started);
         let finish = Arc::clone(&finish);
         async move {
@@ -134,8 +137,8 @@ async fn shutdown_is_ordered_with_session_failure() {
                 .body(Body::new(Full::new(Bytes::from_static(b"\0\0\0\0\0"))))
                 .expect("close response"))
         }
-    })));
-    let closing = session(client.clone());
+    }));
+    let closing = session(client.clone()).await;
     let result = closing.request_shutdown();
     tokio::time::timeout(Duration::from_secs(5), close_started.notified())
         .await
@@ -149,7 +152,7 @@ async fn shutdown_is_ordered_with_session_failure() {
     assert_eq!(wait_for_watch(result).await, Ok(()));
 
     // If failure wins first, shutdown observes a closed session and skips the RPC.
-    let failed = session(client);
+    let failed = session(client).await;
     failed.fail("earlier callback failure".to_string());
     assert!(failed.stopped.is_cancelled());
     assert_eq!(wait_for_watch(failed.request_shutdown()).await, Ok(()));

@@ -129,48 +129,6 @@ impl ExecRequest {
         self.launch.program_and_args()
     }
 
-    /// Command for the Linux write observer to exec, preserving the sandbox
-    /// launcher's argv[0] independently of the executable path.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn observer_command(
-        &self,
-        self_exe: &std::path::Path,
-    ) -> Option<std::borrow::Cow<'_, [String]>> {
-        // The observer protocol takes UTF-8 argv. Never replace an exact
-        // non-UTF-8 native executable with the lossy display path.
-        if self.launch.native_program.is_some() {
-            return None;
-        }
-        let command = self.launch.command.as_slice();
-        let Some(arg0) = self
-            .launch
-            .arg0
-            .as_ref()
-            .filter(|arg0| command.first() != Some(arg0))
-        else {
-            return Some(std::borrow::Cow::Borrowed(command));
-        };
-        let mut argv = Vec::with_capacity(command.len() + 3);
-        argv.extend([
-            self_exe.to_str()?.to_owned(),
-            codex_exec_server::CODEX_ARG0_EXEC_HELPER_ARG1.to_owned(),
-            arg0.clone(),
-        ]);
-        argv.extend_from_slice(command);
-        Some(std::borrow::Cow::Owned(argv))
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(crate) fn wrap_outer_command(
-        &mut self,
-        argv: Vec<String>,
-        extra_env: Vec<(String, String)>,
-    ) {
-        self.launch.arg0 = None;
-        self.launch.command = argv;
-        self.launch.env.extend(extra_env);
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         command: Vec<String>,

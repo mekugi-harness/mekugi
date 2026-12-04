@@ -78,12 +78,12 @@ func TestUISnapshotCatalogCallerBaseline(t *testing.T) {
 	first.Review.Diff = ""
 	first.CaptureOrder = 1
 	first.Catalog = presentation.CatalogState{Before: "red", After: "blue"}
-	first.Origin = presentation.Origin{Change: "amber1", Caller: "/root", Source: "Shell"}
+	first.Origin = presentation.Origin{Change: "amber1", Caller: "/root", Source: "mchanges apply"}
 	second := first
 	second.Key = "birch1:" + path
 	second.CaptureOrder = 2
 	second.Catalog = presentation.CatalogState{Before: "blue", After: "green"}
-	second.Origin = presentation.Origin{Change: "birch1", Caller: "/root/worker", Source: "Shell"}
+	second.Origin = presentation.Origin{Change: "birch1", Caller: "/root/worker", Source: "mchanges apply"}
 	catalog := []presentation.Chunk{first, second}
 	p := NewPane("/repo", diffrender.DarkTheme)
 	p.PublishReview(presentation.ReviewView{Workspace: "/repo", Revision: 1, Publication: presentation.Publication{}.With(presentation.GroupCaptures(catalog))})

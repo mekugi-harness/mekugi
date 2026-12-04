@@ -1520,42 +1520,6 @@
         }
       ]
     },
-    "CommandExecutionChangesUpdatedNotification": {
-      "description": "Replaces the running shell item's preview with the currently observed file diffs. Every diff is a unified diff, including additions and deletions.",
-      "properties": {
-        "changes": {
-          "items": {
-            "$ref": "#/definitions/FileUpdateChange"
-          },
-          "type": "array"
-        },
-        "command": {
-          "description": "The authored shell script, bounded for preview; not the execution wrapper.",
-          "type": "string"
-        },
-        "itemId": {
-          "type": "string"
-        },
-        "source": {
-          "$ref": "#/definitions/CommandExecutionSource"
-        },
-        "threadId": {
-          "type": "string"
-        },
-        "turnId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "changes",
-        "command",
-        "itemId",
-        "source",
-        "threadId",
-        "turnId"
-      ],
-      "type": "object"
-    },
     "CommandExecutionOutputDeltaNotification": {
       "properties": {
         "delta": {
@@ -5388,10 +5352,6 @@
             "null"
           ]
         },
-        "editsSettled": {
-          "description": "At least one new capture was persisted for this thread. Refresh its edit counts; the capture need not belong to the displayed activity.",
-          "type": "boolean"
-        },
         "rootThreadId": {
           "description": "Root of the observed agent family.",
           "type": "string"
@@ -5401,7 +5361,6 @@
         }
       },
       "required": [
-        "editsSettled",
         "rootThreadId",
         "threadId"
       ],
@@ -9647,26 +9606,6 @@
         "params"
       ],
       "title": "Process/exitedNotification",
-      "type": "object"
-    },
-    {
-      "properties": {
-        "method": {
-          "enum": [
-            "item/commandExecution/changesUpdated"
-          ],
-          "title": "Item/commandExecution/changesUpdatedNotificationMethod",
-          "type": "string"
-        },
-        "params": {
-          "$ref": "#/definitions/CommandExecutionChangesUpdatedNotification"
-        }
-      },
-      "required": [
-        "method",
-        "params"
-      ],
-      "title": "Item/commandExecution/changesUpdatedNotification",
       "type": "object"
     },
     {

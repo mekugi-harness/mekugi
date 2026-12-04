@@ -37,6 +37,7 @@ fn tool_call(execution_id: &str, invocation_id: u128) -> grpc::ToolCall {
     let invocation_id = Uuid::from_u128(invocation_id).to_string();
     grpc::ToolCall {
         heartbeat: None,
+        write_file_input: None,
         session_id: "session".to_string(),
         execution_id: execution_id.to_string(),
         cell_id: "cell".to_string(),
@@ -567,4 +568,50 @@ fn disconnect_revokes_callbacks_and_returns_each_live_cell_once() {
     assert!(notification_cancellation.is_cancelled());
     assert!(state.close(/*failure*/ None).is_empty());
     assert_eq!(state.require_open(), Err("lease closed".to_string()));
+}
+
+#[test]
+fn cancelling_a_partial_fs_input_drops_the_bytes_and_does_not_dispatch() {
+    let mut state = SessionState::default();
+    state
+        .begin_execution(&request("e"), Arc::new(NoopCodeModeSessionDelegate))
+        .unwrap();
+    let mut call = tool_call("e", 1);
+    call.tool_name = Some(grpc::ToolName {
+        name: "call".to_string(),
+        namespace: Some("__mekugi_fs".to_string()),
+    });
+    let CallbackAdmission::Active(token, ..) = state.admit_invocation(&call).unwrap() else {
+        panic!("fs invocation must be admitted without a catalog entry")
+    };
+    let mut parts = state.begin_write_input(&call.invocation_id, 4).unwrap();
+    let chunk = grpc::FsDataChunk {
+        offset: 0,
+        total: 4,
+        data: b"ab".to_vec(),
+    };
+    state
+        .receive_write_chunk(&call.invocation_id, chunk.clone())
+        .unwrap();
+    assert!(
+        state
+            .receive_write_chunk(&call.invocation_id, chunk)
+            .is_err()
+    );
+    state.cancel_invocation(&call.invocation_id).unwrap();
+    state
+        .receive_write_chunk(
+            &call.invocation_id,
+            grpc::FsDataChunk {
+                offset: 2,
+                total: 4,
+                data: b"cd".to_vec(),
+            },
+        )
+        .unwrap();
+    assert!(token.is_cancelled());
+    assert_eq!(
+        parts.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
 }

@@ -2174,7 +2174,6 @@ name = "codex-apply-patch"
 version = "0.173.0"
 dependencies = [
  "anyhow",
- "assert_cmd",
  "assert_matches",
  "codex-exec-server",
  "codex-utils-absolute-path",
@@ -2194,22 +2193,18 @@ name = "codex-arg0"
 version = "0.173.0"
 dependencies = [
  "anyhow",
- "codex-apply-patch",
  "codex-async-utils",
  "codex-exec-server",
- "codex-exec-track",
  "codex-install-context",
  "codex-linux-sandbox",
  "codex-mekugi-tools",
  "codex-sandboxing",
  "codex-shell-guard",
  "codex-utils-absolute-path",
- "codex-utils-cargo-bin",
  "codex-utils-home-dir",
  "codex-utils-pty",
  "codex-windows-sandbox",
  "dotenvy",
- "pathdiff",
  "pretty_assertions",
  "tempfile",
  "tokio",
@@ -2323,9 +2318,9 @@ dependencies = [
 name = "codex-change-history"
 version = "0.173.0"
 dependencies = [
- "codex-shell-command",
  "codex-utils-absolute-path",
  "diffy 0.4.2",
+ "ignore",
  "lru",
  "pretty_assertions",
  "serde",
@@ -2440,7 +2435,9 @@ name = "codex-code-mode-protocol"
 version = "0.173.0"
 dependencies = [
  "codex-protocol",
+ "codex-utils-process",
  "glob",
+ "hyper-util",
  "pretty_assertions",
  "prost",
  "protoc-bin-vendored",
@@ -2451,6 +2448,8 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "tower",
+ "tracing",
 ]
 
 [[package]]
@@ -2588,7 +2587,6 @@ dependencies = [
  "codex-analytics",
  "codex-api",
  "codex-app-server-protocol",
- "codex-apply-patch",
  "codex-async-utils",
  "codex-attachment-store",
  "codex-backend-client",
@@ -2603,7 +2601,6 @@ dependencies = [
  "codex-direct-tool-timing",
  "codex-exec-server",
  "codex-exec-server-test-support",
- "codex-exec-track",
  "codex-execpolicy",
  "codex-extension-api",
  "codex-extension-items",
@@ -2720,6 +2717,8 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "tracing-test",
+ "tree-sitter",
+ "tree-sitter-javascript",
  "url",
  "uuid",
  "walkdir",
@@ -2833,6 +2832,7 @@ dependencies = [
  "clatter",
  "codex-api",
  "codex-build-info",
+ "codex-change-history",
  "codex-config",
  "codex-core-plugin-common",
  "codex-exec-server-protocol",
@@ -2898,6 +2898,7 @@ name = "codex-exec-server-protocol"
 version = "0.173.0"
 dependencies = [
  "base64 0.22.1",
+ "codex-change-history",
  "codex-file-system",
  "codex-install-context",
  "codex-mxc-sandbox",
@@ -2924,19 +2925,6 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "wiremock",
-]
-
-[[package]]
-name = "codex-exec-track"
-version = "0.173.0"
-dependencies = [
- "codex-change-history",
- "codex-shell-command",
- "codex-utils-absolute-path",
- "ctor 0.6.3",
- "libc",
- "pretty_assertions",
- "tempfile",
 ]
 
 [[package]]
@@ -3080,7 +3068,9 @@ dependencies = [
 name = "codex-file-system"
 version = "0.173.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
+ "codex-change-history",
  "codex-protocol",
  "codex-utils-absolute-path",
  "codex-utils-path-uri",
@@ -10399,12 +10389,6 @@ name = "pastey"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b867cad97c0791bbd3aaa6472142568c6c9e8f71937e98379f584cfb0cf35bec"
-
-[[package]]
-name = "pathdiff"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df94ce210e5bc13cb6651479fa48d14f601d9858cfe0467f43ae157023b938d3"
 
 [[package]]
 name = "pbkdf2"

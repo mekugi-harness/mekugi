@@ -922,9 +922,6 @@ fn test_invocation(
         step_context,
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
-        tracker: Arc::new(tokio::sync::Mutex::new(
-            crate::turn_diff_tracker::TurnDiffTracker::new(),
-        )),
         call_id: call_id.to_string(),
         tool_name,
         source: crate::tools::context::ToolCallSource::Direct,

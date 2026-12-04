@@ -492,15 +492,6 @@ fn has_windows_shell_guidance(spec: &ToolSpec) -> bool {
     tool.description.contains("Windows safety rules:")
 }
 
-fn apply_patch_accepts_environment_id(spec: &ToolSpec) -> bool {
-    match spec {
-        ToolSpec::Freeform(tool) if tool.name == "apply_patch" => {
-            tool.format.definition.contains("Environment ID")
-        }
-        _ => false,
-    }
-}
-
 #[tokio::test]
 async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
     use crate::tools::registry::ToolRegistry;
@@ -1128,15 +1119,10 @@ async fn multiple_environments_expose_environment_selectors() {
         duplicate_primary_environment(turn);
         set_feature(turn, Feature::ShellTool, /*enabled*/ true);
         set_feature(turn, Feature::RequestPermissionsTool, /*enabled*/ true);
-        update_turn_settings_for_test(turn, |settings| {
-            Arc::make_mut(&mut settings.model_info).apply_patch_tool_type =
-                Some(ApplyPatchToolType::Freeform);
-        });
     })
     .await;
     multiple_environments.assert_visible_contains(&[
         "exec_command",
-        "apply_patch",
         "view_image",
         "request_permissions",
     ]);
@@ -1144,9 +1130,6 @@ async fn multiple_environments_expose_environment_selectors() {
     assert!(has_parameter(
         multiple_environments.visible_spec("exec_command"),
         "environment_id"
-    ));
-    assert!(apply_patch_accepts_environment_id(
-        multiple_environments.visible_spec("apply_patch")
     ));
     assert!(has_parameter(
         multiple_environments.visible_spec("view_image"),
@@ -1157,10 +1140,6 @@ async fn multiple_environments_expose_environment_selectors() {
 #[tokio::test]
 async fn environment_tools_follow_the_step_context() {
     let (_session, mut turn) = make_session_and_context().await;
-    update_turn_settings_for_test(&mut turn, |settings| {
-        Arc::make_mut(&mut settings.model_info).apply_patch_tool_type =
-            Some(ApplyPatchToolType::Freeform);
-    });
 
     let environments = turn.initial_environments.clone();
     turn.initial_environments.environments.clear();
@@ -1184,7 +1163,7 @@ async fn environment_tools_follow_the_step_context() {
         &Default::default(),
     ));
 
-    plan.assert_visible_contains(&["exec_command", "apply_patch", "view_image"]);
+    plan.assert_visible_contains(&["exec_command", "view_image"]);
 }
 
 #[tokio::test]
@@ -1710,7 +1689,8 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
 
     candidate.assert_visible_contains(&["exec", "wait"]);
     candidate.assert_visible_lacks(&["exec_command", "write_stdin", "apply_patch"]);
-    candidate.assert_registered_contains(&["exec_command", "write_stdin", "apply_patch"]);
+    candidate.assert_registered_contains(&["exec_command", "write_stdin"]);
+    candidate.assert_registered_lacks(&["apply_patch"]);
     assert_eq!(candidate.tool_mode, ToolMode::CodeModeOnly);
     assert!(candidate.requires_code_mode_worker);
     assert!(candidate.has_terminal_controls);
@@ -1719,11 +1699,11 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
             .tool_namespaces_info
             .as_ref()
             .expect("candidate inventory")["functions"]
-            .functions["apply_patch"],
+            .functions["exec_command"],
         TurnToolFunctionInfo {
-            name: "apply_patch".to_string(),
+            name: "exec_command".to_string(),
             direct: false,
-            code_mode_name: Some("apply_patch".to_string()),
+            code_mode_name: Some("exec_command".to_string()),
             deferred: false,
             source: TurnToolSource::Harness,
         }

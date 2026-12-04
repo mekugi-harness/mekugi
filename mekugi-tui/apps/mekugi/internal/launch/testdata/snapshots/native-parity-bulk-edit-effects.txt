@@ -1,10 +1,10 @@
-├ You Ran     ./rebuild-assets
-│   Added   4 files
-│   Deleted 3 files
 └ Added   2 files
   Deleted 2 files
   Edited  2 files
   Moved   2 files
+
+
+
 
 
 

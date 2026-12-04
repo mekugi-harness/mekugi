@@ -20,7 +20,6 @@ import type {
   AgentState,
   BackgroundTerminal,
   BackgroundTerminalsPage,
-  CommandExecutionChangesUpdatedNotification,
   ContentReference,
   ContentResourceResponse,
   Entry,
@@ -2096,15 +2095,14 @@ export class Stream {
     turn: string,
     item: string,
     fields: Pick<Preview, "Files" | "Tool" | "Complete">,
-    caller?: string,
-    reopenComplete = false,
+    reopenComplete: boolean,
   ): void {
     const key = previewId(thread, turn, item);
     const preview: Preview = {
       ID: key,
       Thread: thread,
       Turn: turn,
-      Caller: caller ?? this.#callerName(thread),
+      Caller: this.#callerName(thread),
       Workspace: this.#workspaces.get(thread) ?? "",
       Status: "",
       ...fields,
@@ -2129,19 +2127,6 @@ export class Stream {
       }
     }
     this.live = nextLive;
-  }
-
-  #updateShellSample(sample: CommandExecutionChangesUpdatedNotification): void {
-    const { threadId, turnId, itemId, source, changes } = sample;
-    const key = previewId(threadId, turnId, itemId);
-    if (!changes.length && !this.live.some((edit) => edit.ID === key)) return;
-    this.#updatePreview(
-      threadId,
-      turnId,
-      itemId,
-      { Files: changes.map(previewFile), Tool: "Shell" },
-      source === "userShell" ? "User shell" : undefined,
-    );
   }
 
   async #settlePreview(
@@ -2447,10 +2432,9 @@ export class Stream {
         break;
       }
       case "thread/activity/updated": {
-        const { rootThreadId, threadId, activity, editsSettled } = notification.params;
+        const { rootThreadId, threadId, activity } = notification.params;
         if (rootThreadId !== (this.family?.root ?? this.#readingFamily ?? id)) return;
         this.#familyActions.set(threadId, activity);
-        if (editsSettled) void this.#loadRosterCounts(rootThreadId);
         this.roster = {
           ...this.roster,
           agents: this.roster.agents.map((agent) =>
@@ -2696,12 +2680,6 @@ export class Stream {
         });
         break;
       }
-      case "item/commandExecution/changesUpdated": {
-        const { threadId } = notification.params;
-        if (!this.#showsEdit(threadId)) return;
-        this.#updateShellSample(notification.params);
-        break;
-      }
       case "item/reasoning/summaryTextDelta": {
         if (notification.params.threadId !== id) return;
         this.#appendItemDelta(notification.params.turnId, notification.params.itemId, (item) => {
@@ -2748,7 +2726,6 @@ export class Stream {
               Diff: nativePatchDiff(change.kind.type, change.diff),
             })),
           },
-          undefined,
           !complete,
         );
         break;

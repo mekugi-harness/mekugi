@@ -272,7 +272,7 @@ class NativeRunnerTests(unittest.TestCase):
             cargo_bin = Path(build.subprocess.check_output(
                 ["rustup", "which", "cargo"], cwd=build.RUST, text=True,
             ).strip()).parent
-            environment = {"PATH": str(cargo_bin) + os.pathsep + os.environ["PATH"], "CARGO_HOME": str(cargo_home), "BASH_ENV": "hook", "MEKUGI_EXEC_TRACK": "1"}
+            environment = {"PATH": str(cargo_bin) + os.pathsep + os.environ["PATH"], "CARGO_HOME": str(cargo_home), "BASH_ENV": "hook"}
             if target_env is not None:
                 environment["CARGO_TARGET_DIR"] = target_env
             if stack is not None:
@@ -329,7 +329,6 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(env["OPENSSL_STATIC"], "1")
         self.assertEqual(env["RUSTY_V8_ARCHIVE"], "pinned-v8")
         self.assertNotIn("BASH_ENV", env)
-        self.assertNotIn("MEKUGI_EXEC_TRACK", env)
         self.assertEqual(copies, 0)
         self.assertFalse(output)
 

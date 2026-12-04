@@ -1,4 +1,4 @@
   1/1  config +1 -1 ─────────────────────────────────────────────────────────────
-  ┄ birch1 worker·Shell  1 change by other callers as baseline
+  ┄ birch1 worker·mchanges apply  1 change by other callers as baseline
   1  │-red                                                                       
     1│+green                                                                     

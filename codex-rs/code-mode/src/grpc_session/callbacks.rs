@@ -9,6 +9,7 @@ use codex_code_mode_protocol::grpc;
 use codex_protocol::protocol::W3cTraceContext;
 use futures::FutureExt;
 use opentelemetry::context::FutureExt as _;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -119,11 +120,34 @@ impl SessionInner {
             }
             return Ok(());
         }
-        let admission = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .admit_invocation(&call)?;
+        let (admission, write_input) = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let size = match call.write_file_input.take() {
+                Some(grpc::tool_call::WriteFileInput::Chunk(chunk)) => {
+                    let invocation_id = std::mem::take(&mut call.invocation_id);
+                    call.session_id.clear();
+                    if call != grpc::ToolCall::default() {
+                        return Err("fs input chunk carried invocation metadata".to_string());
+                    }
+                    return state.receive_write_chunk(&invocation_id, chunk);
+                }
+                Some(grpc::tool_call::WriteFileInput::JsonSize(size)) => {
+                    if !call.is_fs_call() || call.input_json.is_some() || size == 0 {
+                        return Err("invalid fs.writeFile input header".to_string());
+                    }
+                    Some(size)
+                }
+                None => None,
+            };
+            let admission = state.admit_invocation(&call)?;
+            let write_input = match (&admission, size) {
+                (CallbackAdmission::Active(..), Some(size)) => {
+                    Some(state.begin_write_input(&call.invocation_id, size)?)
+                }
+                _ => None,
+            };
+            (admission, write_input)
+        };
         let cancellation = match admission {
             CallbackAdmission::Active(cancellation, delegate, trace) => {
                 Ok((cancellation, delegate, trace))
@@ -139,7 +163,12 @@ impl SessionInner {
                 let invocation_id = call.invocation_id;
                 tokio::spawn(async move {
                     inner
-                        .complete_tool_call(invocation_id, CancellationToken::new(), Err(error))
+                        .complete_tool_call(
+                            invocation_id,
+                            CancellationToken::new(),
+                            Err(error),
+                            /*read_file*/ false,
+                        )
                         .await;
                 });
                 return Ok(());
@@ -161,7 +190,7 @@ impl SessionInner {
             .unwrap_or_default();
         tokio::spawn(
             Arc::clone(self)
-                .invoke_tool(call, cancellation, delegate)
+                .invoke_tool(call, write_input, cancellation, delegate)
                 .with_context(parent),
         );
         Ok(())
@@ -180,12 +209,31 @@ impl SessionInner {
     async fn invoke_tool(
         self: Arc<Self>,
         mut call: grpc::ToolCall,
+        write_input: Option<oneshot::Receiver<Vec<Vec<u8>>>>,
         cancellation: CancellationToken,
         delegate: Arc<dyn CodeModeSessionDelegate>,
     ) {
         let invocation_id = std::mem::take(&mut call.invocation_id);
-        let result = match conversion::tool_call(call) {
+        let invocation = if let Some(receiver) = write_input {
+            let Ok(parts) = receiver.await else { return };
+            tokio::task::spawn_blocking(move || {
+                call.input_json = Some(parts.concat());
+                drop(parts);
+                let invocation = conversion::tool_call(call)?;
+                if invocation.fs_operation() != Some("writeFile") {
+                    return Err("chunked input requires fs.writeFile".to_string());
+                }
+                Ok(invocation)
+            })
+            .await
+            .unwrap_or_else(|error| Err(format!("decoding fs.writeFile input failed: {error}")))
+        } else {
+            conversion::tool_call(call)
+        };
+        let mut read_file = false;
+        let result = match invocation {
             Ok(invocation) => {
+                read_file = invocation.fs_operation() == Some("readFile");
                 let callback = AssertUnwindSafe(async {
                     delegate
                         .invoke_tool(invocation, cancellation.child_token())
@@ -203,7 +251,7 @@ impl SessionInner {
             }
             Err(error) => Err(error),
         };
-        self.complete_tool_call(invocation_id, cancellation, result)
+        self.complete_tool_call(invocation_id, cancellation, result, read_file)
             .await;
     }
 
@@ -212,23 +260,32 @@ impl SessionInner {
         invocation_id: String,
         cancellation: CancellationToken,
         result: Result<serde_json::Value, String>,
+        read_file: bool,
     ) {
-        let request = completion::request(&self.id, &invocation_id, result);
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => {}
             // NotFound can mean an invocation in a live session was canceled.
             // Check cancellation before treating a completion error as fatal.
             result = async {
-                let _permit = self.completion_permits.acquire().await
+                let permit = Arc::clone(&self.completion_permits).acquire_owned().await
                     .map_err(|_| "code-mode completion queue is closed".to_string())?;
+                let encode = move || (permit, completion::encode(result));
+                let (_permit, outcome) = if read_file {
+                    tokio::task::spawn_blocking(encode).await.map_err(|e| e.to_string())?
+                } else {
+                    encode()
+                };
                 let mut client = self.client()?;
-                deadline::request(
-                    self,
-                    "tool invocation completion",
-                    Duration::ZERO,
-                    client.complete_tool_call(self.request(request)),
-                ).await
+                for request in completion::requests(&self.id, &invocation_id, outcome, read_file) {
+                    deadline::request(
+                        self,
+                        "tool invocation completion",
+                        Duration::ZERO,
+                        client.complete_tool_call(self.request(request)),
+                    ).await?;
+                }
+                Ok::<_, String>(())
             } => {
                 if let Err(error) = result
                     && !cancellation.is_cancelled()

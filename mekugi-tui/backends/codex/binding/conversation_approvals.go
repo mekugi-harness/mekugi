@@ -7,14 +7,14 @@ import (
 )
 
 type ApprovalRequest struct {
-	Kind           string `json:"kind"`
-	ThreadID       string `json:"threadId"`
-	TurnID         string `json:"turnId"`
-	ItemID         string `json:"itemId"`
-	Reason         string `json:"reason"`
-	Command        string `json:"command"`
-	Cwd            string `json:"cwd"`
-	GrantRoot      string `json:"grantRoot"`
+	Kind           string  `json:"kind"`
+	ThreadID       string  `json:"threadId"`
+	TurnID         string  `json:"turnId"`
+	ItemID         string  `json:"itemId"`
+	Reason         *string `json:"reason"`
+	Command        string  `json:"command"`
+	Cwd            string  `json:"cwd"`
+	GrantRoot      *string `json:"grantRoot"`
 	NetworkContext *struct {
 		Host string `json:"host"`
 	} `json:"networkApprovalContext"`

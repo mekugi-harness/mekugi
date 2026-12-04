@@ -17,13 +17,6 @@ pub(super) fn tool_callback(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
-    let tool_index = match args.data().to_rust_string_lossy(scope).parse::<usize>() {
-        Ok(tool_index) => tool_index,
-        Err(_) => {
-            throw_type_error(scope, "invalid tool callback data");
-            return;
-        }
-    };
     let input = if args.length() == 0 {
         Ok(None)
     } else {
@@ -37,6 +30,7 @@ pub(super) fn tool_callback(
         }
     };
 
+    let tool_index = v8::Local::<v8::Uint32>::try_from(args.data()).ok();
     let (tool_name, tool_kind, pauses_cell_deadline) = {
         let Some(state) = scope.get_slot::<RuntimeState>() else {
             throw_type_error(scope, "runtime state unavailable");
@@ -46,11 +40,20 @@ pub(super) fn tool_callback(
         if state.exit_requested {
             return;
         }
-        let Some(tool) = state.enabled_tools.get(tool_index) else {
-            throw_type_error(scope, "tool callback data is out of range");
-            return;
-        };
-        (tool.tool_name.clone(), tool.kind, tool.pauses_cell_deadline)
+        // Only the private fs callback is constructed without tool index data.
+        if let Some(index) = tool_index {
+            let Some(tool) = state.enabled_tools.get(index.value() as usize) else {
+                throw_type_error(scope, "tool callback data is out of range");
+                return;
+            };
+            (tool.tool_name.clone(), tool.kind, tool.pauses_cell_deadline)
+        } else {
+            (
+                codex_protocol::ToolName::namespaced("__mekugi_fs", "call"),
+                codex_code_mode_protocol::CodeModeToolKind::Function,
+                true,
+            )
+        }
     };
 
     let Some(resolver) = v8::PromiseResolver::new(scope) else {

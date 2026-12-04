@@ -1,0 +1,167 @@
+async (page) => {
+  const thread = {
+    id: "preview-thread",
+    cwd: "/workspace",
+    name: "Live Diff fixture",
+    status: { type: "idle" },
+    turns: [],
+  };
+  const turn = { id: "preview-turn", status: "inProgress", items: [] };
+  const previousTurn = {
+    id: "previous-turn",
+    status: "completed",
+    items: [{ id: "previous-message", type: "agentMessage", text: "Before generation" }],
+  };
+  const threadId = thread.id;
+  const turnId = turn.id;
+  const callId = "exec-call";
+  let control;
+  const changeReads = [];
+  const fileReads = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/resources/file") fileReads.push(request.url());
+  });
+
+  const notify = (method, params) =>
+    control.send(JSON.stringify({ jsonrpc: "2.0", method, params: { threadId, ...params } }));
+  let offset = 0;
+  const source = (delta) => {
+    notify("item/codeMode/inputDelta", { turnId, callId, offset, delta });
+    offset += delta.length;
+  };
+  const patch = (changes) =>
+    notify("item/fileChange/patchUpdated", { turnId, itemId: callId, changes });
+  const frame = (mode, count) => patch([{
+    path: "settings.ini",
+    kind: { type: "update", move_path: null },
+    diff: `@@ -1,3 +1,3 @@\n-mode=off\n+mode=${mode}\n workers=2\n` +
+      (count ? `-count=0\n+count=${count}\n` : " count=0\n"),
+  }]);
+
+  await page.routeWebSocket("**/api/control", (socket) => {
+    socket.onMessage((raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      if (id === undefined) return;
+      const send = (result) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      switch (method) {
+        case "initialize":
+          send({ userAgent: "Live Diff fixture" });
+          break;
+        case "thread/list":
+          send({ data: params.archived || params.parentThreadId ? [] : [thread] });
+          break;
+        case "thread/resume":
+          control = socket;
+          send({ thread, initialTurnsPage: { data: [previousTurn] } });
+          break;
+        case "thread/subtree/list":
+          send({ data: [thread] });
+          break;
+        case "thread/turns/list":
+          send({ data: [previousTurn] });
+          break;
+        case "thread/changes/read":
+          changeReads.push(params);
+          send({
+            workspace: thread.cwd,
+            changes: [],
+            files: [{
+              path: "previous.txt",
+              absolutePath: "/workspace/previous.txt",
+              status: "A",
+              additions: 1,
+              deletions: 0,
+              unifiedDiff: "@@ -0,0 +1 @@\n+Already saved\n",
+            }],
+            filePaths: ["/workspace/previous.txt"],
+            fileCount: 1,
+            totalAdditions: 1,
+            totalDeletions: 0,
+          });
+          break;
+        case "turn/interrupt":
+          send({});
+          patch([]);
+          break;
+        default:
+          send({ data: [] });
+      }
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByLabel("Machine name").fill("Live Diff workstation");
+  await page.getByLabel("Connector URL").fill(page.url());
+  await page.getByLabel("Access token").fill("a".repeat(64));
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await page.getByRole("navigation", { name: "Threads" }).getByRole("link").first().click();
+  await page.getByText("Before generation", { exact: true }).waitFor();
+  const transcript = page.locator("[data-entry]");
+  const transcriptBefore = await transcript.allTextContents();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
+  const savedFiles = page.locator("aside [data-file]");
+  await savedFiles.getByText("Already saved", { exact: true }).waitFor();
+  const savedBefore = await savedFiles.allTextContents();
+  const expectUnchanged = async () => {
+    if (JSON.stringify(await transcript.allTextContents()) !== JSON.stringify(transcriptBefore)) {
+      throw new Error("The provisional call changed the transcript");
+    }
+    if (JSON.stringify(await savedFiles.allTextContents()) !== JSON.stringify(savedBefore)) {
+      throw new Error("The provisional call changed Saved Diff");
+    }
+  };
+
+  const live = page.getByRole("region", { name: "Live edits" });
+  const interrupt = page.getByRole("button", { name: "Interrupt turn" });
+  const expectFrame = async (added, removed) => {
+    await page.waitForFunction(({ added, removed }) => {
+      const region = document.querySelector('[aria-label="Live edits"]');
+      const text = (selector) => [...(region?.querySelectorAll(selector) ?? [])]
+        .map((row) => row.textContent);
+      return region?.querySelectorAll("article").length === 1 &&
+        JSON.stringify(text(".bg-add > :last-child")) === JSON.stringify(added) &&
+        JSON.stringify(text("span.text-negative + span")) === JSON.stringify(removed);
+    }, { added, removed }, { timeout: 5000 });
+    await live.getByRole("heading", { name: "M settings.ini" }).waitFor();
+    await live.getByText("Writing", { exact: true }).first().waitFor();
+    await live.getByText("workers=2", { exact: true }).waitFor();
+    await expectUnchanged();
+  };
+
+  notify("turn/started", { turn });
+  await interrupt.waitFor();
+  source('const path = "settings.ini"; const old = await fs.readFile(path, "utf8");\n' +
+    'await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma');
+  frame("ma");
+  await expectFrame(["mode=ma"], ["mode=off"]);
+  source("n");
+  frame("man");
+  await expectFrame(["mode=man"], ["mode=off"]);
+
+  // Keep the next statement, tool call, and turn open while the first completed
+  // expression is already visible.
+  source('ual"));\nawait fs.writeFile(');
+  frame("manual");
+  await expectFrame(["mode=manual"], ["mode=off"]);
+
+  source('path, (await fs.readFile(path, "utf8")).replace("count=0", "count=1"));\n');
+  frame("manual", 1);
+  await expectFrame(["mode=manual", "count=1"], ["mode=off", "count=0"]);
+  source('await fs.writeFile(path, (await fs.readFile(path, "utf8")).replace("count=1", "count=2"));');
+  frame("manual", 2);
+  await expectFrame(["mode=manual", "count=2"], ["mode=off", "count=0"]);
+  if (await live.getByRole("button", { name: "Saved Diff" }).count()) {
+    throw new Error("The preview must not offer a Saved Diff link");
+  }
+
+  // Withdraw using only patchUpdated. Turn completion is a separate event.
+  await interrupt.click();
+  await live.waitFor({ state: "hidden", timeout: 5000 });
+  notify("turn/completed", { turn: { ...turn, status: "interrupted" } });
+  await interrupt.waitFor({ state: "hidden" });
+
+  await expectUnchanged();
+  if (changeReads.some(({ itemId }) => itemId === callId) || fileReads.length) {
+    throw new Error("The browser requested saved or workspace data for a provisional call");
+  }
+}

@@ -19,7 +19,6 @@ use crate::tools::call_trace;
 use crate::tools::code_mode::PUBLIC_TOOL_NAME;
 use crate::tools::code_mode::WAIT_TOOL_NAME;
 use crate::tools::context::AbortedToolOutput;
-use crate::tools::context::SharedTurnDiffTracker;
 use crate::tools::context::ToolCallState;
 use crate::tools::context::ToolPayload;
 use crate::tools::lifecycle::notify_tool_aborted;
@@ -55,7 +54,6 @@ pub(crate) struct ToolCallRuntime {
     session: Arc<Session>,
     // Tool calls may run later, so retain the step whose tool list advertised them.
     pub(crate) step_context: Arc<StepContext>,
-    tracker: SharedTurnDiffTracker,
     parallel_execution: Arc<RwLock<()>>,
     timing: Option<DirectToolTiming>,
 }
@@ -114,11 +112,7 @@ fn direct_path_incomplete_reasons(
 }
 
 impl ToolCallRuntime {
-    pub(crate) fn new(
-        session: Arc<Session>,
-        step_context: Arc<StepContext>,
-        tracker: SharedTurnDiffTracker,
-    ) -> Self {
+    pub(crate) fn new(session: Arc<Session>, step_context: Arc<StepContext>) -> Self {
         let timing = step_context
             .turn
             .config
@@ -128,7 +122,6 @@ impl ToolCallRuntime {
         Self {
             session,
             step_context,
-            tracker,
             parallel_execution: Arc::new(RwLock::new(())),
             timing,
         }
@@ -229,7 +222,6 @@ impl ToolCallRuntime {
         let router = Arc::clone(router);
         let session = Arc::clone(&self.session);
         let turn = Arc::clone(&step_context.turn);
-        let tracker = Arc::clone(&self.tracker);
         let lock = Arc::clone(&self.parallel_execution);
         let invocation_cancellation_token = cancellation_token.clone();
         let started = Instant::now();
@@ -386,7 +378,6 @@ impl ToolCallRuntime {
                         session,
                         step_context,
                         invocation_cancellation_token,
-                        tracker,
                         dispatch_call,
                         source,
                         Arc::clone(&dispatch_call_state),
@@ -668,7 +659,6 @@ mod tests {
     use crate::tools::registry::ToolExecutor;
     use crate::tools::registry::ToolRegistry;
     use crate::tools::router::ToolRouter;
-    use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_protocol::models::FunctionCallOutputBody;
     use codex_protocol::models::FunctionCallOutputPayload;
     use codex_protocol::openai_models::ToolMode;
@@ -894,8 +884,7 @@ mod tests {
             &[],
         ));
         let step_context = step_context.with_tool_router_for_test(router);
-        let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
-        let runtime = ToolCallRuntime::new(session, step_context, tracker);
+        let runtime = ToolCallRuntime::new(session, step_context);
         let batch = runtime.batch_timing();
         assert_eq!(batch.is_some(), critical_path_timing);
         let execution_gate = Arc::clone(&runtime.parallel_execution);
@@ -1113,8 +1102,7 @@ mod tests {
             &[],
         ));
         let step_context = step_context.with_tool_router_for_test(router);
-        let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));
-        let runtime = ToolCallRuntime::new(Arc::clone(&session), step_context, tracker);
+        let runtime = ToolCallRuntime::new(Arc::clone(&session), step_context);
         let queued_runtime = runtime.clone();
         let cancellation_token = CancellationToken::new();
         let call = ToolCall {

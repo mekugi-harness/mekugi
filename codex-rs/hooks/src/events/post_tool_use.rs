@@ -366,12 +366,12 @@ mod tests {
 
     #[test]
     fn command_input_uses_request_tool_name() {
-        let mut request = request_for_tool_use("call-apply-patch");
-        request.tool_name = "apply_patch".to_string();
+        let mut request = request_for_tool_use("call-custom-tool");
+        request.tool_name = "custom_tool".to_string();
 
         let input = command_input(&request).expect("serialize command input");
 
-        assert_eq!(input["tool_name"], "apply_patch");
+        assert_eq!(input["tool_name"], "custom_tool");
     }
 
     #[test]

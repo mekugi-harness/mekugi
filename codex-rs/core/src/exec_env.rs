@@ -1,4 +1,3 @@
-pub use codex_apply_patch::CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR;
 pub use codex_change_history::MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
@@ -122,17 +121,6 @@ pub(crate) fn inject_permission_profile_env(
             active_permission_profile.id.clone(),
         );
     }
-}
-
-/// Enables line-ending preservation for older standalone patch executables,
-/// including those provided by remote executors. Override inherited values so
-/// they cannot restore the legacy normalization behavior.
-pub fn inject_apply_patch_env(env: &mut HashMap<String, String>) {
-    env.retain(|key, _| !key.eq_ignore_ascii_case(CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR));
-    env.insert(
-        CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS_ENV_VAR.to_string(),
-        "1".to_string(),
-    );
 }
 
 #[cfg(all(test, target_os = "windows"))]

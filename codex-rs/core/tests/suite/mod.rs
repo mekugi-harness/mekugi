@@ -1,5 +1,4 @@
 // Aggregates all former standalone integration tests as modules.
-use codex_apply_patch::CODEX_CORE_APPLY_PATCH_ARG1;
 #[cfg(unix)]
 use codex_exec_server::CODEX_ARG0_EXEC_HELPER_ARG1;
 use codex_exec_server::CODEX_FS_HELPER_ARG1;
@@ -10,15 +9,11 @@ use codex_test_binary_support::configure_test_binary_dispatch;
 use ctor::ctor;
 
 // This code runs before any other tests are run.
-// It allows the test binary to behave like codex and dispatch to apply_patch and codex-linux-sandbox
-// based on the arg0.
+// It lets the test binary dispatch native execution helpers when re-executed.
 // NOTE: this doesn't work on ARM
 #[ctor]
 pub static CODEX_ALIASES_TEMP_DIR: Option<TestBinaryDispatchGuard> = {
     configure_test_binary_dispatch("codex-core-tests", |exe_name, argv1| {
-        if argv1 == Some(CODEX_CORE_APPLY_PATCH_ARG1) {
-            return TestBinaryDispatchMode::DispatchArg0Only;
-        }
         #[cfg(unix)]
         if argv1 == Some(CODEX_ARG0_EXEC_HELPER_ARG1) {
             return TestBinaryDispatchMode::DispatchArg0Only;
@@ -50,10 +45,6 @@ mod agent_websocket;
 mod agents_md;
 mod analytics_runtime_auth;
 mod app_tool_exposure;
-mod apply_patch_cli;
-mod apply_patch_serialization;
-#[cfg(target_os = "macos")]
-mod apply_patch_system_aliases;
 #[cfg(not(target_os = "windows"))]
 mod approvals;
 mod audio_duration_store;

@@ -1,0 +1,93 @@
+use codex_protocol::SessionId;
+use serde::Deserialize;
+use serde::Serialize;
+
+use crate::ExecutorFileSystemFuture;
+use crate::FileSystemSandboxContext;
+
+/// An authored operation. Preserve operand spelling until the selected executor
+/// applies its native filesystem semantics relative to the turn cwd.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum AgentFsOp {
+    ReadFile {
+        path: String,
+    },
+    WriteFile {
+        path: String,
+        data: String,
+        flag: AgentFsWriteFlag,
+    },
+    Rename {
+        old_path: String,
+        new_path: String,
+    },
+    CopyFile {
+        src: String,
+        dest: String,
+    },
+    Rm {
+        path: String,
+        recursive: bool,
+        force: bool,
+    },
+    Mkdir {
+        path: String,
+        recursive: bool,
+    },
+    Chmod {
+        path: String,
+        mode: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentFsWriteFlag {
+    W,
+    Wx,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentFsRequest {
+    pub op: AgentFsOp,
+    #[serde(default)]
+    pub capture: bool,
+    pub sandbox: FileSystemSandboxContext,
+    pub session_id: SessionId,
+}
+
+/// Poll only after affirmative review. Dropping the unpolled future abandons
+/// the prepared removal without mutating the tree.
+pub type AgentFsPending = ExecutorFileSystemFuture<'static, AgentFsResult>;
+
+/// Error properties produced by the executor. Policy failures have no
+/// underlying Node syscall, errno, or operands.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AgentFsError {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errno: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub syscall: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dest: Option<String>,
+}
+pub enum AgentFsResult {
+    Captured {
+        result: Box<AgentFsResult>,
+        evidence: codex_change_history::CapturedEvidence,
+    },
+    Done {
+        value: Option<String>,
+    },
+    Error(AgentFsError),
+    Review {
+        path: String,
+        pending: AgentFsPending,
+    },
+}

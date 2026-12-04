@@ -20,8 +20,6 @@ use crate::tools::context::ToolPayload;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
-use crate::turn_diff_tracker::TurnDiffTracker;
-use tokio::sync::Mutex;
 
 const TEST_TRUNCATION_POLICY: TruncationPolicy = TruncationPolicy::Tokens(10_000);
 
@@ -37,7 +35,6 @@ async fn invocation_for_payload(
         step_context: StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
-        tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
         call_id: call_id.to_string(),
         tool_name: codex_tools::ToolName::plain(tool_name),
         source: ToolCallSource::Direct,
@@ -350,7 +347,6 @@ async fn exec_command_rejects_login_when_selected_environment_disallows_it() {
         step_context: StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
-        tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
         call_id: "login-disallowed".to_string(),
         tool_name: codex_tools::ToolName::plain("exec_command"),
         source: ToolCallSource::Direct,
@@ -435,37 +431,23 @@ async fn exec_command_reuses_foreign_windows_grant() {
         granted_permissions.clone(),
         /*strict_auto_review*/ false,
     );
-    let response = ExecCommandHandler::default()
-        .handle(ToolInvocation {
-            session: Arc::clone(&session),
-            step_context,
-            turn,
-            cancellation_token: tokio_util::sync::CancellationToken::new(),
-            tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
-            call_id: "foreign-windows-grant".to_string(),
-            tool_name: codex_tools::ToolName::plain("exec_command"),
-            source: ToolCallSource::Direct,
-            native_call: None,
-            environments: Default::default(),
-            payload: ToolPayload::Function {
-                arguments: serde_json::json!({
-                    "cmd": "*** Begin Patch\n*** Add File: granted/file.txt\n+text\n*** End Patch",
-                    "workdir": "nested",
-                    "sandbox_permissions": "with_additional_permissions",
-                    "additional_permissions": granted_permissions,
-                })
-                .to_string(),
-            },
-        })
-        .await;
-
-    let Err(FunctionCallError::RespondToModel(message)) = response else {
-        panic!("raw patch should stop before remote execution");
-    };
-    assert!(
-        message.contains("apply_patch verification failed"),
-        "matching foreign grant should reach patch interception: {message}"
-    );
+    let arguments = serde_json::json!({
+        "cmd": "echo granted",
+        "workdir": "nested",
+        "sandbox_permissions": "with_additional_permissions",
+        "additional_permissions": granted_permissions,
+    })
+    .to_string();
+    let prepared = preparation::ParsedExecCommand::parse(
+        &arguments,
+        &session,
+        &step_context,
+        step_context.environments.primary().unwrap(),
+    )
+    .unwrap()
+    .prepare(preparation::ExecCommandLifetime::Interactive)
+    .unwrap();
+    assert!(prepared.permissions.permissions_preapproved);
 }
 
 #[tokio::test]
@@ -483,7 +465,6 @@ async fn exec_command_pre_tool_use_payload_uses_raw_command() {
             step_context: StepContext::for_test(Arc::clone(&turn)),
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
-            tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
             call_id: "call-43".to_string(),
             tool_name: codex_tools::ToolName::plain("exec_command"),
             source: crate::tools::context::ToolCallSource::Direct,
@@ -514,7 +495,6 @@ async fn exec_command_pre_tool_use_cwd_resolves_selected_environment() {
         step_context: StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
-        tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
         call_id: "hook-cwd".to_string(),
         tool_name: codex_tools::ToolName::plain("exec_command"),
         source: ToolCallSource::Direct,
@@ -587,7 +567,6 @@ async fn exec_command_pre_tool_use_payload_skips_write_stdin() {
             step_context: StepContext::for_test(Arc::clone(&turn)),
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
-            tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
             call_id: "call-44".to_string(),
             tool_name: codex_tools::ToolName::plain("write_stdin"),
             source: crate::tools::context::ToolCallSource::Direct,
@@ -617,7 +596,6 @@ async fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_s
         hook_command: Some("echo three".to_string()),
         tool_cwd: Some(PathUri::parse("file:///C:/workspace").expect("valid Windows cwd")),
         truncated_output_dir: None,
-        change_notice: None,
     };
     let invocation = invocation_for_payload("exec_command", "call-43", payload).await;
     let handler = ExecCommandHandler::default();
@@ -651,7 +629,6 @@ async fn exec_command_post_tool_use_payload_uses_output_for_interactive_completi
         hook_command: Some("echo three".to_string()),
         tool_cwd: None,
         truncated_output_dir: None,
-        change_notice: None,
     };
     let invocation = invocation_for_payload("exec_command", "call-44", payload).await;
     let handler = ExecCommandHandler::default();
@@ -686,7 +663,6 @@ async fn exec_command_post_tool_use_payload_skips_running_sessions() {
         hook_command: Some("echo three".to_string()),
         tool_cwd: None,
         truncated_output_dir: None,
-        change_notice: None,
     };
     let invocation = invocation_for_payload("exec_command", "call-45", payload).await;
     let handler = ExecCommandHandler::default();
@@ -715,7 +691,6 @@ async fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_comman
         hook_command: Some("sleep 1; echo finished".to_string()),
         tool_cwd: None,
         truncated_output_dir: None,
-        change_notice: None,
     };
     let invocation = invocation_for_payload("write_stdin", "write-stdin-call", payload).await;
     let handler = WriteStdinHandler;
@@ -750,7 +725,6 @@ async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separ
         hook_command: Some("sleep 2; echo alpha".to_string()),
         tool_cwd: Some(PathUri::parse("file:///C:/workspace/alpha").expect("valid Windows cwd")),
         truncated_output_dir: None,
-        change_notice: None,
     };
     let output_b = ExecCommandToolOutput {
         event_call_id: "exec-call-b".to_string(),
@@ -765,7 +739,6 @@ async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separ
         hook_command: Some("sleep 1; echo beta".to_string()),
         tool_cwd: Some(PathUri::parse("file:///C:/workspace/beta").expect("valid Windows cwd")),
         truncated_output_dir: None,
-        change_notice: None,
     };
     let invocation_b = invocation_for_payload("write_stdin", "write-call-b", payload.clone()).await;
     let invocation_a = invocation_for_payload("write_stdin", "write-call-a", payload).await;
@@ -842,7 +815,6 @@ async fn exec_command_telemetry_records_configured_snapshot_mode(
         step_context: StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: tokio_util::sync::CancellationToken::new(),
-        tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
         call_id: "snapshot-metric".to_string(),
         tool_name: codex_tools::ToolName::plain("exec_command"),
         source: ToolCallSource::Direct,

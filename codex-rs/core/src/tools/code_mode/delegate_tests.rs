@@ -31,7 +31,6 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::router::ToolRouter;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -152,11 +151,7 @@ async fn detached_code_mode_callback_keeps_thread_id_on_dispatch_span() -> anyho
         broker: Arc::clone(&broker),
         step_context: Arc::clone(&step),
     };
-    let _worker = broker.start_turn_worker(
-        Arc::new(session),
-        step,
-        Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-    );
+    let _worker = broker.start_turn_worker(Arc::new(session), step);
     // Process-owned code-mode callbacks run on a fresh task without a turn span.
     let result = tokio::spawn(async move {
         delegate
@@ -250,7 +245,6 @@ async fn dropped_tool_callbacks_release_the_origin_before_dispatch() {
     let _worker = broker.start_turn_worker(
         Arc::clone(&session),
         StepContext::for_test(Arc::clone(&turn)),
-        Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
     );
     let response = response_rx.await;
     assert_eq!(

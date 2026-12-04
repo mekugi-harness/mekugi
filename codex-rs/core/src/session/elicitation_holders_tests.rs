@@ -3,7 +3,6 @@ use codex_direct_tool_timing::ToolBatchTiming;
 use codex_direct_tool_timing::ToolTimingGuard;
 use codex_features::Feature;
 use codex_utils_critical_path::CriticalPath;
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
@@ -121,41 +120,6 @@ async fn command_approval_holds_an_elicitation_until_response(capture: bool, pro
     wait_until_held(&mut pause_state).await;
     session
         .notify_approval(prompt_id, ReviewDecision::Approved)
-        .await;
-    request.await.expect("approval task");
-    wait_until_released(&mut pause_state).await;
-    assert_user_wait(&timing, timing_start, capture);
-}
-
-#[test_case::test_case(true; "capture_on")]
-#[test_case::test_case(false; "capture_off")]
-#[tokio::test]
-async fn patch_approval_holds_an_elicitation_until_response(capture: bool) {
-    let (session, mut turn_context, events) = make_session_and_context_with_rx().await;
-    let (timing, timing_start) = start_timing(&mut turn_context, capture);
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-    let mut pause_state = session.subscribe_elicitation_pause_state();
-
-    let request = tokio::spawn({
-        let session = session.clone();
-        let turn_context = turn_context.clone();
-        async move {
-            session
-                .request_patch_approval(
-                    turn_context.as_ref(),
-                    "call-1".to_string(),
-                    HashMap::new(),
-                    /*reason*/ None,
-                    /*grant_root*/ None,
-                )
-                .await
-        }
-    });
-
-    events.recv().await.expect("approval event");
-    wait_until_held(&mut pause_state).await;
-    session
-        .notify_approval("call-1", ReviewDecision::Approved)
         .await;
     request.await.expect("approval task");
     wait_until_released(&mut pause_state).await;

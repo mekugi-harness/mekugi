@@ -158,7 +158,6 @@ async fn live_and_recorded_mcp_reviews_use_the_server_owners_denied_paths() -> R
 }
 
 #[test_case("exec_command")]
-#[test_case("apply_patch")]
 #[test_case("request_permissions")]
 #[test_case("mcp_tool_call"; "mcp_owner_does_not_reuse_primary_score")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -272,12 +271,6 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
                     "justification": "Review the target environment.",
                 })
                 .to_string(),
-            ),
-            "apply_patch" => ev_apply_patch_custom_tool_call(
-                &call_id,
-                &format!(
-                    "*** Begin Patch\n*** Environment ID: {environment_id}\n*** Add File: guardian-marker.txt\n+review-only\n*** End Patch\n"
-                ),
             ),
             "request_permissions" => ev_function_call(
                 &call_id,
@@ -676,10 +669,6 @@ async fn guardian_revalidates_allow_with_offline_secondary_executor() -> Result<
                 .features
                 .disable(Feature::DeferredExecutor)
                 .expect("disable deferred executor");
-            config
-                .features
-                .disable(Feature::CwdRelativeTurnDiffs)
-                .expect("exercise Git-relative diff display");
         })
         .build_with_auto_env(&server)
         .await?;

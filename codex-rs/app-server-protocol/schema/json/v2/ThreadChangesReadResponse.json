@@ -184,56 +184,6 @@
         "workspace"
       ],
       "type": "object"
-    },
-    "ThreadChangePathEffect": {
-      "properties": {
-        "absolutePath": {
-          "type": "string"
-        },
-        "action": {
-          "$ref": "#/definitions/ThreadPathEffectAction"
-        },
-        "changeId": {
-          "type": "string"
-        },
-        "fileCount": {
-          "description": "Verified contained files for a directory, or null if unknown or not a directory.",
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "kind": {
-          "$ref": "#/definitions/ThreadPathEffectKind"
-        },
-        "scope": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "absolutePath",
-        "action",
-        "changeId",
-        "kind",
-        "scope"
-      ],
-      "type": "object"
-    },
-    "ThreadPathEffectAction": {
-      "enum": [
-        "add",
-        "delete"
-      ],
-      "type": "string"
-    },
-    "ThreadPathEffectKind": {
-      "enum": [
-        "file",
-        "directory"
-      ],
-      "type": "string"
     }
   },
   "properties": {
@@ -276,14 +226,6 @@
         "string",
         "null"
       ]
-    },
-    "pathEffects": {
-      "default": [],
-      "description": "Additional verified endpoints, paged alongside files on receiptItemIds reads.",
-      "items": {
-        "$ref": "#/definitions/ThreadChangePathEffect"
-      },
-      "type": "array"
     },
     "threadId": {
       "type": "string"

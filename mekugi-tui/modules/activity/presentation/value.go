@@ -17,9 +17,6 @@ import (
 var directoryDeletionPattern = regexp.MustCompile(`^ • [0-9]+ files?(?: · .*)?$`)
 
 func (b Value) DirectoryDeletion() bool {
-	if b.EditDirectory {
-		return true
-	}
 	_, end, ok := markdownsyntax.CodeSpan(b.Label, 0)
 	return b.Verb == "Delete" && ok && directoryDeletionPattern.MatchString(b.Label[end:])
 }
@@ -75,7 +72,6 @@ type Value struct {
 	BatchExit                                     bool
 	EditTarget                                    string                 `json:",omitempty"` // Original native target, including both move endpoints.
 	EditAction                                    diffmodel.ReviewAction `json:",omitempty"` // Settled authored effect, not source intent.
-	EditDirectory                                 bool                   `json:",omitempty"`
 	EditOutcome                                   string
 	Running, Requested, Segment, Skipped, Pending bool
 	Tail                                          []string

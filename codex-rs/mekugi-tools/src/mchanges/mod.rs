@@ -36,7 +36,6 @@ enum CommandMode {
 struct ParsedArgs {
     mode: CommandMode,
     mine: bool,
-    include_history_in_list: bool,
     store_dir: Option<PathBuf>,
     thread_id: Option<String>,
     ids: Vec<ChangeId>,
@@ -75,7 +74,7 @@ pub(crate) fn execute(args: &[String]) -> ToolOutput {
 
     let store = match ChangeHistoryStore::open_existing(&store_dir) {
         Ok(store) => store,
-        Err(_)
+        Err(ChangeHistoryError::MissingStore(_))
             if matches!(
                 parsed.mode,
                 CommandMode::List | CommandMode::Diff | CommandMode::Summary | CommandMode::History
@@ -157,7 +156,6 @@ fn resolve_store_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
 fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
     let mut mode = CommandMode::Diff;
     let mut mine = false;
-    let mut include_history_in_list = false;
     let mut store_dir = None;
     let mut thread_id = None;
     let mut ids = Vec::new();
@@ -207,9 +205,7 @@ fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
                 if matches!(mode, CommandMode::Revert | CommandMode::Apply) {
                     return Err("--history cannot be combined with revert/apply".to_string());
                 }
-                if mode == CommandMode::List {
-                    include_history_in_list = true;
-                } else {
+                if mode != CommandMode::List {
                     mode = CommandMode::History;
                 }
             }
@@ -257,7 +253,6 @@ fn parse_args(args: &[String]) -> Result<Option<ParsedArgs>, String> {
     Ok(Some(ParsedArgs {
         mode,
         mine,
-        include_history_in_list,
         store_dir,
         thread_id,
         ids,
@@ -300,11 +295,6 @@ fn run_read(
         }
     }
 
-    let include_diagnostics = match view {
-        ReadView::List => parsed.include_history_in_list,
-        ReadView::History => true,
-        ReadView::Diff | ReadView::Summary => explicit_ids,
-    };
     let restrict_thread = match view {
         ReadView::List => parsed.mine,
         ReadView::Diff | ReadView::Summary | ReadView::History => {
@@ -312,8 +302,7 @@ fn run_read(
         }
     };
     let visible = |entry: &ChangeIndexEntry| {
-        (include_diagnostics || entry.source_kind.is_authored())
-            && (explicit_ids || !entry.ephemeral_only)
+        (explicit_ids || !entry.ephemeral_only)
             && (!restrict_thread
                 || (!entry.is_unattributed() && thread_id.is_none_or(|id| entry.thread_id == id)))
     };
@@ -344,17 +333,23 @@ fn run_read(
                 continue;
             }
         };
-        if (explicit_ids && !visible(entry))
-            || (!include_diagnostics && record.is_retained_vcs_diagnostic())
-        {
+        if explicit_ids && !visible(entry) {
             continue;
         }
         record.files.retain(|file| {
-            !file.is_binary()
+            file.is_reviewable()
                 && (view == ReadView::List || explicit_ids || file.scope != ChangeScope::Ephemeral)
         });
         if record.files.is_empty() {
-            continue;
+            let Some(reason) = &record.incomplete else {
+                continue;
+            };
+            if !parsed.paths.is_empty() {
+                continue;
+            }
+            if matches!(view, ReadView::Diff | ReadView::Summary) {
+                let _ = writeln!(&mut output.stdout, "{}: incomplete ({reason})", record.id);
+            }
         }
         if view == ReadView::List {
             render_list_entry(&mut output.stdout, entry, &record);
@@ -400,9 +395,17 @@ fn run_read(
 }
 
 fn render_list_entry(stdout: &mut String, entry: &ChangeIndexEntry, record: &ChangeRecord) {
+    let tree_roots = record.tree_roots();
     let file_paths: Vec<&str> = record
         .files
         .iter()
+        .filter(|file| {
+            !file
+                .abs_path
+                .ancestors()
+                .skip(1)
+                .any(|path| tree_roots.contains(path))
+        })
         .map(|file| file.rel_path.as_str())
         .collect();
     let exit_suffix = match entry.exit_code {
@@ -419,7 +422,7 @@ fn render_list_entry(stdout: &mut String, entry: &ChangeIndexEntry, record: &Cha
         "{}\t{}\t{} files{exit_suffix}{incomplete}\t{}",
         entry.id,
         entry.source_kind.label(),
-        file_paths.len(),
+        record.files.len(),
         file_paths.join(", ")
     );
 }
@@ -461,6 +464,13 @@ fn run_mutate(
 ) -> ToolOutput {
     match store.mutate_workspace(direction, ids, paths, actor_thread_id, actor_session_id) {
         Ok(outcome) => {
+            let Some(record) = outcome.recorded else {
+                return ToolOutput {
+                    stdout: "No changes needed.\n".into(),
+                    stderr: String::new(),
+                    exit_code: 0,
+                };
+            };
             let verb = match direction {
                 MutationDirection::Revert => "Reverted",
                 MutationDirection::Apply => "Applied",
@@ -470,9 +480,9 @@ fn run_mutate(
                 &mut stdout,
                 "{verb} {} file(s) as {}:\n  {}\nundo: mchanges revert {}",
                 outcome.affected_paths.len(),
-                outcome.recorded.id,
+                record.id,
                 outcome.affected_paths.join("\n  "),
-                outcome.recorded.id
+                record.id
             );
             ToolOutput {
                 stdout,

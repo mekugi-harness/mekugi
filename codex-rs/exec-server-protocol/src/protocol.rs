@@ -35,6 +35,7 @@ pub const EXEC_CLOSED_METHOD: &str = "process/closed";
 pub const ENVIRONMENT_INFO_METHOD: &str = "environment/info";
 pub const ENVIRONMENT_STATUS_METHOD: &str = "environment/status";
 pub const FS_READ_FILE_METHOD: &str = "fs/readFile";
+pub const FS_AGENT_METHOD: &str = "fs/agent";
 pub const FS_OPEN_METHOD: &str = "fs/open";
 pub const FS_READ_BLOCK_METHOD: &str = "fs/readBlock";
 pub const FS_WRITE_BLOCK_METHOD: &str = "fs/writeBlock";
@@ -663,6 +664,74 @@ pub struct WireFsReadFileParams {
 #[serde(rename_all = "camelCase")]
 pub struct FsReadFileResponse {
     pub data_base64: String,
+}
+
+/// Agent filesystem operations retain raw operands. Continuations and chunked
+/// writes address connection-scoped resources released by fs/close.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsAgentParams {
+    pub handle_id: String,
+    pub command: FsAgentCommand,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FsAgentCommand {
+    Start {
+        request: codex_file_system::AgentFsRequest,
+        stream_write: bool,
+    },
+    Next,
+    Grant,
+    WriteChunk {
+        chunk: ByteChunk,
+    },
+    FinishWrite,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum FsAgentResponse {
+    Ready,
+    Evidence { frame: FsEvidenceFrame },
+    Chunk { chunk: ByteChunk, eof: bool },
+    Done { value: Option<String> },
+    Error(codex_file_system::AgentFsError),
+    Review { path: String },
+}
+
+/// A bounded observation from the selected executor. Only the host stages blobs.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum FsEvidenceFrame {
+    Begin {
+        path: String,
+        rel_path: String,
+        scope: codex_change_history::ChangeScope,
+        entry: Option<codex_change_history::EntryKind>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hard_linked: bool,
+    },
+    Bytes {
+        chunk: ByteChunk,
+    },
+    End,
+    After,
+    Exclude {
+        path: String,
+    },
+    Incomplete {
+        reason: String,
+    },
 }
 
 /// Defaults preserve read-only opens for legacy callers.

@@ -219,11 +219,32 @@ pub trait CodeModeSession: Send + Sync {
     fn shutdown<'a>(&'a self) -> CodeModeSessionResultFuture<'a, ()>;
 }
 
+/// The disposable filesystem for one preview revision. Apply operations in issue
+/// order. Return the fs helper's normal result (including filesystem errors), or
+/// None to stop without reentering JS, including after a provisional write or
+/// at an unavailable dependency.
+pub trait CodeModePreviewFs: Send {
+    fn apply<'a>(
+        &'a mut self,
+        op: serde_json::Value,
+    ) -> CodeModeSessionResultFuture<'a, Option<serde_json::Value>>;
+}
+
 /// Creates code-mode sessions for Codex threads.
 ///
 /// Implementations may share a remote host process across all sessions created
 /// by one provider.
 pub trait CodeModeSessionProvider: Send + Sync {
+    /// Evaluate one source prefix without opening a session. Dropping the
+    /// future cancels this revision and does not interrupt any executing cell.
+    fn preview<'a>(
+        &'a self,
+        _source: String,
+        _fs: &'a mut dyn CodeModePreviewFs,
+    ) -> CodeModeSessionResultFuture<'a, ()> {
+        Box::pin(async { Err("code-mode preview is unsupported".to_string()) })
+    }
+
     /// Reports whether this provider can execute code without starting its host.
     fn availability(&self) -> Result<(), String> {
         Ok(())

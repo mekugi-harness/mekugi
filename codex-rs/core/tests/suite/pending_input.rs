@@ -1655,10 +1655,7 @@ async fn steer_interrupts_and_drains_websocket(
 
     const CALL_ID: &str = "stale-write";
     const FILE_NAME: &str = "stale-write.txt";
-    let mut write = responses::ev_apply_patch_custom_tool_call(
-        CALL_ID,
-        &format!("*** Begin Patch\n*** Add File: {FILE_NAME}\n+stale\n*** End Patch"),
-    );
+    let mut write = responses::ev_exec_command_call(CALL_ID, &format!("echo stale > {FILE_NAME}"));
     write["item"]["id"] = json!("stale-write-item");
     let mut interrupted = ev_completed_with_tokens("resp-interrupted", /*total_tokens*/ 42);
     interrupted["response"]["usage"]["codex_rollout_budget_units"] = json!(17);
@@ -1727,7 +1724,7 @@ async fn steer_interrupts_and_drains_websocket(
             config
                 .permissions
                 .set_permission_profile(PermissionProfile::workspace_write())
-                .expect("allow the fixture's patch inside its temporary workspace");
+                .expect("allow the fixture's write inside its temporary workspace");
             config
                 .features
                 .enable(Feature::InstantInterrupt)
@@ -1769,7 +1766,7 @@ async fn steer_interrupts_and_drains_websocket(
         .collect::<Vec<_>>();
     assert_eq!(prompts, vec!["second prompt"]);
     assert_eq!(
-        call_output_text(&follow_up, "custom_tool_call_output", CALL_ID).as_deref(),
+        call_output_text(&follow_up, "function_call_output", CALL_ID).as_deref(),
         Some("aborted before dispatch")
     );
     wait_for_event(codex, |event| {

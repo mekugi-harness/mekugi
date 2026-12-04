@@ -27,14 +27,6 @@ struct CommandApprovalAction<'a> {
 }
 
 #[derive(Serialize)]
-struct ApplyPatchApprovalAction<'a> {
-    tool: &'static str,
-    cwd: LegacyAppPathString,
-    files: Vec<LegacyAppPathString>,
-    patch: &'a str,
-}
-
-#[derive(Serialize)]
 struct WriteStdinApprovalAction<'a> {
     tool: &'static str,
     session_id: i32,
@@ -119,6 +111,13 @@ pub fn guardian_approval_request_to_json(
     action: &GuardianApprovalRequest,
 ) -> serde_json::Result<Value> {
     let mut value = match action {
+        GuardianApprovalRequest::ExternalTreeRemoval { canonical_path, .. } => {
+            Ok(serde_json::json!({
+                "tool": "fs.rm",
+                "path": canonical_path,
+                "recursive": true,
+            }))
+        }
         GuardianApprovalRequest::NativeToolCall { call, .. } => serde_json::to_value(call.as_ref()),
         GuardianApprovalRequest::ExecCommand {
             id: _,
@@ -157,18 +156,6 @@ pub fn guardian_approval_request_to_json(
             sandbox_permissions: *sandbox_permissions,
             additional_permissions: additional_permissions.as_ref(),
             tty: *tty,
-        }),
-        GuardianApprovalRequest::ApplyPatch {
-            id: _,
-            environment_id: _,
-            cwd,
-            files,
-            patch,
-        } => serialize_guardian_action(ApplyPatchApprovalAction {
-            tool: "apply_patch",
-            cwd: cwd.clone().into(),
-            files: files.iter().cloned().map(Into::into).collect(),
-            patch,
         }),
         GuardianApprovalRequest::NetworkAccess {
             id: _,

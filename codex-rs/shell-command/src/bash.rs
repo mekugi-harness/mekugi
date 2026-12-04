@@ -27,20 +27,6 @@ pub fn try_parse_shell(shell_lc_arg: &str) -> Option<Tree> {
 /// (parentheses, redirections, substitutions, control flow, etc.). Otherwise
 /// returns `None`.
 pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<Vec<Vec<String>>> {
-    parse_word_only_commands_sequence(tree, src, CommandSequence::Pipelines)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CommandSequence {
-    Pipelines,
-    Sequential,
-}
-
-fn parse_word_only_commands_sequence(
-    tree: &Tree,
-    src: &str,
-    sequence: CommandSequence,
-) -> Option<Vec<Vec<String>>> {
     if tree.root_node().has_error() {
         return None;
     }
@@ -72,18 +58,10 @@ fn parse_word_only_commands_sequence(
     while let Some(node) = stack.pop() {
         let kind = node.kind();
         if node.is_named() {
-            if kind == "comment" && sequence == CommandSequence::Sequential {
-                continue;
-            }
             if !ALLOWED_KINDS.contains(&kind) {
                 return None;
             }
-            if matches!(kind, "word" | "number")
-                && !match sequence {
-                    CommandSequence::Pipelines => is_literal_word_or_number(node, src),
-                    CommandSequence::Sequential => is_literal_source_word(node, src),
-                }
-            {
+            if matches!(kind, "word" | "number") && !is_literal_word_or_number(node, src) {
                 return None;
             }
             if kind == "command" {
@@ -91,7 +69,7 @@ fn parse_word_only_commands_sequence(
             }
         } else if !(ALLOWED_PUNCT_TOKENS.contains(&kind)
             || kind.trim().is_empty()
-            || sequence == CommandSequence::Pipelines && matches!(kind, "||" | "|"))
+            || matches!(kind, "||" | "|"))
         {
             return None;
         }
@@ -105,11 +83,7 @@ fn parse_word_only_commands_sequence(
 
     let mut commands = Vec::new();
     for node in command_nodes {
-        let words = match sequence {
-            CommandSequence::Pipelines => parse_plain_command_from_node(node, src)?,
-            CommandSequence::Sequential => shlex::split(node.utf8_text(src.as_bytes()).ok()?)?,
-        };
-        commands.push(words);
+        commands.push(parse_plain_command_from_node(node, src)?);
     }
     Some(commands)
 }
@@ -118,13 +92,6 @@ fn parse_word_only_commands_sequence(
 pub fn parse_shell_script_into_commands(script: &str) -> Option<Vec<Vec<String>>> {
     let tree = try_parse_shell(script)?;
     try_parse_word_only_commands_sequence(&tree, script)
-}
-
-/// Classify source words in simple commands joined by newline, semicolon, or &&.
-/// Keeps a home-relative path in source form. No command is evaluated.
-pub fn parse_sequential_shell_commands(script: &str) -> Option<Vec<Vec<String>>> {
-    let tree = try_parse_shell(script)?;
-    parse_word_only_commands_sequence(&tree, script, CommandSequence::Sequential)
 }
 
 /// Source words of one simple command for display classification, allowing
@@ -475,28 +442,6 @@ fn is_literal_word_or_number(node: Node<'_>, src: &str) -> bool {
             // this parser is also used for Zsh commands.
             !word.starts_with('=') && !word.contains(SHELL_WORD_METACHARACTERS)
         })
-}
-
-fn is_literal_source_word(node: Node<'_>, src: &str) -> bool {
-    let Ok(word) = node.utf8_text(src.as_bytes()) else {
-        return false;
-    };
-    if node.named_child_count() != 0 || word.starts_with('=') {
-        return false;
-    }
-    // Source classification permits ~/ and shell escapes. shlex decodes the
-    // escapes later; the runtime parser still requires already-literal words.
-    let mut chars = word.strip_prefix("~/").unwrap_or(word).chars();
-    while let Some(character) = chars.next() {
-        if character == '\\' {
-            if chars.next().is_none() {
-                return false;
-            }
-        } else if SHELL_WORD_METACHARACTERS.contains(&character) {
-            return false;
-        }
-    }
-    true
 }
 
 fn parse_double_quoted_string(node: Node, src: &str) -> Option<String> {

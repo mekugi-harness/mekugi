@@ -4,7 +4,6 @@ use std::future::Future;
 use std::path::Path;
 use std::path::PathBuf;
 
-use codex_apply_patch::CODEX_CORE_APPLY_PATCH_ARG1;
 use codex_async_utils::THREAD_STACK_SIZE_BYTES;
 #[cfg(unix)]
 use codex_exec_server::CODEX_ARG0_EXEC_HELPER_ARG1;
@@ -18,8 +17,6 @@ use codex_windows_sandbox::CODEX_WINDOWS_SANDBOX_ARG1;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
-const APPLY_PATCH_ARG0: &str = "apply_patch";
-const MISSPELLED_APPLY_PATCH_ARG0: &str = "applypatch";
 const MCAT_ARG0: &str = "mcat";
 const MCHANGES_ARG0: &str = "mchanges";
 const MFINSPECT_ARG0: &str = "mfinspect";
@@ -27,7 +24,7 @@ const MSYMBOL_ARG0: &str = "msymbol";
 const MRUN_ARG0: &str = "mrun";
 const LOCK_FILENAME: &str = ".lock";
 /// Active per-session arg0 alias directory prepended onto `PATH` so login shells can
-/// restore `mcat`, `mchanges`, `mfinspect`, `msymbol`, `mrun`, and `apply_patch` if startup resets `PATH`.
+/// restore the native helper aliases if startup resets `PATH`.
 pub const CODEX_ARG0_PATH_DIR_ENV_VAR: &str = "CODEX_ARG0_PATH_DIR";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -90,8 +87,6 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
     if exe_name == CODEX_LINUX_SANDBOX_ARG0 {
         // Safety: [`run_main`] never returns.
         codex_linux_sandbox::run_main();
-    } else if exe_name == APPLY_PATCH_ARG0 || exe_name == MISSPELLED_APPLY_PATCH_ARG0 {
-        codex_apply_patch::main();
     } else if exe_name == MCAT_ARG0 {
         std::process::exit(codex_mekugi_tools::run_mcat_main());
     } else if exe_name == MCHANGES_ARG0 {
@@ -120,52 +115,10 @@ pub fn arg0_dispatch() -> Option<Arg0PathEntryGuard> {
     if argv1 == CODEX_FS_HELPER_ARG1 {
         codex_exec_server::run_fs_helper_main();
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if argv1 == codex_exec_track::CODEX_EXEC_OBSERVE_ARG1 {
-        codex_exec_track::run_observe_wrapper_main();
-    }
     #[cfg(target_os = "windows")]
     if argv1 == CODEX_WINDOWS_SANDBOX_ARG1 {
         codex_windows_sandbox::run_windows_sandbox_wrapper_main();
     }
-    if argv1 == CODEX_CORE_APPLY_PATCH_ARG1 {
-        let patch_arg = args.next().and_then(|s| s.to_str().map(str::to_owned));
-        let exit_code = match patch_arg {
-            Some(patch_arg) => {
-                let mut stdout = std::io::stdout();
-                let mut stderr = std::io::stderr();
-                let cwd = match codex_utils_absolute_path::AbsolutePathBuf::current_dir() {
-                    Ok(cwd) => cwd,
-                    Err(_) => std::process::exit(1),
-                };
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime,
-                    Err(_) => std::process::exit(1),
-                };
-                let cwd = cwd.into();
-                match runtime.block_on(codex_apply_patch::apply_patch(
-                    &patch_arg,
-                    &cwd,
-                    &mut stdout,
-                    &mut stderr,
-                    codex_exec_server::LOCAL_FS.as_ref(),
-                    /*sandbox*/ None,
-                )) {
-                    Ok(_) => 0,
-                    Err(_) => 1,
-                }
-            }
-            None => {
-                eprintln!("Error: {CODEX_CORE_APPLY_PATCH_ARG1} requires a UTF-8 PATCH argument.");
-                1
-            }
-        };
-        std::process::exit(exit_code);
-    }
-
     // This modifies the environment, which is not thread-safe, so do this
     // before creating any threads/the Tokio runtime.
     load_dotenv();
@@ -347,17 +300,7 @@ where
     }
 }
 
-/// Creates a temporary directory with either:
-///
-/// - UNIX: `apply_patch` symlink to the current executable
-/// - WINDOWS: `apply_patch.bat` batch script to invoke the current executable
-///   with the hidden `--codex-run-as-apply-patch` flag.
-///
-/// Returns the temporary directory guard and the PATH value that prepends the
-/// temporary directory so `apply_patch` can be on the PATH without requiring the
-/// user to install a separate executable, simplifying the deployment of Codex
-/// CLI.
-/// Note: In debug builds the temp-dir guard is disabled to ease local testing.
+/// Stages the native aliases and returns their directory guard and updated PATH.
 ///
 /// IMPORTANT: Callers must update PATH before multiple threads are spawned.
 fn prepare_path_entry_for_codex_aliases(
@@ -422,41 +365,17 @@ fn prepare_aliases_in_home(
     lock_file.try_lock()?;
 
     let exe = std::env::current_exe()?;
-    for filename in &[
-        APPLY_PATCH_ARG0,
-        MISSPELLED_APPLY_PATCH_ARG0,
-        #[cfg(unix)]
+    #[cfg(unix)]
+    for filename in [
         MCHANGES_ARG0,
-        #[cfg(unix)]
         MCAT_ARG0,
-        #[cfg(unix)]
         MFINSPECT_ARG0,
-        #[cfg(unix)]
         MSYMBOL_ARG0,
-        #[cfg(unix)]
         MRUN_ARG0,
         #[cfg(target_os = "linux")]
         CODEX_LINUX_SANDBOX_ARG0,
     ] {
-        #[cfg(unix)]
-        {
-            let link = path.join(filename);
-            symlink(&exe, &link)?;
-        }
-
-        #[cfg(windows)]
-        {
-            let batch_script = path.join(format!("{filename}.bat"));
-            let exe = windows_batch_executable_path(&exe, path);
-            std::fs::write(
-                &batch_script,
-                format!(
-                    r#"@echo off
-"{exe}" {CODEX_CORE_APPLY_PATCH_ARG1} %*
-"#,
-                ),
-            )?;
-        }
+        symlink(&exe, path.join(filename))?;
     }
 
     #[cfg(unix)]
@@ -502,14 +421,6 @@ fn prepare_aliases_in_home(
         guard._guard_image = guard_image;
     }
     Ok((guard, updated_path_env_var))
-}
-
-#[cfg(windows)]
-fn windows_batch_executable_path(executable: &Path, alias_directory: &Path) -> String {
-    pathdiff::diff_paths(executable, alias_directory)
-        .filter(|relative_path| relative_path.is_relative())
-        .map(|relative_path| format!("%~dp0{}", relative_path.display()))
-        .unwrap_or_else(|| executable.display().to_string())
 }
 
 fn path_env_with_package_path_dir(
@@ -619,8 +530,6 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::fs;
     use std::fs::File;
-    #[cfg(windows)]
-    use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::path::PathBuf;
     use tempfile::TempDir;
@@ -672,50 +581,6 @@ mod tests {
             install_context,
             path_dir,
         })
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_batch_alias_preserves_unicode_executable_paths() -> anyhow::Result<()> {
-        let root = TempDir::new()?;
-        let profile = root.path().join("用户");
-        let alias_directory = profile.join(".codex").join("tmp").join("arg0");
-        let executable_directory = profile.join("bin");
-        fs::create_dir_all(&alias_directory)?;
-        fs::create_dir_all(&executable_directory)?;
-
-        let system_root = std::env::var_os("SystemRoot")
-            .ok_or_else(|| anyhow::anyhow!("missing Windows system root"))?;
-        let command_shell = PathBuf::from(system_root).join("System32").join("cmd.exe");
-        let executable = executable_directory.join("cmd.exe");
-        codex_utils_cargo_bin::copy_executable(&command_shell, &executable)?;
-
-        let batch_path = alias_directory.join("apply_patch.bat");
-        let executable_path = super::windows_batch_executable_path(&executable, &alias_directory);
-        fs::write(
-            &batch_path,
-            format!("@echo off\r\n\"{executable_path}\" /d /c exit 37\r\n"),
-        )?;
-
-        let output = std::process::Command::new(command_shell)
-            .args(["/d", "/c"])
-            .raw_arg(format!("chcp 437>nul & call \"{}\"", batch_path.display()))
-            .output()?;
-
-        assert_eq!(output.status.code(), Some(37));
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_batch_alias_preserves_cross_volume_executable_paths() {
-        assert_eq!(
-            super::windows_batch_executable_path(
-                Path::new(r"D:\Tools\codex.exe"),
-                Path::new(r"C:\Users\person\.codex\tmp\arg0"),
-            ),
-            r"D:\Tools\codex.exe",
-        );
     }
 
     #[test]
@@ -865,15 +730,9 @@ mod tests {
             vec![b"keep foreign helpers".to_vec(); 2],
         );
 
-        // Older versions clean only this root. Run that cleanup while a new
-        // helper is live, then confirm the advertised helper remains usable.
+        // An older process cleaning the legacy root cannot retire the active alias directory.
         janitor_cleanup(&legacy_root)?;
-        let helper = guard._temp_dir.path().join(if cfg!(windows) {
-            "apply_patch.bat"
-        } else {
-            "apply_patch"
-        });
-        assert!(helper.is_file());
+        assert!(guard._temp_dir.path().join(LOCK_FILENAME).is_file());
         assert_eq!(
             fs::read(foreign_root.join("codex-arg0-existing/helper"))?,
             b"keep foreign helpers",
@@ -938,8 +797,6 @@ mod tests {
         );
 
         for name in [
-            super::APPLY_PATCH_ARG0,
-            super::MISSPELLED_APPLY_PATCH_ARG0,
             super::MCHANGES_ARG0,
             super::MCAT_ARG0,
             super::MFINSPECT_ARG0,
@@ -949,6 +806,14 @@ mod tests {
             let link = alias_dir.join(name);
             assert_eq!(fs::read_link(&link)?, current_exe);
             assert!(link.is_file());
+        }
+        for name in ["apply_patch", "applypatch"] {
+            assert_eq!(
+                fs::symlink_metadata(alias_dir.join(name))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::NotFound
+            );
         }
         Ok(())
     }

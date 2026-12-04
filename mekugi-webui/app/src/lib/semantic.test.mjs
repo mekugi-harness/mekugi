@@ -1839,8 +1839,8 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
     changeId: "apple1",
     authorThreadId: "t2",
     threadId: "t2",
-    sourceKind: "ShellWrite",
-    sourceLabel: "Shell",
+    sourceKind: "MchangesApply",
+    sourceLabel: "mchanges apply",
   };
   const workerFile = {
     path: "shared.txt",
@@ -1877,7 +1877,7 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
   stream.connect(root.id, machine);
   await stream.refresh();
   assert.deepEqual(stream.review.files[0].origins, [
-    { Change: "apple1", Caller: "/root/worker", Source: "Shell" },
+    { Change: "apple1", Caller: "/root/worker", Source: "mchanges apply" },
   ]);
   assert.equal(stream.label("t2"), "worker");
   assert.equal(stream.label("/root/agent_a"), "agent_a");
@@ -1915,108 +1915,9 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
   stream.close();
 });
 
-test("Main recovers a late delegate's shell edits and follows exact command completion", async () => {
-  const main = { id: "t1", cwd: "/main", status: { type: "idle" }, turns: [] };
-  const worker = {
-    ...main,
-    id: "t2",
-    parentThreadId: "t1",
-    cwd: "/worker",
-    agentNickname: "writer",
-  };
-  const empty = { changes: [], files: [] };
-  let savedDuringAttach = false;
-  const sample = {
-    threadId: worker.id,
-    turnId: "turn-1",
-    itemId: "shell-1",
-    command: "bash -c 'printf live > out.txt'",
-    source: "unifiedExecStartup",
-    changes: [{ path: "/worker/out.txt", kind: { type: "add" }, diff: "@@ -0 +1 @@\n+live" }],
-  };
-  const machine = fakeMachine({
-    "thread/resume": () => ({ thread: main }),
-    "thread/subtree/list": () => ({ data: [main] }),
-    "thread/changes/read": ({ threadId, itemId }) => {
-      if (threadId === worker.id && itemId === sample.itemId)
-        return {
-          changes: [{ threadId, itemId, turnId: sample.turnId }],
-          files: [{ absolutePath: "/worker/out.txt", unifiedDiff: "@@ -0 +1 @@\n+saved" }],
-        };
-      if (threadId === main.id && !itemId && savedDuringAttach)
-        return { ...empty, files: [{ absolutePath: "/worker/finished.txt" }] };
-      return empty;
-    },
-  });
-  const stream = new Stream();
-  stream.connect(main.id, machine);
-  await stream.refresh();
-  const notify = (status, turnId = sample.turnId, itemId = sample.itemId) =>
-    machine.emitNotification({
-      method: "item/completed",
-      params: {
-        threadId: worker.id,
-        turnId,
-        item: {
-          type: "commandExecution",
-          id: itemId,
-          command: sample.command,
-          source: sample.source,
-          commandActions: [{ type: "unknown" }],
-          status,
-        },
-      },
-    });
-
-  machine.emitNotification({ method: "item/commandExecution/changesUpdated", params: sample });
-  assert.deepEqual(stream.live, []);
-  machine.emitNotification({ method: "thread/started", params: { thread: worker } });
-  savedDuringAttach = true;
-  notify("completed", sample.turnId, "already-finished");
-  machine.emitNotification({ method: "item/commandExecution/changesUpdated", params: sample });
-  await new Promise(setImmediate);
-  assert.equal(stream.review.files[0].path, "/worker/finished.txt");
-  assert.equal(stream.live.length, 1);
-  assert.equal(stream.live[0].Caller, "writer");
-  assert.equal(stream.live[0].Workspace, "/worker");
-  assert.match(stream.live[0].Files[0].Diff, /\+live/);
-  machine.emitNotification({
-    method: "turn/completed",
-    params: { threadId: worker.id, turn: { id: sample.turnId, status: "completed" } },
-  });
-  machine.emitNotification({
-    method: "turn/started",
-    params: { threadId: worker.id, turn: { id: "turn-2", status: "inProgress" } },
-  });
-  machine.emitNotification({
-    method: "item/commandExecution/changesUpdated",
-    params: { ...sample, changes: [{ ...sample.changes[0], diff: "@@ -0 +1 @@\n+late" }] },
-  });
-  notify("completed", "turn-2");
-  notify("inProgress");
-  assert.equal(stream.live[0].Complete, undefined);
-  assert.equal(stream.live[0].Settling, undefined);
-  assert.match(stream.live[0].Files[0].Diff, /\+late/);
-  notify("failed");
-  assert.equal(stream.live[0].Settling, true);
-  await new Promise(setImmediate);
-  assert.equal(stream.live[0].SavedPath, "/worker/out.txt");
-  assert.match(stream.live[0].Files[0].Diff, /\+saved/);
-  stream.close();
-});
-
-test("shell preview settlement distinguishes missing from failed and empty patchUpdated withdraws", async () => {
+test("patch updates withdraw, reopen and settle completed previews", async () => {
   const main = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
   const empty = { changes: [], files: [] };
-  const sample = {
-    threadId: main.id,
-    turnId: "turn-1",
-    itemId: "shell-without-capture",
-    command: "printf live > out.txt",
-    source: "userShell",
-    changes: [{ path: "/repo/out.txt", kind: { type: "add" }, diff: "@@ -0 +1 @@\n+attach" }],
-  };
-  const failed = { ...sample, itemId: "shell-read-failed" };
   const machine = fakeMachine({
     "thread/resume": () => ({ thread: main }),
     "thread/subtree/list": () => ({ data: [main] }),
@@ -2026,7 +1927,6 @@ test("shell preview settlement distinguishes missing from failed and empty patch
           changes: [{ threadId: main.id, turnId: "turn-1", itemId }],
           files: [{ scope: "external", changeIds: ["amber1"] }],
         };
-      if (itemId === failed.itemId) throw new Error("capture store unavailable");
       if (itemId === "complete-call") {
         return {
           files: [
@@ -2049,18 +1949,7 @@ test("shell preview settlement distinguishes missing from failed and empty patch
   const stream = new Stream();
   stream.connect(main.id, machine);
   await new Promise(setImmediate);
-  machine.emitNotification({ method: "item/commandExecution/changesUpdated", params: sample });
-  machine.emitNotification({ method: "item/commandExecution/changesUpdated", params: failed });
-  assert.equal(stream.live.length, 2);
-  assert.ok(stream.live.every((edit) => edit.Caller === "User shell"));
-
-  machine.emitNotification({
-    method: "item/commandExecution/changesUpdated",
-    params: { ...sample, changes: [{ ...sample.changes[0], diff: "@@ -0 +1 @@\n+push" }] },
-  });
   const find = ({ itemId }) => stream.live.find((edit) => edit.ID.includes(itemId));
-  assert.match(find(sample).Files[0].Diff, /\+push/);
-
   machine.emitNotification({
     method: "turn/started",
     params: { threadId: main.id, turn: { id: "turn-1", status: "inProgress", items: [] } },
@@ -2186,29 +2075,6 @@ test("shell preview settlement distinguishes missing from failed and empty patch
   assert.match(find({ itemId: "complete-call" })?.Files[0].Diff ?? "", /\+more/);
   assert.equal(find({ itemId: "complete-call" })?.Revision, revBeforeSettle);
 
-  for (const { threadId, turnId, itemId } of [sample, failed]) {
-    machine.emitNotification({
-      method: "item/completed",
-      params: {
-        threadId,
-        turnId,
-        item: {
-          id: itemId,
-          type: "commandExecution",
-          status: "completed",
-          command: sample.command,
-        },
-      },
-    });
-  }
-  await new Promise(setImmediate);
-  assert.equal(find(sample).Complete, true);
-  assert.equal(find(sample).SavedPath, undefined);
-  assert.deepEqual(find(sample).Files, []);
-  assert.equal(find(failed).Complete, true);
-  assert.equal(find(failed).SavedPath, undefined);
-  assert.match(find(failed).Files[0].Diff, /\+attach/);
-  assert.match(find(failed).Status, /Saved Diff could not be read/);
   stream.close();
 });
 
@@ -2698,7 +2564,6 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
       rootThreadId: "t-root",
       threadId: "t-worker",
       activity: "Spawning parser",
-      editsSettled: true,
     },
   });
   assert.equal(
@@ -2706,7 +2571,7 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
     "Spawning parser",
   );
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(countReads(), 2);
+  assert.equal(countReads(), 1);
   assert.deepEqual(s.rosterLines["t-worker"], { Added: 7, Removed: 2 });
 
   // Raw paths/URLs are omitted from body.image so http_resources matches by itemId + index;
@@ -2719,7 +2584,7 @@ test("Stream tracks child agent metrics/activity, supports earlier() paging, and
   assert.equal(imageReqs[1].params.body.image, sha);
   machine.emitOpen();
   await new Promise(setImmediate);
-  assert.equal(countReads(), 3, "reconnect must catch captures missed while detached");
+  assert.equal(countReads(), 2, "reconnect must catch captures missed while detached");
   s.close();
 });
 

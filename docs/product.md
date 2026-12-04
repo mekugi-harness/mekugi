@@ -30,9 +30,10 @@ Rank tradeoffs within a change, while preserving correctness:
 
 ### Explicit scope constraints
 
-- **Codex remains the root execution authority.** Keep stock editing (`apply_patch`), command
-  execution (`exec_command` via JavaScript `exec`), sandbox, permissions, process control, and
-  batch/parallel semantics. Do not replace stock tools with custom editing languages or transports.
+- **Codex remains the root execution authority.** Keep command execution
+  (`exec_command` via JavaScript `exec`), sandbox, permissions, process control,
+  and batch/parallel semantics. Mekugi does not ship the stock patch tool or
+  CLI. Do not introduce custom editing languages or transports.
 - **One interactive UI and one stock JavaScript execution interface.** Internal identifiers do not
   introduce extra user-facing modes. Direct execution mode is unsupported.
 - **Product-local session resume.** Mekugi resumes Mekugi sessions; stock Codex resumes stock Codex
@@ -49,9 +50,14 @@ Rank tradeoffs within a change, while preserving correctness:
   measured context-usage notices, and preloaded context for fresh delegates.
 - **Bounded, recoverable context**: batchable bounded source reads, semantic/structural navigation,
   bounded command output with exact continuation, and lossless reference deduplication.
-- **Exact change tracking and undo**: passive capture of stock patches and shell writes by short ID,
-  focused cross-agent review, and surgical revert/reapply (including via `/rewind`) that preserves
-  unrelated edits.
+- **Agent edits first**: prioritize explicit agent edits over recognizing user
+  shell activity. Keep short-ID review, Saved Diff, surgical undo, and agent
+  handoffs as consumers of [edit evidence](contracts/change-evidence.md).
+  Mekugi records explicit filesystem changes. In sessions started at a Git
+  worktree root, it also compares eligible files across each agent shell run.
+  Concurrent changes can appear in that run's diff.
+  Live Diff streams provisional target changes as model tokens arrive.
+  A completed diff alone is not a live preview.
 - **Observable, controllable sessions**: live edit previews, reasoning-grouped activity, interactive
   remote-write and `sudo` guards (even with `--yolo`), private secret dialogs (`sudo`/GPG) kept out
   of model context, and hook trust prompts.
@@ -65,7 +71,7 @@ The current product implements these requirements through:
 
 - **Native runtime (`codex-rs`)** owning execution, V2 collaboration/waits, summary-free reset
   (`new_context`), source/skill acquisition, OS/Git environment facts, context-usage notices,
-  model-input output deduplication, provider routing, captured changes and
+  model-input output deduplication, provider routing, retained edit history and
   `mchanges`, and native helper commands (`mcat`, `mrun`, `msymbol`, `mfinspect`).
 - **Go server and clients (`mekugi-tui/apps/mekugi`, `modules/`)** owning client
   attachments, terminal and Svelte browser UIs, live edit presentation, and
@@ -82,7 +88,8 @@ User operation is documented in the [guides](../README.md#guides); contributor w
 ## Non-goals
 
 **Binding exclusions** (from scope constraints above):
-- Replacing Codex's sandbox, permission flow, stock editing/execution tools, or root agent runtime.
+- Replacing Codex's sandbox, permission flow, root agent runtime, or stock
+  execution tools other than the removed patch tool and CLI.
 - Direct execution mode or cross-product session resume with stock Codex.
 
 **Current implementation exclusions** (not necessarily permanent):

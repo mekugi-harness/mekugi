@@ -34,7 +34,6 @@ use codex_core::shell::get_shell_by_model_provided_path;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_exec_server::ExecutorFileSystem;
-use codex_exec_server::RemoveOptions;
 use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::LoadInstructionsFuture;
 use codex_extension_api::UserInstructionsProvider;
@@ -89,7 +88,6 @@ use crate::TestEnvironment;
 use crate::load_default_config_for_test;
 use crate::load_default_config_for_test_with_cloud_config_bundle;
 use crate::responses::WebSocketTestServer;
-use crate::responses::output_value_to_text;
 use crate::responses::start_mock_server;
 use crate::streaming_sse::StreamingSseServer;
 use crate::test_environment;
@@ -372,12 +370,6 @@ fn docker_command_capture_stdout<const N: usize>(args: [&str; N]) -> Result<Stri
         ));
     }
     String::from_utf8(output.stdout).context("docker stdout must be utf-8")
-}
-
-/// Non-default apply_patch model output shapes used by compatibility tests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ApplyPatchModelOutput {
-    ExecCommandViaHeredoc,
 }
 
 /// Returns the permission fields required by test thread-settings overrides.
@@ -1041,8 +1033,6 @@ impl TestCodexBuilder {
         if let Ok(path) = codex_utils_cargo_bin::cargo_bin("codex") {
             config.codex_self_exe = Some(path);
         } else if let Ok(path) = codex_utils_cargo_bin::cargo_bin("codex-exec") {
-            // `codex-exec` also supports `--codex-run-as-apply-patch`, so use it
-            // when the multitool binary is not available in test builds.
             config.codex_self_exe = Some(path);
         } else if let Ok(exe) = std::env::current_exe()
             && let Some(bin_dir) = exe.parent().and_then(|parent| parent.parent())
@@ -1452,28 +1442,6 @@ impl TestCodexHarness {
             .await
     }
 
-    pub async fn remove_abs_path(&self, path: &AbsolutePathBuf) -> Result<()> {
-        let path_uri = PathUri::from_abs_path(path);
-        self.test
-            .fs()
-            .remove(
-                &path_uri,
-                RemoveOptions {
-                    recursive: false,
-                    force: true,
-                    follow_symlinks: true,
-                },
-                /*sandbox*/ None,
-            )
-            .await?;
-        Ok(())
-    }
-
-    pub async fn abs_path_exists(&self, path: &AbsolutePathBuf) -> Result<bool> {
-        let path_uri = PathUri::from_abs_path(path);
-        self.path_uri_exists(&path_uri).await
-    }
-
     async fn path_uri_exists(&self, path_uri: &PathUri) -> Result<bool> {
         match self
             .test
@@ -1531,36 +1499,6 @@ impl TestCodexHarness {
             .expect("output string")
             .to_string()
     }
-
-    pub async fn custom_tool_call_output(&self, call_id: &str) -> String {
-        let bodies = self.request_bodies().await;
-        custom_tool_call_output_text(&bodies, call_id)
-    }
-
-    pub async fn apply_patch_output(&self, call_id: &str) -> String {
-        self.custom_tool_call_output(call_id).await
-    }
-}
-
-fn custom_tool_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value {
-    let missing_output = format!("custom_tool_call_output {call_id} not found");
-    bodies
-        .iter()
-        .filter_map(|body| body.get("input").and_then(Value::as_array))
-        .flatten()
-        .find(|item| {
-            item.get("type").and_then(Value::as_str) == Some("custom_tool_call_output")
-                && item.get("call_id").and_then(Value::as_str) == Some(call_id)
-        })
-        .expect(&missing_output)
-}
-
-fn custom_tool_call_output_text(bodies: &[Value], call_id: &str) -> String {
-    let missing_output = format!("custom_tool_call_output {call_id} missing output");
-    let output = custom_tool_call_output(bodies, call_id)
-        .get("output")
-        .expect(&missing_output);
-    output_value_to_text(output).expect("custom tool call output missing text output")
 }
 
 fn function_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value {
@@ -1638,37 +1576,4 @@ where
     handle
         .join()
         .map_err(|_| anyhow!("{name} thread panicked"))?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-    use serde_json::json;
-
-    #[test]
-    fn custom_tool_call_output_text_returns_output_text() {
-        let bodies = vec![json!({
-            "input": [{
-                "type": "custom_tool_call_output",
-                "call_id": "call-1",
-                "output": "hello"
-            }]
-        })];
-
-        assert_eq!(custom_tool_call_output_text(&bodies, "call-1"), "hello");
-    }
-
-    #[test]
-    #[should_panic(expected = "custom_tool_call_output call-2 missing output")]
-    fn custom_tool_call_output_text_panics_when_output_is_missing() {
-        let bodies = vec![json!({
-            "input": [{
-                "type": "custom_tool_call_output",
-                "call_id": "call-2"
-            }]
-        })];
-
-        let _ = custom_tool_call_output_text(&bodies, "call-2");
-    }
 }

@@ -4,7 +4,12 @@ use codex_change_history::ChangeMetadata;
 use codex_change_history::ChangeScope;
 use codex_change_history::ChangeSourceKind;
 use codex_change_history::CoverageStatus;
+use codex_change_history::EntryKind;
+use codex_change_history::FileChangeKind;
+use codex_change_history::FileEvidence;
 use codex_change_history::FileSnapshot;
+use codex_change_history::FileState;
+
 use codex_change_history::PendingFileChange;
 use pretty_assertions::assert_eq;
 
@@ -41,12 +46,11 @@ fn record(store: &ChangeHistoryStore, workspace: &Path, name: &str, files: Vec<(
                 turn_id: "turn".into(),
                 call_id: name.into(),
                 author: None,
-                source_kind: ChangeSourceKind::ShellWrite,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.to_path_buf(),
                 created_at: 0,
                 exit_code: Some(0),
                 summary: None,
-                claim_key: None,
             },
             files
                 .into_iter()
@@ -82,12 +86,11 @@ fn family_roster_counts_are_scoped_to_each_author_without_patches() {
                     turn_id: "turn".into(),
                     call_id: "edit".into(),
                     author: None,
-                    source_kind: ChangeSourceKind::ShellWrite,
+                    source_kind: ChangeSourceKind::MchangesApply,
                     workspace_root: workspace.path().to_owned(),
                     created_at: 0,
                     exit_code: Some(0),
                     summary: None,
-                    claim_key: None,
                 },
                 vec![PendingFileChange {
                     rel_path: thread_id.into(),
@@ -252,6 +255,118 @@ fn catalog_and_selected_patch_do_not_open_unrelated_blobs() {
     assert!(patch.files[0].catalog_state.is_none());
     assert!(patch.files[0].unified_diff.contains("+selected"));
     assert_eq!((patch.total_additions, patch.total_deletions), (1, 0));
+}
+
+#[test]
+fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let dir = root.join("history");
+    let store = ChangeHistoryStore::open(&dir).unwrap();
+    let metadata = |item: &str| ChangeMetadata {
+        thread_id: "thread".into(),
+        session_id: "session".into(),
+        turn_id: "turn".into(),
+        call_id: item.into(),
+        author: None,
+        source_kind: ChangeSourceKind::AgentFs,
+        workspace_root: root.to_owned(),
+        created_at: 0,
+        exit_code: None,
+        summary: None,
+    };
+    let file = |path: &str, before: FileState, after: FileState| FileEvidence {
+        rel_path: path.into(),
+        abs_path: root.join(path),
+        moved_from: None,
+        kind: FileChangeKind::from_endpoints(&before, &after),
+        before,
+        after,
+        coverage: CoverageStatus::Complete,
+        scope: ChangeScope::Workspace,
+    };
+    let bytes = |mode, data: &[u8]| store.stage_blob(data, EntryKind::Regular { mode }).unwrap();
+    store
+        .record_evidence(
+            metadata("chmod"),
+            vec![file("tool", bytes(0o644, b"run"), bytes(0o755, b"run"))],
+            None,
+            None,
+        )
+        .unwrap();
+    store
+        .record_evidence(
+            metadata("copy"),
+            vec![file(
+                "archive",
+                FileState::Missing,
+                bytes(0o644, b"\0bytes"),
+            )],
+            None,
+            None,
+        )
+        .unwrap();
+    let tree = store
+        .stage_blob(&b""[..], EntryKind::Directory { mode: 0o755 })
+        .unwrap();
+    store
+        .record_evidence(
+            metadata("remove"),
+            vec![
+                file("build", tree, FileState::Missing),
+                file("build/a", bytes(0o644, b"removed\n"), FileState::Missing),
+            ],
+            None,
+            Some("excluded descendant".to_owned()),
+        )
+        .unwrap();
+    let read = |fields: serde_json::Value| {
+        let mut params =
+            serde_json::json!({"threadId": "thread", "perCapture": true, "limit": 100});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        read_changes(
+            dir.clone(),
+            None,
+            None,
+            serde_json::from_value(params).unwrap(),
+            None,
+        )
+        .unwrap()
+    };
+    let catalog = read(serde_json::json!({"catalogOnly": true}));
+    assert_eq!(catalog.files.len(), 3);
+    assert!(catalog.incomplete);
+    let chmod = catalog
+        .files
+        .iter()
+        .find(|file| file.path == "tool")
+        .unwrap()
+        .catalog_state
+        .as_ref()
+        .unwrap();
+    assert_ne!(chmod.before, chmod.after);
+    assert!(
+        catalog
+            .files
+            .iter()
+            .any(|file| file.path == "archive" && file.is_binary)
+    );
+    assert!(
+        catalog
+            .files
+            .iter()
+            .any(|file| file.path == "build" && !file.coverage_notes.is_empty())
+    );
+    let receipts = read(serde_json::json!({"receiptItemIds": ["remove"]}));
+    assert_eq!(receipts.files.len(), 1);
+    assert!(receipts.changes[0].incomplete);
+    let detail = read(serde_json::json!({"itemId": "remove", "paths": [root.join("build/a")]}));
+    assert_eq!(detail.files.len(), 1);
+    assert!(detail.files[0].unified_diff.contains("-removed"));
+    assert!(detail.incomplete);
 }
 
 #[test]
@@ -512,12 +627,11 @@ fn capture_pages_paginate_large_rename_with_long_source_path() {
                 turn_id: "turn".into(),
                 call_id: "large-rename".into(),
                 author: None,
-                source_kind: ChangeSourceKind::ApplyPatch,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.path().to_path_buf(),
                 created_at: 0,
                 exit_code: Some(0),
                 summary: None,
-                claim_key: None,
             },
             vec![PendingFileChange {
                 rel_path: "a.txt".into(),
@@ -680,12 +794,11 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 turn_id: "turn-1".to_string(),
                 call_id: "call-bin-only".to_string(),
                 author: None,
-                source_kind: ChangeSourceKind::ShellWrite,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.clone(),
                 created_at: 1,
                 exit_code: Some(0),
                 summary: Some("sqlite3".to_string()),
-                claim_key: None,
             },
             vec![PendingFileChange {
                 rel_path: ".codex/logs_2.sqlite-shm".to_string(),
@@ -707,12 +820,11 @@ fn read_changes_excludes_retained_binary_files_from_counts_and_display() {
                 turn_id: "turn-2".to_string(),
                 call_id: "call-mixed".to_string(),
                 author: None,
-                source_kind: ChangeSourceKind::ShellWrite,
+                source_kind: ChangeSourceKind::MchangesApply,
                 workspace_root: workspace.clone(),
                 created_at: 2,
                 exit_code: Some(0),
                 summary: Some("build".to_string()),
-                claim_key: None,
             },
             vec![
                 PendingFileChange {

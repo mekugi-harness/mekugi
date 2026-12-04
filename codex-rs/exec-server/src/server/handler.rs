@@ -328,6 +328,22 @@ impl ExecServerHandler {
         Ok(())
     }
 
+    pub(crate) async fn fs_preview_entry(
+        &self,
+        params: codex_file_system::PreviewEntryRequest,
+    ) -> Result<Option<codex_file_system::PreviewEntry>, JSONRPCErrorError> {
+        self.require_initialized_for("filesystem")?;
+        self.file_system.preview_entry(params).await
+    }
+
+    pub(crate) async fn fs_agent(
+        &self,
+        params: crate::protocol::FsAgentParams,
+    ) -> Result<crate::protocol::FsAgentResponse, JSONRPCErrorError> {
+        self.require_initialized_for("filesystem")?;
+        self.file_system.agent(params).await
+    }
+
     pub(crate) async fn fs_read_file(
         &self,
         params: FsReadFileParams,

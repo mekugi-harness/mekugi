@@ -61,7 +61,6 @@ pub(super) async fn with_launch_failure_events(
             step_context.turn.as_ref(),
             &step_context.settings.model_info,
             &call_id,
-            /*turn_diff_tracker*/ None,
         );
         event_ctx.model_context = Some(&model_context);
         emitter.emit(event_ctx, ToolEventStage::Begin).await;

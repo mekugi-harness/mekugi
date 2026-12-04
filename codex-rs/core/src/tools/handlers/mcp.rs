@@ -719,12 +719,10 @@ mod tests {
     use crate::tools::hook_names::HookToolName;
     use crate::tools::registry::PostToolUsePayload;
     use crate::tools::registry::PreToolUsePayload;
-    use crate::turn_diff_tracker::TurnDiffTracker;
     use codex_features::Feature;
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use std::time::Duration;
-    use tokio::sync::Mutex;
 
     #[tokio::test]
     async fn mcp_pre_tool_use_payload_uses_prefixed_tool_name_and_raw_args() {
@@ -747,7 +745,6 @@ mod tests {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-mcp-pre".to_string(),
                 tool_name: codex_tools::ToolName::namespaced("memory", "create_entities"),
                 source: ToolCallSource::Direct,
@@ -783,7 +780,6 @@ mod tests {
                 step_context: StepContext::for_test(Arc::clone(&turn)),
                 turn,
                 cancellation_token: tokio_util::sync::CancellationToken::new(),
-                tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                 call_id: "call-mcp-pre-builtin-like".to_string(),
                 tool_name: codex_tools::ToolName::namespaced("mcp__foo", "exec_command"),
                 source: ToolCallSource::Direct,
@@ -815,7 +811,6 @@ mod tests {
                     step_context: StepContext::for_test(Arc::clone(&turn)),
                     turn,
                     cancellation_token: tokio_util::sync::CancellationToken::new(),
-                    tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
                     call_id: "call-mcp-rewrite-builtin-like".to_string(),
                     tool_name: codex_tools::ToolName::namespaced("mcp__foo", "exec_command"),
                     source: ToolCallSource::Direct,
@@ -880,7 +875,6 @@ mod tests {
             step_context: StepContext::for_test(Arc::clone(&turn)),
             turn,
             cancellation_token: tokio_util::sync::CancellationToken::new(),
-            tracker: Arc::new(Mutex::new(TurnDiffTracker::new())),
             call_id: "call-mcp-post".to_string(),
             tool_name: codex_tools::ToolName::namespaced("filesystem", "read_file"),
             source: ToolCallSource::Direct,

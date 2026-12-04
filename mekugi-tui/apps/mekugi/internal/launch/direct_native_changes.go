@@ -79,12 +79,11 @@ func mergeDirectChangeOrigin(dst, src directChangeOrigin) directChangeOrigin {
 }
 
 type directThreadChangesResponse struct {
-	Workspace   string               `json:"workspace"`
-	Incomplete  bool                 `json:"incomplete"`
-	Changes     []directChangeOrigin `json:"changes"`
-	Files       []directChangeFile   `json:"files"`
-	PathEffects []directPathEffect   `json:"pathEffects"`
-	NextCursor  string               `json:"nextCursor"`
+	Workspace  string               `json:"workspace"`
+	Incomplete bool                 `json:"incomplete"`
+	Changes    []directChangeOrigin `json:"changes"`
+	Files      []directChangeFile   `json:"files"`
+	NextCursor string               `json:"nextCursor"`
 }
 
 type directChangeFile struct {
@@ -208,7 +207,7 @@ func (c *directNativeConnection) readChangePages(ctx context.Context, params map
 	err := c.walkChangePages(ctx, params, func(page directThreadChangesResponse) {
 		response.Workspace = cmp.Or(response.Workspace, page.Workspace)
 		response.Incomplete = response.Incomplete || page.Incomplete
-		response.PathEffects = append(response.PathEffects, page.PathEffects...)
+
 		for _, origin := range page.Changes {
 			if idx, exists := originIndex[origin.ChangeID]; exists {
 				response.Changes[idx] = mergeDirectChangeOrigin(response.Changes[idx], origin)
@@ -525,7 +524,7 @@ func capturedFileNote(chunk changes.Chunk) string {
 func (c *directNativeConnection) capturedDetailValuesLocked(rec *directItemRecord) []activity.Value {
 	key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
 	receipt := c.editReceipts[key]
-	values := make([]activity.Value, 0, len(receipt.files)+len(receipt.paths))
+	values := make([]activity.Value, 0, len(receipt.files))
 	for _, file := range receipt.files {
 		chunk := file.chunk
 		values = append(values, activity.Value{
@@ -537,11 +536,6 @@ func (c *directNativeConnection) capturedDetailValuesLocked(rec *directItemRecor
 				Code:  chunk.Review.Diff, Lang: "diff",
 			},
 		})
-	}
-	for _, path := range receipt.paths {
-		value := path.value()
-		value.Body = path.source + " · " + path.ChangeID + " · path metadata"
-		values = append(values, value)
 	}
 	return values
 }

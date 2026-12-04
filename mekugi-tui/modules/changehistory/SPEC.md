@@ -2,8 +2,7 @@
 
 ## Requirements
 
-- Passively capture observed edits from stock `apply_patch` and shell writes under durable short
-  change IDs, supporting cross-agent review across each record's authored workspace.
+- Review retained change IDs across agents and their working directories.
 - Across all `mchanges` read modes, attempt every independently selected ID.
   Keep readable results on stdout, including the readable portion of a range.
   Report unavailable IDs on stderr by target and exit nonzero if any read fails.
@@ -13,14 +12,12 @@
 
 ## Current approach (replaceable)
 
-### Capture and storage
+### Retained evidence
 
-- Works with [Change evidence](../../../docs/contracts/change-evidence.md) and
-  native session history to acquire bounded pre-edit baselines, reconcile
-  endpoint differences (plus private Git workspace checkpoints), allocate stream-scoped IDs (e.g.
-  `amber1`), and persist per-file chunked evidence before exposing IDs.
-- Diagnostic VCS operations (e.g. `git checkout`/`merge`) are retained under `--history` only and
-  excluded from authored counts, saved Diff, rewind, and child handoffs.
+- `mchanges` reads immutable evidence from explicit fs operations,
+  qualifying agent shell runs and `mchanges revert` or `apply`. See the
+  [edit evidence contract](../../../docs/contracts/change-evidence.md).
+- Old observer IDs are skipped without renumbering other records.
 
 ### `mchanges` command
 
@@ -37,14 +34,10 @@ mchanges revert|apply ID[..ID] ... [PATH ...]
   retired IDs remain explicit (never silently empty diffs), and `mchanges` returns complete output
   without `--max-tokens` pagination.
 - `revert` (latest-first) and `apply` (capture-order) require explicit IDs and all dependencies,
-  locate hunks via anchored context, three-way merge drifted regions (emitting git-style conflict
-  markers rather than guessing), write in-memory results cleanly, and are themselves captured as new
-  change records with an `undo:` hint.
+  locate hunks via anchored context, and reject conflicts without inserting
+  conflict markers. Successful operations record their own reversal evidence.
 
 ### Saved review presentation
-
-Saved Diff shows native captures, including explicit user shell edits.
-Diagnostic VCS records do not contribute to authored totals.
 
 - Saved Diff lists captured workspace files before requesting patch text. It
   loads the selected file's captures together so the net diff and caller

@@ -8,6 +8,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+codex-change-history = { workspace = true }
+base64 = { workspace = true }
 bytes = { workspace = true }
 codex-protocol = { workspace = true }
 codex-utils-absolute-path = { workspace = true }

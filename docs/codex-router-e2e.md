@@ -74,7 +74,7 @@ fixture; the installed-host acceptance drives the real loader directly.
   directory. The router must not substitute its own cwd for relative
   observation operands.
 
-Stock `apply_patch` and `exec_command` remain Codex-owned. The router uses
+Stock `exec_command` remains Codex-owned. The router uses
 selected workspace metadata only for bounded observation and durable review
 scope, not to authorize or execute a patch. See the
 [retained authority](contracts/record-publication.md) and

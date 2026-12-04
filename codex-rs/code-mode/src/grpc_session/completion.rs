@@ -2,21 +2,10 @@ use codex_code_mode_protocol::grpc;
 use codex_code_mode_protocol::host::MAX_FRAME_BYTES;
 use prost::Message;
 
-pub(super) fn request(
-    session_id: &str,
-    invocation_id: &str,
+pub(super) fn encode(
     result: Result<serde_json::Value, String>,
-) -> grpc::CompleteToolCallRequest {
-    request_with_maximum(session_id, invocation_id, result, MAX_FRAME_BYTES)
-}
-
-fn request_with_maximum(
-    session_id: &str,
-    invocation_id: &str,
-    result: Result<serde_json::Value, String>,
-    maximum_message_bytes: usize,
-) -> grpc::CompleteToolCallRequest {
-    let outcome = match result {
+) -> grpc::complete_tool_call_request::Outcome {
+    match result {
         Ok(value) => match serde_json::to_vec(&value) {
             Ok(output_json) => {
                 grpc::complete_tool_call_request::Outcome::Succeeded(grpc::ToolCallSucceeded {
@@ -30,14 +19,47 @@ fn request_with_maximum(
         Err(message) => {
             grpc::complete_tool_call_request::Outcome::Failed(grpc::ToolCallFailed { message })
         }
-    };
+    }
+}
+
+pub(super) fn requests(
+    session_id: &str,
+    invocation_id: &str,
+    outcome: grpc::complete_tool_call_request::Outcome,
+    read_file: bool,
+) -> impl Iterator<Item = grpc::CompleteToolCallRequest> {
+    requests_with_maximum(
+        session_id,
+        invocation_id,
+        outcome,
+        MAX_FRAME_BYTES,
+        read_file,
+    )
+}
+
+fn requests_with_maximum(
+    session_id: &str,
+    invocation_id: &str,
+    outcome: grpc::complete_tool_call_request::Outcome,
+    maximum_message_bytes: usize,
+    read_file: bool,
+) -> impl Iterator<Item = grpc::CompleteToolCallRequest> {
     let mut request = grpc::CompleteToolCallRequest {
         session_id: session_id.to_string(),
         invocation_id: invocation_id.to_string(),
         outcome: Some(outcome),
     };
     let encoded_bytes = request.encoded_len();
-    if encoded_bytes > maximum_message_bytes {
+    let mut chunks = None;
+    if encoded_bytes > maximum_message_bytes
+        && read_file
+        && let Some(grpc::complete_tool_call_request::Outcome::Succeeded(success)) =
+            &mut request.outcome
+    {
+        chunks = Some(grpc::FsDataChunks::new(std::mem::take(
+            &mut success.output_json,
+        )));
+    } else if encoded_bytes > maximum_message_bytes {
         request.outcome = Some(grpc::complete_tool_call_request::Outcome::Failed(
             grpc::ToolCallFailed {
                 message: format!(
@@ -46,7 +68,21 @@ fn request_with_maximum(
             },
         ));
     }
-    request
+    let single = chunks.is_none().then_some(request);
+    single
+        .into_iter()
+        .chain(
+            chunks
+                .into_iter()
+                .flatten()
+                .map(move |chunk| grpc::CompleteToolCallRequest {
+                    session_id: session_id.to_string(),
+                    invocation_id: invocation_id.to_string(),
+                    outcome: Some(
+                        grpc::complete_tool_call_request::Outcome::ReadFileResultChunk(chunk),
+                    ),
+                }),
+        )
 }
 
 #[cfg(test)]

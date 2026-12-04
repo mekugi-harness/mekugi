@@ -65,7 +65,8 @@ func TestUISnapshotNativeFamilyRosterActions(t *testing.T) {
 	}
 	f.server.mu.Unlock()
 	f.conn.refreshSubtree(f.ctx, "thr-main")
-	f.notify("thread/activity/updated", `{"rootThreadId":"thr-main","threadId":"thr-b","activity":"Searching the web","editsSettled":true}`)
+	f.conn.requestRosterCounts()
+	f.notify("thread/activity/updated", `{"rootThreadId":"thr-main","threadId":"thr-b","activity":"Searching the web"}`)
 	before := f.await(func(ev sessionapi.NativeEvent) bool {
 		p := ev.Frame.Family.Agents
 		return len(p.Roster) == 3 && p.Roster[2].Agent.CurrentAction == "Searching the web" && p.LineCounts["/root/tests"].Removed == 5

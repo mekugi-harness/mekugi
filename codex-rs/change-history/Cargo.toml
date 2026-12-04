@@ -13,8 +13,8 @@ doctest = false
 workspace = true
 
 [dependencies]
-codex-shell-command = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
+ignore = { workspace = true }
 lru = { workspace = true }
 diffy = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

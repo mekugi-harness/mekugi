@@ -45,7 +45,7 @@ image("data:image/png;base64,AAA");
 audio("data:audio/mpeg;base64,YXVkaW8=");
 generatedImage({image_url: "data:image/png;base64,AAA", output_hint: "late"});
 notify("late"); store("phase", "late");
-tools.echo("late"); yield_control();
+tools.echo("late"); fs.rm("late"); yield_control();
 clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
 "#,
         ),

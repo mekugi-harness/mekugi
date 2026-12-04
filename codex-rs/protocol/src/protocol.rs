@@ -1770,17 +1770,6 @@ pub enum EventMsg {
     /// Incremental chunk of output from a running command.
     ExecCommandOutputDelta(ExecCommandOutputDeltaEvent),
 
-    /// Best-effort, live-only observed changes for a running shell command.
-    #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
-    ExecCommandChangesUpdated {
-        call_id: String,
-        source: ExecCommandSource,
-        command: String,
-        changes: Vec<crate::items::FileUpdateChange>,
-    },
-
     /// Terminal interaction for an in-progress command (stdin sent and stdout observed).
     TerminalInteraction(TerminalInteractionEvent),
 
@@ -1794,11 +1783,11 @@ pub enum EventMsg {
     /// A decision on a transcript item; independent of its execution result.
     ItemApproval(ItemApprovalEvent),
 
-    /// Ends an in-process network prompt, including when its proxy request is dropped.
+    /// Ends an in-process approval prompt, including when its waiting operation is dropped.
     #[serde(skip)]
     #[schemars(skip)]
     #[ts(skip)]
-    NetworkApprovalResolved {
+    ApprovalPromptResolved {
         approval_id: String,
     },
 
@@ -1856,7 +1845,7 @@ pub enum EventMsg {
     /// Latest model-generated structured changes for an `apply_patch` call.
     PatchApplyUpdated(PatchApplyUpdatedEvent),
 
-    /// Provisional JavaScript input for client-side edit previews.
+    /// Provisional JavaScript input for a tool call.
     CodeModeInputDelta(CodeModeInputDeltaEvent),
 
     /// Notification that a patch application has finished.
@@ -4434,9 +4423,9 @@ pub struct PatchApplyBeginEvent {
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, TS)]
 pub struct PatchApplyUpdatedEvent {
-    /// Identifier for the originating `apply_patch` tool call.
+    /// Identifier for the originating tool call.
     pub call_id: String,
-    /// Structured file changes parsed from the model-generated patch input so far.
+    /// Provisional changes for this revision. An empty snapshot withdraws it.
     pub changes: HashMap<PathBuf, FileChange>,
     /// True once edit streaming for this call has finished or transitioned to non-edit output.
     #[serde(default)]

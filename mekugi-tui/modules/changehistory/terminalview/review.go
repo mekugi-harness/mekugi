@@ -249,6 +249,11 @@ func (r *Renderer) renderFiles(ctx context.Context, theme diffrender.Theme, file
 					continuation = true
 				}
 			}
+			for _, note := range review.EntryNotes() {
+				if err := appendLine(textsanitize.Safe(note, false), chunk.Highlighted, false); err != nil {
+					return Render{}, err
+				}
+			}
 			// Keep deletion metadata and counts, but omit the removed file's source.
 			if review.BeforePath != "" && review.AfterPath == "" {
 				continue

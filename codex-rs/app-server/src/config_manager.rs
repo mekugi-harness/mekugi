@@ -93,52 +93,6 @@ struct ApplicationPolicySnapshot {
     cloud: Option<codex_config::CloudConfigBundle>,
 }
 
-/// Compose the optional observer after both the profile and explicit caller hooks.
-/// Malformed declarations and conflicting trust entries remain untouched.
-fn add_tracking_hook(flags: &mut Vec<(String, TomlValue)>, command: &str) {
-    let mut values = codex_config::build_cli_overrides_layer(flags);
-    let mut hooks = values
-        .as_table_mut()
-        .and_then(|table| table.remove("hooks"))
-        .unwrap_or_else(|| TomlValue::Table(toml::Table::new()));
-    let Some(table) = hooks.as_table_mut() else {
-        return;
-    };
-    let mut groups = match table.remove("PreToolUse") {
-        None => Vec::new(),
-        Some(TomlValue::Array(groups)) => groups,
-        Some(_) => return,
-    };
-    let mut states = match table.remove("state") {
-        None => toml::Table::new(),
-        Some(TomlValue::Table(states)) => states,
-        Some(_) => return,
-    };
-    let group = serde_json::json!({"matcher": "Bash|MekugiCommandTracking",
-        "hooks": [{"type": "command", "command": command, "timeout": 5, "async": false,
-            "statusMessage": "Tracking shell segments"}]});
-    let mut identity = group.clone();
-    identity["event_name"] = "pre_tool_use".into();
-    let hash = codex_config::version_for_toml(&json_to_toml(identity));
-    let group = json_to_toml(group);
-    let key = codex_hooks::hook_key(
-        "/<session-flags>/config.toml",
-        codex_protocol::protocol::HookEventName::PreToolUse,
-        groups.len(),
-        0,
-    );
-    if groups.last() == Some(&group) || states.contains_key(&key) {
-        return;
-    }
-    groups.push(group);
-    states.insert(
-        key,
-        json_to_toml(serde_json::json!({"trusted_hash": hash, "enabled": true})),
-    );
-    flags.push(("hooks.PreToolUse".into(), TomlValue::Array(groups)));
-    flags.push(("hooks.state".into(), TomlValue::Table(states)));
-}
-
 impl ConfigManager {
     pub(crate) fn new(
         codex_home: PathBuf,
@@ -287,7 +241,6 @@ impl ConfigManager {
             home,
             flags,
             params.require_custom_provider,
-            params.tracking_command,
         )))
     }
 
@@ -910,13 +863,6 @@ impl ConfigManager {
                 .into_iter()
                 .map(|(key, value)| (key, json_to_toml(value))),
         );
-        if let Some(command) = typesafe_overrides
-            .family
-            .as_ref()
-            .and_then(|family| family.tracking_command.as_deref())
-        {
-            add_tracking_hook(&mut merged_cli_overrides, command);
-        }
         let result = codex_core::config::ConfigBuilder::default()
             .codex_home(self.codex_home.clone())
             .cli_overrides(merged_cli_overrides)

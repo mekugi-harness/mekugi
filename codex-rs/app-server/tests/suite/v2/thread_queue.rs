@@ -1171,7 +1171,7 @@ async fn queue_take_and_steer_preserve_waiting_inputs_until_admitted() -> Result
 }
 
 #[tokio::test]
-async fn queue_drains_shell_before_prompt_and_persists_shell_edits() -> Result<()> {
+async fn queue_drains_shell_before_prompt() -> Result<()> {
     skip_if_remote!(Ok(()), "uses the app-server host shell and workspace");
     let responses = vec![
         blocked_turn_response()?,
@@ -1279,52 +1279,8 @@ async fn queue_drains_shell_before_prompt_and_persists_shell_edits() -> Result<(
             },
         })
         .await?;
-    assert!(
-        saved
-            .changes
-            .iter()
-            .any(|change| change.source_kind == "UserShell"
-                && change.author_thread_id.is_none()
-                && change.turn_id == first_completed.turn.id
-                && change.item_id == shell_item.item.id())
-    );
-    assert_eq!((saved.file_count, saved.total_additions), (2, 2));
-    assert_eq!(
-        saved.files[0].change_ids,
-        vec![saved.changes[0].change_id.clone()]
-    );
-    let next: ThreadChangesReadResponse = app
-        .request(|request_id| ClientRequest::ThreadChangesRead {
-            request_id,
-            params: ThreadChangesReadParams {
-                thread_id: thread_id.clone(),
-                include_external: None,
-                include_ephemeral: Some(true),
-                caller_thread_id: None,
-                item_id: Some(shell_item.item.id().to_string()),
-                catalog_only: false,
-                paths: None,
-                receipt_item_ids: None,
-                caller_counts_only: false,
-                per_capture: false,
-                limit: Some(1),
-                cursor: saved.next_cursor.clone(),
-            },
-        })
-        .await?;
-    assert_eq!(next.files.len(), 1);
-    assert!(next.files[0].path.ends_with("second.txt"));
-    assert!(next.next_cursor.is_none());
-    assert!(
-        saved
-            .files
-            .iter()
-            .any(
-                |file| std::path::Path::new(&file.path).ends_with("queued-shell.txt")
-                    && file.unified_diff.contains("+saved shell change")
-            ),
-        "{saved:?}"
-    );
+    assert!(saved.files.is_empty());
+    assert!(saved.changes.is_empty());
     assert!(list_queue(&mut app, &thread_id).await?.data.is_empty());
     Ok(())
 }

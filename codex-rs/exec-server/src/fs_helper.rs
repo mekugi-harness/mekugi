@@ -70,6 +70,14 @@ pub(crate) enum FsHelperRequest {
     },
     #[serde(rename = "capabilityRoots/discoverV1")]
     DiscoverCapabilityRoots(CapabilityRootsDiscoverParams),
+    #[serde(rename = "fs/agent")]
+    Agent(crate::agent_fs_dispatch::HelperCall),
+    #[serde(rename = "fs/previewEntry")]
+    PreviewEntry {
+        request: codex_file_system::PreviewEntryRequest,
+        home: Option<crate::agent_fs_rm::ProtectedHome>,
+        session_tmp: Option<std::path::PathBuf>,
+    },
     #[serde(rename = "fs/open")]
     Open(FsHelperOpenParams),
     #[serde(rename = "fs/readFile")]
@@ -123,6 +131,8 @@ pub(crate) struct FsHelperOpenResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "response")]
 pub(crate) enum FsHelperPayload {
+    #[serde(rename = "fs/previewEntry")]
+    PreviewEntry(Option<codex_file_system::PreviewEntry>),
     #[serde(rename = "capabilities/loadDiscoveries")]
     LoadCapabilityDiscoveries(DiscoverV2CapabilitiesResponse),
     #[serde(rename = "capabilityRoots/discoverV1")]
@@ -154,6 +164,7 @@ pub(crate) enum FsHelperPayload {
 impl FsHelperPayload {
     fn operation(&self) -> &'static str {
         match self {
+            Self::PreviewEntry(_) => crate::agent_fs_preview::METHOD,
             Self::LoadCapabilityDiscoveries(_) => "capabilities/loadDiscoveries",
             Self::DiscoverCapabilityRoots(_) => CAPABILITY_ROOTS_DISCOVER_METHOD,
             Self::Open(_) => FS_OPEN_METHOD,
@@ -297,6 +308,16 @@ pub(crate) async fn run_direct_request(
 ) -> Result<FsHelperPayload, JSONRPCErrorError> {
     let file_system = DirectFileSystem;
     match request {
+        FsHelperRequest::PreviewEntry {
+            request,
+            home,
+            session_tmp,
+        } => {
+            // Only this one-shot helper accesses target paths.
+            Ok(FsHelperPayload::PreviewEntry(
+                crate::agent_fs_preview::observe(request, home, session_tmp),
+            ))
+        }
         FsHelperRequest::LoadCapabilityDiscoveries {
             locations,
             warnings,
@@ -313,6 +334,9 @@ pub(crate) async fn run_direct_request(
                 .map_err(|error| invalid_request(error.to_string()))?;
             Ok(FsHelperPayload::DiscoverCapabilityRoots(response))
         }
+        FsHelperRequest::Agent(_) => Err(invalid_request(
+            "agent calls require interactive dispatch".into(),
+        )),
         FsHelperRequest::Open(_) => Err(invalid_request(
             "opening a file requires descriptor handoff".to_string(),
         )),

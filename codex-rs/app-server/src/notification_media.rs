@@ -96,7 +96,6 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::ProcessOutputDelta(_)
         | ServerNotification::ProcessExited(_)
         | ServerNotification::ThreadBackgroundTerminalsChanged(_)
-        | ServerNotification::CommandExecutionChangesUpdated(_)
         | ServerNotification::CommandExecutionOutputDelta(_)
         | ServerNotification::TerminalInteraction(_)
         | ServerNotification::FileChangeOutputDelta(_)

@@ -5,7 +5,6 @@ use super::*;
 use crate::session::step_context::StepContext;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::router::ToolRouter;
-use crate::turn_diff_tracker::TurnDiffTracker;
 use codex_protocol::openai_models::ToolMode;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
@@ -48,11 +47,7 @@ async fn spawned_dispatch_preserves_caller_context(level: LevelFilter) -> anyhow
         &[],
     ));
     let step = StepContext::for_test(Arc::new(turn)).with_tool_router_for_test(router);
-    let runtime = ToolCallRuntime::new(
-        Arc::new(session),
-        step,
-        Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new())),
-    );
+    let runtime = ToolCallRuntime::new(Arc::new(session), step);
     let scopes = ResultScopes::default();
     // Match CLI logging without an exporter: INFO remains enabled, TRACE can be off.
     let subscriber = tracing_subscriber::registry()

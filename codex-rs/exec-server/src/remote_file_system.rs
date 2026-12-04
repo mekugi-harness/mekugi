@@ -58,6 +58,9 @@ use crate::protocol::FsWriteFileParams;
 const INVALID_REQUEST_ERROR_CODE: i64 = -32600;
 const NOT_FOUND_ERROR_CODE: i64 = -32004;
 
+#[path = "remote_agent_fs.rs"]
+mod agent_fs;
+
 #[path = "remote_file_stream.rs"]
 mod file_stream;
 
@@ -336,6 +339,34 @@ impl RemoteFileSystem {
 }
 
 impl ExecutorFileSystem for RemoteFileSystem {
+    fn preview_entry(
+        &self,
+        request: codex_file_system::PreviewEntryRequest,
+    ) -> ExecutorFileSystemFuture<'_, Option<codex_file_system::PreviewEntry>> {
+        Box::pin(async move {
+            self.client
+                .get()
+                .await
+                .map_err(map_remote_error)?
+                .fs_preview_entry(request)
+                .await
+                .map_err(map_remote_error)
+        })
+    }
+
+    fn agent_fs(
+        &self,
+        request: codex_file_system::AgentFsRequest,
+    ) -> ExecutorFileSystemFuture<'_, codex_file_system::AgentFsResult> {
+        Box::pin(async move {
+            let client = self.client.get().await.map_err(map_remote_error)?;
+            let _invalidation =
+                (!matches!(request.op, codex_file_system::AgentFsOp::ReadFile { .. }))
+                    .then(|| MetadataInvalidation(self));
+            agent_fs::execute(client, request).await
+        })
+    }
+
     fn watch_missing(
         &self,
         missing: Vec<PathUri>,
@@ -397,7 +428,7 @@ impl ExecutorFileSystem for RemoteFileSystem {
                     mode: FsOpenMode::Replace,
                     sandbox: sandbox.cloned(),
                 })
-                .map_ok(move |opened| FileWriteRegistration {
+                .map_ok(move |opened| RemoteHandle {
                     client,
                     handle_id: opened.handle_id,
                     active: true,
@@ -586,14 +617,14 @@ impl Drop for MetadataInvalidation<'_> {
 }
 
 /// Best-effort remote handle cleanup may outlive a cancelled transfer.
-struct FileWriteRegistration {
+struct RemoteHandle {
     client: ExecServerClient,
     handle_id: String,
     active: bool,
     runtime: tokio::runtime::Handle,
 }
 
-impl Drop for FileWriteRegistration {
+impl Drop for RemoteHandle {
     fn drop(&mut self) {
         if self.active {
             let client = self.client.clone();

@@ -47,6 +47,24 @@ service CodeModeHost {
   rpc Terminate(TerminateRequest) returns (WaitResponse);
 }
 
+// The isolated worker serves only this RPC. The first request contains source,
+// then exactly one reply per filesystem operation. Dropping the stream stops
+// replay without allocating a session, cell or delegate.
+service CodeModePreview {
+  rpc Preview(stream PreviewRequest) returns (stream PreviewOperation);
+}
+
+message PreviewRequest {
+  oneof input {
+    string source = 1;
+    bytes fs_reply_json = 2;
+  }
+}
+
+message PreviewOperation {
+  bytes fs_op_json = 1;
+}
+
 message GetProcessMetricsRequest {}
 
 message GetProcessMetricsResponse {
@@ -149,6 +167,20 @@ message ToolCall {
 
   // A heartbeat carries only the session ID and must not be handled as a tool call.
   optional StreamHeartbeat heartbeat = 11;
+
+  // Only oversized fs.writeFile inputs use this framing. The invocation header
+  // carries its JSON size instead of input_json. Following frames carry only
+  // the two routing IDs and a chunk, on the same subscribed stream.
+  oneof write_file_input {
+    uint64 json_size = 12;
+    FsDataChunk chunk = 13;
+  }
+}
+
+message FsDataChunk {
+  uint64 offset = 1;
+  uint64 total = 2;
+  bytes data = 3;
 }
 
 message CompleteToolCallRequest {
@@ -158,6 +190,9 @@ message CompleteToolCallRequest {
   oneof outcome {
     ToolCallSucceeded succeeded = 3;
     ToolCallFailed failed = 4;
+    // Only oversized fs.readFile results. Acknowledge each chunk, but resolve
+    // the invocation only when its complete JSON has been validated.
+    FsDataChunk read_file_result_chunk = 5;
   }
 }
 

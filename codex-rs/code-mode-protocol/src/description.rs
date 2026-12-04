@@ -23,15 +23,15 @@ const LEGACY_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string |
 const UNIFIED_IMAGE_HELPER_DESCRIPTION: &str = r#"`image(imageUrlOrItem: string | { image_url: string } | ImageContent)`: Appends an image item. `image_url` should be a base64-encoded `data:` URL. To forward an MCP tool image, pass an individual `ImageContent` block from `result.content`, for example `image(result.content[0])`."#;
 const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/compose tool calls
 - Submit raw JavaScript, not JSON, quoted source or Markdown fences. Each call
-  runs as an async module in a fresh V8 isolate without Node, file system,
-  network access or console. Unawaited promises are discarded on completion.
+  runs as an async module in a fresh V8 isolate without Node, network access
+  or console. Unawaited promises are discarded on completion.
 - Call nested tools by their normalized names on `tools`, e.g.
   `await tools.exec_command(...)`. Their declarations give argument and result
   types.
 - Locate relevant symbols before reading bodies; read the ranges needed for
   the next decision. Batch those reads, not every file a search matched.
-  Once the change is settled, put its related edits in one patch. Run the
-  full check after those edits; repeat it only for changes it can catch.
+  Group related edits, then run the full check. Repeat it only for changes
+  it can catch.
 - Batch short independent shell commands in one shell call with `;` or newlines.
   Chain shell prerequisites with `&&` up to the next decision.
 - Use `await Promise.allSettled(...)` for independent short operations needing
@@ -52,7 +52,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - Let command stdout/stderr return through `exec_command`/`write_stdin` instead
   of redirecting to `SESSION_TMP` logs; truncated output already spills to
   `$SESSION_TMP/truncated_output/{id}`. Redirect to `SESSION_TMP` only for
-  required file inputs (patches, `--body-file`, scripts) or detached daemon
+  required file inputs (`--body-file`, scripts) or detached daemon
   logs.
 - In JS, select needed fields, lines, or diff hunks before printing large
   results; print each shell result once with its exit code or running session
@@ -77,6 +77,9 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `clearTimeout(timeoutId?: number)`: cancels a timeout created by `setTimeout`.
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
 - `yield_control()`: yields the accumulated output to the model immediately while the script keeps running."#;
+const FS_DESCRIPTION: &str = r#"### `fs`
+Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promises` semantics, relative to turn cwd):
+`readFile(path, "utf8")`, `writeFile(path, data, { flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`."#;
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
   For a shell session ID, poll `tools.write_stdin` with empty `chars` instead.
 - Each wait returns only new output. Reuse the same `cell_id` after another
@@ -192,7 +195,7 @@ pub struct ToolNamespaceDescription {
 /// One complete tool definition or namespace instruction and its identity in an update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecDefinition {
-    /// Stable identity (`Tool: tools.<name>` or `Namespace instructions: <name>`) used for diffing.
+    /// Stable identity for diffing global, namespace and nested tool definitions.
     pub key: String,
     /// Complete rendered entry, including its heading, used to replace an earlier definition.
     pub description: String,
@@ -342,6 +345,16 @@ pub fn build_exec_tool_description_and_definitions(
     if !description.is_empty() {
         sections.push(description);
     }
+    let mut entries = Vec::new();
+    if code_mode_only {
+        sections.push(FS_DESCRIPTION.to_string());
+        if incremental_exec_enabled {
+            entries.push(ExecDefinition {
+                key: "Global: fs".to_string(),
+                description: FS_DESCRIPTION.to_string(),
+            });
+        }
+    }
     let default_guidance = match deferred_tool_discovery {
         // In Code Mode Only, the enabled search tool's description is rendered below.
         DeferredToolDiscovery::RankedSearch if !code_mode_only => {
@@ -358,7 +371,7 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(guidance.to_string());
     }
     if !code_mode_only {
-        return (sections.join("\n\n"), Vec::new());
+        return (sections.join("\n\n"), entries);
     }
 
     let preamble = messages
@@ -368,7 +381,6 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(format!("Shared MCP Types:\n```ts\n{preamble}\n```"));
     }
 
-    let mut entries = Vec::new();
     if !enabled_tools.is_empty() {
         let mut current_namespace: Option<&str> = None;
         let mut seen_namespaces = BTreeSet::new();
@@ -930,14 +942,16 @@ bar"
                 .map(|entry| entry.key.as_str())
                 .collect::<Vec<_>>(),
             vec![
+                "Global: fs",
                 "Namespace instructions: mcp__sample",
                 "Tool: tools.mcp__sample__alpha_tool",
                 "Tool: tools.mcp__sample__beta",
             ]
         );
+        assert_eq!(entries[0].description, super::FS_DESCRIPTION);
         let catalog_start = description.find("## mcp__sample\n").unwrap();
         assert_eq!(
-            entries
+            entries[1..]
                 .iter()
                 .map(|entry| entry.description.as_str())
                 .collect::<Vec<_>>()
@@ -970,7 +984,7 @@ bar"
                 .iter()
                 .filter(|entry| entry.key.starts_with("Namespace instructions:"))
                 .collect::<Vec<_>>(),
-            vec![&entries[0]],
+            vec![&entries[1]],
         );
     }
 

@@ -1817,7 +1817,6 @@ async fn cold_resume_with_thread_instructions_preserves_lazy_v2_child_inheritanc
                 turn,
                 step_context: issuing_step,
                 cancellation_token: CancellationToken::new(),
-                tracker: Default::default(),
                 call_id: "queue-only-cold-load".to_string(),
                 tool_name: codex_tools::ToolName::plain("send_message"),
                 source: ToolCallSource::DirectPlaintextMessage,
@@ -6344,10 +6343,11 @@ async fn end_agent_validates_tree_and_joins_only_selected_subtree() {
 #[tokio::test]
 async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::Result<()> {
     use crate::session::capture_delivery::{ProgressActor, interval};
-    use crate::tools::handlers::apply_patch_capture::ApplyPatchCapture;
     use crate::tools::handlers::multi_agents_v2::WaitAgentHandler;
-    use codex_change_history::{ChangeMetadata, ChangeSourceKind};
-    use codex_exec_server::LOCAL_FS;
+    use codex_change_history::{
+        ChangeHistoryStore, ChangeMetadata, ChangeScope, ChangeSourceKind, CoverageStatus,
+        FileSnapshot, PendingFileChange,
+    };
     use core_test_support::responses;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
@@ -6388,11 +6388,9 @@ async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::
     let thread = harness.manager.get_thread(child.thread_id).await?;
     let workspace = tempfile::tempdir()?;
     let path = workspace.path().join("delegated.txt");
-    let candidates = vec![PathUri::from(
-        codex_utils_absolute_path::AbsolutePathBuf::try_from(path.clone())?,
-    )];
     let child_turn = thread.session.new_default_turn().await;
     let mut records = Vec::new();
+    let mut before = FileSnapshot::Missing;
     for (author_id, author, turn, contents) in [
         (
             child.thread_id,
@@ -6413,30 +6411,34 @@ async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::
             "delegated bytes\nrecipient bytes\nmore delegated bytes\n",
         ),
     ] {
-        let capture = ApplyPatchCapture::capture_baselines(LOCAL_FS.as_ref(), &candidates).await;
-        std::fs::write(&path, contents)?;
-        let record = capture
-            .persist_to_dir(
-                LOCAL_FS.as_ref(),
-                &crate::exec_env::change_history_dir(author.session.session_id()),
-                &candidates,
-                None,
-                ChangeMetadata {
-                    thread_id: author_id.to_string(),
-                    session_id: author.session.session_id().to_string(),
-                    turn_id: turn,
-                    call_id: format!("patch-{}", records.len()),
-                    author: None,
-                    source_kind: ChangeSourceKind::ApplyPatch,
-                    workspace_root: workspace.path().into(),
-                    created_at: 1,
-                    exit_code: Some(0),
-                    summary: None,
-                    claim_key: None,
-                },
-            )
-            .await?
-            .expect("published native change");
+        let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(
+            author.session.session_id(),
+        ))?;
+        let after = FileSnapshot::Present(contents.as_bytes().to_vec());
+        let record = store.record_change(
+            ChangeMetadata {
+                thread_id: author_id.to_string(),
+                session_id: author.session.session_id().to_string(),
+                turn_id: turn,
+                call_id: format!("patch-{}", records.len()),
+                author: None,
+                source_kind: ChangeSourceKind::MchangesApply,
+                workspace_root: workspace.path().into(),
+                created_at: 1,
+                exit_code: Some(0),
+                summary: None,
+            },
+            vec![PendingFileChange {
+                rel_path: "delegated.txt".into(),
+                abs_path: path.clone(),
+                moved_from: None,
+                before,
+                after: after.clone(),
+                coverage: CoverageStatus::Complete,
+                scope: ChangeScope::Workspace,
+            }],
+        )?;
+        before = after;
         records.push(record);
     }
     let [first, recipient, last] = &records[..] else {
@@ -6467,7 +6469,6 @@ async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::
         step_context: StepContext::for_test(Arc::clone(&turn)),
         turn,
         cancellation_token: CancellationToken::new(),
-        tracker: Default::default(),
         call_id: "wait-progress".into(),
         tool_name: codex_tools::ToolName::plain("wait_agent"),
         source: ToolCallSource::Direct,

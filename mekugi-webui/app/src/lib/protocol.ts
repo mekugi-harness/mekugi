@@ -23,7 +23,6 @@ export type { ClientNotification } from "@codex-protocol/ClientNotification";
 export type { InitializeParams } from "@codex-protocol/InitializeParams";
 export type { InitializeResponse } from "@codex-protocol/InitializeResponse";
 export type { ServerNotification } from "@codex-protocol/ServerNotification";
-export type { CommandExecutionChangesUpdatedNotification } from "@codex-protocol/v2/CommandExecutionChangesUpdatedNotification";
 export type { CommandExecutionRequestApprovalResponse } from "@codex-protocol/v2/CommandExecutionRequestApprovalResponse";
 export type { ComposerPreset } from "@codex-protocol/v2/ComposerPreset";
 export type { FileChangeRequestApprovalResponse } from "@codex-protocol/v2/FileChangeRequestApprovalResponse";

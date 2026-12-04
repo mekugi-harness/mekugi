@@ -10,7 +10,7 @@ use crate::outgoing_message::OutgoingEnvelope;
 use crate::outgoing_message::OutgoingMessage;
 use crate::thread_sample::SampleResponseRegistry;
 use crate::thread_state::ConnectionCapabilities;
-use crate::thread_state::PendingNetworkApproval;
+use crate::thread_state::PendingApprovalPrompt;
 use crate::thread_state::resolve_server_request_on_thread_listener;
 use anyhow::Context;
 use anyhow::Result;
@@ -314,10 +314,10 @@ async fn listener_shutdown_releases_runtime_and_preserves_other_subscribers(
             .await
             .lock()
             .await
-            .network_approvals
+            .tracked_approvals
             .insert(
                 "network-approval".to_string(),
-                PendingNetworkApproval {
+                PendingApprovalPrompt {
                     request_id: network_request_id.clone(),
                     permission_guard,
                 },

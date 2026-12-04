@@ -3,6 +3,7 @@
 use super::CodeModeToolKind;
 use super::DEFERRED_NESTED_TOOLS_GUIDANCE;
 use super::DeferredToolDiscovery;
+use super::FS_DESCRIPTION;
 use super::ImageDetailVisibility;
 use super::LEGACY_IMAGE_HELPER_DESCRIPTION;
 use super::MCP_TYPESCRIPT_PREAMBLE;
@@ -84,8 +85,9 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
             .0,
             [
                 description_override,
+                FS_DESCRIPTION,
                 "No deferred tools; omit this.",
-                "Shared MCP Types:\n```ts\nNo MCP tools; omit this.\n```"
+                "Shared MCP Types:\n```ts\nNo MCP tools; omit this.\n```",
             ]
             .into_iter()
             .filter(|section| !section.is_empty())
@@ -126,25 +128,32 @@ fn exec_override_preserves_runtime_sections() {
     }];
     let declaration = "### `alpha`\nFirst tool\n\nexec tool declaration:\n```ts\ndeclare const tools: { alpha(args: unknown): Promise<unknown>; };\n```";
     for (code_mode_only, guidance, preamble, expected) in [
-        (true, Some(""), Some(""), declaration.to_string()),
+        (
+            true,
+            Some(""),
+            Some(""),
+            format!("{FS_DESCRIPTION}\n\n{declaration}"),
+        ),
         (
             true,
             None,
             Some(""),
-            format!("{DEFERRED_NESTED_TOOLS_GUIDANCE}\n\n{declaration}"),
+            format!("{FS_DESCRIPTION}\n\n{DEFERRED_NESTED_TOOLS_GUIDANCE}\n\n{declaration}"),
         ),
         (
             true,
             Some(""),
             None,
-            format!("Shared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```\n\n{declaration}"),
+            format!(
+                "{FS_DESCRIPTION}\n\nShared MCP Types:\n```ts\n{MCP_TYPESCRIPT_PREAMBLE}\n```\n\n{declaration}"
+            ),
         ),
         (
             true,
             Some("  {{ image_helper }}\n"),
             Some("  {{ default_exec_yield_time_ms }}\n"),
             format!(
-                "  {{{{ image_helper }}}}\n\n\nShared MCP Types:\n```ts\n  {{{{ default_exec_yield_time_ms }}}}\n\n```\n\n{declaration}"
+                "{FS_DESCRIPTION}\n\n  {{{{ image_helper }}}}\n\n\nShared MCP Types:\n```ts\n  {{{{ default_exec_yield_time_ms }}}}\n\n```\n\n{declaration}"
             ),
         ),
         (
@@ -224,6 +233,14 @@ fn ranked_search_guidance_honors_overrides() {
                     ..Default::default()
                 }),
             );
+            let expected = [
+                if code_mode_only { FS_DESCRIPTION } else { "" },
+                expected.as_str(),
+            ]
+            .into_iter()
+            .filter(|section| !section.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
             assert_eq!(description, expected);
         }
     }
@@ -316,6 +333,11 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             (Some(""), ""),
         ] {
             let prompt = render(&[], code_mode_only, guidance);
+            let expected = [if code_mode_only { FS_DESCRIPTION } else { "" }, expected]
+                .into_iter()
+                .filter(|section| !section.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
             assert_eq!(prompt, expected);
             assert_eq!(prompt, render(&deferred_tools, code_mode_only, guidance));
         }

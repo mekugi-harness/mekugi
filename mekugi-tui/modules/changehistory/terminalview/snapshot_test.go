@@ -36,7 +36,7 @@ func snapshotFiles() []presentation.File {
 		}
 		files = append(files, presentation.File{Path: path, Chunks: []presentation.Chunk{{
 			Key: path, CaptureOrder: uint64(i + 1), Review: review,
-			Change: change, Caller: caller, Source: "apply_patch",
+			Change: change, Caller: caller, Source: "mchanges apply",
 		}}})
 	}
 	return files
@@ -98,6 +98,23 @@ func TestUISnapshotDependencyDirectoryNavigation(t *testing.T) {
 	nav := Navigation{Flat: true, Focused: true}
 	nav.Rebuild(files, "/workspace")
 	assertRowsSnapshot(t, "dependency-directory-navigation", nav.Render(files, []diffmodel.Counts{file.NetCounts()}, 0, 50, 5, diffrender.DarkTheme))
+}
+
+func TestUISnapshotEntryModeReview(t *testing.T) {
+	const path = "/repo/tool"
+	view := presentation.View{Files: []presentation.File{{
+		Path: path, Chunks: []presentation.Chunk{{
+			Review: diffmodel.ReviewFile{BeforePath: path, AfterPath: path,
+				Diff: "diff --git a/tool b/tool\nold entry file 0644\nnew entry file 0755\n"},
+		}},
+	}}}
+	view.RefreshVisible()
+	render, err := new(Renderer).Render(t.Context(), diffrender.DarkTheme,
+		[]presentation.File{view.Visible[path]}, "/repo", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRowsSnapshot(t, "entry-mode-review", render.Lines)
 }
 
 func TestUISnapshotWordDiff(t *testing.T) {

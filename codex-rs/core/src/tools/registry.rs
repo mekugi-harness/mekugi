@@ -12,7 +12,6 @@ use crate::hook_runtime::run_pre_tool_use_hooks;
 use crate::memory_usage::emit_metric_for_tool_read;
 use crate::memory_usage::shell_script_for_invocation;
 use crate::session::session::Session;
-use crate::session::step_context::StepContext;
 use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolCallSource;
@@ -23,7 +22,6 @@ use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::control_tool_analytics::ControlToolCallGuard;
 use crate::tools::flat_tool_name;
-use crate::tools::handlers::live_diff::ArgumentPreview;
 use crate::tools::handlers::multi_agents_spec::MULTI_AGENT_V1_NAMESPACE;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::lifecycle::notify_tool_finish;
@@ -41,6 +39,7 @@ use codex_protocol::models::ResponseInputItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::parse_command::ParsedCommand;
+use codex_protocol::protocol::CodeModeInputDeltaEvent;
 
 use codex_rollout::state_db;
 use codex_rollout_trace::ExecutionStatus;
@@ -321,17 +320,7 @@ fn preserve_hook_selector(
 /// derived from partial tool input.
 pub(crate) trait ToolArgumentDiffConsumer: Send {
     /// Consume the next argument diff for a tool call.
-    fn consume_diff(
-        &mut self,
-        turn: &StepContext,
-        call_id: String,
-        diff: &str,
-    ) -> Vec<ArgumentPreview>;
-
-    /// Finish consuming argument diffs before the tool call completes.
-    fn finish(&mut self) -> Result<Vec<ArgumentPreview>, FunctionCallError> {
-        Ok(Vec::new())
-    }
+    fn consume_diff(&mut self, call_id: String, diff: &str) -> Option<CodeModeInputDeltaEvent>;
 }
 
 pub(crate) struct AnyToolResult {
@@ -372,10 +361,6 @@ impl AnyToolResult {
         } = self;
         result.code_mode_result(&payload)
     }
-
-    pub(crate) fn change_notice(&self) -> Option<codex_tools::ToolChangeNotice> {
-        self.result.change_notice()
-    }
 }
 
 struct PostToolUseFeedbackOutput {
@@ -410,10 +395,6 @@ impl ToolOutput for PostToolUseFeedbackOutput {
 
     fn tool_result_metadata(&self) -> ToolResultMetadata {
         self.original.tool_result_metadata()
-    }
-
-    fn change_notice(&self) -> Option<codex_tools::ToolChangeNotice> {
-        self.original.change_notice()
     }
 }
 
