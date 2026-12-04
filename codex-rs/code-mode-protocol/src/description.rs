@@ -77,23 +77,9 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `clearTimeout(timeoutId?: number)`: cancels a timeout created by `setTimeout`.
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
 - `yield_control()`: yields the accumulated output to the model immediately while the script keeps running."#;
-const FS_DESCRIPTION: &str = concat!(
-    r#"### `fs`
-Use the global `fs` for edits you author. Its methods follow `node:fs/promises`
-for the signatures below. Relative paths start at the turn cwd. For text edits,
-read, transform and write in the same cell:
-
-```js
-const path = "settings.ini";
-const src = await fs.readFile(path, "utf8");
-await fs.writeFile(path, src.replace(/^mode=off$/m, "mode=manual"));
-```
-
-```ts
-"#,
-    include_str!("agent-fs.d.ts"),
-    "```"
-);
+const FS_DESCRIPTION: &str = r#"### `fs`
+Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promises` semantics, relative to turn cwd):
+`readFile(path, "utf8")`, `writeFile(path, data, { flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`."#;
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
   For a shell session ID, poll `tools.write_stdin` with empty `chars` instead.
 - Each wait returns only new output. Reuse the same `cell_id` after another
@@ -359,6 +345,16 @@ pub fn build_exec_tool_description_and_definitions(
     if !description.is_empty() {
         sections.push(description);
     }
+    let mut entries = Vec::new();
+    if code_mode_only {
+        sections.push(FS_DESCRIPTION.to_string());
+        if incremental_exec_enabled {
+            entries.push(ExecDefinition {
+                key: "Global: fs".to_string(),
+                description: FS_DESCRIPTION.to_string(),
+            });
+        }
+    }
     let default_guidance = match deferred_tool_discovery {
         // In Code Mode Only, the enabled search tool's description is rendered below.
         DeferredToolDiscovery::RankedSearch if !code_mode_only => {
@@ -375,7 +371,7 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(guidance.to_string());
     }
     if !code_mode_only {
-        return (sections.join("\n\n"), Vec::new());
+        return (sections.join("\n\n"), entries);
     }
 
     let preamble = messages
@@ -385,14 +381,6 @@ pub fn build_exec_tool_description_and_definitions(
         sections.push(format!("Shared MCP Types:\n```ts\n{preamble}\n```"));
     }
 
-    sections.push(FS_DESCRIPTION.to_string());
-    let mut entries = Vec::new();
-    if incremental_exec_enabled {
-        entries.push(ExecDefinition {
-            key: "Global: fs".to_string(),
-            description: FS_DESCRIPTION.to_string(),
-        });
-    }
     if !enabled_tools.is_empty() {
         let mut current_namespace: Option<&str> = None;
         let mut seen_namespaces = BTreeSet::new();
@@ -960,9 +948,10 @@ bar"
                 "Tool: tools.mcp__sample__beta",
             ]
         );
-        let catalog_start = description.find(super::FS_DESCRIPTION).unwrap();
+        assert_eq!(entries[0].description, super::FS_DESCRIPTION);
+        let catalog_start = description.find("## mcp__sample\n").unwrap();
         assert_eq!(
-            entries
+            entries[1..]
                 .iter()
                 .map(|entry| entry.description.as_str())
                 .collect::<Vec<_>>()

@@ -16,8 +16,10 @@ Rewind is not a workspace checkpoint.
 ## Agent-authored changes
 
 Stock JS cells expose a [seven-method `fs` global][fs] on the turn
-executor. Its declaration is in the model's tool catalog. Calls affect
-real files but do not yet produce previews or saved evidence.
+executor. In the full tool catalog, the supported call forms follow the
+global helpers. Agents use `fs` rather than shell or Python for edits
+they author. Calls affect real files but do not yet produce previews or
+saved evidence.
 
 The global needs no import. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result

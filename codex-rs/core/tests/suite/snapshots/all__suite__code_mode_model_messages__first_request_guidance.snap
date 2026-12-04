@@ -215,6 +215,10 @@ Run JavaScript code to orchestrate/compose tool calls
 - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
 - `yield_control()`: yields the accumulated output to the model immediately while the script keeps running.
 
+### `fs`
+Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promises` semantics, relative to turn cwd):
+`readFile(path, "utf8")`, `writeFile(path, data, { flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`.
+
 Some deferred nested tools may be omitted from this description. They are still available on the global `tools` object and listed in `ALL_TOOLS`.
 To find one, filter `ALL_TOOLS` by `name` and `description`.
 
@@ -297,39 +301,6 @@ type CallToolResult<TStructured = { [key: string]: unknown }> = {
   isError?: boolean;
   structuredContent?: TStructured;
   [key: string]: unknown;
-};
-```
-
-### `fs`
-Use the global `fs` for edits you author. Its methods follow `node:fs/promises`
-for the signatures below. Relative paths start at the turn cwd. For text edits,
-read, transform and write in the same cell:
-
-```js
-const path = "settings.ini";
-const src = await fs.readFile(path, "utf8");
-await fs.writeFile(path, src.replace(/^mode=off$/m, "mode=manual"));
-```
-
-```ts
-declare const fs: {
-  readFile(path: string, encoding: "utf8"): Promise<string>;
-  writeFile(
-    path: string, data: string, options?: { flag?: "w" | "wx" }
-  ): Promise<void>;
-  rename(oldPath: string, newPath: string): Promise<void>;
-  copyFile(src: string, dest: string): Promise<void>;
-  rm(
-    path: string, options?: { recursive?: boolean; force?: boolean }
-  ): Promise<void>;
-  mkdir(
-    path: string, options: { recursive: true }
-  ): Promise<string | undefined>;
-  mkdir(path: string, options?: { recursive?: false }): Promise<void>;
-  mkdir(
-    path: string, options: { recursive?: boolean }
-  ): Promise<string | undefined>;
-  chmod(path: string, mode: string | number): Promise<void>;
 };
 ```
 
