@@ -3,7 +3,10 @@ package launch
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
@@ -203,5 +206,63 @@ func TestDirectNativeWillRetryBannerClearsOnResponseProgress(t *testing.T) {
 	})
 	if ev.Frame.View.Status.State.Text != "Main reconnecting... 1/5" {
 		t.Fatalf("side progress cleared main retry banner: %q", ev.Frame.View.Status.State.Text)
+	}
+}
+
+// The subtree list arrives in spawn order; the published roster ranks active
+// work first, keeps a finished parent beside its active child, and emits each
+// branch contiguously in tree order (MEKUGI-888).
+func TestDirectNativeRosterRanksActiveBranchesInTreeOrder(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "roster-rank.sock")
+	server := startMockNativeAppServer(t, socket)
+	server.mu.Lock()
+	server.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		child := func(id, parent, path string, status map[string]any, agentStatus string) map[string]any {
+			thread := map[string]any{"id": id, "parentThreadId": parent, "status": status,
+				"source": map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{
+					"parent_thread_id": parent, "depth": strings.Count(path, "/") - 1, "agent_path": path,
+				}}}}
+			if agentStatus != "" {
+				thread["agentStatus"] = agentStatus
+			}
+			return thread
+		}
+		idle, active := map[string]any{"type": "idle"}, map[string]any{"type": "active"}
+		return map[string]any{"data": []any{
+			map[string]any{"id": "thr-main", "status": idle},
+			child("thr-idle", "thr-main", "/root/idle", idle, ""),
+			child("thr-done", "thr-main", "/root/done", idle, "completed"),
+			child("thr-lead", "thr-main", "/root/lead", idle, "completed"),
+			child("thr-other", "thr-main", "/root/other", idle, ""),
+			child("thr-worker", "thr-lead", "/root/lead/worker", active, "running"),
+			child("thr-live", "thr-main", "/root/live", active, "running"),
+		}}
+	}
+	server.mu.Unlock()
+
+	conn, err := openDirectNativeConnection(t.Context(), socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Agents != nil && len(ev.Frame.Agents.Roster) == 7
+	})
+	var got []string
+	for _, row := range ev.Frame.Agents.Roster {
+		got = append(got, fmt.Sprintf("%d %s", row.Depth, row.Agent.Name))
+	}
+	want := []string{
+		"0 /root",
+		"1 /root/lead",
+		"2 /root/lead/worker",
+		"1 /root/live",
+		"1 /root/idle",
+		"1 /root/other",
+		"1 /root/done",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("roster order:\n got %q\nwant %q", got, want)
 	}
 }

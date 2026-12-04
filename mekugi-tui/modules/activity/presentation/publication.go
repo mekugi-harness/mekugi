@@ -1,7 +1,9 @@
 package presentation
 
 import (
+	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
@@ -46,6 +48,61 @@ type Agent struct {
 type AgentRow struct {
 	Agent Agent
 	Depth int
+}
+
+// RankRoster orders rows as a tree: each parent precedes its contiguous
+// descendants, and siblings keep active (responding or waiting) work before
+// idle and then final agents, preserving input order within each rank. An
+// ancestor takes its best descendant's rank, so an active branch stays beside
+// its parent. Rows whose parent is absent are top level, and Depth is the
+// rank tree's depth.
+func RankRoster(rows []AgentRow) []AgentRow {
+	known := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		known[row.Agent.Name] = true
+	}
+	parent := func(name string) string {
+		if prefix, _, ok := strings.CutLast(name, "/"); ok && known[prefix] {
+			return prefix
+		}
+		return ""
+	}
+	ranks := make(map[string]int, len(rows))
+	for _, row := range rows {
+		rank := 1
+		if row.Agent.Responding || row.Agent.Waiting {
+			rank = 0
+		} else if row.Agent.Final {
+			rank = 2
+		}
+		ranks[row.Agent.Name] = rank
+	}
+	for _, row := range rows {
+		rank := ranks[row.Agent.Name]
+		for under := parent(row.Agent.Name); under != ""; under = parent(under) {
+			ranks[under] = min(ranks[under], rank)
+		}
+	}
+	sorted := slices.Clone(rows)
+	slices.SortStableFunc(sorted, func(a, b AgentRow) int {
+		return cmp.Compare(ranks[a.Agent.Name], ranks[b.Agent.Name])
+	})
+	children := make(map[string][]AgentRow, len(sorted))
+	for _, row := range sorted {
+		under := parent(row.Agent.Name)
+		children[under] = append(children[under], row)
+	}
+	ranked := make([]AgentRow, 0, len(rows))
+	var visit func(string, int)
+	visit = func(under string, depth int) {
+		for _, row := range children[under] {
+			row.Depth = depth
+			ranked = append(ranked, row)
+			visit(row.Agent.Name, depth+1)
+		}
+	}
+	visit("", 0)
+	return ranked
 }
 
 type Publication struct {

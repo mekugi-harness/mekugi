@@ -131,3 +131,32 @@ func TestUISnapshotNativeRosterFailedRead(t *testing.T) {
 		})
 	}
 }
+
+// A parent scrolled above the roster keeps its descendants' tree branches,
+// and the footer counts only rows below the viewport (MEKUGI-888).
+func TestUISnapshotNativeRosterScrolledParent(t *testing.T) {
+	v := NewView()
+	v.Painter.Theme = diffrender.DarkTheme
+	publication := &presentation.Publication{}
+	for _, name := range []string{"/root", "/root/lead", "/root/lead/guardian", "/root/lead/events", "/root/lead/hooks", "/root/other", "/root/other/observe"} {
+		publication.Roster = append(publication.Roster, presentation.AgentRow{
+			Agent: presentation.Agent{AgentFacts: presentation.AgentFacts{Name: name}},
+			Depth: strings.Count(name, "/") - 1,
+		})
+	}
+	v.Update(publication, Display{Caller: "/root"})
+	var frames []string
+	for _, step := range []int{0, 2, 100} {
+		v.ScrollRoster(step)
+		rows := v.RosterSheet(64, 3, time.Unix(100, 0))
+		plain := ansi.Strip(strings.Join(rows, "\n"))
+		if strings.Contains(plain, "lead/") {
+			t.Fatalf("scrolled child lost its tree after step %d:\n%s", step, plain)
+		}
+		if more := strings.Contains(plain, "more"); more != (v.rosterEnd < 6) {
+			t.Fatalf("footer after step %d with %d rows below:\n%s", step, 6-v.rosterEnd, plain)
+		}
+		frames = append(frames, rows...)
+	}
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-roster-scrolled-parent.txt", append(frames, "plain after roster"), 64)
+}

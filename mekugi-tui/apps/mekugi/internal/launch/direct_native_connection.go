@@ -1340,7 +1340,8 @@ func (c *directNativeConnection) rosterLocked() []activity.AgentRow {
 			}
 		}
 	}
-	return rows
+	// Rank after live status so active work leads its siblings.
+	return activity.RankRoster(rows)
 }
 
 func parseDirectConfigOverrides(args []string) map[string]any {

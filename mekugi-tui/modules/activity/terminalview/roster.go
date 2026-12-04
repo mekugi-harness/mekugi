@@ -121,7 +121,7 @@ func (v *View) RosterSheet(width, limit int, now time.Time) []string {
 	selected := max(0, slices.IndexFunc(rows, func(row activitypresentation.AgentRow) bool { return row.Agent.Name == selectedCaller }))
 	count := min(len(rows), limit)
 	if len(rows) > limit && limit > 1 {
-		count-- // Room for every hidden row, including those above selection.
+		count-- // Room for the rows below the viewport.
 	}
 	start := max(0, min(selected-count+1, len(rows)-count))
 	if v.RosterSelected != selectedCaller {
@@ -130,12 +130,18 @@ func (v *View) RosterSheet(width, limit int, now time.Time) []string {
 	if v.RosterManual {
 		start = min(v.RosterOffset, len(rows)-count)
 	}
+	if len(rows) > limit && count < limit && start+limit >= len(rows) {
+		// Nothing would remain below, so the footer row shows an agent instead.
+		count, start = limit, len(rows)-limit
+	}
 	end := start + count
 	visible := rows[start:end]
-	hidden := len(rows) - len(visible)
+	below := len(rows) - end
+	// Trees resolve ancestors across all rows, so a parent scrolled above
+	// the viewport still nests its visible descendants.
 	nameWidth := 4
 	for index := range visible {
-		name, _ := RosterTree(visible, index, 0)
+		name, _ := RosterTree(rows, start+index, 0)
 		nameWidth = max(nameWidth, ansi.StringWidth(name))
 	}
 	nameWidth = min(nameWidth, max(8, width/4))
@@ -149,7 +155,7 @@ func (v *View) RosterSheet(width, limit int, now time.Time) []string {
 	var parts [][MetricParts]string
 	widest := 0
 	for index, row := range visible {
-		tree, _ := RosterTree(visible, index, 0)
+		tree, _ := RosterTree(rows, start+index, 0)
 		tree = strings.TrimRight(Middle(tree, nameWidth), " ")
 		split := strings.LastIndexAny(tree, " /") + 1
 		color := terminalui.AgentColor(v.Painter.Theme, row.Agent.Name)
@@ -202,8 +208,8 @@ func (v *View) RosterSheet(width, limit int, now time.Time) []string {
 		lines = append(lines, line)
 		v.Hits = append(v.Hits, Hit{Row: len(lines), First: 1, Last: width, Agent: item.row.Agent.Name})
 	}
-	if hidden > 0 && limit > 1 {
-		lines = append(lines, ansi.Truncate(terminalui.Dim+fmt.Sprintf("   +%d more", hidden)+terminalui.Undim, width, "…"))
+	if below > 0 && limit > 1 {
+		lines = append(lines, ansi.Truncate(terminalui.Dim+fmt.Sprintf("   +%d more", below)+terminalui.Undim, width, "…"))
 	}
 	v.RosterOffset, v.rosterEnd, v.RosterSelected = start, end, selectedCaller
 	return lines
