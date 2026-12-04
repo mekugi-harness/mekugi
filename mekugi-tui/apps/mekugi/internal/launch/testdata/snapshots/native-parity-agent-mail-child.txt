@@ -12,9 +12,9 @@
 
 
 
-Read-only • ↑ back to parent Main
+↑ back to parent Main
 ────────────────────────────────────────────────────────────────────────────────────────
-❯ 
+❯ Read only
 ────────────────────────────────────────────────────────────────────────────────────────
   gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
   Main • worker • ◐ 1 • /tmp/ws • ↓ roster • → diff • ctrl+e view

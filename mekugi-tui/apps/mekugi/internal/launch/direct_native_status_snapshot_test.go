@@ -1,11 +1,14 @@
 package launch
 
 import (
+	"encoding/json/jsontext"
 	"testing"
+	"time"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
 
 func TestUISnapshotNativeComposerTurnStatus(t *testing.T) {
@@ -40,4 +43,42 @@ func TestUISnapshotNativeComposerTurnStatus(t *testing.T) {
 	f.notify("turn/completed", `{"threadId":"thr-main","turn":{"id":"turn-2","status":"completed","durationMs":10000}}`)
 	completed := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Completed" })
 	f.assert("completed-status", completed, 88, 13)
+}
+
+func TestUISnapshotNativeReadOnlyComposer(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.client.editor("main").InsertText("!kept draft")
+	const width, height = 88, 11
+
+	f.notify("turn/started", `{"threadId":"thr-main","turn":{"id":"main-turn","startedAt":1700000080}}`)
+	admitted := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Running })
+	admitted.Frame.View.Admission.ReadOnly = true
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-read-only-admission.txt", f.rows(admitted, width, height), width)
+
+	f.notify("turn/completed", `{"threadId":"thr-main","turn":{"id":"main-turn","status":"completed"}}`)
+	f.server.mu.Lock()
+	f.server.overrides["thread/resume"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"thread":{"id":"thr-worker","extra":{"activity":"Checking the parser"},
+			"turns":[{"id":"child-turn","status":"inProgress","startedAt":1700000090}]}}`)
+	}
+	f.server.mu.Unlock()
+	f.send(sessionapi.NativeOperation{Display: &sessionpresentation.DisplayIntent{
+		Thread: sessionpresentation.Thread{ID: "thr-worker", Caller: "/root/worker"},
+	}})
+	child := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Displayed.ID == "thr-worker" && ev.Frame.View.Status.Session.Text == "Checking the parser"
+	})
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-read-only-child-active.txt", f.rows(child, width, height), width)
+	if child.Frame.Facts.Busy || !child.Frame.View.Status.Animating || !f.client.advancePresentation(time.Unix(1700000102, 0)) {
+		t.Fatal("child activity must animate without making Main busy")
+	}
+
+	f.notify("turn/completed", `{"threadId":"thr-worker","turn":{"id":"child-turn","status":"completed"}}`)
+	f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Completed" })
+	f.notify("turn/started", `{"threadId":"thr-worker","turn":{"id":"child-next","startedAt":1700000092}}`)
+	f.notify("item/started", `{"threadId":"thr-worker","turnId":"child-next","item":{"type":"collabAgentToolCall",
+		"id":"wait","tool":"wait","status":"inProgress","senderThreadId":"thr-worker","receiverThreadIds":["helper"],
+		"observation":{"agentNames":["/root/worker/helper"],"wait":{"mode":"all"}},"startedAtMs":1700000097000}}`)
+	waiting := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Waiting for agents" })
+	f.assert("read-only-child-waiting", waiting, width, height)
 }

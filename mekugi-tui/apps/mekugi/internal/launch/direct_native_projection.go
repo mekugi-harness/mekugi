@@ -138,6 +138,14 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.btwRetrying = false
 			case c.mainThread, c.sideThread:
 				c.setActiveInputTurnLocked(threadID, p.Turn.ID, p.Turn.StartedAt)
+			default:
+				if meta, ok := c.threadMeta[threadID]; ok && meta.childTurn.id != p.Turn.ID {
+					meta.childTurn = directChildTurn{id: p.Turn.ID, status: sessionpresentation.Label{Running: true}}
+					if p.Turn.StartedAt != nil {
+						meta.childTurn.status.Started = time.Unix(*p.Turn.StartedAt, 0)
+					}
+					c.threadMeta[threadID] = meta
+				}
 			}
 			c.clearRetryNoticeLocked(threadID, "")
 			c.publishLocked()
@@ -227,6 +235,11 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 					c.mainTurnStatus = directFinishedTurnStatus(p.Turn.Status, elapsed)
 				}
 				c.busy = c.activeTurn != "" || c.sideActiveTurn != ""
+			default:
+				if meta, ok := c.threadMeta[threadID]; ok && (!meta.childTurn.status.Running || meta.childTurn.id == p.Turn.ID) {
+					meta.childTurn = directChildTurn{id: p.Turn.ID, status: directFinishedTurnStatus(p.Turn.Status, elapsed)}
+					c.threadMeta[threadID] = meta
+				}
 			}
 			if threadID != c.btwThread {
 				diagnostic := c.projectTurnErrorLocked(threadID, p.Turn.ID, p.Turn.Error)
@@ -683,6 +696,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			if meta, ok := c.threadMeta[p.ThreadID]; ok {
 				meta.loaded = false
 				meta.activity, meta.activityLive = "", false
+				meta.childTurn = directChildTurn{}
 				c.threadMeta[p.ThreadID] = meta
 			}
 			delete(c.subscribedChildren, p.ThreadID)
@@ -1046,6 +1060,32 @@ func (c *directNativeConnection) ensureItemLocked(threadID, turnID, itemID, item
 		c.itemsByID[key] = rec
 	}
 	return rec
+}
+
+// Restore the delegate footer without replacing a turn event received during
+// the transcript request.
+func (c *directNativeConnection) restoreChildTurnLocked(threadID string, thread directWireThread, before directChildTurn) {
+	meta := c.threadMeta[threadID]
+	if meta.childTurn != before {
+		return
+	}
+	if !meta.activityLive && thread.Extra.Activity != "" {
+		meta.activity = thread.Extra.Activity
+	}
+	meta.childTurn = directChildTurn{}
+	if turns := thread.Turns; len(turns) > 0 {
+		last := turns[len(turns)-1]
+		meta.childTurn.id = last.ID
+		if last.Status == "inProgress" {
+			meta.childTurn.status.Running = true
+			if last.StartedAt != nil {
+				meta.childTurn.status.Started = time.Unix(*last.StartedAt, 0)
+			}
+		} else {
+			meta.childTurn.status = directFinishedTurnStatus(last.Status, last.DurationMS)
+		}
+	}
+	c.threadMeta[threadID] = meta
 }
 
 func (c *directNativeConnection) hydrateThreadTurnsLocked(threadID string, turns []directWireTurn) {
@@ -2888,6 +2928,7 @@ func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, thr
 func (c *directNativeConnection) reloadThreadTranscriptIfCurrent(ctx context.Context, threadID string, gen uint64) {
 	c.mu.Lock()
 	waitingForFirstInput := len(c.items[threadID]) == 0 || c.firstInputs[threadID].clientID != ""
+	before := c.threadMeta[threadID].childTurn
 	c.mu.Unlock()
 	var resp struct {
 		Thread directWireThread `json:"thread"`
@@ -2923,6 +2964,9 @@ func (c *directNativeConnection) reloadThreadTranscriptIfCurrent(ctx context.Con
 		turns = turns[first:]
 	}
 	c.hydrateThreadTurnsLocked(threadID, turns)
+	if threadID != c.mainThread && threadID != c.sideThread && threadID != c.btwThread {
+		c.restoreChildTurnLocked(threadID, resp.Thread, before)
+	}
 	c.publishLocked()
 }
 

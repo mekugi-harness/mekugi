@@ -81,6 +81,7 @@ type composerDocument struct {
 // Source: apps/mekugi/internal/router/app_server_ui.go:1241:1455@[ce8700a8].
 func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height int, live livePlacement) (out MainFrame) {
 	presentation, readOnly := in.Session, in.ReadOnly
+	draftReadOnly := readOnly || presentation.Admission.ReadOnly
 	width, height = max(1, width), max(1, height)
 	m.NoticeDetails, m.NoticeDismiss, m.ProcessCount = Rect{}, Rect{}, Rect{}
 	if in.HideComposer {
@@ -117,11 +118,11 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 			break
 		}
 	}
-	if readOnly || presentation.Draft.Available && presentation.Admission.ReadOnly {
-		draft = []string{""}
+	if draftReadOnly {
+		draft = []string{terminalui.Dim + "Read only" + terminalui.Reset}
 		caret.Row, caret.Column = 0, 0
 	}
-	if !readOnly && !in.Picker && !in.Question && !presentation.Approvals.Open && in.Draft.Text == "" && presentation.Draft.Prediction != "" {
+	if !draftReadOnly && !in.Picker && !in.Question && !presentation.Approvals.Open && in.Draft.Text == "" && presentation.Draft.Prediction != "" {
 		draft, _ = activityui.LayoutSpans(painter.Theme, presentation.Draft.Prediction, nil, m.ComposerWidth)
 		for i := range draft {
 			draft[i] = terminalui.Dim + draft[i] + terminalui.Reset
@@ -159,7 +160,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	room := max(0, height-len(draft)-borderRows)
 	var imageStripRows []string
 	var imagePlacements []terminalui.ImagePlacement
-	if !readOnly && !in.Secret && len(in.Draft.Images) > 0 && width >= 12 && room >= 6 {
+	if !draftReadOnly && !in.Secret && len(in.Draft.Images) > 0 && width >= 12 && room >= 6 {
 		strip := renderComposerImages(in.Draft.Images, in.ImagePreviews, in.ImageProtocol, in.ImageCellWidth, in.ImageCellHeight, min(2, inset), textWidth, room-2)
 		imageStripRows = strip.rows
 		out.ImageDemands = strip.demands
@@ -229,7 +230,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 	// while a prompt above takes the input, red in shell mode, which also
 	// colors the rules.
 	promptColor := activityui.PromptColor
-	focused := !readOnly && in.Focused
+	focused := !draftReadOnly && in.Focused
 	switch {
 	case !readOnly && presentation.Status.ShellMode:
 		promptColor = painter.Theme.Danger()

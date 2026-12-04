@@ -653,6 +653,12 @@ type directThreadMeta struct {
 	hasSettings  bool
 	activity     string
 	activityLive bool
+	childTurn    directChildTurn
+}
+
+type directChildTurn struct {
+	id     string
+	status sessionpresentation.Label
 }
 
 func (c *directNativeConnection) observeThreadMetaLocked(threadID string, th directWireThread, model, effort, tier, cwd string, markLoaded bool) {
@@ -944,13 +950,23 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 
 	composerStatus := c.mainTurnStatus
 	since := c.activeTurnSince
-	if input == c.sideThread && c.sideThread != "" {
+	turnID := c.activeTurnForLocked(displayed)
+	displayedMeta := c.threadMeta[displayed]
+	childDisplayed := displayed != c.mainThread && displayed != c.sideThread
+	switch {
+	case childDisplayed:
+		composerStatus = displayedMeta.childTurn.status
+		since = composerStatus.Started
+		if composerStatus.Running {
+			turnID = displayedMeta.childTurn.id
+		}
+	case displayed == c.sideThread && displayed != "":
 		composerStatus, since = c.sideTurnStatus, c.sideTurnSince
 	}
-	if turnID := c.activeTurnForLocked(input); turnID != "" {
-		wait := c.agentWaitTimingLocked(input, turnID, since)
-		label := cmp.Or(c.threadMeta[input].activity, "Working")
-		if notice := c.retryNotices[input]; notice.turnID == turnID {
+	if turnID != "" {
+		wait := c.agentWaitTimingLocked(displayed, turnID, since)
+		label := cmp.Or(displayedMeta.activity, "Working")
+		if notice := c.retryNotices[displayed]; notice.turnID == turnID {
 			label = notice.text
 		} else if !wait.Since.IsZero() {
 			label = "Waiting for agents"
@@ -990,7 +1006,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			Composer:  composerStatus,
 			Away:      c.away.Enabled,
 			Processes: len(c.processes),
-			Animating: c.busy || len(c.processes) > 0,
+			Animating: c.busy || composerStatus.Running || len(c.processes) > 0,
 		},
 		Caption: sessionpresentation.Caption{
 			Model:         captionModel,
@@ -1018,7 +1034,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		SideThread:         sideThread,
 		BTWRunning:         c.btwRunning,
 	}
-	if c.displayedThread != "" && c.displayedThread != c.mainThread && c.displayedThread != c.sideThread {
+	if childDisplayed {
 		view.ReadOnly = sessionpresentation.ChildDisplayed
 	}
 	if c.feedbackText != "" {

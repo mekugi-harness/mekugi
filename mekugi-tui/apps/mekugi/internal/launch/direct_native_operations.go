@@ -963,6 +963,9 @@ func (c *directNativeConnection) releaseIdleChildSubscriptionLocked(threadID str
 }
 
 func (c *directNativeConnection) subscribeChildThread(ctx context.Context, threadID string, params map[string]any) error {
+	c.mu.Lock()
+	before := c.threadMeta[threadID].childTurn
+	c.mu.Unlock()
 	var resp directThreadStartResponse
 	if err := c.wire.Call(ctx, "thread/resume", params, &resp); err != nil {
 		return err
@@ -980,6 +983,9 @@ func (c *directNativeConnection) subscribeChildThread(ctx context.Context, threa
 	c.observeThreadSkillsLocked(threadID, resp.Thread.Extra.Skills)
 	if c.displayedThread == threadID {
 		c.hydrateThreadTurnsLocked(threadID, resp.Thread.Turns)
+		if isStillChild {
+			c.restoreChildTurnLocked(threadID, resp.Thread, before)
+		}
 		c.publishLocked()
 	} else if isStillChild {
 		c.signalDisplayLocked()

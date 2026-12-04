@@ -95,8 +95,7 @@ func (v *View) ProjectComposerStatus(draftKept bool) {
 	}
 	s := &v.Status
 	s.Composer, s.ComposerOverride = s.Session, false
-	if v.ReadOnly == ChildDisplayed || v.Displayed.ID != v.Main.ID {
-		s.Composer, s.ComposerOverride = Label{Text: "Read-only"}, true
+	if v.ReadOnly != Editable || v.Admission.ReadOnly || v.Displayed.ID != v.Main.ID {
 		return
 	}
 	if v.Approvals.Open {
@@ -124,7 +123,5 @@ func (v *View) ProjectComposerStatus(draftKept bool) {
 		}
 		s.Composer = Label{Text: text}
 		s.ComposerOverride = true
-	} else if v.Admission.ReadOnly && v.ReadOnly != Replay {
-		s.Composer, s.ComposerOverride = Label{Text: "Read-only"}, true
 	}
 }

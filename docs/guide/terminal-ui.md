@@ -17,8 +17,10 @@ lines below the view after you scroll back (▼ N below), and the
 arrow keys that act on an empty composer: ↓ roster and → diff (or ← main from
 Diff), plus `ctrl+e` view. Narrow lines shorten the directory and title, then
 drop the least important parts; failed and working counts outlast the title.
-In a child thread, ↑ back to the named parent appears above the composer,
-beside Read-only when shown. Click a hint to use it.
+A read-only composer shows muted `Read only`. The line above it still
+shows the displayed thread's activity and elapsed time while it works.
+In a child thread, ↑ back to the named parent appears on that line.
+Click a hint to use it.
 A notice above the composer offers `[details]` when it hides text and `[×]` to dismiss it.
 
 | Action | Shortcut |

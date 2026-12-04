@@ -274,7 +274,8 @@ func (c *nativeClient) refreshView(now time.Time) {
 		ordinary.Revision() != frame.Facts.PredictionRevision || c.renderer.terminal.Main.PredictionsDisabled {
 		frame.View.Draft.Prediction = ""
 	}
-	frame.View.Status.ShellMode = conversation.ShellDraftMode(ordinary.Text, view.Questions.Call != nil || view.Approvals.Open)
+	frame.View.Status.ShellMode = view.ReadOnly == sessionpresentation.Editable && !view.Admission.ReadOnly &&
+		conversation.ShellDraftMode(ordinary.Text, view.Questions.Call != nil || view.Approvals.Open)
 	if menu := frame.View.Menu; menu != nil && menu.Kind == sessionpresentation.MenuCompletion && frame.CompletionTarget != target {
 		frame.View.Menu = nil
 	}
