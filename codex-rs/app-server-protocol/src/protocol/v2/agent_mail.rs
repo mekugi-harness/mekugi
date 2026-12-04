@@ -148,7 +148,11 @@ impl ThreadItem {
                     source_receipts,
                     sender,
                     recipient: recipient.clone(),
-                    text: body.to_owned(),
+                    text: if body.trim().is_empty() {
+                        String::new()
+                    } else {
+                        body.to_owned()
+                    },
                     summary,
                     details,
                 },

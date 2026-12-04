@@ -890,7 +890,7 @@ func (v *View) agentItem(out *conversationLines, entry activitypresentation.Entr
 		tail = gutter
 	}
 	switch {
-	case !v.Conversation && block.Kind == "final" && v.Expansion == 0:
+	case !v.Conversation && block.Kind == "final" && v.Expansion == 0 && strings.TrimSpace(block.Body) != "":
 		block.Flash = v.FlashQuestion == entry.Seq && v.Now().Before(v.FlashUntil)
 		// The Activity preview bounds the answer inside its frame; the hidden
 		// count opens the full entry.

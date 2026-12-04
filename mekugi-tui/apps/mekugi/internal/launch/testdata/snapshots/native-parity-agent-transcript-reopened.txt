@@ -33,9 +33,9 @@
 ↔ Finished waiting for all of worker: completed, contract: running · message received
 ↔ Finished waiting for any of contract: running · progress available
 
-✓ worker/nested → main finished                                                    22:15:01
+✓ worker/nested → main finished · reply pending                                    22:15:01
 
-✓ other → main finished                                                            22:15:01
+✓ other → main finished · reply pending                                            22:15:01
 
 ✓ worker → main finished                                                           22:15:01
 │ Summary

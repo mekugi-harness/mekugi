@@ -1,6 +1,9 @@
 package presentation
 
-import "cmp"
+import (
+	"cmp"
+	"strings"
+)
 
 // Source: modules/activity/terminalview/conversation.go:380:405@[a7adb171f] trafficAgent.
 // Source: modules/activity/terminalview/conversation.go:662:703@[a7adb171f] agentItem.
@@ -43,6 +46,13 @@ func ReplyAssignment(entries []Entry, index int, caller, owner string) *Entry {
 		return nil
 	}
 	if len(entry.Values) == 0 {
+		return nil
+	}
+	// Bodyless completion markers (such as provisional subAgentActivity completed
+	// items before mail delivery) carry no reply text to pair with an assignment quote.
+	if entry.Kind == "final" && strings.TrimSpace(entry.Values[0].Body) == "" &&
+		strings.TrimSpace(entry.Values[0].ReplySummary) == "" &&
+		strings.TrimSpace(entry.Values[0].ReplyDetails) == "" {
 		return nil
 	}
 	current := entry.Traffic(entry.Values[0], caller, owner)
@@ -125,6 +135,9 @@ func (e Entry) Traffic(value Value, caller, owner string) *Traffic {
 	case "final":
 		t.OwnAnswer = agent == owner
 		t.From, t.Peer, t.Detail = cmp.Or(from, agent), e.Agent, "finished"
+		if value.Label != "" {
+			t.Detail = value.Label
+		}
 		switch e.Outcome {
 		case "interrupted":
 			t.Kind, t.Detail = "interrupted", "interrupted"
