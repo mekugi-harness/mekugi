@@ -43,6 +43,7 @@ async fn missing_invocation_completion_racing_cancellation_preserves_session() {
             "invocation".to_string(),
             cancellation,
             Ok(serde_json::Value::Null),
+            /*read_file*/ false,
         )
         .await;
 
@@ -106,6 +107,7 @@ async fn cancelled_completion_does_not_wait_for_delivery_capacity() {
         "queued".to_string(),
         cancellation.clone(),
         Ok(serde_json::Value::Null),
+        /*read_file*/ false,
     );
     tokio::pin!(completion);
     assert!(futures::poll!(completion.as_mut()).is_pending());

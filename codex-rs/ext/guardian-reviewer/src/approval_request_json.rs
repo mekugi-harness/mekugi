@@ -111,6 +111,13 @@ pub fn guardian_approval_request_to_json(
     action: &GuardianApprovalRequest,
 ) -> serde_json::Result<Value> {
     let mut value = match action {
+        GuardianApprovalRequest::ExternalTreeRemoval { canonical_path, .. } => {
+            Ok(serde_json::json!({
+                "tool": "fs.rm",
+                "path": canonical_path,
+                "recursive": true,
+            }))
+        }
         GuardianApprovalRequest::NativeToolCall { call, .. } => serde_json::to_value(call.as_ref()),
         GuardianApprovalRequest::ExecCommand {
             id: _,

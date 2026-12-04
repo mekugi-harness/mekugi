@@ -542,6 +542,10 @@ func TestUISnapshotNativeApprovalDock(t *testing.T) {
 			"threadId":"thr-main","turnId":"turn-1","itemId":"cmd-1",
 			"executable":"/usr/bin/git","argv":["git","tag","preview"],"cwd":"/tmp/ws","kind":"write"
 		}`, 74},
+		{"file-change", "item/fileChange/requestApproval", `{
+			"threadId":"thr-main","turnId":"turn-1","itemId":"fs-1","grantRoot":null,
+			"reason":"Recursively remove \"/external/owned tree\" and its contents?"
+		}`, 74},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newNativeParitySnapshot(t)

@@ -6,13 +6,60 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/terminalsession"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
 )
+
+func TestNativeFileChangeApprovalPickerResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, key, decision string
+		choices                     int
+	}{
+		{"allow once", `,"reason":"Recursively remove the tree?"`, "1", "accept", 2},
+		{"deny", `,"reason":"Recursively remove the tree?"`, "2", "decline", 2},
+		{"empty reason", `,"reason":""`, "2", "decline", 2},
+		{"grant root", `,"grantRoot":"/outside"`, "2", "decline", 2},
+		{"no reason or root", `,"reason":null,"grantRoot":null`, "2", "acceptForSession", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newNativeParitySnapshot(t)
+			f.server.send(t, map[string]any{
+				"jsonrpc": "2.0", "id": 108, "method": "item/fileChange/requestApproval",
+				"params": jsontext.Value(`{"threadId":"thr-main","turnId":"turn-1","itemId":"fs-1"` + tc.fields + `}`),
+			})
+			ev := f.await(func(ev sessionapi.NativeEvent) bool { return len(ev.Frame.Approvals) == 1 })
+			if got := len(ev.Frame.Approvals[0].Choices); got != tc.choices {
+				t.Fatalf("file-change picker has %d choices, want %d", got, tc.choices)
+			}
+			f.rows(ev, 74, 24)
+			for _, key := range []string{tc.key, "\r"} {
+				f.client.dispatch(terminalsession.Input{Kind: terminalsession.KeyInput, Text: key})
+				f.client.refresh(time.Now())
+			}
+			i := slices.IndexFunc(f.client.calls, func(call *nativeClientCall) bool { return call.operation.Approval != nil })
+			if i < 0 {
+				t.Fatal("picker did not submit the approval decision")
+			}
+			f.send(f.client.calls[i].operation)
+			// A subsequent RPC round trip ensures the peer has read the response.
+			if err := f.conn.wire.Call(f.ctx, "thread/list", map[string]any{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			f.server.mu.Lock()
+			got := string(f.server.responses["108"])
+			f.server.mu.Unlock()
+			if want := `{"decision":"` + tc.decision + `"}`; got != want {
+				t.Fatalf("native response = %s, want %s", got, want)
+			}
+		})
+	}
+}
 
 func TestUISnapshotNativeActivityApproval(t *testing.T) {
 	f := newNativeParitySnapshot(t)

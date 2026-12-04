@@ -3,7 +3,7 @@ use crate::outgoing_message::ClientRequestResult;
 use crate::outgoing_message::ThreadScopedOutgoingMessageSender;
 use crate::request_processors::thread_settings_from_config_snapshot;
 use crate::server_request_error::is_turn_transition_server_request_error;
-use crate::thread_state::PendingNetworkApproval;
+use crate::thread_state::PendingApprovalPrompt;
 use crate::thread_state::PendingShellGuardRequest;
 use crate::thread_state::ThreadListenerCommand;
 use crate::thread_state::ThreadState;
@@ -713,15 +713,20 @@ pub(crate) async fn apply_bespoke_event_handling(
             let (pending_request_id, rx) = outgoing
                 .send_request(ServerRequestPayload::FileChangeRequestApproval(params))
                 .await;
+            thread_state.lock().await.tracked_approvals.insert(
+                item_id.clone(),
+                PendingApprovalPrompt {
+                    request_id: pending_request_id,
+                    permission_guard,
+                },
+            );
             tokio::spawn(async move {
                 on_file_change_request_approval_response(
                     item_id,
                     event.turn_id,
-                    pending_request_id,
                     rx,
                     conversation,
                     thread_state.clone(),
-                    permission_guard,
                 )
                 .await;
             });
@@ -868,9 +873,9 @@ pub(crate) async fn apply_bespoke_event_handling(
                 ))
                 .await;
             let permission_guard = if is_network_approval {
-                thread_state.lock().await.network_approvals.insert(
+                thread_state.lock().await.tracked_approvals.insert(
                     approval_id.as_ref().unwrap_or(&call_id).clone(),
-                    PendingNetworkApproval {
+                    PendingApprovalPrompt {
                         request_id: pending_request_id.clone(),
                         permission_guard,
                     },
@@ -897,11 +902,11 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
             });
         }
-        EventMsg::NetworkApprovalResolved { approval_id } => {
+        EventMsg::ApprovalPromptResolved { approval_id } => {
             let pending = thread_state
                 .lock()
                 .await
-                .network_approvals
+                .tracked_approvals
                 .remove(&approval_id);
             if let Some(pending) = pending {
                 outgoing.resolve_server_request(pending.request_id).await;
@@ -1545,7 +1550,7 @@ pub(crate) async fn apply_bespoke_event_handling(
             // The proxy waiter may send its resolution after this last core event.
             let approvals = {
                 let mut state = thread_state.lock().await;
-                std::mem::take(&mut state.network_approvals)
+                std::mem::take(&mut state.tracked_approvals)
             };
             for pending in approvals.into_values() {
                 outgoing.resolve_server_request(pending.request_id).await;
@@ -2217,19 +2222,23 @@ fn map_file_change_approval_decision(decision: FileChangeApprovalDecision) -> Re
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn on_file_change_request_approval_response(
     item_id: String,
     turn_id: String,
-    pending_request_id: RequestId,
     receiver: oneshot::Receiver<ClientRequestResult>,
     codex: Arc<CodexThread>,
     thread_state: Arc<Mutex<ThreadState>>,
-    permission_guard: ThreadWatchActiveGuard,
 ) {
     let response = receiver.await;
-    resolve_server_request_on_thread_listener(&thread_state, pending_request_id).await;
-    drop(permission_guard);
+    if response.is_err()
+        && !thread_state
+            .lock()
+            .await
+            .tracked_approvals
+            .contains_key(&item_id)
+    {
+        return;
+    }
     let decision = match response {
         Ok(Ok(value)) => match serde_json::from_value::<FileChangeRequestApprovalResponse>(value) {
             Ok(response) => map_file_change_approval_decision(response.decision),
@@ -2288,7 +2297,7 @@ async fn on_command_execution_request_approval_response(
         && !thread_state
             .lock()
             .await
-            .network_approvals
+            .tracked_approvals
             .contains_key(approval_id.as_ref().unwrap_or(&item_id))
     {
         return;

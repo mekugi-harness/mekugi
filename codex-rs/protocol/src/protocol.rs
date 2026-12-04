@@ -1783,11 +1783,11 @@ pub enum EventMsg {
     /// A decision on a transcript item; independent of its execution result.
     ItemApproval(ItemApprovalEvent),
 
-    /// Ends an in-process network prompt, including when its proxy request is dropped.
+    /// Ends an in-process approval prompt, including when its waiting operation is dropped.
     #[serde(skip)]
     #[schemars(skip)]
     #[ts(skip)]
-    NetworkApprovalResolved {
+    ApprovalPromptResolved {
         approval_id: String,
     },
 

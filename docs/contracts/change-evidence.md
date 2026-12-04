@@ -13,17 +13,18 @@ diagnostic records are skipped. Their IDs are not reused.
 An empty Saved Diff means no saved evidence, not an unchanged workspace.
 Rewind is not a workspace checkpoint.
 
-## Proposed producer
+## Agent-authored changes
 
-Stock JS cells declare the [seven-method `fs` global][fs] for
-authored changes. The declaration is in the model's tool catalog.
-Execution, previews and new saved evidence are not implemented yet.
+Stock JS cells expose a [seven-method `fs` global][fs] on the turn
+executor. Its declaration is in the model's tool catalog. Calls affect
+real files but do not yet produce previews or saved evidence.
 
-The proposed workflow needs no import. Read text with
+The global needs no import. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
 to `fs.writeFile`. Use the other methods directly for filesystem entries.
-Agent shell runs use a separate [Git comparison](#agent-shell-runs),
-not a command recognizer or process-write observer. There is no `edit` helper.
+There is no `edit` helper. The [Git comparison for shell runs](#agent-shell-runs)
+and [Live Diff](#live-diff-during-generation) described below are not yet
+implemented.
 
 ```js
 const path = "settings.ini";
@@ -45,8 +46,9 @@ what a successful call changes.
 
 - `readFile(path, "utf8")` decodes with Node's UTF-8 semantics, including
   replacement characters for malformed bytes. Embedded NUL is data.
-  `writeFile` encodes the supplied string as UTF-8. Neither call has a
-  Mekugi-specific 1 MiB cutoff. With the default `"w"`, write through
+  `writeFile` encodes the supplied string as UTF-8. A read returns the whole
+  file to JavaScript. Printing it uses the existing cell output budget
+  and spill behavior. With the default `"w"`, write through
   an existing file, truncating it even for empty data. With `"wx"`,
   create exclusively. Even a dangling final symlink gives `EEXIST`.
   A read returns no version. A later write can overwrite intervening edits.
@@ -264,11 +266,12 @@ anything. The local roots are the executor's turn cwd and real
 `$SESSION_TMP`, not the shell workdir. Compare canonical directory paths
 by component, not by string prefix. Resolve the local roots and home on
 the executor, not from model arguments or a shell's mutable environment.
-A symlinked parent or
-`..` cannot turn an external tree into a local one. Bind approval to the
-directory object, for example by handle and identity. A second path
-lookup alone does not bind the reviewed target. Do not delete a
-substituted target.
+A symlinked parent or `..` cannot turn an external tree into a local one.
+Hold the reviewed directory open across approval, traverse through its
+handle and reject any detected substitution. Recheck the identity of the
+final name before removing the empty directory. On systems with
+name-based removal, a concurrent rename after that check can cause an
+empty replacement directory to be removed, but not its contents.
 
 Apply the first matching rule. “Allow” here does not elevate filesystem
 permissions.
@@ -289,6 +292,10 @@ permissions.
 | Passes | YOLO | Allow. |
 | Passes | Not YOLO, not user approval | Allow. |
 | Passes | Not YOLO, user approval | Escalate; allow only on user approval. |
+
+With approval policy `never`, a passing auto-review does not prompt,
+even in a workspace-write session. The user prompt confirms removal
+within existing permissions. It does not request sandbox escalation.
 
 A missing decision is not a pass. A trusted root that cannot be resolved
 does not confer a local exemption. The home prohibition is on deleting

@@ -15,7 +15,7 @@ use codex_file_system::FILE_WRITE_CHUNK_SIZE;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 
-const MAX_OPEN_FILES: usize = 128;
+pub(crate) const MAX_OPEN_FILES: usize = 128;
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct FileReadBlock {
@@ -44,31 +44,100 @@ impl FileHandleManager {
         handle_id: String,
         open_file: impl Future<Output = io::Result<tokio::fs::File>>,
     ) -> io::Result<String> {
-        if self.lock_handles().contains_key(&handle_id) {
+        let permit = self.reserve(&handle_id)?;
+        let file = Arc::new(open_file.await?.into_std().await);
+        self.insert(handle_id.clone(), Handle::File(file), permit)?;
+        Ok(handle_id)
+    }
+
+    pub(crate) async fn open_agent(
+        &self,
+        handle_id: String,
+        start: impl Future<Output = io::Result<crate::agent_fs_dispatch::AgentPipe>>,
+    ) -> io::Result<()> {
+        let permit = self.reserve(&handle_id)?;
+        let pipe = start.await?;
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        self.insert(
+            handle_id,
+            Handle::Agent {
+                pipe: Arc::new(tokio::sync::Mutex::new(pipe)),
+                _cancel_on_close: cancellation.clone().drop_guard(),
+                cancellation,
+            },
+            permit,
+        )
+    }
+
+    pub(crate) async fn agent_step(
+        &self,
+        handle_id: &str,
+        command: crate::protocol::FsAgentCommand,
+    ) -> io::Result<crate::protocol::FsAgentResponse> {
+        use crate::agent_fs_dispatch::AgentExchange;
+        let (pipe, cancellation) = match self
+            .lock_handles()
+            .get(handle_id)
+            .map(|entry| &entry.handle)
+        {
+            Some(Handle::Agent {
+                pipe, cancellation, ..
+            }) => (Arc::clone(pipe), cancellation.clone()),
+            _ => return Err(unknown_handle_error(handle_id)),
+        };
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(unknown_handle_error(handle_id)),
+            result = async { pipe.lock().await.step(command).await } => result,
+        };
+        if result
+            .as_ref()
+            .map_or(true, crate::agent_fs_dispatch::terminal)
+        {
+            let mut handles = self.lock_handles();
+            // Concurrent close and reuse of this ID must not close the new handle.
+            if matches!(handles.get(handle_id).map(|entry| &entry.handle), Some(Handle::Agent { pipe: current, .. }) if Arc::ptr_eq(current, &pipe))
+            {
+                handles.remove(handle_id);
+            }
+        }
+        result
+    }
+
+    fn reserve(&self, handle_id: &str) -> io::Result<OwnedSemaphorePermit> {
+        if self.lock_handles().contains_key(handle_id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("file handle `{handle_id}` already exists"),
             ));
         }
-        let permit = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| {
+        Arc::clone(&self.slots).try_acquire_owned().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("at most {MAX_OPEN_FILES} file handles may be open per connection"),
             )
-        })?;
-        let file = Arc::new(open_file.await?.into_std().await);
-        let mut handles = self.lock_handles();
-        let Entry::Vacant(entry) = handles.entry(handle_id.clone()) else {
-            return Err(io::Error::new(
+        })
+    }
+
+    fn insert(
+        &self,
+        handle_id: String,
+        handle: Handle,
+        permit: OwnedSemaphorePermit,
+    ) -> io::Result<()> {
+        match self.lock_handles().entry(handle_id) {
+            Entry::Vacant(entry) => {
+                entry.insert(FileHandleEntry {
+                    handle,
+                    _permit: permit,
+                });
+                Ok(())
+            }
+            Entry::Occupied(entry) => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("file handle `{handle_id}` already exists"),
-            ));
-        };
-        entry.insert(FileHandleEntry {
-            file,
-            _permit: permit,
-        });
-        Ok(handle_id)
+                format!("file handle `{}` already exists", entry.key()),
+            )),
+        }
     }
 
     pub(crate) async fn read_block(
@@ -154,7 +223,10 @@ impl FileHandleManager {
     fn get(&self, handle_id: &str) -> io::Result<Arc<File>> {
         self.lock_handles()
             .get(handle_id)
-            .map(|entry| Arc::clone(&entry.file))
+            .and_then(|entry| match &entry.handle {
+                Handle::File(file) => Some(Arc::clone(file)),
+                Handle::Agent { .. } => None,
+            })
             .ok_or_else(|| unknown_handle_error(handle_id))
     }
 
@@ -173,8 +245,17 @@ impl FileHandleManager {
     }
 }
 
+enum Handle {
+    File(Arc<File>),
+    Agent {
+        pipe: Arc<tokio::sync::Mutex<crate::agent_fs_dispatch::AgentPipe>>,
+        cancellation: tokio_util::sync::CancellationToken,
+        _cancel_on_close: tokio_util::sync::DropGuard,
+    },
+}
+
 struct FileHandleEntry {
-    file: Arc<File>,
+    handle: Handle,
     // Closing an entry releases capacity even if a read or write still holds the file.
     _permit: OwnedSemaphorePermit,
 }

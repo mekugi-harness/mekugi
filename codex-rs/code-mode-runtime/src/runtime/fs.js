@@ -1,0 +1,136 @@
+(() => {
+  const invoke = globalThis.fs;
+
+  function invalid(name, expected, code = "ERR_INVALID_ARG_TYPE") {
+    const error = code === "ERR_OUT_OF_RANGE"
+      ? new RangeError(`${name} must be ${expected}`)
+      : new TypeError(`${name} must be ${expected}`);
+    error.code = code;
+    throw error;
+  }
+
+  function string(value, name) {
+    if (typeof value !== "string") invalid(name, "a string");
+    // JSON escapes lone surrogates, but Node encodes them as U+FFFD.
+    return value.toWellFormed();
+  }
+
+  function path(value, name = "path") {
+    value = string(value, name);
+    if (value.includes("\0")) invalid(name, "free of null bytes", "ERR_INVALID_ARG_VALUE");
+    return value;
+  }
+
+  function options(value, keys) {
+    if (value === undefined) return {};
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      invalid("options", "an object");
+    }
+    for (const key of Object.keys(value)) {
+      if (!keys.includes(key)) invalid(key, "a supported option", "ERR_INVALID_ARG_VALUE");
+    }
+    return value;
+  }
+
+  function boolean(value, name) {
+    if (value === undefined) return false;
+    if (typeof value !== "boolean") invalid(name, "a boolean");
+    return value;
+  }
+
+  function fileMode(mode) {
+    if (typeof mode === "string") {
+      if (!/^[0-7]+$/.test(mode)) invalid("mode", "an octal string", "ERR_INVALID_ARG_VALUE");
+      mode = Number.parseInt(mode, 8);
+    }
+    if (typeof mode !== "number") invalid("mode", "a number or octal string");
+    if (!Number.isInteger(mode) || mode < 0 || mode > 0xffffffff) {
+      invalid("mode", "an unsigned 32-bit integer", "ERR_OUT_OF_RANGE");
+    }
+    return mode;
+  }
+
+  class SystemError extends Error {
+    constructor({ message, code, errno, syscall, path }) {
+      super(message);
+      this.code = code;
+      Object.defineProperty(this, "name", {
+        value: "SystemError", writable: true, configurable: true,
+      });
+      const info = { code: "EISDIR", message: "is a directory", path, syscall, errno };
+      Object.defineProperty(this, "info", {
+        value: info, enumerable: true, configurable: true,
+      });
+      for (const key of ["errno", "syscall"]) {
+        Object.defineProperty(this, key, {
+          get: () => info[key], set: (value) => { info[key] = value; },
+          enumerable: true, configurable: true,
+        });
+      }
+      Object.defineProperty(this, "path", {
+        get: () => info.path == null ? info.path : info.path.toString(),
+        set: (value) => { info.path = value ? value.toString() : undefined; },
+        enumerable: true, configurable: true,
+      });
+      // Node includes the code in the default stack heading but not in name.
+      if (Error.prepareStackTrace === undefined) {
+        this.name = `SystemError [${code}]`;
+        void this.stack;
+        this.name = "SystemError";
+      }
+    }
+
+    toString() {
+      return `${this.name} [${this.code}]: ${this.message}`;
+    }
+  }
+
+  async function call(op, fields) {
+    const result = await invoke({ __proto__: null, op, ...fields });
+    if (result.error) {
+      if (result.error.code === "ERR_FS_EISDIR") throw new SystemError(result.error);
+      const { message, code, errno, syscall, path, dest } = result.error;
+      const error = new Error(message);
+      if (errno !== undefined) error.errno = errno;
+      error.code = code;
+      if (syscall !== undefined) error.syscall = syscall;
+      if (path !== undefined) error.path = path;
+      if (dest !== undefined) error.dest = dest;
+      throw error;
+    }
+    return result.value ?? undefined;
+  }
+
+  globalThis.fs = {
+    async readFile(file, encoding) {
+      if (encoding !== "utf8") invalid("encoding", '"utf8"', "ERR_INVALID_ARG_VALUE");
+      return call("readFile", { path: path(file) });
+    },
+    async writeFile(file, data, opts) {
+      const { flag = "w" } = options(opts, ["flag"]);
+      if (flag !== "w" && flag !== "wx") invalid("flag", '"w" or "wx"', "ERR_INVALID_ARG_VALUE");
+      data = string(data, "data");
+      return call("writeFile", { path: path(file), data, flag });
+    },
+    async rename(oldPath, newPath) {
+      return call("rename", { oldPath: path(oldPath, "oldPath"), newPath: path(newPath, "newPath") });
+    },
+    async copyFile(src, dest) {
+      if (arguments.length > 2) invalid("copyFile", "called with two paths", "ERR_INVALID_ARG_VALUE");
+      return call("copyFile", { src: path(src, "src"), dest: path(dest, "dest") });
+    },
+    async rm(file, opts) {
+      file = path(file);
+      const { recursive, force } = options(opts, ["recursive", "force"]);
+      return call("rm", { path: file, recursive: boolean(recursive, "recursive"), force: boolean(force, "force") });
+    },
+    async mkdir(file, opts) {
+      file = path(file);
+      const { recursive } = options(opts, ["recursive"]);
+      return call("mkdir", { path: file, recursive: boolean(recursive, "recursive") });
+    },
+    async chmod(file, mode) {
+      return call("chmod", { path: path(file), mode: fileMode(mode) });
+    },
+  };
+})();

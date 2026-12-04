@@ -61,7 +61,17 @@ pub(super) fn install_globals(
     set_global(scope, global, "yield_control", yield_control.into())?;
     set_global(scope, global, "exit", exit.into())?;
 
-    let helpers = concat!(include_str!("settled.js"), "\n", include_str!("content.js"));
+    // fs.js replaces this callback with the declared API before any cell code runs.
+    let fs = v8::Function::new(scope, tool_callback)
+        .ok_or_else(|| "failed to create fs callback".to_string())?;
+    set_global(scope, global, "fs", fs.into())?;
+    let helpers = concat!(
+        include_str!("settled.js"),
+        "\n",
+        include_str!("content.js"),
+        "\n",
+        include_str!("fs.js")
+    );
     run_helpers(scope, helpers, "built-in JavaScript helpers")?;
     for (index, preload) in tool_preloads.iter().enumerate() {
         let binding: String = preload
@@ -209,8 +219,8 @@ fn tool_function<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     tool_index: usize,
 ) -> Result<v8::Local<'s, v8::Function>, String> {
-    let data = v8::String::new(scope, &tool_index.to_string())
-        .ok_or_else(|| "failed to allocate tool callback data".to_string())?;
+    let index = u32::try_from(tool_index).map_err(|_| "tool index out of range")?;
+    let data = v8::Integer::new_from_unsigned(scope, index);
     let template = v8::FunctionTemplate::builder(tool_callback)
         .data(data.into())
         .build(scope);

@@ -87,11 +87,15 @@ pub(super) struct ExecutionState {
 pub(super) struct ToolSubscription {
     pub(super) id: Uuid,
     pub(super) filters: Vec<proto::ToolName>,
-    pub(super) sender: mpsc::Sender<Result<proto::ToolCall, Status>>,
+    pub(super) sender: mpsc::Sender<super::routing::QueuedToolCall>,
 }
 
 pub(super) struct PendingInvocation {
     pub(super) subscription_id: Uuid,
+    pub(super) read_file_result: Option<proto::FsChunkBuffer>,
+    // The invocation owns the pending payload. Removing it frees unsent
+    // bytes even if the subscriber is blocked and never polls its queue.
+    pub(super) _write_input: Option<Arc<Mutex<proto::FsDataChunks>>>,
     pub(super) response: oneshot::Sender<Result<JsonValue, String>>,
 }
 

@@ -3650,6 +3650,58 @@ impl Session {
         )
     }
 
+    #[tracing::instrument(level = "debug", skip_all)]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "active turn checks and approval registration must remain atomic"
+    )]
+    pub(crate) async fn request_file_change_approval(
+        &self,
+        turn: &TurnContext,
+        call_id: &str,
+        reason: String,
+        cancellation: &CancellationToken,
+    ) -> ReviewDecision {
+        let approval_id = uuid::Uuid::new_v4().to_string();
+        let (sender, receiver) = oneshot::channel();
+        let _prompt = {
+            let active = self.active_turn.lock().await;
+            let Some(active) = active.as_ref() else {
+                return ReviewDecision::Abort;
+            };
+            let mut state = active.turn_state.lock().await;
+            state.insert_pending_approval(
+                approval_id.clone(),
+                sender,
+                crate::state::PendingApprovalKind::FileChange,
+                turn.sub_id.clone(),
+            );
+            state.track_approval_prompt(&self.tx_event, &turn.sub_id, &approval_id)
+        };
+        let _elicitation = self.services.elicitations.register();
+        let timing_owner = self.user_wait_timing_owner(turn, Some(call_id));
+        let _user_wait = self.start_user_wait_timing(turn, timing_owner.as_deref());
+        self.send_event(
+            turn,
+            EventMsg::ApplyPatchApprovalRequest(
+                codex_protocol::protocol::ApplyPatchApprovalRequestEvent {
+                    call_id: approval_id.clone(),
+                    turn_id: turn.sub_id.clone(),
+                    started_at_ms: now_unix_timestamp_ms(),
+                    changes: Default::default(),
+                    reason: Some(reason),
+                    grant_root: None,
+                },
+            ),
+        )
+        .await;
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => ReviewDecision::Abort,
+            decision = receiver => decision.unwrap_or(ReviewDecision::Abort),
+        }
+    }
+
     /// Emit an exec approval request event and await the user's decision.
     ///
     /// The request is keyed by `call_id` + `approval_id` so matching responses
@@ -3712,11 +3764,11 @@ impl Session {
                     let prev = ts.insert_pending_approval(
                         effective_approval_id.clone(),
                         tx_approve,
-                        kind,
+                        crate::state::PendingApprovalKind::Command(kind),
                         turn_context.sub_id.clone(),
                     );
                     let prompt = network_approval_context.as_ref().map(|_| {
-                        ts.track_network_prompt(
+                        ts.track_approval_prompt(
                             &self.tx_event,
                             &turn_context.sub_id,
                             &effective_approval_id,

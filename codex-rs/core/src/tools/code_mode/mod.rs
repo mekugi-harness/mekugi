@@ -1,6 +1,8 @@
 mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
+mod fs_call;
+mod fs_review;
 mod output;
 mod response_adapter;
 mod telemetry;

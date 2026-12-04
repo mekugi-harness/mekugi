@@ -450,7 +450,10 @@ async fn missing_selected_subscription_retries_another_matching_subscription() {
     for (_, sender) in &subscriptions {
         for _ in 0..OUTGOING_CHANNEL_CAPACITY {
             sender
-                .try_send(Ok(proto::ToolCall::default()))
+                .try_send(super::routing::QueuedToolCall {
+                    header: proto::ToolCall::default(),
+                    write_input: None,
+                })
                 .expect("fill subscription queue");
         }
     }

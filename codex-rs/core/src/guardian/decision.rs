@@ -64,7 +64,12 @@ pub(crate) fn decide_approval(
             .map(|reviewer| Arc::clone(reviewer.as_ref()).bind())
     };
     // Only Never can grant full access. Bind other requests before scheduling as usual.
-    let may_have_full_access = context.approval_policy == AskForApproval::Never;
+    let external_tree_removal = matches!(
+        request.request,
+        Ok(GuardianApprovalRequest::ExternalTreeRemoval { .. })
+    );
+    let may_have_full_access =
+        !external_tree_removal && context.approval_policy == AskForApproval::Never;
     let attached_reviewer = if may_have_full_access {
         None
     } else {
@@ -88,6 +93,7 @@ pub(crate) fn decide_approval(
                 GuardianApprovalRequest::ExecCommand { .. }
                 | GuardianApprovalRequest::WriteStdin { .. }
                 | GuardianApprovalRequest::McpToolCall { .. }
+                | GuardianApprovalRequest::ExternalTreeRemoval { .. }
                 | GuardianApprovalRequest::NativeToolCall { .. }
                 | GuardianApprovalRequest::RequestPermissions { .. },
             )
@@ -150,10 +156,11 @@ pub(crate) fn decide_approval(
                     .can_set(&ApprovalsReviewer::User)
                     .is_err()
             });
-        let full_access = context.environments().has_full_access(
-            context.approval_policy,
-            &turn.config.permissions.effective_permission_profile(),
-        );
+        let full_access = may_have_full_access
+            && context.environments().has_full_access(
+                context.approval_policy,
+                &turn.config.permissions.effective_permission_profile(),
+            );
         let attached_reviewer = if may_have_full_access && !full_access {
             bind_reviewer(&session)
         } else {

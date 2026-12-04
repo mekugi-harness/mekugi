@@ -279,7 +279,7 @@ async fn execution_cancellation_respects_network_approval_boundary(
     let mut resolved = Vec::new();
     while let Ok(event) = events.try_recv() {
         match event.msg {
-            EventMsg::NetworkApprovalResolved { approval_id } => resolved.push(approval_id),
+            EventMsg::ApprovalPromptResolved { approval_id } => resolved.push(approval_id),
             EventMsg::ExecApprovalRequest(_) | EventMsg::GuardianAssessment(_) => {
                 panic!("unexpected review after cancellation")
             }

@@ -1,0 +1,90 @@
+use super::*;
+use pretty_assertions::assert_eq;
+use tempfile::tempdir;
+
+#[cfg(unix)]
+#[test]
+fn mkdir_reports_first_created_operand_without_normalizing_it() -> anyhow::Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir()?;
+    fs::create_dir_all(dir.path().join("real/child"))?;
+    symlink("real/child", dir.path().join("link"))?;
+    let mkdir = |path: &str| {
+        execute(
+            dir.path(),
+            &AgentFsOp::Mkdir {
+                path: path.to_owned(),
+                recursive: true,
+            },
+        )
+    };
+    for (path, first) in [
+        ("./link/../new//child", "./link/../new/"),
+        ("./one/", "./one/"),
+        ("two/./three", "two"),
+    ] {
+        assert_eq!(mkdir(path)?, Some(first.to_owned()));
+        assert_eq!(mkdir(path)?, None);
+    }
+    assert!(dir.path().join("real/new/child").is_dir());
+    assert!(!dir.path().join("new").exists());
+    symlink("absent", dir.path().join("dangling"))?;
+    assert_eq!(
+        mkdir("dangling").unwrap_err().source.raw_os_error(),
+        Some(libc::ENOENT)
+    );
+    assert_eq!(
+        mkdir("dangling/sub").unwrap_err().source.raw_os_error(),
+        Some(libc::ENOTDIR)
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_preserves_same_inode_and_follows_both_links() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir()?;
+    let src = dir.path().join("bytes");
+    fs::write(&src, [0xff, 0, 0x80])?;
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o751))?;
+    symlink("bytes", dir.path().join("source"))?;
+    fs::hard_link(&src, dir.path().join("alias"))?;
+    symlink("created", dir.path().join("destination"))?;
+    for dest in ["alias", "destination"] {
+        execute(
+            dir.path(),
+            &AgentFsOp::CopyFile {
+                src: "source".into(),
+                dest: dest.into(),
+            },
+        )?;
+    }
+    let created = dir.path().join("created");
+    assert_eq!(fs::read(&src)?, [0xff, 0, 0x80]);
+    assert_eq!(fs::read(&created)?, [0xff, 0, 0x80]);
+    assert_eq!(fs::metadata(created)?.permissions().mode() & 0o777, 0o751);
+    assert!(dir.path().join("destination").is_symlink());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn copy_uses_procfs_stat_size_even_when_read_returns_bytes() -> anyhow::Result<()> {
+    let source = "/proc/version";
+    assert!(!fs::read(source)?.is_empty());
+    let dir = tempdir()?;
+    fs::write(dir.path().join("dest"), b"old")?;
+    execute(
+        dir.path(),
+        &AgentFsOp::CopyFile {
+            src: source.into(),
+            dest: "dest".into(),
+        },
+    )?;
+    assert!(fs::read(dir.path().join("dest"))?.is_empty());
+    Ok(())
+}

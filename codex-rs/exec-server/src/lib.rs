@@ -1,3 +1,7 @@
+mod agent_fs_dispatch;
+mod agent_fs_error;
+mod agent_fs_ops;
+mod agent_fs_rm;
 mod arg0_exec_helper;
 mod capability_discovery;
 mod capability_discovery_cache;

@@ -241,7 +241,7 @@ fn persisted_event_msg(
         | EventMsg::RequestPermissions(_)
         | EventMsg::ElicitationRequest(_)
         | EventMsg::ElicitationAbandoned(_)
-        | EventMsg::NetworkApprovalResolved { .. }
+        | EventMsg::ApprovalPromptResolved { .. }
         | EventMsg::ShellGuardApprovalRequest(_)
         | EventMsg::ShellGuardSecretRequest(_)
         | EventMsg::ShellGuardRequestResolved { .. }

@@ -48,6 +48,16 @@ pub struct SandboxedFileSystem {
 }
 
 impl SandboxedFileSystem {
+    pub(crate) async fn agent_command(
+        &self,
+        sandbox: &FileSystemSandboxContext,
+    ) -> FileSystemResult<codex_sandboxing::SandboxExecRequest> {
+        self.sandbox_runner
+            .prepare_agent_command(sandbox)
+            .await
+            .map_err(map_sandbox_error)
+    }
+
     pub(crate) async fn load_sandboxed_capability_discoveries(
         &self,
         locations: Vec<CapabilityLocation>,

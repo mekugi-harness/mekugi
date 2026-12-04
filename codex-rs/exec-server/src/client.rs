@@ -993,6 +993,13 @@ impl ExecServerClient {
         .await
     }
 
+    pub(crate) async fn fs_agent(
+        &self,
+        params: crate::protocol::FsAgentParams,
+    ) -> Result<crate::protocol::FsAgentResponse, ExecServerError> {
+        self.call(crate::protocol::FS_AGENT_METHOD, &params).await
+    }
+
     pub async fn fs_read_file(
         &self,
         params: FsReadFileParams,

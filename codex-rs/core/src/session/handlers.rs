@@ -198,7 +198,11 @@ impl Session {
         };
         let decision = pending.validate(decision);
         if decision == ReviewDecision::Abort {
-            let turn_id = if pending.kind == ExecApprovalKind::HumanCommand {
+            let turn_id = if matches!(
+                pending.kind,
+                crate::state::PendingApprovalKind::FileChange
+                    | crate::state::PendingApprovalKind::Command(ExecApprovalKind::HumanCommand)
+            ) {
                 Some(&pending.turn_id)
             } else {
                 active_turn_id.as_ref()

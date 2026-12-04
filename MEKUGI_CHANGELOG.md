@@ -45,9 +45,11 @@ git diff rust-v0.173.0 HEAD
   patch, shell-write, user-shell and VCS diagnostic records. IDs from
   `mchanges revert` and `apply` remain readable and reversible.
   Binary evidence is excluded from text review.
-- The JS tool catalog declares a
+- Stock JS cells run a
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
-  for authored edits. The cell does not execute those methods yet.
+  on the turn executor, subject to its permissions. External recursive
+  directory removals require automatic review even under full access.
+  Calls do not yet create change IDs.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable

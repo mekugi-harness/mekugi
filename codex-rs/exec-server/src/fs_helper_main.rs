@@ -40,6 +40,11 @@ async fn run_main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let request: FsHelperRequest = serde_json::from_str(&input)?;
     let mut opened_file = None;
     let result = match request {
+        FsHelperRequest::Agent(call) => {
+            return crate::agent_fs_dispatch::serve_helper(call, stdin)
+                .await
+                .map_err(Into::into);
+        }
         FsHelperRequest::Open(params) => {
             let result: io::Result<_> = async {
                 let path = params.path.to_abs_path()?;

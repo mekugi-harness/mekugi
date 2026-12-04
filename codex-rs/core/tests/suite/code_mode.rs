@@ -4,6 +4,10 @@
 mod dynamic_tools;
 
 #[cfg(unix)]
+#[path = "code_mode_fs_tests.rs"]
+mod fs_subset;
+
+#[cfg(unix)]
 #[path = "code_mode_host_recovery_tests.rs"]
 mod host_recovery;
 
@@ -293,7 +297,12 @@ async fn run_code_mode_turn_with_builder(
     mut builder: TestCodexBuilder,
 ) -> Result<(TestCodex, ResponseMock)> {
     let test = builder.build(server).await?;
+    let follow_up = mount_code_mode_turn(server, code).await;
+    test.submit_turn(prompt).await?;
+    Ok((test, follow_up))
+}
 
+async fn mount_code_mode_turn(server: &MockServer, code: &str) -> ResponseMock {
     responses::mount_sse_once(
         server,
         sse(vec![
@@ -304,17 +313,14 @@ async fn run_code_mode_turn_with_builder(
     )
     .await;
 
-    let second_mock = responses::mount_sse_once(
+    responses::mount_sse_once(
         server,
         sse(vec![
             ev_assistant_message("msg-1", "done"),
             ev_completed("resp-2"),
         ]),
     )
-    .await;
-
-    test.submit_turn(prompt).await?;
-    Ok((test, second_mock))
+    .await
 }
 
 fn code_mode_test_builder(disabled_features: &'static [Feature]) -> TestCodexBuilder {

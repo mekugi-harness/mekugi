@@ -812,22 +812,27 @@ func decodeDirectApprovalView(id, method string, params jsontext.Value) prompt.A
 		ID: id,
 		Choices: []prompt.Choice{
 			{ID: 0, Label: "Allow", Approve: true},
-			{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true},
-			{ID: 2, Label: "Deny", Deny: true},
 		},
 	}
+	allowForSession := true
 	if decoded, err := binding.DecodeApprovalRequest(params); err == nil {
+		allowForSession = method != "item/fileChange/requestApproval" ||
+			(decoded.Reason == nil && decoded.GrantRoot == nil)
 		view.Thread = decoded.ThreadID
 		view.Turn = decoded.TurnID
 		view.Item = decoded.ItemID
 		view.Subject = decoded.Command
-		if decoded.Reason != "" {
-			view.Details = append(view.Details, decoded.Reason)
+		if decoded.Reason != nil && *decoded.Reason != "" {
+			view.Details = append(view.Details, *decoded.Reason)
 		}
-		if decoded.GrantRoot != "" {
-			view.Details = append(view.Details, "Grant root: "+decoded.GrantRoot)
+		if decoded.GrantRoot != nil && *decoded.GrantRoot != "" {
+			view.Details = append(view.Details, "Grant root: "+*decoded.GrantRoot)
 		}
 	}
+	if allowForSession {
+		view.Choices = append(view.Choices, prompt.Choice{ID: 1, Label: "Allow for session", Approve: true, Session: true, Lasting: true})
+	}
+	view.Choices = append(view.Choices, prompt.Choice{ID: len(view.Choices), Label: "Deny", Deny: true})
 	switch method {
 	case "item/commandExecution/requestApproval":
 		view.Title = "Approve command"

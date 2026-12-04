@@ -1,0 +1,468 @@
+//! Executor-local dispatch for authored filesystem calls. Only the helper
+//! holds a reviewed tree across the decision and owns all target I/O.
+
+use std::io;
+
+use codex_file_system::AgentFsOp;
+use codex_file_system::AgentFsRequest;
+use codex_file_system::AgentFsResult;
+use codex_protocol::shell_environment::session_tmp_path;
+use codex_utils_path_uri::PathUri;
+use serde::Deserialize;
+use serde::Serialize;
+use tokio::io::AsyncBufReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::io::BufReader;
+
+use crate::agent_fs_error::Failure;
+use crate::agent_fs_rm::ProtectedHome;
+use crate::agent_fs_rm::Removal;
+use crate::agent_fs_rm::RemovalRoots;
+use crate::fs_helper::FsHelperRequest;
+use crate::fs_sandbox::drain_helper_stderr;
+use crate::fs_sandbox::reap_helper_after_response;
+use crate::fs_sandbox::spawn_command;
+use crate::protocol::FsAgentCommand;
+use crate::protocol::FsAgentResponse;
+use crate::sandboxed_file_system::SandboxedFileSystem;
+use crate::sandboxed_file_system::map_sandbox_error;
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct HelperCall {
+    cwd: PathUri,
+    op: AgentFsOp,
+    // Resolve executor facts before the helper's environment is filtered.
+    roots: Option<RemovalRoots>,
+    stream_write: bool,
+}
+
+async fn executor_home() -> Result<ProtectedHome, String> {
+    tokio::task::spawn_blocking(|| {
+        let home = dirs::home_dir().ok_or_else(|| io::Error::other("executor home unavailable"))?;
+        ProtectedHome::capture(&home)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(|err| err.to_string())
+}
+
+async fn helper_call(request: AgentFsRequest, stream_write: bool) -> HelperCall {
+    let AgentFsRequest {
+        op,
+        sandbox,
+        session_id,
+    } = request;
+    let roots = if matches!(
+        op,
+        AgentFsOp::Rm {
+            recursive: true,
+            ..
+        }
+    ) {
+        Some(RemovalRoots {
+            home: executor_home().await,
+            session_tmp: session_tmp_path(session_id),
+        })
+    } else {
+        None
+    };
+    HelperCall {
+        cwd: sandbox.cwd,
+        op,
+        roots,
+        stream_write,
+    }
+}
+
+/// Move large writes into bounded frames without changing the original
+/// destination or open flags.
+pub(crate) fn take_write_body(op: &mut AgentFsOp) -> Option<String> {
+    if let AgentFsOp::WriteFile { data, .. } = op
+        && data.len() > codex_file_system::FILE_WRITE_CHUNK_SIZE
+    {
+        Some(std::mem::take(data))
+    } else {
+        None
+    }
+}
+
+#[tracing::instrument(name = "fs.agent", skip_all)]
+pub(crate) async fn execute(
+    local: Option<&SandboxedFileSystem>,
+    mut request: AgentFsRequest,
+) -> io::Result<AgentFsResult> {
+    let local = local.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "authored file operations require executor helper runtime paths",
+        )
+    })?;
+    let contents = take_write_body(&mut request.op);
+    let session = AgentPipe::start(local, request, contents.is_some()).await?;
+    consume(session, contents).await
+}
+
+fn final_result(response: FsAgentResponse) -> io::Result<AgentFsResult> {
+    match response {
+        FsAgentResponse::Done { value } => Ok(AgentFsResult::Done { value }),
+        FsAgentResponse::Error(error) => Ok(AgentFsResult::Error(error)),
+        FsAgentResponse::Ready | FsAgentResponse::Review { .. } | FsAgentResponse::Chunk { .. } => {
+            Err(io::Error::other("invalid terminal fs result"))
+        }
+    }
+}
+
+// This is a private executor-to-helper message, never an authored or
+// RPC-supplied path/identity. Refresh protection after the review wait.
+#[derive(Serialize, Deserialize)]
+struct RemovalGrant {
+    home: Result<ProtectedHome, String>,
+}
+
+pub(crate) async fn serve_helper(
+    call: HelperCall,
+    mut stdin: BufReader<tokio::io::Stdin>,
+) -> io::Result<()> {
+    if matches!(call.op, AgentFsOp::ReadFile { .. }) || call.stream_write {
+        return match stream_helper(call, &mut stdin).await {
+            Ok(()) => Ok(()),
+            Err(err) if err.is_syscall() => {
+                write_response(FsAgentResponse::Error(err.into_error())).await
+            }
+            Err(err) => Err(err.source),
+        };
+    }
+    let cwd = call.cwd.to_abs_path()?;
+    let result = if let AgentFsOp::Rm {
+        path,
+        recursive,
+        force,
+    } = call.op
+    {
+        let prepared = tokio::task::spawn_blocking(move || {
+            crate::agent_fs_rm::prepare(cwd.as_path(), call.roots.as_ref(), &path, recursive, force)
+        })
+        .await
+        .map_err(io::Error::other)?;
+        match prepared {
+            Ok(Removal::Done) => Ok(None),
+            Ok(Removal::Review { path, tree }) => {
+                let path = path.into_os_string().into_string().map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidData, "review path is not UTF-8")
+                })?;
+                write_response(FsAgentResponse::Review { path }).await?;
+                let mut line = Vec::new();
+                if stdin.read_until(b'\n', &mut line).await? == 0 {
+                    return Ok(());
+                }
+                let grant: RemovalGrant = serde_json::from_slice(&line)?;
+                tokio::task::spawn_blocking(move || {
+                    let home = grant.home.map_err(|reason| {
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("cannot establish executor home: {reason}"),
+                        )
+                    })?;
+                    tree.remove(&home).map(|()| None)
+                })
+                .await
+                .map_err(io::Error::other)?
+            }
+            Err(err) => Err(err),
+        }
+    } else {
+        tokio::task::spawn_blocking(move || crate::agent_fs_ops::execute(cwd.as_path(), &call.op))
+            .await
+            .map_err(io::Error::other)?
+    };
+    write_response(match result {
+        Ok(value) => FsAgentResponse::Done { value },
+        Err(error) => FsAgentResponse::Error(error.into_error()),
+    })
+    .await
+}
+
+async fn stream_helper(
+    call: HelperCall,
+    stdin: &mut BufReader<tokio::io::Stdin>,
+) -> Result<(), Failure> {
+    use tokio::io::AsyncReadExt;
+
+    let cwd = call.cwd.to_abs_path()?;
+    match call.op {
+        AgentFsOp::ReadFile { path } if !call.stream_write => {
+            let mut file =
+                tokio::fs::File::open(crate::agent_fs_ops::resolve(cwd.as_path(), &path))
+                    .await
+                    .map_err(|e| Failure::at(e, "open", Some(&path), None))?;
+            loop {
+                let mut bytes = vec![0; codex_file_system::FILE_READ_CHUNK_SIZE];
+                let len = match file.read(&mut bytes).await {
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    result => result.map_err(|e| Failure::at(e, "read", None, None))?,
+                };
+                if len == 0 {
+                    #[cfg(unix)]
+                    close_target(file).await?;
+                    write_response(FsAgentResponse::Chunk {
+                        chunk: Vec::new().into(),
+                        eof: true,
+                    })
+                    .await?;
+                    return Ok(());
+                }
+                bytes.truncate(len);
+                write_response(FsAgentResponse::Chunk {
+                    chunk: bytes.into(),
+                    eof: false,
+                })
+                .await?;
+            }
+        }
+        AgentFsOp::WriteFile { path, data, flag } if call.stream_write && data.is_empty() => {
+            let file = tokio::task::spawn_blocking(move || {
+                crate::agent_fs_ops::open_write(cwd.as_path(), &path, flag)
+            })
+            .await
+            .map_err(io::Error::other)??;
+            let mut file = tokio::fs::File::from_std(file);
+            write_response(FsAgentResponse::Ready).await?;
+            let mut bytes = Vec::new();
+            loop {
+                let len = stdin.read_u32().await? as usize;
+                if len == 0 {
+                    break;
+                }
+                if len > codex_file_system::FILE_WRITE_CHUNK_SIZE {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "oversized fs write chunk",
+                    )
+                    .into());
+                }
+                bytes.resize(len, 0);
+                stdin.read_exact(&mut bytes).await?;
+                file.write_all(&bytes)
+                    .await
+                    .map_err(|e| Failure::at(e, "write", None, None))?;
+                file.flush()
+                    .await
+                    .map_err(|e| Failure::at(e, "write", None, None))?;
+                write_response(FsAgentResponse::Ready).await?;
+            }
+            #[cfg(unix)]
+            close_target(file).await?;
+            write_response(FsAgentResponse::Done { value: None }).await?;
+            Ok(())
+        }
+        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid stream operation").into()),
+    }
+}
+
+#[cfg(unix)]
+async fn close_target(file: tokio::fs::File) -> Result<(), Failure> {
+    let file = file.into_std().await;
+    tokio::task::spawn_blocking(move || crate::agent_fs_ops::close_file(file))
+        .await
+        .map_err(io::Error::other)?
+        .map_err(|e| Failure::at(e, "close", None, None))
+}
+
+async fn write_response(response: FsAgentResponse) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(&response)?;
+    bytes.push(b'\n');
+    let mut stdout = tokio::io::stdout();
+    stdout.write_all(&bytes).await?;
+    stdout.flush().await
+}
+
+pub(crate) trait AgentExchange: Send + 'static {
+    /// Advances one already registered helper. Dropping the session cancels
+    /// blocked I/O and abandons any unapproved tree.
+    fn step(
+        &mut self,
+        command: FsAgentCommand,
+    ) -> impl Future<Output = io::Result<FsAgentResponse>> + Send;
+}
+
+pub(crate) async fn consume(
+    mut session: impl AgentExchange,
+    contents: Option<String>,
+) -> io::Result<AgentFsResult> {
+    let mut response = session.step(FsAgentCommand::Next).await?;
+    match response {
+        FsAgentResponse::Ready => {
+            let data = contents.ok_or_else(|| io::Error::other("unexpected fs write stream"))?;
+            for bytes in data
+                .as_bytes()
+                .chunks(codex_file_system::FILE_WRITE_CHUNK_SIZE)
+            {
+                response = session
+                    .step(FsAgentCommand::WriteChunk {
+                        chunk: bytes.to_vec().into(),
+                    })
+                    .await?;
+                if !matches!(response, FsAgentResponse::Ready) {
+                    return final_result(response);
+                }
+            }
+            final_result(session.step(FsAgentCommand::FinishWrite).await?)
+        }
+        FsAgentResponse::Chunk { .. } => {
+            let mut bytes = Vec::new();
+            loop {
+                let FsAgentResponse::Chunk { chunk, eof } = response else {
+                    return final_result(response);
+                };
+                if chunk.as_ref().len() > codex_file_system::FILE_READ_CHUNK_SIZE
+                    || (!eof && chunk.as_ref().is_empty())
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid fs read chunk",
+                    ));
+                }
+                bytes.extend_from_slice(chunk.as_ref());
+                if eof {
+                    let value = String::from_utf8(bytes)
+                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
+                    return Ok(AgentFsResult::Done { value: Some(value) });
+                }
+                response = session.step(FsAgentCommand::Next).await?;
+            }
+        }
+        FsAgentResponse::Review { path } => Ok(AgentFsResult::Review {
+            path,
+            pending: Box::pin(
+                async move { final_result(session.step(FsAgentCommand::Grant).await?) },
+            ),
+        }),
+        response => final_result(response),
+    }
+}
+
+pub(crate) fn terminal(response: &FsAgentResponse) -> bool {
+    matches!(
+        response,
+        FsAgentResponse::Done { .. }
+            | FsAgentResponse::Error(_)
+            | FsAgentResponse::Chunk { eof: true, .. }
+    )
+}
+
+/// The child owns every potentially blocking target descriptor. Dropping it
+/// uses codex-utils-pty's KillAndReap policy even while a FIFO has no peer.
+pub(crate) struct AgentPipe {
+    child: Option<codex_utils_pty::Child>,
+    stdout: BufReader<tokio::process::ChildStdout>,
+    stderr: tokio::task::JoinHandle<io::Result<Vec<u8>>>,
+    awaiting: Awaiting,
+}
+
+#[derive(Copy, Clone, Eq, PartialEq)]
+enum Awaiting {
+    Response,
+    Review,
+    Bytes,
+}
+
+impl AgentPipe {
+    pub(crate) async fn start(
+        local: &SandboxedFileSystem,
+        request: AgentFsRequest,
+        stream_write: bool,
+    ) -> io::Result<Self> {
+        request
+            .sandbox
+            .validate_file_system_paths_for_current_host()?;
+        let command = local.agent_command(&request.sandbox).await?;
+        let call = helper_call(request, stream_write).await;
+        let mut child = spawn_command(command, codex_utils_pty::ChildStdin::Piped)
+            .map_err(map_sandbox_error)?;
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| io::Error::other("missing fs helper stdout"))?,
+        );
+        let stderr = drain_helper_stderr(&mut child);
+        let mut bytes = serde_json::to_vec(&FsHelperRequest::Agent(call))?;
+        bytes.push(b'\n');
+        child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing fs helper stdin"))?
+            .write_all(&bytes)
+            .await?;
+        Ok(Self {
+            child: Some(child),
+            stdout,
+            stderr,
+            awaiting: Awaiting::Response,
+        })
+    }
+}
+
+impl AgentExchange for AgentPipe {
+    async fn step(&mut self, command: FsAgentCommand) -> io::Result<FsAgentResponse> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| io::Error::other("closed fs helper"))?;
+        match (self.awaiting, command) {
+            (Awaiting::Response, FsAgentCommand::Next) => {}
+            (Awaiting::Review, FsAgentCommand::Grant) => {
+                let mut grant = serde_json::to_vec(&RemovalGrant {
+                    home: executor_home().await,
+                })?;
+                grant.push(b'\n');
+                child
+                    .stdin
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("missing fs helper stdin"))?
+                    .write_all(&grant)
+                    .await?;
+            }
+            (Awaiting::Bytes, FsAgentCommand::WriteChunk { chunk })
+                if (1..=codex_file_system::FILE_WRITE_CHUNK_SIZE)
+                    .contains(&chunk.as_ref().len()) =>
+            {
+                let stdin = child
+                    .stdin
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("missing fs helper stdin"))?;
+                stdin.write_u32(chunk.as_ref().len() as u32).await?;
+                stdin.write_all(chunk.as_ref()).await?;
+            }
+            (Awaiting::Bytes, FsAgentCommand::FinishWrite) => {
+                let mut stdin = child
+                    .stdin
+                    .take()
+                    .ok_or_else(|| io::Error::other("missing fs helper stdin"))?;
+                stdin.write_u32(0).await?;
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "unexpected fs continuation",
+                ));
+            }
+        }
+        let mut bytes = Vec::new();
+        self.stdout.read_until(b'\n', &mut bytes).await?;
+        let response = serde_json::from_slice(&bytes);
+        if response.as_ref().map_or(true, terminal) {
+            let child = self.child.take().expect("child in use");
+            reap_helper_after_response(child, &mut self.stderr)
+                .await
+                .map_err(map_sandbox_error)?;
+        }
+        let response = response?;
+        self.awaiting = match response {
+            FsAgentResponse::Ready => Awaiting::Bytes,
+            FsAgentResponse::Review { .. } => Awaiting::Review,
+            _ => Awaiting::Response,
+        };
+        Ok(response)
+    }
+}

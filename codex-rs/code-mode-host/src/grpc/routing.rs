@@ -1,5 +1,7 @@
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::PoisonError;
+use std::sync::Weak;
 
 use codex_code_mode_protocol::CodeModeNestedToolCall;
 use codex_code_mode_protocol::grpc as proto;
@@ -25,6 +27,37 @@ use super::validation;
 use crate::OUTGOING_CHANNEL_CAPACITY;
 
 const MAX_SUBSCRIPTIONS: usize = 128;
+
+#[derive(Debug)]
+pub(super) struct QueuedToolCall {
+    pub(super) header: proto::ToolCall,
+    pub(super) write_input: Option<Weak<Mutex<proto::FsDataChunks>>>,
+}
+
+impl QueuedToolCall {
+    fn frames(self) -> impl Iterator<Item = Result<proto::ToolCall, Status>> {
+        let chunks = self.write_input.map(|input| {
+            let session_id = self.header.session_id.clone();
+            let invocation_id = self.header.invocation_id.clone();
+            std::iter::from_fn(move || {
+                input
+                    .upgrade()?
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .next()
+            })
+            .map(move |chunk| proto::ToolCall {
+                session_id: session_id.clone(),
+                invocation_id: invocation_id.clone(),
+                write_file_input: Some(proto::tool_call::WriteFileInput::Chunk(chunk)),
+                ..Default::default()
+            })
+        });
+        std::iter::once(self.header)
+            .chain(chunks.into_iter().flatten())
+            .map(Ok)
+    }
+}
 
 impl GrpcSession {
     pub(super) fn subscribe(
@@ -83,7 +116,9 @@ impl GrpcSession {
                 }
             }
         });
-        Ok(Box::pin(ReceiverStream::new(receiver)))
+        Ok(Box::pin(ReceiverStream::new(receiver).flat_map(
+            |call: QueuedToolCall| futures::stream::iter(call.frames()),
+        )))
     }
 
     pub(super) async fn dispatch_tool(
@@ -95,6 +130,9 @@ impl GrpcSession {
         response: oneshot::Sender<Result<JsonValue, String>>,
         cancellation: &CancellationToken,
     ) -> Result<(), String> {
+        let fs_op = invocation.fs_operation();
+        let is_write = fs_op == Some("writeFile");
+        let is_read = fs_op == Some("readFile");
         let cell_id = invocation.cell_id.to_string();
         let tool_name = proto::ToolName {
             name: invocation.tool_name.name,
@@ -147,8 +185,10 @@ impl GrpcSession {
             sequence,
             traceparent,
             heartbeat: None,
+            write_file_input: None,
         };
-        if message.encoded_len() > MAX_FRAME_BYTES {
+        drop(invocation.input);
+        if !is_write && message.encoded_len() > MAX_FRAME_BYTES {
             return Err(format!(
                 "code-mode tool invocation exceeds the {MAX_FRAME_BYTES}-byte gRPC message limit"
             ));
@@ -192,24 +232,67 @@ impl GrpcSession {
                 "code-mode execution tool-call sequence was exhausted".to_string()
             })?;
             message.sequence = sequence;
-            if message.encoded_len() > MAX_FRAME_BYTES {
-                return Err(format!(
-                    "code-mode tool invocation exceeds the {MAX_FRAME_BYTES}-byte gRPC message limit"
+            let write_input = if message.encoded_len() > MAX_FRAME_BYTES {
+                if !is_write {
+                    return Err(format!(
+                        "code-mode tool invocation exceeds the {MAX_FRAME_BYTES}-byte gRPC message limit"
+                    ));
+                }
+                let input = message
+                    .input_json
+                    .take()
+                    .ok_or("missing fs.writeFile input")?;
+                message.write_file_input = Some(proto::tool_call::WriteFileInput::JsonSize(
+                    input.len() as u64,
                 ));
-            }
+                if message.encoded_len() > MAX_FRAME_BYTES {
+                    return Err(
+                        "fs.writeFile invocation header exceeds the gRPC message limit".to_string(),
+                    );
+                }
+                Some(Arc::new(Mutex::new(proto::FsDataChunks::new(input))))
+            } else {
+                None
+            };
             execution.tool_call_sequence = sequence;
+            let queued = QueuedToolCall {
+                header: message,
+                write_input: write_input.as_ref().map(Arc::downgrade),
+            };
             state.pending_invocations.insert(
                 invocation_id,
                 PendingInvocation {
                     subscription_id,
+                    read_file_result: is_read.then(proto::FsChunkBuffer::default),
+                    _write_input: write_input,
                     response,
                 },
             );
             state.seen_invocations.remember(invocation_id);
             state.next_subscription = (subscription_index + 1) % state.subscriptions.len();
-            permit.send(Ok(message));
+            permit.send(queued);
             return Ok(());
         }
+    }
+
+    pub(super) fn receive_read_chunk(
+        &self,
+        invocation_id: Uuid,
+        chunk: proto::FsDataChunk,
+    ) -> Result<Option<Vec<Vec<u8>>>, Status> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(pending) = state.pending_invocations.get_mut(&invocation_id) else {
+            if state.seen_invocations.contains(&invocation_id) {
+                return Ok(None);
+            }
+            return Err(Status::not_found("unknown fs.readFile invocation"));
+        };
+        pending
+            .read_file_result
+            .as_mut()
+            .ok_or_else(|| Status::invalid_argument("chunked result requires fs.readFile"))?
+            .push(chunk)
+            .map_err(Status::invalid_argument)
     }
 
     pub(super) fn complete_invocation(

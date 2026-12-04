@@ -447,6 +447,17 @@ impl CoreTurnHost {
         call_id: String,
         cancellation_token: CancellationToken,
     ) -> impl std::future::Future<Output = Result<JsonValue, String>> + Send + 'static {
+        if invocation.tool_name.namespace.as_deref() == Some("__mekugi_fs")
+            && invocation.tool_name.name == "call"
+        {
+            return futures::future::Either::Left(super::fs_call::execute(
+                Arc::clone(&self.session),
+                step_context,
+                call_id,
+                invocation.input,
+                cancellation_token,
+            ));
+        }
         let invocation = submit_nested_tool(
             Arc::clone(&self.session),
             step_context,
@@ -456,7 +467,9 @@ impl CoreTurnHost {
             cancellation_token,
         )
         .map_err(|error| error.to_string());
-        async move { invocation?.await.map_err(|error| error.to_string()) }
+        futures::future::Either::Right(async move {
+            invocation?.await.map_err(|error| error.to_string())
+        })
     }
 
     async fn notify(

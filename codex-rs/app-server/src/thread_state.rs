@@ -87,7 +87,7 @@ pub(crate) enum ThreadListenerCommand {
 }
 
 /// Retained until core resolves or withdraws the prompt, even if the client replies first.
-pub(crate) struct PendingNetworkApproval {
+pub(crate) struct PendingApprovalPrompt {
     pub(crate) request_id: RequestId,
     pub(crate) permission_guard: crate::thread_status::ThreadWatchActiveGuard,
 }
@@ -111,7 +111,7 @@ pub(crate) struct ThreadState {
     pub(crate) control_owner: Option<ConnectionId>,
     goal_resume_lock: Arc<Mutex<()>>,
     pub(crate) pending_interrupts: PendingInterruptQueue,
-    pub(crate) network_approvals: HashMap<String, PendingNetworkApproval>,
+    pub(crate) tracked_approvals: HashMap<String, PendingApprovalPrompt>,
     pub(crate) shell_guard_requests: HashMap<String, PendingShellGuardRequest>,
     pub(crate) turn_summaries: HashMap<String, TurnSummary>,
     // A background command can emit events even after its originating turn finishes.

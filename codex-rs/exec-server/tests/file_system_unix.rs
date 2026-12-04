@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #![allow(clippy::expect_used)]
 
+#[path = "file_system/agent.rs"]
+mod agent;
 mod common;
 #[cfg(target_os = "linux")]
 #[path = "common/fake_bwrap.rs"]

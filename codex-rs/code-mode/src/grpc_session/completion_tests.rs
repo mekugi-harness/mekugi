@@ -2,14 +2,23 @@ use codex_code_mode_protocol::grpc;
 use pretty_assertions::assert_eq;
 use prost::Message;
 
-use super::request;
-use super::request_with_maximum;
+use super::encode;
+use super::requests;
+use super::requests_with_maximum;
 
 #[test]
 fn completion_size_includes_the_protobuf_envelope() {
     let output = serde_json::Value::String("a".repeat(100));
     let raw_json_bytes = serde_json::to_vec(&output).expect("valid JSON").len();
-    let completion = request_with_maximum("session", "invocation", Ok(output), raw_json_bytes);
+    let completion = requests_with_maximum(
+        "session",
+        "invocation",
+        encode(Ok(output)),
+        raw_json_bytes,
+        /*read_file*/ false,
+    )
+    .next()
+    .unwrap();
 
     assert!(matches!(
         completion.outcome,
@@ -22,7 +31,14 @@ fn completion_size_includes_the_protobuf_envelope() {
 #[test]
 fn delegate_errors_larger_than_64_kib_are_preserved() {
     let error = "🦀".repeat(64 * 1024);
-    let completion = request("session", "invocation", Err(error.clone()));
+    let completion = requests(
+        "session",
+        "invocation",
+        encode(Err(error.clone())),
+        /*read_file*/ false,
+    )
+    .next()
+    .unwrap();
     let Some(grpc::complete_tool_call_request::Outcome::Failed(failure)) = completion.outcome
     else {
         panic!("expected a failed tool completion");
@@ -34,8 +50,23 @@ fn delegate_errors_larger_than_64_kib_are_preserved() {
 #[test]
 fn completion_at_exact_message_limit_is_accepted() {
     let value = serde_json::json!({ "ok": true });
-    let expected = request("session", "invocation", Ok(value.clone()));
-    let actual = request_with_maximum("session", "invocation", Ok(value), expected.encoded_len());
+    let expected = requests(
+        "session",
+        "invocation",
+        encode(Ok(value.clone())),
+        /*read_file*/ false,
+    )
+    .next()
+    .unwrap();
+    let actual = requests_with_maximum(
+        "session",
+        "invocation",
+        encode(Ok(value)),
+        expected.encoded_len(),
+        /*read_file*/ false,
+    )
+    .next()
+    .unwrap();
 
     assert_eq!(actual, expected);
 }

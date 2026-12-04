@@ -1,5 +1,9 @@
 #![allow(clippy::double_must_use)] // Emitted by async_trait in the generated tonic service.
 
+mod fs_chunks;
+pub use fs_chunks::FsChunkBuffer;
+pub use fs_chunks::FsDataChunks;
+
 tonic::include_proto!("codex.code_mode.v1");
 
 pub const MAX_IDENTIFIER_BYTES: usize = 256;

@@ -70,6 +70,8 @@ pub(crate) enum FsHelperRequest {
     },
     #[serde(rename = "capabilityRoots/discoverV1")]
     DiscoverCapabilityRoots(CapabilityRootsDiscoverParams),
+    #[serde(rename = "fs/agent")]
+    Agent(crate::agent_fs_dispatch::HelperCall),
     #[serde(rename = "fs/open")]
     Open(FsHelperOpenParams),
     #[serde(rename = "fs/readFile")]
@@ -313,6 +315,9 @@ pub(crate) async fn run_direct_request(
                 .map_err(|error| invalid_request(error.to_string()))?;
             Ok(FsHelperPayload::DiscoverCapabilityRoots(response))
         }
+        FsHelperRequest::Agent(_) => Err(invalid_request(
+            "agent calls require interactive dispatch".into(),
+        )),
         FsHelperRequest::Open(_) => Err(invalid_request(
             "opening a file requires descriptor handoff".to_string(),
         )),
