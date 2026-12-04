@@ -22,20 +22,28 @@ if Codex accepts it. With `/fork PROMPT`, the trailing text is sent to the
 new thread. The original stays resumable. A failed fork keeps the original
 session usable.
 
+## Rewind
+
 `/rewind` opens a restore-point dialog in the terminal and browser while idle,
 after the first user turn. It lists turn starts and mid-turn steered messages.
 Select a point to remove it and all later conversation from the same session,
 keeping current settings and pending input. It requires paginated Codex
 history; legacy sessions are refused before edits change.
 
-Choose Keep edits (the default) or Revert edits to undo eligible captures from
-that point onward, including descendant agents. Without such captures only
-Keep edits is available. New shell calls do not create such records.
-Revert preserves unrelated edits when they can be merged. Missing evidence
-disables Revert; conflicts stop the rewind. Keep remains available. If the
-history replacement fails after file undo, the server attempts to restore the
-pre-undo files and reports any conflict that prevents restoration. Retained
-change and output evidence stays available, including any recorded reversal.
+**Keep edits** (the default) rewinds only the conversation. **Revert edits**
+also undoes eligible [recorded changes](agent-tools.md#captured-changes)
+from the selected point onward, including descendant agents' changes.
+For example, if the agent edits a file and then runs a formatter in a
+session started at a Git worktree root, Revert can undo both records.
+It does not restore the entire workspace to an earlier state.
+
+Without eligible edits, only Keep is available. Incomplete undo evidence
+also disables Revert. For example, removing a tree that contained an
+ignored file cannot be fully undone. Revert preserves unrelated edits
+when they can be merged and stops on conflicts. Keep remains available.
+If history replacement fails after file undo, the server attempts to
+restore the pre-undo files and reports any conflict. Recorded changes,
+reversals, and output remain available for review.
 
 Rewind keeps the session identity and descendants. Codex reloads the caller's
 runtime, so its process handles may stop working. No saved branch or archive

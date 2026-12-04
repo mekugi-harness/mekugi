@@ -6,8 +6,7 @@ blade.
 
 **Mekugi is a fast, source-grounded workspace for Codex.** It keeps long
 sessions and multi-agent workflows lean, observable, and surgically reversible,
-while leaving Codex's editing, execution, sandbox, permissions, and config
-untouched.
+with Codex in charge of execution, sandboxing and permissions.
 
 [Why Mekugi](#why-mekugi) · [Install](#install) · [Quick start](#quick-start) ·
 [Guides](#guides) · [Documentation](#documentation)
@@ -44,10 +43,23 @@ untouched.
   `/btw` or spin up an isolated work-capable `/oneoff` branch without polluting
   Main's transcript, and coordinate across active sessions.
 
+### Change tracking & surgical undo
+
+- **Hand off the edits, not the whole worktree.** Verified filesystem edits
+  and changes observed during agent commands get short IDs. Start the session
+  at a Git worktree root to include command diffs. Give a reviewer a range
+  like `amber1..amber3` to inspect with [`mchanges`](docs/guide/agent-tools.md#captured-changes).
+- **Undo just the part you reject.** Revert an eligible change by ID or by
+  path within it. Unrelated edits stay in place when they can be merged.
+  To revisit an earlier turn, [rewind](docs/guide/sessions.md#rewind) the
+  conversation with or without undoing its recorded edits.
+
 ### Live visibility, control & safety guards
 
-- **Inspect the agent's edits.** Open a patch in Activity to see what it
-  changed. Operations appear under the reasoning that led to them, and the
+- **Watch edits take shape.** [Live Diff](docs/guide/terminal-ui.md#live-diff-pane)
+  shows the agent's filesystem edits as it writes the code, before files
+  change. Saved Diff lets you review the recorded result afterward.
+  Operations appear under the reasoning that led to them, and the
   [Agents sheet](docs/guide/terminal-ui.md#agents) lets you inspect subagent
   transcripts, metrics, and steer them live.
 - **Intervene before mistakes land.** Steer the running turn (`Enter`), queue
@@ -152,7 +164,8 @@ Closing the UI leaves threads running. See
 - [Terminal UI](docs/guide/terminal-ui.md): panes, composer, live diffs, Agents sheet, and output dialogs.
 - [Sessions and recovery](docs/guide/sessions.md): resume, fork, rewind, and
   compaction.
-- [Agent tools and change review](docs/guide/agent-tools.md): `mcat`, `mrun`, `msymbol`, `mfinspect`, and `mchanges`.
+- [Agent tools and change review](docs/guide/agent-tools.md) covers filesystem edits, shell diffs,
+  source reads, and review by change ID.
 - [Approvals and guards](docs/guide/approvals.md): Codex approvals, remote-write/sudo guards, and GPG passphrase entry.
 - [Server, connector and browser](docs/guide/remote.md): remote control, browser UI, and Docker deployment.
 - [Providers](docs/guide/providers.md): custom Responses providers.

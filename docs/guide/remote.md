@@ -98,6 +98,12 @@ are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
 prompts in the native terminal. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
+**Live Diff** previews filesystem edits while the agent writes them.
+Turn it off in **Display settings** to hide drafts without hiding
+**Saved Diff**. Use Saved Diff for the net result by file, or open a
+completed command's details to inspect its own changes. See
+[what gets captured](agent-tools.md#captured-changes).
+
 Active processes stay above the composer, with **Stop** for each process.
 `/ps` points you to that dock. **Session details** shows thread usage and
 opens a **Features** breakdown for the selected thread and its descendants.
