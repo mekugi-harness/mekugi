@@ -387,6 +387,15 @@ func (c *directNativeConnection) readReviewFile(ctx context.Context, req changes
 		return changes.FilePatch{}, nil
 	}
 	member := files[index]
+	patch, err := c.readMemberPatch(ctx, req, member, ws, callers)
+	if err != nil || !req.CountsOnly {
+		return patch, err
+	}
+	count := patch.Resolve(member, member, req.Caller).NetCounts()
+	return changes.FilePatch{Counts: &count}, nil
+}
+
+func (c *directNativeConnection) readMemberPatch(ctx context.Context, req changes.FileRequest, member changes.File, ws string, callers map[string]string) (changes.FilePatch, error) {
 	// Catalog origins can span renames and independent reuse of old paths.
 	// Admit only capture identities from this immutable catalog group.
 	pathSet := make(map[string]bool)

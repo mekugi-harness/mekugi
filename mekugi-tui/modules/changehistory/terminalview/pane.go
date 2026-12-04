@@ -23,6 +23,7 @@ type Pane struct {
 	publicationRevision              uint64
 	catalog                          bool
 	loaded                           map[string]presentation.File
+	catalogCounts                    map[string]diffmodel.Counts
 	windowSelection                  int
 	workspace                        string
 	coverage                         string
@@ -86,14 +87,25 @@ func (c *Pane) Update(publication presentation.Publication, coverage string) {
 	c.catalog = len(publication.Files) > 0 && len(publication.Files[0].Chunks) > 0 && publication.Files[0].Chunks[0].Deferred
 	previous := c.view.Files
 	c.view.Update(publication.ForDiff(c.workspace))
-	// An unrelated capture must not evict the visible patch and its scroll
-	// position. Any change in this file's provenance invalidates its body.
-	for key := range c.loaded {
-		old := slices.IndexFunc(previous, func(f presentation.File) bool { return f.Key() == key })
-		next := slices.IndexFunc(c.view.Files, func(f presentation.File) bool { return f.Key() == key })
-		if old < 0 || next < 0 || !slices.Equal(previous[old].Chunks, c.view.Files[next].Chunks) {
-			delete(c.loaded, key)
+	// Keep loaded counts and bodies for unchanged files across publications.
+	prior := make(map[string][]presentation.Chunk, len(c.catalogCounts)+len(c.loaded))
+	for _, file := range previous {
+		key := file.Key()
+		_, counted := c.catalogCounts[key]
+		_, loaded := c.loaded[key]
+		if counted || loaded {
+			prior[key] = file.Chunks
 		}
+	}
+	for _, file := range c.view.Files {
+		key := file.Key()
+		if old, ok := prior[key]; ok && slices.Equal(old, file.Chunks) {
+			delete(prior, key)
+		}
+	}
+	for key := range prior {
+		delete(c.catalogCounts, key)
+		delete(c.loaded, key)
 	}
 	c.refreshChanges()
 	c.dirty = true
@@ -103,6 +115,7 @@ func (c *Pane) Update(publication presentation.Publication, coverage string) {
 func (c *Pane) Reset() {
 	c.publicationRevision, c.failure = 0, ""
 	c.catalog, c.loaded, c.isolatedKey = false, nil, ""
+	clear(c.catalogCounts)
 	c.coverage = "CONNECTING"
 	c.view = View{Scroll: make(map[string]int)}
 	c.navigation = Navigation{Flat: c.navigation.Flat}

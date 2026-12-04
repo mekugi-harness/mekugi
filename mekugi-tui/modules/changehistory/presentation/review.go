@@ -37,14 +37,30 @@ type CatalogState struct {
 type FileRequest struct {
 	Thread, Key, Caller string
 	Revision            uint64
+	CountsOnly          bool `json:",omitzero"`
 }
 
 // FilePatch carries an endpoint diff, a streamed result with caller baselines,
 // or individual captured edits if they cannot be composed.
 type FilePatch struct {
+	Counts   *diffmodel.Counts `json:",omitempty"`
 	Composed *File
 	Net      *diffmodel.ReviewFile
 	Captures []Chunk
+}
+
+// Resolve uses the same filtered composition for the navigator and patch pane.
+func (patch FilePatch) Resolve(member, visible File, caller string) File {
+	if patch.Composed != nil {
+		return *patch.Composed
+	}
+	if patch.Net != nil {
+		return visible.WithNetChunk(Chunk{Review: *patch.Net, Highlighted: member.Highlighted, Status: patch.Net.Incomplete})
+	}
+	member.Chunks = patch.Captures
+	view := View{Files: []File{member}, Caller: caller}
+	view.RefreshVisible()
+	return view.Visible[member.Key()]
 }
 
 type Chunk struct {

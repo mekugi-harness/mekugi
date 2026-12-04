@@ -41,8 +41,9 @@ mchanges revert|apply ID[..ID] ... [PATH ...]
 
 - Saved Diff lists captured workspace files before requesting patch text. It
   loads the selected file's captures together so the net diff and caller
-  filters use the same baseline. A patch too large to display affects only
-  that file. Moves, empty-file operations, and incomplete evidence remain
+  filters use the same baseline. Visible file rows show net counts for that
+  filter independently of which patch is open. A patch too large to display
+  affects only that file. Moves, empty-file operations, and incomplete evidence remain
   distinguishable from a confirmed net-empty edit.
 - Activity requests receipts for completed command items, including compact
   summaries of external and temporary changes. Opening a captured file in

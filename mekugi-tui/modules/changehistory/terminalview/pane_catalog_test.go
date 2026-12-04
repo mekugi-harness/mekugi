@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/changehistory/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/testsupport/uisnapshot"
@@ -129,4 +130,44 @@ func TestCatalogRevertedFamilyFileKeepsBothCallerReceipts(t *testing.T) {
 	if len(p.navigation.Matches) != 0 || len(p.navigation.Changes.Nodes) != 1 || p.navigation.Changes.Nodes[0].Change != "birch1" {
 		t.Fatal("caller filtering lost attribution or invented a net change")
 	}
+}
+
+func TestUISnapshotCatalogNavigatorCounts(t *testing.T) {
+	const ws = "/repo"
+	var chunks []presentation.Chunk
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		path := ws + "/" + name
+		chunk := liveDiffHighlightChunk(path, path, "")
+		chunk.Review.Diff = ""
+		chunk.Catalog = presentation.CatalogState{Before: "old", After: "new"}
+		chunk.Deferred = true
+		chunks = append(chunks, chunk)
+	}
+	p := NewPane(ws, diffrender.DarkTheme)
+	p.PublishReview(presentation.ReviewView{Workspace: ws, Revision: 1, Publication: presentation.Publication{}.With(presentation.GroupCaptures(chunks))})
+	// One patch fills the entire detail pane. The other two tree rows still
+	// need their counts without retaining either source body.
+	var treeReads int
+	for range 6 {
+		if err := p.Paint(t.Context(), io.Discard, 120, 10); err != nil {
+			t.Fatal(err)
+		}
+		req := p.PatchDemand("thread")
+		if req == nil {
+			break
+		}
+		var patch presentation.FilePatch
+		if req.CountsOnly {
+			treeReads++
+			patch.Counts = &diffmodel.Counts{Added: 20, Removed: 1}
+		} else {
+			body := uisnapshot.RenderReviewFile(req.Key, req.Key, "old\n", strings.Repeat("new\n", 20))
+			patch.Net = &body
+		}
+		p.ApplyPatch(*req, patch, nil)
+	}
+	if treeReads != 2 || len(p.loaded) != 1 {
+		t.Fatalf("tree requests %d, retained patches %d", treeReads, len(p.loaded))
+	}
+	assertRowsSnapshot(t, "catalog-navigator-counts", p.navigation.Render(p.files, p.rendering.Counts, p.view.Selected, 35, 5, p.theme))
 }

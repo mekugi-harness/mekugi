@@ -911,6 +911,12 @@ func TestDirectNativeResumeDoesNotWaitForSavedDiff(t *testing.T) {
 		t.Fatalf("caller diff lost family baseline: %+v", filtered)
 	}
 
+	req.CountsOnly = true
+	res, err = conn.Send(ctx, event.Target(), sessionapi.NativeOperation{ReviewFile: &req})
+	if err != nil || res.ReviewPatch.Counts == nil || *res.ReviewPatch.Counts != filtered.NetCounts() || res.ReviewPatch.Composed != nil {
+		t.Fatalf("navigator counts differ from the filtered patch: %+v, %v", res.ReviewPatch, err)
+	}
+
 	mock.mu.Lock()
 	mock.overrides["thread/changes/read"] = func(jsontext.Value) any {
 		return mockRPCError("saved history unavailable")

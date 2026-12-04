@@ -96,6 +96,22 @@ func (c *Pane) PatchDemand(thread string) *presentation.FileRequest {
 		}
 		return &presentation.FileRequest{Thread: thread, Key: file.Key(), Caller: c.view.Caller, Revision: c.publicationRevision}
 	}
+	if c.navigation.ChangesTab || (c.navigation.Width(c.lastWidth) == 0 && c.stack == 0 && !c.navigation.Focused) {
+		return nil
+	}
+	n := &c.navigation
+	for _, entry := range n.Entries[n.Top:min(len(n.Entries), n.Top+max(0, c.navRows-2))] {
+		if entry.File < 0 {
+			continue
+		}
+		file := c.files[entry.File]
+		if file.Status.Directory || c.fileCounts[entry.File].Added >= 0 {
+			continue
+		}
+		if _, known := c.catalogCounts[file.Key()]; !known {
+			return &presentation.FileRequest{Thread: thread, Key: file.Key(), Caller: c.view.Caller, Revision: c.publicationRevision, CountsOnly: true}
+		}
+	}
 	return nil
 }
 
@@ -104,6 +120,19 @@ func (c *Pane) PatchDemand(thread string) *presentation.FileRequest {
 // as eager publications; retain patches only for files in the viewport.
 func (c *Pane) ApplyPatch(req presentation.FileRequest, patch presentation.FilePatch, err error) {
 	if c.publicationRevision != req.Revision || req.Caller != c.view.Caller || !c.catalog {
+		return
+	}
+	if c.catalogCounts == nil {
+		c.catalogCounts = make(map[string]diffmodel.Counts)
+	}
+	if req.CountsOnly {
+		count := diffmodel.Counts{Added: -1, Removed: -1}
+		if patch.Counts != nil {
+			count = *patch.Counts
+		}
+		c.catalogCounts[req.Key] = count
+		c.refreshFileStats()
+		c.dirty = true
 		return
 	}
 	if c.loaded == nil {
@@ -126,24 +155,12 @@ func (c *Pane) ApplyPatch(req presentation.FileRequest, patch presentation.FileP
 		return
 	}
 	file := c.view.Files[idx]
-	if patch.Composed != nil {
-		file = *patch.Composed
-	} else if patch.Net != nil {
-		file = c.view.Visible[req.Key]
-		chunk := presentation.Chunk{Review: *patch.Net, Highlighted: file.Highlighted}
-		if patch.Net.Incomplete != "" {
-			chunk.Status = patch.Net.Incomplete
-		}
-		file = file.WithNetChunk(chunk)
-	} else if err != nil || len(patch.Captures) == 0 {
+	if err != nil || patch.Composed == nil && patch.Net == nil && len(patch.Captures) == 0 {
 		file = unavailablePatch(file, err)
 	} else {
-		// The adapter returned the capture identities of this catalog group.
-		file.Chunks = patch.Captures
-		v := presentation.View{Files: []presentation.File{file}, Caller: c.view.Caller}
-		v.RefreshVisible()
-		file = v.Visible[file.Key()]
+		file = patch.Resolve(file, c.view.Visible[req.Key], req.Caller)
 	}
+	c.catalogCounts[req.Key] = file.NetCounts()
 	c.loaded[req.Key] = file
 	c.refreshChanges()
 }

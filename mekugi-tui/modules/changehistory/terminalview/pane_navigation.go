@@ -186,6 +186,7 @@ func (c *Pane) stepChange(direction int) {
 // filterCaller shows only one caller's changes; an empty caller shows all.
 func (c *Pane) filterCaller(caller string) {
 	c.loaded = nil
+	clear(c.catalogCounts)
 	c.view.FilterCaller(caller)
 	c.navigation.Changes.Target = presentation.ChangeTarget{}
 	c.refreshChanges()
@@ -271,6 +272,9 @@ func (c *Pane) refreshFileStats() {
 	c.totalCounts = diffmodel.Counts{}
 	for i, file := range c.files {
 		count := file.NetCounts()
+		if cached, ok := c.catalogCounts[file.Key()]; ok {
+			count = cached
+		}
 		c.fileCounts[i] = count
 		c.visibleBefore[i] = c.visibleFiles
 		if len(file.Chunks) == 0 {
