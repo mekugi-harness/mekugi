@@ -581,6 +581,7 @@ export type { ThreadChangeFileDiff } from "./ThreadChangeFileDiff";
 export type { ThreadChangeOrigin } from "./ThreadChangeOrigin";
 export type { ThreadChangesReadParams } from "./ThreadChangesReadParams";
 export type { ThreadChangesReadResponse } from "./ThreadChangesReadResponse";
+export type { ThreadChangesUpdatedNotification } from "./ThreadChangesUpdatedNotification";
 export type { ThreadClosedNotification } from "./ThreadClosedNotification";
 export type { ThreadCompactCancelParams } from "./ThreadCompactCancelParams";
 export type { ThreadCompactCancelResponse } from "./ThreadCompactCancelResponse";

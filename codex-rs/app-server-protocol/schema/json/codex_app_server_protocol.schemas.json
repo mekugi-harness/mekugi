@@ -5782,6 +5782,26 @@
           "properties": {
             "method": {
               "enum": [
+                "thread/changes/updated"
+              ],
+              "title": "Thread/changes/updatedNotificationMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/ThreadChangesUpdatedNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "title": "Thread/changes/updatedNotification",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "thread/skills/updated"
               ],
               "title": "Thread/skills/updatedNotificationMethod",
@@ -25464,6 +25484,25 @@
           "totalDeletions"
         ],
         "title": "ThreadChangesReadResponse",
+        "type": "object"
+      },
+      "ThreadChangesUpdatedNotification": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "rootThreadId": {
+            "description": "Root of the observed agent family.",
+            "type": "string"
+          },
+          "threadId": {
+            "description": "Thread whose durable change history was updated.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rootThreadId",
+          "threadId"
+        ],
+        "title": "ThreadChangesUpdatedNotification",
         "type": "object"
       },
       "ThreadClosedNotification": {

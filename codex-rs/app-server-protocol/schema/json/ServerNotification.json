@@ -5461,6 +5461,23 @@
       ],
       "type": "object"
     },
+    "ThreadChangesUpdatedNotification": {
+      "properties": {
+        "rootThreadId": {
+          "description": "Root of the observed agent family.",
+          "type": "string"
+        },
+        "threadId": {
+          "description": "Thread whose durable change history was updated.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rootThreadId",
+        "threadId"
+      ],
+      "type": "object"
+    },
     "ThreadClosedNotification": {
       "properties": {
         "threadId": {
@@ -9442,6 +9459,26 @@
         "params"
       ],
       "title": "Thread/activity/updatedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/changes/updated"
+          ],
+          "title": "Thread/changes/updatedNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/ThreadChangesUpdatedNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/changes/updatedNotification",
       "type": "object"
     },
     {
