@@ -2080,6 +2080,8 @@ func projectUserMessage(parts []directUserMessagePart) (string, []activity.TextS
 				spans = append(spans, activity.TextSpan{Start: offset + start, End: offset + end, Kind: activity.ImageToken})
 			case skillLabels[element.Placeholder]:
 				spans = append(spans, activity.TextSpan{Start: offset + start, End: offset + end, Kind: activity.SkillToken})
+			case strings.HasPrefix(element.Placeholder, "@"):
+				spans = append(spans, activity.TextSpan{Start: offset + start, End: offset + end, Kind: activity.FileToken})
 			}
 		}
 	}

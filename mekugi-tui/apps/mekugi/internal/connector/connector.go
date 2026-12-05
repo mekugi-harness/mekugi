@@ -2,6 +2,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/persistence"
 )
 
@@ -394,10 +396,13 @@ func (c *Connector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Each direction has one reader and writer. Cancellation releases blocked
 	// reads/writes, and both loops are joined before this connection retires.
 	done := make(chan struct{}, 2)
-	for _, pair := range [][2]*websocket.Conn{{downstream, upstream}, {upstream, downstream}} {
+	for _, link := range []struct {
+		src, dst *websocket.Conn
+		rewrite  func([]byte) []byte
+	}{{downstream, upstream, spillRelayMessage}, {upstream, downstream, nil}} {
 		go func() {
 			defer func() { cancel(); done <- struct{}{} }()
-			failed, err := relay(ctx, pair[0], pair[1])
+			failed, err := relay(ctx, link.src, link.dst, link.rewrite)
 			if failed == upstream && ctx.Err() == nil && sessionapi.NativeServerDisconnected(err) {
 				c.mu.Lock()
 				c.recoverUntil = time.Now().Add(15 * time.Second)
@@ -435,9 +440,19 @@ func (r *relayReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func relay(ctx context.Context, source, destination *websocket.Conn) (*websocket.Conn, error) {
+func relay(ctx context.Context, source, destination *websocket.Conn, rewrite func([]byte) []byte) (*websocket.Conn, error) {
 	var message relayReader
 	for {
+		if rewrite != nil {
+			typ, data, err := source.Read(ctx)
+			if err != nil || typ != websocket.MessageText {
+				return source, err
+			}
+			if err := sessionapi.WriteMessage(ctx, destination, typ, bytes.NewReader(rewrite(data)), writeTimeout); err != nil {
+				return destination, err
+			}
+			continue
+		}
 		typ, reader, err := source.Reader(ctx)
 		if err != nil || typ != websocket.MessageText {
 			return source, err
@@ -450,4 +465,46 @@ func relay(ctx context.Context, source, destination *websocket.Conn) (*websocket
 			return destination, err
 		}
 	}
+}
+
+func spillRelayMessage(data []byte) []byte {
+	if !bytes.Contains(data, []byte(`"turn/start"`)) &&
+		!bytes.Contains(data, []byte(`"turn/steer"`)) &&
+		!bytes.Contains(data, []byte(`"thread/queue/add"`)) {
+		return data
+	}
+	var req sessionapi.RPCMessage
+	var params map[string]jsontext.Value
+	if json.Unmarshal(data, &req) != nil ||
+		(req.Method != "turn/start" && req.Method != "turn/steer" && req.Method != "thread/queue/add") ||
+		json.Unmarshal(req.Params, &params) != nil {
+		return data
+	}
+	if rawEnv, ok := params["environments"]; ok {
+		var envs []jsontext.Value
+		if trimmed := bytes.TrimSpace(rawEnv); len(trimmed) > 0 && trimmed[0] == '[' && json.Unmarshal(trimmed, &envs) == nil && len(envs) == 0 {
+			return data
+		}
+	}
+	var threadID string
+	var input []map[string]any
+	if json.Unmarshal(params["threadId"], &threadID) != nil || json.Unmarshal(params["input"], &input) != nil {
+		return data
+	}
+	spilled, ok, err := attachments.SpillUserInputs(threadID, input)
+	if err != nil || !ok {
+		return data
+	}
+	rawInput, err := json.Marshal(spilled)
+	if err != nil {
+		return data
+	}
+	params["input"] = rawInput
+	if req.Params, err = json.Marshal(params); err != nil {
+		return data
+	}
+	if out, err := json.Marshal(&req); err == nil {
+		return out
+	}
+	return data
 }

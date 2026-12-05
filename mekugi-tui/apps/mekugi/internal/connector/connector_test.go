@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	json "encoding/json/v2"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -857,5 +858,67 @@ func TestConnectorRejectsLocalDaemonStatusEndpoint(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET /daemon/status via connector = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestConnectorSpillsLargeUserMessages(t *testing.T) {
+	tmpRoot := t.TempDir()
+	t.Setenv("TMPDIR", tmpRoot)
+
+	socket := rpcUpstream(t, func(conn *websocket.Conn) {
+		echo(t, conn)
+	})
+	c, tokenPath := connect(t, socket, "https://ui.example")
+	remote := httptest.NewServer(c)
+	defer remote.Close()
+	conn := dial(t, remote.URL, http.Header{"Origin": []string{"https://ui.example"}})
+	defer conn.CloseNow()
+	if reply := initialize(t, conn, readToken(t, tokenPath)); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+
+	large := strings.Repeat("w", 300)
+	for i, tc := range []struct {
+		method string
+		extra  string
+	}{
+		{"turn/start", ""},
+		{"turn/steer", `,"expectedTurnId":"turn-1"`},
+		{"thread/queue/add", ""},
+	} {
+		msg := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q,"params":{"threadId":"thr-web","input":[{"type":"text","text":%q}]%s}}`, i+2, tc.method, large, tc.extra)
+		got := exchange(t, conn, msg)
+		var echoed struct {
+			Params struct {
+				Input []struct {
+					Type         string `json:"type"`
+					Text         string `json:"text"`
+					TextElements []struct {
+						Placeholder string `json:"placeholder"`
+					} `json:"text_elements"`
+				} `json:"input"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(got), &echoed); err != nil {
+			t.Fatalf("%s: unmarshal echoed request: %v", tc.method, err)
+		}
+		if len(echoed.Params.Input) != 1 || !strings.HasPrefix(echoed.Params.Input[0].Text, "@") {
+			t.Fatalf("%s: expected spilled @path attachment, got %s", tc.method, got)
+		}
+		path := strings.TrimPrefix(echoed.Params.Input[0].Text, "@")
+		wantDir := filepath.Join(tmpRoot, "mekugi-session-thr-web", "user_messages")
+		if filepath.Dir(path) != wantDir {
+			t.Fatalf("%s: spill path %q not under %q", tc.method, path, wantDir)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != large {
+			t.Fatalf("%s: spilled file = %q (err=%v)", tc.method, string(data), err)
+		}
+	}
+
+	// /btw turns send environments: [] and must stay inline.
+	btwMsg := fmt.Sprintf(`{"jsonrpc":"2.0","id":10,"method":"turn/start","params":{"threadId":"thr-btw","environments":[],"input":[{"type":"text","text":%q}]}}`, large)
+	if got := exchange(t, conn, btwMsg); got != btwMsg {
+		t.Fatalf("/btw request should stay inline, got %s", got)
 	}
 }
