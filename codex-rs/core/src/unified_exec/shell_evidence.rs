@@ -10,7 +10,7 @@ use codex_protocol::SessionId;
 use codex_utils_path_uri::PathUri;
 
 use super::{ExecCommandRequest, UnifiedExecContext};
-use crate::change_evidence::Operation;
+use crate::change_evidence::{IndexStamp, Operation, index_stamp};
 use crate::environment_selection::TurnEnvironmentSnapshot;
 
 #[derive(Clone)]
@@ -53,7 +53,25 @@ impl ShellEvidenceRoots {
         .unwrap_or_default()
     }
 
-    pub(super) async fn begin(
+    pub(super) async fn watch(
+        &self,
+        request: &ExecCommandRequest,
+        context: &UnifiedExecContext,
+    ) -> ShellChangeWatch {
+        let session_id = context.session.session_id();
+        let before_stamp = tokio::task::spawn_blocking(move || index_stamp(session_id))
+            .await
+            .ok()
+            .flatten();
+        let interval = self.begin(request, context).await;
+        ShellChangeWatch {
+            session_id,
+            before_stamp,
+            interval,
+        }
+    }
+
+    async fn begin(
         &self,
         request: &ExecCommandRequest,
         context: &UnifiedExecContext,
@@ -100,7 +118,26 @@ impl Root {
     }
 }
 
-pub(super) struct ShellInterval {
+pub(super) struct ShellChangeWatch {
+    session_id: SessionId,
+    before_stamp: Option<IndexStamp>,
+    interval: Option<ShellInterval>,
+}
+
+impl ShellChangeWatch {
+    pub(super) fn finish(
+        self,
+        exit_code: Option<i32>,
+    ) -> Result<bool, codex_change_history::ChangeHistoryError> {
+        let published = match self.interval {
+            Some(interval) => interval.finish(exit_code)?,
+            None => false,
+        };
+        Ok(published || index_stamp(self.session_id) != self.before_stamp)
+    }
+}
+
+struct ShellInterval {
     root: Root,
     sandbox: FileSystemSandboxContext,
     before: io::Result<String>,
@@ -108,10 +145,10 @@ pub(super) struct ShellInterval {
 }
 
 impl ShellInterval {
-    pub(super) fn finish(
+    fn finish(
         mut self,
         exit_code: Option<i32>,
-    ) -> Result<(), codex_change_history::ChangeHistoryError> {
+    ) -> Result<bool, codex_change_history::ChangeHistoryError> {
         self.operation.metadata.exit_code = exit_code;
         let files = (|| {
             if exit_code.is_none() {

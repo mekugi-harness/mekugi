@@ -1307,6 +1307,8 @@ export class Stream {
   #hooksByThread: HookCache;
   #hookSeq = 0;
   #reviewRevision = 0;
+  #changesRefreshInFlight = false;
+  #changesRefreshDirty = false;
   #editReceipts = new SvelteMap<string, Value[]>();
   #workspaces = new Map<string, string>();
   #processReads = new Map<string, symbol>();
@@ -1437,6 +1439,7 @@ export class Stream {
       this.#requests.abort();
       this.#familyActions.clear();
       this.#rosterCountsRoot = undefined;
+      this.#changesRefreshInFlight = this.#changesRefreshDirty = false;
       this.#readingFamily = undefined;
       this.#requests = new AbortController();
       this.#hydration = this.#resumeRequest = undefined;
@@ -1465,7 +1468,10 @@ export class Stream {
     this.#selected = selected;
     if (selected && !this.#subscribed && this.#machine?.connection === "open") {
       void this.refresh();
-    } else if (selected && this.#rosterCountsDirty) void this.#loadRosterCounts();
+    } else if (selected) {
+      if (this.#rosterCountsDirty) void this.#loadRosterCounts();
+      if (this.#changesRefreshDirty) void this.#requestChangesRefresh();
+    }
   }
 
   async refresh(keepEarlier = true): Promise<void> {
@@ -1924,6 +1930,24 @@ export class Stream {
     else void this.#loadChanges(this.#id, this.#machine, this.#requests.signal);
   }
 
+  async #requestChangesRefresh(): Promise<void> {
+    this.#changesRefreshDirty = true;
+    if (!this.#selected || this.#changesRefreshInFlight) return;
+    this.#changesRefreshInFlight = true;
+    try {
+      while (this.#selected && this.#changesRefreshDirty) {
+        this.#changesRefreshDirty = false;
+        const id = this.#id;
+        const machine = this.#machine;
+        const signal = this.#requests.signal;
+        if (!id || !machine || signal.aborted) break;
+        await this.#loadChanges(id, machine, signal);
+      }
+    } finally {
+      this.#changesRefreshInFlight = false;
+    }
+  }
+
   async #loadChanges(id: string, machine: Machine, signal: AbortSignal): Promise<void> {
     const revision = ++this.#reviewRevision;
     const caller = this.reviewCaller;
@@ -2215,7 +2239,7 @@ export class Stream {
           }
         : edit,
     );
-    if (savedPath) void this.#loadChanges(id, machine, signal);
+    if (savedPath) void this.#requestChangesRefresh();
   }
 
   #clearProcesses(threadId: string): void {
@@ -2443,6 +2467,17 @@ export class Stream {
         };
         break;
       }
+      case "thread/changes/updated": {
+        const { rootThreadId, threadId } = notification.params;
+        const familyRoot = this.family?.root ?? this.#readingFamily ?? id;
+        if (rootThreadId === familyRoot || threadId === id) {
+          void this.#loadRosterCounts(rootThreadId);
+        }
+        if (this.#showsEdit(threadId)) {
+          void this.#requestChangesRefresh();
+        }
+        break;
+      }
       case "thread/skills/updated": {
         const { threadId, names } = notification.params;
         this.roster = {
@@ -2539,6 +2574,7 @@ export class Stream {
           this.#upsertTurn(turn);
           this.#liveItemIds.clear();
           this.#settledPreviews.clear();
+          this.#changesRefreshInFlight = this.#changesRefreshDirty = false;
           if (this.#hooks.some((h) => h.run.status === "running" && h.turnId === turn.id)) {
             this.#hooks = this.#hooks.filter(
               (h) => !(h.run.status === "running" && h.turnId === turn.id),
@@ -2547,7 +2583,6 @@ export class Stream {
           }
           this.#rebuildMain();
         }
-        if (this.#showsEdit(targetId)) void this.#loadChanges(id, machine, this.#requests.signal);
         this.roster = {
           ...this.roster,
           agents: this.roster.agents.map((a) =>
@@ -2586,19 +2621,7 @@ export class Stream {
             ((item.type === "commandExecution" && item.status !== "inProgress") ||
               item.type === "fileChange")
           ) {
-            if (item.type === "commandExecution") {
-              const hasPreview = this.live.some((edit) => edit.ID === key);
-              if (!hasPreview) {
-                if (
-                  item.source === "userShell" ||
-                  item.commandActions?.some((action) => action.type === "unknown")
-                ) {
-                  void this.#loadChanges(id, machine, this.#requests.signal);
-                }
-              } else {
-                void this.#settlePreview(targetId, turnId, item.id, id, machine, item.type);
-              }
-            } else {
+            if (item.type !== "commandExecution" || this.live.some((edit) => edit.ID === key)) {
               void this.#settlePreview(targetId, turnId, item.id, id, machine, item.type);
             }
           }

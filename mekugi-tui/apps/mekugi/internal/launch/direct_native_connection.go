@@ -639,6 +639,7 @@ func (c *directNativeConnection) scheduleThreadAuxiliary(threadID string) {
 	go func() {
 		c.refreshInputHistory(c.ctx, threadID)
 		c.refreshAuxiliary(c.ctx, threadID)
+		c.requestChanges("")
 		c.requestRosterCounts()
 	}()
 }
@@ -801,7 +802,6 @@ func (c *directNativeConnection) refreshAuxiliary(ctx context.Context, threadID 
 	}
 	_ = c.requestAwayMode(ctx, threadID, "read")
 	c.refreshSubtree(ctx, threadID)
-	c.requestChanges("")
 	c.refreshQueue(ctx, threadID)
 	c.refreshRateLimits(ctx)
 }

@@ -277,15 +277,10 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.clearRetryNoticeLocked(threadID, p.TurnID)
 			}
 			mainID := c.mainThread
-			displayed := cmp.Or(c.displayedThread, mainID)
 			c.publishLocked()
 			c.mu.Unlock()
 			if complete && mainID != "" {
 				switch itemType {
-				case "fileChange", "commandExecution":
-					if threadID == displayed || displayed == mainID {
-						c.requestChanges(displayed)
-					}
 				case "collabAgentToolCall", "subAgentActivity":
 					go c.refreshSubtree(c.ctx, mainID)
 				}
@@ -431,6 +426,27 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				c.publishLocked()
 			}
 			c.mu.Unlock()
+		}
+
+	case "thread/changes/updated":
+		var p struct {
+			Root   string `json:"rootThreadId"`
+			Thread string `json:"threadId"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.Thread != "" {
+			c.mu.Lock()
+			mainID := c.mainThread
+			displayed := cmp.Or(c.displayedThread, mainID)
+			inFamily := (mainID != "" && (p.Root == mainID || p.Thread == mainID)) ||
+				(c.family != nil && p.Root != "" && c.family.Root == p.Root) ||
+				(displayed != "" && p.Thread == displayed)
+			c.mu.Unlock()
+			if inFamily {
+				c.requestRosterCounts()
+				if displayed != "" && (displayed == mainID || p.Thread == displayed) {
+					c.requestChanges(displayed)
+				}
+			}
 		}
 
 	case "thread/skills/updated":
@@ -658,6 +674,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 				go func() {
 					c.reloadThreadTranscript(c.ctx, target)
 					c.requestChanges(target)
+					c.requestRosterCounts()
 				}()
 			}
 		}

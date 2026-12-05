@@ -191,6 +191,16 @@ pub struct ThreadActivityUpdatedNotification {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
+pub struct ThreadChangesUpdatedNotification {
+    /// Root of the observed agent family.
+    pub root_thread_id: String,
+    /// Thread whose durable change history was updated.
+    pub thread_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
 pub struct ThreadSkillsUpdatedNotification {
     pub thread_id: String,
     /// Newly confirmed skill names for this thread.

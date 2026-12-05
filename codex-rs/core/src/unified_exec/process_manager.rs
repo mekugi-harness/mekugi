@@ -557,7 +557,7 @@ impl UnifiedExecProcessManager {
         let prepared = &request.prepared;
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
-        let evidence = self.shell_roots.begin(&request, context).await;
+        let watch = self.shell_roots.watch(&request, context).await;
         let process = self.open_session_with_sandbox(&request, context).await;
 
         let (attempt, mut deferred_network_approval) = match process {
@@ -572,9 +572,7 @@ impl UnifiedExecProcessManager {
             metrics_sidecar,
             permissions,
         } = attempt;
-        if let Some(interval) = evidence {
-            process.capture_shell_exit(interval, &self.publications, context);
-        }
+        process.capture_shell_exit(watch, &self.publications, context);
         let output_receiver = process.take_output_receiver();
         let process = Arc::new(process);
         if let Some(completion) = completion.as_ref() {

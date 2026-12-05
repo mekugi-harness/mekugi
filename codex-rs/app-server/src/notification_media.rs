@@ -89,6 +89,7 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::StrictReviewRequired(_)
         | ServerNotification::RawResponseCompleted(_)
         | ServerNotification::ThreadActivityUpdated(_)
+        | ServerNotification::ThreadChangesUpdated(_)
         | ServerNotification::ThreadSkillsUpdated(_)
         | ServerNotification::AgentMessageDelta(_)
         | ServerNotification::PlanDelta(_)

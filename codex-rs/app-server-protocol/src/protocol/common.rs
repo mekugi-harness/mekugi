@@ -2230,6 +2230,7 @@ server_notification_definitions! {
     /// This event is internal-only. Used by clients that need exact upstream usage.
     RawResponseCompleted => "rawResponse/completed" (v2::RawResponseCompletedNotification),
     ThreadActivityUpdated => "thread/activity/updated" (v2::ThreadActivityUpdatedNotification),
+    ThreadChangesUpdated => "thread/changes/updated" (v2::ThreadChangesUpdatedNotification),
     ThreadSkillsUpdated => "thread/skills/updated" (v2::ThreadSkillsUpdatedNotification),
     AgentMessageDelta => "item/agentMessage/delta" (v2::AgentMessageDeltaNotification),
     #[experimental("item/codeMode/inputDelta")]
