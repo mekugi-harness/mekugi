@@ -1930,6 +1930,10 @@ export class Stream {
     else void this.#loadChanges(this.#id, this.#machine, this.#requests.signal);
   }
 
+  refreshChanges(): void {
+    void this.#requestChangesRefresh();
+  }
+
   async #requestChangesRefresh(): Promise<void> {
     this.#changesRefreshDirty = true;
     if (!this.#selected || this.#changesRefreshInFlight) return;

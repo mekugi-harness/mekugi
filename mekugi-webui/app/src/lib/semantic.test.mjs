@@ -3117,12 +3117,15 @@ test("Saved Diff and roster counts skip read-only activity and refresh on thread
   assert.equal(reviewReads(), 4, "selecting the stream flushes the deferred Saved Diff refresh");
   assert.equal(s.review?.fileCount, 4);
 
-  // Explicit refresh via thread/reverted and reconnect still refreshes Saved Diff.
+  // Explicit refresh via refreshChanges(), thread/reverted, and reconnect still refreshes Saved Diff.
+  s.refreshChanges();
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 5, "refreshChanges must refresh Saved Diff");
   machine.emitNotification({ method: "thread/reverted", params: { threadId: "t-root" } });
   await new Promise(setImmediate);
-  assert.equal(reviewReads(), 5, "thread/reverted must refresh Saved Diff");
+  assert.equal(reviewReads(), 6, "thread/reverted must refresh Saved Diff");
   machine.emitOpen();
   await new Promise(setImmediate);
-  assert.equal(reviewReads(), 6, "reconnect must refresh Saved Diff");
+  assert.equal(reviewReads(), 7, "reconnect must refresh Saved Diff");
   await s.close();
 });

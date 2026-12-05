@@ -280,11 +280,15 @@
   });
 
   function openChanges(paths: string[] = []) {
+    let clearedCaller = false;
     if (paths.length && stream.reviewCaller && !resolveChangePath(paths, true)) {
       stream.selectChangeCaller("");
+      clearedCaller = true;
     }
     focusChangePath = resolveChangePath(paths) ?? paths[0];
+    const opening = panel !== "changes";
     panel = "changes";
+    if (opening && !clearedCaller) stream.refreshChanges();
   }
 
   function openDetails(entry: Entry) {
@@ -509,7 +513,11 @@
         title="Changes"
         tooltip
         aria-pressed={panel === "changes"}
-        onclick={() => (panel = panel === "changes" ? undefined : "changes")}
+        onclick={() => {
+          const opening = panel !== "changes";
+          panel = opening ? "changes" : undefined;
+          if (opening) stream.refreshChanges();
+        }}
       >
         {#if net && (net.Added || net.Removed)}
           <span class="font-mono text-small font-medium tabular-nums max-sm:hidden">
