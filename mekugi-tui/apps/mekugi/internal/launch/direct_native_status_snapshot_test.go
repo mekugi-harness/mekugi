@@ -56,6 +56,7 @@ func TestUISnapshotNativeReadOnlyComposer(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-read-only-admission.txt", f.rows(admitted, width, height), width)
 
 	f.notify("turn/completed", `{"threadId":"thr-main","turn":{"id":"main-turn","status":"completed"}}`)
+	f.await(func(ev sessionapi.NativeEvent) bool { return !ev.Frame.Facts.Busy })
 	f.server.mu.Lock()
 	f.server.overrides["thread/resume"] = func(jsontext.Value) any {
 		return jsontext.Value(`{"thread":{"id":"thr-worker","extra":{"activity":"Checking the parser"},
