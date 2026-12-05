@@ -121,7 +121,7 @@ impl ThreadRequestProcessor {
         &self,
         params: RevertThreadParams,
         undo_scope: Option<(RewindScope, Vec<String>)>,
-    ) -> Result<(), JSONRPCErrorError> {
+    ) -> Result<bool, JSONRPCErrorError> {
         let undo = if let Some((scope, expected)) = undo_scope {
             let plan = self
                 .rewind_edits(
@@ -144,6 +144,7 @@ impl ThreadRequestProcessor {
         } else {
             None
         };
+        let undid_changes = undo.is_some();
         if let Err(error) = self.thread_store.revert_thread(params).await {
             let error = thread_store_mutation_error("revert", error);
             if let Some((store, undo_record, session_id)) = undo
@@ -157,7 +158,7 @@ impl ThreadRequestProcessor {
             }
             return Err(error);
         }
-        Ok(())
+        Ok(undid_changes)
     }
 
     pub(super) async fn idle_rewind_scope(

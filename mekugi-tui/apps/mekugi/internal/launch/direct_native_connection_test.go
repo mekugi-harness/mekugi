@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2615,4 +2616,155 @@ func TestDirectNativeEditWaitingStackKeepsImagesAndSkipsShell(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
+}
+
+func TestDirectNativeSavedDiffRefreshesOnlyOnDurableChanges(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "app-server.sock")
+	srv := startMockNativeAppServer(t, socket)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var catalogReads, countReads, receiptReads atomic.Int32
+	var secondFile atomic.Bool
+	receiptDone := make(chan struct{}, 4)
+
+	srv.overrides["thread/resume"] = func(jsontext.Value) any {
+		return map[string]any{"thread": map[string]any{"id": "thr-main", "cwd": "/tmp/ws"}}
+	}
+	srv.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		return map[string]any{"data": []map[string]any{
+			{"id": "thr-main", "cwd": "/tmp/ws"},
+			{"id": "thr-worker", "parentThreadId": "thr-main", "agentNickname": "worker", "cwd": "/tmp/ws"},
+		}}
+	}
+	srv.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var req struct {
+			CatalogOnly      bool     `json:"catalogOnly"`
+			CallerCountsOnly bool     `json:"callerCountsOnly"`
+			ReceiptItemIDs   []string `json:"receiptItemIds"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if req.CallerCountsOnly {
+			n := countReads.Add(1)
+			added := 1
+			if secondFile.Load() {
+				added = 5
+			}
+			return map[string]any{
+				"fileCount": int(n), "totalAdditions": added, "totalDeletions": 0,
+				"callers": []map[string]any{{"threadId": "thr-worker", "additions": added, "deletions": 0}},
+			}
+		}
+		if len(req.ReceiptItemIDs) > 0 {
+			receiptReads.Add(1)
+			select {
+			case receiptDone <- struct{}{}:
+			default:
+			}
+			return map[string]any{"workspace": "/tmp/ws", "changes": []any{}, "files": []any{}}
+		}
+		if req.CatalogOnly {
+			catalogReads.Add(1)
+		}
+		files := []map[string]any{{
+			"path": "a.go", "absolutePath": "/tmp/ws/a.go", "changeIds": []string{"c1"},
+			"status": "M", "scope": "workspace", "catalogState": map[string]string{"before": "h0", "after": "h1"},
+		}}
+		changes := []map[string]any{{
+			"changeId": "c1", "sequence": 1, "threadId": "thr-main", "sourceLabel": "Agent fs",
+			"workspace": "/tmp/ws", "paths": []string{"a.go"},
+		}}
+		if secondFile.Load() {
+			files = append(files, map[string]any{
+				"path": "b.go", "absolutePath": "/tmp/ws/b.go", "changeIds": []string{"c2"},
+				"status": "A", "scope": "workspace", "catalogState": map[string]string{"before": "", "after": "h2"},
+			})
+			changes = append(changes, map[string]any{
+				"changeId": "c2", "sequence": 2, "threadId": "thr-worker", "authorThreadId": "thr-worker",
+				"sourceLabel": "Agent fs", "workspace": "/tmp/ws", "paths": []string{"b.go"},
+			})
+		}
+		return map[string]any{"workspace": "/tmp/ws", "changes": changes, "files": files}
+	}
+
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "thr-main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	// Wait for initial attach to populate Saved Diff and roster counts.
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Review != nil && len(ev.Frame.Review.Files) == 1 && countReads.Load() >= 1
+	})
+	initCatalog := catalogReads.Load()
+	initCounts := countReads.Load()
+
+	notify := func(method string, params any) {
+		srv.send(t, map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+	}
+
+	// Read-only command completion + turn completion must not reread Saved Diff or roster counts.
+	notify("turn/started", map[string]any{
+		"threadId": "thr-main", "turn": map[string]any{"id": "turn-ro"},
+	})
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Facts.Busy
+	})
+	notify("item/completed", map[string]any{
+		"threadId": "thr-main", "turnId": "turn-ro",
+		"item": map[string]any{
+			"type": "commandExecution", "id": "cmd-pwd", "command": "pwd",
+			"cwd": "/tmp/ws", "status": "completed", "exitCode": 0,
+		},
+	})
+	notify("turn/completed", map[string]any{
+		"threadId": "thr-main", "turn": map[string]any{"id": "turn-ro", "status": "completed"},
+	})
+	// Unrelated family change notification must also be ignored.
+	notify("thread/changes/updated", map[string]any{
+		"rootThreadId": "thr-other", "threadId": "thr-other",
+	})
+	// Wait for both the per-item receipt read and turn completion to finish processing.
+	select {
+	case <-receiptDone:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for per-item receipt read")
+	}
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return !ev.Frame.Facts.Busy && ev.Frame.Main != nil && len(ev.Frame.Main.Entries) >= 1
+	})
+	// Synchronize with a round-trip RPC so any queued background refresh would have run.
+	var alive directThreadStartResponse
+	if err := conn.wire.Call(ctx, "thread/read", map[string]string{"threadId": "thr-main"}, &alive); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogReads.Load(); got != initCatalog {
+		t.Fatalf("read-only command/turn triggered Saved Diff refresh: got %d catalog reads, want %d", got, initCatalog)
+	}
+	if got := countReads.Load(); got != initCounts {
+		t.Fatalf("read-only command/turn triggered roster count refresh: got %d count reads, want %d", got, initCounts)
+	}
+	if receiptReads.Load() < 1 {
+		t.Fatalf("per-item receipt read should still run for completed commands")
+	}
+
+	// Durable child edit notification refreshes both Saved Diff (when viewing root) and roster counts.
+	secondFile.Store(true)
+	notify("thread/changes/updated", map[string]any{
+		"rootThreadId": "thr-main", "threadId": "thr-worker",
+	})
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Review != nil && len(ev.Frame.Review.Files) == 2 && countReads.Load() > initCounts
+	})
+	afterDurableCatalog := catalogReads.Load()
+	afterDurableCounts := countReads.Load()
+
+	// Rewind still refreshes both Saved Diff and roster counts.
+	secondFile.Store(false)
+	notify("thread/reverted", map[string]any{"threadId": "thr-main"})
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Review != nil && len(ev.Frame.Review.Files) == 1 &&
+			catalogReads.Load() > afterDurableCatalog && countReads.Load() > afterDurableCounts
+	})
 }

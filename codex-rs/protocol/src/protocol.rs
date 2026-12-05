@@ -1872,6 +1872,7 @@ pub enum EventMsg {
     RawResponseItem(RawResponseItemEvent),
     RawResponseCompleted(RawResponseCompletedEvent),
     SkillsUsed(SkillsUsedEvent),
+    ChangesUpdated(ChangesUpdatedEvent),
 
     /// In-process delivery from a private reviewer through its parent's subscription.
     #[serde(skip)]
@@ -2421,6 +2422,11 @@ pub struct RawResponseCompletedEvent {
 pub struct SkillsUsedEvent {
     pub thread_id: ThreadId,
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
+pub struct ChangesUpdatedEvent {
+    pub thread_id: ThreadId,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]

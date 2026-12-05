@@ -84,20 +84,35 @@ pub(super) async fn execute(
     };
     if let (Some(receipt), Some(evidence)) = (receipt, evidence) {
         let publication = tokio::task::spawn_blocking(move || receipt.publish(evidence)).await;
-        if let Err(message) = publication
+        match publication
             .map_err(|err| err.to_string())
             .and_then(|r| r.map_err(|err| err.to_string()))
         {
-            session
-                .send_event(
-                    &step.turn,
-                    codex_protocol::protocol::EventMsg::Warning(
-                        codex_protocol::protocol::WarningEvent {
-                            message: format!("Could not save filesystem evidence: {message}"),
-                        },
-                    ),
-                )
-                .await;
+            Ok(true) => {
+                session
+                    .send_event(
+                        &step.turn,
+                        codex_protocol::protocol::EventMsg::ChangesUpdated(
+                            codex_protocol::protocol::ChangesUpdatedEvent {
+                                thread_id: session.thread_id,
+                            },
+                        ),
+                    )
+                    .await;
+            }
+            Ok(false) => {}
+            Err(message) => {
+                session
+                    .send_event(
+                        &step.turn,
+                        codex_protocol::protocol::EventMsg::Warning(
+                            codex_protocol::protocol::WarningEvent {
+                                message: format!("Could not save filesystem evidence: {message}"),
+                            },
+                        ),
+                    )
+                    .await;
+            }
         }
     }
     match result? {

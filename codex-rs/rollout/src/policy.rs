@@ -251,6 +251,7 @@ fn persisted_event_msg(
         | EventMsg::PatchApplyUpdated(_)
         | EventMsg::CodeModeInputDelta(_)
         | EventMsg::TurnDiff(_)
+        | EventMsg::ChangesUpdated(_)
         | EventMsg::RealtimeConversationListVoicesResponse(_)
         | EventMsg::McpStartupUpdate(_)
         | EventMsg::McpStartupComplete(_)

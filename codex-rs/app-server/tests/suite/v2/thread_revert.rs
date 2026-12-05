@@ -2030,3 +2030,199 @@ async fn initialize_experimental(mcp: &mut TestAppServer) -> Result<()> {
     assert!(matches!(initialized, JSONRPCMessage::Response(_)));
     Ok(())
 }
+
+#[tokio::test]
+async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()> {
+    use codex_app_server_protocol::ThreadChangesUpdatedNotification;
+
+    skip_if_remote!(Ok(()), "uses the local executor and Git worktree");
+    let workspace = TempDir::new()?;
+    let root = workspace.path();
+    let init = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["init", "--quiet"])
+        .current_dir(root)
+        .output()?;
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    std::fs::write(root.join("README.md"), "hello\n")?;
+
+    let provider = responses::start_mock_server().await;
+    responses::mount_sse_sequence(
+        &provider,
+        vec![
+            responses::sse(vec![
+                responses::ev_custom_tool_call(
+                    "ro",
+                    "exec",
+                    r#"const text = await fs.readFile("README.md", "utf8");
+                       const out = await tools.exec_command({cmd: "pwd"});
+                       if (!text.includes("hello") || out.exit_code !== 0) throw Error("unexpected");"#,
+                ),
+                responses::ev_completed("ro-complete"),
+            ]),
+            responses::sse_completed("ro-turn-done"),
+            responses::sse(vec![
+                responses::ev_custom_tool_call(
+                    "edit",
+                    "exec",
+                    r#"await fs.writeFile("note.txt", "v1\n");
+                       const out = await tools.exec_command({cmd: "printf 'shell\\n' > shell.txt"});
+                       if (out.exit_code !== 0) throw Error("shell failed");"#,
+                ),
+                responses::ev_completed("edit-complete"),
+            ]),
+            responses::sse_completed("edit-turn-done"),
+        ],
+    )
+    .await;
+
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&provider.uri())
+        .enable_feature(Feature::CodeModeOnly)
+        .with_sandbox_mode("workspace-write")
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build()
+        .await?;
+    initialize_experimental(&mut app).await?;
+    let started: ThreadStartResponse = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(root.display().to_string()),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let thread_id = started.thread.id;
+
+    async fn collect_until_turn_completed(
+        app: &mut TestAppServer,
+    ) -> Result<(Vec<ThreadChangesUpdatedNotification>, String)> {
+        let mut updates = Vec::new();
+        loop {
+            let message = timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??;
+            let JSONRPCMessage::Notification(notification) = message else {
+                continue;
+            };
+            if notification.method == "thread/changes/updated" {
+                let update: ThreadChangesUpdatedNotification = serde_json::from_value(
+                    notification.params.expect("thread/changes/updated params"),
+                )?;
+                updates.push(update);
+            } else if notification.method == "turn/completed" {
+                let done: TurnCompletedNotification =
+                    serde_json::from_value(notification.params.expect("turn/completed params"))?;
+                return Ok((updates, done.turn.id));
+            }
+        }
+    }
+
+    // Turn 1: read-only fs.readFile + pwd emits no thread/changes/updated notifications.
+    app.clear_message_buffer();
+    let _: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread_id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Read README and run pwd".into(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+    let (ro_updates, _) = collect_until_turn_completed(&mut app).await?;
+    assert_eq!(ro_updates, Vec::new());
+
+    // User shell pwd also emits no thread/changes/updated notifications.
+    app.clear_message_buffer();
+    let _: ThreadShellCommandResponse = app
+        .request(|request_id| ClientRequest::ThreadShellCommand {
+            request_id,
+            params: ThreadShellCommandParams {
+                thread_id: thread_id.clone(),
+                command: "pwd".into(),
+                timeout_ms: None,
+            },
+        })
+        .await?;
+    let (shell_updates, _) = collect_until_turn_completed(&mut app).await?;
+    assert_eq!(shell_updates, Vec::new());
+
+    // Turn 2: fs.writeFile + GitShell edit each emit thread/changes/updated.
+    app.clear_message_buffer();
+    let _: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread_id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Write note.txt and shell.txt".into(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+    let (edit_updates, edit_turn_id) = collect_until_turn_completed(&mut app).await?;
+    let expected = ThreadChangesUpdatedNotification {
+        root_thread_id: thread_id.clone(),
+        thread_id: thread_id.clone(),
+    };
+    assert_eq!(edit_updates, vec![expected.clone(), expected.clone()]);
+
+    // Reverting the edited turn with workspace undo also emits thread/changes/updated.
+    let store = ChangeHistoryStore::open_existing(
+        &codex_protocol::shell_environment::session_tmp_path(
+            ThreadId::from_string(&thread_id)?.into(),
+        )
+        .join("change-history"),
+    )?;
+    let ids: Vec<_> = store
+        .list_entries()?
+        .into_iter()
+        .map(|entry| entry.id.to_string())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    app.clear_message_buffer();
+    let _: ThreadRevertResponse = app
+        .request(|request_id| ClientRequest::ThreadRevert {
+            request_id,
+            params: ThreadRevertParams {
+                thread_id: thread_id.clone(),
+                before_turn_id: edit_turn_id,
+                before_item_id: None,
+                expected_change_ids: Some(ids),
+            },
+        })
+        .await?;
+    let mut saw_reverted = false;
+    let mut saw_changes_updated = false;
+    while !(saw_reverted && saw_changes_updated) {
+        let message = timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??;
+        let JSONRPCMessage::Notification(notification) = message else {
+            continue;
+        };
+        if notification.method == "thread/reverted" {
+            let reverted: ThreadRevertedNotification =
+                serde_json::from_value(notification.params.expect("thread/reverted params"))?;
+            assert_eq!(reverted.thread_id, thread_id);
+            saw_reverted = true;
+        } else if notification.method == "thread/changes/updated" {
+            let updated: ThreadChangesUpdatedNotification = serde_json::from_value(
+                notification.params.expect("thread/changes/updated params"),
+            )?;
+            assert_eq!(updated, expected);
+            saw_changes_updated = true;
+        }
+    }
+    Ok(())
+}

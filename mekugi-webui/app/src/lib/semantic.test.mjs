@@ -2925,3 +2925,207 @@ test("activity rows use pending requests and native approval outcomes, including
   );
   await stream.close();
 });
+
+test("Saved Diff and roster counts skip read-only activity and refresh on thread/changes/updated", async () => {
+  const rootThread = {
+    id: "t-root",
+    name: "root",
+    cwd: "/repo",
+    status: { type: "idle" },
+    turns: [],
+  };
+  const workerThread = {
+    id: "t-worker",
+    parentThreadId: "t-root",
+    agentNickname: "worker",
+    cwd: "/repo",
+    status: { type: "idle" },
+    turns: [],
+  };
+  let fileVersion = 1;
+  let releaseBlockedReview;
+  let blockNextReview = false;
+  const makeReview = () => ({
+    workspace: "/repo",
+    fileCount: fileVersion,
+    totalAdditions: fileVersion * 2,
+    totalDeletions: 0,
+    changes: [
+      {
+        changeId: `c${fileVersion}`,
+        sequence: fileVersion,
+        threadId: "t-worker",
+        authorThreadId: "t-worker",
+        sourceLabel: "Agent fs",
+        paths: [`f${fileVersion}.ts`],
+      },
+    ],
+    files: [
+      {
+        path: `f${fileVersion}.ts`,
+        absolutePath: `/repo/f${fileVersion}.ts`,
+        changeIds: [`c${fileVersion}`],
+        status: "A",
+        unifiedDiff: "+line\n",
+        additions: fileVersion * 2,
+        deletions: 0,
+        scope: "workspace",
+      },
+    ],
+  });
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread: rootThread }),
+    "thread/subtree/list": () => ({ data: [rootThread, workerThread] }),
+    "thread/changes/read": (params) => {
+      if (params.callerCountsOnly) {
+        return {
+          fileCount: fileVersion,
+          totalAdditions: fileVersion * 2,
+          totalDeletions: 0,
+          callers: [{ threadId: "t-worker", additions: fileVersion * 2, deletions: 0 }],
+        };
+      }
+      if (params.receiptItemIds) {
+        return { workspace: "/repo", changes: [], files: [] };
+      }
+      if (blockNextReview) {
+        blockNextReview = false;
+        return new Promise((resolve) => {
+          releaseBlockedReview = () => resolve(makeReview());
+        });
+      }
+      return makeReview();
+    },
+  });
+
+  const reviewReads = () =>
+    machine.requests.filter(
+      (r) =>
+        r.method === "thread/changes/read" &&
+        !r.params.callerCountsOnly &&
+        !r.params.receiptItemIds,
+    ).length;
+  const countReads = () =>
+    machine.requests.filter((r) => r.method === "thread/changes/read" && r.params.callerCountsOnly)
+      .length;
+  const receiptReads = () =>
+    machine.requests.filter((r) => r.method === "thread/changes/read" && r.params.receiptItemIds)
+      .length;
+
+  const s = new Stream();
+  s.connect("t-root", machine);
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 1);
+  assert.equal(countReads(), 1);
+
+  // Read-only commands (including unknown commandAction and userShell) and turn/completed
+  // must not trigger Saved Diff or roster count refreshes, while per-item receipts still run.
+  machine.emitNotification({
+    method: "turn/started",
+    params: { threadId: "t-root", turn: { id: "turn-ro", status: "inProgress", items: [] } },
+  });
+  machine.emitNotification({
+    method: "item/completed",
+    params: {
+      threadId: "t-root",
+      turnId: "turn-ro",
+      item: {
+        type: "commandExecution",
+        id: "cmd-pwd",
+        command: "pwd",
+        cwd: "/repo",
+        source: "agent",
+        commandActions: [{ type: "unknown", command: "pwd" }],
+        status: "completed",
+        exitCode: 0,
+      },
+    },
+  });
+  machine.emitNotification({
+    method: "item/completed",
+    params: {
+      threadId: "t-root",
+      turnId: "turn-ro",
+      item: {
+        type: "commandExecution",
+        id: "cmd-user",
+        command: "pwd",
+        cwd: "/repo",
+        source: "userShell",
+        status: "completed",
+        exitCode: 0,
+      },
+    },
+  });
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: "t-root", turn: { id: "turn-ro", status: "completed", items: [] } },
+  });
+  await new Promise(setImmediate);
+  assert.equal(
+    reviewReads(),
+    1,
+    "read-only commands and turn/completed must not refresh Saved Diff",
+  );
+  assert.equal(
+    countReads(),
+    1,
+    "read-only commands and turn/completed must not refresh roster counts",
+  );
+  assert.equal(receiptReads(), 2, "per-item command receipts must still run");
+
+  // A burst of thread/changes/updated notifications coalesces into in-flight + one trailing read.
+  fileVersion = 2;
+  blockNextReview = true;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-worker" },
+  });
+  fileVersion = 3;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-worker" },
+  });
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-worker" },
+  });
+  assert.equal(reviewReads(), 2, "burst while in flight must not stack overlapping reads");
+  releaseBlockedReview();
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 3, "exactly one trailing read catches the coalesced burst");
+  assert.equal(s.review?.fileCount, 3);
+  assert.equal(
+    countReads(),
+    3,
+    "burst coalesces roster count reads into in-flight plus one trailing read",
+  );
+  assert.deepEqual(s.rosterLines["t-worker"], { Added: 6, Removed: 0 });
+
+  // Warm unselected stream defers refresh until re-selected.
+  s.setSelected(false);
+  fileVersion = 4;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-worker" },
+  });
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 3, "unselected stream must defer Saved Diff refresh");
+  s.setSelected(true);
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 4, "selecting the stream flushes the deferred Saved Diff refresh");
+  assert.equal(s.review?.fileCount, 4);
+
+  // Explicit refresh via refreshChanges(), thread/reverted, and reconnect still refreshes Saved Diff.
+  s.refreshChanges();
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 5, "refreshChanges must refresh Saved Diff");
+  machine.emitNotification({ method: "thread/reverted", params: { threadId: "t-root" } });
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 6, "thread/reverted must refresh Saved Diff");
+  machine.emitOpen();
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 7, "reconnect must refresh Saved Diff");
+  await s.close();
+});

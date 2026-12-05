@@ -1440,6 +1440,20 @@ pub(crate) async fn apply_bespoke_event_handling(
                 ))
                 .await;
         }
+        EventMsg::ChangesUpdated(changes) => {
+            let root = conversation.agent_root_id();
+            outgoing
+                .send_family_notification(
+                    root,
+                    ServerNotification::ThreadChangesUpdated(
+                        codex_app_server_protocol::ThreadChangesUpdatedNotification {
+                            root_thread_id: root.to_string(),
+                            thread_id: changes.thread_id.to_string(),
+                        },
+                    ),
+                )
+                .await;
+        }
         EventMsg::RawResponseCompleted(raw_response_completed_event) => {
             let notification = RawResponseCompletedNotification {
                 thread_id: conversation_id.to_string(),

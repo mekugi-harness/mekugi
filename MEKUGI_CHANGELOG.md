@@ -278,6 +278,9 @@ git diff rust-v0.173.0 HEAD
   page also returns `filePaths` for all files in that snapshot. An oversized
   individual patch returns metadata with a display-limit note.
   Oversized unpaged replies return an RPC error instead of closing the client.
+  `thread/changes/updated` notifies clients subscribed to any family member when
+  durable change history is written for a thread, instead of on read-only commands
+  or turns.
 - `thread/queue/shellCommand` places a standalone user-shell turn in queue
   order without submitting a model prompt.
   Existing queued prompts retain their stored format.

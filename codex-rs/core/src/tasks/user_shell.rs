@@ -227,9 +227,32 @@ pub(crate) async fn execute_user_shell_command(
         tx_event: session.get_tx_event(),
     });
 
+    let session_id = session.session_id();
+    let before_stamp =
+        tokio::task::spawn_blocking(move || crate::change_evidence::index_stamp(session_id))
+            .await
+            .ok()
+            .flatten();
+
     let exec_result = execute_env(exec_env, stdout_stream)
         .or_cancel(&cancellation_token)
         .await;
+
+    let after_stamp =
+        tokio::task::spawn_blocking(move || crate::change_evidence::index_stamp(session_id))
+            .await
+            .ok()
+            .flatten();
+    if after_stamp != before_stamp {
+        session
+            .send_event(
+                turn_context.as_ref(),
+                EventMsg::ChangesUpdated(codex_protocol::protocol::ChangesUpdatedEvent {
+                    thread_id: session.thread_id,
+                }),
+            )
+            .await;
+    }
 
     match exec_result {
         Err(CancelErr::Cancelled) => {

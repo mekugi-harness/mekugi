@@ -789,7 +789,7 @@ impl ThreadRequestProcessor {
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let (response, thread_id) = self
+        let (response, thread_id, changes_root) = self
             .thread_revert_response(
                 &request_id,
                 params,
@@ -800,9 +800,24 @@ impl ThreadRequestProcessor {
         self.outgoing.send_response(request_id, response).await;
         self.outgoing
             .send_server_notification(ServerNotification::ThreadReverted(
-                ThreadRevertedNotification { thread_id },
+                ThreadRevertedNotification {
+                    thread_id: thread_id.clone(),
+                },
             ))
             .await;
+        if let Some(root) = changes_root {
+            self.outgoing
+                .send_family_notification(
+                    root,
+                    ServerNotification::ThreadChangesUpdated(
+                        codex_app_server_protocol::ThreadChangesUpdatedNotification {
+                            root_thread_id: root.to_string(),
+                            thread_id,
+                        },
+                    ),
+                )
+                .await;
+        }
         Ok(None)
     }
 
@@ -2517,7 +2532,7 @@ impl ThreadRequestProcessor {
         params: ThreadRevertParams,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
-    ) -> Result<(ThreadRevertResponse, String), JSONRPCErrorError> {
+    ) -> Result<(ThreadRevertResponse, String, Option<ThreadId>), JSONRPCErrorError> {
         let _thread_list_state_permit = self.acquire_thread_list_state_permit().await?;
         let ThreadRevertParams {
             thread_id,
@@ -2724,6 +2739,7 @@ impl ThreadRequestProcessor {
                 }
             }
         }
+        let root_thread_id = thread.agent_root_id();
         let response = self
             .reload_paginated_thread(
                 request_id,
@@ -2739,8 +2755,12 @@ impl ThreadRequestProcessor {
                 revert.message, reload.message
             )));
         }
-        revert_result?;
-        Ok((response?, thread_id.to_string()))
+        let undid_changes = revert_result?;
+        Ok((
+            response?,
+            thread_id.to_string(),
+            undid_changes.then_some(root_thread_id),
+        ))
     }
 
     async fn reload_paginated_thread(

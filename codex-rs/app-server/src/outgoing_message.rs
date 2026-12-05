@@ -336,6 +336,16 @@ impl ThreadScopedOutgoingMessageSender {
         self.outgoing.send_server_notification(notification).await;
     }
 
+    pub(crate) async fn send_family_notification(
+        &self,
+        root: ThreadId,
+        notification: ServerNotification,
+    ) {
+        self.outgoing
+            .send_family_notification(root, notification)
+            .await;
+    }
+
     pub(crate) async fn resolve_server_request(&self, request_id: RequestId) {
         self.outgoing.cancel_request(&request_id).await;
         self.send_server_notification(ServerNotification::ServerRequestResolved(

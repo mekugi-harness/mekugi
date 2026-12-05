@@ -204,7 +204,7 @@ impl UnifiedExecProcess {
 
     pub(super) fn capture_shell_exit(
         &mut self,
-        interval: super::shell_evidence::ShellInterval,
+        watch: super::shell_evidence::ShellChangeWatch,
         tasks: &tokio_util::task::TaskTracker,
         context: &super::UnifiedExecContext,
     ) {
@@ -221,23 +221,40 @@ impl UnifiedExecProcess {
                 .await
                 .ok()
                 .and_then(|status| status.exit_code);
-            let result = tokio::task::spawn_blocking(move || interval.finish(exit_code)).await;
-            if let Err(err) = result
+            let result = tokio::task::spawn_blocking(move || watch.finish(exit_code)).await;
+            match result
                 .map_err(|err| err.to_string())
                 .and_then(|r| r.map_err(|err| err.to_string()))
             {
-                tracing::warn!(%err, "could not save shell evidence");
-                if let Some(session) = session.upgrade() {
-                    session
-                        .send_event(
-                            &turn,
-                            codex_protocol::protocol::EventMsg::Warning(
-                                codex_protocol::protocol::WarningEvent {
-                                    message: format!("Could not save shell evidence: {err}"),
-                                },
-                            ),
-                        )
-                        .await;
+                Ok(true) => {
+                    if let Some(session) = session.upgrade() {
+                        session
+                            .send_event(
+                                &turn,
+                                codex_protocol::protocol::EventMsg::ChangesUpdated(
+                                    codex_protocol::protocol::ChangesUpdatedEvent {
+                                        thread_id: session.thread_id,
+                                    },
+                                ),
+                            )
+                            .await;
+                    }
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::warn!(%err, "could not save shell evidence");
+                    if let Some(session) = session.upgrade() {
+                        session
+                            .send_event(
+                                &turn,
+                                codex_protocol::protocol::EventMsg::Warning(
+                                    codex_protocol::protocol::WarningEvent {
+                                        message: format!("Could not save shell evidence: {err}"),
+                                    },
+                                ),
+                            )
+                            .await;
+                    }
                 }
             }
         });
