@@ -54,10 +54,13 @@ use codex_change_history::ChangeRecord;
 use codex_change_history::ChangeSourceKind;
 use codex_change_history::FileSnapshot;
 use codex_features::Feature;
+use codex_models_manager::model_info::model_info_from_slug;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Settings;
+use codex_protocol::openai_models::ModelServiceTier;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::MultiAgentVersion;
@@ -72,6 +75,11 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::time::timeout;
+use wiremock::Mock;
+use wiremock::MockServer;
+use wiremock::ResponseTemplate;
+use wiremock::matchers::method;
+use wiremock::matchers::path;
 
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -1408,7 +1416,22 @@ async fn thread_revert_preserves_fork_cutoff_after_cold_resume() -> Result<()> {
 
 #[tokio::test]
 async fn thread_revert_replaces_paginated_history_before_turn() -> Result<()> {
-    let server = responses::start_mock_server().await;
+    let server = MockServer::start().await;
+    let mut model = model_info_from_slug("gpt-5.5");
+    model.service_tiers.push(ModelServiceTier {
+        id: "priority".to_string(),
+        name: "Priority".to_string(),
+        description: "Priority processing".to_string(),
+    });
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(
+            ResponseTemplate::new(/*s*/ 200).set_body_json(ModelsResponse {
+                models: vec![model],
+            }),
+        )
+        .mount(&server)
+        .await;
     let response_mock =
         responses::mount_sse_sequence(&server, vec![responses::sse_completed("done"); 3]).await;
     let codex_home = TempDir::new()?;
