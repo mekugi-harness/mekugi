@@ -7,7 +7,8 @@
  */
 export type ThreadChangesReadParams = { threadId: string,
 /**
- * Include non-ephemeral changes outside the workspace root (default false for Saved Diff).
+ * Include non-ephemeral changes outside the workspace root.
+ * Defaults to true for patch reads and false for catalog and receipt reads.
  */
 includeExternal?: boolean,
 /**
@@ -23,12 +24,13 @@ callerThreadId?: string | null,
  */
 itemId?: string | null,
 /**
- * Read per-capture file metadata (no patch text) for these command items
+ * Read per-capture file metadata (no patch text) for these edit or command items
  * in the selected thread only. External and ephemeral files require opt-in.
  */
 receiptItemIds?: Array<string> | null,
 /**
- * Return just per-author workspace line counts, without patch text or paths.
+ * Return workspace totals and per-author counts for the selected scopes,
+ * without patch text or paths.
  */
 callerCountsOnly?: boolean,
 /**

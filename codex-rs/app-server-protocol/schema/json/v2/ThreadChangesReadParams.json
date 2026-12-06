@@ -3,7 +3,7 @@
   "description": "Request composed saved changes from the native change-history store for a thread.",
   "properties": {
     "callerCountsOnly": {
-      "description": "Return just per-author workspace line counts, without patch text or paths.",
+      "description": "Return workspace totals and per-author counts for the selected scopes, without patch text or paths.",
       "type": "boolean"
     },
     "callerThreadId": {
@@ -31,7 +31,7 @@
       ]
     },
     "includeExternal": {
-      "description": "Include non-ephemeral changes outside the workspace root (default false for Saved Diff).",
+      "description": "Include non-ephemeral changes outside the workspace root. Defaults to true for patch reads and false for catalog and receipt reads.",
       "type": [
         "boolean",
         "null"
@@ -68,7 +68,7 @@
       "type": "boolean"
     },
     "receiptItemIds": {
-      "description": "Read per-capture file metadata (no patch text) for these command items in the selected thread only. External and ephemeral files require opt-in.",
+      "description": "Read per-capture file metadata (no patch text) for these edit or command items in the selected thread only. External and ephemeral files require opt-in.",
       "items": {
         "type": "string"
       },
