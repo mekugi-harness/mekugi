@@ -7,6 +7,11 @@
  */
 export type GetAccountRateLimitsParams = {
 /**
+ * Scope the read to a loaded thread's provider and credentials. Non-Codex routes return
+ * an empty snapshot. Omit this field for an account-wide read.
+ */
+threadId?: string | null,
+/**
  * The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users,
  * allow the backend to record experiment exposure after ordinary usage is blocked.
  */

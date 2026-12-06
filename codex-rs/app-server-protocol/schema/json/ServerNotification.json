@@ -43,6 +43,13 @@
       "properties": {
         "rateLimits": {
           "$ref": "#/definitions/RateLimitSnapshot"
+        },
+        "threadId": {
+          "description": "Thread whose provider reported this snapshot.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

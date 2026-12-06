@@ -19,6 +19,13 @@
         "supportsLunaReserve": {
           "description": "The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users, allow the backend to record experiment exposure after ordinary usage is blocked.",
           "type": "boolean"
+        },
+        "threadId": {
+          "description": "Scope the read to a loaded thread's provider and credentials. Non-Codex routes return an empty snapshot. Omit this field for an account-wide read.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
