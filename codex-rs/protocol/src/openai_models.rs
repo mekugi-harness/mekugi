@@ -307,8 +307,16 @@ pub struct ModelPreset {
 #[strum(serialize_all = "lowercase")]
 pub enum ModelVisibility {
     List,
+    /// Visible in the picker, but discovered without metadata for a default.
+    ListWithoutDefault,
     Hide,
     None,
+}
+
+impl ModelVisibility {
+    pub fn is_listed(self) -> bool {
+        matches!(self, Self::List | Self::ListWithoutDefault)
+    }
 }
 
 /// Shell execution capability for a model.
@@ -1114,7 +1122,7 @@ impl From<ModelInfo> for ModelPreset {
                 migration_markdown: Some(upgrade.migration_markdown.clone()),
                 retirement_at: upgrade.retirement_at,
             }),
-            show_in_picker: info.visibility == ModelVisibility::List,
+            show_in_picker: info.visibility.is_listed(),
             multi_agent_version: info.multi_agent_version,
             availability_nux: info.availability_nux,
             supported_in_api: info.supported_in_api,

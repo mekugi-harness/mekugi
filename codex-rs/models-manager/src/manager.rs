@@ -284,6 +284,9 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
 
     /// Build picker-ready presets from the active catalog snapshot.
     fn build_available_models(&self, mut remote_models: Vec<ModelInfo>) -> Vec<ModelPreset> {
+        let requires_explicit_model = remote_models
+            .iter()
+            .any(|model| model.visibility == ModelVisibility::ListWithoutDefault);
         remote_models.sort_by_key(|model| model.priority);
 
         let mut presets: Vec<ModelPreset> = remote_models.into_iter().map(Into::into).collect();
@@ -292,7 +295,9 @@ pub trait ModelsManager: fmt::Debug + Send + Sync {
             .is_some_and(AuthManager::current_auth_uses_codex_backend);
         presets = ModelPreset::filter_by_auth(presets, uses_codex_backend);
 
-        ModelPreset::mark_default_by_picker_visibility(&mut presets);
+        if !requires_explicit_model {
+            ModelPreset::mark_default_by_picker_visibility(&mut presets);
+        }
 
         presets
     }
@@ -1029,7 +1034,7 @@ impl OpenAiModelsManager {
         let remote_only = entry
             .models
             .iter()
-            .any(|model| model.visibility == ModelVisibility::List)
+            .any(|model| model.visibility.is_listed())
             && (self.supports_api_key_discovery()
                 || self.auth_manager.as_ref().is_some_and(|auth_manager| {
                     auth_manager
@@ -1217,7 +1222,6 @@ fn default_model_from_available(available: Vec<ModelPreset>) -> String {
     available
         .iter()
         .find(|model| model.is_default)
-        .or_else(|| available.first())
         .map(|model| model.model.clone())
         .unwrap_or_default()
 }

@@ -102,6 +102,7 @@ async (page) => {
     ],
   };
   const family = [thread, ...descendants];
+  const startupModels = [];
   await page.routeWebSocket("**/api/control", (socket) => {
     socket.onMessage((raw) => {
       const { id, method, params } = JSON.parse(raw);
@@ -120,7 +121,14 @@ async (page) => {
         case "model/list":
           send({ data: params.threadId === thread.id
             ? [{ id: "custom/vendor-model", displayName: "Vendor model" }]
-            : [{ id: "gpt-test", displayName: "GPT fixture" }] });
+            : [{ id: "gpt-test", displayName: "GPT fixture", isDefault: false }] });
+          break;
+        case "thread/start":
+          startupModels.push(params.model);
+          socket.send(JSON.stringify({
+            jsonrpc: "2.0", id,
+            error: { code: -32600, message: "No default model is available." },
+          }));
           break;
         case "thread/subtree/list":
           send({ data: family });
@@ -151,6 +159,19 @@ async (page) => {
   await page.getByLabel("Access token").fill("a".repeat(64));
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const sidebar = page.getByRole("navigation", { name: "Threads" });
+  await sidebar.getByRole("button", { name: "New thread", exact: true }).click();
+  await page.getByLabel("First message").fill("Keep this draft until the model is selected.");
+  const start = page.getByRole("button", { name: "Start thread", exact: true });
+  const noDefault = page.getByText("No default model is available.", { exact: true });
+  await start.click();
+  await noDefault.waitFor();
+  await page.getByTitle("Model", { exact: true }).click();
+  await page.getByRole("option", { name: "GPT fixture", exact: true }).click();
+  await start.click();
+  await noDefault.waitFor();
+  if (JSON.stringify(startupModels) !== JSON.stringify([null, "gpt-test"])) {
+    throw new Error(`Unexpected models selected at startup: ${JSON.stringify(startupModels)}`);
+  }
   await sidebar.getByRole("link", { name: thread.name }).click();
   await page.getByTitle("Model", { exact: true }).click();
   await page.getByRole("option", { name: "Vendor model", exact: true }).waitFor();

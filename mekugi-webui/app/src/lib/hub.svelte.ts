@@ -641,7 +641,7 @@ class Hub {
       const models = response.data ?? [];
       const visible = models.filter((m) => !m.hidden);
       const list = visible.length ? visible : models;
-      const defaultEntry = list.find((m) => m.isDefault) ?? list[0];
+      const defaultEntry = list.find((m) => m.isDefault);
       return {
         models: list,
         defaultModel: defaultEntry ? defaultEntry.id || defaultEntry.model : "",

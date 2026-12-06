@@ -665,7 +665,8 @@ impl Session {
             .await;
         if model.trim().is_empty() {
             return Err(CodexErr::InvalidRequest(
-                "No models are available. Set `model` explicitly or check your model catalog configuration.".to_string(),
+                "No default model is available. Choose a model or set `model` explicitly."
+                    .to_string(),
             ));
         }
         let model_info = models_manager

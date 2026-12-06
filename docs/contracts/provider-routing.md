@@ -22,8 +22,9 @@
 - **Catalogs, tiers, and errors**: Custom routes keep upstream model IDs
   unchanged and leave unknown prices unknown. The model picker uses the
   selected provider's catalog (an explicit catalog URL or the provider's
-  `/models` endpoint) without substituting the bundled OpenAI catalog. Unknown
-  model IDs need no OpenAI login. Service-tier choices scope by thread and
+  `/models` endpoint) without substituting the bundled OpenAI catalog. A
+  catalog listing only IDs requires an explicit model to start a session.
+  Unknown model IDs need no OpenAI login. Service-tier choices scope by thread and
   exact model (`fast` maps to `priority`). Provider status and errors are
   preserved. Sanitized metrics exclude credentials and raw error text.
 - **Codex account quotas**: Thread-scoped quota reads and live updates apply

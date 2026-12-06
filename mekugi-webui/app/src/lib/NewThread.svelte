@@ -344,6 +344,7 @@
           <Picker
             class="max-sm:flex-1"
             label="Model"
+            text={model ? undefined : "Model"}
             bind:value={model}
             groups={models.length
               ? [

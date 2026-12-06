@@ -39,10 +39,13 @@ pub(crate) fn identity(
     if let Some(catalog_url) = &provider_info.model_catalog_url {
         field(b"model_catalog_url");
         field(catalog_url.as_bytes());
+        if !provider_info.is_openai() {
+            field(b"explicit-provider-catalog-v2");
+        }
     } else if uses_implicit_provider_catalog(provider_info) {
-        // Older snapshots could contain bundled rows merged into this provider's models.
-        field(b"implicit-provider-catalog");
+        field(b"implicit-provider-catalog-v2");
     }
+    // The provider catalog versions exclude cached ID lists that marked rows as defaults.
     let mut query: Vec<_> = api_provider.query_params.iter().flatten().collect();
     query.sort();
     field(&(query.len() as u64).to_le_bytes());

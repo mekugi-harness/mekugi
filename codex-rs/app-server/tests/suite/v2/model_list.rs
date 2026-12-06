@@ -182,8 +182,12 @@ requires_openai_auth = true
     Ok(())
 }
 
+#[test_case(&["default/vendor-model"]; "singleton catalog")]
+#[test_case(&["embedding-only", "default/vendor-model"]; "mixed catalog")]
 #[tokio::test]
-async fn lists_the_admitted_provider_catalog_without_using_the_global_login() -> Result<()> {
+async fn lists_the_admitted_provider_catalog_without_using_the_global_login(
+    default_ids: &[&str],
+) -> Result<()> {
     let remote = MockServer::start().await;
     let uri = remote.uri();
     Mock::given(method("GET"))
@@ -201,11 +205,15 @@ async fn lists_the_admitted_provider_catalog_without_using_the_global_login() ->
         .expect(1..)
         .mount(&remote)
         .await;
+    let default_data = default_ids
+        .iter()
+        .map(|id| json!({ "id": id }))
+        .collect::<Vec<_>>();
     Mock::given(method("GET"))
         .and(path("/default/v1/models"))
         .and(header("authorization", "Bearer test-key"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "object": "list", "data": [{"id": "default/vendor-model", "object": "model"}],
+            "object": "list", "data": default_data,
         })))
         .expect(1..)
         .mount(&remote)
@@ -216,7 +224,6 @@ async fn lists_the_admitted_provider_catalog_without_using_the_global_login() ->
         home.path().join("config.toml"),
         format!(
             r#"
-model = "default/vendor-model"
 openai_base_url = "{uri}/default/v1"
 "#
         ),
@@ -259,9 +266,10 @@ requires_openai_auth = false
         })
         .await?;
     let started: ThreadStartResponse = app.read_response(id).await?;
-    for (thread_id, slug) in [
-        (Some(started.thread.id), "custom/vendor-model"),
-        (None, "default/vendor-model"),
+    assert_eq!(started.model, "custom/vendor-model");
+    for (thread_id, expected_ids) in [
+        (Some(started.thread.id), &["custom/vendor-model"][..]),
+        (None, default_ids),
     ] {
         let response: ModelListResponse = app
             .request(|request_id| ClientRequest::ModelList {
@@ -277,11 +285,39 @@ requires_openai_auth = false
             response
                 .data
                 .iter()
-                .map(|model| model.id.as_str())
+                .map(|model| (model.id.as_str(), model.hidden, model.is_default))
                 .collect::<Vec<_>>(),
-            [slug]
+            expected_ids
+                .iter()
+                .map(|id| (*id, false, false))
+                .collect::<Vec<_>>()
         );
     }
+
+    let params = ThreadStartParams {
+        cwd: Some(home.path().display().to_string()),
+        ephemeral: Some(true),
+        ..Default::default()
+    };
+    let id = app.send_thread_start_request(params.clone()).await?;
+    let error = app
+        .read_stream_until_error_message(RequestId::Integer(id))
+        .await?;
+    assert!(
+        error
+            .error
+            .message
+            .contains("No default model is available"),
+        "{error:?}"
+    );
+    let id = app
+        .send_thread_start_request(ThreadStartParams {
+            model: Some("default/vendor-model".into()),
+            ..params
+        })
+        .await?;
+    let started: ThreadStartResponse = app.read_response(id).await?;
+    assert_eq!(started.model, "default/vendor-model");
     Ok(())
 }
 

@@ -439,7 +439,7 @@ fn decode_provider_catalog(body: &[u8]) -> Result<Vec<ModelInfo>, codex_api::Api
         ProviderCatalog::OpenAi { data } => data
             .into_iter()
             .map(|entry| ModelInfo {
-                visibility: ModelVisibility::List,
+                visibility: ModelVisibility::ListWithoutDefault,
                 ..model_info_from_slug(&entry.id)
             })
             .collect(),

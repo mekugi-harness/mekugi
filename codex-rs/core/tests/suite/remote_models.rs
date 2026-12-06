@@ -1769,7 +1769,7 @@ async fn empty_model_catalog_requires_explicit_model(configured_model: Option<&s
         let error = result.err().expect("startup requires a model");
         assert_eq!(
             error.to_string(),
-            "No models are available. Set `model` explicitly or check your model catalog configuration."
+            "No default model is available. Choose a model or set `model` explicitly."
         );
     }
     Ok(())
