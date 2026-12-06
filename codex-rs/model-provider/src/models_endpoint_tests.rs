@@ -76,14 +76,14 @@ async fn api_key_discovery_respects_provider_routing() {
             "test-api-key",
             "OpenAI",
             Some("https://example.com/codex"),
-            None,
+            Some("https://example.com/codex/models"),
             "https://example.com/codex",
         ),
         (
             "test-api-key",
             "Azure",
             Some("https://example.openai.azure.com/openai/v1"),
-            None,
+            Some("https://example.openai.azure.com/openai/v1/models"),
             "https://example.openai.azure.com/openai/v1",
         ),
         (
@@ -104,7 +104,7 @@ async fn api_key_discovery_respects_provider_routing() {
             "sk-proj-fedramp-synthetic-test-key",
             "OpenAI",
             Some("https://example.com/codex"),
-            None,
+            Some("https://example.com/codex/models"),
             "https://example.com/codex",
         ),
         (
@@ -610,7 +610,7 @@ async fn explicit_catalog_requires_unique_nonempty_slugs() {
 }
 
 #[tokio::test]
-async fn explicit_catalog_rejects_redirects_without_forwarding_provider_credentials() {
+async fn provider_catalog_rejects_redirects_without_forwarding_provider_credentials() {
     let server = MockServer::start().await;
     let destination = MockServer::start().await;
     Mock::given(method("GET"))
@@ -620,29 +620,30 @@ async fn explicit_catalog_rejects_redirects_without_forwarding_provider_credenti
                 .insert_header("location", format!("{}/codex/models", destination.uri()))
                 .set_body_string("catalog-secret"),
         )
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
-    let endpoint = OpenAiModelsEndpoint::new(
-        ModelProviderInfo {
-            base_url: Some(server.uri()),
-            model_catalog_url: Some(
-                format!("{}/codex/models?token=catalog-secret", server.uri()).into(),
-            ),
-            experimental_bearer_token: Some("provider-key".into()),
-            ..ModelProviderInfo::default()
-        },
-        /*auth_manager*/ None,
-        /*gateway_auth_manager*/ None,
-    );
-    let error = endpoint
-        .list_models(
-            "1.2.3",
-            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        )
-        .await
-        .expect_err("redirect should be rejected");
-    assert!(!error.to_string().contains("catalog-secret"));
-    assert!(!format!("{error:?}").contains("catalog-secret"));
+    for explicit in [false, true] {
+        let endpoint = OpenAiModelsEndpoint::new(
+            ModelProviderInfo {
+                base_url: Some(format!("{}/codex", server.uri())),
+                model_catalog_url: explicit
+                    .then(|| format!("{}/codex/models?token=catalog-secret", server.uri()).into()),
+                experimental_bearer_token: Some("provider-key".into()),
+                ..ModelProviderInfo::default()
+            },
+            /*auth_manager*/ None,
+            /*gateway_auth_manager*/ None,
+        );
+        let error = endpoint
+            .list_models(
+                "1.2.3",
+                HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+            )
+            .await
+            .expect_err("redirect should be rejected");
+        assert!(!error.to_string().contains("catalog-secret"));
+        assert!(!format!("{error:?}").contains("catalog-secret"));
+    }
     assert_eq!(destination.received_requests().await.unwrap().len(), 0);
 }

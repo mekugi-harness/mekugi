@@ -142,6 +142,8 @@ git diff rust-v0.173.0 HEAD
   requires an endpoint, cannot redirect inference or catalog requests, and has
   no built-in price. Native exchange measurements feed launch-wide diagnostics
   without retaining prompts, tool input, or response text in the private log.
+  Model discovery on custom or overridden routes uses the provider catalog,
+  including OpenAI-compatible ID lists, without substituting bundled GPT models.
 - When session naming is enabled, new persistent Main threads can receive a
   native title from a one-shot, untooled request carrying `thread_title` turn
   metadata (`gpt-6-luna` on built-in OpenAI, skipping local spend/budget

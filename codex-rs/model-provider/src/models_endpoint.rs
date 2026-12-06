@@ -16,6 +16,7 @@ use codex_api::map_api_error;
 use codex_features::RuntimeAuthMode;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
+use codex_http_client::is_openai_api_url;
 use codex_login::AuthEnvTelemetry;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
@@ -29,13 +30,18 @@ use codex_models_manager::ModelCatalogOriginator;
 use codex_models_manager::manager::ModelsEndpointClient;
 use codex_models_manager::manager::ModelsEndpointFuture;
 use codex_models_manager::manager::ModelsEndpointResponse;
+use codex_models_manager::model_info::model_info_from_slug;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CoreResult;
+use codex_protocol::openai_models::ModelInfo;
+use codex_protocol::openai_models::ModelVisibility;
+use codex_protocol::openai_models::ModelsResponse;
 use codex_response_debug_context::extract_response_debug_context;
 use codex_response_debug_context::telemetry_transport_error_message;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use http::HeaderMap;
+use serde::Deserialize;
 use tokio::time::timeout;
 
 use crate::auth::agent_identity_telemetry;
@@ -67,6 +73,17 @@ fn supports_gateway_catalog(info: &ModelProviderInfo) -> bool {
     }
 }
 
+/// Whether the provider's inference base URL is also the base URL for its own catalog.
+pub(crate) fn uses_implicit_provider_catalog(info: &ModelProviderInfo) -> bool {
+    info.model_catalog_url.is_none()
+        && info.gateway_oauth.is_none()
+        && info.base_url.as_deref().is_some_and(|url| {
+            !info.requires_openai_auth
+                || !info.supports_codex_backend_routes()
+                || !is_openai_api_url(url)
+        })
+}
+
 /// Provider-owned OpenAI-compatible `/models` endpoint.
 #[derive(Debug)]
 pub(crate) struct OpenAiModelsEndpoint {
@@ -90,6 +107,7 @@ impl OpenAiModelsEndpoint {
             *manager = manager.without_interactive_login();
         }
         let redirect_policy = if provider_info.model_catalog_url.is_some()
+            || uses_implicit_provider_catalog(&provider_info)
             || provider_info
                 .gateway_oauth
                 .as_ref()
@@ -99,6 +117,11 @@ impl OpenAiModelsEndpoint {
         } else {
             ClientRedirectPolicy::Default
         };
+        let auth_manager = auth_manager.filter(|_| {
+            provider_info.requires_openai_auth
+                || provider_info.has_command_auth()
+                || provider_info.gateway_oauth.is_some()
+        });
         Self {
             runtime_auth: None,
             provider_info,
@@ -113,7 +136,7 @@ impl OpenAiModelsEndpoint {
         mut self,
         runtime_auth: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
     ) -> Self {
-        self.runtime_auth = runtime_auth;
+        self.runtime_auth = runtime_auth.filter(|_| self.provider_info.requires_openai_auth);
         self
     }
 
@@ -225,8 +248,10 @@ impl OpenAiModelsEndpoint {
         } else {
             None
         };
+        let implicit_catalog = uses_implicit_provider_catalog(&self.provider_info);
+        let provider_catalog = implicit_catalog || self.provider_info.model_catalog_url.is_some();
         let request_telemetry: Arc<dyn RequestTelemetry> = Arc::new(ModelsRequestTelemetry {
-            include_response_debug: self.provider_info.model_catalog_url.is_none(),
+            include_response_debug: !provider_catalog,
             auth_mode: auth_mode.map(|mode| TelemetryAuthMode::from(mode).to_string()),
             auth_header_attached: auth_telemetry.attached,
             auth_header_name: auth_telemetry.name,
@@ -240,31 +265,48 @@ impl OpenAiModelsEndpoint {
                 .await?;
             let client = ModelsClient::new(transport, api_provider, api_auth)
                 .with_telemetry(Some(request_telemetry));
-            client
-                .list_models(
-                    request_url,
-                    HeaderMap::new(),
-                    /*response_body_limit_bytes*/ None,
-                )
-                .await
-                .map_err(|mut error| {
-                    if self.provider_info.model_catalog_url.is_some()
-                        && let codex_api::ApiError::Transport(TransportError::Http {
-                            url,
-                            headers,
-                            body,
-                            ..
-                        }) = &mut error
-                    {
-                        // Provider diagnostics may echo URL credentials or other secrets.
-                        *url = None;
-                        *headers = None;
-                        *body = None;
-                    }
-                    map_api_error(error)
-                })
+            let response = if implicit_catalog
+                || (self.provider_info.model_catalog_url.is_some()
+                    && !self.provider_info.is_openai())
+            {
+                match client
+                    .list_models_raw(
+                        request_url,
+                        HeaderMap::new(),
+                        /*response_body_limit_bytes*/ None,
+                    )
+                    .await
+                {
+                    Ok((body, etag)) => decode_provider_catalog(&body).map(|models| (models, etag)),
+                    Err(error) => Err(error),
+                }
+            } else {
+                client
+                    .list_models(
+                        request_url,
+                        HeaderMap::new(),
+                        /*response_body_limit_bytes*/ None,
+                    )
+                    .await
+            };
+            response.map_err(|mut error| {
+                if provider_catalog
+                    && let codex_api::ApiError::Transport(TransportError::Http {
+                        url,
+                        headers,
+                        body,
+                        ..
+                    }) = &mut error
+                {
+                    // Provider diagnostics may echo URL credentials or other secrets.
+                    *url = None;
+                    *headers = None;
+                    *body = None;
+                }
+                map_api_error(error)
+            })
         }?;
-        if self.provider_info.model_catalog_url.is_some() {
+        if provider_catalog {
             let mut slugs = HashSet::new();
             if models
                 .iter()
@@ -312,8 +354,15 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
         }))
     }
 
+    fn supports_provider_catalog(&self) -> bool {
+        uses_implicit_provider_catalog(&self.provider_info)
+            || (self.provider_info.gateway_oauth.is_none()
+                && self.provider_info.model_catalog_url.is_some())
+    }
+
     fn supports_api_key_models(&self) -> bool {
         self.provider_info.model_catalog_url.is_some()
+            || uses_implicit_provider_catalog(&self.provider_info)
             || (self.provider_info.is_openai() && self.provider_info.base_url.is_none())
     }
 
@@ -329,7 +378,7 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
     fn uses_api_key_auth(&self, login: Option<codex_protocol::auth::AuthMode>) -> bool {
         self.has_provider_api_key()
             || (login == Some(codex_protocol::auth::AuthMode::ApiKey)
-                && (!self.supports_gateway_catalog() || self.provider_info.requires_openai_auth))
+                && self.provider_info.requires_openai_auth)
     }
 
     fn identity(&self) -> Option<String> {
@@ -367,6 +416,34 @@ impl ModelsEndpointClient for OpenAiModelsEndpoint {
             http_client_factory,
         ))
     }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ProviderCatalog {
+    Codex(ModelsResponse),
+    OpenAi { data: Vec<ProviderCatalogModel> },
+}
+
+#[derive(Deserialize)]
+struct ProviderCatalogModel {
+    id: String,
+}
+
+fn decode_provider_catalog(body: &[u8]) -> Result<Vec<ModelInfo>, codex_api::ApiError> {
+    let catalog = serde_json::from_slice::<ProviderCatalog>(body).map_err(|_| {
+        codex_api::ApiError::Stream("failed to decode provider model catalog".into())
+    })?;
+    Ok(match catalog {
+        ProviderCatalog::Codex(catalog) => catalog.models,
+        ProviderCatalog::OpenAi { data } => data
+            .into_iter()
+            .map(|entry| ModelInfo {
+                visibility: ModelVisibility::List,
+                ..model_info_from_slug(&entry.id)
+            })
+            .collect(),
+    })
 }
 
 type ModelsTransportFuture<'a> =

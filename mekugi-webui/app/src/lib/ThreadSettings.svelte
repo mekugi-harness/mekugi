@@ -16,7 +16,7 @@
     $props();
   const stream = $derived(streams.current);
   let busy = $state(false);
-  let threadModels = $state.raw<Model[] | undefined>();
+  let threadModels = $state.raw<Model[]>([]);
   let profiles = $state.raw<PermissionProfileListResponse["data"]>([]);
   let updateError = $state<string>();
   let profileError = $state<string>();
@@ -32,7 +32,7 @@
     void catalogWorkspace;
     if (loadedKey !== key) {
       loadedKey = key;
-      threadModels = undefined;
+      threadModels = [];
       profiles = [];
       updateError = undefined;
     }
@@ -45,8 +45,7 @@
         if (!signal.aborted) threadModels = res.data ?? [];
       })
       .catch(() => {
-        // Fall back to the existing machine catalog on a thread-catalog failure.
-        if (!signal.aborted && !target.models.length) void target.refreshModels();
+        // Keep results for this thread if a refresh fails.
       });
     void target
       .request<PermissionProfileListResponse>("permissionProfile/list", { threadId }, { signal })
@@ -60,14 +59,13 @@
   });
 
   const session = $derived(stream.session);
-  const models = $derived(threadModels ?? stream.machine?.models ?? []);
   const currentModel = $derived(session?.model ?? "");
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
   const currentProfile = $derived(session?.permissionProfile ?? "");
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   const selectedModel = $derived(
-    models.find((m) => m.id === currentModel || m.model === currentModel),
+    threadModels.find((m) => m.id === currentModel || m.model === currentModel),
   );
   const efforts = $derived(
     selectedModel?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
@@ -92,7 +90,7 @@
 </script>
 
 {#if session}
-  {#if models.length}
+  {#if threadModels.length}
     <Picker
       label="Model"
       class="max-w-36"
@@ -101,7 +99,7 @@
       text={selectedModel?.displayName || currentModel || "Model"}
       groups={[
         {
-          choices: models
+          choices: threadModels
             .filter((m) => !m.hidden)
             .map((m) => ({ value: m.id || m.model, label: m.displayName || m.model || m.id })),
         },

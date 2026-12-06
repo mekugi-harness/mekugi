@@ -115,7 +115,12 @@ async (page) => {
           send({ data: params.archived || params.parentThreadId ? [] : [thread] });
           break;
         case "thread/resume":
-          send({ thread, initialTurnsPage: { data: [turn] } });
+          send({ thread, model: "custom/vendor-model", initialTurnsPage: { data: [turn] } });
+          break;
+        case "model/list":
+          send({ data: params.threadId === thread.id
+            ? [{ id: "custom/vendor-model", displayName: "Vendor model" }]
+            : [{ id: "gpt-test", displayName: "GPT fixture" }] });
           break;
         case "thread/subtree/list":
           send({ data: family });
@@ -147,6 +152,12 @@ async (page) => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   const sidebar = page.getByRole("navigation", { name: "Threads" });
   await sidebar.getByRole("link", { name: thread.name }).click();
+  await page.getByTitle("Model", { exact: true }).click();
+  await page.getByRole("option", { name: "Vendor model", exact: true }).waitFor();
+  if (await page.getByRole("option", { name: "GPT fixture", exact: true }).count()) {
+    throw new Error("The composer picker showed the machine's default catalog");
+  }
+  await page.keyboard.press("Escape");
 
   const reply = page.locator(".prose").filter({
     has: page.getByRole("heading", { name: "Delivery notes" }),

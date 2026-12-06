@@ -125,7 +125,6 @@ export class Machine {
   connection = $state<Connection>("connecting");
   error = $state<string | undefined>();
   info = $state.raw<InitializeResponse | undefined>();
-  models = $state.raw<Model[]>([]);
   #connector: Connector;
   #token: string;
   #stop?: () => void;
@@ -418,17 +417,6 @@ export class Machine {
     }
   }
 
-  async refreshModels(): Promise<void> {
-    try {
-      const response = await this.request<ModelListResponse>("model/list", {
-        includeHidden: false,
-      });
-      this.models = response.data ?? [];
-    } catch {
-      // Model catalog refresh is optional.
-    }
-  }
-
   start(): void {
     this.#threadRefresh?.controller.abort();
     this.#stop?.();
@@ -651,7 +639,6 @@ class Hub {
         includeHidden: false,
       });
       const models = response.data ?? [];
-      machine.models = models;
       const visible = models.filter((m) => !m.hidden);
       const list = visible.length ? visible : models;
       const defaultEntry = list.find((m) => m.isDefault) ?? list[0];

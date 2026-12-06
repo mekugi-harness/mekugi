@@ -10,6 +10,7 @@ use sha2::Digest;
 use sha2::Sha256;
 
 use crate::auth::resolve_provider_auth;
+use crate::models_endpoint::uses_implicit_provider_catalog;
 use crate::provider::resolve_api_provider;
 
 pub(crate) fn identity(
@@ -38,6 +39,9 @@ pub(crate) fn identity(
     if let Some(catalog_url) = &provider_info.model_catalog_url {
         field(b"model_catalog_url");
         field(catalog_url.as_bytes());
+    } else if uses_implicit_provider_catalog(provider_info) {
+        // Older snapshots could contain bundled rows merged into this provider's models.
+        field(b"implicit-provider-catalog");
     }
     let mut query: Vec<_> = api_provider.query_params.iter().flatten().collect();
     query.sort();

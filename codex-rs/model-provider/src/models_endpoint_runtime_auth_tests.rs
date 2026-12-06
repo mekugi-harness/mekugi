@@ -448,12 +448,16 @@ async fn runtime_catalog_follows_redirects_without_forwarding_credentials_to_ano
             let runtime = runtime_manager(&server, Arc::clone(&credentials));
             let mut info = ModelProviderInfo::create_openai_provider(Some(server.uri()));
             info.env_http_headers = None;
-            let endpoint = OpenAiModelsEndpoint::new(
+            let mut endpoint = OpenAiModelsEndpoint::new(
                 info,
                 Some(credentials),
                 /*gateway_auth_manager*/ None,
             )
             .with_runtime_auth(Some((runtime, mode)));
+            // Exercise the stock catalog's redirect policy against loopback mocks.
+            endpoint.transport_builder = Arc::new(RouteAwareModelsTransportBuilder {
+                redirect_policy: ClientRedirectPolicy::Default,
+            });
             endpoint
                 .list_models("test", HttpClientFactory::new(policy))
                 .await

@@ -17,6 +17,9 @@ use codex_app_server_protocol::ModelServiceTier;
 use codex_app_server_protocol::ModelUpgradeInfo;
 use codex_app_server_protocol::ReasoningEffortOption;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ThreadFamilyParams;
+use codex_app_server_protocol::ThreadStartParams;
+use codex_app_server_protocol::ThreadStartResponse;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_login::AuthKeyringBackendKind;
 use codex_login::login_with_api_key;
@@ -46,7 +49,7 @@ const INVALID_REQUEST_ERROR_CODE: i64 = -32600;
 #[test_case(None, Some(true), true; "app rollout")]
 #[test_case(Some(false), Some(true), true; "user opt out")]
 #[test_case(Some(true), Some(false), true; "user opt in")]
-#[test_case(Some(true), Some(false), false; "base URL without catalog opt in")]
+#[test_case(Some(true), Some(false), false; "implicit provider catalog")]
 #[tokio::test]
 async fn api_key_model_discovery_startup_enablement_respects_user_config(
     user_enablement: Option<bool>,
@@ -129,13 +132,6 @@ requires_openai_auth = true
             params: ModelListParams::default(),
         })
         .await?;
-    let mut bundled = codex_models_manager::bundled_models_response()?.models;
-    bundled.sort_by_key(|model| model.priority);
-    let mut bundled = ModelPreset::filter_by_auth(
-        bundled.into_iter().map(Into::into).collect(),
-        /*chatgpt_mode*/ false,
-    );
-    ModelPreset::mark_default_by_picker_visibility(&mut bundled);
     let mut remote = vec![ModelPreset::from(remote_model)];
     ModelPreset::mark_default_by_picker_visibility(&mut remote);
     let _: ExperimentalFeatureEnablementSetResponse = mcp
@@ -162,16 +158,9 @@ requires_openai_auth = true
             },
         })
         .await?;
-    let enabled = user_enablement.or(app_enablement).unwrap_or(true) && catalog_opt_in;
-    let expected: &[ModelPreset] = if enabled {
-        &remote
-    } else if catalog_opt_in {
-        // The rollout gate suppresses discovery, but an explicit catalog still
-        // prevents bundled models from being advertised for this provider.
-        &[]
-    } else {
-        &bundled
-    };
+    let enabled = user_enablement.or(app_enablement).unwrap_or(true);
+    // Opt-out suppresses discovery without substituting models from another provider.
+    let expected: &[ModelPreset] = if enabled { &remote } else { &[] };
     assert_eq!(
         response,
         ModelListResponse {
@@ -180,7 +169,7 @@ requires_openai_auth = true
         }
     );
     // Only startup opt-outs prevent fetches before the app sends its enablement.
-    if user_enablement == Some(false) || !catalog_opt_in {
+    if user_enablement == Some(false) {
         assert!(
             server
                 .received_requests()
@@ -188,6 +177,109 @@ requires_openai_auth = true
                 .expect("request recording is enabled")
                 .iter()
                 .all(|request| request.url.path() != "/v1/models")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lists_the_admitted_provider_catalog_without_using_the_global_login() -> Result<()> {
+    let remote = MockServer::start().await;
+    let uri = remote.uri();
+    Mock::given(method("GET"))
+        .and(path("/custom/v1/models"))
+        .and(wiremock::matchers::header_exists("authorization"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(0)
+        .mount(&remote)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/custom/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "object": "list", "data": [{"id": "custom/vendor-model", "object": "model"}],
+        })))
+        .expect(1..)
+        .mount(&remote)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/default/v1/models"))
+        .and(header("authorization", "Bearer test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "object": "list", "data": [{"id": "default/vendor-model", "object": "model"}],
+        })))
+        .expect(1..)
+        .mount(&remote)
+        .await;
+
+    let home = TempDir::new()?;
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"
+model = "default/vendor-model"
+openai_base_url = "{uri}/default/v1"
+"#
+        ),
+    )?;
+    std::fs::write(
+        home.path().join("custom.config.toml"),
+        format!(
+            r#"
+model = "custom/vendor-model"
+model_provider = "custom"
+[model_providers.custom]
+name = "Custom"
+base_url = "{uri}/custom/v1"
+requires_openai_auth = false
+"#
+        ),
+    )?;
+    login_with_api_key(
+        home.path(),
+        "test-key",
+        AuthCredentialsStoreMode::File,
+        AuthKeyringBackendKind::default(),
+    )?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .with_env_overrides(&[("OPENAI_API_KEY", None), ("CODEX_API_KEY", None)])
+        .build_initialized()
+        .await?;
+    let id = app
+        .send_thread_start_request(ThreadStartParams {
+            cwd: Some(home.path().display().to_string()),
+            ephemeral: Some(true),
+            family: Some(ThreadFamilyParams {
+                require_custom_provider: true,
+                environment: [("CODEX_HOME".into(), home.path().display().to_string())].into(),
+                profile: Some("custom".into()),
+            }),
+            ..Default::default()
+        })
+        .await?;
+    let started: ThreadStartResponse = app.read_response(id).await?;
+    for (thread_id, slug) in [
+        (Some(started.thread.id), "custom/vendor-model"),
+        (None, "default/vendor-model"),
+    ] {
+        let response: ModelListResponse = app
+            .request(|request_id| ClientRequest::ModelList {
+                request_id,
+                params: ModelListParams {
+                    thread_id,
+                    include_hidden: Some(true),
+                    ..Default::default()
+                },
+            })
+            .await?;
+        assert_eq!(
+            response
+                .data
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            [slug]
         );
     }
     Ok(())

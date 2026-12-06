@@ -79,7 +79,12 @@ pub trait ModelsEndpointClient: fmt::Debug + Send + Sync {
     /// Returns whether the currently resolved auth can use Codex backend-only models.
     fn uses_codex_backend(&self) -> ModelsEndpointFuture<'_, bool>;
 
-    /// Returns whether this provider supports an authoritative catalog with OpenAI API keys.
+    /// Whether an explicitly configured provider route permits discovery without a Codex login.
+    fn supports_provider_catalog(&self) -> bool {
+        false
+    }
+
+    /// Returns whether this provider supports an authoritative catalog with API keys.
     fn supports_api_key_models(&self) -> bool {
         false
     }
@@ -993,6 +998,7 @@ impl OpenAiModelsManager {
             || self.endpoint_client.uses_codex_backend().await
             || self.endpoint_client.has_command_auth()
             || self.supports_api_key_discovery()
+            || self.endpoint_client.supports_provider_catalog()
     }
 
     /// Publish only while the request identity still matches, including after async storage.
@@ -1290,9 +1296,12 @@ fn construct_model_info(
     remote: Option<CatalogModel>,
     config: &ModelsManagerConfig,
 ) -> CatalogModel {
-    let mut resolved = remote.unwrap_or_else(|| CatalogModel {
-        model: model_info::model_info_from_slug(model).into(),
-        origin: ModelOrigin::Synthetic,
+    let mut resolved = remote.unwrap_or_else(|| {
+        tracing::warn!("Unknown model {model} is used. This will use fallback model metadata.");
+        CatalogModel {
+            model: model_info::model_info_from_slug(model).into(),
+            origin: ModelOrigin::Synthetic,
+        }
     });
     let mut metadata = Arc::unwrap_or_clone(resolved.model);
     metadata.slug = model.to_owned();
