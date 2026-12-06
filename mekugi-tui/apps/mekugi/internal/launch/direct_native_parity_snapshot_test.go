@@ -849,7 +849,35 @@ func TestUISnapshotNativeReasoningAndCommands(t *testing.T) {
 	uisnapshot.AssertTerminal(t, "testdata/snapshots/native-parity-reasoning-and-commands.txt", rows, width)
 }
 
-func TestUISnapshotNativeBulkEditEffects(t *testing.T) {
+func TestUISnapshotNativeCommandEditReceipts(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.server.mu.Lock()
+	f.server.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var params struct {
+			ItemIDs []string `json:"receiptItemIds"`
+		}
+		if err := json.Unmarshal(raw, &params); err != nil || !slices.Equal(params.ItemIDs, []string{"fmt"}) {
+			return jsontext.Value(`{"workspace":"/tmp/ws","changes":[],"files":[]}`)
+		}
+		return jsontext.Value(`{"workspace":"/tmp/ws",
+			"changes":[{"changeId":"amber1","sequence":1,"threadId":"thr-main","turnId":"turn-1","itemId":"fmt","sourceLabel":"Shell","workspace":"/tmp/ws"}],
+			"files":[
+				{"path":"main.go","status":"M","changeIds":["amber1"],"additions":2,"deletions":1},
+				{"path":"parser.go","status":"M","changeIds":["amber1"],"additions":4,"deletions":3}
+			]}`)
+	}
+	f.server.mu.Unlock()
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"fmt","type":"commandExecution","command":"just fmt","status":"completed","exitCode":0
+	}}`)
+	published := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 &&
+			len(ev.Frame.Main.Entries[0].Values) == 3
+	})
+	f.assert("command-edit-receipts", published, 76, 15)
+}
+
+func TestUISnapshotNativeFileChangeEffects(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
 		"id":"agent","type":"fileChange","status":"completed","changes":[
@@ -864,9 +892,9 @@ func TestUISnapshotNativeBulkEditEffects(t *testing.T) {
 		]
 	}}`)
 	published := f.await(func(ev sessionapi.NativeEvent) bool {
-		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 && len(ev.Frame.Main.Entries[0].Values) == 4
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 && len(ev.Frame.Main.Entries[0].Values) == 8
 	})
-	f.assert("bulk-edit-effects", published, 76, 15)
+	f.assert("file-change-effects", published, 76, 15)
 }
 
 func TestUISnapshotNativeFileChangeDetails(t *testing.T) {

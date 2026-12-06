@@ -35,7 +35,7 @@ func (r *nativeEditReceipt) project() {
 			externalIDs = append(externalIDs, change)
 		}
 	}
-	var values []activity.Value
+	r.edits = nil
 	for _, file := range r.files {
 		path, chunk := file.absolutePath(), file.chunk
 		action := chunk.Review.Action()
@@ -55,12 +55,11 @@ func (r *nativeEditReceipt) project() {
 			name = pathdisplay.ForWorkspace(chunk.Workspace, chunk.Review.BeforePath) + " => " + name
 		}
 		label := fmt.Sprintf("%s +%d -%d", activity.SourceCode(name), file.added, file.removed)
-		values = append(values, activity.Value{
+		r.edits = append(r.edits, activity.Value{
 			Effect: true, Exited: true, Path: path, EditTarget: path, EditAction: action,
 			Content: activityfeed.Content{Kind: "op", Verb: action.Title(), Label: label},
 		})
 	}
-	r.edits = activity.CompactEditEffects(values)
 	if count := len(incompletePaths); count > 0 {
 		r.edits = append(r.edits, activity.Value{
 			Effect: true, Exited: true,

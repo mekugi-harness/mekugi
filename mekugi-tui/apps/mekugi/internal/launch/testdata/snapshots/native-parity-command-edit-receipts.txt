@@ -1,7 +1,7 @@
-└ Added   2 files
-  Deleted 2 files
-  Edited  2 files
-  Moved   2 files
+└ Ran     just fmt
+    Edited  main.go    +2 -1 ━━━━━━━━
+            parser.go  +4 -3 ━━━━━━━━
+
 
 
 

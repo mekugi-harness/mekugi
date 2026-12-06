@@ -76,7 +76,6 @@ type directItemRecord struct {
 	itemType             string
 	seq                  uint64
 	entry                activity.Entry
-	patchActivity        []activity.Value
 	output               string
 	processID            string
 	started              time.Time
@@ -1205,9 +1204,6 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 	}
 	for _, rec := range records {
 		entry := rec.entry
-		if rec.patchActivity != nil {
-			entry.Values = rec.patchActivity
-		}
 		replies.correlate(rec, entries, &entry)
 		entry.Spans = slices.Clone(entry.Spans)
 		entry.Images = slices.Clone(entry.Images)

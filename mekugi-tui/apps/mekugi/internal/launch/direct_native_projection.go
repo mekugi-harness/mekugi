@@ -1690,7 +1690,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			vals = append(vals, activity.Value{
 				Path:        ch.Path,
 				EditTarget:  target,
-				Effect:      true,
+				Effect:      status != "completed",
 				EditOutcome: editOutcome,
 				Content: activityfeed.Content{
 					Kind:   "op",
@@ -1709,15 +1709,6 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 		rec.entry.Values = vals
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
-		if status == "completed" {
-			rec.patchActivity = activity.CompactEditEffects(vals)
-			for i := range rec.patchActivity {
-				// A native patch has no parent command in Activity.
-				rec.patchActivity[i].Effect = false
-			}
-		} else {
-			rec.patchActivity = nil
-		}
 		rec.entry.Outcome = status
 		rec.entry.OutputComplete = exited
 		if exited && rec.entry.Completed.IsZero() {

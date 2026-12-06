@@ -1,0 +1,15 @@
+└ Added   b/new-a.go                +1    ━━━━━━━━
+  Deleted b/old-a.go                -1    ━━━━━━━━
+  Deleted b/old-b.go                -1    ━━━━━━━━
+  Added   b/new-b.go                +1    ━━━━━━━━
+          b/update-a.go             +1 -1 ━━━━━━━━
+          b/update-b.go             +1 -1 ━━━━━━━━
+  Moved   b/from-a.go => b/to-a.go
+  Moved   b/from-b.go => b/to-b.go
+
+
+────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view
