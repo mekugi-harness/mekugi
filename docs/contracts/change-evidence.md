@@ -82,8 +82,10 @@ what a successful call changes.
 Publish verified effects to `mchanges`, Saved Diff and handoffs
 independently of the JS return value. Record actual bytes, not their
 decoded JS representation. Publish evidence before its ID, including
-verified partial effects when a call fails. No-op calls create no change
-ID. Several awaited calls are not a transaction.
+verified partial effects when a call fails. The transcript lists each
+completed fs operation with confirmed effects. Read its patch from the
+capture, not from the draft. No-op calls create no change ID or transcript
+edit. Several awaited calls are not a transaction.
 
 Use only workspace `.ignore` and `.gitignore` files for evidence
 exclusions, not `.git/info/exclude` or a user's global excludes file.

@@ -292,7 +292,7 @@
   }
 
   function openDetails(entry: Entry) {
-    if (isEditEntry(entry) && hasChanges) {
+    if (!entry.retainedFileChange && isEditEntry(entry) && hasChanges) {
       const target = resolveChangePath(editEntryPaths(entry));
       if (target) {
         openChanges([target]);
@@ -759,8 +759,6 @@
               overview={stream.reviewOverview}
               callerLabel={(caller) => stream.label(caller)}
               oncaller={(caller) => stream.selectChangeCaller(caller)}
-              includeExternal={stream.reviewIncludeExternal}
-              onincludeexternal={(include) => stream.setIncludeExternalChanges(include)}
               cursor={stream.reviewCursor}
               loading={stream.reviewLoading}
               error={stream.reviewError}

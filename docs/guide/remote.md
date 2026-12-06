@@ -100,8 +100,9 @@ you can [answer a subset and return to the rest](terminal-ui.md#answering-questi
 
 **Live Diff** previews filesystem edits while the agent writes them.
 Turn it off in **Display settings** to hide drafts without hiding
-**Saved Diff**. Use Saved Diff for the net result by file, or open a
-completed command's details to inspect its own changes. See
+**Saved Diff**. Use Saved Diff for the net result by captured file, including
+outside the workspace. Open a completed edit or command's details to inspect
+its own changes. See
 [what gets captured](agent-tools.md#captured-changes).
 
 Active processes stay above the composer, with **Stop** for each process.

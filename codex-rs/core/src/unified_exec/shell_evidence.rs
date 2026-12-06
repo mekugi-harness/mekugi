@@ -181,6 +181,8 @@ impl ShellInterval {
                 incomplete: Some(err.to_string()),
             },
         };
-        self.operation.publish(evidence)
+        self.operation
+            .publish(evidence)
+            .map(|record| record.is_some())
     }
 }

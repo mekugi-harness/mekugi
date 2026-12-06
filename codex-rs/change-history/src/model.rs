@@ -45,7 +45,8 @@ pub enum ChangeScope {
     /// Outside `workspace_root`, non-ephemeral (e.g. sibling repo, `~/.config`).
     External,
     /// Ephemeral temp storage (`/tmp`, `$TMPDIR`, `$SESSION_TMP`).
-    /// Visible and clickable on the transcript, excluded from agent change history and saved Diff.
+    /// Retained for review, but omitted from default mchanges reads when the
+    /// whole capture is temporary.
     Ephemeral,
 }
 

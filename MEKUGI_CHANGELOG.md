@@ -54,7 +54,9 @@ git diff rust-v0.173.0 HEAD
   sends provisional fs hunks through `item/fileChange/patchUpdated`.
   Replay cannot run tools or publish saved evidence. Real mutations
   retain observed bytes, entry types and modes for review and rewind.
-  Incomplete evidence is not undo data.
+  Verified effects publish a completed `fileChange` item tied to the
+  capture, including edits outside the workspace and in temporary
+  directories. Incomplete evidence is not undo data.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable

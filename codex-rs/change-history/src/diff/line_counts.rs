@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
@@ -245,10 +244,6 @@ impl LineCountQuery<'_> {
         &mut self,
         records: &[ChangeRecord],
     ) -> Result<(usize, usize, usize), ChangeHistoryError> {
-        let workspaces: BTreeMap<_, _> = records
-            .iter()
-            .map(|r| (&r.id, &r.metadata.workspace_root))
-            .collect();
         let files = fold_transitions(
             records,
             &[],
@@ -273,7 +268,6 @@ impl LineCountQuery<'_> {
             let first = &file.change_ids[0];
             let last = file.change_ids.last().expect("transition has an origin");
             if file.coverage_notes.is_empty()
-                && file.abs_path.starts_with(workspaces[last])
                 && let PairStats::Counted {
                     added: a,
                     removed: d,

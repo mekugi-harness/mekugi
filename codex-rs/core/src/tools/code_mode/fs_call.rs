@@ -5,6 +5,12 @@ use std::sync::Arc;
 use codex_change_history::CapturedEvidence;
 use codex_file_system::AgentFsRequest;
 use codex_file_system::AgentFsResult;
+use codex_protocol::items::FileChangeItem;
+use codex_protocol::items::TurnItem;
+use codex_protocol::protocol::ChangesUpdatedEvent;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ItemCompletedEvent;
+use codex_protocol::protocol::PatchApplyStatus;
 use serde_json::Value;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -88,28 +94,47 @@ pub(super) async fn execute(
             .map_err(|err| err.to_string())
             .and_then(|r| r.map_err(|err| err.to_string()))
         {
-            Ok(true) => {
+            Ok(Some(record)) => {
+                if record.files.iter().any(|file| file.coverage.is_complete()) {
+                    session
+                        .send_event(
+                            &step.turn,
+                            EventMsg::ItemCompleted(ItemCompletedEvent {
+                                thread_id: session.thread_id,
+                                turn_id: record.metadata.turn_id,
+                                item: TurnItem::FileChange(FileChangeItem {
+                                    id: record.metadata.call_id,
+                                    // Review reads the original capture by this item ID.
+                                    changes: Default::default(),
+                                    status: Some(PatchApplyStatus::Completed),
+                                    auto_approved: None,
+                                    stdout: None,
+                                    stderr: None,
+                                }),
+                                content_token_count: None,
+                                started_at_ms: record.started_at_ms,
+                                completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                            }),
+                        )
+                        .await;
+                }
                 session
                     .send_event(
                         &step.turn,
-                        codex_protocol::protocol::EventMsg::ChangesUpdated(
-                            codex_protocol::protocol::ChangesUpdatedEvent {
-                                thread_id: session.thread_id,
-                            },
-                        ),
+                        EventMsg::ChangesUpdated(ChangesUpdatedEvent {
+                            thread_id: session.thread_id,
+                        }),
                     )
                     .await;
             }
-            Ok(false) => {}
+            Ok(None) => {}
             Err(message) => {
                 session
                     .send_event(
                         &step.turn,
-                        codex_protocol::protocol::EventMsg::Warning(
-                            codex_protocol::protocol::WarningEvent {
-                                message: format!("Could not save filesystem evidence: {message}"),
-                            },
-                        ),
+                        EventMsg::Warning(codex_protocol::protocol::WarningEvent {
+                            message: format!("Could not save filesystem evidence: {message}"),
+                        }),
                     )
                     .await;
             }

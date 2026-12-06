@@ -1235,6 +1235,14 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 		} else {
 			entry.Values = slices.Clone(entry.Values)
 		}
+		if rec.itemType == "fileChange" && len(entry.Values) == 0 {
+			receipt := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
+			for _, edit := range receipt.edits {
+				edit.Effect = false
+				entry.Values = append(entry.Values, edit)
+			}
+			activity.Identify(entry.Values, rec.seq)
+		}
 		if len(entry.Values) != 0 && (rec.itemType == "commandExecution" || rec.itemType == "fileChange") {
 			key := directApprovalItemKey{threadID, rec.turnID, rec.id}
 			approval := c.itemApprovals[key]
@@ -1251,12 +1259,8 @@ func (c *directNativeConnection) publicationForThreadLocked(threadID string) *ac
 				}
 			}
 			if rec.itemType == "commandExecution" {
-				key := nativeEditItem{rec.threadID, rec.turnID, rec.id}
-				receipt := c.editReceipts[key]
+				receipt := c.editReceipts[nativeEditItem{rec.threadID, rec.turnID, rec.id}]
 				tail := &entry.Values[len(entry.Values)-1]
-				if len(receipt.external) > 0 {
-					tail.Changes = append(slices.Clone(tail.Changes), receipt.external...)
-				}
 				// A quiet run with one settled edit can name its result directly.
 				// Otherwise the command owns the actor label and its effects nest below it.
 				if len(receipt.edits) == 1 && receipt.edits[0].EditAction != "" &&

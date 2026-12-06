@@ -2767,7 +2767,8 @@ pub struct ThreadInspectParams {
 #[ts(export_to = "v2/")]
 pub struct ThreadChangesReadParams {
     pub thread_id: String,
-    /// Include non-ephemeral changes outside the workspace root (default false for Saved Diff).
+    /// Include non-ephemeral changes outside the workspace root.
+    /// Defaults to true for patch reads and false for catalog and receipt reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub include_external: Option<bool>,
@@ -2781,11 +2782,12 @@ pub struct ThreadChangesReadParams {
     /// Read one execution's exact captured effects, not the composed session diff.
     #[ts(optional = nullable)]
     pub item_id: Option<String>,
-    /// Read per-capture file metadata (no patch text) for these command items
+    /// Read per-capture file metadata (no patch text) for these edit or command items
     /// in the selected thread only. External and ephemeral files require opt-in.
     #[ts(optional = nullable)]
     pub receipt_item_ids: Option<Vec<String>>,
-    /// Return just per-author workspace line counts, without patch text or paths.
+    /// Return workspace totals and per-author counts for the selected scopes,
+    /// without patch text or paths.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub caller_counts_only: bool,
     /// Return individual captures, rather than composing them by file.

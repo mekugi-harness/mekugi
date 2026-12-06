@@ -164,7 +164,8 @@ Events show the first ten files per Git capture with line counts and a count of
 the remaining files. Press `Ctrl+E` to cycle to All and see every file.
 Edits made with `fs` are not folded.
 
-Saved Diff lists recorded workspace files. Select one to see its net patch.
+Saved Diff lists captured files, including edits outside the workspace and
+in temporary directories. Select one to see its net patch.
 For example, if one command adds a line and another removes it, Saved Diff
 shows no net line change. Open either command in Activity to inspect its
 own edit. A file that is too large to display does not hide other files.

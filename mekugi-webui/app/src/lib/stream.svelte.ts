@@ -3,6 +3,7 @@ import { commandValues } from "./command";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
+import { workspacePath } from "./diff";
 import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
 import { errorText, TransportError, type Connection } from "./transport";
@@ -410,6 +411,7 @@ export function itemToEntry(
         kind: "tool",
         running,
         outcome: failed ? "error" : undefined,
+        retainedFileChange: retainedFileChange(item) || undefined,
         values,
       };
     }
@@ -1016,14 +1018,16 @@ function previewId(thread: string, turn: string, item: string): string {
 
 const changesPageSize = 20;
 const receiptPageSize = 100;
+const allChangeScopes = { includeExternal: true, includeEphemeral: true };
 
-function externalReceiptLabel(count: number, ids: Set<string>): string {
-  const files = count === 1 ? "external file" : "external files";
-  const note = ids.size ? ` · mchanges ${[...ids].join(" ")} --summary` : "";
-  return `${count} ${files}${note}`;
+function retainedFileChange(item: ThreadItem | undefined): boolean {
+  return item?.type === "fileChange" && item.status === "completed" && !item.changes.length;
 }
 
-function capturedEditValue(file: ThreadChangeFileDiff): Value {
+type ReceiptTarget = { turnId: string; itemId: string; command: boolean };
+
+function capturedEditValue(file: ThreadChangeFileDiff, workspace: string, command: boolean): Value {
+  const path = workspacePath(file.absolutePath ?? file.path, workspace);
   return {
     kind: "op",
     verb:
@@ -1034,9 +1038,12 @@ function capturedEditValue(file: ThreadChangeFileDiff): Value {
           : file.status === "R"
             ? "Move"
             : "Edit",
-    path: file.movedFrom ? `${file.movedFrom} => ${file.path}` : file.path,
-    label: file.additions || file.deletions ? `+${file.additions} −${file.deletions}` : undefined,
-    effect: true,
+    path: file.movedFrom ? `${workspacePath(file.movedFrom, workspace)} => ${path}` : path,
+    effect: command || undefined,
+    label:
+      file.additions >= 0 && file.deletions >= 0
+        ? `+${file.additions} −${file.deletions}`
+        : undefined,
   };
 }
 
@@ -1231,7 +1238,6 @@ export class Stream {
   #rosterCountsDirty = false;
   review = $state.raw<SavedReview | null>(null);
   reviewCaller = $state("");
-  reviewIncludeExternal = $state(false);
   reviewCursor = $state<string>();
   reviewError = $state<string>();
   reviewLoading = $state(false);
@@ -1349,6 +1355,10 @@ export class Stream {
     const target = this.#deltaTargets.get(turnId)?.get(itemId);
     const item = target?.items[target.index];
     let values = entry.values;
+    const effects = entry.running
+      ? undefined
+      : this.#editReceipts.get(previewId(this.#id, turnId, itemId));
+    if (entry.retainedFileChange && effects?.length) values = effects;
     if (
       values?.length &&
       item &&
@@ -1371,10 +1381,7 @@ export class Stream {
         });
       }
     }
-    const effects = entry.running
-      ? undefined
-      : this.#editReceipts.get(previewId(this.#id, turnId, itemId));
-    if (effects?.length) values = [...(values ?? []), ...effects];
+    if (!entry.retainedFileChange && effects?.length) values = [...(values ?? []), ...effects];
     return values === entry.values ? entry : { ...entry, values };
   }
 
@@ -1872,12 +1879,6 @@ export class Stream {
     void this.#loadChanges(this.#id, this.#machine, this.#requests.signal);
   }
 
-  setIncludeExternalChanges(include: boolean): void {
-    if (this.reviewIncludeExternal === include || !this.#id || !this.#machine) return;
-    this.reviewIncludeExternal = include;
-    void this.#loadChanges(this.#id, this.#machine, this.#requests.signal);
-  }
-
   async moreChanges(demand?: AbortSignal): Promise<void> {
     const id = this.#id;
     const machine = this.#machine;
@@ -1896,7 +1897,7 @@ export class Stream {
         {
           threadId: id,
           callerThreadId: this.reviewCaller || null,
-          includeExternal: this.reviewIncludeExternal,
+          ...allChangeScopes,
           limit: changesPageSize,
           cursor,
         },
@@ -1965,7 +1966,7 @@ export class Stream {
           {
             threadId: id,
             callerThreadId: caller || null,
-            includeExternal: this.reviewIncludeExternal,
+            ...allChangeScopes,
             limit: changesPageSize,
           },
           { signal },
@@ -1977,7 +1978,7 @@ export class Stream {
                 {
                   threadId: id,
                   callerThreadId: null,
-                  includeExternal: this.reviewIncludeExternal,
+                  ...allChangeScopes,
                   limit: 1,
                 },
                 { signal },
@@ -2015,34 +2016,36 @@ export class Stream {
   }
 
   // Saved Diff composes files across commands. The transcript instead needs the
-  // original operation receipts, limited to this thread's newly shown command rows.
+  // original operation receipts, limited to this thread's newly shown activity rows.
   #loadRowReceipts(start: number, end?: number): void {
     const id = this.#id;
     const machine = this.#machine;
     if (!id || machine?.connection !== "open") return;
-    const commands: { turnId: string; itemId: string }[] = [];
+    const items: ReceiptTarget[] = [];
     for (const seq of this.main.order.slice(start, end)) {
       const { turnId, itemId, running } = this.main.entries[seq];
       if (!turnId || !itemId || running || this.#editReceipts.has(previewId(id, turnId, itemId)))
         continue;
       const target = this.#deltaTargets.get(turnId)?.get(itemId);
-      if (target?.items[target.index]?.type === "commandExecution")
-        commands.push({ turnId, itemId });
+      const item = target?.items[target.index];
+      const command = item?.type === "commandExecution";
+      if (command || retainedFileChange(item)) items.push({ turnId, itemId, command });
     }
-    if (commands.length) void this.#loadEditReceipts(id, machine, this.#requests.signal, commands);
+    if (items.length) void this.#loadEditReceipts(id, machine, this.#requests.signal, items);
   }
 
   async #loadEditReceipts(
     id: string,
     machine: Machine,
     signal: AbortSignal,
-    commands: readonly { turnId: string; itemId: string }[],
+    items: readonly ReceiptTarget[],
     replace = false,
   ): Promise<void> {
-    const keys = new Set(commands.map(({ turnId, itemId }) => previewId(id, turnId, itemId)));
+    const targetKinds = new Map(
+      items.map(({ turnId, itemId, command }) => [previewId(id, turnId, itemId), command]),
+    );
     const receipts = new Map<string, { sequence: number; value: Value }[]>();
     const published = new Map<string, Value[]>();
-    const external = new Map<string, { count: number; ids: Set<string> }>();
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     try {
@@ -2051,9 +2054,8 @@ export class Stream {
           "thread/changes/read",
           {
             threadId: id,
-            receiptItemIds: commands.map(({ itemId }) => itemId),
-            includeExternal: true,
-            includeEphemeral: true,
+            receiptItemIds: items.map(({ itemId }) => itemId),
+            ...allChangeScopes,
             limit: receiptPageSize,
             cursor,
           },
@@ -2067,17 +2069,14 @@ export class Stream {
           const origin = origins.get(file.changeIds[0]);
           if (origin?.threadId !== id || !origin.turnId || !origin.itemId) continue;
           const key = previewId(id, origin.turnId, origin.itemId);
-          if (!keys.has(key)) continue;
+          const command = targetKinds.get(key);
+          if (command === undefined) continue;
           let rows = receipts.get(key);
           if (!rows) receipts.set(key, (rows = []));
-          if (file.scope === "external" || file.scope === "ephemeral") {
-            const summary = external.get(key) ?? { count: 0, ids: new Set<string>() };
-            summary.count++;
-            summary.ids.add(origin.changeId);
-            external.set(key, summary);
-          } else {
-            rows.push({ sequence: origin.sequence, value: capturedEditValue(file) });
-          }
+          rows.push({
+            sequence: origin.sequence,
+            value: capturedEditValue(file, origin.workspace ?? "", command),
+          });
           updated.add(key);
         }
         for (const key of updated) {
@@ -2086,14 +2085,6 @@ export class Stream {
           const rows = receipts.get(key)!;
           rows.sort((a, b) => a.sequence - b.sequence);
           const values = rows.map(({ value }) => value);
-          const summary = external.get(key);
-          if (summary)
-            values.push({
-              kind: "op",
-              verb: "Captured",
-              effect: true,
-              label: externalReceiptLabel(summary.count, summary.ids),
-            });
           this.#editReceipts.set(key, values);
           published.set(key, values);
         }
@@ -2101,7 +2092,7 @@ export class Stream {
         if (cursor && seenCursors.has(cursor)) return;
         if (cursor) seenCursors.add(cursor);
       } while (cursor);
-      for (const key of keys) {
+      for (const key of targetKinds.keys()) {
         if (!receipts.has(key) && (replace || !this.#editReceipts.has(key)))
           this.#editReceipts.set(key, []);
       }
@@ -2161,7 +2152,6 @@ export class Stream {
     thread: string,
     turn: string,
     item: string,
-    id: string,
     machine: Machine,
     itemType: "commandExecution" | "fileChange",
   ): Promise<void> {
@@ -2172,58 +2162,25 @@ export class Stream {
     const signal = this.#requests.signal;
     let savedPath: string | undefined;
     let savedFiles: ReviewFile[] | undefined;
-    let externalSummary: string | undefined;
     let status = preview.Status;
     try {
-      const workspaceReq = machine.request<ThreadChangesReadResponse>(
+      const response = await machine.request<ThreadChangesReadResponse>(
         "thread/changes/read",
-        {
-          threadId: thread,
-          itemId: item,
-          includeExternal: false,
-          includeEphemeral: false,
-          limit: 4,
-        },
+        { threadId: thread, itemId: item, ...allChangeScopes, limit: 4 },
         { signal },
       );
-      const allReq =
-        itemType === "commandExecution"
-          ? machine
-              .request<ThreadChangesReadResponse>(
-                "thread/changes/read",
-                {
-                  threadId: thread,
-                  itemId: item,
-                  includeExternal: true,
-                  includeEphemeral: true,
-                  limit: 100,
-                },
-                { signal },
-              )
-              .catch(() => undefined)
-          : Promise.resolve(undefined);
-      const [workspaceResp, allResp] = await Promise.all([workspaceReq, allReq]);
-      const matchesItem = (resp: ThreadChangesReadResponse) =>
-        resp.changes.some(
+      if (
+        response.changes.some(
           (origin) =>
             origin.threadId === thread && origin.turnId === turn && origin.itemId === item,
-        );
-      if (matchesItem(workspaceResp)) {
-        const file = workspaceResp.files[0];
+        )
+      ) {
+        const file = response.files[0];
         savedPath = file?.absolutePath ?? file?.path;
-        savedFiles = workspaceResp.files.map(changeFileReview);
-        if (workspaceResp.nextCursor) status = "More in Saved Diff";
+        savedFiles = response.files.map(changeFileReview);
+        if (response.nextCursor) status = "More in Saved Diff";
       } else if (itemType === "commandExecution") {
         savedFiles = [];
-      }
-      if (allResp && matchesItem(allResp)) {
-        const externalFiles = allResp.files.filter(
-          (f) => f.scope === "external" || f.scope === "ephemeral",
-        );
-        if (externalFiles.length > 0) {
-          const ids = new Set(externalFiles.flatMap((f) => f.changeIds ?? []));
-          externalSummary = `Captured ${externalReceiptLabel(externalFiles.length, ids)}`;
-        }
       }
     } catch {
       if (itemType === "commandExecution") status = "Saved Diff could not be read";
@@ -2238,7 +2195,6 @@ export class Stream {
             Settling: false,
             Files: savedFiles ?? edit.Files,
             SavedPath: savedPath,
-            ExternalSummary: externalSummary,
             Status: status,
           }
         : edit,
@@ -2618,17 +2574,13 @@ export class Stream {
         const targetId = notification.params.threadId;
         const started = notification.method === "item/started";
         const { item, turnId } = notification.params;
-        if (this.#showsEdit(targetId)) {
-          const key = previewId(targetId, turnId, item.id);
-          if (
-            !started &&
-            ((item.type === "commandExecution" && item.status !== "inProgress") ||
-              item.type === "fileChange")
-          ) {
-            if (item.type !== "commandExecution" || this.live.some((edit) => edit.ID === key)) {
-              void this.#settlePreview(targetId, turnId, item.id, id, machine, item.type);
-            }
-          }
+        if (
+          !started &&
+          this.#showsEdit(targetId) &&
+          ((item.type === "commandExecution" && item.status !== "inProgress") ||
+            item.type === "fileChange")
+        ) {
+          void this.#settlePreview(targetId, turnId, item.id, machine, item.type);
         }
         if (targetId !== id) return;
         if (
@@ -2659,12 +2611,16 @@ export class Stream {
         }
         this.#upsertItem(notification.params.turnId, notification.params.item);
         this.#rebuildMain();
-        if (!started && item.type === "commandExecution" && item.status !== "inProgress")
+        if (
+          !started &&
+          ((item.type === "commandExecution" && item.status !== "inProgress") ||
+            retainedFileChange(item))
+        )
           void this.#loadEditReceipts(
             id,
             machine,
             this.#requests.signal,
-            [{ turnId, itemId: item.id }],
+            [{ turnId, itemId: item.id, command: item.type === "commandExecution" }],
             true,
           );
         if (
@@ -2984,6 +2940,36 @@ export class Stream {
 
   address(name: string): string {
     return this.identities.get(name)?.name ?? name;
+  }
+
+  async readEditDetails(itemId: string, signal: AbortSignal) {
+    const machine = this.#machine;
+    const id = this.#id;
+    if (!machine || !id) throw new Error("Open a thread on an execution machine first.");
+    const lifetime = AbortSignal.any([signal, this.#requests.signal]);
+    const files: ReviewFile[] = [];
+    let workspace = "";
+    let cursor: string | undefined;
+    do {
+      // The item selects one fs operation. Use the normal review page's
+      // display limit so an oversized patch does not need reassembly here.
+      const page = await machine.request<ThreadChangesReadResponse>(
+        "thread/changes/read",
+        {
+          threadId: id,
+          itemId,
+          ...allChangeScopes,
+          limit: changesPageSize,
+          cursor,
+        },
+        { signal: lifetime },
+      );
+      lifetime.throwIfAborted();
+      workspace = page.workspace ?? "";
+      files.push(...page.files.map(changeFileReview));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    return { workspace, files };
   }
 
   async readContent(ref: ContentReference, signal?: AbortSignal): Promise<ContentResourceResponse> {

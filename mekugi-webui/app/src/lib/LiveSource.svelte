@@ -32,7 +32,7 @@
   let primed = false;
   $effect(() => {
     const withdrawn = new Set(previews.filter((p) => p.Withdrawn).map((p) => p.ID));
-    const mine = previews.filter((p) => !p.Withdrawn && (p.Files.length > 0 || p.ExternalSummary));
+    const mine = previews.filter((p) => !p.Withdrawn && p.Files.length > 0);
     untrack(() => {
       const now = Date.now();
       const current = new Map(mine.map((p) => [p.ID, p]));
@@ -142,9 +142,6 @@
                 >
               {/if}
             </div>
-            {#if preview.ExternalSummary}
-              <p class="mt-1.5 text-small text-muted font-mono">{preview.ExternalSummary}</p>
-            {/if}
             {#each preview.Files as file, i (i)}
               {@const path = workspacePath(
                 file.AfterPath || file.BeforePath || file.Path || "",

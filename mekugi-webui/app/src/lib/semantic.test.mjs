@@ -1851,7 +1851,12 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
     additions: 1,
     deletions: 1,
   };
-  const historicalFile = { ...workerFile, absolutePath: "/outside/shared.txt", changeIds: [] };
+  const historicalFile = {
+    ...workerFile,
+    absolutePath: "/session-tmp/result.txt",
+    changeIds: [],
+    scope: "ephemeral",
+  };
   const page = {
     files: [workerFile],
     workspace: "/repo",
@@ -1888,7 +1893,7 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
   await pending;
   assert.deepEqual(
     stream.review.files.map((file) => file.path),
-    ["/repo/shared.txt", "/outside/shared.txt"],
+    ["/repo/shared.txt", "/session-tmp/result.txt"],
   );
   await stream.refresh();
   pending = stream.moreChanges();
@@ -1907,9 +1912,14 @@ test("saved edits page, retain exact caller provenance, and discard stale pages"
         params.limit === 20,
     ),
   );
+  const reviewRequests = machine.requests
+    .filter(({ method, params }) => method === "thread/changes/read" && !params.callerCountsOnly)
+    .map(({ params }) => params);
+  assert.ok(reviewRequests.some(({ callerThreadId }) => callerThreadId === "t2"));
+  assert.ok(reviewRequests.some(({ callerThreadId, limit }) => !callerThreadId && limit === 1));
   assert.ok(
-    machine.requests.some(
-      ({ method, params }) => method === "thread/changes/read" && params.callerThreadId === "t2",
+    reviewRequests.every(
+      ({ includeExternal, includeEphemeral }) => includeExternal && includeEphemeral,
     ),
   );
   stream.close();
@@ -1925,7 +1935,17 @@ test("patch updates withdraw, reopen and settle completed previews", async () =>
       if (itemId === "external" && includeExternal)
         return {
           changes: [{ threadId: main.id, turnId: "turn-1", itemId }],
-          files: [{ scope: "external", changeIds: ["amber1"] }],
+          files: [
+            {
+              path: "/outside/note",
+              scope: "external",
+              changeIds: ["amber1"],
+              status: "A",
+              unifiedDiff: "@@ -0,0 +1 @@\n+note\n",
+              additions: 1,
+              deletions: 0,
+            },
+          ],
         };
       if (itemId === "complete-call") {
         return {
@@ -2011,11 +2031,8 @@ test("patch updates withdraw, reopen and settle completed previews", async () =>
     },
   });
   await new Promise(setImmediate);
-  assert.equal(
-    find({ itemId: "external" })?.ExternalSummary,
-    "Captured 1 external file · mchanges amber1 --summary",
-  );
-  assert.deepEqual(find({ itemId: "external" })?.Files, []);
+  assert.equal(find({ itemId: "external" })?.Files[0]?.Path, "/outside/note");
+  assert.equal(find({ itemId: "external" })?.SavedPath, "/outside/note");
   // A second nested edit completing in one delta with changed files must update the preview.
   machine.emitNotification({
     method: "item/fileChange/patchUpdated",
@@ -2075,6 +2092,108 @@ test("patch updates withdraw, reopen and settle completed previews", async () =>
   assert.match(find({ itemId: "complete-call" })?.Files[0].Diff ?? "", /\+more/);
   assert.equal(find({ itemId: "complete-call" })?.Revision, revBeforeSettle);
 
+  stream.close();
+});
+
+test("filesystem receipt markers show completed paths and load their capture on demand", async () => {
+  const main = { id: "t1", cwd: "/repo", status: { type: "idle" }, turns: [] };
+  const retained = [
+    {
+      itemId: "external",
+      turnId: "restored-turn",
+      path: "/home/agent/.local/state/agent-work/result",
+      scope: "external",
+    },
+    {
+      itemId: "ephemeral",
+      turnId: "live-turn",
+      path: "/session-tmp/result",
+      scope: "ephemeral",
+    },
+  ].map((file) => ({
+    ...file,
+    item: { id: file.itemId, type: "fileChange", status: "completed", changes: [] },
+  }));
+  const machine = fakeMachine({
+    "thread/resume": () => ({
+      thread: main,
+      initialTurnsPage: {
+        data: [{ id: "restored-turn", status: "completed", items: [retained[0].item] }],
+      },
+    }),
+    "thread/subtree/list": () => ({ data: [main] }),
+    "thread/changes/read": ({ itemId, receiptItemIds, includeExternal, includeEphemeral }) => {
+      const files = retained.filter(
+        (file) =>
+          (!itemId || file.itemId === itemId) &&
+          (!receiptItemIds || receiptItemIds.includes(file.itemId)) &&
+          (file.scope === "external" ? includeExternal : includeEphemeral),
+      );
+      return {
+        workspace: main.cwd,
+        changes: files.map(({ itemId: capturedId, turnId }) => ({
+          threadId: main.id,
+          turnId,
+          itemId: capturedId,
+          changeId: capturedId,
+        })),
+        files: files.map((file) => ({
+          ...file,
+          absolutePath: file.path,
+          status: "A",
+          changeIds: [file.itemId],
+          unifiedDiff: receiptItemIds
+            ? ""
+            : itemId
+              ? "@@ -0,0 +1 @@\n+result\n"
+              : "@@ -0,0 +1 @@\n+net\n",
+          additions: 1,
+          deletions: 0,
+        })),
+        fileCount: files.length,
+        filePaths: files.map((file) => file.path),
+        totalAdditions: files.length,
+        totalDeletions: 0,
+        nextCursor: null,
+      };
+    },
+  });
+  const stream = new Stream();
+  stream.connect(main.id, machine);
+  await stream.refresh();
+  const rows = () =>
+    stream.transcriptEntries.map(({ seq }) =>
+      stream.entry(seq)?.values?.map(({ path, verb, label, effect }) => ({
+        path,
+        verb,
+        label,
+        effect,
+      })),
+    );
+  const expected = retained.map(({ path }) => [
+    { path, verb: "Create", label: "+1 −0", effect: undefined },
+  ]);
+  assert.deepEqual(rows(), expected.slice(0, 1));
+
+  machine.emitNotification({
+    method: "item/completed",
+    params: { threadId: main.id, turnId: "live-turn", item: retained[1].item },
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(rows(), expected);
+  assert.deepEqual(
+    stream.review?.files.map(({ path }) => path),
+    retained.map(({ path }) => path),
+  );
+
+  const detailReads = () => machine.requests.filter(({ params }) => params?.itemId);
+  assert.equal(detailReads().length, 0);
+  const detail = await stream.readEditDetails("ephemeral", new AbortController().signal);
+  assert.deepEqual(
+    detail.files.map(({ Path, Diff }) => [Path, Diff]),
+    [["/session-tmp/result", "@@ -0,0 +1 @@\n+result\n"]],
+  );
+  assert.equal(detailReads().length, 1);
   stream.close();
 });
 
@@ -2141,7 +2260,9 @@ test("edit receipts follow visible transcript pages and publish before the final
         sequence,
       },
     ],
-    files: [{ path, status: "A", changeIds: [path], scope: "workspace", additions: 2 }],
+    files: [
+      { path, status: "A", changeIds: [path], scope: "workspace", additions: 2, deletions: 0 },
+    ],
   });
   const machine = fakeMachine({
     "thread/resume": () => resumedThread(threadId, { data: [turn], nextCursor: "earlier" }),
@@ -2157,7 +2278,12 @@ test("edit receipts follow visible transcript pages and publish before the final
       const result = page(itemId, `${itemId}.txt`, 2, itemId === recent.id ? "2:1" : undefined);
       if (itemId === live.id) {
         result.files[0].scope = "external";
-        result.files.push({ ...result.files[0], path: "/tmp/scratch", scope: "ephemeral" });
+        result.files[0].absolutePath = "/outside/live.txt";
+        result.files.push({
+          ...result.files[0],
+          absolutePath: "/tmp/scratch",
+          scope: "ephemeral",
+        });
       }
       return result;
     },
@@ -2202,14 +2328,17 @@ test("edit receipts follow visible transcript pages and publish before the final
   await new Promise(setImmediate);
   const liveSeq = stream.transcriptEntries.find((entry) => entry.itemId === live.id).seq;
   assert.deepEqual(
-    stream.entry(liveSeq).values.filter((value) => value.effect),
+    stream
+      .entry(liveSeq)
+      .values.filter((value) => value.effect)
+      .map(({ verb, path, label }) => ({
+        verb,
+        path,
+        label,
+      })),
     [
-      {
-        kind: "op",
-        verb: "Captured",
-        effect: true,
-        label: "2 external files · mchanges live.txt --summary",
-      },
+      { verb: "Create", path: "/outside/live.txt", label: "+2 −0" },
+      { verb: "Create", path: "/tmp/scratch", label: "+2 −0" },
     ],
   );
   assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [paged.id], [live.id]]);

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use codex_change_history::{
-    CapturedEvidence, ChangeHistoryStore, ChangeMetadata, ChangeSourceKind,
+    CapturedEvidence, ChangeHistoryStore, ChangeMetadata, ChangeRecord, ChangeSourceKind,
 };
 use codex_protocol::SessionId;
 
@@ -75,18 +75,18 @@ impl Operation {
     pub(crate) fn publish(
         mut self,
         evidence: CapturedEvidence,
-    ) -> Result<bool, codex_change_history::ChangeHistoryError> {
+    ) -> Result<Option<ChangeRecord>, codex_change_history::ChangeHistoryError> {
         if evidence.files.is_empty() && evidence.incomplete.is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         self.metadata.created_at = crate::turn_timing::now_unix_timestamp_ms() / 1000;
         let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(self.session_id))?;
-        store.record_evidence(
+        let record = store.record_evidence(
             self.metadata,
             evidence.files,
             Some(self.started_at_ms),
             evidence.incomplete,
         )?;
-        Ok(true)
+        Ok(Some(record))
     }
 }

@@ -39,15 +39,15 @@ mchanges revert|apply ID[..ID] ... [PATH ...]
 
 ### Saved review presentation
 
-- Saved Diff lists captured workspace files before requesting patch text. It
-  loads the selected file's captures together so the net diff and caller
+- Saved Diff lists captured files from every scope before requesting patch text.
+  It loads the selected file's captures together so the net diff and caller
   filters use the same baseline. Visible file rows show net counts for that
   filter independently of which patch is open. A patch too large to display
   affects only that file. Moves, empty-file operations, and incomplete evidence remain
   distinguishable from a confirmed net-empty edit.
-- Activity requests receipts for completed command items, including compact
-  summaries of external and temporary changes. Opening a captured file in
-  command Details requests that operation's patch, even when a later command
-  reverted it. Neither read depends on Saved Diff being open.
+- Activity requests receipts for completed edits and commands. Workspace,
+  external, and temporary paths use the same presentation. Opening a
+  captured file in Details requests that operation's patch, even when a
+  later edit reverted it. Neither read depends on Saved Diff being open.
 - See [Terminal UI](../../../docs/guide/terminal-ui.md#live-diff-pane) and
   [Agent tools](../../../docs/guide/agent-tools.md#wrapped-session-helpers).

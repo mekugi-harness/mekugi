@@ -2032,6 +2032,225 @@ async fn initialize_experimental(mcp: &mut TestAppServer) -> Result<()> {
 }
 
 #[tokio::test]
+async fn agent_fs_effects_are_live_and_retained_for_every_scope() -> Result<()> {
+    use codex_app_server_protocol::PatchApplyStatus;
+    use codex_app_server_protocol::ThreadChangesReadParams;
+    use codex_app_server_protocol::ThreadChangesReadResponse;
+
+    skip_if_remote!(Ok(()), "uses local paths outside the workspace");
+    let workspace = TempDir::new()?;
+    let external = tempfile::tempdir_in(std::env::current_dir()?)?;
+    let paths = [
+        workspace.path().canonicalize()?.join("empty.txt"),
+        external.path().canonicalize()?.join("external.txt"),
+    ];
+
+    let provider = responses::start_mock_server().await;
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new(&provider.uri())
+        .enable_feature(Feature::CodeModeOnly)
+        .with_sandbox_mode("danger-full-access")
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build()
+        .await?;
+    initialize_experimental(&mut app).await?;
+    let workspace_path = workspace.path().canonicalize()?;
+    let mut environment = app.auto_env_params()?;
+    environment.cwd = AbsolutePathBuf::from_absolute_path(&workspace_path)?.into();
+    let ThreadStartResponse { thread, .. } = app
+        .request(|request_id| ClientRequest::ThreadStart {
+            request_id,
+            params: ThreadStartParams {
+                cwd: Some(workspace_path.display().to_string()),
+                environments: Some(vec![environment]),
+                history_mode: Some(ThreadHistoryMode::Paginated),
+                ..Default::default()
+            },
+        })
+        .await?;
+    let scratch_dir = codex_protocol::shell_environment::session_tmp_path(
+        ThreadId::from_string(&thread.id)?.into(),
+    );
+    let scratch = scratch_dir.join("scratch.txt");
+    let paths_json = serde_json::to_string(&[&paths[0], &paths[1], &scratch])?;
+    let source = format!(
+        r#"const [workspace, external, scratch] = {paths_json};
+           await fs.writeFile(workspace, "");
+           await fs.writeFile(workspace, "");
+           await fs.writeFile(external, "external\n");
+           await fs.writeFile(scratch, "draft\n");
+           await fs.writeFile(scratch, "final\n");"#
+    );
+    responses::mount_sse_sequence(
+        &provider,
+        vec![
+            responses::sse(vec![
+                responses::ev_custom_tool_call("edits", "exec", &source),
+                responses::ev_completed("edits-complete"),
+            ]),
+            responses::sse_completed("done"),
+        ],
+    )
+    .await;
+    let _: TurnStartResponse = app
+        .request(|request_id| ClientRequest::TurnStart {
+            request_id,
+            params: TurnStartParams {
+                thread_id: thread.id.clone(),
+                input: vec![UserInput::Text {
+                    text: "Write files in all three scopes".into(),
+                    text_elements: Vec::new(),
+                }],
+                ..Default::default()
+            },
+        })
+        .await?;
+
+    let mut live = Vec::new();
+    let turn_id = loop {
+        let message = timeout(DEFAULT_READ_TIMEOUT, app.read_next_message()).await??;
+        let JSONRPCMessage::Notification(notification) = message else {
+            continue;
+        };
+        match notification.method.as_str() {
+            "item/completed" => {
+                let event: ItemCompletedNotification =
+                    serde_json::from_value(notification.params.expect("item params"))?;
+                if matches!(&event.item.payload, ThreadItemPayload::FileChange { .. }) {
+                    live.push(event.item.payload);
+                }
+            }
+            "turn/completed" => {
+                let event: TurnCompletedNotification =
+                    serde_json::from_value(notification.params.expect("turn params"))?;
+                break event.turn.id;
+            }
+            _ => {}
+        }
+    };
+    let paths = [
+        paths[0].display().to_string(),
+        paths[1].display().to_string(),
+        scratch.canonicalize()?.display().to_string(),
+    ];
+    assert_eq!(live.len(), 4);
+    assert!(live.iter().all(|item| matches!(
+        item,
+        ThreadItemPayload::FileChange {
+            status: PatchApplyStatus::Completed,
+            ..
+        }
+    )));
+    let history: ThreadItemsListResponse = app
+        .request(|request_id| ClientRequest::ThreadItemsList {
+            request_id,
+            params: ThreadItemsListParams {
+                thread_id: thread.id.clone(),
+                turn_id: Some(turn_id),
+                cursor: None,
+                limit: None,
+                sort_direction: None,
+                defer_output: None,
+            },
+        })
+        .await?;
+    assert_eq!(
+        history
+            .data
+            .into_iter()
+            .map(|entry| entry.item.payload)
+            .filter(|item| matches!(item, ThreadItemPayload::FileChange { .. }))
+            .collect::<Vec<_>>(),
+        live,
+    );
+
+    let params = ThreadChangesReadParams {
+        thread_id: thread.id.clone(),
+        include_external: Some(true),
+        include_ephemeral: Some(true),
+        caller_thread_id: None,
+        item_id: None,
+        receipt_item_ids: None,
+        caller_counts_only: false,
+        per_capture: false,
+        catalog_only: false,
+        paths: None,
+        limit: Some(100),
+        cursor: None,
+    };
+    let receipts: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: ThreadChangesReadParams {
+                receipt_item_ids: Some(live.iter().map(|item| item.id().to_owned()).collect()),
+                ..params.clone()
+            },
+        })
+        .await?;
+    let receipt_paths = live
+        .iter()
+        .map(|item| {
+            let origin = receipts
+                .changes
+                .iter()
+                .find(|origin| origin.item_id == item.id())
+                .expect("receipt for the completed edit");
+            receipts
+                .files
+                .iter()
+                .find(|file| file.change_ids == std::slice::from_ref(&origin.change_id))
+                .expect("receipt file")
+                .absolute_path
+                .as_str()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        receipt_paths,
+        [
+            paths[0].as_str(),
+            paths[1].as_str(),
+            paths[2].as_str(),
+            paths[2].as_str()
+        ]
+    );
+
+    let detail: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead {
+            request_id,
+            params: ThreadChangesReadParams {
+                item_id: Some(live[3].id().to_owned()),
+                ..params.clone()
+            },
+        })
+        .await?;
+    assert_eq!(detail.files.len(), 1);
+    assert!(detail.files[0].unified_diff.contains("-draft\n+final\n"));
+
+    let review: ThreadChangesReadResponse = app
+        .request(|request_id| ClientRequest::ThreadChangesRead { request_id, params })
+        .await?;
+    assert_eq!(
+        review
+            .files
+            .iter()
+            .map(|file| (file.absolute_path.as_str(), file.scope.as_str()))
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([
+            (paths[0].as_str(), "workspace"),
+            (paths[1].as_str(), "external"),
+            (paths[2].as_str(), "ephemeral"),
+        ]),
+    );
+    assert_eq!(review.total_additions, 2);
+    assert_eq!(review.callers.len(), 1);
+    assert_eq!(review.callers[0].additions, 2);
+    assert_eq!(review.callers[0].file_count, 3);
+    Ok(())
+}
+
+#[tokio::test]
 async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()> {
     use codex_app_server_protocol::ThreadChangesUpdatedNotification;
 

@@ -3,8 +3,6 @@ package launch
 import (
 	"fmt"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
@@ -13,9 +11,8 @@ import (
 )
 
 type nativeEditReceipt struct {
-	files    []nativeCapturedFile
-	edits    []activity.Value
-	external []activity.ChangeRow
+	files []nativeCapturedFile
+	edits []activity.Value
 }
 
 func (file nativeCapturedFile) absolutePath() string {
@@ -26,23 +23,11 @@ func (file nativeCapturedFile) absolutePath() string {
 }
 
 func (r *nativeEditReceipt) project() {
-	externalPaths := make(map[string]struct{})
 	var incompletePaths map[string]struct{}
-	var externalIDs []string
-	external := func(path, change string) {
-		externalPaths[path] = struct{}{}
-		if change != "" && !slices.Contains(externalIDs, change) {
-			externalIDs = append(externalIDs, change)
-		}
-	}
 	r.edits = nil
 	for _, file := range r.files {
 		path, chunk := file.absolutePath(), file.chunk
 		action := chunk.Review.Action()
-		if !isWorkspaceScope(file.scope) {
-			external(path, chunk.Change)
-			continue
-		}
 		if chunk.Review.Incomplete != "" {
 			if incompletePaths == nil {
 				incompletePaths = make(map[string]struct{})
@@ -66,13 +51,5 @@ func (r *nativeEditReceipt) project() {
 			Effect: true, Exited: true,
 			Content: activityfeed.Content{Kind: "op", Verb: "Capture incomplete", Label: activity.EditFileCount(count)},
 		})
-	}
-	if count := len(externalPaths); count > 0 {
-		label := strings.Replace(activity.EditFileCount(count), "file", "external file", 1)
-		note := ""
-		if len(externalIDs) > 0 {
-			note = "mchanges " + strings.Join(externalIDs, " ") + " --summary"
-		}
-		r.external = []activity.ChangeRow{{Verb: "Captured", Label: label, Note: note}}
 	}
 }

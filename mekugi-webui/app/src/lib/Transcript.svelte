@@ -326,6 +326,7 @@
   {@const editPaths = isEditEntry(entry) ? editEntryPaths(entry) : []}
   {@const openChanges =
     !!onchanges &&
+    !entry.retainedFileChange &&
     isEditEntry(entry) &&
     (!hasSavedChange || (editPaths.length > 0 && hasSavedChange(editPaths)))}
   {@const details = !!onselect && (!!entry.content?.itemId || hasDetails(entry, owner))}

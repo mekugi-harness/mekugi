@@ -20,14 +20,9 @@ import (
 
 type nativeEditItem struct{ thread, turn, item string }
 
-func isWorkspaceScope(scope string) bool {
-	return scope == "" || scope == "workspace"
-}
-
 type nativeCapturedFile struct {
 	chunk          changes.Chunk
 	path           string
-	scope          string
 	gitCaptureID   string
 	added, removed int
 }
@@ -101,7 +96,6 @@ type directChangeFile struct {
 	Deletions     int                   `json:"deletions"`
 	IsBinary      bool                  `json:"isBinary"`
 	CoverageNotes []string              `json:"coverageNotes"`
-	Scope         string                `json:"scope"`
 }
 
 func (c *directNativeConnection) requestChanges(threadID string) {
@@ -302,17 +296,17 @@ func capturedFileFor(f directChangeFile, origin directChangeOrigin, workspace, c
 		chunk.Catalog = *f.CatalogState
 		chunk.Deferred = true
 	}
-	return nativeCapturedFile{chunk: chunk, path: path, scope: f.Scope, added: f.Additions, removed: f.Deletions}
+	return nativeCapturedFile{chunk: chunk, path: path, added: f.Additions, removed: f.Deletions}
 }
 
-func (r directThreadChangesResponse) workspaceChunks(workspace string, callers map[string]string) []changes.Chunk {
+func (r directThreadChangesResponse) captureChunks(workspace string, callers map[string]string) []changes.Chunk {
 	origins := make(map[string]directChangeOrigin, len(r.Changes))
 	for _, origin := range r.Changes {
 		origins[origin.ChangeID] = origin
 	}
 	chunks := make([]changes.Chunk, 0, len(r.Files))
 	for _, file := range r.Files {
-		if len(file.ChangeIDs) != 1 || !isWorkspaceScope(file.Scope) {
+		if len(file.ChangeIDs) != 1 {
 			continue
 		}
 		origin, ok := origins[file.ChangeIDs[0]]
@@ -330,7 +324,7 @@ func (r directThreadChangesResponse) workspaceChunks(workspace string, callers m
 
 func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 	resp, err := c.readChangePages(c.ctx, map[string]any{"threadId": threadID, "catalogOnly": true, "perCapture": true,
-		"includeExternal": false, "includeEphemeral": false, "limit": 4096})
+		"includeExternal": true, "includeEphemeral": true, "limit": 4096})
 	c.mu.Lock()
 	if c.closed || c.ctx.Err() != nil || threadID != cmp.Or(c.displayedThread, c.mainThread) {
 		c.mu.Unlock()
@@ -353,7 +347,7 @@ func (c *directNativeConnection) refreshChanges(threadID string, rev uint64) {
 		if resp.Incomplete {
 			coverage = "Partial capture"
 		}
-		files := changes.GroupCaptures(resp.workspaceChunks(workspace, callers))
+		files := changes.GroupCaptures(resp.captureChunks(workspace, callers))
 		if review.Revision != 0 && review.Failure == "" && review.Workspace == workspace && review.Coverage == coverage &&
 			slices.EqualFunc(review.Files, files, func(a, b changes.File) bool {
 				return a.Path == b.Path && slices.EqualFunc(a.Chunks, b.Chunks, func(prior, next changes.Chunk) bool {
@@ -420,7 +414,7 @@ func (c *directNativeConnection) readMemberPatch(ctx context.Context, req change
 		}
 		previous = chunk.Catalog.After
 	}
-	params := map[string]any{"threadId": req.Thread, "paths": slices.Sorted(maps.Keys(pathSet)), "cursor": fmt.Sprintf("%d:0", sequence), "limit": 100, "includeExternal": false, "includeEphemeral": false}
+	params := map[string]any{"threadId": req.Thread, "paths": slices.Sorted(maps.Keys(pathSet)), "cursor": fmt.Sprintf("%d:0", sequence), "limit": 100, "includeExternal": true, "includeEphemeral": true}
 	// A continuous history at one path needs only its endpoint patch when
 	// no caller edits are hidden. Intermediate churn is not a display cost.
 	if composed && len(pathSet) == 1 {
@@ -455,7 +449,7 @@ func (c *directNativeConnection) readMemberPatch(ctx context.Context, req change
 	if err != nil {
 		return changes.FilePatch{}, err
 	}
-	chunks := resp.workspaceChunks(ws, callers)
+	chunks := resp.captureChunks(ws, callers)
 	chunks = slices.DeleteFunc(chunks, func(chunk changes.Chunk) bool { return !keys[chunk.Key] })
 	if len(chunks) != len(keys) {
 		return changes.FilePatch{}, errors.New("saved patch unavailable for this capture")

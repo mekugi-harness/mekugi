@@ -415,6 +415,7 @@ export type Entry = {
   revision?: number;
   content?: ContentReference | null;
   autoContent?: boolean;
+  retainedFileChange?: boolean;
   spans?: Array<TextSpan>;
   images?: Array<string>;
   audio?: Array<string>;
@@ -538,7 +539,6 @@ export type Preview = {
   Settling?: boolean;
   Revision?: number;
   SavedPath?: string;
-  ExternalSummary?: string;
   Status: string;
   Footer?: string;
   Tool?: string;

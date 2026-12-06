@@ -7,11 +7,13 @@
   import { normalizeWorkdir } from "./workdir";
   import Code from "./Code.svelte";
   import { detailRange, type DetailLink, type LineRange } from "./detail-link";
+  import { workspacePath } from "./diff";
+  import DiffView from "./DiffView.svelte";
   import { pathLanguage } from "./highlight";
   import { duration } from "./format";
   import type { Machine } from "./hub.svelte";
   import Markdown from "./Markdown.svelte";
-  import { itemApproval, type Entry, type ThreadItem } from "./protocol";
+  import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
   import ReferenceSelection from "./ReferenceSelection.svelte";
   import { mcpToolEnvelope, streams } from "./stream.svelte";
   import { errorText } from "./transport";
@@ -42,6 +44,7 @@
   let snapshot = $state.raw<ThreadItem | undefined>();
   let file = $state<string>();
   let loadedFileKey = $state<string>();
+  let edit = $state.raw<{ workspace: string; files: ReviewFile[] }>();
   let loading = $state(false);
   let error = $state<string | undefined>();
   let content = $state<HTMLDivElement>();
@@ -56,6 +59,7 @@
     }
   });
   const hasActivityItem = $derived(activityItem !== undefined);
+  const retainedEdit = $derived(!link && entry?.retainedFileChange);
   const item = $derived(activityItem ?? snapshot);
   const approval = $derived.by(() => {
     if (!item || (item.type !== "commandExecution" && item.type !== "fileChange")) return;
@@ -74,13 +78,14 @@
       target?.kind === "file" ? JSON.stringify([owner.id, id, target.path]) : undefined;
     const keepFile = fileKey !== undefined && fileKey === loadedFileKey && file !== undefined;
     snapshot = undefined;
+    edit = undefined;
     if (!keepFile) {
       file = undefined;
       loadedFileKey = undefined;
     }
     error = undefined;
     loading = false;
-    if (hasActivityItem || (!target && !ref?.itemId)) return;
+    if ((!retainedEdit && hasActivityItem) || (!target && !ref?.itemId)) return;
     if (!keepFile) loading = true;
     const signal = getAbortSignal();
     const request =
@@ -90,17 +95,20 @@
             { thread: id, body: { path: target.path } },
             { signal },
           )
-        : streams.current.readContent(
-            target?.kind === "run" ? { itemId: target.itemId } : ref!,
-            signal,
-          );
+        : retainedEdit && ref?.itemId
+          ? streams.current.readEditDetails(ref.itemId, signal)
+          : streams.current.readContent(
+              target?.kind === "run" ? { itemId: target.itemId } : ref!,
+              signal,
+            );
     void request
       .then((res) => {
         if (signal.aborted) return;
         if ("text" in res) {
           file = res.text;
           loadedFileKey = fileKey;
-        } else if (target?.kind !== "run" || res.item?.type === "commandExecution")
+        } else if ("files" in res) edit = res;
+        else if (target?.kind !== "run" || res.item?.type === "commandExecution")
           snapshot = res.item;
         else error = "The referenced command output is unavailable.";
       })
@@ -183,15 +191,29 @@
     />
   {/if}
   <div bind:this={content} class="min-h-0 flex-1 overflow-y-auto px-3 py-3 text-small">
-    {#if !hasActivityItem && error}
+    {#if (!hasActivityItem || retainedEdit) && error}
       <Alert>{error}</Alert>
-    {:else if !hasActivityItem && loading}
+    {:else if (!hasActivityItem || retainedEdit) && loading}
       <div class="grid gap-2" role="status" aria-busy="true" aria-label="Loading item details">
         <Skeleton class="h-4 w-3/4 bg-active" />
         <Skeleton class="h-24 w-full bg-active" />
       </div>
     {:else if file !== undefined && link?.kind === "file"}
       {@render source(file, pathLanguage(link.path), link.range)}
+    {:else if edit}
+      {#if approval}
+        <div class="mb-2"><ApprovalBadge {approval} /></div>
+      {/if}
+      {#each edit.files as file}
+        <div class="mb-3">
+          <p class="mb-1 font-mono text-small font-medium">
+            {workspacePath(file.Path ?? "", edit.workspace)}
+          </p>
+          <DiffView {file} workspace={edit.workspace} />
+        </div>
+      {:else}
+        <p class="text-muted">No retained changes for this edit.</p>
+      {/each}
     {:else if item}
       {#if approval}
         <div class="mb-2"><ApprovalBadge {approval} /></div>
