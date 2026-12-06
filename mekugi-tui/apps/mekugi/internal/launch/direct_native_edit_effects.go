@@ -57,7 +57,8 @@ func (r *nativeEditReceipt) project() {
 		label := fmt.Sprintf("%s +%d -%d", activity.SourceCode(name), file.added, file.removed)
 		r.edits = append(r.edits, activity.Value{
 			Effect: true, Exited: true, Path: path, EditTarget: path, EditAction: action,
-			Content: activityfeed.Content{Kind: "op", Verb: action.Title(), Label: label},
+			GitCaptureID: file.gitCaptureID,
+			Content:      activityfeed.Content{Kind: "op", Verb: action.Title(), Label: label},
 		})
 	}
 	if count := len(incompletePaths); count > 0 {

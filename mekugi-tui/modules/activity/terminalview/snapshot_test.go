@@ -334,7 +334,7 @@ func TestUISnapshotActivityCommandTargets(t *testing.T) {
 func TestUISnapshotTemporaryCapturedChanges(t *testing.T) {
 	values := []presentation.Value{{Kind: "op", Verb: "Edit", Label: "`project.go` +2 -1", EditSource: "git worktree add", EditHeader: true}}
 	for i := range 200 {
-		values = append(values, presentation.Value{Kind: "op", Verb: "Create", Label: fmt.Sprintf("`/tmp/worktree/file%03d.go` +3 -0", i), EditSource: "git worktree add"})
+		values = append(values, presentation.Value{Kind: "op", Verb: "Create", Label: fmt.Sprintf("`/tmp/worktree/file%03d.go` +3 -0", i), EditSource: "git worktree add", GitCaptureID: "git capture"})
 	}
 	values = append(values, presentation.Value{Kind: "op", Verb: "Edit", Label: "`after.go` +1 -1", EditSource: "git worktree add"})
 	v := NewView()
@@ -369,7 +369,7 @@ func TestUISnapshotTemporaryCapturedChanges(t *testing.T) {
 }
 
 func TestUISnapshotProjectCreateDeleteBatches(t *testing.T) {
-	for _, verb := range []string{"Create", "Delete"} {
+	for _, verb := range []string{"Create", "Edit", "Delete"} {
 		counts, writer := "+3 -0", "cp"
 		if verb == "Delete" {
 			counts, writer = "+0 -3", "rm"
@@ -385,6 +385,7 @@ func TestUISnapshotProjectCreateDeleteBatches(t *testing.T) {
 				values := item.Values()
 				for i := range values {
 					values[i].EditTarget = "/repo/" + values[i].EditPath()
+					values[i].GitCaptureID = "git capture"
 				}
 				v := NewView()
 				v.Conversation = true
@@ -415,7 +416,7 @@ func TestUISnapshotProjectCreateDeleteBatches(t *testing.T) {
 							}
 						}
 					}
-					if expansion == 0 && count == 11 {
+					if expansion == 0 && count == 11 && verb != "Edit" {
 						uisnapshot.AssertTerminal(t, "testdata/snapshots/project_"+strings.ToLower(verb)+"_batch.txt", append(feed.Lines, "plain after changes"), 100)
 					}
 				}
@@ -428,14 +429,16 @@ func TestTemporaryCapturedChangesKeepGroupBoundaries(t *testing.T) {
 	var blocks []Block
 	for source := uint64(1); source <= 2; source++ {
 		for i := range 11 {
-			blocks = append(blocks, Block{Kind: "op", Source: source, Verb: "Create", Label: fmt.Sprintf("`/tmp/tree/file%d` +1 -0", i), EditSource: "cp"})
+			blocks = append(blocks, Block{Kind: "op", Source: source, Verb: "Create", Label: fmt.Sprintf("`/tmp/tree/file%d` +1 -0", i), EditSource: "cp", GitCaptureID: "git capture"})
 		}
 	}
-	for _, boundary := range []string{"source", "directory", "outcome", "writer"} {
+	for _, boundary := range []string{"source", "capture", "directory", "outcome", "writer"} {
 		t.Run(boundary, func(t *testing.T) {
 			input := slices.Clone(blocks)
 			for i := 11; i < len(input); i++ {
 				switch boundary {
+				case "capture":
+					input[i].Source, input[i].GitCaptureID = 1, "another capture"
 				case "directory":
 					input[i].Source, input[i].Workdir = 1, "/other"
 				case "outcome":
@@ -468,6 +471,9 @@ func TestTemporaryCapturedChangesRetainBatchAndOutput(t *testing.T) {
 			item := presentation.ItemContent{Facts: facts}
 			item.Details = &presentation.ItemDetails{Output: 1}
 			values := item.Values()
+			for i := range values {
+				values[i].GitCaptureID = "git capture"
+			}
 			values[len(values)-1].Tail = []string{"retained command output"}
 			v := NewView()
 			v.Conversation = true

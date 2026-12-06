@@ -76,6 +76,9 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		}
 		key := nativeEditItem{thread, origin.TurnID, origin.ItemID}
 		captured := capturedFileFor(file, origin, cmp.Or(response.Workspace, workspace), caller)
+		if origin.SourceKind == "GitShell" {
+			captured.gitCaptureID = origin.ChangeID
+		}
 		receipt := receipts[key]
 		receipt.files = append(receipt.files, captured)
 		receipts[key] = receipt

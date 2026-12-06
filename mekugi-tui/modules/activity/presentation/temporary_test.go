@@ -11,6 +11,7 @@ func TestFoldedEditsKeepDetailsVisible(t *testing.T) {
 		name string
 		set  func(*Value)
 	}{
+		{"authored edit", func(v *Value) { v.GitCaptureID = "" }},
 		{"running", func(v *Value) { v.Running = true }},
 		{"pending", func(v *Value) { v.Pending = true }},
 		{"failed", func(v *Value) { v.ExitCode = 1 }},
@@ -24,7 +25,7 @@ func TestFoldedEditsKeepDetailsVisible(t *testing.T) {
 		t.Run(change.name, func(t *testing.T) {
 			values := make([]Value, 23)
 			for i := range values {
-				values[i] = Value{Kind: "op", Verb: "Create", Label: fmt.Sprintf("`tree/file%d` +1 -0", i), Source: 1}
+				values[i] = Value{Kind: "op", Verb: "Create", Label: fmt.Sprintf("`tree/file%d` +1 -0", i), Source: 1, GitCaptureID: "capture"}
 			}
 			change.set(&values[11])
 			values = GroupOperations(values)
@@ -33,7 +34,7 @@ func TestFoldedEditsKeepDetailsVisible(t *testing.T) {
 				t.Fatalf("prefix = %d/%d", shown, count)
 			}
 			if count, _ := FoldedEditRun(values[11:]); count != 0 {
-				t.Fatal("detail-bearing row folded")
+				t.Fatal("ineligible row folded")
 			}
 			count, shown = FoldedEditRun(values[12:])
 			if count != 11 || shown != 10 {

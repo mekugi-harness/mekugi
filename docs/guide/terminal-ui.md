@@ -159,7 +159,10 @@ cell runs leaves the file and Saved Diff untouched. An edit that depends
 on shell output may have no preview.
 
 Shell commands have no live preview. For [eligible agent commands](agent-tools.md#captured-changes),
-look in Activity after exit to see what changed during that run.
+look in Activity after exit to see what changed during that run. Default and
+Events show the first ten files per Git capture with line counts and a count of
+the remaining files. Press `Ctrl+E` to cycle to All and see every file.
+Edits made with `fs` are not folded.
 
 Saved Diff lists recorded workspace files. Select one to see its net patch.
 For example, if one command adds a line and another removes it, Saved Diff

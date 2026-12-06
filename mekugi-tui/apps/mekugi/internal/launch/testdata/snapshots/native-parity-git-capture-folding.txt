@@ -1,0 +1,20 @@
+└ Ran     git cherry-pick abc123
+    Edited  src/file000.go  +2 -1 ━━━━━━━━
+    Added   src/file001.go  +2    ━━━━━━━━
+    Deleted src/file002.go  -1    ━━━━━━━━
+            src/file003.go  +2 -1 ━━━━━━━━
+    Added   src/file004.go  +2    ━━━━━━━━
+    Deleted src/file005.go  -1    ━━━━━━━━
+            src/file006.go  +2 -1 ━━━━━━━━
+    Added   src/file007.go  +2    ━━━━━━━━
+    Deleted src/file008.go  -1    ━━━━━━━━
+            src/file009.go  +2 -1 ━━━━━━━━
+            … +90 files
+
+
+
+────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

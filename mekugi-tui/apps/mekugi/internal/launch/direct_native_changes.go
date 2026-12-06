@@ -28,6 +28,7 @@ type nativeCapturedFile struct {
 	chunk          changes.Chunk
 	path           string
 	scope          string
+	gitCaptureID   string
 	added, removed int
 }
 
@@ -36,6 +37,7 @@ type directChangeOrigin struct {
 	Sequence       uint64   `json:"sequence"`
 	ThreadID       string   `json:"threadId"`
 	AuthorThreadID *string  `json:"authorThreadId"`
+	SourceKind     string   `json:"sourceKind"`
 	SourceLabel    string   `json:"sourceLabel"`
 	TurnID         string   `json:"turnId"`
 	ItemID         string   `json:"itemId"`
@@ -54,6 +56,7 @@ func mergeDirectChangeOrigin(dst, src directChangeOrigin) directChangeOrigin {
 	if dst.AuthorThreadID == nil {
 		dst.AuthorThreadID = src.AuthorThreadID
 	}
+	dst.SourceKind = cmp.Or(dst.SourceKind, src.SourceKind)
 	dst.SourceLabel = cmp.Or(dst.SourceLabel, src.SourceLabel)
 	dst.TurnID = cmp.Or(dst.TurnID, src.TurnID)
 	dst.ItemID = cmp.Or(dst.ItemID, src.ItemID)

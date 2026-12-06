@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
@@ -877,6 +880,70 @@ func TestUISnapshotNativeCommandEditReceipts(t *testing.T) {
 	f.assert("command-edit-receipts", published, 76, 15)
 }
 
+func TestUISnapshotNativeGitCaptureFolding(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	const count = 100
+	files := make([]map[string]any, 0, count)
+	for i := range count {
+		status, adds, dels := "M", 2, 1
+		switch i % 3 {
+		case 1:
+			status, adds, dels = "A", 2, 0
+		case 2:
+			status, adds, dels = "D", 0, 1
+		}
+		files = append(files, map[string]any{
+			"path": fmt.Sprintf("src/file%03d.go", i), "status": status,
+			"changeIds": []string{"amber1"}, "additions": adds, "deletions": dels,
+		})
+	}
+	f.server.mu.Lock()
+	f.server.overrides["thread/changes/read"] = func(raw jsontext.Value) any {
+		var params struct {
+			ItemIDs []string `json:"receiptItemIds"`
+		}
+		if err := json.Unmarshal(raw, &params); err != nil || !slices.Equal(params.ItemIDs, []string{"pick"}) {
+			return jsontext.Value(`{"workspace":"/tmp/ws","changes":[],"files":[]}`)
+		}
+		return map[string]any{
+			"workspace": "/tmp/ws",
+			"changes": []map[string]any{{
+				"changeId": "amber1", "sequence": 1, "threadId": "thr-main",
+				"turnId": "turn-1", "itemId": "pick", "workspace": "/tmp/ws",
+				"sourceKind": "GitShell", "sourceLabel": "Shell",
+			}},
+			"files": files,
+		}
+	}
+	f.server.mu.Unlock()
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"pick","type":"commandExecution","command":"git cherry-pick abc123","status":"completed","exitCode":0
+	}}`)
+	published := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 &&
+			len(ev.Frame.Main.Entries[0].Values) == 1+count
+	})
+	f.assert("git-capture-folding", published, 76, 20)
+
+	transcript := f.client.renderer.terminal.Transcript
+	transcript.ToggleExpansion()
+	events := strings.Join(f.rows(published, 76, 20), "\n")
+	if !strings.Contains(events, "… +90 files") {
+		t.Fatalf("Events view did not fold the Git capture:\n%s", events)
+	}
+	transcript.ToggleExpansion()
+	all := ansi.Strip(strings.Join(transcript.RenderConversation(76).Lines, "\n"))
+	if strings.Contains(all, "… +90 files") {
+		t.Fatal("All view folded the Git capture")
+	}
+	for i := range count {
+		path := fmt.Sprintf("src/file%03d.go", i)
+		if !strings.Contains(all, path) {
+			t.Fatalf("All view omitted %s", path)
+		}
+	}
+}
+
 func TestUISnapshotNativeFileChangeEffects(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
@@ -895,6 +962,36 @@ func TestUISnapshotNativeFileChangeEffects(t *testing.T) {
 		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 && len(ev.Frame.Main.Entries[0].Values) == 8
 	})
 	f.assert("file-change-effects", published, 76, 15)
+}
+
+func TestNativeAuthoredFileChangesStayUnfolded(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	changes := make([]map[string]any, 11)
+	for i := range changes {
+		changes[i] = map[string]any{
+			"path": fmt.Sprintf("/tmp/ws/empty%02d.go", i),
+			"kind": map[string]string{"type": "add"},
+			"diff": "",
+		}
+	}
+	msg, err := json.Marshal(map[string]any{
+		"threadId": "thr-main", "turnId": "turn-1",
+		"item": map[string]any{
+			"id": "authored", "type": "fileChange", "status": "completed", "changes": changes,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.notify("item/completed", string(msg))
+	published := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1 &&
+			len(ev.Frame.Main.Entries[0].Values) == len(changes)
+	})
+	rows := ansi.Strip(strings.Join(f.rows(published, 76, 20), "\n"))
+	if !strings.Contains(rows, "empty10.go") || strings.Contains(rows, "… +1 file") {
+		t.Fatalf("authored file changes were folded:\n%s", rows)
+	}
 }
 
 func TestUISnapshotNativeFileChangeDetails(t *testing.T) {
