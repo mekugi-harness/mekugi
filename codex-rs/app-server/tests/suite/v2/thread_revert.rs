@@ -1963,7 +1963,12 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
     let recorded = server
         .received_requests()
         .await
-        .expect("mock server records requests");
+        .expect("mock server records requests")
+        .into_iter()
+        .filter(|request| {
+            request.method.as_str() == "POST" && request.url.path() == "/v1/responses"
+        })
+        .collect::<Vec<_>>();
     assert_eq!(recorded.len(), 3);
     let final_body = String::from_utf8_lossy(&recorded[2].body);
     assert!(
