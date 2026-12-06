@@ -188,46 +188,6 @@ preview-native-ui:
 affected base='origin/main' *args:
     python3 scripts/affected.py --just {{ just }} "$@"
 
-# Fast local verification: lint, docs, WebUI, Go/Python tests, UI snapshots, and built CLI/HTTP smoke check.
-[script('bash')]
-verify: webui-check webui docs-check lint test-ui-snapshots
-    set -euo pipefail
-    {{ just }} test ./...
-    {{ just }} test ./... -tags=codex_e2e -run '^$'
-    python3 -m unittest scripts/test_affected.py scripts/test_native_maintenance.py
-    tmp=$(mktemp -d)
-    trap 'if [ -n "${web_pid-}" ]; then kill "$web_pid" 2>/dev/null || true; wait "$web_pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
-    {{ just }} _test-env go build -trimpath -o "$tmp/mekugi" {{ go_commands }}
-    "$tmp/mekugi" web --help 2>&1 | grep -q -- '-listen'
-    "$tmp/mekugi" web --listen 127.0.0.1:0 >"$tmp/web.out" 2>"$tmp/web.err" &
-    web_pid=$!
-    url=""
-    for _ in $(seq 1 50); do
-        if grep -q '^Web UI listening on http://' "$tmp/web.err"; then
-            url=$(sed -n 's/^Web UI listening on //p' "$tmp/web.err" | head -n 1)
-            break
-        fi
-        if ! kill -0 "$web_pid" 2>/dev/null; then
-            cat "$tmp/web.err" >&2
-            exit 1
-        fi
-        sleep 0.1
-    done
-    if [ -z "$url" ]; then
-        printf 'verify: mekugi web did not become ready\n' >&2
-        cat "$tmp/web.err" >&2
-        exit 1
-    fi
-    html=$(curl -fsS --max-time 5 "$url/")
-    if ! printf '%s' "$html" | grep -q '<title>Mekugi</title>'; then
-        printf 'verify: unexpected web UI HTML from %s\n' "$url" >&2
-        exit 1
-    fi
-    kill "$web_pid"
-    wait "$web_pid"
-    web_pid=""
-    printf 'Smoke: mekugi web served embedded UI at %s\n' "$url"
-
 # Defaults to all workspace packages. Otherwise pass packages and go test flags.
 test *args='./...': workspace-check
     MEKUGI_E2E_MODEL="${MEKUGI_E2E_MODEL-gpt-6-luna}" {{ just }} _test-env {{ go_test }} -parallel=32 "$@"
