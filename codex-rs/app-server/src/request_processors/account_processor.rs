@@ -5,6 +5,7 @@ use super::config_processor::map_error as map_config_error;
 use super::config_processor::refresh_guardian_policy;
 use super::*;
 use crate::auth_mode::auth_mode_to_api;
+use crate::auth_mode::uses_codex_account_rate_limits;
 use crate::external_auth::ExternalAuthBridge;
 use crate::model_catalog::ModelCatalog;
 use crate::outgoing_message::AccountNotification;
@@ -1209,8 +1210,28 @@ impl AccountRequestProcessor {
         &self,
         params: GetAccountRateLimitsParams,
     ) -> Result<GetAccountRateLimitsResponse, JSONRPCErrorError> {
-        let Some((auth, http_client_factory)) =
-            self.auth_manager.auth_with_http_client_factory().await
+        let thread_config = if let Some(thread_id) = &params.thread_id {
+            let thread = lookup_loaded_thread(&self.thread_manager, thread_id).await?;
+            let config = thread.config().await;
+            if !uses_codex_account_rate_limits(&config) {
+                return Ok(GetAccountRateLimitsResponse {
+                    ordinary_usage_allowed: None,
+                    rate_limits: Default::default(),
+                    rate_limits_by_limit_id: None,
+                    rate_limit_reset_credits: None,
+                    account_id: None,
+                    rate_limit_upsell: None,
+                });
+            }
+            Some(config)
+        } else {
+            None
+        };
+        let auth_manager = match &thread_config {
+            Some(config) => self.thread_manager.auth_for_config(config),
+            None => Arc::clone(&self.auth_manager),
+        };
+        let Some((auth, http_client_factory)) = auth_manager.auth_with_http_client_factory().await
         else {
             return Err(invalid_request(
                 "codex account authentication required to read rate limits",
@@ -1223,7 +1244,13 @@ impl AccountRequestProcessor {
             ));
         }
 
-        let client = self.backend_client(&auth, http_client_factory).await?;
+        let client = match thread_config {
+            Some(config) => {
+                self.backend_client_for_config(&config, &auth, http_client_factory)
+                    .await?
+            }
+            None => self.backend_client(&auth, http_client_factory).await?,
+        };
 
         let usage_request = async {
             if params.supports_luna_reserve
@@ -1281,7 +1308,7 @@ impl AccountRequestProcessor {
         // Match desktop's account readiness check before exposing account-bound CTA content.
         // Normal rate limits remain available when older backends omit identity or banner data.
         // Login can change while the backend read is in flight.
-        let active_auth = self.auth_manager.auth().await;
+        let active_auth = auth_manager.auth().await;
         let matches_active_account = active_auth.is_some_and(|auth| {
             !auth.is_fedramp_account()
                 && response.account_id.is_some()

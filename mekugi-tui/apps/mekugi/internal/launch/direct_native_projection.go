@@ -462,8 +462,23 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		}
 
 	case "account/rateLimits/updated":
+		var update struct {
+			ThreadID   string                  `json:"threadId"`
+			RateLimits directRateLimitSnapshot `json:"rateLimits"`
+		}
+		if json.Unmarshal(msg.Params, &update) != nil || update.ThreadID == "" {
+			return
+		}
+		if id := update.RateLimits.ID; id != nil && *id != "" && *id != "codex" {
+			return
+		}
 		c.mu.Lock()
-		if directObserveRateLimits(&c.rateLimits, msg.Params) == nil {
+		switch update.ThreadID {
+		case c.mainThread:
+			directObserveRateLimitSnapshot(c.rateLimits, update.RateLimits)
+			c.publishLocked()
+		case c.sideThread:
+			directObserveRateLimitSnapshot(c.sideRateLimits, update.RateLimits)
 			c.publishLocked()
 		}
 		c.mu.Unlock()
@@ -2867,21 +2882,10 @@ func directObserveRateLimitSnapshot(windows *[2]*sessionpresentation.CaptionLimi
 	}
 }
 
-func directObserveRateLimits(windows *[2]*sessionpresentation.CaptionLimit, params []byte) error {
-	var update struct {
-		RateLimits directRateLimitSnapshot `json:"rateLimits"`
-	}
-	if err := json.Unmarshal(params, &update); err != nil {
-		return err
-	}
-	if id := update.RateLimits.ID; id != nil && *id != "" && *id != "codex" {
+func directCaptionLimits(windows *[2]*sessionpresentation.CaptionLimit) []sessionpresentation.CaptionLimit {
+	if windows == nil {
 		return nil
 	}
-	directObserveRateLimitSnapshot(windows, update.RateLimits)
-	return nil
-}
-
-func directCaptionLimits(windows [2]*sessionpresentation.CaptionLimit) []sessionpresentation.CaptionLimit {
 	var limits []sessionpresentation.CaptionLimit
 	for _, w := range windows {
 		if w != nil {
@@ -2905,30 +2909,33 @@ type directRateLimitsResponse struct {
 	} `json:"rateLimitResetCredits"`
 }
 
-func (c *directNativeConnection) refreshRateLimits(ctx context.Context) (*directRateLimitsResponse, error) {
-	if c.wire == nil {
-		return nil, nil
+func (c *directNativeConnection) refreshRateLimits(ctx context.Context, threadID string) error {
+	if c.wire == nil || threadID == "" {
+		return nil
 	}
+	params := map[string]string{"threadId": threadID}
 	var resp directRateLimitsResponse
-	if err := c.wire.Call(ctx, "account/rateLimits/read", nil, &resp); err != nil {
-		return nil, err
+	if err := c.wire.Call(ctx, "account/rateLimits/read", params, &resp); err != nil {
+		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cp := resp
-	c.cachedRateLimits = &cp
+	if c.mainThread != threadID {
+		return nil
+	}
+	c.cachedRateLimits = &resp
 	c.cachedLimitsErr = ""
 	if codex, ok := resp.ByID["codex"]; ok {
-		directObserveRateLimitSnapshot(&c.rateLimits, codex)
+		directObserveRateLimitSnapshot(c.rateLimits, codex)
 	} else {
-		directObserveRateLimitSnapshot(&c.rateLimits, resp.RateLimits)
+		directObserveRateLimitSnapshot(c.rateLimits, resp.RateLimits)
 	}
 	if c.panel != nil && c.panelKind == "status" {
 		c.updateOpenStatusPanelLocked(c.panel.ID)
 	} else {
 		c.publishLocked()
 	}
-	return &resp, nil
+	return nil
 }
 
 func (c *directNativeConnection) reloadThreadTranscript(ctx context.Context, threadID string) {

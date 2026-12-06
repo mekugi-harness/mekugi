@@ -26,6 +26,9 @@
   model IDs need no OpenAI login. Service-tier choices scope by thread and
   exact model (`fast` maps to `priority`). Provider status and errors are
   preserved. Sanitized metrics exclude credentials and raw error text.
+- **Codex account quotas**: Thread-scoped quota reads and live updates apply
+  only to the active Codex route. Custom providers and overridden routes
+  retain thread usage without displaying Codex account quotas.
 - **Retries & rate-limit waits**: Codex owns retries. Recognized capacity
   errors honor `Retry-After` or exponential backoff (1s doubling to 30s); `usage_limit_reached`
   during a user turn waits until reported reset/`Retry-After` (or pauses for steer/interrupt)

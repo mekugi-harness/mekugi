@@ -827,12 +827,19 @@ func (c *directNativeConnection) refreshStatusPanel(ctx context.Context, panelID
 	if c.wire == nil {
 		return
 	}
+	c.mu.Lock()
+	threadID := c.mainThread
+	c.mu.Unlock()
 	var accountResp struct {
 		Account *directStatusAccount `json:"account"`
 	}
 	accountErr := c.wire.Call(ctx, "account/read", map[string]any{"refreshToken": false}, &accountResp)
 
 	c.mu.Lock()
+	if c.mainThread != threadID {
+		c.mu.Unlock()
+		return
+	}
 	c.cachedAccountReady = true
 	if accountErr == nil {
 		if accountResp.Account != nil {
@@ -852,17 +859,14 @@ func (c *directNativeConnection) refreshStatusPanel(ctx context.Context, panelID
 	if !shouldRefreshLimits {
 		return
 	}
-	limits, limitsErr := c.refreshRateLimits(ctx)
-	c.mu.Lock()
-	if limitsErr == nil && limits != nil {
-		cp := *limits
-		c.cachedRateLimits = &cp
-		c.cachedLimitsErr = ""
-	} else if limitsErr != nil {
-		c.cachedLimitsErr = limitsErr.Error()
+	if err := c.refreshRateLimits(ctx, threadID); err != nil {
+		c.mu.Lock()
+		if c.mainThread == threadID {
+			c.cachedLimitsErr = err.Error()
+			c.updateOpenStatusPanelLocked(panelID)
+		}
+		c.mu.Unlock()
 	}
-	c.updateOpenStatusPanelLocked(panelID)
-	c.mu.Unlock()
 }
 
 func (c *directNativeConnection) updateOpenStatusPanelLocked(panelID uint64) {
@@ -940,7 +944,7 @@ func (c *directNativeConnection) buildStatusFieldsLocked() []sessionpresentation
 	}
 	if c.cachedRateLimits != nil {
 		fields = append(fields, c.cachedRateLimits.statusFields()...)
-	} else if c.cachedAccount != nil && c.cachedAccount.Type == "chatgpt" {
+	} else if c.mainThread != "" && c.cachedAccount != nil && c.cachedAccount.Type == "chatgpt" {
 		if c.cachedLimitsErr != "" {
 			fields = append(fields, sessionpresentation.StatusField{Group: "Usage", Label: "Usage limits", Value: c.cachedLimitsErr, Alert: true})
 		} else {

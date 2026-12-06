@@ -1216,11 +1216,19 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
         }
         EventMsg::TokenCount(token_count_event) => {
+            let mut rate_limits = token_count_event.rate_limits;
+            if rate_limits.is_some()
+                && !crate::auth_mode::uses_codex_account_rate_limits(
+                    conversation.config().await.as_ref(),
+                )
+            {
+                rate_limits = None;
+            }
             handle_token_count_event(
                 conversation_id,
                 event_turn_id,
                 conversation.observed_token_usage().await,
-                token_count_event.rate_limits,
+                rate_limits,
                 &outgoing,
             )
             .await;
@@ -1909,6 +1917,7 @@ async fn handle_token_count_event(
         outgoing
             .send_server_notification(ServerNotification::AccountRateLimitsUpdated(
                 AccountRateLimitsUpdatedNotification {
+                    thread_id: Some(conversation_id.to_string()),
                     rate_limits: rate_limits.into(),
                 },
             ))
@@ -4287,6 +4296,7 @@ mod tests {
         let second = recv_broadcast_notification(&mut rx).await?;
         match second {
             ServerNotification::AccountRateLimitsUpdated(payload) => {
+                assert_eq!(payload.thread_id, Some(conversation_id.to_string()));
                 assert_eq!(payload.rate_limits.limit_id.as_deref(), Some("codex"));
                 assert_eq!(payload.rate_limits.limit_name, None);
                 assert!(payload.rate_limits.primary.is_some());

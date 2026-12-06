@@ -13,19 +13,29 @@ impl AccountRequestProcessor {
     ) -> BoxFuture<'a, Result<BackendClient, JSONRPCErrorError>> {
         Box::pin(async move {
             let config = self.load_latest_config().await;
-            let runtime = self
-                .thread_manager
-                .runtime_auth_for_config(&config)
-                .map_err(|error| internal_error(error.to_string()))?;
-            BackendClient::from_auth_with_runtime(
-                config.chatgpt_base_url.clone(),
-                auth,
-                http_client_factory,
-                runtime.as_ref(),
-                /*headers*/ &Default::default(),
-            )
-            .await
-            .map_err(|error| internal_error(error.to_string()))
+            self.backend_client_for_config(&config, auth, http_client_factory)
+                .await
         })
+    }
+
+    pub(super) async fn backend_client_for_config(
+        &self,
+        config: &Config,
+        auth: &CodexAuth,
+        http_client_factory: codex_http_client::HttpClientFactory,
+    ) -> Result<BackendClient, JSONRPCErrorError> {
+        let runtime = self
+            .thread_manager
+            .runtime_auth_for_config(config)
+            .map_err(|error| internal_error(error.to_string()))?;
+        BackendClient::from_auth_with_runtime(
+            config.chatgpt_base_url.clone(),
+            auth,
+            http_client_factory,
+            runtime.as_ref(),
+            /*headers*/ &Default::default(),
+        )
+        .await
+        .map_err(|error| internal_error(error.to_string()))
     }
 }

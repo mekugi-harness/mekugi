@@ -571,7 +571,7 @@ func (c *directNativeConnection) startSide(ctx context.Context, promptText strin
 		return errors.New("provide a task for /oneoff")
 	}
 	c.mu.Lock()
-	mainID := c.mainThread
+	mainID, quota := c.mainThread, c.rateLimits
 	if c.sideThread != "" {
 		c.openCommandConfirmationLocked(sessionpresentation.MenuSideReplace, "Replace One-off?",
 			"Replace closes only One-off, interrupts its running work and creates a fresh snapshot of Main.", []completion.Choice{
@@ -598,6 +598,8 @@ func (c *directNativeConnection) startSide(ctx context.Context, promptText strin
 	sideID := resp.Thread.ID
 	c.mu.Lock()
 	c.sideThread = sideID
+	// The fork shares Main's account quota even if Main later resumes another family.
+	c.sideRateLimits = quota
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = resp.Model, resp.ReasoningEffort
 	c.inputThread = sideID
@@ -627,6 +629,7 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	c.mu.Lock()
 	delete(c.firstInputs, sideID)
 	c.sideThread = ""
+	c.sideRateLimits = nil
 	c.sideFirstTurn = ""
 	c.sideModel, c.sideEffort = "", ""
 	c.sideActiveTurn = ""

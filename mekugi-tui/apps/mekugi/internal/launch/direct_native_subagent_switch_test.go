@@ -671,18 +671,18 @@ func TestDirectNativeBootstrapResumeAndForkDoNotBlockOnSlowAuxiliary(t *testing.
 			}); err != nil {
 				t.Fatalf("%s blocked or failed: %v", tc.command, err)
 			}
-			awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+			ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
 				return ev.Frame.View.Main.ID == tc.wantMain
 			})
+			if len(ev.Frame.View.Caption.Limits) != 0 {
+				t.Fatalf("previous thread's limits remained visible: %+v", ev.Frame.View.Caption.Limits)
+			}
 			released = true
 			close(release)
-			ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
-				return ev.Frame.View.Main.ID == tc.wantMain && len(ev.Frame.Facts.History) == 1 &&
-					ev.Frame.Facts.History[0].Draft.Text == "restored history entry"
+			awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+				return ev.Frame.View.Main.ID == tc.wantMain && len(ev.Frame.View.Caption.Limits) == 2 &&
+					len(ev.Frame.Facts.History) == 1 && ev.Frame.Facts.History[0].Draft.Text == "restored history entry"
 			})
-			if len(ev.Frame.View.Caption.Limits) != 2 {
-				t.Fatalf("expected caption limits after unblock, got %+v", ev.Frame.View.Caption.Limits)
-			}
 		})
 	}
 }

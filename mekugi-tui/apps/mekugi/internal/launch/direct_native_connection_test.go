@@ -2349,6 +2349,13 @@ func TestDirectNativeUsageRateLimitsAndQueueRefresh(t *testing.T) {
 		t.Fatalf("expected 5h (12%%) and weekly (21%%) caption limits, got %+v", ev.Frame.View.Caption.Limits)
 	}
 
+	srv.mu.Lock()
+	limitRequests := slices.Clone(srv.params["account/rateLimits/read"])
+	srv.mu.Unlock()
+	if len(limitRequests) == 0 || string(limitRequests[0]) != `{"threadId":"thr-main"}` {
+		t.Fatalf("quota read must target the main thread, got %v", limitRequests)
+	}
+
 	// Push tokenUsage updates for both main and child worker threads.
 	conn.handleNotification(appserver.Message{
 		Method: "thread/tokenUsage/updated",
@@ -2421,11 +2428,22 @@ func TestDirectNativeUsageRateLimitsAndQueueRefresh(t *testing.T) {
 	// Sparse account/rateLimits/updated merges updated primary window while preserving secondary.
 	conn.handleNotification(appserver.Message{
 		Method: "account/rateLimits/updated",
-		Params: jsontext.Value(`{"rateLimits":{"limitId":"codex","primary":{"usedPercent":45.0,"windowDurationMins":300}}}`),
+		Params: jsontext.Value(`{"threadId":"thr-main","rateLimits":{"limitId":"codex","primary":{"usedPercent":45.0,"windowDurationMins":300}}}`),
 	})
 	ev = drain()
 	if len(ev.Frame.View.Caption.Limits) != 2 || ev.Frame.View.Caption.Limits[0].Used != 45 || ev.Frame.View.Caption.Limits[1].Used != 21 {
 		t.Fatalf("expected merged caption limits [45%%, 21%%], got %+v", ev.Frame.View.Caption.Limits)
+	}
+
+	conn.handleNotification(appserver.Message{
+		Method: "account/rateLimits/updated",
+		Params: jsontext.Value(`{"threadId":"other-thread","rateLimits":{"primary":{"usedPercent":88,"windowDurationMins":300}}}`),
+	})
+	conn.mu.Lock()
+	limitsAfterForeignUpdate := directCaptionLimits(conn.rateLimits)
+	conn.mu.Unlock()
+	if !slices.Equal(limitsAfterForeignUpdate, ev.Frame.View.Caption.Limits) {
+		t.Fatalf("foreign update changed the active caption: %v", limitsAfterForeignUpdate)
 	}
 
 	// thread/queue/changed (which sends only threadId) triggers thread/queue/list and decodes data[].input.

@@ -353,6 +353,11 @@ impl fmt::Debug for ChatgptAuthTokensRefreshResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct GetAccountRateLimitsParams {
+    /// Scope the read to a loaded thread's provider and credentials. Non-Codex routes return
+    /// an empty snapshot. Omit this field for an account-wide read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub thread_id: Option<String>,
     /// The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users,
     /// allow the backend to record experiment exposure after ordinary usage is blocked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -791,10 +796,12 @@ pub struct GatewayOAuthCancelResponse {}
 /// or refetch that snapshot. Nullable account metadata may be unavailable in a rolling update and
 /// does not clear a previously observed value.
 pub struct AccountRateLimitsUpdatedNotification {
+    /// Thread whose provider reported this snapshot.
+    pub thread_id: Option<String>,
     pub rate_limits: RateLimitSnapshot,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct RateLimitSnapshot {

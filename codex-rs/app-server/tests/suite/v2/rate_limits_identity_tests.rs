@@ -13,6 +13,8 @@ use axum::routing::get;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_app_server_protocol::LoginAccountResponse;
 use codex_app_server_protocol::RequestId;
+use codex_app_server_protocol::ThreadStartParams;
+use codex_app_server_protocol::ThreadStartResponse;
 use codex_config::types::AuthCredentialsStoreMode;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -25,6 +27,109 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 10);
+
+#[tokio::test]
+async fn rate_limits_read_uses_the_threads_provider_route() -> Result<()> {
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::header;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
+
+    let backend = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/codex/usage"))
+        .and(header("authorization", "Bearer codex-access-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "plan_type": "team",
+            "rate_limit": {"allowed": true, "limit_reached": false,
+                "secondary_window": {"used_percent": 21, "limit_window_seconds": 604800,
+                    "reset_after_seconds": 120, "reset_at": 2000000000}}
+        })))
+        .expect(1)
+        .mount(&backend)
+        .await;
+
+    let home = TempDir::new()?;
+    let catalog = home.path().join("models.json");
+    std::fs::write(
+        &catalog,
+        serde_json::to_vec(&codex_models_manager::bundled_models_response()?)?,
+    )?;
+    let uri = backend.uri();
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"
+chatgpt_base_url = "{uri}"
+model_catalog_json = {catalog}
+[model_providers.custom]
+name = "Custom"
+base_url = "{uri}/custom/v1"
+requires_openai_auth = false
+"#,
+            catalog = serde_json::to_string(&catalog)?
+        ),
+    )?;
+    write_chatgpt_auth(
+        home.path(),
+        ChatGptAuthFixture::new("codex-access-token").plan_type("team"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .with_env_overrides(&[("OPENAI_API_KEY", None), ("CODEX_API_KEY", None)])
+        .build_initialized()
+        .await?;
+
+    for (provider, config, has_weekly_limit) in [
+        ("openai", None, true),
+        ("custom", None, false),
+        (
+            "openai",
+            Some(
+                [(
+                    "openai_base_url".to_string(),
+                    json!(format!("{uri}/backend-api/codex")),
+                )]
+                .into(),
+            ),
+            false,
+        ),
+    ] {
+        let id = app
+            .send_thread_start_request(ThreadStartParams {
+                model_provider: Some(provider.into()),
+                model: Some("gpt-5.4".into()),
+                ephemeral: Some(true),
+                config,
+                ..Default::default()
+            })
+            .await?;
+        let started: ThreadStartResponse = app.read_response(id).await?;
+        let id = app
+            .send_request(
+                "account/rateLimits/read",
+                Some(json!({
+                    "threadId": started.thread.id,
+                    "excludeResetCreditDetails": true,
+                })),
+            )
+            .await?;
+        let quota: GetAccountRateLimitsResponse = app.read_response(id).await?;
+        assert_eq!(
+            quota
+                .rate_limits
+                .secondary
+                .map(|window| window.window_duration_mins),
+            has_weekly_limit.then_some(Some(10080)),
+            "{provider}"
+        );
+    }
+    Ok(())
+}
 
 #[test_case("workspace-a", "user-b", /*verified*/ false; "user_switch")]
 #[test_case("workspace-b", "user-a", /*verified*/ false; "workspace_switch")]

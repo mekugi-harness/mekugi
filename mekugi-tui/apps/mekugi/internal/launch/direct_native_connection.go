@@ -266,7 +266,8 @@ type directNativeConnection struct {
 	threadUsage         map[string]directThreadUsage
 	threadSkills        map[string]activity.SkillSet
 	threadSkillReads    map[string]activity.SkillSet
-	rateLimits          [2]*sessionpresentation.CaptionLimit
+	rateLimits          *[2]*sessionpresentation.CaptionLimit
+	sideRateLimits      *[2]*sessionpresentation.CaptionLimit
 	cachedAccount       *directStatusAccount
 	cachedAccountReady  bool
 	cachedAccountErr    string
@@ -720,6 +721,9 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 		c.archived = false
 		c.title = name
 		c.modelProvider = ""
+		c.rateLimits = new([2]*sessionpresentation.CaptionLimit)
+		c.cachedRateLimits = nil
+		c.cachedLimitsErr = ""
 		c.effort = ""
 		c.tier = ""
 		c.family, c.review = nil, nil
@@ -802,7 +806,7 @@ func (c *directNativeConnection) refreshAuxiliary(ctx context.Context, threadID 
 	_ = c.requestAwayMode(ctx, threadID, "read")
 	c.refreshSubtree(ctx, threadID)
 	c.refreshQueue(ctx, threadID)
-	c.refreshRateLimits(ctx)
+	_ = c.refreshRateLimits(ctx, threadID)
 }
 
 func (c *directNativeConnection) Next() (sessionapi.NativeEvent, error) {
@@ -899,8 +903,10 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 		input = c.mainThread
 	}
 	queue := c.mainQueue
+	quota := c.rateLimits
 	if input == c.sideThread && input != "" {
 		queue = c.sideQueue
+		quota = c.sideRateLimits
 	}
 	mainCaller := c.threadCallers[c.mainThread]
 	if mainCaller == "" {
@@ -1021,7 +1027,7 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			CostKnown:     displayedUsage.CostKnown,
 			CostPartial:   displayedUsage.CostPartial,
 			Items:         captionItems,
-			Limits:        directCaptionLimits(c.rateLimits),
+			Limits:        directCaptionLimits(quota),
 		},
 		Pending: pending,
 		Draft: conversation.DraftView{

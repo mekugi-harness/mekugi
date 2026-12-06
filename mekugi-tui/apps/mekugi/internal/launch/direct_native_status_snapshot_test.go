@@ -83,3 +83,30 @@ func TestUISnapshotNativeReadOnlyComposer(t *testing.T) {
 	waiting := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Status.Session.Text == "Waiting for agents" })
 	f.assert("read-only-child-waiting", waiting, width, height)
 }
+
+func TestUISnapshotNativeComposerCustomProviderQuota(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	const id = "6caf6016-5bc6-4f9d-a1bb-cd473ca588ef"
+	f.server.mu.Lock()
+	f.server.overrides["thread/resume"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"thread":{"id":"` + id + `","cwd":"/tmp/ws"},
+			"model":"custom/vendor-model","modelProvider":"custom"}`)
+	}
+	f.server.overrides["account/rateLimits/read"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"rateLimits":{"primary":null,"secondary":null}}`)
+	}
+	f.server.mu.Unlock()
+
+	f.send(sessionapi.NativeOperation{Command: new("/resume " + id)})
+	f.notify("account/rateLimits/updated", `{"threadId":"thr-main","rateLimits":{"secondary":{"usedPercent":21,"windowDurationMins":10080}}}`)
+	f.notify("thread/tokenUsage/updated", `{"threadId":"`+id+`","tokenUsage":{
+		"total":{"totalTokens":1200,"inputTokens":1000,"outputTokens":200},
+		"last":{"totalTokens":1200},"modelContextWindow":64000}}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Main.ID == id && ev.Frame.View.Caption.ContextWindow == 64000
+	})
+	if len(ev.Frame.View.Caption.Limits) != 0 {
+		t.Fatalf("custom provider displayed Codex quotas: %+v", ev.Frame.View.Caption.Limits)
+	}
+	f.assert("custom-provider-quota", ev, 96, 11)
+}
