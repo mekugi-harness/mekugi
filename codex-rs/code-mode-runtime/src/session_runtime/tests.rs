@@ -137,6 +137,7 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
             .stored_values
             .lock()
             .await
+            .values
             .contains_key("candidate")
     );
 

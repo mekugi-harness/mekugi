@@ -62,9 +62,10 @@ impl CodeModeSessionProvider for ProcessOwnedGrpcCodeModeSessionProvider {
     fn preview<'a>(
         &'a self,
         source: String,
+        stored_values: Option<codex_code_mode_protocol::grpc::StoredValuesSnapshot>,
         fs: &'a mut dyn CodeModePreviewFs,
     ) -> CodeModeSessionResultFuture<'a, ()> {
-        self.provider().preview(source, fs)
+        self.provider().preview(source, stored_values, fs)
     }
 
     fn availability(&self) -> Result<(), String> {

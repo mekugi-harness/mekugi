@@ -21,9 +21,10 @@ impl CodeModeSessionProvider for LocalServerOutputProvider {
     fn preview<'a>(
         &'a self,
         source: String,
+        stored_values: Option<codex_code_mode::grpc::StoredValuesSnapshot>,
         fs: &'a mut dyn CodeModePreviewFs,
     ) -> CodeModeSessionResultFuture<'a, ()> {
-        self.inner.preview(source, fs)
+        self.inner.preview(source, stored_values, fs)
     }
 
     fn availability(&self) -> Result<(), String> {

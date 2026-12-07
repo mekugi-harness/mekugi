@@ -269,7 +269,8 @@ pub(super) fn load_callback(
     let value = scope
         .get_slot::<RuntimeState>()
         .and_then(|state| state.stored_values.get(&key))
-        .cloned();
+        .cloned()
+        .or_else(|| super::replay::stored_value(scope, &key));
     let Some(value) = value else {
         retval.set(v8::undefined(scope).into());
         return;

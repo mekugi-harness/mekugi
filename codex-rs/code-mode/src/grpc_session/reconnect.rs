@@ -14,6 +14,7 @@ use codex_code_mode_protocol::StartedCell;
 use codex_code_mode_protocol::TerminateRequest;
 use codex_code_mode_protocol::WaitOutcome;
 use codex_code_mode_protocol::WaitRequest;
+use codex_code_mode_protocol::grpc::StoredValuesSnapshot;
 use tokio::sync::Semaphore;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -73,6 +74,16 @@ impl ReconnectableSession {
 }
 
 impl CodeModeSession for ReconnectableSession {
+    fn stored_values_snapshot(&self) -> CodeModeSessionResultFuture<'_, StoredValuesSnapshot> {
+        Box::pin(async {
+            let binding = self
+                .inner
+                .live_binding()
+                .ok_or_else(|| SHUTDOWN_ERROR.to_string())?;
+            binding.session.stored_values_snapshot().await
+        })
+    }
+
     fn output_truncation(&self) -> CodeModeOutputTruncation {
         self.inner
             .output_truncation

@@ -1,10 +1,12 @@
 use codex_code_mode_protocol::CodeModePreviewFs;
 use codex_code_mode_protocol::grpc;
 use codex_code_mode_protocol::grpc::preview_request::Input;
+use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
 use futures::SinkExt;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::stream;
+use prost::Message;
 
 use super::GrpcCodeModeSessionProvider;
 
@@ -12,14 +14,19 @@ use super::GrpcCodeModeSessionProvider;
 pub(super) async fn evaluate(
     provider: &GrpcCodeModeSessionProvider,
     source: String,
+    stored_values: Option<grpc::StoredValuesSnapshot>,
     fs: &mut dyn CodeModePreviewFs,
 ) -> Result<(), String> {
     let connection = provider.transport.connection().await?;
     let (mut send, replies) = mpsc::channel(1);
-    let requests = stream::iter([grpc::PreviewRequest {
+    let mut start = grpc::PreviewRequest {
         input: Some(Input::Source(source)),
-    }])
-    .chain(replies);
+        stored_values,
+    };
+    if start.encoded_len() > MAX_PREVIEW_FRAME_BYTES {
+        start.stored_values = None;
+    }
+    let requests = stream::iter([start]).chain(replies);
     let mut operations = connection
         .preview()
         .preview(requests)
@@ -35,6 +42,7 @@ pub(super) async fn evaluate(
         let bytes = serde_json::to_vec(&reply).map_err(|err| err.to_string())?;
         send.send(grpc::PreviewRequest {
             input: Some(Input::FsReplyJson(bytes)),
+            stored_values: None,
         })
         .await
         .map_err(|err| err.to_string())?;

@@ -23,7 +23,7 @@ fn run_replay(
         .build()
         .unwrap()
         .block_on(async move {
-            tokio::task::spawn_blocking(move || super::replay_source(&source, invoke, token))
+            tokio::task::spawn_blocking(move || super::replay_source(&source, None, invoke, token))
                 .await
                 .unwrap()
         })

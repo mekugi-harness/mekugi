@@ -45,6 +45,7 @@ async fn preview_uses_ordered_private_callbacks_before_any_session_opens() -> Re
             }
         "#
                 .to_string(),
+                None,
                 &mut draft,
             )
             .await
@@ -58,6 +59,119 @@ async fn preview_uses_ordered_private_callbacks_before_any_session_opens() -> Re
             ]
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_snapshot_replay_is_read_only_and_session_scoped() -> Result<()> {
+    let host = HostHarness::start("grpc://127.0.0.1:0").await?;
+    let provider = GrpcCodeModeSessionProvider::new(host.endpoint.clone());
+    let first = provider
+        .create_session()
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let second = provider
+        .create_session()
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let delegate = Arc::new(NoopCodeModeSessionDelegate);
+    let seed = execute(
+        &first,
+        request(
+            r#"
+            store("object", {name: "first"});
+            store("nil", null);
+            let deep = "leaf";
+            for (let i = 0; i < 127; i++) deep = [deep];
+            store("deep", deep);
+        "#,
+        ),
+        delegate.clone(),
+    )
+    .await?;
+    assert!(
+        matches!(
+            seed,
+            RuntimeResponse::Result {
+                error_text: None,
+                ..
+            }
+        ),
+        "{seed:?}"
+    );
+
+    let captured = first
+        .stored_values_snapshot()
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let empty = second
+        .stored_values_snapshot()
+        .await
+        .map_err(anyhow::Error::msg)?;
+    assert_eq!(captured.revision, 1);
+    assert_eq!(empty.revision, 0);
+    let source = r#"
+        const obj = load("object");
+        if (obj) obj.name = "changed";
+        if (load("nil") === null && load("missing") === undefined) {
+            let leaf = load("deep");
+            for (let i = 0; i < 127; i++) leaf = leaf[0];
+            await fs.writeFile("first", load("object").name + ":" + leaf);
+        } else if (load("object") === undefined) {
+            await fs.writeFile("second", "empty");
+        }
+        store("object", {});
+        await fs.writeFile("not-reached", "wrong");
+    "#;
+    for (snapshot, path, data) in [
+        (captured.clone(), "first", "first:leaf"),
+        (empty, "second", "empty"),
+    ] {
+        let mut draft = Draft::default();
+        provider
+            .preview(source.into(), Some(snapshot), &mut draft)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(
+            draft.calls,
+            vec![json!({"op":"writeFile", "path":path, "data":data, "flag":"w"})]
+        );
+    }
+    assert_eq!(
+        first
+            .stored_values_snapshot()
+            .await
+            .map_err(anyhow::Error::msg)?,
+        captured
+    );
+
+    let bytes = codex_code_mode::host::MAX_PREVIEW_FRAME_BYTES;
+    let source = format!(r#"store("large", "x".repeat({bytes}));"#);
+    let oversized = execute(&first, request(&source), delegate).await?;
+    assert!(
+        matches!(
+            oversized,
+            RuntimeResponse::Result {
+                error_text: None,
+                ..
+            }
+        ),
+        "{oversized:?}"
+    );
+    assert!(first.stored_values_snapshot().await.is_err());
+    let mut draft = Draft::default();
+    provider.preview(
+        r#"await fs.writeFile("reached", "ok"); if (load("object") === undefined) await fs.writeFile("wrong", "bad");"#.into(),
+        None,
+        &mut draft,
+    ).await.map_err(anyhow::Error::msg)?;
+    assert_eq!(
+        draft.calls,
+        vec![json!({"op":"writeFile", "path":"reached", "data":"ok", "flag":"w"})]
+    );
+    first.shutdown().await.map_err(anyhow::Error::msg)?;
+    assert!(first.stored_values_snapshot().await.is_err());
+    second.shutdown().await.map_err(anyhow::Error::msg)?;
     Ok(())
 }
 
@@ -91,7 +205,7 @@ exec "${0%/*}/runtime" "$@"
     let provider = ProcessOwnedGrpcCodeModeSessionProvider::with_host_program(program);
     // Preview must not launch the normal cell host.
     provider
-        .preview("void 0".into(), &mut Draft::default())
+        .preview("void 0".into(), None, &mut Draft::default())
         .await
         .map_err(anyhow::Error::msg)?;
     assert_eq!(
@@ -156,7 +270,8 @@ async fn exercise_worker_lifetime(
         let (signal, reached) = tokio::sync::oneshot::channel();
         let (release, wait) = tokio::sync::oneshot::channel();
         let mut fs = Paused(Some(signal), Some(wait));
-        let mut revision = provider.preview("await fs.readFile('held','utf8')".into(), &mut fs);
+        let mut revision =
+            provider.preview("await fs.readFile('held','utf8')".into(), None, &mut fs);
         tokio::select! {
             r = &mut revision => anyhow::bail!("unexpected completion {r:?}"),
             r = reached => r?,
@@ -177,7 +292,7 @@ async fn exercise_worker_lifetime(
 
     let mut draft = Draft::default();
     provider
-        .preview("await fs.writeFile('p','v')".into(), &mut draft)
+        .preview("await fs.writeFile('p','v')".into(), None, &mut draft)
         .await
         .map_err(anyhow::Error::msg)?;
     assert_eq!(

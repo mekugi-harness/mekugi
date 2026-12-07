@@ -42,7 +42,11 @@ impl PreviewService {
         let source = tokio::time::timeout_at(deadline, requests.message())
             .await
             .map_err(|_| Status::deadline_exceeded("preview source did not arrive"))??;
-        let Some(Input::Source(source)) = source.and_then(|message| message.input) else {
+        let Some(proto::PreviewRequest {
+            input: Some(Input::Source(source)),
+            stored_values,
+        }) = source
+        else {
             return Err(Status::invalid_argument("missing preview source"));
         };
         let (operations, mut calls) = mpsc::channel(1);
@@ -53,6 +57,7 @@ impl PreviewService {
             let _slot = slot;
             codex_code_mode_runtime::replay_source(
                 &source,
+                stored_values.map(|snapshot| snapshot.values_json),
                 move |op| {
                     let (reply, response) = oneshot::channel();
                     operations.blocking_send((op, reply)).ok()?;

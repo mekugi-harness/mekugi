@@ -52,8 +52,10 @@ git diff rust-v0.173.0 HEAD
   A trailing slash on a directory symlink does not authorize deleting its
   target, including on macOS. During generation, an isolated V8 replay
   sends provisional fs hunks through `item/fileChange/patchUpdated`.
-  Replay cannot run tools or publish saved evidence. Real mutations
-  retain observed bytes, entry types and modes for review and rewind.
+  Replay can read one bounded snapshot of committed values from the same
+  session through `load`, but cannot `store` values, run tools, or publish saved
+  evidence. Real mutations retain observed bytes, entry types and modes for
+  review and rewind.
   Verified effects publish a completed `fileChange` item tied to the
   capture, including edits outside the workspace and in temporary
   directories. Incomplete evidence is not undo data.

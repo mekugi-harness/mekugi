@@ -344,12 +344,13 @@ impl CodeModeSessionProvider for GrpcCodeModeSessionProvider {
     fn preview<'a>(
         &'a self,
         source: String,
+        stored_values: Option<grpc::StoredValuesSnapshot>,
         fs: &'a mut dyn CodeModePreviewFs,
     ) -> CodeModeSessionResultFuture<'a, ()> {
         Box::pin(async move {
             tokio::time::timeout(
                 codex_code_mode_protocol::host::PREVIEW_TIMEOUT,
-                preview::evaluate(self, source, fs),
+                preview::evaluate(self, source, stored_values, fs),
             )
             .await
             .map_err(|_| "code-mode preview exceeded its deadline".to_string())?
@@ -410,6 +411,22 @@ impl Drop for OpeningSession {
 }
 
 impl CodeModeSession for GrpcCodeModeSession {
+    fn stored_values_snapshot(
+        &self,
+    ) -> CodeModeSessionResultFuture<'_, grpc::StoredValuesSnapshot> {
+        Box::pin(async {
+            let session = &self.inner;
+            session
+                .client()?
+                .get_stored_values_snapshot(session.request(grpc::GetStoredValuesSnapshotRequest {
+                    session_id: session.id.clone(),
+                }))
+                .await
+                .map(tonic::Response::into_inner)
+                .map_err(|error| error.to_string())
+        })
+    }
+
     fn output_truncation(&self) -> CodeModeOutputTruncation {
         self.inner.output_truncation
     }

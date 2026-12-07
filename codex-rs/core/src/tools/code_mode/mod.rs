@@ -147,6 +147,22 @@ impl CodeModeService {
         })
     }
 
+    fn preview_snapshot(
+        &self,
+    ) -> futures::future::BoxFuture<'static, Option<codex_code_mode::grpc::StoredValuesSnapshot>>
+    {
+        let session = self.session.get().cloned();
+        Box::pin(async move {
+            match session {
+                Some(session) => session.stored_values_snapshot().await.ok(),
+                None => Some(codex_code_mode::grpc::StoredValuesSnapshot {
+                    revision: 0,
+                    values_json: "{}".into(),
+                }),
+            }
+        })
+    }
+
     pub(crate) fn session_provider(&self) -> Arc<dyn CodeModeSessionProvider> {
         Arc::clone(&self.session_provider)
     }

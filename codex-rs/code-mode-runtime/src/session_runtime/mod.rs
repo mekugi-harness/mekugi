@@ -7,7 +7,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use bytes::BufMut;
+use bytes::BytesMut;
 pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
+use codex_code_mode_protocol::grpc::StoredValuesSnapshot;
+use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
 use opentelemetry::context::FutureExt;
 use serde_json::Value as JsonValue;
 use tokio::sync::Mutex;
@@ -43,9 +47,7 @@ pub(crate) struct SessionRuntime {
 }
 
 struct Inner {
-    // Cells snapshot the keys while sharing immutable payloads, so later commits cannot
-    // change an existing cell's view and unused values do not need to be copied.
-    stored_values: Mutex<HashMap<String, Arc<JsonValue>>>,
+    stored_values: Mutex<StoredValues>,
     cells: Mutex<HashMap<CellId, CellHandle>>,
     cell_tasks: TaskTracker,
     shutdown_token: CancellationToken,
@@ -53,7 +55,26 @@ struct Inner {
     next_cell_id: AtomicU64,
 }
 
+#[derive(Clone, Default)]
+struct StoredValues {
+    revision: u64,
+    // Preview capture shares the map only until encoding finishes.
+    values: Arc<HashMap<String, Arc<JsonValue>>>,
+}
+
 impl SessionRuntime {
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn stored_values_snapshot(&self) -> Result<StoredValuesSnapshot, String> {
+        let StoredValues { revision, values } = self.inner.stored_values.lock().await.clone();
+        let mut writer = BytesMut::new().limit(MAX_PREVIEW_FRAME_BYTES).writer();
+        serde_json::to_writer(&mut writer, values.as_ref())
+            .map_err(|_| "stored values exceed the preview budget".to_string())?;
+        Ok(StoredValuesSnapshot {
+            revision,
+            values_json: writer.into_inner().into_inner().freeze(),
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::new_with_task_failure_handler(/*task_failure_handler*/ None)
@@ -64,7 +85,7 @@ impl SessionRuntime {
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
-                stored_values: Mutex::new(HashMap::new()),
+                stored_values: Mutex::default(),
                 cells: Mutex::new(HashMap::new()),
                 cell_tasks: TaskTracker::new(),
                 shutdown_token: CancellationToken::new(),
@@ -167,7 +188,14 @@ impl SessionRuntime {
         initial_observation: Observation,
         delegate: Arc<D>,
     ) -> Result<RuntimeEventFuture, Error> {
-        let stored_values = self.inner.stored_values.lock().await.clone();
+        let stored_values = self
+            .inner
+            .stored_values
+            .lock()
+            .await
+            .values
+            .as_ref()
+            .clone();
         let host = Arc::new(RuntimeCellHost {
             delegate,
             cell_id: cell_id.clone(),
@@ -298,7 +326,10 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
             stored_values = self.inner.stored_values.lock() => stored_values,
         };
         cell_state.commit_completion(event, || {
-            stored_values.extend(stored_value_writes);
+            if !stored_value_writes.is_empty() {
+                Arc::make_mut(&mut stored_values.values).extend(stored_value_writes);
+                stored_values.revision += 1;
+            }
             drop(stored_values);
         })
     }

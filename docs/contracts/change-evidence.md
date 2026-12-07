@@ -223,13 +223,19 @@ synthetic closing quote does not establish the end of the file.
 
 **Replay boundary.** Use a fresh or reset preview isolate, not another
 evaluation in the live cell. Resolve permitted reads once per target
-into a consistent preview baseline. Direct all mutators to the overlay.
-No shell, tools, network, shared cell state, approval prompts or durable
-evidence are available to replay. Stop that replay at the first unavailable
+into a consistent preview baseline. Direct filesystem mutators to the overlay.
+A draft can also read one bounded, versioned snapshot of committed values from
+its own code-mode session through `load`. Replays keep that snapshot even if
+another cell commits new values. A missing key in an acquired snapshot returns
+`undefined`. An unavailable snapshot stops replay at `load`, and `store`
+always stops replay. No shell, tools, network, live cell state, approval prompts
+or durable evidence are available to replay. Stop at the first unavailable
 call or value. Keep writes already reached in this revision visible. Do
 not return a placeholder or throw into the cell. Either could make its
 success or error path show a write that was never reached. Only the
-unmodified, completed cell executes with real capabilities, once.
+unmodified, completed cell executes with real capabilities, once. Withdraw
+the draft before dispatch. Execution reads the current committed values as
+usual.
 
 **Prefix boundary.** Syntax completion may close an open literal or
 delimiter. It must not invent data, a missing operand or a branch choice.

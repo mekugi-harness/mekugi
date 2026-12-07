@@ -8,13 +8,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use codex_code_mode::CodeModeSessionProvider;
+use codex_code_mode::grpc::StoredValuesSnapshot;
 use codex_code_mode::host::PREVIEW_TIMEOUT;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::FileChange;
 use codex_protocol::protocol::PatchApplyUpdatedEvent;
+use futures::FutureExt;
 use futures::future::BoxFuture;
+use futures::future::Shared;
 use tokio::time::Instant;
 use tokio::time::sleep_until;
+use tokio::time::timeout;
+use tokio::time::timeout_at;
 
 use super::execute_handler::MAX_PREVIEW_SOURCE_BYTES;
 use super::preview_diff::changes_for_display;
@@ -37,6 +42,7 @@ struct Draft {
     call_id: String,
     source: String,
     baseline: Arc<Baseline>,
+    snapshot: Shared<BoxFuture<'static, Option<StoredValuesSnapshot>>>,
     planner: SourcePlanner,
     next_batch: Option<Instant>,
     replay_window: Duration,
@@ -54,10 +60,14 @@ impl LiveFsPreview {
     }
 
     pub(crate) fn begin(&mut self, session: &Session, call_id: &str) {
+        let snapshot = session.services.code_mode_service.preview_snapshot();
         self.draft = Some(Draft {
             call_id: call_id.to_owned(),
             source: String::new(),
             baseline: Arc::new(Baseline::new(Arc::clone(&self.step), session.session_id())),
+            snapshot: async move { timeout(PREVIEW_TIMEOUT, snapshot).await.ok().flatten() }
+                .boxed()
+                .shared(),
             planner: SourcePlanner::default(),
             next_batch: None,
             replay_window: FRAME_INTERVAL,
@@ -132,13 +142,16 @@ impl LiveFsPreview {
                     let program = draft.planner.plan(&draft.source);
                     let provider = Arc::clone(&self.provider);
                     let baseline = Arc::clone(&draft.baseline);
+                    let snapshot = draft.snapshot.clone();
                     draft.running = Some(Box::pin(async move {
                         let Some(program) = program else { return Changes::new() };
+                        let deadline = Instant::now() + PREVIEW_TIMEOUT;
+                        let stored_values = snapshot.await;
                         let mut overlay = Overlay::new(baseline);
-                        if provider.preview(program, &mut overlay).await.is_err() {
-                            return Changes::new();
+                        match timeout_at(deadline, provider.preview(program, stored_values, &mut overlay)).await {
+                            Ok(Ok(())) => changes_for_display(overlay.changes()),
+                            _ => Changes::new(),
                         }
-                        changes_for_display(overlay.changes())
                     }));
                 }
                 changes = finished => {

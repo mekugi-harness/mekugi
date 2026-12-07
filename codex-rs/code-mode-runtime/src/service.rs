@@ -26,6 +26,7 @@ use codex_code_mode_protocol::WaitOutcome;
 use codex_code_mode_protocol::WaitRequest;
 use codex_code_mode_protocol::WaitToPendingOutcome;
 use codex_code_mode_protocol::WaitToPendingRequest;
+use codex_code_mode_protocol::grpc::StoredValuesSnapshot;
 use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -401,6 +402,10 @@ impl Default for InProcessCodeModeSession {
 }
 
 impl CodeModeSession for InProcessCodeModeSession {
+    fn stored_values_snapshot(&self) -> CodeModeSessionResultFuture<'_, StoredValuesSnapshot> {
+        Box::pin(self.runtime.stored_values_snapshot())
+    }
+
     fn output_truncation(&self) -> CodeModeOutputTruncation {
         self.options.output_truncation
     }

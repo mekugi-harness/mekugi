@@ -1,16 +1,23 @@
-//! One disposable V8 module. The only host capability is the caller's overlay.
+//! One disposable V8 module with a private overlay and an optional stored-value snapshot.
 
+use std::collections::HashMap;
 use std::future::pending;
+use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
 use serde_json::Value;
+use serde_json::value::RawValue;
 use tokio::sync::watch;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
+use super::callbacks::load_callback;
+use super::globals::helper_function;
 use super::globals::run_helpers;
+use super::globals::set_global;
 use super::module_loader::script_origin;
 use crate::v8_init::ensure_v8_initialized;
 
@@ -18,7 +25,13 @@ const HEAP_LIMIT: usize = 64 * 1024 * 1024;
 const MAX_CALLS: usize = 256;
 const DEADLINE: Duration = Duration::from_millis(500);
 
+enum ReplayStoredValues {
+    Encoded(Bytes),
+    Indexed(HashMap<String, Box<RawValue>>),
+}
+
 struct Replay {
+    stored_values: Option<ReplayStoredValues>,
     invoke: Box<dyn FnMut(Value) -> Option<String>>,
     // Host calls settle in a later turn, after the current microtasks drain.
     responses: Vec<(v8::Global<v8::PromiseResolver>, String)>,
@@ -54,6 +67,7 @@ impl ActiveTime {
 /// without running catch/finally or further microtasks.
 pub fn replay_source(
     source: &str,
+    stored_values_json: Option<Bytes>,
     invoke: impl FnMut(Value) -> Option<String> + 'static,
     cancellation: CancellationToken,
 ) -> Result<(), String> {
@@ -70,6 +84,7 @@ pub fn replay_source(
     let interrupted = cancellation.child_token();
     let (deadline, updates) = watch::channel(Some(Instant::now() + DEADLINE));
     isolate.set_slot(Replay {
+        stored_values: stored_values_json.map(ReplayStoredValues::Encoded),
         invoke: Box::new(invoke),
         responses: Vec::new(),
         cancellation: interrupted.clone(),
@@ -146,6 +161,13 @@ fn evaluate(isolate: &mut v8::OwnedIsolate, source: &str) -> Result<(), String> 
     );
     let scope = &mut v8::ContextScope::new(scope, context);
     let global = context.global(scope);
+    if scope
+        .get_slot::<Replay>()
+        .is_some_and(|state| state.stored_values.is_some())
+    {
+        let load = helper_function(scope, "load", load_callback)?;
+        set_global(scope, global, "load", load.into())?;
+    }
     let fs = v8::Function::new(scope, fs_callback).ok_or("failed to bind preview fs")?;
     let key = v8::String::new(scope, "fs").ok_or("failed to allocate preview fs")?;
     if global.set(scope, key.into(), fs.into()) != Some(true) {
@@ -241,6 +263,37 @@ fn evaluate(isolate: &mut v8::OwnedIsolate, source: &str) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+pub(super) fn stored_value(scope: &mut v8::PinScope<'_, '_>, key: &str) -> Option<Arc<Value>> {
+    // Decode only the requested value, at the same depth as store() without
+    // counting the transport wrapper or materializing unrelated entries.
+    let decode_entry = |entries: &HashMap<String, Box<RawValue>>| {
+        entries
+            .get(key)
+            .map(|value| serde_json::from_str(value.get()))
+            .transpose()
+    };
+    let stored_values = scope.get_slot_mut::<Replay>()?.stored_values.as_mut()?;
+    let value = match stored_values {
+        ReplayStoredValues::Indexed(entries) => decode_entry(entries),
+        ReplayStoredValues::Encoded(bytes) => {
+            let Ok(entries) = serde_json::from_slice(bytes) else {
+                stop(scope);
+                return None;
+            };
+            let value = decode_entry(&entries);
+            *stored_values = ReplayStoredValues::Indexed(entries);
+            value
+        }
+    };
+    match value {
+        Ok(value) => value,
+        Err(_) => {
+            stop(scope);
+            None
+        }
+    }
 }
 
 fn missing_global<T>(

@@ -489,6 +489,25 @@ impl CodeModeHost for GrpcCodeModeHost {
         Box::pin(self.close_session_request(request.into_inner()))
     }
 
+    fn get_stored_values_snapshot<'a, 'async_trait>(
+        &'a self,
+        request: Request<proto::GetStoredValuesSnapshotRequest>,
+    ) -> GrpcFuture<'async_trait, proto::StoredValuesSnapshot>
+    where
+        Self: 'async_trait,
+        'a: 'async_trait,
+    {
+        Box::pin(async move {
+            let session = self.state.session(&request.into_inner().session_id)?;
+            let snapshot = session
+                .runtime
+                .stored_values_snapshot()
+                .await
+                .map_err(Status::resource_exhausted)?;
+            Ok(Response::new(snapshot))
+        })
+    }
+
     fn subscribe_to_tool_calls<'a, 'async_trait>(
         &'a self,
         request: Request<proto::SubscribeToToolCallsRequest>,

@@ -186,6 +186,13 @@ impl CodeModeSessionDelegate for NoopCodeModeSessionDelegate {
 /// must keep those values isolated. Implementations may execute cells
 /// in-process or remotely.
 pub trait CodeModeSession: Send + Sync {
+    /// Snapshot committed values on the current binding without reopening it.
+    fn stored_values_snapshot(
+        &self,
+    ) -> CodeModeSessionResultFuture<'_, crate::grpc::StoredValuesSnapshot> {
+        Box::pin(async { Err("code-mode stored-value preview is unsupported".to_string()) })
+    }
+
     /// Identifies who applies output truncation for this session's responses.
     /// Providers must not change modes when reconnecting to a new host.
     fn output_truncation(&self) -> CodeModeOutputTruncation {
@@ -240,6 +247,7 @@ pub trait CodeModeSessionProvider: Send + Sync {
     fn preview<'a>(
         &'a self,
         _source: String,
+        _stored_values: Option<crate::grpc::StoredValuesSnapshot>,
         _fs: &'a mut dyn CodeModePreviewFs,
     ) -> CodeModeSessionResultFuture<'a, ()> {
         Box::pin(async { Err("code-mode preview is unsupported".to_string()) })

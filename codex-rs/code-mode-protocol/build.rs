@@ -4,6 +4,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/grpc");
 
     let mut config = tonic_prost_build::Config::new();
+    config.bytes([".codex.code_mode.v1.StoredValuesSnapshot.values_json"]);
     config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
     let proto_files = glob::glob("src/grpc/*.proto")?.collect::<Result<Vec<_>, _>>()?;
 

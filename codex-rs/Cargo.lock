@@ -2457,6 +2457,7 @@ name = "codex-code-mode-runtime"
 version = "0.173.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "codex-code-mode-protocol",
  "codex-plugin-host",
  "codex-protocol",
