@@ -134,6 +134,10 @@ Features table
       - cell "82152"
       - cell "410760"
 
+Edit rows
+Edit /workspace/releases/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/delivery-checks/src/fs_call.rs +3 −2 ×2 Source 7 lines
+Edit /workspace/releases/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/delivery-checks/src/mod.rs +1 −1 Source 3 lines
+
 Desktop, light, 1280×900
   Sidebar: docked
   Transcript: 760px, 3 prose lines; code scrolls locally

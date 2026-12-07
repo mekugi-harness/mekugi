@@ -1,0 +1,7 @@
+"\x1b[38;2;196;167;231;48;2;34;32;42m❯\x1b[39m Wire the fs calls                                                                         \x1b[2m11:15:00\x1b[m"
+"                                                                                                    "
+"\x1b[2m├ \x1b[38;5;114;22;1mAdded\x1b[m  \x1b[1mnew.go\x1b[m \x1b[38;5;114m+11\x1b[m \x1b[38;5;203m-1\x1b[m \x1b[2m×2\x1b[m                                                                           "
+"\x1b[2m├ \x1b[38;5;114;22;1mEdited\x1b[m \x1b[1mfs_call.rs\x1b[m \x1b[38;5;114m+4\x1b[m \x1b[38;5;203m-1\x1b[m \x1b[2m×2\x1b[m                                                                        "
+"\x1b[2m├ \x1b[38;5;114;22;1mEdited\x1b[m \x1b[1mmod.rs\x1b[m \x1b[38;5;114m+1\x1b[m                                                                                  "
+"\x1b[2m└ \x1b[38;5;114;22;1mEdited\x1b[m \x1b[1mfs_call.rs\x1b[m \x1b[38;5;114m+7\x1b[m                                                                              "
+"\x1b[2m  \x1b[m  \x1b[38;5;203;1mEdit\x1b[m   \x1b[1mfs_call.rs\x1b[m \x1b[2m· \x1b[38;5;203;22mfailed\x1b[m                                                                      "

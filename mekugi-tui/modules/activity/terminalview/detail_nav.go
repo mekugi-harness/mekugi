@@ -122,6 +122,8 @@ func (f Feed) DetailSelections(snippets []Snippet) []DetailSelection {
 	for row, snippet := range snippets {
 		if row > 0 && snippets[row-1] == snippet {
 			details[row] = details[row-1]
+		} else if merged := f.mergedEdits[snippet]; merged != nil {
+			details[row] = blockSelection(*merged)
 		} else {
 			details[row] = f.detailRuns.selection(snippet)
 		}
@@ -134,6 +136,11 @@ func (idx detailRunIndex) selection(snippet Snippet) DetailSelection {
 	if !ok {
 		return DetailSelection{Source: snippet.Run}
 	}
+	return blockSelection(block)
+}
+
+// blockSelection requests a block's own invocation, or each one it stands for.
+func blockSelection(block Block) DetailSelection {
 	detail := DetailSelection{Source: block.Source, Operation: block.Operation, Output: block.Output}
 	seen := make(map[uint64]bool, len(block.Members))
 	for _, member := range block.Members {

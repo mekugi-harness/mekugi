@@ -10,6 +10,8 @@
     isEditEntry,
     isUser,
     isView,
+    joinsEdit,
+    mergeEdits,
     responseText,
   } from "./kinds";
   import Path from "./Path.svelte";
@@ -75,6 +77,7 @@
       turn?: number;
       views?: Entry[];
       thoughts?: Entry[];
+      edits?: Entry[];
     }[] = [];
     for (const entry of entries) {
       if (isHiddenHook(entry)) {
@@ -95,6 +98,10 @@
         last.views.push(entry);
         continue;
       }
+      if (last && !last.thoughts && !last.views && joinsEdit(last.entry, entry)) {
+        (last.edits ??= [last.entry]).push(entry);
+        continue;
+      }
       const rawAt = entry.observed ? date(entry.observed).slice(11) : "";
       grouped.push({
         entry,
@@ -112,6 +119,7 @@
       turn?: number;
       views?: Entry[];
       thoughts?: Entry[];
+      edits?: Entry[];
     }[] = [];
     for (const row of grouped) {
       let rawAt = row.rawAt;
@@ -130,6 +138,7 @@
         turn: row.turn,
         views: row.views,
         thoughts,
+        edits: row.edits,
       });
       previous = rawAt;
     }
@@ -322,7 +331,9 @@
 {#snippet transcriptRow(row: (typeof rows)[number], groupWorkdir?: string)}
   {@const views = row.views?.map(currentEntry)}
   {@const thoughts = renderedThoughts(row.thoughts)}
-  {@const entry = thoughts?.[0] ?? currentEntry(row.entry)}
+  {@const entry =
+    thoughts?.[0] ??
+    (row.edits ? mergeEdits(row.edits.map(currentEntry)) : currentEntry(row.entry))}
   {@const editPaths = isEditEntry(entry) ? editEntryPaths(entry) : []}
   {@const openChanges =
     !!onchanges &&

@@ -40,52 +40,52 @@ type View struct {
 	ImagePlacements                 []terminalui.ImagePlacement
 	ChildReplySummary               bool // Invocation-selected default disclosure for child replies.
 
-	Clock           func() time.Time // Shared with the owning replay UI, nil for live time.
-	publication     *activitypresentation.Publication
-	entries         []activitypresentation.Entry
-	roster          []activitypresentation.AgentRow
-	lastSeq         uint64
-	Display         Display
-	MainStatus      string
-	MainSummary     []Block
-	DisplayRequest  *DisplayIntent
-	outputVersions  map[outputIdentity]int
-	outputCache     map[activitypresentation.OutputDemand]activitypresentation.OutputResult
-	outputDemands   []activitypresentation.OutputDemand
-	completed       map[uint64]time.Time
-	collapsed       map[uint64]bool
-	Disclosure      Disclosure
-	Selected        string
-	Hovered         string
-	Hits            []Hit
-	Following       bool
-	Offset          int
-	RosterOffset    int
-	RosterManual    bool
-	RosterSelected  string
-	rosterEnd       int
-	SkillsHover     string // Agent whose loaded-skill count is under the pointer.
-	SkillsRequest   string // Agent whose active skills a roster click asked to open.
-	Unseen          int
-	StatusLabel     string
-	RoleColors      map[string]string
-	FeedOnly        bool
-	Conversation    bool                        // Full, unclipped messages in the displayed transcript.
-	ChildrenOnly    bool                        // Main owns root activity; this view retains child entries.
-	Bare            bool                        // The shell's pane title replaces the heading and footer rows.
-	Focused         bool                        // Show key hints only while the view has keyboard focus.
-	LineCounts      map[string]diffmodel.Counts // Captured edit lines by caller key, for the native roster.
-	NetCounts       *diffmodel.Counts           // Composed project outcome, independent of roster rows.
-	rosterPace      map[string]rosterMetricPace // Roster metrics easing toward their latest values, by agent.
-	RosterLines     map[string]diffmodel.Counts // Line counts as last shown by the roster.
-	RosterEasing    bool                        // The last roster frame showed metrics still easing.
-	Painter         Painter
-	Runs            map[RunKey]Run
-	runGeneration   uint64
-	syntaxWindow    *liveActivitySyntaxWindow // Invocation-local rows being decorated within a run.
-	Paced           map[uint64]PaceState      // Live invocations still revealing their operations, by entry.
-	Events          map[string]Event          // Each agent's latest standalone event, which settles its output.
-	pacedSeq        uint64                    // Entries up to this sequence have been considered for pacing.
+	Clock          func() time.Time // Shared with the owning replay UI, nil for live time.
+	publication    *activitypresentation.Publication
+	entries        []activitypresentation.Entry
+	roster         []activitypresentation.AgentRow
+	lastSeq        uint64
+	Display        Display
+	MainStatus     string
+	MainSummary    []Block
+	DisplayRequest *DisplayIntent
+	outputVersions map[outputIdentity]int
+	outputCache    map[activitypresentation.OutputDemand]activitypresentation.OutputResult
+	outputDemands  []activitypresentation.OutputDemand
+	completed      map[uint64]time.Time
+	collapsed      map[uint64]bool
+	Disclosure     Disclosure
+	Selected       string
+	Hovered        string
+	Hits           []Hit
+	Following      bool
+	Offset         int
+	RosterOffset   int
+	RosterManual   bool
+	RosterSelected string
+	rosterEnd      int
+	SkillsHover    string // Agent whose loaded-skill count is under the pointer.
+	SkillsRequest  string // Agent whose active skills a roster click asked to open.
+	Unseen         int
+	StatusLabel    string
+	RoleColors     map[string]string
+	FeedOnly       bool
+	Conversation   bool                        // Full, unclipped messages in the displayed transcript.
+	ChildrenOnly   bool                        // Main owns root activity; this view retains child entries.
+	Bare           bool                        // The shell's pane title replaces the heading and footer rows.
+	Focused        bool                        // Show key hints only while the view has keyboard focus.
+	LineCounts     map[string]diffmodel.Counts // Captured edit lines by caller key, for the native roster.
+	NetCounts      *diffmodel.Counts           // Composed project outcome, independent of roster rows.
+	rosterPace     map[string]rosterMetricPace // Roster metrics easing toward their latest values, by agent.
+	RosterLines    map[string]diffmodel.Counts // Line counts as last shown by the roster.
+	RosterEasing   bool                        // The last roster frame showed metrics still easing.
+	Painter        Painter
+	Runs           map[RunKey]Run
+	runGeneration  uint64
+	syntaxWindow   *liveActivitySyntaxWindow // Invocation-local rows being decorated within a run.
+	Paced          map[uint64]PaceState      // Live invocations still revealing their operations, by entry.
+	Events         map[string]Event          // Each agent's latest standalone event, which settles its output.
+	pacedSeq       uint64                    // Entries up to this sequence have been considered for pacing.
 
 	reveals map[uint64]streamReveal // Live command tails and reasoning text being painted.
 
@@ -1177,6 +1177,9 @@ func (v *View) RenderStrip(rows []activitypresentation.AgentRow, width int) stri
 
 type Feed struct {
 	detailRuns detailRunIndex
+	// mergedEdits holds each coalesced file row, whose edit snippet names only
+	// its first source, so its details can request every member invocation.
+	mergedEdits map[Snippet]*Block
 
 	images    []feedImage
 	Spans     []Span
@@ -1242,6 +1245,16 @@ func (feed *Feed) appendRows(first uint64, run Run) {
 			feed.detailRuns = make(detailRunIndex)
 		}
 		feed.detailRuns[first] = run.Blocks
+	}
+	for i := range run.Blocks {
+		block := &run.Blocks[i]
+		if !block.EditOperation() || len(block.Members) == 0 {
+			continue
+		}
+		if feed.mergedEdits == nil {
+			feed.mergedEdits = make(map[Snippet]*Block)
+		}
+		feed.mergedEdits[Snippet{Run: block.Source, Block: EditNavigationSnippet, Path: block.EditPath()}] = block
 	}
 	for _, span := range run.workdirs {
 		feed.workdirs = append(feed.workdirs, workdirSpan{head + span.start, head + span.end})

@@ -118,6 +118,76 @@ export function editEntryPaths(entry: Entry): string[] {
   return out;
 }
 
+const editCounts = /^\+(\d+) −(\d+)$/;
+
+// A settled one-file edit or creation, as one fileChange item records it.
+function settledEdit(entry: Entry): Value | undefined {
+  const value = entry.values?.length === 1 ? entry.values[0] : undefined;
+  if (
+    entry.kind !== "tool" ||
+    entry.running ||
+    entry.outcome === "error" ||
+    entry.retainedFileChange ||
+    value?.kind !== "op" ||
+    !value.path ||
+    value.effect ||
+    value.running ||
+    value.pending ||
+    value.skipped ||
+    failed(value) ||
+    (value.label !== undefined && !editCounts.test(value.label))
+  )
+    return undefined;
+  return value;
+}
+
+// Consecutive settled edits to one file share a row, as successive apply_patch
+// or code-mode writes do. A created file stays created; moves, deletions and
+// unsettled or failed edits stay separate.
+export function joinsEdit(first: Entry, next: Entry): boolean {
+  const a = settledEdit(first);
+  const b = settledEdit(next);
+  return (
+    !!a &&
+    !!b &&
+    (a.verb === "Edit" || a.verb === "Create") &&
+    b.verb === "Edit" &&
+    a.path === b.path &&
+    first.agent === next.agent &&
+    a.workdir === b.workdir &&
+    (a.sources ?? []).join() === (b.sources ?? []).join()
+  );
+}
+
+// One row for a file's consecutive edits: counts add up, the diffs stay in
+// order, and "×N" names the edits it stands for.
+export function mergeEdits(entries: readonly Entry[]): Entry {
+  const [first] = entries;
+  const value = first.values?.[0];
+  if (entries.length < 2 || !value) return first;
+  let added = 0;
+  let removed = 0;
+  for (const entry of entries) {
+    const match = entry.values?.[0]?.label?.match(editCounts);
+    if (match) {
+      added += Number(match[1]);
+      removed += Number(match[2]);
+    }
+  }
+  const counts = added || removed ? `+${added} −${removed} · ` : "";
+  const diffs = entries.flatMap((entry) => entry.values?.[0]?.code ?? []);
+  return {
+    ...first,
+    values: [
+      {
+        ...value,
+        label: `${counts}×${entries.length}`,
+        code: diffs.join("\n") || undefined,
+      },
+    ],
+  };
+}
+
 // An image artifact has a bound source, never inferred from a path label.
 export function isView(entry: Entry): boolean {
   return (

@@ -375,10 +375,25 @@ class NativeRunnerTests(unittest.TestCase):
                                      "--bin", "exec-server", "--test", "subprocess"])
         self.assertEqual(calls[1].args[0], ["cargo", "test", *selection, "--bin", "mekugi-app-server"])
         self.assertEqual(copies, 4)
-        lib_suite = next(call for call in calls if "--lib" in call.args[0])
-        self.assertEqual(lib_suite.args[0][-7:], ["-p", "codex-models-manager", "-p", "codex-features", "-p", "codex-prompts", "--lib"])
+        lib_suites = [call.args[0] for call in calls if "--lib" in call.args[0]]
+        self.assertEqual(
+            [cmd[5:] for cmd in lib_suites],
+            [
+                ["-p", "codex-models-manager", "-p", "codex-features", "-p", "codex-prompts", "--lib"],
+                ["-p", "codex-core", "--lib", "--", "context_sources::tests", "mekugi_guidance::tests"],
+            ],
+        )
+        core_integration = next(
+            call.args[0] for call in calls
+            if call.args[0][1] == "test" and "--test" in call.args[0] and "all" in call.args[0]
+        )
+        self.assertEqual(
+            core_integration[5:],
+            ["-p", "codex-core", "--test", "all", "--",
+             "suite::code_mode_model_messages::first_request_guidance_snapshot", "--exact"],
+        )
         run_suite, suite_env = next(call.args for call in calls
-                                   if call.args[0][1] == "test" and "--test" in call.args[0])
+                                   if call.args[0][1] == "test" and "subprocess" in call.args[0])
         self.assertEqual(run_suite, ["cargo", "test", *selection, "--test", "subprocess"])
         for name in ("mekugi-app-server", "codex-code-mode-host"):
             key = f"CARGO_BIN_EXE_{name}"
@@ -414,9 +429,27 @@ class NativeRunnerTests(unittest.TestCase):
         selection = [*list_prefix, str(output.parent / "shared-target"), *packages]
         self.assertEqual(copies, 4)
         commands = [call.args[0] for call in calls]
+        self.assertEqual(
+            calls[1].args[0][-11:],
+            [
+                "-p", "codex-models-manager", "-p", "codex-features", "-p", "codex-prompts",
+                "-p", "codex-core", "--lib", "-E",
+                (
+                    "package(codex-models-manager) | package(codex-features) | package(codex-prompts) | "
+                    "(package(codex-core) & (test(~context_sources::tests) | test(~mekugi_guidance::tests)))"
+                ),
+            ],
+        )
+        self.assertEqual(
+            calls[2].args[0][-6:],
+            [
+                "-p", "codex-core", "--test", "all", "-E",
+                "test(=suite::code_mode_model_messages::first_request_guidance_snapshot)",
+            ],
+        )
         self.assertIn([*selection, "--bin", "mekugi-app-server", "--test", "subprocess"], commands)
-        list_call = calls[2]
-        run_call = calls[3]
+        list_call = calls[3]
+        run_call = calls[4]
         self.assertNotIn("CARGO_BIN_EXE_mekugi-app-server", list_call.args[1])
         self.assertIsNotNone(list_call.kwargs.get("stdout_path"))
         self.assertEqual(run_call.args[0][:5], ["cargo", "nextest", "run", "--no-fail-fast", "--retries"])

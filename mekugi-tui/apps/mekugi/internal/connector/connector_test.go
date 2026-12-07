@@ -862,12 +862,13 @@ func TestConnectorRejectsLocalDaemonStatusEndpoint(t *testing.T) {
 }
 
 func TestConnectorSpillsLargeUserMessages(t *testing.T) {
-	tmpRoot := t.TempDir()
-	t.Setenv("TMPDIR", tmpRoot)
-
 	socket := rpcUpstream(t, func(conn *websocket.Conn) {
 		echo(t, conn)
 	})
+	// Spills follow TMPDIR. Set it after the upstream socket exists: under a
+	// long test directory the socket path exceeds macOS's sun_path limit.
+	tmpRoot := t.TempDir()
+	t.Setenv("TMPDIR", tmpRoot)
 	c, tokenPath := connect(t, socket, "https://ui.example")
 	remote := httptest.NewServer(c)
 	defer remote.Close()

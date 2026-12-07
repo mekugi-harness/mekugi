@@ -925,7 +925,7 @@ func (p *Painter) editRow(block Block, width, lead int) (string, bool) {
 	if !slices.Contains([]string{"Create", "Edit", "Delete", "Move"}, block.Verb) {
 		return "", false
 	}
-	path, added, removed, tail, ok := EditStat(block.Label)
+	path, added, removed, tail, ok := presentation.EditStat(block.Label)
 	if !ok {
 		return "", false
 	}

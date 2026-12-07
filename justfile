@@ -193,8 +193,31 @@ test *args='./...': workspace-check
     MEKUGI_E2E_MODEL="${MEKUGI_E2E_MODEL-gpt-6-luna}" {{ just }} _test-env {{ go_test }} -parallel=32 "$@"
 
 # Check built WebUI renders plus browser and terminal behavior with the native runtime.
+[script('bash')]
 test-browser: test-browser-renders
-    MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass {{ launch }} \
+    set -euo pipefail
+    runtime_dir=${MEKUGI_NATIVE_RUNTIME_DIR-}
+    if [ -n "$runtime_dir" ]; then
+        if [ ! -d "$runtime_dir" ]; then
+            printf 'MEKUGI_NATIVE_RUNTIME_DIR does not exist: %s\n' "$runtime_dir" >&2
+            exit 1
+        fi
+        runtime_dir=$(cd "$runtime_dir" && pwd -P)
+        for file in {{ native_files }}; do
+            if [ ! -x "$runtime_dir/$file" ] || [ ! -s "$runtime_dir/$file" ]; then
+                printf 'Missing or non-executable native runtime binary in MEKUGI_NATIVE_RUNTIME_DIR (%s): %s\n' "$runtime_dir" "$file" >&2
+                exit 1
+            fi
+        done
+        if [ ! -s "$runtime_dir/mekugi-models.json" ]; then
+            printf 'Missing native runtime file in MEKUGI_NATIVE_RUNTIME_DIR (%s): mekugi-models.json\n' "$runtime_dir" >&2
+            exit 1
+        fi
+    else
+        python3 runtime/build.py build --profile dev-small >/dev/null
+        runtime_dir="$PWD/bin/native"
+    fi
+    PATH="$runtime_dir:$PATH" MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass {{ launch }} \
         TestDetailLinksAndReferenceThroughNativeBrowser \
         TestWaitingEditsAndPermissionsThroughNativeBrowser \
         TestShellGuardBrowserAndTerminalNativeCodex \

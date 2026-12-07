@@ -98,6 +98,17 @@ async (page) => {
           text_elements: [],
         }],
       },
+      // Successive writes to one file share a transcript row.
+      ...[
+        ["src/fs_call.rs", "@@ -1 +1,2 @@\n-old\n+new\n+more"],
+        ["src/fs_call.rs", "@@ -3 +3 @@\n-before\n+after"],
+        ["src/mod.rs", "@@ -1 +1 @@\n-mod old;\n+mod fs_call;"],
+      ].map(([path, diff], i) => ({
+        id: `edit-${i + 1}`,
+        type: "fileChange",
+        status: "completed",
+        changes: [{ path: `${workspace}/${path}`, kind: { type: "update", move_path: null }, diff }],
+      })),
       { id: "report", type: "agentMessage", text: report },
     ],
   };
@@ -179,6 +190,8 @@ async (page) => {
     throw new Error("The composer picker showed the machine's default catalog");
   }
   await page.keyboard.press("Escape");
+  const edits = await page.locator("[data-entry]").filter({ hasText: ".rs" }).evaluateAll(
+    (rows) => rows.map((row) => row.innerText.replace(/\s+/g, " ").trim()).join("\n"));
 
   const reply = page.locator(".prose").filter({
     has: page.getByRole("heading", { name: "Delivery notes" }),
@@ -302,6 +315,7 @@ async (page) => {
   return [
     `Session metrics\n${metricsBaseline}`,
     `Features table\n${featuresBaseline}`,
+    `Edit rows\n${edits}`,
     cases.join("\n"),
   ].join("\n\n");
 }

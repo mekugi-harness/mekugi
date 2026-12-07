@@ -63,7 +63,9 @@ test("roster renders the current action and edit counts for each agent", async (
 });
 
 test("sidebar shows machine restart and exhausted recovery states", async () => {
-  globalThis.matchMedia ??= () => ({ matches: true, addEventListener() {} });
+  // Other files stub a narrow viewport, where the sidebar is a closed drawer.
+  const media = globalThis.matchMedia;
+  globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
   const { default: App } = await load("/src/App.svelte");
   const { hub, Machine } = await load("$lib/hub.svelte.ts");
   const machine = new Machine("Build machine", "https://machine.example", "fixture", "build");
@@ -81,6 +83,7 @@ test("sidebar shows machine restart and exhausted recovery states", async () => 
   } finally {
     hub.machines = previous;
     machine.close();
+    globalThis.matchMedia = media;
   }
 });
 
