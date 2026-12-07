@@ -3,6 +3,7 @@ package launch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,7 +109,10 @@ func TestDirectNativeRealAppServerIntegration(t *testing.T) {
 		var last sessionapi.NativeEvent
 		for {
 			select {
-			case ev := <-conn.events:
+			case ev, ok := <-conn.events:
+				if !ok {
+					return last
+				}
 				last = ev
 			default:
 				return last
@@ -304,8 +308,23 @@ func TestDirectNativeRealAppServerIntegration(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("confirm archive: %v", err)
 	}
-	ev = drain()
-	if !ev.Frame.Facts.Archived {
-		t.Fatalf("expected /archive to mark thread archived")
+	sawArchived := false
+	for {
+		var err error
+		ev, err = conn.Next()
+		if err == nil {
+			if ev.Frame.Facts.Archived {
+				sawArchived = true
+			}
+			continue
+		}
+		var outcome *sessionapi.NativeExit
+		if !errors.As(err, &outcome) || outcome.Code != 0 {
+			t.Fatalf("expected /archive to exit cleanly, got %v", err)
+		}
+		break
+	}
+	if !sawArchived {
+		t.Fatalf("expected /archive to mark thread archived before exiting")
 	}
 }

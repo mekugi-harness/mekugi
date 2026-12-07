@@ -1114,6 +1114,67 @@ func TestDirectNativeForkPromptAndArchiveConfirmation(t *testing.T) {
 	if archived := requests("thread/archive"); len(archived) != 1 || !strings.Contains(string(archived[0]), `"threadId":"thr-side"`) {
 		t.Fatalf("expected archive of returned fork after confirmation, got %s", archived)
 	}
+	sawArchived := false
+	for {
+		ev, err := conn.Next()
+		if err == nil {
+			if ev.Frame.Facts.Archived {
+				sawArchived = true
+			}
+			continue
+		}
+		var outcome *sessionapi.NativeExit
+		if !errors.As(err, &outcome) || outcome.Code != 0 {
+			t.Fatalf("expected clean exit after /archive, got %v", err)
+		}
+		break
+	}
+	if !sawArchived {
+		t.Fatal("expected archived frame before exit after /archive")
+	}
+}
+
+func TestDirectNativeExternalThreadArchivedEndsSession(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "app-server.sock")
+	mock := startMockNativeAppServer(t, socket)
+	ctx := t.Context()
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Main.ID == "thr-main"
+	})
+
+	// Archiving a non-main thread must not end the session.
+	mock.send(t, map[string]any{
+		"jsonrpc": "2.0", "method": "thread/archived",
+		"params": map[string]any{"threadId": "thr-other"},
+	})
+	// Archiving the main thread publishes Archived=true and exits cleanly.
+	mock.send(t, map[string]any{
+		"jsonrpc": "2.0", "method": "thread/archived",
+		"params": map[string]any{"threadId": "thr-main"},
+	})
+	sawArchived := false
+	for {
+		ev, err := conn.Next()
+		if err == nil {
+			if ev.Frame.Facts.Archived {
+				sawArchived = true
+			}
+			continue
+		}
+		var outcome *sessionapi.NativeExit
+		if !errors.As(err, &outcome) || outcome.Code != 0 {
+			t.Fatalf("expected clean exit on main thread/archived, got %v", err)
+		}
+		break
+	}
+	if !sawArchived {
+		t.Fatal("expected archived frame before exit on main thread/archived")
+	}
 }
 
 func TestDirectNativeForkKeepsInheritedCommandDetailsThreadScoped(t *testing.T) {
@@ -2910,7 +2971,7 @@ func TestDirectNativeSlashCommandAttachments(t *testing.T) {
 			Start int `json:"start"`
 			End   int `json:"end"`
 		} `json:"byteRange"`
-		Placeholder string                   `json:"placeholder"`
+		Placeholder string `json:"placeholder"`
 	}
 	type inputPart struct {
 		Type         string        `json:"type"`

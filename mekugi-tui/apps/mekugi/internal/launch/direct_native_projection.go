@@ -719,6 +719,23 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			}
 		}
 
+	case "thread/archived":
+		var p struct {
+			ThreadID string `json:"threadId"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && p.ThreadID != "" {
+			c.mu.Lock()
+			archivedMain := p.ThreadID == c.mainThread
+			if archivedMain && !c.archived {
+				c.archived = true
+				c.publishLocked()
+			}
+			c.mu.Unlock()
+			if archivedMain {
+				c.finish(&sessionapi.NativeExit{Code: 0})
+			}
+		}
+
 	case "thread/closed":
 		var p struct {
 			ThreadID string `json:"threadId"`

@@ -812,17 +812,40 @@ func (c *directNativeConnection) refreshAuxiliary(ctx context.Context, threadID 
 func (c *directNativeConnection) Next() (sessionapi.NativeEvent, error) {
 	select {
 	case ev, ok := <-c.events:
-		if !ok {
-			select {
-			case err := <-c.errCh:
-				return sessionapi.NativeEvent{}, err
-			default:
-				return sessionapi.NativeEvent{}, io.EOF
-			}
+		if ok {
+			return ev, nil
 		}
-		return ev, nil
+		return sessionapi.NativeEvent{}, c.terminalError()
+	default:
+	}
+	select {
+	case ev, ok := <-c.events:
+		if ok {
+			return ev, nil
+		}
+		return sessionapi.NativeEvent{}, c.terminalError()
 	case err := <-c.errCh:
+		select {
+		case ev, ok := <-c.events:
+			if ok {
+				select {
+				case c.errCh <- err:
+				default:
+				}
+				return ev, nil
+			}
+		default:
+		}
 		return sessionapi.NativeEvent{}, err
+	}
+}
+
+func (c *directNativeConnection) terminalError() error {
+	select {
+	case err := <-c.errCh:
+		return err
+	default:
+		return io.EOF
 	}
 }
 

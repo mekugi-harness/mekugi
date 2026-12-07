@@ -615,11 +615,15 @@ func (c *directNativeConnection) handleMenu(ctx context.Context, action sessionp
 				return err
 			}
 			c.mu.Lock()
-			if c.mainThread == mainID {
+			archivedMain := c.mainThread == mainID
+			if archivedMain && !c.archived {
 				c.archived = true
 				c.publishLocked()
 			}
 			c.mu.Unlock()
+			if archivedMain {
+				c.finish(&sessionapi.NativeExit{Code: 0})
+			}
 			return nil
 		}
 		if menu.Kind == sessionpresentation.MenuExit {
