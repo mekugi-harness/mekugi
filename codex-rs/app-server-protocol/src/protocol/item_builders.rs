@@ -539,7 +539,9 @@ fn unwrap_command_wrappers(mut argv: &[String]) -> Option<&[String]> {
                         idx += 2;
                         continue;
                     }
-                    if arg.starts_with("--unset=")
+                    if arg == "-"
+                        || (arg.starts_with("-u") && arg.len() > 2)
+                        || arg.starts_with("--unset=")
                         || matches!(arg, "--ignore-environment" | "--null" | "--debug")
                         || arg.strip_prefix('-').is_some_and(|flags| {
                             !flags.is_empty()

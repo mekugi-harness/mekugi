@@ -3483,6 +3483,8 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
         ("env -iCsub cat README.md", CommandStepKind::Run),
         ("env -S'cat README.md'", CommandStepKind::Run),
         ("env -i FOO=1 cat src/main.rs", CommandStepKind::Read),
+        ("env - cat src/main.rs", CommandStepKind::Read),
+        ("env -uFOO cat src/main.rs", CommandStepKind::Read),
         (
             "timeout 30s env FOO=1 mrun rg --files src/",
             CommandStepKind::List,
