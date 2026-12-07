@@ -1085,6 +1085,144 @@ fn mutate_workspace_records_uses_filtered_evidence_without_reloading() {
     assert_eq!(outcome.affected_paths, vec!["notes.txt"]);
 }
 
+#[test]
+fn compose_diff_emits_git_mode_headers_and_preserves_non_git_entry_headers() {
+    use crate::{EntryKind, FileChangeKind, FileEvidence};
+
+    let f = Fixture::new();
+    let blob = |bytes: &[u8], kind| f.store.stage_blob(bytes, kind).unwrap();
+    let ev =
+        |path: &str, before: FileState, after: FileState, coverage: CoverageStatus| FileEvidence {
+            rel_path: path.into(),
+            abs_path: f.ws.join(path),
+            moved_from: None,
+            kind: FileChangeKind::from_endpoints(&before, &after),
+            before,
+            after,
+            coverage,
+            scope: ChangeScope::Workspace,
+        };
+
+    let files = vec![
+        ev(
+            "add_reg.txt",
+            FileState::Missing,
+            blob(b"hi\n", EntryKind::Regular { mode: 0o644 }),
+            CoverageStatus::Complete,
+        ),
+        ev(
+            "del_exec.sh",
+            blob(b"#!/bin/sh\n", EntryKind::Regular { mode: 0o755 }),
+            FileState::Missing,
+            CoverageStatus::Complete,
+        ),
+        ev(
+            "chmod_nonexec.txt",
+            blob(b"secret\n", EntryKind::Regular { mode: 0o600 }),
+            blob(b"secret\n", EntryKind::Regular { mode: 0o644 }),
+            CoverageStatus::Complete,
+        ),
+        ev(
+            "git_to_reg.txt",
+            blob(b"same\n", EntryKind::GitRegular { executable: false }),
+            blob(b"same2\n", EntryKind::Regular { mode: 0o644 }),
+            CoverageStatus::Complete,
+        ),
+        ev(
+            "unknown_before.txt",
+            FileState::Unknown,
+            blob(b"after\n", EntryKind::Regular { mode: 0o644 }),
+            CoverageStatus::MissingBaseline {
+                reason: "baseline unavailable".into(),
+            },
+        ),
+        ev(
+            "dir_add",
+            FileState::Missing,
+            blob(b"", EntryKind::Directory { mode: 0o750 }),
+            CoverageStatus::Complete,
+        ),
+        ev(
+            "dir_del",
+            blob(b"", EntryKind::Directory { mode: 0o750 }),
+            FileState::Missing,
+            CoverageStatus::Complete,
+        ),
+        ev(
+            "reg_to_link",
+            blob(b"old\n", EntryKind::Regular { mode: 0o644 }),
+            blob(b"target", EntryKind::Symlink),
+            CoverageStatus::Complete,
+        ),
+    ];
+
+    let record = f
+        .store
+        .record_evidence(
+            test_metadata(&f.ws, "t1", "headers", ChangeSourceKind::AgentFs),
+            files,
+            None,
+            None,
+        )
+        .expect("record");
+
+    let diffs = compose_diff(&f.store, &[record], &[]).expect("compose_diff");
+    let by_path: std::collections::BTreeMap<&str, &str> = diffs
+        .iter()
+        .map(|d| (d.stats.rel_path.as_str(), d.unified_diff.as_str()))
+        .collect();
+
+    let add_reg = by_path["add_reg.txt"];
+    assert!(add_reg.contains("diff --git a/add_reg.txt b/add_reg.txt\nnew file mode 100644\n--- /dev/null\n+++ b/add_reg.txt\n"), "{add_reg}");
+    assert!(!add_reg.contains("new entry"), "{add_reg}");
+
+    let del_exec = by_path["del_exec.sh"];
+    assert!(del_exec.contains("diff --git a/del_exec.sh b/del_exec.sh\ndeleted file mode 100755\n--- a/del_exec.sh\n+++ /dev/null\n"), "{del_exec}");
+    assert!(!del_exec.contains("old entry"), "{del_exec}");
+
+    let chmod_nonexec = by_path["chmod_nonexec.txt"];
+    assert!(
+        chmod_nonexec.contains("old entry file 0600\nnew entry file 0644\n"),
+        "{chmod_nonexec}"
+    );
+    assert!(!chmod_nonexec.contains("old mode"), "{chmod_nonexec}");
+    assert!(!chmod_nonexec.contains("new mode"), "{chmod_nonexec}");
+
+    let git_to_reg = by_path["git_to_reg.txt"];
+    assert!(!git_to_reg.contains("old mode"), "{git_to_reg}");
+    assert!(!git_to_reg.contains("new mode"), "{git_to_reg}");
+    assert!(!git_to_reg.contains("old entry"), "{git_to_reg}");
+    assert!(!git_to_reg.contains("new entry"), "{git_to_reg}");
+
+    let unknown_before = by_path["unknown_before.txt"];
+    assert!(
+        !unknown_before.contains("new file mode"),
+        "{unknown_before}"
+    );
+    assert!(
+        unknown_before.contains("new entry file 0644\n"),
+        "{unknown_before}"
+    );
+    assert!(
+        unknown_before.contains("# before endpoint unknown\n"),
+        "{unknown_before}"
+    );
+
+    let dir_add = by_path["dir_add"];
+    assert!(!dir_add.contains("new file mode"), "{dir_add}");
+    assert!(dir_add.contains("new entry directory 0750\n"), "{dir_add}");
+
+    let dir_del = by_path["dir_del"];
+    assert!(!dir_del.contains("deleted file mode"), "{dir_del}");
+    assert!(dir_del.contains("old entry directory 0750\n"), "{dir_del}");
+
+    let reg_to_link = by_path["reg_to_link"];
+    assert!(
+        reg_to_link.contains("old entry file 0644\nnew entry symlink\n"),
+        "{reg_to_link}"
+    );
+}
+
 #[cfg(test)]
 mod bug_properties {
     use super::*;

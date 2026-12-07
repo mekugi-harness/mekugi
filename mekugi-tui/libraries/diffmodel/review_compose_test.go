@@ -301,3 +301,45 @@ func TestReviewCompositionContextCoordinatesAppearOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewFileEntryNotes(t *testing.T) {
+	cases := []struct {
+		name string
+		diff string
+		want []string
+	}{
+		{
+			name: "mode change and binary and entry headers",
+			diff: "diff --git a/tool b/tool\nold mode 100644\nnew mode 100755\nold entry file 0600\nnew entry file 0644\nBinary files a/tool and b/tool differ\n@@ -1 +1 @@\n-old mode 100644\n",
+			want: []string{
+				"old mode 100644",
+				"new mode 100755",
+				"old entry file 0600",
+				"new entry file 0644",
+				"Binary files a/tool and b/tool differ",
+			},
+		},
+		{
+			name: "symlink create and delete",
+			diff: "diff --git a/link b/link\nnew file mode 120000\ndeleted file mode 120000\n--- /dev/null\n+++ b/link\n",
+			want: []string{
+				"new file mode 120000",
+				"deleted file mode 120000",
+			},
+		},
+		{
+			name: "regular file create and delete",
+			diff: "diff --git a/file.txt b/file.txt\nnew file mode 100644\ndeleted file mode 100755\n--- /dev/null\n+++ b/file.txt\n@@ -0,0 +1 @@\n+hello\n",
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := (ReviewFile{Diff: tc.diff}).EntryNotes()
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("EntryNotes() = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}

@@ -92,7 +92,9 @@ func (file ReviewFile) EntryNotes() []string {
 		if strings.HasPrefix(line, "@@") {
 			break
 		}
-		if strings.HasPrefix(line, "old entry ") || strings.HasPrefix(line, "new entry ") ||
+		if strings.HasPrefix(line, "old mode ") || strings.HasPrefix(line, "new mode ") ||
+			line == "new file mode 120000" || line == "deleted file mode 120000" ||
+			strings.HasPrefix(line, "old entry ") || strings.HasPrefix(line, "new entry ") ||
 			strings.HasPrefix(line, "Binary files ") {
 			notes = append(notes, line)
 		}

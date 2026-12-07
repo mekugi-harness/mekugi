@@ -972,23 +972,59 @@ fn render_transition_diff<'a>(
     out
 }
 
-fn write_transition_diff<'a>(
-    out: &mut impl fmt::Write,
-    tr: &ComposedFileTransition<ReviewEndpoint>,
-    diff: Option<&'a TextDiff<'a, 'a, 'a, str>>,
-) -> fmt::Result {
-    let from_header = tr.moved_from.as_deref().unwrap_or(tr.rel_path.as_str());
-    writeln!(out, "diff --git a/{from_header} b/{}", tr.rel_path)?;
-    if let Some(from) = &tr.moved_from {
-        writeln!(out, "rename from {from}")?;
-        writeln!(out, "rename to {}", tr.rel_path)?;
+fn git_file_mode(state: &FileState) -> Option<&'static str> {
+    match state {
+        FileState::Missing | FileState::Unknown => None,
+        FileState::Present { .. } => Some("100644"),
+        FileState::Entry { entry, .. } => match entry {
+            EntryKind::Regular { mode } => Some(if mode & 0o100 != 0 {
+                "100755"
+            } else {
+                "100644"
+            }),
+            EntryKind::GitRegular { executable: true } => Some("100755"),
+            EntryKind::GitRegular { executable: false } => Some("100644"),
+            EntryKind::Symlink => Some("120000"),
+            EntryKind::Directory { .. } => None,
+        },
     }
-    for note in &tr.coverage_notes {
-        writeln!(out, "# coverage: {note}")?;
-    }
+}
 
-    let before = &tr.before.state;
-    let after = &tr.after.state;
+fn write_entry_headers(
+    out: &mut impl fmt::Write,
+    is_move: bool,
+    before: &FileState,
+    after: &FileState,
+) -> fmt::Result {
+    if !is_move {
+        if matches!(before, FileState::Missing)
+            && let Some(mode) = git_file_mode(after)
+        {
+            return writeln!(out, "new file mode {mode}");
+        }
+        if matches!(after, FileState::Missing)
+            && let Some(mode) = git_file_mode(before)
+        {
+            return writeln!(out, "deleted file mode {mode}");
+        }
+    }
+    if before.is_regular() && after.is_regular() {
+        let before_mode = git_file_mode(before);
+        let after_mode = git_file_mode(after);
+        if before_mode != after_mode
+            && let (Some(old_mode), Some(new_mode)) = (before_mode, after_mode)
+        {
+            writeln!(out, "old mode {old_mode}")?;
+            return writeln!(out, "new mode {new_mode}");
+        }
+        if let (Some(old_mode), Some(new_mode)) = (before.mode(), after.mode())
+            && old_mode != new_mode
+        {
+            writeln!(out, "old entry file {old_mode:04o}")?;
+            return writeln!(out, "new entry file {new_mode:04o}");
+        }
+        return Ok(());
+    }
     if before.entry_kind() != after.entry_kind() {
         if let Some(kind) = before.entry_kind() {
             writeln!(out, "old entry {}", entry_label(*kind))?;
@@ -997,6 +1033,27 @@ fn write_transition_diff<'a>(
             writeln!(out, "new entry {}", entry_label(*kind))?;
         }
     }
+    Ok(())
+}
+
+fn write_transition_diff<'a>(
+    out: &mut impl fmt::Write,
+    tr: &ComposedFileTransition<ReviewEndpoint>,
+    diff: Option<&'a TextDiff<'a, 'a, 'a, str>>,
+) -> fmt::Result {
+    let from_header = tr.moved_from.as_deref().unwrap_or(tr.rel_path.as_str());
+    writeln!(out, "diff --git a/{from_header} b/{}", tr.rel_path)?;
+    let before = &tr.before.state;
+    let after = &tr.after.state;
+    write_entry_headers(out, tr.moved_from.is_some(), before, after)?;
+    if let Some(from) = &tr.moved_from {
+        writeln!(out, "rename from {from}")?;
+        writeln!(out, "rename to {}", tr.rel_path)?;
+    }
+    for note in &tr.coverage_notes {
+        writeln!(out, "# coverage: {note}")?;
+    }
+
     if matches!(before, FileState::Unknown) {
         writeln!(out, "# before endpoint unknown")?;
     }

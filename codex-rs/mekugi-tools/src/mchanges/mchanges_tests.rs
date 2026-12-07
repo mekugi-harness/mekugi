@@ -571,10 +571,10 @@ fn mchanges_reviews_entry_identity_separately_from_text_lines() {
     }
     let patch = f.run(&["amber1"]).stdout;
     for fragment in [
-        "old entry file -x\nnew entry file +x",
+        "old mode 100644\nnew mode 100755",
         "Binary files a/artifact and b/artifact differ",
         "new entry directory 0750",
-        "new entry symlink",
+        "new file mode 120000",
         "+script",
     ] {
         assert!(patch.contains(fragment), "{patch}");
@@ -619,4 +619,255 @@ fn absent_store_is_empty_but_invalid_stores_report_errors() {
     assert_ne!(unreadable.exit_code, 0);
     assert!(unreadable.stdout.is_empty());
     assert!(unreadable.stderr.contains("read index"));
+}
+
+#[test]
+fn mchanges_export_applies_cleanly_with_git_apply() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let f = Fixture::new();
+    let base_repo = f._dir.path().join("base");
+    fs::create_dir_all(base_repo.join("sub")).expect("create base repo");
+    fs::write(base_repo.join("existing.txt"), b"alpha\nbeta\n").expect("write existing");
+    fs::write(base_repo.join("legacy_del.txt"), b"legacy gone\n").expect("write legacy_del");
+    fs::write(base_repo.join("typed_del.txt"), b"typed gone\n").expect("write typed_del");
+    fs::write(base_repo.join("empty_del.txt"), b"").expect("write empty_del");
+    fs::write(base_repo.join("chmod_only.sh"), b"#!/bin/sh\necho ok\n").expect("write chmod");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("existing.txt", base_repo.join("old_link"))
+            .expect("create old_link");
+    }
+
+    let git = |args: &[&str], stdin: Option<&str>| {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(&base_repo)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if stdin.is_some() {
+            cmd.stdin(Stdio::piped());
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        let mut child = cmd.spawn().expect("spawn git");
+        if let Some(input) = stdin {
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(input.as_bytes())
+                .expect("write patch");
+        }
+        child.wait_with_output().expect("wait git")
+    };
+    let init = git(&["init", "-q"], None);
+    assert!(
+        init.status.success(),
+        "git init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+
+    let r1 = f.record(
+        "thread-1",
+        "legacy",
+        None,
+        ChangeSourceKind::MchangesApply,
+        None,
+        vec![
+            f.file("legacy_new.txt", None, Some(b"hello legacy\n")),
+            f.file("empty_new.txt", None, Some(b"")),
+            f.file("no_nl.txt", None, Some(b"no trailing newline")),
+            f.file(
+                "existing.txt",
+                Some(b"alpha\nbeta\n"),
+                Some(b"alpha\nbeta-1\n"),
+            ),
+            f.file("legacy_del.txt", Some(b"legacy gone\n"), None),
+            f.file("empty_del.txt", Some(b""), None),
+        ],
+    );
+
+    let blob = |bytes: &[u8], kind| f.store.stage_blob(bytes, kind).unwrap();
+    let entry = |path: &str, before: FileState, after: FileState| FileEvidence {
+        rel_path: path.into(),
+        abs_path: f.ws.join(path),
+        kind: FileChangeKind::from_endpoints(&before, &after),
+        moved_from: None,
+        before,
+        after,
+        scope: ChangeScope::Workspace,
+        coverage: CoverageStatus::Complete,
+    };
+    let mut typed_changes = vec![
+        entry(
+            "nested/typed_new.txt",
+            FileState::Missing,
+            blob(b"nested\n", EntryKind::Regular { mode: 0o644 }),
+        ),
+        entry(
+            "bin/run.sh",
+            FileState::Missing,
+            blob(b"#!/bin/sh\nexit 0\n", EntryKind::Regular { mode: 0o755 }),
+        ),
+        entry(
+            "git_new.txt",
+            FileState::Missing,
+            blob(
+                b"from git shell\n",
+                EntryKind::GitRegular { executable: false },
+            ),
+        ),
+        entry(
+            "typed_del.txt",
+            blob(b"typed gone\n", EntryKind::Regular { mode: 0o644 }),
+            FileState::Missing,
+        ),
+        entry(
+            "chmod_only.sh",
+            blob(
+                b"#!/bin/sh\necho ok\n",
+                EntryKind::GitRegular { executable: false },
+            ),
+            blob(
+                b"#!/bin/sh\necho ok\n",
+                EntryKind::GitRegular { executable: true },
+            ),
+        ),
+    ];
+    #[cfg(unix)]
+    {
+        typed_changes.push(entry(
+            "new_link",
+            FileState::Missing,
+            blob(b"existing.txt", EntryKind::Symlink),
+        ));
+        typed_changes.push(entry(
+            "old_link",
+            blob(b"existing.txt", EntryKind::Symlink),
+            FileState::Missing,
+        ));
+    }
+
+    let r2 = f
+        .store
+        .record_evidence(
+            ChangeMetadata {
+                thread_id: "thread-1".into(),
+                session_id: "sess-1".into(),
+                turn_id: "turn-2".into(),
+                call_id: "typed".into(),
+                author: None,
+                source_kind: ChangeSourceKind::AgentFs,
+                workspace_root: f.ws.clone(),
+                created_at: 1_700_000_001,
+                exit_code: Some(0),
+                summary: None,
+            },
+            typed_changes,
+            None,
+            None,
+        )
+        .expect("record typed");
+
+    let r3 = f.record(
+        "thread-1",
+        "compose-edit",
+        None,
+        ChangeSourceKind::MchangesApply,
+        None,
+        vec![f.file(
+            "existing.txt",
+            Some(b"alpha\nbeta-1\n"),
+            Some(b"alpha\nbeta-final\n"),
+        )],
+    );
+
+    let spec = format!("{}..{}", r1.id, r3.id);
+    let exported = f.run(&[&spec]);
+    assert_eq!(exported.exit_code, 0, "stderr: {}", exported.stderr);
+    assert!(exported.stderr.is_empty(), "stderr: {}", exported.stderr);
+    let _ = r2;
+
+    let check = git(&["apply", "--check"], Some(&exported.stdout));
+    assert!(
+        check.status.success(),
+        "git apply --check failed:\nstderr: {}\npatch:\n{}",
+        String::from_utf8_lossy(&check.stderr),
+        exported.stdout
+    );
+    assert!(
+        check.stderr.is_empty(),
+        "unexpected git apply --check stderr: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let apply = git(&["apply"], Some(&exported.stdout));
+    assert!(
+        apply.status.success(),
+        "git apply failed:\nstderr: {}\npatch:\n{}",
+        String::from_utf8_lossy(&apply.stderr),
+        exported.stdout
+    );
+
+    assert_eq!(
+        fs::read_to_string(base_repo.join("legacy_new.txt")).expect("legacy_new"),
+        "hello legacy\n"
+    );
+    assert_eq!(
+        fs::read_to_string(base_repo.join("empty_new.txt")).expect("empty_new"),
+        ""
+    );
+    assert_eq!(
+        fs::read_to_string(base_repo.join("no_nl.txt")).expect("no_nl"),
+        "no trailing newline"
+    );
+    assert_eq!(
+        fs::read_to_string(base_repo.join("existing.txt")).expect("existing"),
+        "alpha\nbeta-final\n"
+    );
+    assert_eq!(
+        fs::read_to_string(base_repo.join("nested/typed_new.txt")).expect("typed_new"),
+        "nested\n"
+    );
+    assert_eq!(
+        fs::read_to_string(base_repo.join("bin/run.sh")).expect("bin/run.sh"),
+        "#!/bin/sh\nexit 0\n"
+    );
+    assert_eq!(
+        fs::read_to_string(base_repo.join("git_new.txt")).expect("git_new"),
+        "from git shell\n"
+    );
+    assert!(!base_repo.join("legacy_del.txt").exists());
+    assert!(!base_repo.join("typed_del.txt").exists());
+    assert!(!base_repo.join("empty_del.txt").exists());
+    assert!(!base_repo.join("dev").exists());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let run_mode = fs::metadata(base_repo.join("bin/run.sh"))
+            .expect("stat bin/run.sh")
+            .permissions()
+            .mode();
+        assert_ne!(run_mode & 0o111, 0, "bin/run.sh should be executable");
+
+        let chmod_mode = fs::metadata(base_repo.join("chmod_only.sh"))
+            .expect("stat chmod_only.sh")
+            .permissions()
+            .mode();
+        assert_ne!(chmod_mode & 0o111, 0, "chmod_only.sh should be executable");
+
+        assert_eq!(
+            fs::read_link(base_repo.join("new_link")).expect("read new_link"),
+            PathBuf::from("existing.txt")
+        );
+        assert!(fs::symlink_metadata(base_repo.join("old_link")).is_err());
+    }
 }
