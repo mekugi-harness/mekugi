@@ -52,8 +52,9 @@ impl ActiveTime {
     fn pause(&self, now: Instant) -> Duration {
         self.0
             .send_replace(None)
-            .expect("active evaluator")
-            .saturating_duration_since(now)
+            .map_or(Duration::ZERO, |deadline| {
+                deadline.saturating_duration_since(now)
+            })
     }
 
     fn resume(&self, now: Instant, remaining: Duration) {
@@ -239,20 +240,26 @@ fn evaluate(isolate: &mut v8::OwnedIsolate, source: &str) -> Result<(), String> 
     };
     let evaluation =
         v8::Local::<v8::Promise>::try_from(evaluation).map_err(|_| "invalid module evaluation")?;
-    while !tc.get_slot::<Replay>().unwrap().stopped && !tc.is_execution_terminating() {
+    while tc.get_slot::<Replay>().is_some_and(|state| !state.stopped)
+        && !tc.is_execution_terminating()
+    {
         tc.perform_microtask_checkpoint();
         // Stock cells stop pumping host replies when their module settles,
         // even if an unawaited fs promise has a continuation attached.
         if evaluation.state() != v8::PromiseState::Pending {
             break;
         }
-        let state = tc.get_slot_mut::<Replay>().unwrap();
+        let Some(state) = tc.get_slot_mut::<Replay>() else {
+            break;
+        };
         // Concurrent host responses have no known settlement order. The
         // operations reached so far are visible, but do not guess the winner.
         if state.stopped || state.cancellation.is_cancelled() || state.responses.len() != 1 {
             break;
         }
-        let (resolver, response) = state.responses.pop().unwrap();
+        let Some((resolver, response)) = state.responses.pop() else {
+            break;
+        };
         let scope: &mut v8::PinScope = &mut tc;
         v8::scope!(let scope, scope);
         let resolver = v8::Local::new(scope, resolver);
@@ -376,7 +383,9 @@ fn unavailable_import<'s>(
 }
 
 fn stop(scope: &mut v8::PinScope<'_, '_>) {
-    scope.get_slot_mut::<Replay>().unwrap().stopped = true;
+    if let Some(state) = scope.get_slot_mut::<Replay>() {
+        state.stopped = true;
+    }
     scope.terminate_execution();
 }
 
@@ -431,7 +440,10 @@ extern "C" fn initialize_meta(
 ) {
     // SAFETY: V8 passes the active context of this module evaluation.
     v8::callback_scope!(unsafe scope, context);
-    let hooks = v8::Local::new(scope, &scope.get_slot::<Hooks>().unwrap().0);
+    let Some(hooks) = scope.get_slot::<Hooks>() else {
+        return stop(scope);
+    };
+    let hooks = v8::Local::new(scope, &hooks.0);
     for name in ["stop", "write", "member", "call"] {
         let Some(key) = v8::String::new(scope, name) else {
             return stop(scope);
@@ -453,7 +465,9 @@ fn fs_callback(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue<v8::Value>,
 ) {
-    let state = scope.get_slot::<Replay>().unwrap();
+    let Some(state) = scope.get_slot::<Replay>() else {
+        return stop(scope);
+    };
     if state.stopped || state.cancellation.is_cancelled() || state.calls_left == 0 {
         return stop(scope);
     }
@@ -464,7 +478,9 @@ fn fs_callback(
     if args.data().is_true() {
         request["partial"] = true.into();
     }
-    let state = scope.get_slot_mut::<Replay>().unwrap();
+    let Some(state) = scope.get_slot_mut::<Replay>() else {
+        return stop(scope);
+    };
     state.bytes_left = remaining;
     state.calls_left -= 1;
     let left = state.active_time.pause(Instant::now());
@@ -484,13 +500,13 @@ fn fs_callback(
     let Some(resolver) = v8::PromiseResolver::new(scope) else {
         return stop(scope);
     };
-    retval.set(resolver.get_promise(scope).into());
+    let promise = resolver.get_promise(scope);
     let resolver = v8::Global::new(scope, resolver);
-    scope
-        .get_slot_mut::<Replay>()
-        .unwrap()
-        .responses
-        .push((resolver, response));
+    let Some(state) = scope.get_slot_mut::<Replay>() else {
+        return stop(scope);
+    };
+    state.responses.push((resolver, response));
+    retval.set(promise.into());
 }
 
 // fs.js creates a private null-prototype record with own data properties.

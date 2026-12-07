@@ -57,6 +57,7 @@ impl CodeModeSessionDelegate for RecordingDelegate {
 
 fn definition(binding: &str, tool_name: ToolName) -> ToolDefinition {
     ToolDefinition {
+        pauses_cell_deadline: false,
         name: binding.to_string(),
         tool_name,
         description: String::new(),
@@ -144,6 +145,7 @@ async fn preloads_follow_the_session_and_the_current_cells_tool_binding() {
                 ExecuteRequest {
                     tool_call_id: name.to_string(),
                     enabled_tools: vec![ToolDefinition {
+                        pauses_cell_deadline: false,
                         name: name.to_string(),
                         tool_name: ToolName::plain(name),
                         description: String::new(),
