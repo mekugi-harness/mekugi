@@ -137,9 +137,13 @@ impl ChangeHistoryStore {
                 "permissions conflict with the captured change",
             ));
         };
-        let kind = EntryKind::Regular {
-            mode: target_mode.expect("live regular mode"),
+        let Some(mode) = target_mode else {
+            return Err(conflict(
+                path,
+                "permissions conflict with the captured change",
+            ));
         };
+        let kind = EntryKind::Regular { mode };
         if expected.content_hash() == desired.content_hash() {
             return Ok(live.with_mode(kind));
         }

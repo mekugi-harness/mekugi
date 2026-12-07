@@ -599,14 +599,10 @@ fn compose_changed_files(
         .into_iter()
         .filter(ComposedFileTransition::has_change)
     {
-        let last = tr.change_ids.last().expect("transition has an origin");
-        match ReviewEndpoint::read_text_pair(
-            store,
-            &tr.change_ids[0],
-            &mut tr.before,
-            last,
-            &mut tr.after,
-        ) {
+        let Some((first, last)) = tr.change_ids.first().zip(tr.change_ids.last()) else {
+            continue;
+        };
+        match ReviewEndpoint::read_text_pair(store, first, &mut tr.before, last, &mut tr.after) {
             Ok(()) => changed.push(tr),
             Err(err) => match &mut mode {
                 CompositionMode::Review(report) => report(err),
@@ -686,13 +682,13 @@ pub fn normalize_review_moves(record: &mut ChangeRecord) {
         .files
         .iter()
         .enumerate()
-        .filter_map(|(index, file)| {
+        .filter(|(_, file)| {
             matches!(
                 (&file.before, &file.after),
                 (FileState::Present { .. }, FileState::Missing)
             )
-            .then(|| (normalize_abs_path(&file.abs_path), index))
         })
+        .map(|(index, file)| (normalize_abs_path(&file.abs_path), index))
         .collect();
     let mut consumed = BTreeSet::new();
     for index in 0..record.files.len() {

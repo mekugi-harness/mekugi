@@ -416,20 +416,20 @@ fn install_steps(planned: &[PlannedWrite]) -> Vec<Step<'_>> {
         };
         let mut before = write.live_before.clone();
         let after = &write.target_after;
-        if let Some(EntryKind::Directory { mode }) = before.entry_kind() {
-            if mode & 0o700 != 0o700 {
-                let writable = before.with_mode(EntryKind::Directory {
-                    mode: *mode | 0o700,
-                });
-                open.push(step(&before, &writable));
-                before = writable;
-            }
+        if let Some(EntryKind::Directory { mode }) = before.entry_kind()
+            && mode & 0o700 != 0o700
+        {
+            let writable = before.with_mode(EntryKind::Directory {
+                mode: *mode | 0o700,
+            });
+            open.push(step(&before, &writable));
+            before = writable;
         }
-        if before.is_directory() != after.is_directory() || matches!(after, FileState::Missing) {
-            if !matches!(before, FileState::Missing) {
-                remove.push(step(&before, &FileState::Missing));
-                before = FileState::Missing;
-            }
+        if (before.is_directory() != after.is_directory() || matches!(after, FileState::Missing))
+            && !matches!(before, FileState::Missing)
+        {
+            remove.push(step(&before, &FileState::Missing));
+            before = FileState::Missing;
         }
         if let Some(EntryKind::Directory { mode }) = after.entry_kind() {
             if !before.is_directory() {

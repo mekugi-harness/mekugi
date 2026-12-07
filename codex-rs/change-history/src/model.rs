@@ -322,7 +322,9 @@ impl FileState {
     }
 
     pub(crate) fn with_mode(&self, kind: EntryKind) -> FileState {
-        let (hash, byte_len, is_binary) = self.blob().expect("present entry");
+        let Some((hash, byte_len, is_binary)) = self.blob() else {
+            return self.clone();
+        };
         FileState::Entry {
             entry: kind,
             blob_hash: hash.into(),

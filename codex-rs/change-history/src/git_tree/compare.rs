@@ -217,7 +217,7 @@ fn stage(
     }
     let mut terminator = [0];
     stream.read_exact(&mut terminator)?;
-    if terminator != [b'\n'] {
+    if terminator != *b"\n" {
         return Err(invalid("invalid Git batch terminator"));
     }
     Ok(state)

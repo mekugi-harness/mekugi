@@ -86,9 +86,14 @@ enum Inspect {
 /// neither file contents nor attribution; each query folds its own records.
 pub struct LineCountCache(Mutex<LruCache<Pair, PairStats>>);
 
+const LINE_COUNT_CACHE_CAPACITY: NonZeroUsize = match NonZeroUsize::new(65536) {
+    Some(capacity) => capacity,
+    None => unreachable!(),
+};
+
 impl Default for LineCountCache {
     fn default() -> Self {
-        Self(Mutex::new(LruCache::new(NonZeroUsize::new(65536).unwrap())))
+        Self(Mutex::new(LruCache::new(LINE_COUNT_CACHE_CAPACITY)))
     }
 }
 
@@ -159,7 +164,13 @@ impl LineCountQuery<'_> {
             .zip(self.endpoint(after))
             .map(|(a, b)| (self.store.root().to_owned(), a, b));
         if let Some(key) = &key
-            && let Some(stats) = self.cache.0.lock().unwrap().get(key).copied()
+            && let Some(stats) = self
+                .cache
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(key)
+                .copied()
             && (purpose == Inspect::TextOnly || !matches!(stats, PairStats::Text))
         {
             return Ok(stats);
@@ -180,7 +191,11 @@ impl LineCountQuery<'_> {
             },
         };
         if let Some(key) = key {
-            let mut cache = self.cache.0.lock().unwrap();
+            let mut cache = self
+                .cache
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // A concurrent classification must not evict computed counts.
             if !matches!(stats, PairStats::Text) || !cache.contains(&key) {
                 cache.put(key, stats);
@@ -206,7 +221,7 @@ impl LineCountQuery<'_> {
             })
             .collect();
         let files = file_endpoints(
-            normalized.iter().map(|record| record.as_ref()),
+            normalized.iter().map(std::convert::AsRef::as_ref),
             Some(ChangeScope::Workspace),
         );
         let mut totals = WorkspaceLineTotals {
@@ -265,9 +280,9 @@ impl LineCountQuery<'_> {
                 continue;
             }
             files_changed += 1;
-            let first = &file.change_ids[0];
-            let last = file.change_ids.last().expect("transition has an origin");
             if file.coverage_notes.is_empty()
+                && let Some(first) = file.change_ids.first()
+                && let Some(last) = file.change_ids.last()
                 && let PairStats::Counted {
                     added: a,
                     removed: d,
