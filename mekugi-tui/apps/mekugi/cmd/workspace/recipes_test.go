@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -309,6 +311,131 @@ func TestUISnapshotCovered(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJustTestBrowserRuntimeStaging(t *testing.T) {
+	recipes := installJustFixture(t)
+	workspaceFixture(t)
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWorkspaceSource(t, "justfile", recipes)
+	writeWorkspaceSource(t, "runtime/build.py", "# stub\n")
+
+	bin := t.TempDir()
+	buildLog := filepath.Join(t.TempDir(), "build.log")
+	pathLog := filepath.Join(t.TempDir(), "path.log")
+
+	pythonStub := filepath.Join(bin, "python3")
+	writeWorkspaceSource(t, pythonStub, `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_BUILD_LOG"
+mkdir -p bin/native
+printf 'staged\n' > bin/native/mekugi-app-server
+`)
+	if err := os.Chmod(pythonStub, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrap the fixture go binary to record PATH and emit passing browser test lines.
+	realFakeGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goWrapper := filepath.Join(bin, "go")
+	writeWorkspaceSource(t, goWrapper, `#!/bin/sh
+case "$*" in
+*" -tags=codex_e2e "*)
+    printf '%s\n' "$PATH" >> "$FAKE_PATH_LOG"
+    for name in TestBrowserAsyncQuestions TestBrowserCommandTargetNavigation TestBrowserLiveDiff TestBrowserSessionRenderMatrix TestDetailLinksAndReferenceThroughNativeBrowser TestWaitingEditsAndPermissionsThroughNativeBrowser TestShellGuardBrowserAndTerminalNativeCodex TestAsyncQuestionOptionThroughNativeBrowser; do
+        printf -- '--- PASS: %s (0.00s)\n' "$name"
+    done
+    exit 0
+    ;;
+esac
+exec "$FAKE_PREV_GO" "$@"
+`)
+	if err := os.Chmod(goWrapper, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("FAKE_BUILD_LOG", buildLog)
+	t.Setenv("FAKE_PATH_LOG", pathLog)
+	t.Setenv("FAKE_PREV_GO", realFakeGo)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	t.Run("default stages dev-small runtime onto front of PATH", func(t *testing.T) {
+		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", "")
+		output, err := exec.Command("just", "test-browser").CombinedOutput()
+		if err != nil {
+			t.Fatalf("test-browser failed: %v\n%s", err, output)
+		}
+		builds, err := os.ReadFile(buildLog)
+		if err != nil {
+			t.Fatalf("read build log: %v", err)
+		}
+		if strings.TrimSpace(string(builds)) != "runtime/build.py build --profile dev-small" {
+			t.Fatalf("unexpected build args: %q", string(builds))
+		}
+		paths, err := os.ReadFile(pathLog)
+		if err != nil {
+			t.Fatalf("read path log: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(paths)), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected 2 browser passes, got %d: %q", len(lines), string(paths))
+		}
+		wantPrefix := filepath.Join(dir, "bin", "native") + string(os.PathListSeparator)
+		if !strings.HasPrefix(lines[1], wantPrefix) {
+			t.Fatalf("native browser pass PATH = %q, want prefix %q", lines[1], wantPrefix)
+		}
+	})
+
+	t.Run("MEKUGI_NATIVE_RUNTIME_DIR skips build and prepends directory", func(t *testing.T) {
+		_ = os.Remove(buildLog)
+		_ = os.Remove(pathLog)
+		preStaged := t.TempDir()
+		files := []string{"mekugi-app-server", "codex-code-mode-host", "mekugi-models.json"}
+		if runtime.GOOS == "linux" {
+			files = append(files, "bwrap")
+		}
+		for _, name := range files {
+			writeWorkspaceSource(t, filepath.Join(preStaged, name), "ok\n")
+		}
+		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", preStaged)
+		output, err := exec.Command("just", "test-browser").CombinedOutput()
+		if err != nil {
+			t.Fatalf("test-browser with pre-staged runtime failed: %v\n%s", err, output)
+		}
+		if _, err := os.Stat(buildLog); !os.IsNotExist(err) {
+			t.Fatalf("expected runtime/build.py to be skipped when MEKUGI_NATIVE_RUNTIME_DIR is set")
+		}
+		paths, err := os.ReadFile(pathLog)
+		if err != nil {
+			t.Fatalf("read path log: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(paths)), "\n")
+		resolvedPreStaged, err := filepath.EvalSymlinks(preStaged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantPrefix := resolvedPreStaged + string(os.PathListSeparator)
+		if len(lines) != 2 || !strings.HasPrefix(lines[1], wantPrefix) {
+			t.Fatalf("native browser pass PATH = %q, want prefix %q", lines, wantPrefix)
+		}
+	})
+
+	t.Run("MEKUGI_NATIVE_RUNTIME_DIR fails when required file is missing", func(t *testing.T) {
+		incomplete := t.TempDir()
+		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", incomplete)
+		output, err := exec.Command("just", "test-browser").CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected failure for incomplete MEKUGI_NATIVE_RUNTIME_DIR:\n%s", output)
+		}
+		if !bytes.Contains(output, []byte("Missing native runtime file in MEKUGI_NATIVE_RUNTIME_DIR")) {
+			t.Fatalf("unexpected error output:\n%s", output)
+		}
+	})
 }
 
 func TestJustWorkspaceFixture(t *testing.T) {

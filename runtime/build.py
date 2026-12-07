@@ -19,6 +19,9 @@ CODEX = Path(__file__).resolve().parent.parent
 RUST = CODEX / "codex-rs"
 STAGED_IDENTITY_FILE = ".staged-identity"
 STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8")
+FORK_LIB_PACKAGES = ("codex-models-manager", "codex-features", "codex-prompts")
+CORE_LIB_TEST_FILTERS = ("context_sources::tests", "mekugi_guidance::tests")
+CORE_INTEGRATION_TEST = "suite::code_mode_model_messages::first_request_guidance_snapshot"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _NEXTEST_RULE_RE = re.compile(r"^─{4,}$")
@@ -659,18 +662,37 @@ def main():
                 if use_nextest
                 else ["--locked", "--profile", profile]
             )
+            fork_lib_packages = [arg for pkg in FORK_LIB_PACKAGES for arg in ("-p", pkg)]
             if use_nextest:
+                core_lib_expr = " | ".join(_nextest_substring(pat) for pat in CORE_LIB_TEST_FILTERS)
+                fork_lib_expr = " | ".join([
+                    *(f"package({pkg})" for pkg in FORK_LIB_PACKAGES),
+                    f"(package(codex-core) & ({core_lib_expr}))",
+                ])
+                run(
+                    [
+                        *test_cmd,
+                        *fork_lib_selection,
+                        *fork_lib_packages,
+                        "-p",
+                        "codex-core",
+                        "--lib",
+                        "-E",
+                        fork_lib_expr,
+                    ],
+                    env,
+                    extra_configs=release_configs,
+                )
                 run(
                     [
                         *test_cmd,
                         *fork_lib_selection,
                         "-p",
-                        "codex-models-manager",
-                        "-p",
-                        "codex-features",
-                        "-p",
-                        "codex-prompts",
-                        "--lib",
+                        "codex-core",
+                        "--test",
+                        "all",
+                        "-E",
+                        f"test(={CORE_INTEGRATION_TEST})",
                     ],
                     env,
                     extra_configs=release_configs,
@@ -690,13 +712,36 @@ def main():
                 [
                     *test_cmd,
                     *fork_lib_selection,
-                    "-p",
-                    "codex-models-manager",
-                    "-p",
-                    "codex-features",
-                    "-p",
-                    "codex-prompts",
+                    *fork_lib_packages,
                     "--lib",
+                ],
+                env,
+                extra_configs=release_configs,
+            )
+            run(
+                [
+                    *test_cmd,
+                    *fork_lib_selection,
+                    "-p",
+                    "codex-core",
+                    "--lib",
+                    "--",
+                    *CORE_LIB_TEST_FILTERS,
+                ],
+                env,
+                extra_configs=release_configs,
+            )
+            run(
+                [
+                    *test_cmd,
+                    *fork_lib_selection,
+                    "-p",
+                    "codex-core",
+                    "--test",
+                    "all",
+                    "--",
+                    CORE_INTEGRATION_TEST,
+                    "--exact",
                 ],
                 env,
                 extra_configs=release_configs,
