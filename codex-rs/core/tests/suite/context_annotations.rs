@@ -144,7 +144,7 @@ async fn denied_managed_skill_is_not_replaced_by_a_native_selection() -> Result<
                 "---\nname: scoped-skill\ndescription: alternate description\n---\nalternate instructions\n")?;
             std::fs::write(path.join("guide.md"), "alternate reference")?;
         }
-        std::fs::set_permissions(cwd.join(".agents/skills/preferred/SKILL.md"), std::fs::Permissions::from_mode(0))?;
+        std::fs::set_permissions(cwd.join(".agents/skills/preferred/SKILL.md"), std::fs::Permissions::from_mode(0o0))?;
         std::fs::write(cwd.join(".skills-mgr.json"), r#"{"schema_revision":1,"skills":{"scoped-skill":true}}"#)?;
         Ok(())
     }).build_with_auto_env(&server).await?;
@@ -244,7 +244,7 @@ async fn check_managed_skill_catalog(
         .with_model("gpt-6.2-sol")
         .with_config(move |config| {
             config.active_project.trust_level = Some(trust);
-            config.features.enable(Feature::TokenBudget).unwrap();
+            let _ = config.features.enable(Feature::TokenBudget);
         })
         .with_workspace_setup(move |cwd, _| async move {
             let stock = cwd.join(".codex/skills/stale-stock");

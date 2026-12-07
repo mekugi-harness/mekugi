@@ -88,6 +88,45 @@ impl Session {
     }
 }
 
+pub(crate) fn completed_tool_items(
+    history: &[ResponseItemEnvelope],
+) -> impl Iterator<Item = &ResponseItemEnvelope> {
+    let mut function_outputs = HashSet::new();
+    let mut custom_outputs = HashSet::new();
+    let mut search_outputs = HashSet::new();
+    for envelope in history {
+        match &envelope.item {
+            ResponseItem::FunctionCallOutput {
+                call_id: Some(id), ..
+            } => {
+                function_outputs.insert(id);
+            }
+            ResponseItem::CustomToolCallOutput { call_id, .. } => {
+                custom_outputs.insert(call_id);
+            }
+            ResponseItem::ToolSearchOutput {
+                call_id: Some(id), ..
+            } => {
+                search_outputs.insert(id);
+            }
+            _ => {}
+        }
+    }
+    history.iter().filter(move |envelope| match &envelope.item {
+        ResponseItem::FunctionCall { call_id, .. }
+        | ResponseItem::LocalShellCall {
+            call_id: Some(call_id),
+            ..
+        } => function_outputs.contains(call_id),
+        ResponseItem::CustomToolCall { call_id, .. } => custom_outputs.contains(call_id),
+        ResponseItem::ToolSearchCall {
+            call_id: Some(call_id),
+            ..
+        } => search_outputs.contains(call_id),
+        _ => true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,7 +157,11 @@ mod tests {
             serde_json::json!({"type":"custom_tool_call_output","call_id":"call","output":"session_id=42; next_call: mread retained"}),
         );
         session
-            .record_conversation_items(&context, context.model_info(), &[output.clone()])
+            .record_conversation_items(
+                &context,
+                context.model_info(),
+                std::slice::from_ref(&output),
+            )
             .await;
         let history = snapshot
             .now_or_never()
@@ -151,7 +194,11 @@ mod tests {
             serde_json::json!({"type":"custom_tool_call_output","call_id":"wait","output":"Script running with cell ID background"}),
         );
         session
-            .record_conversation_items(&context, context.model_info(), &[output.clone()])
+            .record_conversation_items(
+                &context,
+                context.model_info(),
+                std::slice::from_ref(&output),
+            )
             .await;
         let history = snapshot.now_or_never().unwrap().unwrap();
         assert!(history.raw_items().any(|item| matches!(item,
@@ -195,43 +242,4 @@ mod tests {
             .code_mode_service
             .finish_cell_dispatch(&cell);
     }
-}
-
-pub(crate) fn completed_tool_items(
-    history: &[ResponseItemEnvelope],
-) -> impl Iterator<Item = &ResponseItemEnvelope> {
-    let mut function_outputs = HashSet::new();
-    let mut custom_outputs = HashSet::new();
-    let mut search_outputs = HashSet::new();
-    for envelope in history {
-        match &envelope.item {
-            ResponseItem::FunctionCallOutput {
-                call_id: Some(id), ..
-            } => {
-                function_outputs.insert(id);
-            }
-            ResponseItem::CustomToolCallOutput { call_id, .. } => {
-                custom_outputs.insert(call_id);
-            }
-            ResponseItem::ToolSearchOutput {
-                call_id: Some(id), ..
-            } => {
-                search_outputs.insert(id);
-            }
-            _ => {}
-        }
-    }
-    history.iter().filter(move |envelope| match &envelope.item {
-        ResponseItem::FunctionCall { call_id, .. }
-        | ResponseItem::LocalShellCall {
-            call_id: Some(call_id),
-            ..
-        } => function_outputs.contains(call_id),
-        ResponseItem::CustomToolCall { call_id, .. } => custom_outputs.contains(call_id),
-        ResponseItem::ToolSearchCall {
-            call_id: Some(call_id),
-            ..
-        } => search_outputs.contains(call_id),
-        _ => true,
-    })
 }

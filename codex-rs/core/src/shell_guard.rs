@@ -327,6 +327,10 @@ async fn wait_for_decision_timeout(
 
 impl ShellGuardService {
     /// Lazily starts the per-session local Unix socket broker and returns its path.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "serialize lazy broker startup across concurrent shell invocations"
+    )]
     #[tracing::instrument(level = "debug", skip(self, session))]
     async fn ensure_socket(&self, session: &Arc<Session>, alias_dir: &Path) -> io::Result<PathBuf> {
         let mut guard = self.broker.lock().await;

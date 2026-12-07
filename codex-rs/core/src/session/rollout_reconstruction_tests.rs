@@ -43,7 +43,7 @@ async fn rollout_reconstruction_tracks_async_question_id_high_water_mark() {
     assert_eq!(questions[0].options.as_ref().unwrap()[0].label, "Yes");
     assert_eq!(questions[1].id, "authored-id");
     assert_eq!(
-        rollout_reconstruction::question_id_high_water_mark(&[line.item.clone()]),
+        rollout_reconstruction::question_id_high_water_mark(std::slice::from_ref(&line.item)),
         8
     );
     let (session, turn) = make_session_and_context().await;

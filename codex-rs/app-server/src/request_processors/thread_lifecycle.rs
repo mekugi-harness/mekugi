@@ -359,17 +359,18 @@ pub(super) async fn ensure_conversation_listener(
         .thread_state_manager
         .thread_state(conversation.agent_root_id())
         .await;
-    let mut root_state = root_state.lock().await;
-    if conversation.install_feature_use_recorder(move |fact| {
-        if let Ok(mut features) = feature_use.lock() {
-            features.record(fact);
-        } else {
-            tracing::warn!("native feature accounting unavailable");
+    {
+        let mut root_state = root_state.lock().await;
+        if conversation.install_feature_use_recorder(move |fact| {
+            if let Ok(mut features) = feature_use.lock() {
+                features.record(fact);
+            } else {
+                tracing::warn!("native feature accounting unavailable");
+            }
+        }) {
+            root_state.control_owner = Some(connection_id);
         }
-    }) {
-        root_state.control_owner = Some(connection_id);
     }
-    drop(root_state);
     start_listener(
         listener_task_context,
         conversation_id,

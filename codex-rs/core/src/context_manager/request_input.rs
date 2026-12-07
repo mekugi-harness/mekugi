@@ -55,45 +55,42 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
                 && !envelope
                     .metadata
                     .as_ref()
-                    .is_some_and(|m| m.additional_context_tool_output) =>
-            {
+                    .is_some_and(|m| m.additional_context_tool_output)
                 // Explicit stock untrusted-context outputs keep their native role.
                 // Opaque encrypted output likewise has no message representation.
-                if !output.content_items().is_some_and(|items| {
+                && !output.content_items().is_some_and(|items| {
                     items.iter().any(|part| {
                         matches!(part, FunctionCallOutputContentItem::EncryptedContent { .. })
                     })
-                }) {
-                    let label = match namespace.as_deref() {
-                        Some(ns) if !ns.is_empty() => format!("Tool context: {ns}.{name}"),
-                        _ => format!("Tool context: {name}"),
-                    };
-                    let mut content = vec![output_text(label)];
-                    match std::mem::take(&mut output.body) {
-                        FunctionCallOutputBody::Text(text) => content.push(output_text(text)),
-                        FunctionCallOutputBody::ContentItems(parts) => {
-                            content.extend(parts.into_iter().map(|part| match part {
-                                FunctionCallOutputContentItem::InputText { text } => {
-                                    output_text(text)
-                                }
-                                FunctionCallOutputContentItem::InputImage { image, detail } => {
-                                    ContentItem::InputImage { image, detail }
-                                }
-                                FunctionCallOutputContentItem::InputAudio { audio } => {
-                                    ContentItem::InputAudio { audio }
-                                }
-                                FunctionCallOutputContentItem::EncryptedContent { .. } => {
-                                    unreachable!("checked encrypted parts")
-                                }
-                            }))
-                        }
+                }) =>
+            {
+                let label = match namespace.as_deref() {
+                    Some(ns) if !ns.is_empty() => format!("Tool context: {ns}.{name}"),
+                    _ => format!("Tool context: {name}"),
+                };
+                let mut content = vec![output_text(label)];
+                match std::mem::take(&mut output.body) {
+                    FunctionCallOutputBody::Text(text) => content.push(output_text(text)),
+                    FunctionCallOutputBody::ContentItems(parts) => {
+                        content.extend(parts.into_iter().map(|part| match part {
+                            FunctionCallOutputContentItem::InputText { text } => output_text(text),
+                            FunctionCallOutputContentItem::InputImage { image, detail } => {
+                                ContentItem::InputImage { image, detail }
+                            }
+                            FunctionCallOutputContentItem::InputAudio { audio } => {
+                                ContentItem::InputAudio { audio }
+                            }
+                            FunctionCallOutputContentItem::EncryptedContent { .. } => {
+                                unreachable!("checked encrypted parts")
+                            }
+                        }))
                     }
-                    item = message(
-                        "assistant",
-                        content,
-                        internal_chat_message_metadata_passthrough.take(),
-                    );
                 }
+                item = message(
+                    "assistant",
+                    content,
+                    internal_chat_message_metadata_passthrough.take(),
+                );
             }
             _ => {}
         }

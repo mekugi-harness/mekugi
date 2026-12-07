@@ -699,6 +699,10 @@ pub(super) async fn submission_loop(
             "Submission"
         );
         let dispatch_span = submission_dispatch_span(&sub);
+        #[expect(
+            clippy::await_holding_invalid_type,
+            reason = "transfer active_turn guard directly into interrupt_task"
+        )]
         let should_exit = async {
             let op = match sub.op {
                 SubmissionOp::InterruptTurn { turn_id } => {

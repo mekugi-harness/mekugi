@@ -539,6 +539,10 @@ impl OutgoingMessageSender {
         }
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "preserve callbacks -> remembered_shell_guards lock order for shell guard approvals"
+    )]
     pub(crate) async fn connection_closed(&self, connection_id: ConnectionId) {
         self.stop_connection_replays(connection_id).await;
         self.human_approval_connections
@@ -577,6 +581,10 @@ impl OutgoingMessageSender {
         });
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "preserve callbacks -> remembered_shell_guards lock order for shell guard approvals"
+    )]
     #[tracing::instrument(skip_all)]
     pub(crate) async fn forget_shell_guard_approvals(
         &self,
@@ -1024,6 +1032,10 @@ impl OutgoingMessageSender {
         request_id_to_callback.remove_entry(id)
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "preserve callbacks -> remembered_shell_guards lock order for shell guard approvals"
+    )]
     #[tracing::instrument(skip_all)]
     async fn take_connection_callback_for_response(
         &self,
@@ -1457,6 +1469,10 @@ impl OutgoingMessageSender {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "loaded sessions initialize Away state before exposing it on the wire"
+)]
 pub(crate) fn wire_away_state(state: AwayModeState) -> ThreadAwayModeState {
     ThreadAwayModeState {
         family_id: state.family_id.to_string(),

@@ -686,13 +686,11 @@ async fn catalog_plugin_recommendations_do_not_inject_advertisements(case: &str)
             request.body_json()["model"],
             json!("recommendations-receiving")
         );
-        let actual = request
-            .message_input_texts("developer")
-            .into_iter()
-            .filter(|text| text.starts_with("<recommended_plugins>"))
-            .collect::<Vec<_>>();
         assert!(
-            actual.is_empty(),
+            !request
+                .message_input_texts("developer")
+                .iter()
+                .any(|text| text.starts_with("<recommended_plugins>")),
             "catalog wording must not restore advertisements"
         );
         assert!(!request.body_contains_text("Stale startup model recommendations."));
@@ -1249,12 +1247,12 @@ async fn endpoint_mode_lists_candidates_and_rejects_invented_ids() -> Result<()>
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
     for request in &requests {
-        let recommendations = request
-            .message_input_texts("developer")
-            .into_iter()
-            .filter(|text| text.starts_with("<recommended_plugins>"))
-            .collect::<Vec<_>>();
-        assert!(recommendations.is_empty());
+        assert!(
+            !request
+                .message_input_texts("developer")
+                .iter()
+                .any(|text| text.starts_with("<recommended_plugins>"))
+        );
     }
     let body = requests[0].body_json();
     let tools = tool_names(&body);

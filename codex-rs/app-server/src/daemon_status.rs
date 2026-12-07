@@ -167,17 +167,14 @@ impl DaemonRuntimeStatus {
 fn resolve_sibling_code_mode_host(server_path: &Path) -> Option<PathBuf> {
     let resolved = std::fs::canonicalize(server_path).unwrap_or_else(|_| server_path.to_path_buf());
     let parent = resolved.parent()?;
-    for candidate in [
+    [
         parent
             .join("codex-resources")
             .join(CODE_MODE_HOST_EXECUTABLE_NAME),
         parent.join(CODE_MODE_HOST_EXECUTABLE_NAME),
-    ] {
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
 }
 
 #[cfg(test)]

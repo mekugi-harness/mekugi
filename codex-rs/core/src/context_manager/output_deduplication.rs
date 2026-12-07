@@ -120,9 +120,9 @@ pub(super) fn project(items: &mut [ResponseItemEnvelope]) -> Savings {
                 {
                     let original = communication.content.clone();
                     project_sources(&mut communication.content);
-                    if communication.content != original {
-                        let encoded = serde_json::to_string(&communication)
-                            .expect("inter-agent communication is serializable");
+                    if communication.content != original
+                        && let Ok(encoded) = serde_json::to_string(&communication)
+                    {
                         match &mut content[0] {
                             ContentItem::InputText { text }
                             | ContentItem::OutputText { text, .. } => *text = encoded,
@@ -241,7 +241,10 @@ impl Anchor {
             }
             cursor = next;
         }
-        let reference = self.reference.rsplit_once("#L").unwrap().0;
+        let reference = self
+            .reference
+            .rsplit_once("#L")
+            .map_or(self.reference.as_str(), |(prefix, _)| prefix);
         format!("{reference}#{}", ranges.join(","))
     }
 
@@ -310,11 +313,13 @@ impl LocalRuns {
             .front()
             .is_some_and(|(_, line)| line.literal_offset < oldest)
         {
-            let (key, _) = self.visible.pop_front().unwrap();
-            let positions = self.seeds.get_mut(&key).unwrap();
-            positions.pop_front();
-            if positions.is_empty() {
-                self.seeds.remove(&key);
+            if let Some((key, _)) = self.visible.pop_front()
+                && let Some(positions) = self.seeds.get_mut(&key)
+            {
+                positions.pop_front();
+                if positions.is_empty() {
+                    self.seeds.remove(&key);
+                }
             }
         }
         // Seed endpoints are nondecreasing. Publish a seed only when every
@@ -324,8 +329,9 @@ impl LocalRuns {
             .front()
             .is_some_and(|(key, line)| line.start + key.bytes <= cursor)
         {
-            let (key, line) = self.pending.pop_front().unwrap();
-            if line.literal_offset >= oldest {
+            if let Some((key, line)) = self.pending.pop_front()
+                && line.literal_offset >= oldest
+            {
                 self.visible.push_back((key, line));
                 self.seeds.entry(key).or_default().push_back(line);
             }
@@ -342,7 +348,10 @@ struct Partial {
 impl Window {
     fn project(&mut self, text: &str, anchor: Option<Anchor>, overhead: usize) -> String {
         let mut projected = text.to_owned();
-        let mut literals = vec![0..text.len()];
+        let mut literals = vec![Range {
+            start: 0,
+            end: text.len(),
+        }];
         if let Some(ids) = self.wholes.get(&Key::new(text)) {
             for id in ids {
                 let base = &self.bodies[id];
@@ -557,17 +566,19 @@ impl Window {
             };
             self.bytes -= body.text.len();
             for (key, line) in body.seeds {
-                let positions = self.seeds.get_mut(&key).unwrap();
-                assert_eq!(positions.pop_front(), Some((id, line)));
-                if positions.is_empty() {
-                    self.seeds.remove(&key);
+                if let Some(positions) = self.seeds.get_mut(&key) {
+                    assert_eq!(positions.pop_front(), Some((id, line)));
+                    if positions.is_empty() {
+                        self.seeds.remove(&key);
+                    }
                 }
             }
             let key = Key::new(&body.text);
-            let ids = self.wholes.get_mut(&key).unwrap();
-            assert_eq!(ids.pop_front(), Some(id));
-            if ids.is_empty() {
-                self.wholes.remove(&key);
+            if let Some(ids) = self.wholes.get_mut(&key) {
+                assert_eq!(ids.pop_front(), Some(id));
+                if ids.is_empty() {
+                    self.wholes.remove(&key);
+                }
             }
         }
         let id = self.next_id;

@@ -75,7 +75,7 @@ impl Handler {
         let (mut activity_rx, _) = subscribe_input_activity(&session, &turn.sub_id).await;
         let pending = pending_wait_activity(&session, &turn.sub_id).await;
         let mut ready_thread_ids: Vec<_> = pending.results.iter().copied().collect();
-        ready_thread_ids.sort_by_key(|id| id.to_string());
+        ready_thread_ids.sort_by_key(std::string::ToString::to_string);
         let mut selected = pending.results.clone();
         let mut completed = pending.results;
         let control = session
@@ -133,7 +133,7 @@ impl Handler {
         }
 
         let mut receiver_thread_ids: Vec<_> = selected.iter().copied().collect();
-        receiver_thread_ids.sort_by_key(|id| id.to_string());
+        receiver_thread_ids.sort_by_key(std::string::ToString::to_string);
         let mut agent_names = Vec::with_capacity(receiver_thread_ids.len());
         let receiver_agents: Vec<_> = receiver_thread_ids
             .iter()
@@ -504,7 +504,7 @@ fn progress_question(entries: &mut Vec<codex_change_history::ChangeIndexEntry>) 
             let _ = write!(
                 question,
                 " {}",
-                serde_json::to_string(path).expect("string path")
+                serde_json::to_string(path).unwrap_or_else(|_| format!("{path:?}"))
             );
         }
         question.push('\n');

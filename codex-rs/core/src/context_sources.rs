@@ -247,7 +247,7 @@ async fn read_sources(
         let resolved = if let Some(path) = &resolved_file {
             path.as_ref()
                 .map(|path| ResolvedSource::File(path.clone()))
-                .map_err(|error| error.to_string())
+                .map_err(std::string::ToString::to_string)
         } else {
             let Target::Skill(skill) = &source.target else {
                 unreachable!("changes were handled above");
@@ -507,7 +507,7 @@ fn append_body(output: &mut String, source: &str, body: &str) -> CodexResult<()>
             .saturating_add(body.len())
             .saturating_add(16),
     )?;
-    let source = serde_json::to_string(source).expect("source reference is a string");
+    let source = serde_json::to_string(source).map_err(|err| CodexErr::Fatal(err.to_string()))?;
     output.push_str(&format!("\nSource {source}:\n{body}\n"));
     Ok(())
 }
@@ -520,8 +520,8 @@ fn append_failure(output: &mut String, source: &str, error: &str) -> CodexResult
             .saturating_add(error.len())
             .saturating_add(48),
     )?;
-    let source = serde_json::to_string(source).expect("source reference is a string");
-    let error = serde_json::to_string(error).expect("source failure is a string");
+    let source = serde_json::to_string(source).map_err(|err| CodexErr::Fatal(err.to_string()))?;
+    let error = serde_json::to_string(error).map_err(|err| CodexErr::Fatal(err.to_string()))?;
     output.push_str(&format!(
         "\nSource {source}: CONTENT NOT ATTACHED: {error}\n"
     ));

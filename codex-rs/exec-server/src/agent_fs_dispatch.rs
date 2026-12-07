@@ -556,8 +556,9 @@ impl AgentExchange for AgentPipe {
             }
             result => result,
         };
-        if response.as_ref().map_or(true, terminal) {
-            let child = self.child.take().expect("child in use");
+        if response.as_ref().map_or(true, terminal)
+            && let Some(child) = self.child.take()
+        {
             reap_helper_after_response(child, &mut self.stderr)
                 .await
                 .map_err(map_sandbox_error)?;

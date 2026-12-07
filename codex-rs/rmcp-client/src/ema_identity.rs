@@ -88,7 +88,7 @@ pub async fn resolve_ema_account_idp_identity<L: Send>(
         bail!("enterprise IdP client secret does not belong to the account OAuth client");
     }
     let issuer = &idp.issuer;
-    let client_secret = idp.client_secret.as_ref().map(|secret| secret.as_str());
+    let client_secret = idp.client_secret.as_deref().map(String::as_str);
     crate::ema_claims::oidc_identity(id_token, issuer, client_id)?;
     let (token_endpoint, client_authentication) = resolve_ema_idp_token_endpoint(
         issuer,

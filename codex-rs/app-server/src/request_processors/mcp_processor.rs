@@ -238,7 +238,7 @@ impl McpRequestProcessor {
                         credential_name: &credential_name,
                         issuer: &idp.issuer,
                         client_id: &idp.client_id,
-                        client_secret: idp.client_secret.as_ref().map(|secret| secret.as_str()),
+                        client_secret: idp.client_secret.as_deref().map(String::as_str),
                         token_endpoint_auth_method: idp.token_endpoint_auth_method,
                         keyring_backend_kind: mcp_config.auth_keyring_backend_kind,
                         callback_port: mcp_config.mcp_oauth_callback_port,

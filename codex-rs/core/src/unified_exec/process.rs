@@ -199,7 +199,7 @@ impl UnifiedExecProcess {
     pub(super) fn take_output_receiver(&mut self) -> broadcast::Receiver<Vec<u8>> {
         self.output_rx
             .take()
-            .expect("unified exec output has one streaming consumer")
+            .unwrap_or_else(|| self.output_tx.subscribe())
     }
 
     pub(super) fn capture_shell_exit(

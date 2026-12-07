@@ -24,7 +24,7 @@ async fn fixture_with_events() -> (
 ) {
     let (session, turn, events) = crate::session::tests::make_session_and_context_with_rx().await;
     let mut session = Arc::try_unwrap(session).ok().expect("unique test session");
-    let mut turn = Arc::try_unwrap(turn).ok().expect("unique test turn");
+    let mut turn = Arc::try_unwrap(turn).expect("unique test turn");
     let manager = thread_manager();
     let mut config = (*turn.config).clone();
     config.features.enable(Feature::MultiAgentV2).unwrap();

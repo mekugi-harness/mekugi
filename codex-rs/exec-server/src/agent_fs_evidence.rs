@@ -377,7 +377,7 @@ impl Observation<'_> {
             path: path_str.into(),
             rel_path,
             scope,
-            entry: kind.clone(),
+            entry: kind,
         })?;
         match kind {
             Some(EntryKind::Regular { .. }) => {

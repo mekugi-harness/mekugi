@@ -5158,11 +5158,11 @@ impl Session {
         let capture = communication
             .delivery
             .as_ref()
-            .and_then(|delivery| delivery.final_capture());
+            .and_then(super::agent_communication::MessageDelivery::final_capture);
         let outcome = communication
             .delivery
             .as_ref()
-            .and_then(|delivery| delivery.result_outcome());
+            .and_then(super::agent_communication::MessageDelivery::result_outcome);
         let authored_content_len = communication.authored_content_len;
         let agent_mail = (outcome.is_some() || authored_content_len.is_some()).then_some(
             codex_protocol::protocol::AgentMailMetadata {
@@ -5183,7 +5183,7 @@ impl Session {
                     && let Some((_, operation_id)) = communication
                         .delivery
                         .as_ref()
-                        .and_then(|d| d.result_operation())
+                        .and_then(super::agent_communication::MessageDelivery::result_operation)
                 {
                     envelope
                         .metadata

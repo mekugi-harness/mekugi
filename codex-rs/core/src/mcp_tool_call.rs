@@ -2611,7 +2611,7 @@ fn request_user_input_response_from_elicitation_content(
         })
         .collect();
 
-    Some(RequestUserInputResponse { answers: answers })
+    Some(RequestUserInputResponse { answers })
 }
 
 fn parse_mcp_tool_approval_response(

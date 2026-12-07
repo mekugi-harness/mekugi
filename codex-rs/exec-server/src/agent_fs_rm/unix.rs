@@ -432,7 +432,9 @@ impl PreparedTree {
                 }
                 continue;
             }
-            let done = stack.pop().expect("current frame");
+            let Some(done) = stack.pop() else {
+                break;
+            };
             spelling.truncate(done.path_bytes);
             if let Some(parent) = stack.last_mut() {
                 if let Err(e) = done.finish(&parent.directory, &spelling)

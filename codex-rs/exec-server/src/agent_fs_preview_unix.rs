@@ -230,7 +230,9 @@ pub(crate) fn observe(
         bytes,
         children,
         link,
+        #[allow(clippy::useless_conversion)] // mode_t is u16 on macOS and u32 on Linux.
         default_file_mode: u32::from(0o666 & !mask.bits()),
+        #[allow(clippy::useless_conversion)] // mode_t is u16 on macOS and u32 on Linux.
         default_dir_mode: u32::from(0o777 & !mask.bits()),
     })
 }

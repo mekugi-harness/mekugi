@@ -2485,11 +2485,17 @@ span_attributes = { "service.name" = "managed-service" }"#,
         panic!("unexpected runtime exporter");
     };
     assert_eq!(
-        headers.get("Authorization").map(|value| value.as_str()),
+        headers
+            .get("Authorization")
+            .map(std::ops::Deref::deref)
+            .map(String::as_str),
         Some("admin-secret")
     );
     assert_eq!(
-        headers.get("x.api.key").map(|value| value.as_str()),
+        headers
+            .get("x.api.key")
+            .map(std::ops::Deref::deref)
+            .map(String::as_str),
         Some("dotted-secret")
     );
 }

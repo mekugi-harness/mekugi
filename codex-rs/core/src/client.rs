@@ -3210,6 +3210,7 @@ impl OpenedModelResponse {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn map_response_events<S>(
     upstream_request_id: Option<String>,
     api_stream: S,

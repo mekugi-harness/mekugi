@@ -161,6 +161,7 @@ async fn materialize_to_sqlite_with_state_db(
 }
 
 /// Read and project the complete durable prefix in one blocking task.
+#[allow(clippy::too_many_arguments)]
 fn read_projection_batches(
     rollout: &ProjectionRollout,
     start_offset: u64,

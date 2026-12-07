@@ -528,8 +528,10 @@ mod tests {
 
     #[test]
     fn resumed_thread_marks_cost_partial_and_does_not_inflate_throughput() {
-        let mut metrics = ThreadUsageMetrics::default();
-        metrics.prior_unknown = true;
+        let mut metrics = ThreadUsageMetrics {
+            prior_unknown: true,
+            ..Default::default()
+        };
 
         // Resumed thread had 50k prior output tokens; new response produces 200 tokens in 2000ms.
         metrics.observe_raw_response(&RawResponseCompletedEvent {

@@ -261,22 +261,6 @@ pub(crate) enum SpawnAgentResult {
     },
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-
-    #[test]
-    fn omitted_fork_turns_defaults_to_fresh_context() {
-        let args: SpawnAgentArgs = serde_json::from_value(serde_json::json!({
-            "task_name": "worker",
-            "message": "Do the task."
-        }))
-        .expect("parse spawn args");
-        assert_eq!(args.fork_mode().expect("default fork mode"), None);
-    }
-}
-
 impl ToolOutput for SpawnAgentResult {
     fn log_output(&self) -> String {
         tool_output_json_text(self, "spawn_agent")
@@ -292,5 +276,21 @@ impl ToolOutput for SpawnAgentResult {
 
     fn code_mode_result(&self, _payload: &ToolPayload) -> JsonValue {
         tool_output_code_mode_result(self, "spawn_agent")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn omitted_fork_turns_defaults_to_fresh_context() {
+        let args: SpawnAgentArgs = serde_json::from_value(serde_json::json!({
+            "task_name": "worker",
+            "message": "Do the task."
+        }))
+        .expect("parse spawn args");
+        assert_eq!(args.fork_mode().expect("default fork mode"), None);
     }
 }

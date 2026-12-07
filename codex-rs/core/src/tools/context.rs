@@ -90,8 +90,13 @@ impl CaptureDeliveryCandidate {
         }
         // text(result) serializes objects, whereas text(result.output) emits raw text.
         // Neither a partial rendering nor an arbitrary transform proves delivery.
-        let escaped = serde_json::to_string(&self.rendered_text).expect("serialize capture text");
-        let contains = |text: &str| text.contains(&self.rendered_text) || text.contains(&escaped);
+        let escaped = serde_json::to_string(&self.rendered_text).ok();
+        let contains = |text: &str| {
+            text.contains(&self.rendered_text)
+                || escaped
+                    .as_deref()
+                    .is_some_and(|escaped| text.contains(escaped))
+        };
         match &output.body {
             FunctionCallOutputBody::Text(text) => contains(text),
             FunctionCallOutputBody::ContentItems(items) => items.iter().any(|item| {

@@ -69,6 +69,10 @@ impl ThreadFamily {
         Ok(())
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "admitted family credentials are initialized before thread startup"
+    )]
     pub(crate) fn credentials(&self) -> Arc<AuthManager> {
         Arc::clone(
             self.credentials

@@ -22,6 +22,7 @@ pub(super) enum ProjectionMessage {
     Failed(ThreadStoreError),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn read_and_apply(
     store: &LocalThreadStore,
     thread_id: ThreadId,

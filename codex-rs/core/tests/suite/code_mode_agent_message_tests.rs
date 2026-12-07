@@ -202,6 +202,7 @@ text(await tools.collaboration__spawn_agent({{task_name: "worker", message: "Sum
 
 #[test_case(true; "partial_read")]
 #[test_case(false; "all_reads_fail")]
+#[allow(clippy::unwrap_used)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_spawn_can_retry_malformed_preload(readable: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -438,7 +439,7 @@ async fn native_wait_survives_grpc_outcome_deadline(
                 Feature::CodeModeHost,
                 Feature::CodeModeHostGrpc,
             ] {
-                config.features.enable(feature).unwrap();
+                let _ = config.features.enable(feature);
             }
         })
         .build_with_streaming_server(&server)
@@ -506,7 +507,7 @@ async fn native_wait_survives_grpc_outcome_deadline(
     };
     let output = body["input"]
         .as_array()
-        .unwrap()
+        .ok_or_else(|| anyhow::anyhow!("missing input array"))?
         .iter()
         .find(|item| {
             item["call_id"] == id
@@ -514,7 +515,7 @@ async fn native_wait_survives_grpc_outcome_deadline(
                     .as_str()
                     .is_some_and(|kind| kind.ends_with("_output"))
         })
-        .unwrap();
+        .ok_or_else(|| anyhow::anyhow!("missing wait output"))?;
     assert!(
         output["output"].to_string().contains("Wait completed.")
             && output["output"].to_string().contains("original cell"),

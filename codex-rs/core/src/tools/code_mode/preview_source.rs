@@ -23,9 +23,7 @@ pub(super) struct SourcePlanner {
 impl Default for SourcePlanner {
     fn default() -> Self {
         let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_javascript::LANGUAGE.into())
-            .expect("pinned JavaScript grammar");
+        let _ = parser.set_language(&tree_sitter_javascript::LANGUAGE.into());
         Self { parser, tree: None }
     }
 }
@@ -165,7 +163,7 @@ impl Frontier {
                 "'" => self.open.push('\''),
                 "`" => self.open.push('`'),
                 ")" | "]" | "}" => {
-                    if Some(self.open.pop()?) != node.kind().chars().next() {
+                    if !node.kind().starts_with(self.open.pop()?) {
                         return None;
                     }
                 }

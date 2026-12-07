@@ -77,14 +77,12 @@ pub(crate) fn shell_guidance(path: &OsStr) -> String {
         );
     }
     for (name, help) in helpers {
-        write!(description, "\n\n#### `{name}`\n\n{help}")
-            .expect("writing to a String cannot fail");
+        let _ = write!(description, "\n\n#### `{name}`\n\n{help}");
     }
-    write!(
+    let _ = write!(
         description,
         "\n\n### Source references\n\n{SOURCE_REFERENCE_SYNTAX}"
-    )
-    .expect("writing to a String cannot fail");
+    );
     description
 }
 

@@ -54,7 +54,7 @@ impl AwayMode {
             state.revision += 1;
             changed = Some(*state);
         });
-        changed.expect("the away state was updated")
+        changed.unwrap_or_else(|| self.state())
     }
 
     pub(crate) fn clear(&self) -> Option<AwayModeState> {

@@ -33,7 +33,6 @@ fn captured_identities_stay_pinned_after_atomic_binary_replacement() {
         .expect("server executable identity");
     let initial_host = initial
         .code_mode_host_executable
-        .clone()
         .expect("code-mode host executable identity");
     assert_eq!(initial_server.size, 9);
     assert_eq!(initial_host.size, 7);

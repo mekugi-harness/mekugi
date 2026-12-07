@@ -187,7 +187,7 @@ async fn request_user_input_round_trip_for_mode(mode: ModeKind) -> anyhow::Resul
         choice: Some(1),
         ..Default::default()
     }];
-    let response = RequestUserInputResponse { answers: answers };
+    let response = RequestUserInputResponse { answers };
     codex
         .submit(Op::UserInputAnswer {
             id: request.turn_id.clone(),

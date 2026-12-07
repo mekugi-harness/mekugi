@@ -518,7 +518,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         let effective_hook_command = if let [_, flag, script, ..] = command.as_mut_slice()
             && matches!(flag.as_str(), "-c" | "-lc")
         {
-            let receipt = skill_read_receipt.as_ref().map(|receipt| receipt.path());
+            let receipt = skill_read_receipt
+                .as_ref()
+                .map(crate::unified_exec::skill_read_receipt::SkillReadReceipt::path);
             let rewritten = if let Some(guard) = &guard {
                 Some(guard.rewrite(
                     &prepared.hook_command,
@@ -698,9 +700,9 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             });
         let internal_permissions =
             merge_permission_profiles(sidecar_permissions.as_ref(), snapshot_permissions.as_ref());
-        let skill_read_permissions = skill_read_receipt
-            .as_ref()
-            .and_then(|t| t.additional_permissions());
+        let skill_read_permissions = skill_read_receipt.as_ref().and_then(
+            crate::unified_exec::skill_read_receipt::SkillReadReceipt::additional_permissions,
+        );
         let internal_permissions = merge_permission_profiles(
             internal_permissions.as_ref(),
             skill_read_permissions.as_ref(),

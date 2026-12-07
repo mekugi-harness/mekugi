@@ -252,9 +252,7 @@ fn api<'a>(endpoint: &str, flags: &[Flag<'a>]) -> Option<Action<'a>> {
             // A typed inline document may be interpolated again by gh.
             ((!typed || !has_placeholders(value)) && is_query(value)).then_some(Action::Read)
         };
-        if query.is_none() {
-            return None;
-        }
+        query.as_ref()?;
     }
     query
 }

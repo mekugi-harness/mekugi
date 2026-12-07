@@ -104,11 +104,8 @@ async fn native_history_records_typed_notice_and_emits_only_fresh_raw_item() {
     child
         .record_conversation_items(&child_turn, &child_step.settings.model_info, &[user()])
         .await;
-    child
-        .state
-        .lock()
-        .await
-        .set_token_info(session.state.lock().await.token_info());
+    let token_info = session.state.lock().await.token_info();
+    child.state.lock().await.set_token_info(token_info);
     maybe_record_context_usage(&child, &child_step).await;
     let child_history = child.clone_history().await;
     assert_eq!(child_history.raw_items().filter(|item| matches!(item, ResponseItem::Message { id: Some(id), .. } if id.starts_with("context-usage_"))).count(), 2);
@@ -130,11 +127,8 @@ async fn native_history_records_typed_notice_and_emits_only_fresh_raw_item() {
             &[user()],
         )
         .await;
-    approval
-        .state
-        .lock()
-        .await
-        .set_token_info(session.state.lock().await.token_info());
+    let token_info = session.state.lock().await.token_info();
+    approval.state.lock().await.set_token_info(token_info);
     maybe_record_context_usage(&approval, &approval_step).await;
     assert_eq!(approval.clone_history().await.raw_items().count(), 1);
 }

@@ -254,10 +254,16 @@ impl Session {
         let mut state = self.state.lock().await;
         (0..count)
             .map(|_| {
-                state.question_id_high_water_mark = state
-                    .question_id_high_water_mark
-                    .checked_add(1)
-                    .expect("question ID space exhausted");
+                #[expect(
+                    clippy::expect_used,
+                    reason = "monotonic u64 question IDs cannot exhaust without programmer error"
+                )]
+                {
+                    state.question_id_high_water_mark = state
+                        .question_id_high_water_mark
+                        .checked_add(1)
+                        .expect("question ID space exhausted");
+                }
                 format!("q{}", state.question_id_high_water_mark)
             })
             .collect()

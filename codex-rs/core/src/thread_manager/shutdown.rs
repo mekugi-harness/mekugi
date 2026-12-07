@@ -291,7 +291,7 @@ impl ThreadManagerState {
             if let Some(capture) = message
                 .delivery
                 .as_ref()
-                .and_then(|delivery| delivery.final_capture())
+                .and_then(super::super::agent_communication::MessageDelivery::final_capture)
             {
                 crate::session::session::Session::append_inter_agent_capture(
                     &mut item,

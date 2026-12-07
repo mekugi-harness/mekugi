@@ -69,6 +69,10 @@ impl FileHandleManager {
         )
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "serialize framed helper pipe steps across concurrent RPC calls"
+    )]
     pub(crate) async fn agent_step(
         &self,
         handle_id: &str,

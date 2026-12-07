@@ -119,7 +119,7 @@ impl ThreadManager {
                 .state
                 .retained_usage
                 .lock()
-                .expect("retained usage lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&target)
                 .filter(|(stored, _)| stored == key)
                 .map(|(_, summary)| summary.clone())
@@ -138,7 +138,7 @@ impl ThreadManager {
                         .state
                         .retained_usage
                         .lock()
-                        .expect("retained usage lock");
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if cache.len() == CAPACITY && !cache.contains_key(&target) {
                         cache.shift_remove_index(0);
                     }
@@ -466,13 +466,13 @@ impl ThreadManagerState {
         } else {
             None
         };
-        if let Some(history) = history {
-            if let Some(settings) = apply_retained_usage(view, target, &history.items) {
-                view.model = Some(settings.model.clone());
-                view.reasoning_effort.clone_from(&settings.reasoning_effort);
-                view.service_tier.clone_from(&settings.service_tier);
-                view.cwd = settings.cwd.clone().into();
-            }
+        if let Some(history) = history
+            && let Some(settings) = apply_retained_usage(view, target, &history.items)
+        {
+            view.model = Some(settings.model.clone());
+            view.reasoning_effort.clone_from(&settings.reasoning_effort);
+            view.service_tier.clone_from(&settings.service_tier);
+            view.cwd = settings.cwd.clone().into();
         }
         if let Some(thread) = loaded {
             let config = thread.config_snapshot().await;

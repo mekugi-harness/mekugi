@@ -311,8 +311,9 @@ impl SessionState {
             .write_input
             .as_mut()
             .ok_or("unexpected fs.writeFile input chunk")?;
-        if let Some(parts) = pending.buffer.push(chunk)? {
-            let pending = callback.write_input.take().expect("pending write input");
+        if let Some(parts) = pending.buffer.push(chunk)?
+            && let Some(pending) = callback.write_input.take()
+        {
             let _ = pending.ready.send(parts);
         }
         Ok(())

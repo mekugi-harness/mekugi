@@ -683,7 +683,7 @@ pub struct FsAgentParams {
 )]
 pub enum FsAgentCommand {
     Start {
-        request: codex_file_system::AgentFsRequest,
+        request: Box<codex_file_system::AgentFsRequest>,
         stream_write: bool,
     },
     Next,

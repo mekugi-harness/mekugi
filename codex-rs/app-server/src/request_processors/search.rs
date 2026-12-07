@@ -154,16 +154,18 @@ impl SearchRequestProcessor {
     pub(crate) async fn connection_closed(&self, connection_id: ConnectionId) {
         let removed: Vec<FuzzySearchSessionEntry> = {
             let mut sessions = self.fuzzy_search_sessions.lock().await;
+            let mut removed = Vec::new();
             let session_ids: Vec<String> = sessions
                 .iter()
-                .filter_map(|(session_id, entry)| {
-                    (entry.connection_id == connection_id).then(|| session_id.clone())
-                })
+                .filter(|(_, entry)| entry.connection_id == connection_id)
+                .map(|(session_id, _)| session_id.clone())
                 .collect();
-            session_ids
-                .into_iter()
-                .filter_map(|session_id| sessions.remove(&session_id))
-                .collect()
+            for session_id in session_ids {
+                if let Some(entry) = sessions.remove(&session_id) {
+                    removed.push(entry);
+                }
+            }
+            removed
         };
         drop(removed);
     }

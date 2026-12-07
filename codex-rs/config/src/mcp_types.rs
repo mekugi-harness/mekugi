@@ -367,7 +367,7 @@ impl McpServerConfig {
         self.oauth
             .as_ref()
             .and_then(|oauth| oauth.client_secret.as_ref())
-            .map(|secret| secret.as_str())
+            .map(codex_utils_redacted_string::RedactedString::as_str)
     }
 
     pub fn oauth_callback_port(&self, global_callback_port: Option<u16>) -> Option<u16> {

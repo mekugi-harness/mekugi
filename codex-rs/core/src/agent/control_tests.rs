@@ -6327,9 +6327,9 @@ async fn end_agent_validates_tree_and_joins_only_selected_subtree() {
         assert!(manager.get_thread(id).await.is_ok());
     }
     let mut ended = manager.end_agent(root, child.thread_id).await.unwrap();
-    ended.sort_by_key(|id| id.to_string());
+    ended.sort_by_key(std::string::ToString::to_string);
     let mut expected = vec![child.thread_id, grandchild.thread_id];
-    expected.sort_by_key(|id| id.to_string());
+    expected.sort_by_key(std::string::ToString::to_string);
     assert_eq!(ended, expected);
     for id in ended {
         assert!(manager.get_thread(id).await.is_err());

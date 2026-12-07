@@ -32,7 +32,7 @@ pub(super) async fn execute(
             .fs_agent(FsAgentParams {
                 handle_id: handle_id.clone(),
                 command: FsAgentCommand::Start {
-                    request,
+                    request: Box::new(request),
                     stream_write,
                 },
             })

@@ -184,12 +184,12 @@ async fn recommended_plugins_after_external_login(feature: RecommendationFeature
                 .any(|text| text.contains("suggest a plugin"))
         })
         .expect("turn request");
-    let recommendations = request
-        .message_input_texts("developer")
-        .into_iter()
-        .filter(|text| text.starts_with("<recommended_plugins>"))
-        .collect::<Vec<_>>();
-    assert!(recommendations.is_empty());
+    assert!(
+        !request
+            .message_input_texts("developer")
+            .iter()
+            .any(|text| text.starts_with("<recommended_plugins>"))
+    );
     let body = request.body_json();
     let tool_names = body
         .get("tools")

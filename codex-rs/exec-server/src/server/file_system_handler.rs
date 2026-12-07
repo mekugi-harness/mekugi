@@ -148,7 +148,7 @@ impl FileSystemHandler {
             self.file_handles
                 .open_agent(
                     params.handle_id,
-                    crate::agent_fs_dispatch::AgentPipe::start(local, request, stream_write),
+                    crate::agent_fs_dispatch::AgentPipe::start(local, *request, stream_write),
                 )
                 .await
                 .map_err(map_fs_error)?;

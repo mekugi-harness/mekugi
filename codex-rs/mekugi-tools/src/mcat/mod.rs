@@ -159,21 +159,21 @@ fn parse_line_range(span: &str) -> Option<(u64, u64)> {
 }
 
 fn split_inline_path_range(operand: &str) -> Option<(&str, u64, u64)> {
-    if let Some((path, span)) = operand.rsplit_once(':') {
-        if !path.is_empty() {
-            if let Some((start, end)) = parse_line_range(span) {
-                return Some((path, start.max(1), end));
+    if let Some((path, span)) = operand.rsplit_once(':')
+        && !path.is_empty()
+    {
+        if let Some((start, end)) = parse_line_range(span) {
+            return Some((path, start.max(1), end));
+        }
+        if let Some(end) = parse_u64_digits(span).filter(|&n| (1..=MAX_SAFE_INT).contains(&n)) {
+            if let Some((inner_path, start_raw)) = path.rsplit_once(':')
+                && !inner_path.is_empty()
+                && let Some(start) = parse_u64_digits(start_raw)
+                && start <= end
+            {
+                return Some((inner_path, start.max(1), end));
             }
-            if let Some(end) = parse_u64_digits(span).filter(|&n| (1..=MAX_SAFE_INT).contains(&n)) {
-                if let Some((inner_path, start_raw)) = path.rsplit_once(':')
-                    && !inner_path.is_empty()
-                    && let Some(start) = parse_u64_digits(start_raw)
-                    && start <= end
-                {
-                    return Some((inner_path, start.max(1), end));
-                }
-                return Some((path, end, end));
-            }
+            return Some((path, end, end));
         }
     }
     None

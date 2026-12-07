@@ -1086,6 +1086,7 @@ async fn websocket_usage_limit_uses_outer_advice_and_can_be_interrupted() -> Res
     Ok(())
 }
 
+#[allow(clippy::unwrap_used)]
 #[test_case::test_case(false; "http_reset_overrides_retry_after")]
 #[test_case::test_case(true; "sse_retry_after_without_reset")]
 #[tokio::test(flavor = "current_thread")]

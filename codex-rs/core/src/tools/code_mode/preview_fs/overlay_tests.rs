@@ -28,6 +28,7 @@ fn baseline(cwd: &Path) -> anyhow::Result<Arc<Baseline>> {
     )))
 }
 
+#[allow(clippy::expect_used)]
 async fn call(overlay: &mut Overlay, op: Value) -> Value {
     overlay
         .apply(op)

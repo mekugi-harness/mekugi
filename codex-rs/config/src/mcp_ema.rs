@@ -95,7 +95,9 @@ impl McpEmaRegistration {
     }
 
     pub fn client_secret(&self) -> Option<&str> {
-        self.client_secret.as_ref().map(|secret| secret.as_str())
+        self.client_secret
+            .as_ref()
+            .map(codex_utils_redacted_string::RedactedString::as_str)
     }
 
     pub fn token_endpoint_auth_method(&self) -> Option<McpEmaTokenEndpointAuthMethod> {

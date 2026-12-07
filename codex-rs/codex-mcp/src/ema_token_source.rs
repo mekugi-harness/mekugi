@@ -232,7 +232,7 @@ impl EnterpriseTokenSource {
                     resolve_ema_idp_identity(EmaIdpIdentityRequest {
                         issuer: &idp.issuer,
                         client_id,
-                        client_secret: idp.client_secret.as_ref().map(|secret| secret.as_str()),
+                        client_secret: idp.client_secret.as_deref().map(String::as_str),
                         token_endpoint_auth_method: idp.token_endpoint_auth_method,
                         credentials: snapshot.acquire_current_ema_credentials().await?,
                         http_client: Arc::clone(&self.http_client),

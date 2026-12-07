@@ -340,7 +340,13 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
         // Keep removed the execution but not the file or its capture. Place the next
         // message in the same second to exercise the orphaned capture in preview.
         let ids = [selection.change_ids[0].parse()?];
-        let [mut earlier]: [ChangeRecord; 1] = store.load_records(&ids)?.try_into().unwrap();
+        let [mut earlier]: [ChangeRecord; 1] =
+            store
+                .load_records(&ids)?
+                .try_into()
+                .map_err(|records: Vec<_>| {
+                    anyhow::anyhow!("expected 1 record, got {}", records.len())
+                })?;
         assert!(earlier.recorded_at_ms.is_some());
         let second = earlier.metadata.created_at * 1000;
         earlier.recorded_at_ms = Some(second + 100);
@@ -601,7 +607,7 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool)
     assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\0changed");
 
     let store = ChangeHistoryStore::open_existing(
-        &codex_protocol::shell_environment::session_tmp_path(
+        codex_protocol::shell_environment::session_tmp_path(
             ThreadId::from_string(&thread.id)?.into(),
         )
         .join("change-history"),
@@ -1027,11 +1033,11 @@ async fn rewind_error(
     let id = app
         .send_request("thread/revert", Some(serde_json::to_value(params)?))
         .await?;
-    Ok(timeout(
+    timeout(
         DEFAULT_READ_TIMEOUT,
         app.read_stream_until_error_message(RequestId::Integer(id)),
     )
-    .await??)
+    .await?
 }
 
 async fn run_rewind_shell(
@@ -2428,7 +2434,7 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
 
     // Reverting the edited turn with workspace undo also emits thread/changes/updated.
     let store = ChangeHistoryStore::open_existing(
-        &codex_protocol::shell_environment::session_tmp_path(
+        codex_protocol::shell_environment::session_tmp_path(
             ThreadId::from_string(&thread_id)?.into(),
         )
         .join("change-history"),

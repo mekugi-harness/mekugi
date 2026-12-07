@@ -121,6 +121,10 @@ impl Baseline {
         self.cwd_if_known().ok_or(Stop::Unavailable)
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "serialize baseline cache misses across concurrent revisions"
+    )]
     pub(super) async fn entry(&self, path: &Path, contents: bool) -> Result<Node, Stop> {
         // Serialize misses (including lazy directory listings) across concurrent
         // revisions. Cancellation while acquiring an entry publishes nothing.
@@ -134,6 +138,10 @@ impl Baseline {
         self.acquire(&mut cache, path, true).await
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "serialize baseline cache admission across concurrent revisions"
+    )]
     pub(super) async fn admit_path(&self, path: &Path, dir: bool) -> Result<(), Stop> {
         let mut cache = self.cache.lock().await;
         self.admit(&mut cache, path, dir).await

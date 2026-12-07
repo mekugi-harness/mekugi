@@ -456,10 +456,8 @@ fn origin_paths(record: &ChangeRecord) -> Vec<String> {
     record
         .files
         .iter()
-        .filter_map(|file| {
-            seen.insert(file.rel_path.as_str())
-                .then(|| file.rel_path.clone())
-        })
+        .filter(|file| seen.insert(file.rel_path.as_str()))
+        .map(|file| file.rel_path.clone())
         .collect()
 }
 

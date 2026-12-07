@@ -46,6 +46,7 @@ pub struct QueuedItem {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum QueuedInput {
     Message(TurnInput),
     ShellCommand(String),

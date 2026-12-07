@@ -142,7 +142,7 @@ use tracing::error;
 
 enum CommandExecutionApprovalPresentation {
     Network(V2NetworkApprovalContext),
-    Command(CommandExecutionCompletionItem),
+    Command(Box<CommandExecutionCompletionItem>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -808,7 +808,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                     command_actions: command_presentation.command_actions,
                     display: approval_display,
                 };
-                CommandExecutionApprovalPresentation::Command(completion_item)
+                CommandExecutionApprovalPresentation::Command(Box::new(completion_item))
             };
             let (network_approval_context, command, cwd, command_actions, completion_item) =
                 match presentation {
@@ -821,7 +821,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                         Some(completion_item.cwd.clone()),
                         Some(command_actions),
                         (kind != codex_protocol::approvals::ExecApprovalKind::HumanCommand)
-                            .then_some(completion_item),
+                            .then_some(*completion_item),
                     ),
                 };
             let opened_command_item = if approval_starts_command

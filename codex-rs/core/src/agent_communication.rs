@@ -283,18 +283,18 @@ impl MessageDelivery {
             unconfirmed_results,
             context.kind == AgentCommunicationKind::Result,
         )?;
-        if context.kind == AgentCommunicationKind::Result {
-            let mut publication = delivery
-                .publication
-                .as_ref()
-                .expect("result publication")
+        if context.kind == AgentCommunicationKind::Result
+            && let Some(publication_lock) = delivery.publication.as_ref()
+        {
+            let mut publication = publication_lock
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let publication = publication.as_mut().expect("new publication");
-            publication.result_sender = Some(context.sender_thread_id);
-            publication.result_operation = context.result_operation.clone();
-            publication.result_outcome = context.result_outcome.clone();
-            publication.final_capture = context.final_capture.clone();
+            if let Some(publication) = publication.as_mut() {
+                publication.result_sender = Some(context.sender_thread_id);
+                publication.result_operation = context.result_operation.clone();
+                publication.result_outcome = context.result_outcome.clone();
+                publication.final_capture = context.final_capture.clone();
+            }
         }
         Some(delivery)
     }
