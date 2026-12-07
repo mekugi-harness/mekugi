@@ -146,6 +146,7 @@ impl Receipt {
         }
         let mut incomplete = self.incomplete;
         let mut files = Vec::new();
+        let mut unchanged = Vec::new();
         for (path, endpoints) in self.endpoints {
             let Endpoints {
                 rel_path,
@@ -155,6 +156,9 @@ impl Receipt {
                 hard_linked,
             } = endpoints;
             if before == after {
+                if !matches!(before, FileState::Unknown | FileState::Missing) {
+                    unchanged.push(rel_path);
+                }
                 continue;
             }
             if hard_linked && before.content_hash() != after.content_hash() {
@@ -183,12 +187,16 @@ impl Receipt {
                 coverage,
             });
         }
-        if files.is_empty() && incomplete.is_none() {
+        if files.is_empty() && incomplete.is_none() && unchanged.is_empty() {
             return result;
         }
         AgentFsResult::Captured {
             result: Box::new(result),
-            evidence: CapturedEvidence { files, incomplete },
+            evidence: CapturedEvidence {
+                files,
+                incomplete,
+                unchanged,
+            },
         }
     }
 }

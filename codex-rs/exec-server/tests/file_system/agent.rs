@@ -332,13 +332,20 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
         store.read_file_state(&id, &file.after)?,
         codex_change_history::FileSnapshot::Present(data.clone().into_bytes())
     );
-    assert!(matches!(
-        context
-            .file_system
-            .agent_fs(request("alias", &data))
-            .await?,
-        AgentFsResult::Done { value: None }
-    ));
+    let AgentFsResult::Captured {
+        evidence: noop_evidence,
+        result: noop_result,
+    } = context
+        .file_system
+        .agent_fs(request("alias", &data))
+        .await?
+    else {
+        bail!("expected unchanged observation on no-op writeFile")
+    };
+    assert!(matches!(*noop_result, AgentFsResult::Done { value: None }));
+    assert!(noop_evidence.files.is_empty());
+    assert_eq!(noop_evidence.incomplete, None);
+    assert_eq!(noop_evidence.unchanged, vec!["target".to_string()]);
     let blobs = store.root().join("blobs");
     let blob_count = std::fs::read_dir(&blobs)?.count();
     std::fs::write(root.join("private"), "excluded before")?;

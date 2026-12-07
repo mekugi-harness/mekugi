@@ -509,6 +509,9 @@ impl ChangeMetadata {
 pub struct CapturedEvidence {
     pub files: Vec<FileEvidence>,
     pub incomplete: Option<String>,
+    /// Eligible paths observed with identical before and after states (e.g. no-op `writeFile`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchanged: Vec<String>,
 }
 
 /// Immutable published record for a single captured change event.

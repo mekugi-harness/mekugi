@@ -138,10 +138,30 @@ async fn agent_fs_matches_node_values_codes_and_disk() -> Result<()> {
         builder,
     )
     .await?;
-    let (body, _) = custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
-    let actual: Value =
-        serde_json::from_str(&body).with_context(|| format!("cell output: {body}"))?;
+    let req = follow_up.single_request();
+    let items = custom_tool_output_items(&req, "call-1");
+    let text_items: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item.get("text").and_then(Value::as_str))
+        .collect();
+    assert_eq!(
+        text_items.len(),
+        3,
+        "expected header, script output, and fs receipt: {text_items:?}"
+    );
+    let actual: Value = serde_json::from_str(text_items[1])
+        .with_context(|| format!("cell output: {}", text_items[1]))?;
     assert_eq!(actual, expected);
+    let receipt = text_items[2];
+    assert!(receipt.contains("A work/fresh"), "receipt: {receipt}");
+    assert!(
+        receipt.contains("M work/long (+1/-1 L1)"),
+        "receipt: {receipt}"
+    );
+    assert!(
+        !receipt.contains("@@"),
+        "receipt must not contain diff hunks: {receipt}"
+    );
 
     let actual = entries(test.cwd_path())?;
     let expected = entries(reference.path())?;
@@ -208,4 +228,108 @@ text(JSON.stringify([results, await fs.readFile("file", "utf8")]));
     assert_eq!(fs::read(test.cwd_path().join("file"))?, b"unchanged");
     assert!(!test.cwd_path().join("new").exists());
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_fs_appends_compact_receipts_and_handles_noop_and_ignored() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let lines: String = (1..=450).map(|n| format!("line {n}\n")).collect();
+    let builder = code_mode_test_builder(&[])
+        .with_config(|config| config.workspace_roots = vec![config.cwd.clone()])
+        .with_workspace_setup(move |cwd, _| async move {
+            fs::write(cwd.join(".ignore"), "ignored.log\n")?;
+            fs::write(cwd.join("remote_selection.go"), lines)?;
+            fs::write(cwd.join("removed.txt"), "goodbye\n")?;
+            fs::write(cwd.join("before.txt"), "move me\n")?;
+            fs::write(cwd.join("multi.txt"), "one\ntwo\nthree\nfour\n")?;
+            fs::write(cwd.join("same.txt"), "keep me\n")?;
+            fs::write(cwd.join("ignored.log"), "before\n")?;
+            Ok(())
+        });
+
+    let (test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Edit remote_selection.go.",
+        r#"
+const src = await fs.readFile("remote_selection.go", "utf8");
+await fs.writeFile("remote_selection.go", src.replace("line 86\n", "line 86 fixed\n").replace("line 414\n", "line 414 fixed\n"));
+"#,
+        builder,
+    )
+    .await?;
+    let (body, _) = custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
+    assert_eq!(body, "M remote_selection.go (+2/-2 L86,L414)");
+
+    let multi = mount_code_mode_turn_with_call_id(
+        &server,
+        "call-2",
+        r#"
+await fs.writeFile("added.txt", "brand new\n");
+await fs.rm("removed.txt");
+await fs.rename("before.txt", "after.txt");
+const m = await fs.readFile("multi.txt", "utf8");
+await fs.writeFile("multi.txt", m.replace("two\n", "TWO\n").replace("four\n", "FOUR\n"));
+"#,
+    )
+    .await;
+    test.submit_turn("Apply multi-file fs edits.").await?;
+    let (multi_body, _) = custom_tool_output_body_and_success(&multi.single_request(), "call-2");
+    assert_eq!(
+        multi_body,
+        "A added.txt\nR before.txt -> after.txt\nM multi.txt (+2/-2 L2,L4)\nD removed.txt"
+    );
+
+    let noop = mount_code_mode_turn_with_call_id(
+        &server,
+        "call-3",
+        r#"await fs.writeFile("same.txt", await fs.readFile("same.txt", "utf8"));"#,
+    )
+    .await;
+    test.submit_turn("Run no-op writeFile.").await?;
+    assert_eq!(
+        custom_tool_output_body_and_success(&noop.single_request(), "call-3").0,
+        "unchanged same.txt"
+    );
+
+    let ignored = mount_code_mode_turn_with_call_id(
+        &server,
+        "call-4",
+        r#"await fs.writeFile("ignored.log", "after\n");"#,
+    )
+    .await;
+    test.submit_turn("Write excluded file.").await?;
+    assert_eq!(
+        custom_tool_output_items(&ignored.single_request(), "call-4").len(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(test.cwd_path().join("ignored.log"))?,
+        "after\n"
+    );
+    Ok(())
+}
+
+async fn mount_code_mode_turn_with_call_id(
+    server: &MockServer,
+    call_id: &str,
+    code: &str,
+) -> ResponseMock {
+    responses::mount_sse_once(
+        server,
+        sse(vec![
+            ev_response_created("resp-a"),
+            ev_custom_tool_call(call_id, "exec", code),
+            ev_completed("resp-a"),
+        ]),
+    )
+    .await;
+    responses::mount_sse_once(
+        server,
+        sse(vec![
+            ev_assistant_message("msg-a", "done"),
+            ev_completed("resp-b"),
+        ]),
+    )
+    .await
 }

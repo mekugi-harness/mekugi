@@ -2,6 +2,7 @@ mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
 mod fs_call;
+mod fs_receipt;
 mod fs_review;
 mod live_preview;
 mod output;
@@ -14,9 +15,11 @@ mod tool_definitions;
 mod wait_handler;
 pub(crate) mod wait_spec;
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -93,6 +96,7 @@ pub(crate) struct CodeModeService {
     session_provider: Arc<dyn CodeModeSessionProvider>,
     availability: Result<(), String>,
     dispatch_broker: Arc<CodeModeDispatchBroker>,
+    fs_receipts: Mutex<HashMap<CellId, fs_receipt::CellFsReceipts>>,
     default_exec_yield_time_ms: u64,
     heartbeat_interval_s: u32,
     truncated_output_dir: Option<PathBuf>,
@@ -114,6 +118,7 @@ impl CodeModeService {
             session_provider,
             availability,
             dispatch_broker,
+            fs_receipts: Mutex::new(HashMap::new()),
             default_exec_yield_time_ms: config.default_exec_yield_time_ms,
             heartbeat_interval_s: config.heartbeat_interval_s,
             truncated_output_dir: None,
@@ -212,21 +217,74 @@ impl CodeModeService {
         let Some(session) = self.session.get() else {
             return;
         };
-        join_all(
-            self.dispatch_broker
-                .active_cell_ids()
-                .into_iter()
-                .map(|cell_id| async move {
-                    if let Err(error) = session.terminate(cell_id.clone().into()).await {
-                        tracing::warn!(%cell_id, %error, "failed to terminate interrupted code-mode cell");
-                    }
-                }),
-        )
+        let active_cells = self.dispatch_broker.active_cell_ids();
+        join_all(active_cells.iter().cloned().map(|cell_id| async move {
+            if let Err(error) = session.terminate(cell_id.clone().into()).await {
+                tracing::warn!(%cell_id, %error, "failed to terminate interrupted code-mode cell");
+            }
+        }))
         .await;
+        let mut receipts = self.lock_fs_receipts();
+        for cell_id in &active_cells {
+            receipts.remove(cell_id);
+        }
+    }
+
+    fn lock_fs_receipts(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<CellId, fs_receipt::CellFsReceipts>> {
+        self.fs_receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn record_fs_record(
+        &self,
+        cell_id: &CellId,
+        is_rename: bool,
+        record: &codex_change_history::ChangeRecord,
+    ) {
+        self.lock_fs_receipts()
+            .entry(cell_id.clone())
+            .or_default()
+            .record_record(is_rename, record);
+    }
+
+    fn record_fs_unchanged(
+        &self,
+        cell_id: &CellId,
+        paths: &[String],
+        workspace_root: Option<&Path>,
+    ) {
+        self.lock_fs_receipts()
+            .entry(cell_id.clone())
+            .or_default()
+            .record_unchanged(paths, workspace_root);
+    }
+
+    async fn take_fs_receipt(
+        &self,
+        response: &RuntimeResponse,
+        change_history_dir: PathBuf,
+    ) -> Option<String> {
+        let cell_id = match response {
+            RuntimeResponse::Result { cell_id, .. }
+            | RuntimeResponse::Terminated { cell_id, .. } => cell_id,
+            RuntimeResponse::Yielded { .. } => return None,
+        };
+        let receipts = self.lock_fs_receipts().remove(cell_id)?;
+        if !receipts.needs_store_reads() {
+            return receipts.render(/*store_dir*/ None);
+        }
+        tokio::task::spawn_blocking(move || receipts.render(Some(&change_history_dir)))
+            .await
+            .ok()
+            .flatten()
     }
 
     pub(crate) async fn shutdown(&self) -> Result<(), String> {
         self.shutdown_token.cancel();
+        self.lock_fs_receipts().clear();
         // Join any initialization already in progress without initializing an unused service.
         match self
             .session
@@ -338,6 +396,7 @@ pub(super) fn clamp_code_mode_max_output_tokens(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_runtime_response(
     model_info: &codex_protocol::openai_models::ModelInfo,
     response: RuntimeResponse,
@@ -346,6 +405,7 @@ fn handle_runtime_response(
     wall_time: Duration,
     experimental_show_cell_overhead: bool,
     truncated_output_dir: Option<&Path>,
+    fs_receipt: Option<String>,
 ) -> CodeModeToolOutput {
     let script_status = format_script_status(&response);
     let supports_original = can_request_original_image_detail(model_info);
@@ -366,6 +426,9 @@ fn handle_runtime_response(
     sanitize_image_detail_items(supports_original, &mut content_items);
     let success = error_text.is_none();
     if output_truncation == CodeModeOutputTruncation::Client {
+        if let Some(text) = fs_receipt {
+            content_items.push(FunctionCallOutputContentItem::InputText { text });
+        }
         if let Some(error_text) = error_text {
             content_items.push(FunctionCallOutputContentItem::InputText {
                 text: format!("Script error:\n{error_text}"),
@@ -373,6 +436,21 @@ fn handle_runtime_response(
         }
         content_items =
             truncate_code_mode_result(content_items, max_output_tokens, truncated_output_dir);
+    } else if let Some(text) = fs_receipt {
+        let item = FunctionCallOutputContentItem::InputText { text };
+        let pos = error_text.is_some().then(|| {
+            content_items.iter().rposition(|existing| {
+                matches!(
+                    existing,
+                    FunctionCallOutputContentItem::InputText { text }
+                        if text.starts_with("Script error:\n")
+                )
+            })
+        });
+        match pos.flatten() {
+            Some(pos) => content_items.insert(pos, item),
+            None => content_items.push(item),
+        }
     }
     CodeModeToolOutput::new(
         FunctionToolOutput::from_content(content_items, Some(success)),

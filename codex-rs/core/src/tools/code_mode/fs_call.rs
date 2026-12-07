@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use codex_change_history::CapturedEvidence;
+use codex_code_mode::CellId;
 use codex_file_system::AgentFsRequest;
 use codex_file_system::AgentFsResult;
 use codex_protocol::items::FileChangeItem;
@@ -24,12 +25,15 @@ use crate::tools::handlers::resolve_tool_environment;
 pub(super) async fn execute(
     session: Arc<Session>,
     step: Arc<StepContext>,
+    cell_id: CellId,
     call_id: String,
     input: Option<Value>,
     cancellation: CancellationToken,
 ) -> Result<Value, String> {
-    let op = serde_json::from_value(input.unwrap_or(Value::Null))
+    let op: codex_file_system::AgentFsOp = serde_json::from_value(input.unwrap_or(Value::Null))
         .map_err(|err| format!("invalid fs call: {err}"))?;
+    let is_write = matches!(op, codex_file_system::AgentFsOp::WriteFile { .. });
+    let is_rename = matches!(op, codex_file_system::AgentFsOp::Rename { .. });
     let environment =
         resolve_tool_environment(&step.environments, None).map_err(|err| err.to_string())?;
     let grants = step
@@ -83,18 +87,26 @@ pub(super) async fn execute(
             let evidence = CapturedEvidence {
                 files: Vec::new(),
                 incomplete: Some(format!("Filesystem outcome unconfirmed: {err}")),
+                unchanged: Vec::new(),
             };
             (Err(err), Some(evidence))
         }
         other => (other, None),
     };
+    let is_ok_done = matches!(result, Ok(AgentFsResult::Done { .. }));
     if let (Some(receipt), Some(evidence)) = (receipt, evidence) {
+        let workspace_root = receipt.metadata.workspace_root.clone();
+        let unchanged = evidence.unchanged.clone();
         let publication = tokio::task::spawn_blocking(move || receipt.publish(evidence)).await;
         match publication
             .map_err(|err| err.to_string())
             .and_then(|r| r.map_err(|err| err.to_string()))
         {
             Ok(Some(record)) => {
+                session
+                    .services
+                    .code_mode_service
+                    .record_fs_record(&cell_id, is_rename, &record);
                 if record.files.iter().any(|file| file.coverage.is_complete()) {
                     session
                         .send_event(
@@ -127,7 +139,15 @@ pub(super) async fn execute(
                     )
                     .await;
             }
-            Ok(None) => {}
+            Ok(None) => {
+                if is_write && is_ok_done && !unchanged.is_empty() {
+                    session.services.code_mode_service.record_fs_unchanged(
+                        &cell_id,
+                        &unchanged,
+                        Some(&workspace_root),
+                    );
+                }
+            }
             Err(message) => {
                 session
                     .send_event(

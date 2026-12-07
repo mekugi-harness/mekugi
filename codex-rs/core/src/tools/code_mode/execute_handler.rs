@@ -204,6 +204,15 @@ impl CodeModeExecuteHandler {
                 )
                 .await;
         }
+        let fs_receipt = exec
+            .session
+            .services
+            .code_mode_service
+            .take_fs_receipt(
+                &response,
+                crate::exec_env::change_history_dir(exec.session.session_id()),
+            )
+            .await;
         Ok(handle_runtime_response(
             &step_context.settings.model_info,
             response,
@@ -214,6 +223,7 @@ impl CodeModeExecuteHandler {
             Some(&codex_utils_output_truncation::truncated_output_dir(
                 &crate::exec_env::session_tmp_path(exec.session.session_id()),
             )),
+            fs_receipt,
         ))
     }
 }

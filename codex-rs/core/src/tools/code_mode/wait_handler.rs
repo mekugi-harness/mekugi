@@ -222,9 +222,19 @@ impl CodeModeWaitHandler {
                 let wall_time = wait_response
                     .code_mode_host_duration()
                     .unwrap_or_else(|| started_at.elapsed());
+                let response: RuntimeResponse = wait_response.into();
+                let fs_receipt = exec
+                    .session
+                    .services
+                    .code_mode_service
+                    .take_fs_receipt(
+                        &response,
+                        crate::exec_env::change_history_dir(exec.session.session_id()),
+                    )
+                    .await;
                 Ok(boxed_tool_output(handle_runtime_response(
                     &step_context.settings.model_info,
-                    wait_response.into(),
+                    response,
                     max_output_tokens,
                     exec.session.services.code_mode_service.output_truncation(),
                     wall_time,
@@ -232,6 +242,7 @@ impl CodeModeWaitHandler {
                     Some(&codex_utils_output_truncation::truncated_output_dir(
                         &crate::exec_env::session_tmp_path(exec.session.session_id()),
                     )),
+                    fs_receipt,
                 )))
             }
             _ => Err(FunctionCallError::RespondToModel(format!(

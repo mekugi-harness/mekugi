@@ -105,6 +105,7 @@ fn max_output_tokens_above_history_budget_preserves_spill_id_without_double_trun
         Duration::from_millis(120),
         /*experimental_show_cell_overhead*/ false,
         Some(spill_dir.path()),
+        /*fs_receipt*/ None,
     );
     let ResponseInputItem::CustomToolCallOutput {
         output: mut payload,

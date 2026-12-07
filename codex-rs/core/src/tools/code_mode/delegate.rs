@@ -453,6 +453,7 @@ impl CoreTurnHost {
             return futures::future::Either::Left(super::fs_call::execute(
                 Arc::clone(&self.session),
                 step_context,
+                invocation.cell_id,
                 call_id,
                 invocation.input,
                 cancellation_token,

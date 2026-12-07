@@ -175,10 +175,12 @@ impl ShellInterval {
             Ok(files) => CapturedEvidence {
                 files,
                 incomplete: None,
+                unchanged: Vec::new(),
             },
             Err(err) => CapturedEvidence {
                 files: Vec::new(),
                 incomplete: Some(err.to_string()),
+                unchanged: Vec::new(),
             },
         };
         self.operation

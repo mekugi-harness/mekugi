@@ -61,7 +61,10 @@ git diff rust-v0.173.0 HEAD
   review and rewind.
   Verified effects publish a completed `fileChange` item tied to the
   capture, including edits outside the workspace and in temporary
-  directories. Incomplete evidence is not undo data.
+  directories. Completed cells with `fs` mutations or no-op `writeFile` calls
+  append a compact one-line-per-file edit receipt (status, path, line counts
+  and changed line ranges, or `unchanged`) to the cell output without diff
+  hunks or change IDs. Incomplete evidence is not undo data.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable

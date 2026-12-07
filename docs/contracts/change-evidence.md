@@ -95,7 +95,10 @@ decoded JS representation. Publish evidence before its ID, including
 verified partial effects when a call fails. The transcript lists each
 completed fs operation with confirmed effects. Read its patch from the
 capture, not from the draft. No-op calls create no change ID or transcript
-edit. Several awaited calls are not a transaction.
+edit. When a cell finishes with `fs` mutations or a no-op `writeFile`, the
+`exec` output appends a compact one-line-per-file edit receipt (status,
+relative path, `+ins/-del` and changed line ranges, or `unchanged <path>`)
+without diff hunks or change IDs. Several awaited calls are not a transaction.
 
 Use only workspace `.ignore` and `.gitignore` files for evidence
 exclusions, not `.git/info/exclude` or a user's global excludes file.
