@@ -2,6 +2,10 @@
 """Check, build, test and package the native runtime without installing it."""
 
 import argparse
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import hashlib
 import io
 import json
@@ -44,6 +48,10 @@ _NEXTEST_OUTPUT_ENV = (
 )
 _CARGO_VERBOSE_FLAGS = frozenset({"-v", "-vv", "--verbose", "--message-format", "-h", "--help"})
 _CARGO_QUIET_FLAGS = frozenset({"-q", "--quiet"})
+_CARGO_TARGET_FLAGS = frozenset({
+    "--lib", "--bins", "--bin", "--examples", "--example",
+    "--tests", "--test", "--benches", "--bench", "--all-targets",
+})
 _HARNESS_RAW_FLAGS = frozenset({"--nocapture", "--show-output", "--list", "--format", "-h", "--help"})
 _CARGO_TEST_RUNNING_RE = re.compile(r"^running (\d+) tests?$")
 _CARGO_TEST_DOTS_RE = re.compile(r"^[.i]+(?: \d+/\d+)?$")
@@ -114,6 +122,42 @@ def _nextest_substring(pattern: str) -> str:
 
 def _has_flag(args, flags) -> bool:
     return any(arg in flags or arg.split("=", 1)[0] in flags for arg in args)
+
+
+def _flag_value(args, flags) -> str | None:
+    for idx, arg in enumerate(args):
+        name, sep, value = arg.partition("=")
+        if sep and name in flags:
+            return value
+        if arg in flags and idx + 1 < len(args):
+            return args[idx + 1]
+    return None
+
+
+def _warn_if_cargo_locked(args) -> None:
+    if fcntl is None:
+        return
+    separator = args.index("--") if "--" in args else len(args)
+    cargo_args = args[:separator]
+    target_dir = _flag_value(cargo_args, {"--target-dir"})
+    if not target_dir:
+        return
+    profile = _flag_value(cargo_args, {"--profile", "--cargo-profile"})
+    if profile is None and "--release" in cargo_args:
+        profile = "release"
+    profile_dir = "debug" if profile in (None, "dev") else profile
+    lock_path = Path(target_dir) / profile_dir / ".cargo-lock"
+    if not lock_path.is_file():
+        return
+    try:
+        with open(lock_path, "rb") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except BlockingIOError:
+        sys.stderr.write(f"note: waiting for Cargo lock on {lock_path} (another build is running)\n")
+        sys.stderr.flush()
+    except OSError:
+        return
 
 
 def is_compact(env) -> bool:
@@ -299,6 +343,8 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
                 options.append("-q")
     args[separator:separator] = options
     args[1:1] = global_options
+    if "-q" in options or "--cargo-quiet" in options:
+        _warn_if_cargo_locked(args)
     if stdout_path is not None:
         with open(stdout_path, "wb") as handle:
             subprocess.run(args, cwd=RUST, env=env, stdout=handle, check=True)
@@ -509,6 +555,8 @@ def main():
             cmd.extend(["--profile", profile])
         if not _has_flag(clippy_opts, {"--target-dir"}):
             cmd.extend(["--target-dir", str(target_dir)])
+        if not _has_flag(clippy_opts, _CARGO_TARGET_FLAGS):
+            cmd.append("--tests")
         cmd.extend(clippy_opts)
         cmd.extend(clippy_tail)
         run(cmd, env)

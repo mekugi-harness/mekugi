@@ -620,6 +620,62 @@ class NativeRunnerTests(unittest.TestCase):
         self.assertEqual(call_env["RUSTY_V8_ARCHIVE"], "pinned-v8")
         self.assertNotIn("BASH_ENV", call_env)
 
+    def test_clippy_action_defaults_to_tests_unless_target_selected(self):
+        calls, target_dir, _ = self.run_passthrough("clippy", "-p", "codex-core", "--", "-D", "warnings")
+        self.assertEqual(calls[0].args[0], [
+            "cargo", "clippy", "--locked", "--profile", "dev-small",
+            "--target-dir", str(target_dir), "--tests", "-p", "codex-core",
+            "--", "-D", "warnings",
+        ])
+
+        calls, target_dir, _ = self.run_passthrough(
+            "clippy", "--no-deps", "-p", "codex-core", "--lib", "--", "-D", "warnings"
+        )
+        self.assertEqual(calls[0].args[0], [
+            "cargo", "clippy", "--locked", "--profile", "dev-small",
+            "--target-dir", str(target_dir), "--no-deps", "-p", "codex-core", "--lib",
+            "--", "-D", "warnings",
+        ])
+
+        calls, target_dir, _ = self.run_passthrough(
+            "clippy", "-p", "codex-core", "--test=all", "--", "-D", "warnings"
+        )
+        self.assertEqual(calls[0].args[0], [
+            "cargo", "clippy", "--locked", "--profile", "dev-small",
+            "--target-dir", str(target_dir), "-p", "codex-core", "--test=all",
+            "--", "-D", "warnings",
+        ])
+
+    def test_quiet_cargo_warns_when_profile_lock_is_held(self):
+        if build.fcntl is None:
+            self.skipTest("fcntl unavailable")
+        with tempfile.TemporaryDirectory() as directory:
+            target_dir = Path(directory)
+            lock_path = target_dir / "dev-small" / ".cargo-lock"
+            lock_path.parent.mkdir(parents=True)
+            lock_path.write_bytes(b"")
+            cmd = [
+                "cargo", "clippy", "--locked", "--profile", "dev-small",
+                "--target-dir", str(target_dir), "--", "-D", "warnings",
+            ]
+            with open(lock_path, "r+b") as held:
+                build.fcntl.flock(held.fileno(), build.fcntl.LOCK_EX | build.fcntl.LOCK_NB)
+                stderr = io.StringIO()
+                with (
+                    patch.object(build.subprocess, "run"),
+                    patch.object(build.sys, "stderr", stderr),
+                ):
+                    build.run(cmd, {})
+                self.assertIn(f"waiting for Cargo lock on {lock_path}", stderr.getvalue())
+
+            stderr = io.StringIO()
+            with (
+                patch.object(build.subprocess, "run"),
+                patch.object(build.sys, "stderr", stderr),
+            ):
+                build.run(cmd, {})
+            self.assertEqual(stderr.getvalue(), "")
+
     def test_staging_identity_excludes_build_py_and_tracks_build_configs(self):
         self.assertNotIn("runtime/build.py", build.STAGED_IDENTITY_ROOTS)
         with tempfile.TemporaryDirectory() as directory:

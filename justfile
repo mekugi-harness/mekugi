@@ -330,10 +330,10 @@ fmt-check:
     python3 scripts/format.py --check
 
 fix *args:
-    {{ just }} _test-env python3 runtime/build.py clippy --fix --tests --allow-dirty "$@"
+    {{ just }} _test-env python3 runtime/build.py clippy --fix --allow-dirty "$@"
 
 clippy *args:
-    {{ just }} _test-env python3 runtime/build.py clippy --tests "$@"
+    {{ just }} _test-env python3 runtime/build.py clippy "$@"
 
 test-rust *args:
     {{ just }} _test-env python3 runtime/build.py nextest "$@"
