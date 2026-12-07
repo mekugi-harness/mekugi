@@ -463,6 +463,44 @@ exec "$FAKE_PREV_GO" "$@"
 	})
 }
 
+func TestJustSchemaRecipeDenoise(t *testing.T) {
+	recipes := installJustFixture(t)
+	t.Chdir(t.TempDir())
+	writeWorkspaceSource(t, "justfile", recipes)
+	if err := os.MkdirAll("codex-rs", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	cargo := filepath.Join(bin, "cargo")
+	writeWorkspaceSource(t, cargo, "#!/bin/sh\nprintf '%s\\n' \"$*\"\n")
+	if err := os.Chmod(cargo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, recipe := range []string{"write-config-schema", "write-hooks-schema"} {
+		for _, tc := range []struct {
+			name     string
+			rtk      string
+			wantFlag bool
+		}{
+			{name: "compact", rtk: "rtk", wantFlag: true},
+			{name: "raw", rtk: "", wantFlag: false},
+		} {
+			t.Run(recipe+"/"+tc.name, func(t *testing.T) {
+				t.Setenv("RTK", tc.rtk)
+				output, err := exec.Command("just", recipe).CombinedOutput()
+				if err != nil {
+					t.Fatalf("just %s failed: %v\n%s", recipe, err, output)
+				}
+				hasQuiet := bytes.Contains(output, []byte("run -q -p "))
+				if hasQuiet != tc.wantFlag {
+					t.Fatalf("just %s (RTK=%q): got %q, want -q=%v", recipe, tc.rtk, output, tc.wantFlag)
+				}
+			})
+		}
+	}
+}
+
 func TestJustWorkspaceFixture(t *testing.T) {
 	if os.Getenv("MEKUGI_JUST_FIXTURE") == "" {
 		return

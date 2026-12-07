@@ -293,7 +293,7 @@ def run(args, env, *, runner_config=None, extra_configs=(), stdout_path=None):
                 if not _has_flag(cargo_opts, _CARGO_QUIET_FLAGS) and not _has_flag(harness_opts, _CARGO_QUIET_FLAGS):
                     options.append("-q")
                 compact_mode = "cargo_test"
-        elif args[:2] in (["cargo", "check"], ["cargo", "build"]):
+        elif args[:2] in (["cargo", "check"], ["cargo", "build"], ["cargo", "clippy"]):
             cargo_opts = args[2:separator]
             if not _has_flag(cargo_opts, _CARGO_VERBOSE_FLAGS | _CARGO_QUIET_FLAGS):
                 options.append("-q")

@@ -21,7 +21,7 @@ changes; pass a base ref or `--dry-run` to inspect planned commands). It runs
 `just test-native` on workspace-level Rust changes) only for touched areas, and
 skips Cargo completely when `codex-rs/` is untouched.
 
-Recipes suppress command echoes and compact passing Go, WebUI, and Rust test
+Recipes suppress command echoes and compact passing Go, WebUI, and Rust
 output by default while streaming full failure diagnostics without RTK filtering.
 Lint keeps native diagnostics and exit status. Set `RTK=` for native tool output.
 

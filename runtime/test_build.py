@@ -97,6 +97,27 @@ class CargoEnvironmentTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["cargo", "check", "--locked", "-v"])
 
         with patch.object(build.subprocess, "run") as run:
+            build.run(["cargo", "clippy", "--locked", "--tests", "--", "-D", "warnings"], {})
+        self.assertEqual(
+            run.call_args.args[0],
+            ["cargo", "clippy", "--locked", "--tests", "-q", "--", "-D", "warnings"],
+        )
+
+        with patch.object(build.subprocess, "run") as run:
+            build.run(["cargo", "clippy", "--locked", "--tests", "-v", "--", "-D", "warnings"], {})
+        self.assertEqual(
+            run.call_args.args[0],
+            ["cargo", "clippy", "--locked", "--tests", "-v", "--", "-D", "warnings"],
+        )
+
+        with patch.object(build.subprocess, "run") as run:
+            build.run(["cargo", "clippy", "--locked", "--tests", "--", "-D", "warnings"], {"RTK": ""})
+        self.assertEqual(
+            run.call_args.args[0],
+            ["cargo", "clippy", "--locked", "--tests", "--", "-D", "warnings"],
+        )
+
+        with patch.object(build.subprocess, "run") as run:
             build.run(["cargo", "nextest", "run", "--no-run", "-p", "foo"], {})
         self.assertEqual(run.call_args.args[0], ["cargo", "nextest", "run", "--no-run", "-p", "foo", "--cargo-quiet"])
 

@@ -7,6 +7,13 @@ import sys
 from pathlib import Path
 
 
+def is_compact(env: dict[str, str]) -> bool:
+    rtk = env.get("RTK")
+    if rtk is not None:
+        return rtk != ""
+    return not env.get("CI")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Regenerate vendored app-server schema fixtures"
@@ -39,22 +46,39 @@ def main() -> None:
     if args.prettier:
         env["CODEX_APP_SERVER_SCHEMA_PRETTIER"] = str(args.prettier)
 
-    subprocess.run(
+    compact = is_compact(env)
+    command = [
+        "cargo",
+        "test",
+        "-p",
+        "codex-app-server-protocol",
+        "--lib",
+    ]
+    if compact:
+        command.append("-q")
+    command.extend(
         [
-            "cargo",
-            "test",
-            "-p",
-            "codex-app-server-protocol",
-            "--lib",
             "schema_fixtures_tests::write_schema_fixtures_from_env",
             "--",
             "--exact",
             "--ignored",
-        ],
-        cwd=workspace_root,
-        env=env,
-        check=True,
+        ]
     )
+
+    try:
+        subprocess.run(
+            command,
+            cwd=workspace_root,
+            env=env,
+            stdout=subprocess.PIPE if compact else None,
+            text=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as error:
+        if error.stdout:
+            sys.stdout.write(error.stdout)
+            sys.stdout.flush()
+        raise
 
 
 if __name__ == "__main__":

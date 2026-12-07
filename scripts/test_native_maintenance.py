@@ -1,7 +1,10 @@
 """The native fork's maintenance commands must not process unused products."""
 
 import importlib.util
+import io
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -39,6 +42,46 @@ class NativeMaintenanceTests(unittest.TestCase):
                         command[:5],
                         ["cargo", "test", "-p", "codex-app-server-protocol", "--lib"],
                     )
+
+    def test_schema_generation_compacts_passing_output_and_preserves_failures(self):
+        module = load(
+            "native_schema_writer",
+            ROOT / "codex-rs/app-server-protocol/scripts/write_schema_fixtures.py",
+        )
+        for env, want_compact in (
+            ({}, True),
+            ({"RTK": "rtk"}, True),
+            ({"RTK": ""}, False),
+            ({"CI": "true"}, False),
+        ):
+            with (
+                self.subTest(env=env),
+                patch.dict(os.environ, env, clear=True),
+                patch.object(sys, "argv", ["write-schema"]),
+                patch.object(module.subprocess, "run") as run,
+            ):
+                module.main()
+                command = run.call_args.args[0]
+                if want_compact:
+                    self.assertIn("-q", command)
+                    self.assertEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
+                else:
+                    self.assertNotIn("-q", command)
+                    self.assertIsNone(run.call_args.kwargs["stdout"])
+
+        error = subprocess.CalledProcessError(
+            1, ["cargo"], output="failing test output\n"
+        )
+        captured = io.StringIO()
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(sys, "argv", ["write-schema"]),
+            patch.object(sys, "stdout", captured),
+            patch.object(module.subprocess, "run", side_effect=error),
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                module.main()
+        self.assertEqual(captured.getvalue(), "failing test output\n")
 
     def test_formatters_do_not_process_unused_products(self):
         module = load("native_formatter", ROOT / "scripts/format.py")

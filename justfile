@@ -13,6 +13,7 @@ compact := if env('RTK', '1') == '' { '' } else { '1' }
 tool_output := if rtk == '' { '' } else { rtk + ' err' }
 test_mode := if compact == '' { 'run' } else { 'test' }
 go_test := workspace + ' ' + test_mode + ' go test -trimpath'
+cargo_quiet := if compact == '' { '' } else { '-q' }
 
 [private]
 default:
@@ -339,7 +340,7 @@ test-rust *args:
 
 [working-directory('codex-rs')]
 write-config-schema:
-    cargo run -p codex-config-schema --bin codex-write-config-schema
+    cargo run {{ cargo_quiet }} -p codex-config-schema --bin codex-write-config-schema
 
 # Regenerate native protocol artifacts without either SDK.
 [working-directory('codex-rs')]
@@ -348,4 +349,4 @@ write-app-server-schema *args:
 
 [working-directory('codex-rs')]
 write-hooks-schema:
-    cargo run -p codex-hooks --bin write_hooks_schema_fixtures
+    cargo run {{ cargo_quiet }} -p codex-hooks --bin write_hooks_schema_fixtures
