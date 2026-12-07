@@ -45,13 +45,14 @@ bun install --global @playwright/cli@0.1.25
 playwright-cli install-browser chromium --no-shell
 ```
 
-Build the assets and stage the checkout's native runtime before running the
-same fail-closed acceptance command as release CI:
+Build the assets before running the same fail-closed acceptance command as
+release CI (`just test-browser` stages the checkout's `dev-small` native
+runtime into `bin/native` and prepends it to `PATH` automatically; set
+`MEKUGI_NATIVE_RUNTIME_DIR` to test a different pre-staged directory):
 
 ```bash
 just webui
-just build-native
-PATH="$PWD/bin/native:$PATH" just test-browser
+just test-browser
 ```
 
 On Linux, the browser installer accepts `--with-deps` if system browser

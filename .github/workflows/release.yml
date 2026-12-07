@@ -267,10 +267,6 @@ jobs:
           export TMPDIR
           bash .github/scripts/native-cargo.sh check
           bash .github/scripts/native-cargo.sh test
-          bash .github/scripts/native-cargo.sh test -- -p codex-core --lib -- \
-            context_sources::tests mekugi_guidance::tests
-          bash .github/scripts/native-cargo.sh test -- -p codex-core --test all -- \
-            suite::code_mode_model_messages::first_request_guidance_snapshot --exact
           printf '%s\n' "${{ steps.native_key.outputs.tests }}" > "$RUNNER_TEMP/native-tests-passed"
       - &native_receipt
         name: Upload native test receipt
@@ -368,8 +364,7 @@ jobs:
       - name: Test browser renders and browser/terminal behavior with the packaged native runtime
         if: matrix.platform == 'linux_amd64'
         run: |
-          export PATH="$RUNNER_TEMP/install-smoke/home/.local/bin:$PATH"
-          just test-browser
+          MEKUGI_NATIVE_RUNTIME_DIR="$RUNNER_TEMP/install-smoke/home/.local/bin" just test-browser
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && steps.native_key.outputs.archive || format('mekugi_{0}', matrix.platform) }}
