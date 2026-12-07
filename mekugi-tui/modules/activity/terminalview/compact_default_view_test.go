@@ -498,3 +498,166 @@ func TestCompactDefaultViewAlignmentReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestExpansionZeroHidesNonFailedOutput(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.Local)
+	for _, conversation := range []bool{true, false} {
+		name := "activity"
+		if conversation {
+			name = "conversation"
+		}
+		t.Run(name, func(t *testing.T) {
+			v := NewView()
+			v.Conversation = conversation
+			v.Painter.Theme = diffrender.DarkTheme
+			v.Clock = func() time.Time { return now }
+
+			render := func() (Feed, string) {
+				feed := v.RenderFeed(100, 40)
+				return feed, ansi.Strip(strings.Join(feed.Lines, "\n"))
+			}
+
+			// Start a running command, then stream output lines.
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{
+				Seq: 1, Agent: "Main", Kind: "tool", Live: true, Running: true, Revision: 1, Observed: now,
+				Outputs: map[int]int{1: 1},
+				Values: []presentation.Value{{
+					Kind: "op", Source: 1, Verb: "Run", Code: "./build", Output: 1, Running: true,
+				}},
+			}}}, Display{})
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{
+				Seq: 1, Agent: "Main", Kind: "tool", Live: true, Running: true, Revision: 2, Observed: now,
+				Outputs: map[int]int{1: 2},
+				Values: []presentation.Value{{
+					Kind: "op", Source: 1, Verb: "Run", Code: "./build", Output: 1, Running: true,
+					Tail: []string{"configure", "compile", "package"}, TailOmitted: 2,
+				}},
+			}}}, Display{})
+
+			// Expansion == 0: no output tail, no reveal animation, no syntax-context demand, still clickable.
+			v.Expansion = 0
+			feed, plain := render()
+			if !strings.Contains(plain, "Running ./build") {
+				t.Fatalf("missing running row:\n%s", plain)
+			}
+			for _, hidden := range []string{"configure", "compile", "package", "┆"} {
+				if strings.Contains(plain, hidden) {
+					t.Fatalf("Expansion == 0 showed running output %q:\n%s", hidden, plain)
+				}
+			}
+			if v.Pace(now.Add(33 * time.Millisecond)) {
+				t.Fatal("Expansion == 0 animated hidden tool output reveal")
+			}
+			if demands := v.OutputDemands(); len(demands) != 0 {
+				t.Fatalf("Expansion == 0 requested output context for hidden tail: %+v", demands)
+			}
+			if !slices.ContainsFunc(feed.Snippets, func(s Snippet) bool { return s.Run == 1 }) {
+				t.Fatalf("running command row lost clickable dialog target: %+v", feed.Snippets)
+			}
+
+			// Expansion == 1: live output tail is visible and animates on new deltas.
+			v.ToggleExpansion()
+			_, exp1 := render()
+			if !strings.Contains(exp1, "compile") || !strings.Contains(exp1, "package") {
+				t.Fatalf("Expansion == 1 did not show live output tail:\n%s", exp1)
+			}
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{
+				Seq: 1, Agent: "Main", Kind: "tool", Live: true, Running: true, Revision: 3, Observed: now,
+				Outputs: map[int]int{1: 3},
+				Values: []presentation.Value{{
+					Kind: "op", Source: 1, Verb: "Run", Code: "./build", Output: 1, Running: true,
+					Tail: []string{"compile", "package", "verify", "done"}, TailOmitted: 3,
+				}},
+			}}}, Display{})
+			if len(v.reveals) == 0 {
+				t.Fatal("Expansion == 1 did not queue tool output reveal")
+			}
+
+			// Cycling back to Expansion == 0 drops pending hidden tool reveals immediately.
+			v.ToggleExpansion() // 2
+			v.ToggleExpansion() // 0
+			if len(v.reveals) != 0 {
+				t.Fatalf("returning to Expansion == 0 kept hidden tool reveals: %+v", v.reveals)
+			}
+
+			// Settled success stays output-free in Expansion == 0 (no flash before OutputDebounce).
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{
+				Seq: 1, Agent: "Main", Kind: "tool", Revision: 4, Observed: now, Completed: now.Add(time.Second),
+				ItemComplete: true, OutputComplete: true, Outputs: map[int]int{1: 4},
+				Values: []presentation.Value{{
+					Kind: "op", Source: 1, Verb: "Run", Code: "./build", Output: 1, Exited: true, ExitCode: 0,
+					Tail: []string{"compile", "package", "verify", "done"}, TailOmitted: 3,
+				}},
+			}}}, Display{})
+			_, settled := render()
+			for _, hidden := range []string{"compile", "package", "verify", "done", "┆"} {
+				if strings.Contains(settled, hidden) {
+					t.Fatalf("Expansion == 0 showed succeeded command output %q:\n%s", hidden, settled)
+				}
+			}
+
+			// Settled failure keeps its output visible in Expansion == 0.
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{
+				Seq: 2, Agent: "Main", Kind: "tool", Revision: 1, Observed: now.Add(2 * time.Second),
+				Completed: now.Add(3 * time.Second), ItemComplete: true, OutputComplete: true,
+				Values: []presentation.Value{{
+					Kind: "op", Source: 2, Verb: "Run", Code: "./test", Exited: true, ExitCode: 1,
+					Tail: []string{"FAIL: TestBroken"},
+				}},
+			}}}, Display{})
+			_, failed := render()
+			if !strings.Contains(failed, "exit 1") || !strings.Contains(failed, "FAIL: TestBroken") {
+				t.Fatalf("Expansion == 0 hid failed command output:\n%s", failed)
+			}
+
+			// Explicit user shell commands (!cmd) keep their output visible.
+			v.Update(&presentation.Publication{Entries: []presentation.Entry{{
+				Seq: 3, Agent: "Main", Kind: "tool", Live: true, Running: true, Revision: 1, Observed: now.Add(4 * time.Second),
+				Values: []presentation.Value{{
+					Kind: "op", Source: 3, Verb: "Run", Code: "echo hi", UserShell: true, Running: true,
+					Tail: []string{"hi"},
+				}},
+			}}}, Display{})
+			_, userShell := render()
+			if !strings.Contains(userShell, "hi") {
+				t.Fatalf("UserShell command lost output in Expansion == 0:\n%s", userShell)
+			}
+		})
+	}
+}
+
+func TestUISnapshotCompactDefaultRunningAndFailed(t *testing.T) {
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.Local)
+	v := NewView()
+	v.Conversation = true
+	v.Painter.Theme = diffrender.DarkTheme
+	v.Clock = func() time.Time { return now.Add(3 * time.Second) }
+
+	v.Update(&presentation.Publication{Entries: []presentation.Entry{
+		{
+			Seq: 1, Agent: "Main", Kind: "tool", ItemComplete: true, OutputComplete: true, Observed: now,
+			Values: []presentation.Value{{
+				Kind: "op", Source: 1, Verb: "Run", Code: "echo ok", Exited: true, ExitCode: 0, Duration: 40 * time.Millisecond,
+				Tail: []string{"ok-line-1", "ok-line-2"},
+			}},
+		},
+		{
+			Seq: 2, Agent: "Main", Kind: "tool", Live: true, Running: true, Observed: now.Add(time.Second),
+			Values: []presentation.Value{{
+				Kind: "op", Source: 2, Verb: "Run", Code: "./build", Running: true, Started: now.Add(time.Second),
+				Tail: []string{"compiling pkg/a", "compiling pkg/b"}, TailOmitted: 5,
+			}},
+		},
+		{
+			Seq: 3, Agent: "Main", Kind: "tool", ItemComplete: true, OutputComplete: true, Observed: now.Add(2 * time.Second),
+			Values: []presentation.Value{{
+				Kind: "op", Source: 3, Verb: "Run", Code: "go test ./...", Exited: true, ExitCode: 1, Duration: 120 * time.Millisecond,
+				Tail: []string{"FAIL: TestCompact"},
+			}},
+		},
+	}}, Display{})
+
+	v.Expansion = 0
+	lines := v.RenderConversation(90).Lines
+	uisnapshot.AssertTerminal(t, "testdata/snapshots/compact_default_running_and_failed.txt", append(lines, "plain after running"), 90)
+}

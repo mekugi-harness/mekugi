@@ -413,7 +413,7 @@ func (p *Painter) Block(block Block, width int) []string {
 		}
 		return append(lines, liveActivityIndent(rows, strings.Repeat(" ", indent))...)
 	}
-	if !block.Collapsed && !compact {
+	if !block.Collapsed && !compact && !block.hideOutput() {
 		tail := p.tailColors(block)
 		if p.CopySource && !p.LayoutOnly {
 			identity := terminalui.CopyID(strings.Join(block.Tail, "\n"), p.CopyScope)
@@ -1177,6 +1177,9 @@ func outputRows(theme diffrender.Theme, block Block, lines []string, width int) 
 	// A VCS row's changes are its result, not output to collapse.
 	if len(block.Changes) > 0 && (!block.Collapsed || block.VCS()) {
 		return append(lines, changeRows(theme, block.Changes, padding, width-indent)...)
+	}
+	if block.hideOutput() {
+		return lines
 	}
 	tail, omitted := block.Tail, block.TailOmitted
 	if block.TailRows > 0 && len(tail) > block.TailRows {

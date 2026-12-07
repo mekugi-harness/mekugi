@@ -45,7 +45,7 @@ func (v *View) queueReveal(entry presentation.Entry, shown []presentation.Value)
 	case "tool":
 		var next []presentation.Value
 		for i, output := range target {
-			if output.Output == 0 || !output.Running || output.Instant() {
+			if output.Output == 0 || !output.Running || output.Instant() || v.Expansion == 0 && !output.UserShell {
 				continue
 			}
 			prior := presentation.Value{}
@@ -71,6 +71,17 @@ func (v *View) queueReveal(entry presentation.Entry, shown []presentation.Value)
 			v.reveals = make(map[uint64]streamReveal)
 		}
 		v.reveals[entry.Seq] = reveal
+	}
+}
+
+func (v *View) dropHiddenReveals() {
+	if v.Expansion != 0 {
+		return
+	}
+	for seq, reveal := range v.reveals {
+		if !reveal.reasoning && !slices.ContainsFunc(reveal.target, func(value presentation.Value) bool { return value.UserShell }) {
+			delete(v.reveals, seq)
+		}
 	}
 }
 

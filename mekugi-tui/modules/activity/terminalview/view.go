@@ -1484,6 +1484,9 @@ func (v *View) renderRun(first uint64, agent string, observed time.Time, blocks 
 			}
 		}
 		block = v.discloseBlock(block)
+		if operation(block) || block.Kind == "attachments" {
+			block.Compact = v.Expansion == 0
+		}
 		v.Painter.CopyScope = first + uint64(index)
 		// Native Activity joins consecutive operations into one tree.
 		tree := v.ChildrenOnly && operation(block) && !continued(block)

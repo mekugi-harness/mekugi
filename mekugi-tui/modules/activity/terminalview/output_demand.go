@@ -56,7 +56,7 @@ func (v *View) output(block Block, limit int) (presentation.OutputResult, bool) 
 }
 
 func (v *View) outputContext(block Block) Block {
-	if v.Painter.LayoutOnly || block.Collapsed || len(block.Tail) == 0 || len(block.Changes) > 0 {
+	if v.Painter.LayoutOnly || block.Collapsed || block.hideOutput() || len(block.Tail) == 0 || len(block.Changes) > 0 {
 		return block
 	}
 	// The retained output is newer than this frame. Paint the bounded tail

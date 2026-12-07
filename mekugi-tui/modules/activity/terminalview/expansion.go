@@ -18,6 +18,7 @@ func (v *View) ToggleExpansion() {
 		}
 	}
 	v.Expansion = (v.Expansion + 1) % 3
+	v.dropHiddenReveals()
 	// Hover targets describe the old geometry, not the newly disclosed content.
 	v.Snippet, v.QuestionHover, v.EditHover = Snippet{}, 0, 0
 }

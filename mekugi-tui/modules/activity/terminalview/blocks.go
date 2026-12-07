@@ -55,6 +55,31 @@ func (b Block) compactSingleLine() bool {
 	return b.Kind == "op" || b.Kind == "reads" || b.Kind == "attachments"
 }
 
+// hideOutput reports an operation whose command output tail stays hidden in
+// compact default view (Expansion == 0). Only failed or abnormal settled
+// commands and explicit user shell commands display inline output.
+func (b Block) hideOutput() bool {
+	if !b.Compact || b.UserShell && b.EditAction == "" {
+		return false
+	}
+	if b.Kind != "op" && b.Kind != "reads" && b.Kind != "attachments" {
+		return false
+	}
+	if b.FailedOutcome() || b.ExitUnknown() {
+		return false
+	}
+	if b.Hook != nil && (b.Hook.Status != "completed" || b.Hook.HasError) {
+		return false
+	}
+	if !b.Running && b.Verb == "Run" && !b.Exited && len(b.Tail) > 0 {
+		return false
+	}
+	if !b.Running && b.VCS() && len(b.Changes) == 0 && len(b.Tail) > 0 {
+		return false
+	}
+	return true
+}
+
 // Collapsible reports a settled block that can show as one row: finished
 // thinking as its header, or a successful command's output as its
 // line count.

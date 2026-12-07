@@ -1,0 +1,5 @@
+"\x1b[2m├ \x1b[22;1mRan\x1b[m     \x1b[38;2;242;192;120mecho\x1b[m ok                                                                     \x1b[2m40ms\x1b[m"
+"\x1b[2m├ \x1b[38;5;214;22;1mRunning\x1b[m \x1b[38;2;210;168;255m./build\x1b[m                                                                       \x1b[2m2s\x1b[m"
+"\x1b[2m└ \x1b[38;5;203;22;1mRan\x1b[m     \x1b[38;2;210;168;255mgo\x1b[m \x1b[38;2;242;192;120mtest\x1b[m ./... \x1b[2m· \x1b[38;5;203;22mexit 1\x1b[m                                                     \x1b[2m120ms\x1b[m"
+"\x1b[2m  \x1b[m        \x1b[2m┆\x1b[m FAIL: TestCompact                                                             "
+"plain after running                                                                       "

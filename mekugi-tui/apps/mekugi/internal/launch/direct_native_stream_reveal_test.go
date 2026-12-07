@@ -20,6 +20,7 @@ func TestUISnapshotNativeStreamReveal(t *testing.T) {
 		"item":{"type":"commandExecution","id":"build","command":"./build","status":"inProgress"}}`)
 	started := f.await(func(ev sessionapi.NativeEvent) bool { return len(ev.Frame.Main.Entries) == 2 })
 	f.rows(started, width, height)
+	f.client.renderer.terminal.Transcript.Expansion = 1
 
 	f.notify("item/reasoning/summaryTextDelta", `{"threadId":"thr-main","turnId":"turn-1",
 		"itemId":"thinking","summaryIndex":0,
@@ -95,5 +96,87 @@ func TestUISnapshotNativeStreamReveal(t *testing.T) {
 	if !page.Exited || page.Exit != 2 ||
 		!slices.Equal(page.Lines, []string{"configure", "compile", "package", "verify", "final diagnostic"}) {
 		t.Fatalf("retained detail lost output or exit status: %+v", page)
+	}
+}
+
+func TestDirectNativeExpansionZeroHidesRunningAndSucceededOutput(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	const width, height = 94, 17
+	capture := func(ev sessionapi.NativeEvent) string {
+		return ansi.Strip(strings.Join(f.rows(ev, width, height), "\n"))
+	}
+
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1",
+		"item":{"type":"commandExecution","id":"build","command":"./build","status":"inProgress"}}`)
+	started := f.await(func(ev sessionapi.NativeEvent) bool { return len(ev.Frame.Main.Entries) == 1 })
+	f.rows(started, width, height)
+
+	f.notify("item/commandExecution/outputDelta", `{"threadId":"thr-main","turnId":"turn-1",
+		"itemId":"build","delta":"configure\ncompile\npackage\nverify\n"}`)
+	live := f.await(func(ev sessionapi.NativeEvent) bool {
+		entries := ev.Frame.Main.Entries
+		return len(entries) == 1 && slices.Equal(entries[0].Values[0].Tail, []string{"compile", "package", "verify"})
+	})
+	got := capture(live)
+	if !strings.Contains(got, "Running ./build") {
+		t.Fatalf("expected running command row in Expansion == 0:\n%s", got)
+	}
+	for _, hidden := range []string{"configure", "compile", "package", "verify"} {
+		if strings.Contains(got, hidden) {
+			t.Fatalf("Expansion == 0 leaked running output %q:\n%s", hidden, got)
+		}
+	}
+	now := time.Date(2023, 11, 14, 22, 15, 1, 0, time.UTC)
+	if f.client.advancePresentation(now.Add(33 * time.Millisecond)) {
+		t.Fatal("Expansion == 0 scheduled tool output stream reveal animation")
+	}
+
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1",
+		"item":{"type":"commandExecution","id":"build","command":"./build","status":"completed","exitCode":0,
+		"aggregatedOutput":"configure\ncompile\npackage\nverify\n"}}`)
+	succeeded := f.await(func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.Main.Entries) == 1 && ev.Frame.Main.Entries[0].ItemComplete
+	})
+	got = capture(succeeded)
+	if !strings.Contains(got, "Ran") || !strings.Contains(got, "./build") {
+		t.Fatalf("expected completed command row in Expansion == 0:\n%s", got)
+	}
+	for _, hidden := range []string{"configure", "compile", "package", "verify"} {
+		if strings.Contains(got, hidden) {
+			t.Fatalf("Expansion == 0 leaked succeeded output %q:\n%s", hidden, got)
+		}
+	}
+
+	// Failed commands still show their output once settled.
+	f.notify("item/started", `{"threadId":"thr-main","turnId":"turn-1",
+		"item":{"type":"commandExecution","id":"test","command":"./test","status":"inProgress"}}`)
+	f.notify("item/commandExecution/outputDelta", `{"threadId":"thr-main","turnId":"turn-1",
+		"itemId":"test","delta":"running suite\n"}`)
+	runningTest := f.await(func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.Main.Entries) == 2 && slices.Contains(ev.Frame.Main.Entries[1].Values[0].Tail, "running suite")
+	})
+	if got := capture(runningTest); strings.Contains(got, "running suite") {
+		t.Fatalf("Expansion == 0 leaked running test output:\n%s", got)
+	}
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1",
+		"item":{"type":"commandExecution","id":"test","command":"./test","status":"failed","exitCode":1,
+		"aggregatedOutput":"running suite\nFAIL: broken\n"}}`)
+	failed := f.await(func(ev sessionapi.NativeEvent) bool {
+		return len(ev.Frame.Main.Entries) == 2 && ev.Frame.Main.Entries[1].ItemComplete
+	})
+	if got := capture(failed); !strings.Contains(got, "exit 1") || !strings.Contains(got, "FAIL: broken") {
+		t.Fatalf("Expansion == 0 hid failed command output:\n%s", got)
+	}
+
+	// Retained output remains available in the output dialog for the succeeded command.
+	f.send(sessionapi.NativeOperation{Details: &sessionapi.NativeDetailRequest{
+		Kind: sessionapi.NativeEntryDetails, Source: succeeded.Frame.Main.Entries[0].Seq,
+	}})
+	page := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Details != nil && ev.Frame.Details.Output != nil
+	}).Frame.Details.Output.View
+	if !page.Exited || page.Exit != 0 ||
+		!slices.Equal(page.Lines, []string{"configure", "compile", "package", "verify"}) {
+		t.Fatalf("retained detail lost succeeded command output: %+v", page)
 	}
 }
