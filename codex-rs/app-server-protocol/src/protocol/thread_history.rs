@@ -4089,6 +4089,7 @@ mod tests {
                         }],
                     })],
                     effective_cwd: None,
+                    omit_from_transcript: false,
                 }),
                 command_actions: vec![CommandAction::Unknown {
                     command: "ls".into(),

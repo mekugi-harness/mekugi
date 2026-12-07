@@ -3550,6 +3550,135 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
 }
 
 #[test]
+fn command_display_strips_decorative_echo_and_printf_separators() {
+    use crate::protocol::item_builders::command_display;
+
+    for (script, expected_segments) in [
+        (
+            r#"plane get MEKUGI-909; echo "\n=== COMMENTS ==="; plane comments MEKUGI-909; echo "\n=== LINKS ==="; plane links MEKUGI-909"#,
+            vec![
+                "plane get MEKUGI-909",
+                "plane comments MEKUGI-909",
+                "plane links MEKUGI-909",
+            ],
+        ),
+        (
+            r#"skills-mgr get commit; echo "=== KAGAMI ==="; mcat a.rs; echo "=== CODE-MODE-HOST FILES ==="; rg --files src/"#,
+            vec!["skills-mgr get commit", "mcat a.rs", "rg --files src/"],
+        ),
+        (
+            r#"echo -e "\n=== SEARCH ==="; rg -n needle src/"#,
+            vec!["rg -n needle src/"],
+        ),
+        (
+            r#"echo "Files:"; ls -la; printf '\n=== DIFF ===\n'; git diff"#,
+            vec!["ls -la", "git diff"],
+        ),
+        (r#"echo "Git status"; git status"#, vec!["git status"]),
+        (
+            r#"plane view MEKUGI-910 2>&1 || true"#,
+            vec!["plane view MEKUGI-910 2>&1"],
+        ),
+        (r#"rg -n needle src/ || true"#, vec!["rg -n needle src/"]),
+        (
+            r#"echo "CODEX_SESSION_ID=$CODEX_SESSION_ID XDG_STATE_HOME=$XDG_STATE_HOME"; mcat a.rs"#,
+            vec![
+                r#"echo "CODEX_SESSION_ID=$CODEX_SESSION_ID XDG_STATE_HOME=$XDG_STATE_HOME""#,
+                "mcat a.rs",
+            ],
+        ),
+        (
+            r#"echo "=== HEADER ===" > out.txt; cat out.txt"#,
+            vec![r#"echo "=== HEADER ===" > out.txt"#, "cat out.txt"],
+        ),
+        (
+            r#"echo "=== A ==="; echo "=== B ===""#,
+            vec![r#"echo "=== A ===""#, r#"echo "=== B ===""#],
+        ),
+        (r#"cat a.rs; echo done"#, vec!["cat a.rs", "echo done"]),
+    ] {
+        let argv = ["bash", "-lc", script].map(str::to_owned);
+        let display = command_display(&argv, None, Some(0), "").expect("command display");
+        assert_eq!(display.segments, expected_segments, "{script}");
+        assert_eq!(display.step_kinds.len(), display.segments.len(), "{script}");
+        assert_eq!(display.script, script);
+    }
+}
+
+#[test]
+fn command_display_marks_standalone_true_probes_omitted_from_transcript() {
+    let cwd = absolute_path("repo");
+    for (command, source, status, exit, output, expect_omitted) in [
+        (
+            vec!["bash", "-lc", "true"],
+            CoreExecCommandSource::Agent,
+            CoreCommandExecutionStatus::Completed,
+            Some(0),
+            "",
+            true,
+        ),
+        (
+            vec!["true"],
+            CoreExecCommandSource::Agent,
+            CoreCommandExecutionStatus::Completed,
+            Some(0),
+            "",
+            true,
+        ),
+        (
+            vec!["bash", "-lc", "true"],
+            CoreExecCommandSource::UserShell,
+            CoreCommandExecutionStatus::Completed,
+            Some(0),
+            "",
+            false,
+        ),
+        (
+            vec!["bash", "-lc", "true"],
+            CoreExecCommandSource::Agent,
+            CoreCommandExecutionStatus::Failed,
+            Some(1),
+            "",
+            false,
+        ),
+        (
+            vec!["bash", "-lc", "true"],
+            CoreExecCommandSource::Agent,
+            CoreCommandExecutionStatus::Completed,
+            Some(0),
+            "something",
+            false,
+        ),
+    ] {
+        let item = TurnItem::CommandExecution(CommandExecutionItem {
+            id: "c".into(),
+            model_context: None,
+            sandbox_type: None,
+            plugin_id: None,
+            script_path: None,
+            process_id: None,
+            command: command.into_iter().map(str::to_owned).collect(),
+            cwd: PathUri::from_abs_path(&cwd),
+            parsed_cmd: vec![],
+            source,
+            interaction_input: None,
+            status,
+            aggregated_output: (!output.is_empty()).then(|| output.to_owned()),
+            exit_code: exit,
+            duration: None,
+        });
+        let wire = serde_json::to_value(ThreadItemPayload::from(item)).expect("command item");
+        assert_eq!(
+            wire["display"]["omitFromTranscript"]
+                .as_bool()
+                .unwrap_or(false),
+            expect_omitted,
+            "{wire}"
+        );
+    }
+}
+
+#[test]
 fn core_turn_item_into_thread_item_converts_supported_variants() {
     let user_item = TurnItem::UserMessage(UserMessageItem {
         id: "user-1".to_string(),

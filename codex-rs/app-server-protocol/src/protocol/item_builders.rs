@@ -94,18 +94,20 @@ pub fn command_display(
     let Some((shell, script)) = shell_script else {
         let source = shlex_join(command);
         let script = redact_secrets(source.clone());
+        let omit_from_transcript = is_noop_true_argv(command, exit, output);
         let step = if script == source {
             authored_command_step(command).unwrap_or_else(|| parsed_step(&parse_command(command)))
         } else {
             shell_step(&script)
         };
-        return (step.0 != CommandStepKind::Run).then(|| CommandDisplay {
+        return (step.0 != CommandStepKind::Run || omit_from_transcript).then(|| CommandDisplay {
             script,
             segments: vec![],
             step_kinds: vec![step.0],
             step_subjects: vec![step.1],
             step_details: vec![step.2],
             effective_cwd: None,
+            omit_from_transcript,
         });
     };
     let script = redact_secrets(script.to_owned());
@@ -114,6 +116,7 @@ pub fn command_display(
         .then(|| codex_shell_command::bash::display_steps(&script))
         .flatten();
     let Some((mut segments, target)) = steps else {
+        let omit_from_transcript = is_noop_true_script(&script, exit, output);
         let (kind, subject, detail) = shell_step(&script);
         return Some(CommandDisplay {
             step_kinds: vec![kind],
@@ -122,6 +125,7 @@ pub fn command_display(
             script,
             segments: vec![],
             effective_cwd: None,
+            omit_from_transcript,
         });
     };
     let effective_cwd = target.and_then(|dir| {
@@ -152,6 +156,7 @@ pub fn command_display(
     if effective_cwd.is_some() {
         segments.remove(0);
     }
+    strip_decorative_segments(&mut segments);
     let (step_kinds, step_subjects, step_details) = collect_shell_steps(&segments);
     Some(CommandDisplay {
         step_kinds,
@@ -160,10 +165,27 @@ pub fn command_display(
         segments: segments.into_iter().map(str::to_owned).collect(),
         script,
         effective_cwd,
+        omit_from_transcript: false,
     })
 }
 
 impl CommandDisplay {
+    /// Clears transcript omission for user-authored or failed/declined runs.
+    pub fn apply_item_context(
+        &mut self,
+        source: CommandExecutionSource,
+        status: &CommandExecutionStatus,
+    ) {
+        if source == CommandExecutionSource::UserShell
+            || matches!(
+                status,
+                CommandExecutionStatus::Failed | CommandExecutionStatus::Declined
+            )
+        {
+            self.omit_from_transcript = false;
+        }
+    }
+
     /// Classifies retained displays that predate semantic step subjects or structured details.
     pub fn restore_step_display(&mut self) {
         if (!self.step_subjects.is_empty() && !self.step_details.is_empty())
@@ -199,6 +221,226 @@ fn collect_shell_steps(
         details.push(detail);
     }
     (kinds, subjects, details)
+}
+
+/// Drops decorative echo/printf separator and section-label steps when
+/// paired with at least one non-decorative operation. Print-only scripts stay
+/// intact so standalone output commands are never hidden.
+fn strip_decorative_segments(segments: &mut Vec<&str>) {
+    if segments.len() < 2 {
+        return;
+    }
+    let decorative: Vec<bool> = segments
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let next = segments.get(index + 1).copied();
+            is_decorative_separator_step(step)
+                || is_decorative_section_label_step(step, next)
+                || is_noop_true_step(step)
+        })
+        .collect();
+    if decorative.iter().any(|&is_dec| is_dec) && decorative.iter().any(|&is_dec| !is_dec) {
+        let mut index = 0;
+        segments.retain(|_| {
+            let keep = !decorative[index];
+            index += 1;
+            keep
+        });
+    }
+}
+
+fn echo_heading_text(args: &[String]) -> Option<String> {
+    let mut rest = args;
+    while let Some(arg) = rest.first() {
+        if arg == "--" {
+            rest = &rest[1..];
+            break;
+        }
+        if let Some(flags) = arg.strip_prefix('-')
+            && !flags.is_empty()
+            && flags.chars().all(|ch| matches!(ch, 'e' | 'E' | 'n'))
+        {
+            rest = &rest[1..];
+            continue;
+        }
+        break;
+    }
+    (!rest.is_empty()).then(|| rest.join(" "))
+}
+
+fn is_noop_true_step(step: &str) -> bool {
+    display_command_words(step)
+        .as_deref()
+        .is_some_and(|words| matches!(words, [cmd] if cmd == "true"))
+}
+
+fn is_clean_probe_outcome(exit: Option<i32>, output: &str) -> bool {
+    exit.is_none_or(|code| code == 0) && output.trim().is_empty()
+}
+
+fn is_noop_true_argv(command: &[String], exit: Option<i32>, output: &str) -> bool {
+    is_clean_probe_outcome(exit, output)
+        && matches!(command, [cmd] if Path::new(cmd).file_name().and_then(|n| n.to_str()) == Some("true"))
+}
+
+fn is_noop_true_script(script: &str, exit: Option<i32>, output: &str) -> bool {
+    is_clean_probe_outcome(exit, output) && is_noop_true_step(script)
+}
+
+fn is_decorative_separator_step(step: &str) -> bool {
+    let Some(argv) = display_command_words(step) else {
+        return false;
+    };
+    let Some((program, args)) = argv.split_first() else {
+        return false;
+    };
+    let Some(program) = Path::new(program).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let (raw_heading, allow_plain_title, allow_success_marker) = match program {
+        "echo" => {
+            let Some(heading) = echo_heading_text(args) else {
+                return false;
+            };
+            let framed = heading.starts_with(r"\n") && heading.ends_with(r"\n");
+            (heading, framed, true)
+        }
+        "printf" => match args {
+            [fmt, arg] if matches!(fmt.as_str(), r"%s\n" | r"\n%s\n") => {
+                (arg.clone(), false, false)
+            }
+            [fmt] if !fmt.contains('%') => {
+                let framed = fmt.starts_with(r"\n") && fmt.ends_with(r"\n");
+                let terminated = fmt.ends_with(r"\n");
+                (fmt.clone(), framed, terminated)
+            }
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let normalized = raw_heading.replace(r"\n", "\n");
+    let heading = normalized.trim();
+    if heading.is_empty() || heading.contains(['\r', '\n', '\\']) {
+        return false;
+    }
+    for border in ["---", "===", "###"] {
+        if heading.starts_with(border) && heading.ends_with(border) {
+            return true;
+        }
+    }
+    if allow_success_marker && is_success_marker(heading) {
+        return true;
+    }
+    if allow_plain_title && is_plain_heading(heading) {
+        return true;
+    }
+    heading
+        .strip_suffix(':')
+        .is_some_and(|label| !label.trim().is_empty())
+}
+
+fn is_decorative_section_label_step(step: &str, next: Option<&str>) -> bool {
+    let Some(next) = next else {
+        return false;
+    };
+    let Some(argv) = display_command_words(step) else {
+        return false;
+    };
+    let Some((program, args)) = argv.split_first() else {
+        return false;
+    };
+    let Some(program) = Path::new(program).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let raw_label = match program {
+        "printf" => match args {
+            [fmt] => match fmt.strip_suffix(r"\n") {
+                Some(label) => label.to_owned(),
+                None => return false,
+            },
+            _ => return false,
+        },
+        "echo" => {
+            let Some(heading) = echo_heading_text(args) else {
+                return false;
+            };
+            let trimmed = heading.replace(r"\n", "\n");
+            trimmed.trim().to_owned()
+        }
+        _ => return false,
+    };
+    if !is_section_label(&raw_label) {
+        return false;
+    }
+    if let Some(next_argv) = display_command_words(next)
+        && let Some(next_prog) = next_argv
+            .first()
+            .and_then(|p| Path::new(p).file_name())
+            .and_then(|n| n.to_str())
+        && matches!(next_prog, "printf" | "echo" | "mrun")
+    {
+        return false;
+    }
+    true
+}
+
+fn is_plain_heading_word(word: &str, upper_only: bool) -> bool {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if upper_only {
+        first.is_ascii_uppercase()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || matches!(c, '/' | '-'))
+    } else {
+        first.is_ascii_alphabetic()
+            && chars.all(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '-'))
+    }
+}
+
+fn is_plain_heading(heading: &str) -> bool {
+    let words: Vec<&str> = heading.split(' ').collect();
+    if words.len() == 1 {
+        words[0].len() >= 2 && is_plain_heading_word(words[0], true)
+    } else {
+        words[0]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
+            && words.iter().all(|w| is_plain_heading_word(w, false))
+    }
+}
+
+fn is_success_marker(heading: &str) -> bool {
+    let Some(prefix) = heading
+        .strip_suffix(" checks passed.")
+        .or_else(|| heading.strip_suffix(" evidence remains available."))
+    else {
+        return false;
+    };
+    let words: Vec<&str> = prefix.split(' ').collect();
+    !words.is_empty()
+        && words[0]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
+        && words.iter().all(|w| is_plain_heading_word(w, false))
+}
+
+fn is_section_label(label: &str) -> bool {
+    if label.contains(['\r', '\n', '\\']) || !label.chars().any(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let words: Vec<&str> = label.split(' ').collect();
+    words.len() >= 2
+        && words.iter().all(|word| {
+            let mut chars = word.chars();
+            chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+                && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-'))
+        })
 }
 
 fn plain_read_targets(paths: &[String]) -> Vec<CommandReadTarget> {
@@ -1022,13 +1264,18 @@ pub fn build_file_change_end_item(payload: &PatchApplyEndEvent) -> ThreadItemPay
 }
 
 pub fn build_command_execution_begin_item(payload: &ExecCommandBeginEvent) -> ThreadItemPayload {
-    let presentation = CommandExecutionPresentation::from_raw(
+    let mut presentation = CommandExecutionPresentation::from_raw(
         &payload.command,
         &payload.parsed_cmd,
         &payload.cwd,
         None,
         "",
     );
+    let source: CommandExecutionSource = payload.source.into();
+    let status = CommandExecutionStatus::InProgress;
+    if let Some(display) = presentation.display.as_mut() {
+        display.apply_item_context(source, &status);
+    }
     ThreadItemPayload::CommandExecution {
         model_context: None,
         sandbox_type: None,
@@ -1038,8 +1285,8 @@ pub fn build_command_execution_begin_item(payload: &ExecCommandBeginEvent) -> Th
         command: presentation.command,
         cwd: payload.cwd.clone().into(),
         process_id: payload.process_id.clone(),
-        source: payload.source.into(),
-        status: CommandExecutionStatus::InProgress,
+        source,
+        status,
         display: presentation.display,
         command_actions: presentation.command_actions,
         aggregated_output: None,
@@ -1055,13 +1302,18 @@ pub fn build_command_execution_end_item(payload: &ExecCommandEndEvent) -> Thread
         Some(payload.aggregated_output.clone())
     };
     let duration_ms = i64::try_from(payload.duration.as_millis()).unwrap_or(i64::MAX);
-    let presentation = CommandExecutionPresentation::from_raw(
+    let mut presentation = CommandExecutionPresentation::from_raw(
         &payload.command,
         &payload.parsed_cmd,
         &payload.cwd,
         Some(payload.exit_code),
         &payload.aggregated_output,
     );
+    let source: CommandExecutionSource = payload.source.into();
+    let status: CommandExecutionStatus = (&payload.status).into();
+    if let Some(display) = presentation.display.as_mut() {
+        display.apply_item_context(source, &status);
+    }
 
     ThreadItemPayload::CommandExecution {
         model_context: None,
@@ -1072,8 +1324,8 @@ pub fn build_command_execution_end_item(payload: &ExecCommandEndEvent) -> Thread
         command: presentation.command,
         cwd: payload.cwd.clone().into(),
         process_id: payload.process_id.clone(),
-        source: payload.source.into(),
-        status: (&payload.status).into(),
+        source,
+        status,
         display: presentation.display,
         command_actions: presentation.command_actions,
         aggregated_output,

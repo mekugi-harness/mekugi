@@ -333,16 +333,60 @@ func sourceUnwrapCommand(statement *syntax.Stmt) *syntax.Stmt {
 
 // Unframed labels need an immediate non-print command to introduce. Trailing
 // literal output or a print-only successor does not establish a section heading.
+func echoHeading(argv []string) (string, bool) {
+	if len(argv) < 2 || argv[0] != "echo" {
+		return "", false
+	}
+	rest := argv[1:]
+	for len(rest) > 0 {
+		if rest[0] == "--" {
+			rest = rest[1:]
+			break
+		}
+		if len(rest[0]) > 1 && rest[0][0] == '-' && strings.Trim(rest[0][1:], "eEn") == "" {
+			rest = rest[1:]
+			continue
+		}
+		break
+	}
+	if len(rest) == 0 {
+		return "", false
+	}
+	return strings.Join(rest, " "), true
+}
+
 func sourceSectionLabel(statement, next *syntax.Stmt) bool {
 	if next == nil {
 		return false
 	}
 	argv, ok := shellsyntax.PatternCall("", sourceUnwrapCommand(statement))
-	if !ok || len(argv) != 2 || argv[0] != "printf" {
+	if !ok || len(argv) < 2 {
 		return false
 	}
-	label, terminated := strings.CutSuffix(argv[1], `\n`)
-	if !terminated || !activitySectionLabel.MatchString(label) || !strings.ContainsFunc(label, unicode.IsLetter) {
+	var label string
+	switch argv[0] {
+	case "printf":
+		var terminated bool
+		if len(argv) != 2 {
+			return false
+		}
+		label, terminated = strings.CutSuffix(argv[1], `\n`)
+		if !terminated {
+			return false
+		}
+	case "echo":
+		raw, ok := echoHeading(argv)
+		if !ok {
+			return false
+		}
+		label = strings.TrimSpace(strings.ReplaceAll(raw, `\n`, "\n"))
+		if strings.ContainsAny(label, "\r\n\\") {
+			return false
+		}
+	default:
+		return false
+	}
+	if !activitySectionLabel.MatchString(label) || !strings.ContainsFunc(label, unicode.IsLetter) {
 		return false
 	}
 	for {
@@ -368,17 +412,27 @@ func sourceSectionLabel(statement, next *syntax.Stmt) bool {
 }
 
 func sourceReadSeparator(statement *syntax.Stmt) bool {
-	argv, ok := shellsyntax.PatternCall("", sourceUnwrapCommand(statement))
+	unwrapped := sourceUnwrapCommand(statement)
+	if call, ok := unwrapped.Cmd.(*syntax.CallExpr); ok && len(call.Args) == 1 && len(call.Assigns) == 0 && len(unwrapped.Redirs) == 0 &&
+		!unwrapped.Background && !unwrapped.Negated && !unwrapped.Coprocess && !unwrapped.Disown {
+		if name, literal := shellsyntax.Literal(call.Args[0]); literal && shellsyntax.CommandName(name) == "true" {
+			return true
+		}
+	}
+	argv, ok := shellsyntax.PatternCall("", unwrapped)
 	if !ok || len(argv) < 2 {
 		return false
 	}
 	heading := argv[1]
+	isEcho := false
 	switch {
-	case argv[0] == "echo" && len(argv) == 2:
-		// Escape handling differs between shells' echo builtins.
-		if strings.Contains(heading, `\`) {
+	case argv[0] == "echo":
+		raw, ok := echoHeading(argv)
+		if !ok {
 			return false
 		}
+		heading = raw
+		isEcho = true
 	case argv[0] != "printf":
 		return false
 	case len(argv) == 3 && (heading == `%s\n` || heading == `\n%s\n`):
@@ -386,13 +440,13 @@ func sourceReadSeparator(statement *syntax.Stmt) bool {
 	case len(argv) != 2 || strings.Contains(heading, "%"):
 		return false
 	}
-	// A bare title must be a blank-line-framed literal printf, with either
+	// A bare title must be a blank-line-framed literal printf or echo, with either
 	// a capitalized multi-word title or one uppercase section label,
 	// not a format with data arguments or an arbitrary output value.
-	plainTitle := argv[0] == "printf" && len(argv) == 2 && strings.HasPrefix(heading, `\n`) && strings.HasSuffix(heading, `\n`)
+	plainTitle := (isEcho || argv[0] == "printf" && len(argv) == 2) && strings.HasPrefix(heading, `\n`) && strings.HasSuffix(heading, `\n`)
 	// Literal check/evidence confirmations are display-only status markers,
 	// not arbitrary unframed prose or formats carrying values.
-	successMarker := argv[0] == "printf" && len(argv) == 2 && strings.HasSuffix(heading, `\n`) && activitySuccessMarker.MatchString(strings.TrimSuffix(heading, `\n`))
+	successMarker := (isEcho || argv[0] == "printf" && len(argv) == 2 && strings.HasSuffix(heading, `\n`)) && activitySuccessMarker.MatchString(strings.TrimSuffix(heading, `\n`))
 	heading = strings.TrimSpace(strings.ReplaceAll(heading, `\n`, "\n"))
 	if strings.ContainsAny(heading, "\r\n\\") {
 		return false

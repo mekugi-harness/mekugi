@@ -1319,6 +1319,10 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		kind = "compaction"
 	case "agentSideQuestion":
 		kind = "progress"
+	case "commandExecution":
+		if isDirectOmittedCommand(fields) {
+			return itemType
+		}
 	case "functionCallOutput":
 		if decodeJSONString(fields["namespace"]) == "context" && slices.Contains([]string{"attachments", "preload"}, decodeJSONString(fields["name"])) {
 			if len(fields["sourceReceipts"]) == 0 {
@@ -2297,6 +2301,18 @@ func applyDirectCommandStep(val *activity.Value, kind, source, fullCommand, work
 		val.DetailCode = fullCommand
 	}
 	val.Fenced = strings.Contains(val.Code, "\n")
+}
+
+func isDirectOmittedCommand(fields map[string]jsontext.Value) bool {
+	if raw := fields["display"]; len(raw) > 0 {
+		var display struct {
+			OmitFromTranscript bool `json:"omitFromTranscript"`
+		}
+		if json.Unmarshal(raw, &display) == nil {
+			return display.OmitFromTranscript
+		}
+	}
+	return false
 }
 
 func isDirectNonFileRead(source, verb string) bool {

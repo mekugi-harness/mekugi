@@ -1012,6 +1012,47 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   assert.doesNotMatch(runningHtml, /text-negative/);
   assert.doesNotMatch(runningHtml, /exit /);
 
+  assert.equal(
+    itemToEntry(
+      {
+        id: "cmd-true-probe",
+        type: "commandExecution",
+        command: "/bin/bash -lc 'true'",
+        display: { script: "true", segments: [], effectiveCwd: null, omitFromTranscript: true },
+        cwd: "/repo",
+        status: "completed",
+        exitCode: 0,
+        durationMs: 1,
+        commandActions: [],
+        aggregatedOutput: "",
+      },
+      99,
+      1,
+      "t1",
+    ),
+    undefined,
+  );
+  assert.ok(
+    itemToEntry(
+      {
+        id: "cmd-true-user",
+        type: "commandExecution",
+        source: "userShell",
+        command: "/bin/bash -lc 'true'",
+        display: { script: "true", segments: [], effectiveCwd: null },
+        cwd: "/repo",
+        status: "completed",
+        exitCode: 0,
+        durationMs: 1,
+        commandActions: [],
+        aggregatedOutput: "",
+      },
+      100,
+      1,
+      "t1",
+    ),
+  );
+
   const batch = itemToEntry(
     {
       id: "batch",
