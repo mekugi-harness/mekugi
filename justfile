@@ -203,12 +203,16 @@ test-browser: test-browser-renders
             exit 1
         fi
         runtime_dir=$(cd "$runtime_dir" && pwd -P)
-        for file in {{ native_files }} mekugi-models.json; do
-            if [ ! -s "$runtime_dir/$file" ]; then
-                printf 'Missing native runtime file in MEKUGI_NATIVE_RUNTIME_DIR (%s): %s\n' "$runtime_dir" "$file" >&2
+        for file in {{ native_files }}; do
+            if [ ! -x "$runtime_dir/$file" ] || [ ! -s "$runtime_dir/$file" ]; then
+                printf 'Missing or non-executable native runtime binary in MEKUGI_NATIVE_RUNTIME_DIR (%s): %s\n' "$runtime_dir" "$file" >&2
                 exit 1
             fi
         done
+        if [ ! -s "$runtime_dir/mekugi-models.json" ]; then
+            printf 'Missing native runtime file in MEKUGI_NATIVE_RUNTIME_DIR (%s): mekugi-models.json\n' "$runtime_dir" >&2
+            exit 1
+        fi
     else
         python3 runtime/build.py build --profile dev-small >/dev/null
         runtime_dir="$PWD/bin/native"

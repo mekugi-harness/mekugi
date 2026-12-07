@@ -395,13 +395,18 @@ exec "$FAKE_PREV_GO" "$@"
 		_ = os.Remove(buildLog)
 		_ = os.Remove(pathLog)
 		preStaged := t.TempDir()
-		files := []string{"mekugi-app-server", "codex-code-mode-host", "mekugi-models.json"}
+		binaries := []string{"mekugi-app-server", "codex-code-mode-host"}
 		if runtime.GOOS == "linux" {
-			files = append(files, "bwrap")
+			binaries = append(binaries, "bwrap")
 		}
-		for _, name := range files {
-			writeWorkspaceSource(t, filepath.Join(preStaged, name), "ok\n")
+		for _, name := range binaries {
+			p := filepath.Join(preStaged, name)
+			writeWorkspaceSource(t, p, "#!/bin/sh\n")
+			if err := os.Chmod(p, 0700); err != nil {
+				t.Fatal(err)
+			}
 		}
+		writeWorkspaceSource(t, filepath.Join(preStaged, "mekugi-models.json"), "{}\n")
 		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", preStaged)
 		output, err := exec.Command("just", "test-browser").CombinedOutput()
 		if err != nil {
@@ -432,7 +437,27 @@ exec "$FAKE_PREV_GO" "$@"
 		if err == nil {
 			t.Fatalf("expected failure for incomplete MEKUGI_NATIVE_RUNTIME_DIR:\n%s", output)
 		}
-		if !bytes.Contains(output, []byte("Missing native runtime file in MEKUGI_NATIVE_RUNTIME_DIR")) {
+		if !bytes.Contains(output, []byte("Missing or non-executable native runtime binary in MEKUGI_NATIVE_RUNTIME_DIR")) {
+			t.Fatalf("unexpected error output:\n%s", output)
+		}
+	})
+
+	t.Run("MEKUGI_NATIVE_RUNTIME_DIR fails when binary is not executable", func(t *testing.T) {
+		nonExec := t.TempDir()
+		binaries := []string{"mekugi-app-server", "codex-code-mode-host"}
+		if runtime.GOOS == "linux" {
+			binaries = append(binaries, "bwrap")
+		}
+		for _, name := range binaries {
+			writeWorkspaceSource(t, filepath.Join(nonExec, name), "#!/bin/sh\n")
+		}
+		writeWorkspaceSource(t, filepath.Join(nonExec, "mekugi-models.json"), "{}\n")
+		t.Setenv("MEKUGI_NATIVE_RUNTIME_DIR", nonExec)
+		output, err := exec.Command("just", "test-browser").CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected failure for non-executable binary in MEKUGI_NATIVE_RUNTIME_DIR:\n%s", output)
+		}
+		if !bytes.Contains(output, []byte("Missing or non-executable native runtime binary in MEKUGI_NATIVE_RUNTIME_DIR")) {
 			t.Fatalf("unexpected error output:\n%s", output)
 		}
 	})
