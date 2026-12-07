@@ -1708,6 +1708,7 @@ async fn global_scope_contains_only_allowed_items() {
         "notify",
         "parseFloat",
         "parseInt",
+        "replaceText",
         "setTimeout",
         "store",
         "stream_settled",
@@ -1773,6 +1774,109 @@ text([Object.keys(tools), ALL_TOOLS]);
         vec![FunctionCallOutputContentItem::InputText {
             text: "[[],[]]".into()
         }]
+    );
+}
+
+#[tokio::test]
+async fn replace_text_replaces_literally_and_fails_fast_on_mismatch_or_bad_args() {
+    let response = execute(
+        &InProcessCodeModeSession::new(),
+        ExecuteRequest {
+            source: r#"
+function assertEq(actual, expected, label) {
+  if (actual !== expected) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+function assertThrows(fn, code, snippet, label) {
+  try {
+    fn();
+  } catch (err) {
+    if (!(err instanceof Error)) throw new Error(`${label}: non-Error thrown`);
+    if (err.code !== code) {
+      throw new Error(`${label}: expected code ${code}, got ${err.code} (${err.message})`);
+    }
+    if (snippet && !err.message.includes(snippet)) {
+      throw new Error(`${label}: expected message containing ${JSON.stringify(snippet)}, got ${JSON.stringify(err.message)}`);
+    }
+    return;
+  }
+  throw new Error(`${label}: expected error ${code}`);
+}
+
+// Single literal replacement, including special '$' replacement sequences and deletion.
+assertEq(replaceText("a\nb\nc", "b", "$&$1$$`$'"), "a\n$&$1$$`$'\nc", "literal dollar");
+assertEq(replaceText("keep drop keep", " drop", ""), "keep keep", "delete");
+assertEq(replaceText("aaa", "aa", "b"), "ba", "non-overlapping default");
+assertEq(replaceText("aaaa", "aa", "b", { expected: 2 }), "bb", "non-overlapping expected 2");
+assertEq(replaceText("foo\nbar\nfoo", "foo", "baz", { expected: 2 }), "baz\nbar\nbaz", "two matches");
+assertEq(replaceText("mode=off", "mode=off", "mode=manual", { expected: undefined }), "mode=manual", "undefined expected defaults to 1");
+
+// Mismatch errors with exact counts and 1-based line numbers.
+assertThrows(
+  () => replaceText("alpha\nbeta", "gamma", "delta"),
+  "ERR_REPLACE_MATCH_COUNT",
+  "oldText not found (expected 1 match)",
+  "zero matches"
+);
+assertThrows(
+  () => replaceText("one\nfoo\nthree\nfoo", "foo", "bar"),
+  "ERR_REPLACE_MATCH_COUNT",
+  "expected 1 match, found 2 (lines 2, 4)",
+  "ambiguous matches"
+);
+assertThrows(
+  () => replaceText("one\nfoo\nthree", "foo", "bar", { expected: 2 }),
+  "ERR_REPLACE_MATCH_COUNT",
+  "expected 2 matches, found 1 (line 2)",
+  "fewer than expected"
+);
+assertThrows(
+  () => replaceText("x\nx\nx\nx\nx\nx", "x", "y"),
+  "ERR_REPLACE_MATCH_COUNT",
+  "expected 1 match, found 6 (lines 1, 2, 3, 4, 5, ...)",
+  "more than 5 matches truncated"
+);
+
+// Argument validation.
+assertThrows(() => replaceText(1, "a", "b"), "ERR_INVALID_ARG_TYPE", "content", "content type");
+assertThrows(() => replaceText("a", null, "b"), "ERR_INVALID_ARG_TYPE", "oldText", "oldText type");
+assertThrows(() => replaceText("a", "", "b"), "ERR_INVALID_ARG_VALUE", "oldText", "empty oldText");
+assertThrows(() => replaceText("a", "a", 2), "ERR_INVALID_ARG_TYPE", "newText", "newText type");
+assertThrows(() => replaceText("a", "a", "b", null), "ERR_INVALID_ARG_TYPE", "options", "null options");
+assertThrows(() => replaceText("a", "a", "b", []), "ERR_INVALID_ARG_TYPE", "options", "array options");
+assertThrows(() => replaceText("a", "a", "b", { all: true }), "ERR_INVALID_ARG_VALUE", "all", "unknown option");
+assertThrows(() => replaceText("a", "a", "b", { expected: "1" }), "ERR_INVALID_ARG_TYPE", "expected", "expected type");
+for (const bad of [0, -1, 1.5, NaN, Infinity]) {
+  assertThrows(() => replaceText("a", "a", "b", { expected: bad }), "ERR_OUT_OF_RANGE", "expected", `bad expected ${bad}`);
+}
+
+// Prototype mutations do not affect replaceText.
+String.prototype.indexOf = () => { throw new Error("tampered indexOf"); };
+String.prototype.slice = () => { throw new Error("tampered slice"); };
+Object.keys = () => { throw new Error("tampered keys"); };
+Array.prototype.push = () => { throw new Error("tampered push"); };
+assertEq(replaceText("hello world", "world", "mekugi", { expected: 1 }), "hello mekugi", "tamper resilient");
+
+text("ok");
+"#
+            .to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        content_items,
+        error_text: None,
+        ..
+    } = response
+    else {
+        panic!("replaceText test failed: {response:?}");
+    };
+    assert_eq!(
+        content_items,
+        vec![FunctionCallOutputContentItem::InputText { text: "ok".into() }]
     );
 }
 

@@ -47,8 +47,11 @@ git diff rust-v0.173.0 HEAD
   are skipped without reusing their IDs.
 - Stock JS cells run a
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
-  on the turn executor, subject to its permissions. External recursive
-  directory removals require automatic review even under full access.
+  on the turn executor, subject to its permissions, and expose a pure global
+  `replaceText(content, oldText, newText, { expected?: number }?)` helper for
+  fail-fast literal replacement in both live execution and Live Diff replay.
+  External recursive directory removals require automatic review even under full
+  access.
   A trailing slash on a directory symlink does not authorize deleting its
   target, including on macOS. During generation, an isolated V8 replay
   sends provisional fs hunks through `item/fileChange/patchUpdated`.

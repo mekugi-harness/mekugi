@@ -70,6 +70,8 @@ pub(super) fn install_globals(
         "\n",
         include_str!("content.js"),
         "\n",
+        include_str!("replace_text.js"),
+        "\n",
         include_str!("fs.js")
     );
     run_helpers(scope, helpers, "built-in JavaScript helpers")?;

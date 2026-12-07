@@ -307,3 +307,55 @@ fn replay_disposes_globals_and_stops_running_js_on_deadline_or_cancellation() {
     );
     assert_eq!(replay("fs.mkdir('next')").len(), 1);
 }
+
+#[test]
+fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
+    let calls = replay(
+        r#"
+        const old = await fs.readFile("baseline", "utf8");
+        await fs.writeFile("out", replaceText(old, "mode=off", "mode=manual"));
+    "#,
+    );
+    assert_eq!(
+        calls,
+        vec![
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=manual\nworkers=2\n"}),
+        ]
+    );
+
+    // Partial write with growing newText streams through import.meta.call(replaceText).
+    let partial = replay(
+        r#"
+        const old = await fs.readFile("baseline", "utf8");
+        await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "mode=ma"));
+    "#,
+    );
+    assert_eq!(
+        partial,
+        vec![
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=ma\nworkers=2\n","partial":true}),
+        ]
+    );
+
+    // Incomplete or non-matching replaceText during provisional replay stops cleanly without writing.
+    for bad in [
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=o"));"#,
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "missing", "x"));"#,
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "=", ":"));"#,
+    ] {
+        let calls = replay(&format!(
+            r#"
+            const old = await fs.readFile("baseline", "utf8");
+            try {{ {bad} }} catch {{ fs.rm("caught"); }} finally {{ fs.rm("finally"); }}
+            fs.rm("after");
+        "#
+        ));
+        assert_eq!(
+            calls,
+            vec![json!({"op":"readFile","path":"baseline"})],
+            "{bad}"
+        );
+    }
+}

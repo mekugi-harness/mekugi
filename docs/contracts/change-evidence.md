@@ -26,12 +26,22 @@ change real files and publish their observed effects.
 The global needs no import. Read text with
 `fs.readFile(path, "utf8")`, transform it in the cell, and pass the result
 to `fs.writeFile`. Use the other methods directly for filesystem entries.
-There is no `edit` helper.
+There is no `fs.edit` method; `fs` stays aligned with Node's
+`fs/promises` subset.
+
+For fail-fast literal edits, cells also expose the pure global helper
+`replaceText(content, oldText, newText, { expected?: number }?)`. It
+performs literal non-overlapping replacement (no regex or `$` replacement
+patterns), rejects empty `oldText` or invalid options, and throws
+`ERR_REPLACE_MATCH_COUNT` (reporting 1-based match line numbers) unless
+`oldText` matches `expected` times (default `1`). It runs in both live
+cells and Live Diff replay, streaming provisional writes as `newText`
+grows inside `fs.writeFile`.
 
 ```js
 const path = "settings.ini";
 const old = await fs.readFile(path, "utf8");
-await fs.writeFile(path, old.replace(/mode=.+/, "mode=manual"));
+await fs.writeFile(path, replaceText(old, "mode=off", "mode=manual"));
 ```
 
 [fs]: ../../codex-rs/code-mode-protocol/src/agent-fs.d.ts
@@ -198,12 +208,13 @@ In the example above, let `settings.ini` contain `mode=off` followed by
 `workers=2`. The source ends partway through the replacement string:
 
 ```text
-await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma
+await fs.writeFile(path, replaceText(old, "mode=off", "mode=ma
 ```
 
 That is not yet an executable JS call. For a preview, close the string and
 open delimiters with `"));` in a disposable copy of the source. The preview
-`readFile` returns the baseline. V8 evaluates the regex and returns a
+`readFile` returns the baseline. V8 evaluates `replaceText` (or any other
+built-in expression such as `old.replace(/mode=.+/, "mode=ma")`) and returns a
 **new string**. The value of `old` has not changed. The preview
 `writeFile` writes the new string to the in-memory target. Comparing
 that target with its baseline gives the first frame:
