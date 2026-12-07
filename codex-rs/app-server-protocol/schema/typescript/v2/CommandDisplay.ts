@@ -29,4 +29,9 @@ stepSubjects: Array<string | null>,
 /**
  * Structured typed operands aligned with step kinds when lossless boundaries are known.
  */
-stepDetails: Array<CommandStepDetail | null>, effectiveCwd: LegacyAppPathString | null, };
+stepDetails: Array<CommandStepDetail | null>, effectiveCwd: LegacyAppPathString | null,
+/**
+ * Whether clients should omit this command item from the transcript
+ * (for example, standalone no-op true readiness probes).
+ */
+omitFromTranscript?: boolean, };

@@ -847,6 +847,10 @@
             }
           ]
         },
+        "omitFromTranscript": {
+          "description": "Whether clients should omit this command item from the transcript (for example, standalone no-op true readiness probes).",
+          "type": "boolean"
+        },
         "script": {
           "default": "",
           "description": "Full redacted script, before splitting steps or attributing a leading cd.",
