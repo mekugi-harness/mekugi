@@ -239,7 +239,7 @@ type directNativeConnection struct {
 	sideTurnSince       time.Time
 	mainTurnStatus      sessionpresentation.Label
 	sideTurnStatus      sessionpresentation.Label
-	sideReplaceTask     string
+	sideReplaceTask     composer.Draft
 	sideModel           string
 	sideEffort          string
 	btwThread           string

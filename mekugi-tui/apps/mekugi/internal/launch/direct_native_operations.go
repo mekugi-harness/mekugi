@@ -13,17 +13,18 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionapi"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessioncontrol"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/codexbinding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/completion"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/composer"
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/prompt"
 )
@@ -44,7 +45,7 @@ func (c *directNativeConnection) Send(ctx context.Context, target sessionapi.Nat
 			}
 			err = c.openPresetMenu(ctx, seed)
 		} else {
-			err = c.handleSlashCommand(ctx, *op.Command, sessionpresentation.ComposerIntent{})
+			err = c.handleSlashCommand(ctx, composer.Draft{Text: *op.Command}, sessionpresentation.ComposerIntent{})
 		}
 	case op.Interrupt != nil:
 		err = c.handleInterrupt(ctx, *op.Interrupt)
@@ -115,15 +116,12 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, in sessiona
 	case sessionpresentation.SteerWaiting:
 		return c.steerWaiting(ctx, in.Intent.Thread)
 	}
-	hasAttachments := len(in.Draft.Images) > 0 || len(in.Draft.AnswerImages) > 0 || in.Draft.AnswerSelections != "" || in.Draft.UserSelections() != ""
+	hasAttachments := draftHasAttachments(in.Draft)
 	if text == "" && !hasAttachments {
 		return nil
 	}
 	if strings.HasPrefix(text, "/") {
-		if hasAttachments {
-			return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: "attachments are not supported with slash commands"}
-		}
-		return c.handleSlashCommand(ctx, text, in.Intent)
+		return c.handleSlashCommand(ctx, in.Draft, in.Intent)
 	}
 	if strings.HasPrefix(text, "!") {
 		if hasAttachments {
@@ -287,10 +285,23 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 	return nil
 }
 
-func (c *directNativeConnection) handleSlashCommand(ctx context.Context, raw string, intent sessionpresentation.ComposerIntent) error {
-	trimmed := strings.TrimSpace(raw)
-	verb, rest, _ := strings.Cut(trimmed, " ")
-	rest = strings.TrimSpace(rest)
+func draftHasAttachments(draft composer.Draft) bool {
+	return len(draft.Images) > 0 || len(draft.AnswerImages) > 0 || draft.AnswerSelections != "" || draft.UserSelections() != ""
+}
+
+func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft composer.Draft, intent sessionpresentation.ComposerIntent) error {
+	trimmed := draft.Trimmed()
+	verb := trimmed.Text
+	if sep := strings.IndexFunc(trimmed.Text, unicode.IsSpace); sep >= 0 {
+		verb = trimmed.Text[:sep]
+	}
+	if draftHasAttachments(draft) && verb != "/oneoff" && verb != "/btw" {
+		return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: "attachments are not supported with slash commands"}
+	}
+	restDraft := trimmed
+	restDraft.Remove(0, len(verb))
+	restDraft = restDraft.Trimmed()
+	rest := restDraft.Text
 	c.mu.Lock()
 	mainID := c.mainThread
 	if (verb != "/permissions" || rest != "") && c.isPermissionMenuLocked() {
@@ -398,9 +409,9 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, raw str
 	case "/presets":
 		return c.openPresetMenu(ctx, "")
 	case "/oneoff":
-		return c.startSide(ctx, rest)
+		return c.startSide(ctx, restDraft)
 	case "/btw":
-		return c.startBTW(ctx, rest)
+		return c.startBTW(ctx, restDraft)
 	case "/title":
 		if mainID == "" {
 			return errors.New("no active thread")
@@ -566,8 +577,9 @@ func (c *directNativeConnection) stepReasoningEffort(ctx context.Context, delta 
 	}, nil)
 }
 
-func (c *directNativeConnection) startSide(ctx context.Context, promptText string) error {
-	if promptText == "" {
+func (c *directNativeConnection) startSide(ctx context.Context, prompt composer.Draft) error {
+	prompt = prompt.Trimmed()
+	if prompt.Text == "" && !draftHasAttachments(prompt) {
 		return errors.New("provide a task for /oneoff")
 	}
 	c.mu.Lock()
@@ -578,7 +590,7 @@ func (c *directNativeConnection) startSide(ctx context.Context, promptText strin
 				{ID: 1, Name: "Cancel"},
 				{ID: 2, Name: "Replace", Danger: true},
 			})
-		c.sideReplaceTask = promptText
+		c.sideReplaceTask = prompt.Clone()
 		c.mu.Unlock()
 		return nil
 	}
@@ -609,7 +621,7 @@ func (c *directNativeConnection) startSide(ctx context.Context, promptText strin
 	c.observeThreadSkillsLocked(sideID, resp.Thread.Extra.Skills)
 	c.publishLocked()
 	c.mu.Unlock()
-	input := appserver.Input(promptText)
+	input := codexbinding.Input(prompt)
 	if spilled, _, err := attachments.SpillUserInputs(sideID, input); err == nil {
 		input = spilled
 	}
@@ -646,8 +658,9 @@ func (c *directNativeConnection) handleCloseSide(ctx context.Context) error {
 	return nil
 }
 
-func (c *directNativeConnection) startBTW(ctx context.Context, question string) error {
-	if question == "" {
+func (c *directNativeConnection) startBTW(ctx context.Context, prompt composer.Draft) error {
+	prompt = prompt.Trimmed()
+	if prompt.Text == "" && !draftHasAttachments(prompt) {
 		return errors.New("provide a question for /btw")
 	}
 	c.mu.Lock()
@@ -687,6 +700,10 @@ func (c *directNativeConnection) startBTW(ctx context.Context, question string) 
 		}
 		btwID = resp.Thread.ID
 	}
+	question := prompt.Text
+	if question == "" {
+		question = "(attachment)"
+	}
 	c.mu.Lock()
 	c.btwThread = btwID
 	c.btwMainThread = mainID
@@ -697,7 +714,7 @@ func (c *directNativeConnection) startBTW(ctx context.Context, question string) 
 	c.mu.Unlock()
 	err := c.wire.Call(ctx, "turn/start", map[string]any{
 		"threadId":     btwID,
-		"input":        appserver.Input(question),
+		"input":        codexbinding.Input(prompt),
 		"environments": []any{},
 	}, nil)
 	if err != nil {

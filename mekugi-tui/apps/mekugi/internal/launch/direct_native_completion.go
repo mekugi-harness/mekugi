@@ -536,7 +536,7 @@ func directServiceTierValue(tier string) any {
 func (c *directNativeConnection) clearMenuLocked() {
 	c.menu = nil
 	c.presetFlow = nil
-	c.sideReplaceTask = ""
+	c.sideReplaceTask = composer.Draft{}
 	c.settingsMenuThread = ""
 	c.completionTarget = conversation.EditorTarget{}
 	c.copyChoices = nil

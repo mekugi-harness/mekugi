@@ -2843,3 +2843,207 @@ func TestDirectNativeSavedDiffRefreshesOnlyOnDurableChanges(t *testing.T) {
 			catalogReads.Load() > afterDurableCatalog && countReads.Load() > afterDurableCounts
 	})
 }
+
+func TestDirectNativeSlashCommandAttachments(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "app-server.sock")
+	mock := startMockNativeAppServer(t, socket)
+	ctx := t.Context()
+	var forkSeq atomic.Int32
+	mock.mu.Lock()
+	mock.overrides["thread/fork"] = func(params jsontext.Value) any {
+		id := fmt.Sprintf("thr-fork-%d", forkSeq.Add(1))
+		return map[string]any{"thread": map[string]string{"id": id}, "model": "chosen", "reasoningEffort": "high"}
+	}
+	mock.mu.Unlock()
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, []string{"--yolo"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	sendDraft := func(draft composer.Draft) (sessionapi.NativeResult, error) {
+		return conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{
+			Composer: &sessionapi.NativeComposerInput{
+				Intent: sessionpresentation.ComposerIntent{Operation: sessionpresentation.SubmitComposer},
+				Draft:  draft,
+			},
+		})
+	}
+
+	// Non-prompt slash commands still reject selection and image attachments.
+	for _, tc := range []struct {
+		name  string
+		draft composer.Draft
+	}{
+		{
+			name: "selection on /compact",
+			draft: composer.Draft{
+				Text: "/compact [Selected output]",
+				Selections: []composer.Token{{
+					Start: 9, End: 26, Text: "line 1",
+				}},
+			},
+		},
+		{
+			name: "image on /status",
+			draft: composer.Draft{
+				Text:   "/status [Image 1]",
+				Images: []composer.Token{{Start: 8, End: 17, Path: "/tmp/shot.png"}},
+			},
+		},
+	} {
+		_, err := sendDraft(tc.draft)
+		failure, ok := errors.AsType[*sessionapi.NativeFailure](err)
+		if !ok || failure.Status != http.StatusBadRequest || failure.Reason != "attachments are not supported with slash commands" {
+			t.Fatalf("%s: got err=%v, want 400 attachments rejected", tc.name, err)
+		}
+	}
+	mock.mu.Lock()
+	if len(mock.params["thread/compact/start"]) != 0 || len(mock.params["turn/start"]) != 0 {
+		t.Fatalf("rejected slash commands should not issue RPCs: compact=%d turn/start=%d",
+			len(mock.params["thread/compact/start"]), len(mock.params["turn/start"]))
+	}
+	mock.mu.Unlock()
+
+	type textElement struct {
+		ByteRange struct {
+			Start int `json:"start"`
+			End   int `json:"end"`
+		} `json:"byteRange"`
+		Placeholder string                   `json:"placeholder"`
+	}
+	type inputPart struct {
+		Type         string        `json:"type"`
+		Text         string        `json:"text"`
+		Path         string        `json:"path"`
+		TextElements []textElement `json:"text_elements"`
+	}
+	type turnStartCall struct {
+		ThreadID string      `json:"threadId"`
+		Input    []inputPart `json:"input"`
+	}
+	decodeTurnStart := func(index int) turnStartCall {
+		t.Helper()
+		mock.mu.Lock()
+		defer mock.mu.Unlock()
+		if index >= len(mock.params["turn/start"]) {
+			t.Fatalf("missing turn/start[%d]; total=%d", index, len(mock.params["turn/start"]))
+		}
+		var call turnStartCall
+		if err := json.Unmarshal(mock.params["turn/start"][index], &call); err != nil {
+			t.Fatalf("unmarshal turn/start[%d]: %v", index, err)
+		}
+		return call
+	}
+
+	// 1. /btw forwards [Selected ...] with shifted offsets, inline image, and answer image.
+	btwText := "/btw explain [Selected output] and [Image 1]"
+	btwSelStart := strings.Index(btwText, "[Selected output]")
+	btwImgStart := strings.Index(btwText, "[Image 1]")
+	if _, err := sendDraft(composer.Draft{
+		Text:         btwText,
+		Selections:   []composer.Token{{Start: btwSelStart, End: btwSelStart + len("[Selected output]"), Text: "panic: boom"}},
+		Images:       []composer.Token{{Start: btwImgStart, End: btwImgStart + len("[Image 1]"), Path: "/tmp/btw.png"}},
+		AnswerImages: []string{"/tmp/btw-ans.png"},
+	}); err != nil {
+		t.Fatalf("/btw with attachments failed: %v", err)
+	}
+	btwCall := decodeTurnStart(0)
+	if btwCall.ThreadID != "thr-fork-1" {
+		t.Fatalf("/btw threadId = %q, want thr-fork-1", btwCall.ThreadID)
+	}
+	if len(btwCall.Input) != 4 {
+		t.Fatalf("/btw input len = %d, want 4: %+v", len(btwCall.Input), btwCall.Input)
+	}
+	if btwCall.Input[0].Type != "text" || btwCall.Input[0].Text != "explain [Selected output] and " {
+		t.Fatalf("/btw text part = %+v", btwCall.Input[0])
+	}
+	if len(btwCall.Input[0].TextElements) != 1 ||
+		btwCall.Input[0].TextElements[0].Placeholder != "[Selected output]" ||
+		btwCall.Input[0].Text[btwCall.Input[0].TextElements[0].ByteRange.Start:btwCall.Input[0].TextElements[0].ByteRange.End] != "[Selected output]" {
+		t.Fatalf("/btw text_elements range misaligned: %+v", btwCall.Input[0])
+	}
+	if btwCall.Input[1].Type != "localImage" || btwCall.Input[1].Path != "/tmp/btw.png" {
+		t.Fatalf("/btw inline image = %+v", btwCall.Input[1])
+	}
+	if btwCall.Input[2].Type != "localImage" || btwCall.Input[2].Path != "/tmp/btw-ans.png" {
+		t.Fatalf("/btw answer image = %+v", btwCall.Input[2])
+	}
+	if btwCall.Input[3].Type != "text" || !strings.Contains(btwCall.Input[3].Text, "User selections:") || !strings.Contains(btwCall.Input[3].Text, "panic: boom") {
+		t.Fatalf("/btw selections part = %+v", btwCall.Input[3])
+	}
+
+	// 2. /oneoff forwards [Selected ...] and image attachments.
+	oneoffText := "/oneoff inspect [Selected diff] [Image 1]"
+	oneoffSelStart := strings.Index(oneoffText, "[Selected diff]")
+	oneoffImgStart := strings.Index(oneoffText, "[Image 1]")
+	if _, err := sendDraft(composer.Draft{
+		Text:       oneoffText,
+		Selections: []composer.Token{{Start: oneoffSelStart, End: oneoffSelStart + len("[Selected diff]"), Text: "+added line"}},
+		Images:     []composer.Token{{Start: oneoffImgStart, End: oneoffImgStart + len("[Image 1]"), Path: "/tmp/oneoff.png"}},
+	}); err != nil {
+		t.Fatalf("/oneoff with attachments failed: %v", err)
+	}
+	oneoffCall := decodeTurnStart(1)
+	if oneoffCall.ThreadID != "thr-fork-2" {
+		t.Fatalf("/oneoff threadId = %q, want thr-fork-2", oneoffCall.ThreadID)
+	}
+	if len(oneoffCall.Input) != 3 {
+		t.Fatalf("/oneoff input len = %d, want 3: %+v", len(oneoffCall.Input), oneoffCall.Input)
+	}
+	if oneoffCall.Input[0].Type != "text" || oneoffCall.Input[0].Text != "inspect [Selected diff] " {
+		t.Fatalf("/oneoff text part = %+v", oneoffCall.Input[0])
+	}
+	if len(oneoffCall.Input[0].TextElements) != 1 ||
+		oneoffCall.Input[0].Text[oneoffCall.Input[0].TextElements[0].ByteRange.Start:oneoffCall.Input[0].TextElements[0].ByteRange.End] != "[Selected diff]" {
+		t.Fatalf("/oneoff text_elements range misaligned: %+v", oneoffCall.Input[0])
+	}
+	if oneoffCall.Input[1].Type != "localImage" || oneoffCall.Input[1].Path != "/tmp/oneoff.png" {
+		t.Fatalf("/oneoff image part = %+v", oneoffCall.Input[1])
+	}
+	if oneoffCall.Input[2].Type != "text" || !strings.Contains(oneoffCall.Input[2].Text, "+added line") {
+		t.Fatalf("/oneoff selections part = %+v", oneoffCall.Input[2])
+	}
+
+	// 3. /oneoff replacement preserves [Selected ...] and image attachments across MenuSideReplace.
+	replaceText := "/oneoff replace with [Selected snippet] [Image 1]"
+	replaceSelStart := strings.Index(replaceText, "[Selected snippet]")
+	replaceImgStart := strings.Index(replaceText, "[Image 1]")
+	res, err := sendDraft(composer.Draft{
+		Text:       replaceText,
+		Selections: []composer.Token{{Start: replaceSelStart, End: replaceSelStart + len("[Selected snippet]"), Text: "replacement body"}},
+		Images:     []composer.Token{{Start: replaceImgStart, End: replaceImgStart + len("[Image 1]"), Path: "/tmp/replace.png"}},
+	})
+	if err != nil {
+		t.Fatalf("/oneoff replacement with attachments failed: %v", err)
+	}
+	menu := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Version.Revision >= res.Version.Revision &&
+			ev.Frame.View.Menu != nil && ev.Frame.View.Menu.Kind == sessionpresentation.MenuSideReplace
+	}).Frame.View.Menu
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Menu: &sessionpresentation.MenuAction{
+		Menu: menu.ID, Kind: sessionpresentation.MenuAccept, Choice: menu.Choices[1].Identity(),
+	}}); err != nil {
+		t.Fatalf("confirm /oneoff replacement failed: %v", err)
+	}
+	replaceCall := decodeTurnStart(2)
+	if replaceCall.ThreadID != "thr-fork-3" {
+		t.Fatalf("/oneoff replacement threadId = %q, want thr-fork-3", replaceCall.ThreadID)
+	}
+	if len(replaceCall.Input) != 3 {
+		t.Fatalf("/oneoff replacement input len = %d, want 3: %+v", len(replaceCall.Input), replaceCall.Input)
+	}
+	if replaceCall.Input[0].Type != "text" || replaceCall.Input[0].Text != "replace with [Selected snippet] " {
+		t.Fatalf("/oneoff replacement text part = %+v", replaceCall.Input[0])
+	}
+	if len(replaceCall.Input[0].TextElements) != 1 ||
+		replaceCall.Input[0].Text[replaceCall.Input[0].TextElements[0].ByteRange.Start:replaceCall.Input[0].TextElements[0].ByteRange.End] != "[Selected snippet]" {
+		t.Fatalf("/oneoff replacement text_elements range misaligned: %+v", replaceCall.Input[0])
+	}
+	if replaceCall.Input[1].Type != "localImage" || replaceCall.Input[1].Path != "/tmp/replace.png" {
+		t.Fatalf("/oneoff replacement image part = %+v", replaceCall.Input[1])
+	}
+	if replaceCall.Input[2].Type != "text" || !strings.Contains(replaceCall.Input[2].Text, "replacement body") {
+		t.Fatalf("/oneoff replacement selections part = %+v", replaceCall.Input[2])
+	}
+}
