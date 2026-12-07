@@ -535,20 +535,22 @@ fn unwrap_command_wrappers(mut argv: &[String]) -> Option<&[String]> {
                         idx += 1;
                         break;
                     }
-                    if matches!(arg, "-C" | "--chdir" | "-S" | "--split-string")
-                        || arg.starts_with("--chdir=")
-                        || arg.starts_with("-C")
-                        || arg.starts_with("--split-string=")
-                    {
-                        return Some(argv);
-                    }
                     if matches!(arg, "-u" | "--unset") {
                         idx += 2;
                         continue;
                     }
-                    if arg.starts_with('-') {
+                    if arg.starts_with("--unset=")
+                        || matches!(arg, "--ignore-environment" | "--null" | "--debug")
+                        || arg.strip_prefix('-').is_some_and(|flags| {
+                            !flags.is_empty()
+                                && flags.chars().all(|ch| matches!(ch, 'i' | '0' | 'v'))
+                        })
+                    {
                         idx += 1;
                         continue;
+                    }
+                    if arg.starts_with('-') {
+                        return Some(argv);
                     }
                     if arg.contains('=') && !arg.starts_with('=') {
                         idx += 1;

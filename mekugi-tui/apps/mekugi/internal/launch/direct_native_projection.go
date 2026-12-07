@@ -2337,11 +2337,13 @@ func isDirectNonFileRead(source, verb string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	if verb == "Inspect" && len(fields) >= 2 && fields[0] == "command" && fields[1] == "-v" {
-		return true
-	}
-	if verb == "Read" && filepath.Base(fields[0]) == "msymbol" {
-		return true
+	for i, field := range fields {
+		if verb == "Inspect" && field == "command" && i+1 < len(fields) && fields[i+1] == "-v" {
+			return true
+		}
+		if verb == "Read" && filepath.Base(field) == "msymbol" {
+			return true
+		}
 	}
 	return false
 }
