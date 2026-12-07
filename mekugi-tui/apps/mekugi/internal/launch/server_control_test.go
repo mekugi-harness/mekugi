@@ -248,12 +248,8 @@ type lifecycleHarness struct {
 
 func newLifecycleHarness(t *testing.T, withSiblingHost bool) *lifecycleHarness {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "mekugi-srv-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-
+	// The rendezvous socket lives in dir; keep it within the sun_path limit.
+	dir := shortTempDir(t)
 	binDir := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		t.Fatal(err)
