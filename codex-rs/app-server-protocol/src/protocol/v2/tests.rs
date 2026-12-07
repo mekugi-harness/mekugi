@@ -3476,6 +3476,19 @@ fn command_display_classifies_authored_steps_without_assigning_execution_results
         ("find . -name '*.rs' 2>/dev/null", CommandStepKind::Search),
         ("find . -name '*.tmp' -delete", CommandStepKind::Run),
         ("cat a.txt > b.txt", CommandStepKind::Run),
+        ("mrun -n 20 rg needle src/", CommandStepKind::Search),
+        ("timeout 10s sed -n '1,9p' file.go", CommandStepKind::Read),
+        ("env FOO=1 cat src/main.rs", CommandStepKind::Read),
+        ("env -C sub cat src/main.rs", CommandStepKind::Run),
+        ("env -iCsub cat README.md", CommandStepKind::Run),
+        ("env -S'cat README.md'", CommandStepKind::Run),
+        ("env -i FOO=1 cat src/main.rs", CommandStepKind::Read),
+        ("env - cat src/main.rs", CommandStepKind::Read),
+        ("env -uFOO cat src/main.rs", CommandStepKind::Read),
+        (
+            "timeout 30s env FOO=1 mrun rg --files src/",
+            CommandStepKind::List,
+        ),
     ] {
         let argv = ["bash", "-lc", script].map(str::to_owned);
         let display = command_display(&argv, None, None, "").expect("command display");
@@ -3595,6 +3608,7 @@ fn command_display_strips_decorative_echo_and_printf_separators() {
             r#"echo "=== A ==="; echo "=== B ===""#,
             vec![r#"echo "=== A ===""#, r#"echo "=== B ===""#],
         ),
+        ("# check\necho \"=== READ ===\"\ncat a.rs", vec!["cat a.rs"]),
         (
             r#"echo "User info"; printf '%s\n' "$USER""#,
             vec![r#"echo "User info""#, r#"printf '%s\n' "$USER""#],

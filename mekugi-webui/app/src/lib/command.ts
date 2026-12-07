@@ -76,8 +76,8 @@ export function commandFileCandidate(
 
 function isNonFileReadSegment(segment: string, verb: string): boolean {
   if (verb === "Skill") return true;
-  if (verb === "Inspect" && /^\s*command\s+-v\b/.test(segment)) return true;
-  if (verb === "Read" && /^\s*(?:\S+\/)?msymbol\b/.test(segment)) return true;
+  if (verb === "Inspect" && /(?:^|\s)command\s+-v\b/.test(segment)) return true;
+  if (verb === "Read" && /(?:^|\s)(?:\S+\/)?msymbol\b/.test(segment)) return true;
   return false;
 }
 

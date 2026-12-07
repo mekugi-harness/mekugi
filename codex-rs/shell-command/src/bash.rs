@@ -247,9 +247,9 @@ pub fn display_steps(script: &str) -> Option<(Vec<&str>, Option<String>)> {
             for index in (0..node.child_count()).rev() {
                 let child = node.child(index)?;
                 match child.kind() {
-                    "&&" | ";" | "\n" => {}
+                    "&&" | ";" | "\n" | "comment" => {}
                     "||" => has_or = true,
-                    "&" | "comment" => return None,
+                    "&" => return None,
                     _ if child.is_named() => pending.push(child),
                     _ => return None,
                 }

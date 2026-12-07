@@ -274,7 +274,10 @@ fn echo_heading_text(args: &[String]) -> Option<String> {
 fn is_noop_true_step(step: &str) -> bool {
     literal_command_words(step)
         .as_deref()
-        .is_some_and(|words| matches!(words, [cmd] if cmd == "true"))
+        .and_then(unwrap_command_wrappers)
+        .is_some_and(|words| {
+            matches!(words, [cmd] if Path::new(cmd).file_name().and_then(|n| n.to_str()) == Some("true"))
+        })
 }
 
 fn is_clean_probe_outcome(exit: Option<i32>, output: &str) -> bool {
@@ -292,6 +295,9 @@ fn is_noop_true_script(script: &str, exit: Option<i32>, output: &str) -> bool {
 
 fn is_decorative_separator_step(step: &str) -> bool {
     let Some(argv) = literal_command_words(step) else {
+        return false;
+    };
+    let Some(argv) = unwrap_command_wrappers(&argv) else {
         return false;
     };
     let Some((program, args)) = argv.split_first() else {
@@ -347,6 +353,9 @@ fn is_decorative_section_label_step(step: &str, next: Option<&str>) -> bool {
         return false;
     };
     let Some(argv) = literal_command_words(step) else {
+        return false;
+    };
+    let Some(argv) = unwrap_command_wrappers(&argv) else {
         return false;
     };
     let Some((program, args)) = argv.split_first() else {
@@ -463,10 +472,109 @@ fn skill_names_from_paths(paths: &[String]) -> Option<Vec<String>> {
         .collect()
 }
 
+// Unwraps transparent execution wrappers (mrun, timeout, env) so wrapped
+// commands receive the same semantic classification as direct invocations.
+fn unwrap_command_wrappers(mut argv: &[String]) -> Option<&[String]> {
+    loop {
+        let (program, args) = argv.split_first()?;
+        let name = Path::new(program).file_name()?.to_str()?;
+        match name {
+            "mrun" => {
+                let mut idx = 0;
+                while idx < args.len() {
+                    let arg = args[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-n" | "--max-lines" | "--max-tokens" | "-t") {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if idx >= args.len() {
+                    return Some(argv);
+                }
+                argv = &args[idx..];
+            }
+            "timeout" => {
+                let mut idx = 0;
+                while idx < args.len() {
+                    let arg = args[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-k" | "--kill-after" | "-s" | "--signal") {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                // Skip the required duration operand before the wrapped command.
+                idx += 1;
+                if idx >= args.len() {
+                    return Some(argv);
+                }
+                argv = &args[idx..];
+            }
+            "env" => {
+                let mut idx = 0;
+                while idx < args.len() {
+                    let arg = args[idx].as_str();
+                    if arg == "--" {
+                        idx += 1;
+                        break;
+                    }
+                    if matches!(arg, "-u" | "--unset") {
+                        idx += 2;
+                        continue;
+                    }
+                    if arg == "-"
+                        || (arg.starts_with("-u") && arg.len() > 2)
+                        || arg.starts_with("--unset=")
+                        || matches!(arg, "--ignore-environment" | "--null" | "--debug")
+                        || arg.strip_prefix('-').is_some_and(|flags| {
+                            !flags.is_empty()
+                                && flags.chars().all(|ch| matches!(ch, 'i' | '0' | 'v'))
+                        })
+                    {
+                        idx += 1;
+                        continue;
+                    }
+                    if arg.starts_with('-') {
+                        return Some(argv);
+                    }
+                    if arg.contains('=') && !arg.starts_with('=') {
+                        idx += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if idx >= args.len() {
+                    return Some(argv);
+                }
+                argv = &args[idx..];
+            }
+            _ => return Some(argv),
+        }
+    }
+}
+
 // Keep Mekugi presentation labels out of stock command parsing and approvals.
 fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
     use CommandStepKind::*;
 
+    let argv = unwrap_command_wrappers(argv)?;
     let (program, args) = argv.split_first()?;
     let program = Path::new(program).file_name()?.to_str()?;
     match (program, args) {

@@ -3,11 +3,9 @@ package presentation
 // Source: apps/mekugi/internal/router/subagent_tool_display_shell.go:112:280,313:504,539:592@0a356401.
 
 import (
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	markdownsyntax "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/markdownsyntax"
 
@@ -98,18 +96,11 @@ func ClassifyShell(script, cwd string) (string, bool) {
 			if index+1 < len(program.Stmts) {
 				next = program.Stmts[index+1]
 			}
-			separators := sourceHeadingSpans(statement, next)
-			if !hasSetup {
-				for _, span := range separators {
-					source.WriteString(script[offset:span[0]])
-					offset = span[1]
-				}
-			}
 			if display, ok := sourceStatement(script, statement, cwd, next); ok {
 				for _, paragraph := range activitymodel.Paragraphs(display) {
 					timeouts = append(timeouts, activitymodel.ParseOperation(paragraph).Timeouts...)
 				}
-				if !hasSetup && len(separators) == 0 && display == "" {
+				if !hasSetup && display == "" {
 					source.WriteString(script[offset:int(statement.Pos().Offset())])
 					offset = int(statement.End().Offset())
 				}
@@ -122,9 +113,8 @@ func ClassifyShell(script, cwd string) (string, bool) {
 		return activitymodel.AddTimeouts("Run\n"+markdownsyntax.SourceFence("bash", strings.Trim(source.String(), "\r\n")), timeouts), true
 	}
 	type statementDisplay struct {
-		display   string
-		ok        bool
-		separator bool
+		display string
+		ok      bool
 	}
 	statements := make([]statementDisplay, len(program.Stmts))
 	for index, statement := range program.Stmts {
@@ -133,21 +123,14 @@ func ClassifyShell(script, cwd string) (string, bool) {
 			next = program.Stmts[index+1]
 		}
 		statements[index].display, statements[index].ok = sourceStatement(script, statement, cwd, next)
-		statements[index].separator = sourceReadSeparator(statement)
 	}
 	var displays []string
-	classified, heading, operation := false, false, false
+	classified := false
 	for _, result := range statements {
 		classified = classified || result.ok
-		heading = heading || result.separator
-		operation = operation || !result.separator
 	}
-	classified = classified || heading && operation
 	for index, statement := range program.Stmts {
 		result := statements[index]
-		if result.separator && classified {
-			continue
-		}
 		display, ok := result.display, result.ok
 		if ok {
 			classified = true
@@ -244,59 +227,6 @@ func sourceWithoutMRun(script string, program *syntax.File) string {
 	return script
 }
 
-// Remove headings and their adjacent && operator without reprinting heredoc
-// bodies or changing the source of the operations they introduce.
-func sourceHeadingSpans(statement, next *syntax.Stmt) [][2]int {
-	if sourceReadSeparator(statement) || sourceSectionLabel(statement, next) {
-		return [][2]int{{int(statement.Pos().Offset()), int(statement.End().Offset())}}
-	}
-	var leaves []*syntax.Stmt
-	var operators []int
-	var flatten func(*syntax.Stmt)
-	flatten = func(stmt *syntax.Stmt) {
-		if binary, ok := stmt.Cmd.(*syntax.BinaryCmd); ok && binary.Op == syntax.AndStmt && len(stmt.Redirs) == 0 &&
-			!stmt.Background && !stmt.Negated && !stmt.Coprocess && !stmt.Disown {
-			flatten(binary.X)
-			operators = append(operators, int(binary.OpPos.Offset()))
-			flatten(binary.Y)
-			return
-		}
-		leaves = append(leaves, stmt)
-	}
-	flatten(statement)
-	if len(leaves) < 2 {
-		return nil
-	}
-	removed := make([]bool, len(leaves))
-	for i := range leaves {
-		following := next
-		if i+1 < len(leaves) {
-			following = leaves[i+1]
-		}
-		removed[i] = sourceReadSeparator(leaves[i]) || sourceSectionLabel(leaves[i], following)
-	}
-	var spans [][2]int
-	for i := 0; i < len(leaves); {
-		if !removed[i] {
-			i++
-			continue
-		}
-		end := i + 1
-		for end < len(leaves) && removed[end] {
-			end++
-		}
-		if end < len(leaves) {
-			spans = append(spans, [2]int{int(leaves[i].Pos().Offset()), int(leaves[end].Pos().Offset())})
-		} else if i > 0 {
-			spans = append(spans, [2]int{operators[i-1], int(leaves[end-1].End().Offset())})
-		} else {
-			return [][2]int{{int(statement.Pos().Offset()), int(statement.End().Offset())}}
-		}
-		i = end
-	}
-	return spans
-}
-
 // Heredoc bodies are deferred past Stmt.End(), sometimes past a sibling on
 // the same line. Print the owning AST instead of slicing off or borrowing bodies.
 func sourceStatementSource(script string, statement *syntax.Stmt) string {
@@ -315,12 +245,6 @@ func sourceStatementDisplayEnd(script string, statement *syntax.Stmt) int {
 	return end
 }
 
-// Literal section headings alongside other operations are decoration.
-// Keep dynamic output, redirections, and headings-only scripts visible.
-var activityPlainHeading = regexp.MustCompile(`^([A-Z][A-Za-z/-]*( [A-Za-z][A-Za-z/-]*)+|[A-Z][A-Z/-]+)$`)
-var activitySuccessMarker = regexp.MustCompile(`^[A-Z][A-Za-z/-]*( [A-Za-z][A-Za-z/-]*)* (checks passed|evidence remains available)\.$`)
-var activitySectionLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9/-]*( [A-Za-z0-9][A-Za-z0-9/-]*)+$`)
-
 func sourceUnwrapCommand(statement *syntax.Stmt) *syntax.Stmt {
 	for {
 		inner := shellsyntax.UnwrapMRun(shellsyntax.UnwrapEnv(shellsyntax.UnwrapTimeout(statement)))
@@ -331,144 +255,10 @@ func sourceUnwrapCommand(statement *syntax.Stmt) *syntax.Stmt {
 	}
 }
 
-// Unframed labels need an immediate non-print command to introduce. Trailing
-// literal output or a print-only successor does not establish a section heading.
-func echoHeading(argv []string) (string, bool) {
-	if len(argv) < 2 || argv[0] != "echo" {
-		return "", false
-	}
-	rest := argv[1:]
-	for len(rest) > 0 {
-		if rest[0] == "--" {
-			rest = rest[1:]
-			break
-		}
-		if len(rest[0]) > 1 && rest[0][0] == '-' && strings.Trim(rest[0][1:], "eEn") == "" {
-			rest = rest[1:]
-			continue
-		}
-		break
-	}
-	if len(rest) == 0 {
-		return "", false
-	}
-	return strings.Join(rest, " "), true
-}
-
-func sourceSectionLabel(statement, next *syntax.Stmt) bool {
-	if next == nil {
-		return false
-	}
-	argv, ok := shellsyntax.PatternCall("", sourceUnwrapCommand(statement))
-	if !ok || len(argv) < 2 {
-		return false
-	}
-	var label string
-	switch argv[0] {
-	case "printf":
-		var terminated bool
-		if len(argv) != 2 {
-			return false
-		}
-		label, terminated = strings.CutSuffix(argv[1], `\n`)
-		if !terminated {
-			return false
-		}
-	case "echo":
-		raw, ok := echoHeading(argv)
-		if !ok {
-			return false
-		}
-		label = strings.TrimSpace(strings.ReplaceAll(raw, `\n`, "\n"))
-		if strings.ContainsAny(label, "\r\n\\") {
-			return false
-		}
-	default:
-		return false
-	}
-	if !activitySectionLabel.MatchString(label) || !strings.ContainsFunc(label, unicode.IsLetter) {
-		return false
-	}
-	for {
-		next = sourceUnwrapCommand(next)
-		if binary, ok := next.Cmd.(*syntax.BinaryCmd); ok && (binary.Op == syntax.AndStmt || binary.Op == syntax.Pipe || binary.Op == syntax.PipeAll) && len(next.Redirs) == 0 &&
-			!next.Background && !next.Negated && !next.Coprocess && !next.Disown {
-			next = binary.X
-			continue
-		}
-		break
-	}
-	call, ok := next.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 {
-		return false
-	}
-	index, _ := shellsyntax.ExecutableWord(call.Args)
-	if index < 0 {
-		return false
-	}
-	name, literal := shellsyntax.Literal(call.Args[index])
-	name = shellsyntax.CommandName(name)
-	return literal && name != "printf" && name != "echo" && name != "mrun"
-}
-
-func sourceReadSeparator(statement *syntax.Stmt) bool {
-	unwrapped := sourceUnwrapCommand(statement)
-	if call, ok := unwrapped.Cmd.(*syntax.CallExpr); ok && len(call.Args) == 1 && len(call.Assigns) == 0 && len(unwrapped.Redirs) == 0 &&
-		!unwrapped.Background && !unwrapped.Negated && !unwrapped.Coprocess && !unwrapped.Disown {
-		if name, literal := shellsyntax.Literal(call.Args[0]); literal && shellsyntax.CommandName(name) == "true" {
-			return true
-		}
-	}
-	argv, ok := shellsyntax.PatternCall("", unwrapped)
-	if !ok || len(argv) < 2 {
-		return false
-	}
-	heading := argv[1]
-	isEcho := false
-	switch {
-	case argv[0] == "echo":
-		raw, ok := echoHeading(argv)
-		if !ok {
-			return false
-		}
-		heading = raw
-		isEcho = true
-	case argv[0] != "printf":
-		return false
-	case len(argv) == 3 && (heading == `%s\n` || heading == `\n%s\n`):
-		heading = argv[2]
-	case len(argv) != 2 || strings.Contains(heading, "%"):
-		return false
-	}
-	// A bare title must be a blank-line-framed literal printf or echo, with either
-	// a capitalized multi-word title or one uppercase section label,
-	// not a format with data arguments or an arbitrary output value.
-	plainTitle := (isEcho || argv[0] == "printf" && len(argv) == 2) && strings.HasPrefix(heading, `\n`) && strings.HasSuffix(heading, `\n`)
-	// Literal check/evidence confirmations are display-only status markers,
-	// not arbitrary unframed prose or formats carrying values.
-	successMarker := (isEcho || argv[0] == "printf" && len(argv) == 2 && strings.HasSuffix(heading, `\n`)) && activitySuccessMarker.MatchString(strings.TrimSuffix(heading, `\n`))
-	heading = strings.TrimSpace(strings.ReplaceAll(heading, `\n`, "\n"))
-	if strings.ContainsAny(heading, "\r\n\\") {
-		return false
-	}
-	for _, border := range []string{"---", "===", "###"} {
-		if strings.HasPrefix(heading, border) && strings.HasSuffix(heading, border) {
-			return true
-		}
-	}
-	if successMarker || plainTitle && activityPlainHeading.MatchString(heading) {
-		return true
-	}
-	return strings.HasSuffix(heading, ":") && strings.TrimSpace(strings.TrimSuffix(heading, ":")) != ""
-}
-
 // Recognize only transparent search bounds and executable lookups. Keep their
 // complete source, including redirections and guards, rather than implying that
 // a pipeline's stages are independent operations.
 func sourceStatement(script string, statement *syntax.Stmt, cwd string, next *syntax.Stmt) (result string, recognized bool) {
-	if sourceSectionLabel(statement, next) {
-		return "", true
-	}
 	original := statement
 	timeouts := sourceTimeouts(statement)
 	if binary, ok := statement.Cmd.(*syntax.BinaryCmd); ok && binary.Op == syntax.Pipe {
@@ -530,11 +320,11 @@ func sourceStatement(script string, statement *syntax.Stmt, cwd string, next *sy
 		if binary.Op == syntax.AndStmt && len(statement.Redirs) == 0 {
 			left, leftOK := sourceStatement(script, binary.X, cwd, binary.Y)
 			right, rightOK := sourceStatement(script, binary.Y, cwd, next)
-			if leftOK || rightOK || sourceReadSeparator(binary.X) != sourceReadSeparator(binary.Y) {
-				if !leftOK && !sourceReadSeparator(binary.X) {
+			if leftOK || rightOK {
+				if !leftOK {
 					left = RunSource(sourceStatementSource(script, binary.X))
 				}
-				if !rightOK && !sourceReadSeparator(binary.Y) {
+				if !rightOK {
 					right = RunSource(sourceStatementSource(script, binary.Y))
 				}
 				return strings.Trim(strings.Join([]string{left, right}, "\n\n"), "\n"), true
