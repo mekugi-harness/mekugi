@@ -49,7 +49,9 @@ git diff rust-v0.173.0 HEAD
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
   on the turn executor, subject to its permissions, and expose a pure global
   `replaceText(content, oldText, newText, { expected?: number }?)` helper for
-  fail-fast literal replacement in both live execution and Live Diff replay.
+  literal replacement in both live execution and Live Diff replay, recording
+  mismatches or invalid edit arguments without throwing so remaining edits in
+  the cell still run.
   External recursive directory removals require automatic review even under full
   access.
   A trailing slash on a directory symlink does not authorize deleting its

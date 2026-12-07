@@ -29,14 +29,18 @@ to `fs.writeFile`. Use the other methods directly for filesystem entries.
 There is no `fs.edit` method; `fs` stays aligned with Node's
 `fs/promises` subset.
 
-For fail-fast literal edits, cells also expose the pure global helper
+For literal edits, cells also expose the pure global helper
 `replaceText(content, oldText, newText, { expected?: number }?)`. It
 performs literal non-overlapping replacement (no regex or `$` replacement
-patterns), rejects empty `oldText` or invalid options, and throws
-`ERR_REPLACE_MATCH_COUNT` (reporting 1-based match line numbers) unless
-`oldText` matches `expected` times (default `1`). It runs in both live
-cells and Live Diff replay, streaming provisional writes as `newText`
-grows inside `fs.writeFile`.
+patterns). In live cells, only a non-string `content` throws `TypeError`;
+unless `oldText` matches `expected` times (default `1`) or if `oldText`,
+`newText`, or `options` is invalid, it records a cell error (with a bounded
+`oldText` preview and 1-based match line numbers when `count > 0`) and returns
+`content` unchanged so remaining edits still run and all failed edits report
+together at cell completion. It runs in both live cells and Live Diff replay,
+streaming provisional writes as `newText` grows inside `fs.writeFile`; replay
+stops cleanly on unfinished invalid arguments and passes through unchanged on
+completed non-matching calls.
 
 ```js
 const path = "settings.ini";

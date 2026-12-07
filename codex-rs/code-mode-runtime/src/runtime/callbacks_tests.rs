@@ -125,6 +125,8 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
             tool_call_id: "cell".to_string(),
             runtime_command_tx,
             exit_requested: false,
+            deferred_errors: Vec::new(),
+            omitted_deferred_errors: 0,
         });
 
         let marker = v8::Function::new(scope, mark_exit_requested).expect("exit marker");

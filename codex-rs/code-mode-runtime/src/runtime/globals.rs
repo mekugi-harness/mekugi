@@ -8,6 +8,7 @@ use super::callbacks::generated_image_callback;
 use super::callbacks::image_callback;
 use super::callbacks::load_callback;
 use super::callbacks::notify_callback;
+use super::callbacks::replace_text_error_callback;
 use super::callbacks::set_timeout_callback;
 use super::callbacks::store_callback;
 use super::callbacks::text_callback;
@@ -65,6 +66,10 @@ pub(super) fn install_globals(
     let fs = v8::Function::new(scope, tool_callback)
         .ok_or_else(|| "failed to create fs callback".to_string())?;
     set_global(scope, global, "fs", fs.into())?;
+    // replace_text.js captures and replaces this callback before any cell code runs.
+    let replace_text_error = v8::Function::new(scope, replace_text_error_callback)
+        .ok_or_else(|| "failed to create replaceText error callback".to_string())?;
+    set_global(scope, global, "replaceText", replace_text_error.into())?;
     let helpers = concat!(
         include_str!("settled.js"),
         "\n",

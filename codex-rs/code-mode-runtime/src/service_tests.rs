@@ -1778,8 +1778,8 @@ text([Object.keys(tools), ALL_TOOLS]);
 }
 
 #[tokio::test]
-async fn replace_text_replaces_literally_and_fails_fast_on_mismatch_or_bad_args() {
-    let response = execute(
+async fn replace_text_replaces_literally_and_continues_on_errors() {
+    let valid_response = execute(
         &InProcessCodeModeSession::new(),
         ExecuteRequest {
             source: r#"
@@ -1787,21 +1787,6 @@ function assertEq(actual, expected, label) {
   if (actual !== expected) {
     throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
-}
-function assertThrows(fn, code, snippet, label) {
-  try {
-    fn();
-  } catch (err) {
-    if (!(err instanceof Error)) throw new Error(`${label}: non-Error thrown`);
-    if (err.code !== code) {
-      throw new Error(`${label}: expected code ${code}, got ${err.code} (${err.message})`);
-    }
-    if (snippet && !err.message.includes(snippet)) {
-      throw new Error(`${label}: expected message containing ${JSON.stringify(snippet)}, got ${JSON.stringify(err.message)}`);
-    }
-    return;
-  }
-  throw new Error(`${label}: expected error ${code}`);
 }
 
 // Single literal replacement, including special '$' replacement sequences and deletion.
@@ -1812,53 +1797,82 @@ assertEq(replaceText("aaaa", "aa", "b", { expected: 2 }), "bb", "non-overlapping
 assertEq(replaceText("foo\nbar\nfoo", "foo", "baz", { expected: 2 }), "baz\nbar\nbaz", "two matches");
 assertEq(replaceText("mode=off", "mode=off", "mode=manual", { expected: undefined }), "mode=manual", "undefined expected defaults to 1");
 
-// Mismatch errors with exact counts and 1-based line numbers.
-assertThrows(
-  () => replaceText("alpha\nbeta", "gamma", "delta"),
-  "ERR_REPLACE_MATCH_COUNT",
-  "oldText not found (expected 1 match)",
-  "zero matches"
-);
-assertThrows(
-  () => replaceText("one\nfoo\nthree\nfoo", "foo", "bar"),
-  "ERR_REPLACE_MATCH_COUNT",
-  "expected 1 match, found 2 (lines 2, 4)",
-  "ambiguous matches"
-);
-assertThrows(
-  () => replaceText("one\nfoo\nthree", "foo", "bar", { expected: 2 }),
-  "ERR_REPLACE_MATCH_COUNT",
-  "expected 2 matches, found 1 (line 2)",
-  "fewer than expected"
-);
-assertThrows(
-  () => replaceText("x\nx\nx\nx\nx\nx", "x", "y"),
-  "ERR_REPLACE_MATCH_COUNT",
-  "expected 1 match, found 6 (lines 1, 2, 3, 4, 5, ...)",
-  "more than 5 matches truncated"
-);
-
-// Argument validation.
-assertThrows(() => replaceText(1, "a", "b"), "ERR_INVALID_ARG_TYPE", "content", "content type");
-assertThrows(() => replaceText("a", null, "b"), "ERR_INVALID_ARG_TYPE", "oldText", "oldText type");
-assertThrows(() => replaceText("a", "", "b"), "ERR_INVALID_ARG_VALUE", "oldText", "empty oldText");
-assertThrows(() => replaceText("a", "a", 2), "ERR_INVALID_ARG_TYPE", "newText", "newText type");
-assertThrows(() => replaceText("a", "a", "b", null), "ERR_INVALID_ARG_TYPE", "options", "null options");
-assertThrows(() => replaceText("a", "a", "b", []), "ERR_INVALID_ARG_TYPE", "options", "array options");
-assertThrows(() => replaceText("a", "a", "b", { all: true }), "ERR_INVALID_ARG_VALUE", "all", "unknown option");
-assertThrows(() => replaceText("a", "a", "b", { expected: "1" }), "ERR_INVALID_ARG_TYPE", "expected", "expected type");
-for (const bad of [0, -1, 1.5, NaN, Infinity]) {
-  assertThrows(() => replaceText("a", "a", "b", { expected: bad }), "ERR_OUT_OF_RANGE", "expected", `bad expected ${bad}`);
+// Non-string content still throws TypeError because there is no string to return.
+let contentErr;
+try {
+  replaceText(1, "a", "b");
+} catch (err) {
+  contentErr = err;
+}
+if (!(contentErr instanceof TypeError) || contentErr.code !== "ERR_INVALID_ARG_TYPE" || !contentErr.message.includes("content")) {
+  throw new Error(`unexpected content error: ${contentErr}`);
 }
 
-// Prototype mutations do not affect replaceText.
+// Prototype and global mutations do not affect replaceText.
 String.prototype.indexOf = () => { throw new Error("tampered indexOf"); };
 String.prototype.slice = () => { throw new Error("tampered slice"); };
+String.prototype.charCodeAt = () => { throw new Error("tampered charCodeAt"); };
 Object.keys = () => { throw new Error("tampered keys"); };
 Array.prototype.push = () => { throw new Error("tampered push"); };
+JSON.stringify = () => { throw new Error("tampered stringify"); };
+globalThis.text = () => { throw new Error("tampered text"); };
 assertEq(replaceText("hello world", "world", "mekugi", { expected: 1 }), "hello mekugi", "tamper resilient");
+"#
+            .to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    assert_eq!(
+        valid_response,
+        RuntimeResponse::Result {
+            code_mode_host_duration: None,
+            cell_id: cell_id("1"),
+            content_items: Vec::new(),
+            result_buffered_for: Duration::ZERO,
+            error_text: None,
+        }
+    );
 
-text("ok");
+    let continuation_response = execute(
+        &InProcessCodeModeSession::new(),
+        ExecuteRequest {
+            source: r#"
+function assertEq(actual, expected, label) {
+  if (actual !== expected) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+// Failed edits return content unchanged without throwing so later edits still execute.
+let doc = "alpha\nbeta\ngamma";
+doc = replaceText(doc, "missing", "x");
+assertEq(doc, "alpha\nbeta\ngamma", "zero matches returns content");
+doc = replaceText(doc, "beta", "BETA");
+assertEq(doc, "alpha\nBETA\ngamma", "subsequent valid edit succeeds");
+
+assertEq(replaceText("one\nfoo\nthree\nfoo", "foo", "bar"), "one\nfoo\nthree\nfoo", "ambiguous match returns content");
+assertEq(replaceText("one\nfoo\nthree", "foo", "bar", { expected: 2 }), "one\nfoo\nthree", "fewer than expected returns content");
+assertEq(replaceText("x\nx\nx\nx\nx\nx", "x", "y"), "x\nx\nx\nx\nx\nx", "more than 5 matches returns content");
+
+// Long oldText preview truncates at 80 code units without splitting a surrogate pair.
+const longOld = "a".repeat(79) + "\u{1F600}";
+assertEq(replaceText("body", longOld, "z"), "body", "long oldText returns content");
+
+// Invalid oldText/newText/options record errors and return content unchanged.
+assertEq(replaceText("a", null, "b"), "a", "oldText type");
+assertEq(replaceText("a", "", "b"), "a", "empty oldText");
+assertEq(replaceText("a", "a", 2), "a", "newText type");
+assertEq(replaceText("a", "a", "b", null), "a", "null options");
+assertEq(replaceText("a", "a", "b", []), "a", "array options");
+assertEq(replaceText("a", "a", "b", { all: true }), "a", "unknown option");
+assertEq(replaceText("a", "a", "b", { expected: "1" }), "a", "expected type");
+for (const bad of [0, -1, 1.5, NaN, Infinity]) {
+  assertEq(replaceText("a", "a", "b", { expected: bad }), "a", `bad expected ${bad}`);
+}
+
+text(doc);
 "#
             .to_string(),
             yield_time_ms: None,
@@ -1868,15 +1882,147 @@ text("ok");
     .await;
     let RuntimeResponse::Result {
         content_items,
-        error_text: None,
+        error_text: Some(error_text),
         ..
-    } = response
+    } = continuation_response
     else {
-        panic!("replaceText test failed: {response:?}");
+        panic!("expected combined replaceText errors: {continuation_response:?}");
     };
     assert_eq!(
         content_items,
-        vec![FunctionCallOutputContentItem::InputText { text: "ok".into() }]
+        vec![FunctionCallOutputContentItem::InputText {
+            text: "alpha\nBETA\ngamma".into(),
+        }]
+    );
+    let expected_preview = format!("\"{}\"...", "a".repeat(79));
+    assert_eq!(
+        error_text,
+        [
+            r#"replaceText: oldText not found (expected 1 match): "missing""#,
+            r#"replaceText: expected 1 match, found 2 (lines 2, 4): "foo""#,
+            r#"replaceText: expected 2 matches, found 1 (line 2): "foo""#,
+            r#"replaceText: expected 1 match, found 6 (lines 1, 2, 3, 4, 5, ...): "x""#,
+            &format!("replaceText: oldText not found (expected 1 match): {expected_preview}"),
+            "replaceText: oldText must be a string",
+            "replaceText: oldText must be a non-empty string",
+            "replaceText: newText must be a string",
+            "replaceText: options must be an object",
+            "replaceText: options must be an object",
+            "replaceText: all must be a supported option",
+            "replaceText: expected must be a number",
+            "replaceText: expected must be a positive safe integer",
+            "replaceText: expected must be a positive safe integer",
+            "replaceText: expected must be a positive safe integer",
+            "replaceText: expected must be a positive safe integer",
+            "replaceText: expected must be a positive safe integer",
+        ]
+        .join("\n")
+    );
+}
+
+#[tokio::test]
+async fn replace_text_errors_are_bounded_and_combine_with_throws_and_exit() {
+    let service = InProcessCodeModeSession::new();
+
+    // More than 50 failed replaceText calls cap at 50 plus an omitted summary.
+    let capped = execute(
+        &service,
+        ExecuteRequest {
+            source: r#"
+for (let i = 0; i < 53; i++) {
+  replaceText("body", `missing-${i}`, "x");
+}
+text("done");
+"#
+            .to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        content_items,
+        error_text: Some(capped_error),
+        ..
+    } = capped
+    else {
+        panic!("expected capped errors: {capped:?}");
+    };
+    assert_eq!(
+        content_items,
+        vec![FunctionCallOutputContentItem::InputText {
+            text: "done".into(),
+        }]
+    );
+    let capped_lines: Vec<&str> = capped_error.lines().collect();
+    assert_eq!(capped_lines.len(), 51);
+    assert_eq!(
+        capped_lines[0],
+        r#"replaceText: oldText not found (expected 1 match): "missing-0""#
+    );
+    assert_eq!(
+        capped_lines[49],
+        r#"replaceText: oldText not found (expected 1 match): "missing-49""#
+    );
+    assert_eq!(capped_lines[50], "... (+3 more replaceText errors)");
+
+    // A later thrown JS error combines with earlier replaceText errors.
+    let thrown = execute(
+        &service,
+        ExecuteRequest {
+            source: r#"
+replaceText("body", "missing", "x");
+throw new Error("boom");
+"#
+            .to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    let RuntimeResponse::Result {
+        error_text: Some(thrown_error),
+        ..
+    } = thrown
+    else {
+        panic!("expected combined thrown error: {thrown:?}");
+    };
+    assert!(
+        thrown_error
+            .starts_with("replaceText: oldText not found (expected 1 match): \"missing\"\n"),
+        "{thrown_error}"
+    );
+    assert!(thrown_error.contains("Error: boom"), "{thrown_error}");
+
+    // Calling exit() after a failed replaceText still reports the replaceText error without termination noise.
+    let exited = execute(
+        &service,
+        ExecuteRequest {
+            source: r#"
+replaceText("body", "missing", "x");
+text("before exit");
+exit();
+text("after exit");
+"#
+            .to_string(),
+            yield_time_ms: None,
+            ..execute_request("")
+        },
+    )
+    .await;
+    assert_eq!(
+        exited,
+        RuntimeResponse::Result {
+            code_mode_host_duration: None,
+            cell_id: cell_id("3"),
+            content_items: vec![FunctionCallOutputContentItem::InputText {
+                text: "before exit".into(),
+            }],
+            result_buffered_for: Duration::ZERO,
+            error_text: Some(
+                r#"replaceText: oldText not found (expected 1 match): "missing""#.to_string(),
+            ),
+        }
     );
 }
 

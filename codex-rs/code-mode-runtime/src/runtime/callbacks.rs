@@ -367,6 +367,22 @@ pub(super) fn exit_callback(
     scope.terminate_execution();
 }
 
+pub(super) fn replace_text_error_callback(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue<v8::Value>,
+) {
+    let Ok(message) = v8::Local::<v8::String>::try_from(args.get(0)) else {
+        return;
+    };
+    let message = message.to_rust_string_lossy(scope);
+    if let Some(state) = scope.get_slot_mut::<RuntimeState>()
+        && !state.exit_requested
+    {
+        state.record_deferred_error(message);
+    }
+}
+
 #[cfg(test)]
 #[path = "callbacks_tests.rs"]
 mod tests;

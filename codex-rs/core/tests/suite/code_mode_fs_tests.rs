@@ -310,6 +310,75 @@ await fs.writeFile("multi.txt", m.replace("two\n", "TWO\n").replace("four\n", "F
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_fs_replace_text_errors_continue_remaining_edits() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[])
+        .with_config(|config| config.workspace_roots = vec![config.cwd.clone()])
+        .with_workspace_setup(|cwd, _| async move {
+            fs::write(cwd.join("a.txt"), "alpha\nbeta\n")?;
+            fs::write(cwd.join("b.txt"), "one\ndup\nthree\ndup\n")?;
+            fs::write(cwd.join("c.txt"), "before\n")?;
+            Ok(())
+        });
+
+    let (test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Apply batch replaceText edits.",
+        r#"
+const a = await fs.readFile("a.txt", "utf8");
+await fs.writeFile("a.txt", replaceText(a, "missing", "updated"));
+
+let b = await fs.readFile("b.txt", "utf8");
+b = replaceText(b, "one", "ONE");
+b = replaceText(b, "dup", "DUP");
+await fs.writeFile("b.txt", b);
+
+const c = await fs.readFile("c.txt", "utf8");
+await fs.writeFile("c.txt", replaceText(c, "before", "after"));
+"#,
+        builder,
+    )
+    .await?;
+
+    assert_eq!(
+        fs::read_to_string(test.cwd_path().join("a.txt"))?,
+        "alpha\nbeta\n"
+    );
+    assert_eq!(
+        fs::read_to_string(test.cwd_path().join("b.txt"))?,
+        "ONE\ndup\nthree\ndup\n"
+    );
+    assert_eq!(
+        fs::read_to_string(test.cwd_path().join("c.txt"))?,
+        "after\n"
+    );
+
+    let req = follow_up.single_request();
+    let items = custom_tool_output_items(&req, "call-1");
+    let texts: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item.get("text").and_then(Value::as_str))
+        .collect();
+    assert!(
+        texts[0].starts_with("Script failed\n"),
+        "expected Script failed header: {texts:?}"
+    );
+    assert_eq!(
+        &texts[1..],
+        &[
+            "unchanged a.txt\nM b.txt (+1/-1 L1)\nM c.txt (+1/-1 L1)",
+            concat!(
+                "Script error:\n",
+                "replaceText: oldText not found (expected 1 match): \"missing\"\n",
+                "replaceText: expected 1 match, found 2 (lines 2, 4): \"dup\"",
+            ),
+        ]
+    );
+    Ok(())
+}
+
 async fn mount_code_mode_turn_with_call_id(
     server: &MockServer,
     call_id: &str,

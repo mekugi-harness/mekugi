@@ -28,6 +28,8 @@ pub(crate) use event_channel::runtime_event_channel;
 pub use replay::replay_source;
 use serde_json::Value as JsonValue;
 
+const MAX_DEFERRED_ERRORS: usize = 50;
+
 #[derive(Debug)]
 pub(crate) enum RuntimeCommand {
     ToolResponse { id: String, result: JsonValue },
@@ -161,6 +163,30 @@ pub(super) struct RuntimeState {
     tool_call_id: String,
     runtime_command_tx: std_mpsc::Sender<RuntimeCommand>,
     exit_requested: bool,
+    deferred_errors: Vec<String>,
+    omitted_deferred_errors: usize,
+}
+
+impl RuntimeState {
+    pub(super) fn record_deferred_error(&mut self, message: String) {
+        if self.deferred_errors.len() < MAX_DEFERRED_ERRORS {
+            self.deferred_errors.push(message);
+        } else {
+            self.omitted_deferred_errors = self.omitted_deferred_errors.saturating_add(1);
+        }
+    }
+
+    fn take_deferred_error_text(&mut self) -> Option<String> {
+        if self.deferred_errors.is_empty() {
+            return None;
+        }
+        let mut lines = std::mem::take(&mut self.deferred_errors);
+        if self.omitted_deferred_errors > 0 {
+            let omitted = std::mem::take(&mut self.omitted_deferred_errors);
+            lines.push(format!("... (+{omitted} more replaceText errors)"));
+        }
+        Some(lines.join("\n"))
+    }
 }
 
 pub(super) enum CompletionState {
@@ -200,6 +226,8 @@ fn run_runtime(
         tool_call_id: config.tool_call_id,
         runtime_command_tx,
         exit_requested: false,
+        deferred_errors: Vec::new(),
+        omitted_deferred_errors: 0,
     });
 
     if let Err(error_text) = globals::install_globals(scope, config.tool_preloads) {
@@ -308,12 +336,23 @@ fn send_scope_result(
 ) {
     // Error rendering can itself run JS getters, including exit(). Capture
     // the result only after every call into the exiting isolate has returned.
-    let state = scope.get_slot::<RuntimeState>();
-    let stored_value_writes = state
-        .map(|state| state.stored_value_writes.clone())
-        .unwrap_or_default();
-    let error_text = error_text.filter(|_| !state.is_some_and(|state| state.exit_requested));
-    send_result(event_tx, stored_value_writes, error_text);
+    let (stored_value_writes, exit_requested, deferred_error) =
+        match scope.get_slot_mut::<RuntimeState>() {
+            Some(state) => (
+                state.stored_value_writes.clone(),
+                state.exit_requested,
+                state.take_deferred_error_text(),
+            ),
+            None => (HashMap::new(), false, None),
+        };
+    let thrown_error = error_text.filter(|_| !exit_requested);
+    let combined_error = match (deferred_error, thrown_error) {
+        (Some(deferred), Some(thrown)) => Some(format!("{deferred}\n{thrown}")),
+        (Some(deferred), None) => Some(deferred),
+        (None, Some(thrown)) => Some(thrown),
+        (None, None) => None,
+    };
+    send_result(event_tx, stored_value_writes, combined_error);
 }
 
 fn send_result(

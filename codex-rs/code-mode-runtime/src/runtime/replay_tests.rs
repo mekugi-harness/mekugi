@@ -339,11 +339,11 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         ]
     );
 
-    // Incomplete or non-matching replaceText during provisional replay stops cleanly without writing.
+    // Incomplete or invalid replaceText arguments during provisional replay stop cleanly without writing.
     for bad in [
         r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=o"));"#,
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "missing", "x"));"#,
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "=", ":"));"#,
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "", "x"));"#,
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { all: true }));"#,
     ] {
         let calls = replay(&format!(
             r#"
@@ -358,4 +358,21 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
             "{bad}"
         );
     }
+
+    // Completed non-matching replaceText returns content unchanged without throwing so later edits still replay.
+    let continued = replay(
+        r#"
+        let text = await fs.readFile("baseline", "utf8");
+        text = replaceText(text, "missing", "x");
+        text = replaceText(text, "=", ":");
+        await import.meta.write(fs)("out", import.meta.call(replaceText)(text, "mode=off", "mode=ma"));
+    "#,
+    );
+    assert_eq!(
+        continued,
+        vec![
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=ma\nworkers=2\n","partial":true}),
+        ]
+    );
 }
