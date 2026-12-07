@@ -52,6 +52,16 @@ await observe("mkdir under file", () => fs.mkdir("work/fresh/child", {recursive:
 await observe("chmod missing", () => fs.chmod("./work/no-file", 0o600));
 await observe("empty path", () => fs.rename("", "work/fresh"));
 await observe("symlink parent before dotdot", () => fs.writeFile("work/dirLink/../reached", "ok"));
+await observe("readFile utf-8", () => fs.readFile("work/source", "utf-8"));
+await observe("readFile {encoding: utf8}", () => fs.readFile("work/source", {encoding: "utf8"}));
+await observe("readFile {encoding: utf-8}", () => fs.readFile("work/source", {encoding: "utf-8"}));
+await observe("writeFile utf8", () => fs.writeFile("work/utf8-str", "ok", "utf8"));
+await observe("writeFile utf-8", () => fs.writeFile("work/utf8-dash", "ok", "utf-8"));
+await observe("writeFile {encoding: utf-8, flag: wx}", () => fs.writeFile("work/utf8-obj", "ok", {encoding: "utf-8", flag: "wx"}));
+await observe("writeFile null options", () => fs.writeFile("work/write-null-opts", "ok", null));
+await observe("writeFile {encoding: null}", () => fs.writeFile("work/write-null-enc", "ok", {encoding: null}));
+await observe("mkdir null options", () => fs.mkdir("work/mkdir-null", null));
+await observe("rm null options", () => fs.rm("work/mkdir-null", null));
 await observe("large read transform", async () => {
   const original = await fs.readFile("work/long", "utf8");
   await fs.writeFile("work/long", original.replace(/end$/, "edited"));

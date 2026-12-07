@@ -1734,13 +1734,32 @@ async fn fs_invalid_arguments_reject_without_invoking_a_tool() {
             source: r#"
 const invalidCalls = [
   [() => fs.readFile(null, "utf8"), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.readFile("file"), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", null), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", {}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", {encoding: null}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", {encoding: "hex"}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", {encoding: 123}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", {encoding: "utf8", flag: "r"}), "ERR_INVALID_ARG_VALUE"],
   [() => fs.readFile("file", "hex"), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.readFile("file", 123), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.readFile("file", []), "ERR_INVALID_ARG_TYPE"],
   [() => fs.writeFile("file", "append", {flag: "a"}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", "hex"), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", ""), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", {encoding: "hex"}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", {encoding: 123}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", {encoding: "utf8", mode: 0o600}), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.writeFile("file", "data", 123), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.writeFile("file", "data", []), "ERR_INVALID_ARG_TYPE"],
   [() => fs.writeFile("file", 12), "ERR_INVALID_ARG_TYPE"],
   [() => fs.rename("file", "bad\0name"), "ERR_INVALID_ARG_VALUE"],
   [() => fs.copyFile("src", "dest", 1), "ERR_INVALID_ARG_VALUE"],
+  [() => fs.rm("dir", null), "ERR_INVALID_ARG_TYPE"],
   [() => fs.rm("dir", {recursive: 1}), "ERR_INVALID_ARG_TYPE"],
   [() => fs.mkdir("dir", {recursive: null}), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.mkdir("dir", 123), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.mkdir("dir", []), "ERR_INVALID_ARG_TYPE"],
   [() => fs.chmod("file", "0o644"), "ERR_INVALID_ARG_VALUE"],
   [() => fs.chmod("file", 2 ** 32), "ERR_OUT_OF_RANGE"],
 ];
@@ -1774,6 +1793,118 @@ text([Object.keys(tools), ALL_TOOLS]);
         vec![FunctionCallOutputContentItem::InputText {
             text: "[[],[]]".into()
         }]
+    );
+}
+
+#[derive(Default)]
+struct RecordingFsDelegate {
+    calls: std::sync::Mutex<Vec<JsonValue>>,
+}
+
+impl CodeModeSessionDelegate for RecordingFsDelegate {
+    fn invoke_tool<'a>(
+        &'a self,
+        invocation: CodeModeNestedToolCall,
+        _cancellation_token: CancellationToken,
+    ) -> ToolInvocationFuture<'a> {
+        let is_read = invocation.fs_operation() == Some("readFile");
+        assert_eq!(
+            invocation.tool_name,
+            ToolName::namespaced("__mekugi_fs", "call")
+        );
+        self.calls
+            .lock()
+            .unwrap()
+            .push(invocation.input.expect("fs invocation input"));
+        Box::pin(async move {
+            if is_read {
+                Ok(serde_json::json!({ "value": "ok" }))
+            } else {
+                Ok(serde_json::json!({}))
+            }
+        })
+    }
+
+    fn notify<'a>(
+        &'a self,
+        _call_id: String,
+        _cell_id: CellId,
+        _text: String,
+        _cancellation_token: CancellationToken,
+    ) -> NotificationFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn cell_closed(&self, _cell_id: &CellId) {}
+}
+
+#[tokio::test]
+async fn fs_utf8_encoding_and_null_options_forward_valid_calls() {
+    let delegate = Arc::new(RecordingFsDelegate::default());
+    let response = InProcessCodeModeSession::new()
+        .execute(
+            ExecuteRequest {
+                source: r#"
+await fs.readFile("a", "utf8");
+await fs.readFile("b", "utf-8");
+await fs.readFile("c", "UTF-8");
+await fs.readFile("d", { encoding: "utf8" });
+await fs.readFile("e", { encoding: "utf-8" });
+await fs.readFile("f", { encoding: "UTF8" });
+await fs.writeFile("w1", "v", "utf8");
+await fs.writeFile("w2", "v", "utf-8");
+await fs.writeFile("w3", "v", "UTF-8");
+await fs.writeFile("w4", "v", { encoding: "utf8" });
+await fs.writeFile("w5", "v", { encoding: "utf-8", flag: "wx" });
+await fs.writeFile("w6", "v", { encoding: undefined, flag: undefined });
+await fs.writeFile("w7", "v", { encoding: null });
+await fs.writeFile("w8", "v", null);
+await fs.writeFile("w9", "v", undefined);
+await fs.mkdir("d1", null);
+await fs.mkdir("d2", undefined);
+await fs.rm("r1", undefined);
+"#
+                .to_string(),
+                yield_time_ms: Some(5_000),
+                ..execute_request("")
+            },
+            delegate.clone(),
+            None,
+        )
+        .await
+        .unwrap()
+        .initial_response()
+        .await
+        .unwrap();
+    let RuntimeResponse::Result {
+        error_text: None, ..
+    } = response
+    else {
+        panic!("valid fs option overloads failed: {response:?}");
+    };
+    let calls = delegate.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec![
+            serde_json::json!({ "op": "readFile", "path": "a" }),
+            serde_json::json!({ "op": "readFile", "path": "b" }),
+            serde_json::json!({ "op": "readFile", "path": "c" }),
+            serde_json::json!({ "op": "readFile", "path": "d" }),
+            serde_json::json!({ "op": "readFile", "path": "e" }),
+            serde_json::json!({ "op": "readFile", "path": "f" }),
+            serde_json::json!({ "op": "writeFile", "path": "w1", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w2", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w3", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w4", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w5", "data": "v", "flag": "wx" }),
+            serde_json::json!({ "op": "writeFile", "path": "w6", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w7", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w8", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "writeFile", "path": "w9", "data": "v", "flag": "w" }),
+            serde_json::json!({ "op": "mkdir", "path": "d1", "recursive": false }),
+            serde_json::json!({ "op": "mkdir", "path": "d2", "recursive": false }),
+            serde_json::json!({ "op": "rm", "path": "r1", "recursive": false, "force": false }),
+        ]
     );
 }
 

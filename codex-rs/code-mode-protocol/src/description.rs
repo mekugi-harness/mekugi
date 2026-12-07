@@ -79,7 +79,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `yield_control()`: yields the accumulated output to the model immediately while the script keeps running."#;
 const FS_DESCRIPTION: &str = r#"### `fs`
 Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promises` semantics, relative to turn cwd):
-`readFile(path, "utf8")`, `writeFile(path, data, { flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`.
+`readFile(path, "utf8" | { encoding: "utf8" })`, `writeFile(path, data, "utf8" | { encoding?, flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`.
 Use global `replaceText(content, oldText, newText, { expected?: number }?)` for literal replacements; on mismatch from `expected` (default 1) it records an error and returns `content` unchanged so later edits still run."#;
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
   For a shell session ID, poll `tools.write_stdin` with empty `chars` instead.

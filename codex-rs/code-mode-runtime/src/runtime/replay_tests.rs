@@ -376,3 +376,24 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         ]
     );
 }
+
+#[test]
+fn replay_accepts_utf8_encoding_and_null_options() {
+    let calls = replay(
+        r#"
+        const old = await fs.readFile("baseline", { encoding: "utf-8" });
+        await fs.writeFile("out", old, "utf-8");
+        await fs.writeFile("out-null", "x", null);
+        await fs.mkdir("dir-null", null);
+    "#,
+    );
+    assert_eq!(
+        calls,
+        vec![
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=off\nworkers=2\n"}),
+            json!({"op":"writeFile","path":"out-null","flag":"w","data":"x"}),
+            json!({"op":"mkdir","path":"dir-null","recursive":false}),
+        ]
+    );
+}

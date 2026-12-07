@@ -21,8 +21,8 @@
     return value;
   }
 
-  function options(value, keys) {
-    if (value === undefined) return {};
+  function options(value, keys, allowNull = false) {
+    if (value === undefined || (allowNull && value === null)) return {};
     if (value === null || typeof value !== "object" || Array.isArray(value)) {
       invalid("options", "an object");
     }
@@ -30,6 +30,12 @@
       if (!keys.includes(key)) invalid(key, "a supported option", "ERR_INVALID_ARG_VALUE");
     }
     return value;
+  }
+
+  function isUtf8Encoding(value) {
+    if (typeof value !== "string") return false;
+    const normalized = value.toLowerCase();
+    return normalized === "utf8" || normalized === "utf-8";
   }
 
   function boolean(value, name) {
@@ -102,12 +108,30 @@
   }
 
   globalThis.fs = {
-    async readFile(file, encoding) {
-      if (encoding !== "utf8") invalid("encoding", '"utf8"', "ERR_INVALID_ARG_VALUE");
+    async readFile(file, opts) {
+      if (typeof opts === "string") {
+        if (!isUtf8Encoding(opts)) invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+      } else if (opts === undefined || opts === null) {
+        invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+      } else if (typeof opts === "object" && !Array.isArray(opts)) {
+        const { encoding } = options(opts, ["encoding"]);
+        if (!isUtf8Encoding(encoding)) invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+      } else {
+        invalid("options", "an encoding string or object");
+      }
       return call("readFile", { path: path(file) });
     },
     async writeFile(file, data, opts) {
-      const { flag = "w" } = options(opts, ["flag"]);
+      let encoding;
+      let flag = "w";
+      if (typeof opts === "string") {
+        encoding = opts;
+      } else {
+        ({ encoding, flag = "w" } = options(opts, ["encoding", "flag"], true));
+      }
+      if (encoding !== undefined && encoding !== null && !isUtf8Encoding(encoding)) {
+        invalid("encoding", '"utf8" or "utf-8"', "ERR_INVALID_ARG_VALUE");
+      }
       if (flag !== "w" && flag !== "wx") invalid("flag", '"w" or "wx"', "ERR_INVALID_ARG_VALUE");
       data = string(data, "data");
       return call("writeFile", { path: path(file), data, flag });
@@ -126,7 +150,7 @@
     },
     async mkdir(file, opts) {
       file = path(file);
-      const { recursive } = options(opts, ["recursive"]);
+      const { recursive } = options(opts, ["recursive"], true);
       return call("mkdir", { path: file, recursive: boolean(recursive, "recursive") });
     },
     async chmod(file, mode) {
