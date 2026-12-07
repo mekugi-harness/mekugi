@@ -3595,6 +3595,14 @@ fn command_display_strips_decorative_echo_and_printf_separators() {
             r#"echo "=== A ==="; echo "=== B ===""#,
             vec![r#"echo "=== A ===""#, r#"echo "=== B ===""#],
         ),
+        (
+            r#"echo "User info"; printf '%s\n' "$USER""#,
+            vec![r#"echo "User info""#, r#"printf '%s\n' "$USER""#],
+        ),
+        (
+            r#"echo "---" *.txt "---"; cat a.rs"#,
+            vec![r#"echo "---" *.txt "---""#, "cat a.rs"],
+        ),
         (r#"cat a.rs; echo done"#, vec!["cat a.rs", "echo done"]),
     ] {
         let argv = ["bash", "-lc", script].map(str::to_owned);

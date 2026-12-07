@@ -1601,7 +1601,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			}
 			applyDirectCommandStep(&val, kind, source, command, pathBase, subject, detail)
 			if status != "" && !running && exitCode != nil {
-				if val.Verb == "Search" {
+				if val.Verb == "Search" && directSearchOutputReliable(display != nil && len(display.Segments) == 1, command, source, effectiveDir != cwd) {
 					if *exitCode == 0 || directSearchExitOneIsNoMatch(source) {
 						results := directSearchResultCount(rec.output, *exitCode)
 						val.Results = &results
@@ -2313,6 +2313,20 @@ func isDirectOmittedCommand(fields map[string]jsontext.Value) bool {
 		}
 	}
 	return false
+}
+
+// directSearchOutputReliable reports whether rec.output comes solely from the
+// single displayed search step rather than combined output that may include
+// stripped decorative echo/printf headings.
+func directSearchOutputReliable(singleSegment bool, script, source string, hadEffectiveCwd bool) bool {
+	if !singleSegment || script == source {
+		return true
+	}
+	if !hadEffectiveCwd {
+		return false
+	}
+	prefix := strings.TrimSuffix(script, source)
+	return !strings.Contains(prefix, "echo") && !strings.Contains(prefix, "printf")
 }
 
 func isDirectNonFileRead(source, verb string) bool {

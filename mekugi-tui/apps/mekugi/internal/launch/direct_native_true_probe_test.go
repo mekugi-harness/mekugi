@@ -41,3 +41,16 @@ func TestIsDirectOmittedCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectSearchOutputReliable(t *testing.T) {
+	t.Parallel()
+	if directSearchOutputReliable(true, `echo "=== SEARCH ==="; rg -n needle src/`, "rg -n needle src/", false) {
+		t.Fatalf("search preceded by stripped echo must not count combined output lines as matches")
+	}
+	if !directSearchOutputReliable(true, "cd sub && rg -n needle src/", "rg -n needle src/", true) {
+		t.Fatalf("search preceded only by cd should still count matches")
+	}
+	if directSearchOutputReliable(true, `cd sub && echo "=== SEARCH ==="; rg -n needle src/`, "rg -n needle src/", true) {
+		t.Fatalf("search preceded by cd and stripped echo must not count combined output lines as matches")
+	}
+}

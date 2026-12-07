@@ -41,6 +41,8 @@ use codex_protocol::review_format::REVIEW_FALLBACK_MESSAGE;
 use codex_protocol::review_format::render_review_output_text;
 use codex_secrets::redact_secrets;
 use codex_shell_command::bash::display_command_words;
+use codex_shell_command::bash::leading_command_name;
+use codex_shell_command::bash::literal_command_words;
 use codex_shell_command::parse_command::parse_command;
 use codex_shell_command::parse_command::parse_shell_script;
 use codex_shell_command::parse_command::shlex_join;
@@ -270,7 +272,7 @@ fn echo_heading_text(args: &[String]) -> Option<String> {
 }
 
 fn is_noop_true_step(step: &str) -> bool {
-    display_command_words(step)
+    literal_command_words(step)
         .as_deref()
         .is_some_and(|words| matches!(words, [cmd] if cmd == "true"))
 }
@@ -289,7 +291,7 @@ fn is_noop_true_script(script: &str, exit: Option<i32>, output: &str) -> bool {
 }
 
 fn is_decorative_separator_step(step: &str) -> bool {
-    let Some(argv) = display_command_words(step) else {
+    let Some(argv) = literal_command_words(step) else {
         return false;
     };
     let Some((program, args)) = argv.split_first() else {
@@ -344,7 +346,7 @@ fn is_decorative_section_label_step(step: &str, next: Option<&str>) -> bool {
     let Some(next) = next else {
         return false;
     };
-    let Some(argv) = display_command_words(step) else {
+    let Some(argv) = literal_command_words(step) else {
         return false;
     };
     let Some((program, args)) = argv.split_first() else {
@@ -373,16 +375,13 @@ fn is_decorative_section_label_step(step: &str, next: Option<&str>) -> bool {
     if !is_section_label(&raw_label) {
         return false;
     }
-    if let Some(next_argv) = display_command_words(next)
-        && let Some(next_prog) = next_argv
-            .first()
-            .and_then(|p| Path::new(p).file_name())
-            .and_then(|n| n.to_str())
-        && matches!(next_prog, "printf" | "echo" | "mrun")
-    {
+    let Some(next_prog) = leading_command_name(next) else {
         return false;
-    }
-    true
+    };
+    let Some(next_prog) = Path::new(&next_prog).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    !matches!(next_prog, "printf" | "echo" | "mrun")
 }
 
 fn is_plain_heading_word(word: &str, upper_only: bool) -> bool {

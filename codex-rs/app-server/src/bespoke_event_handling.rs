@@ -779,6 +779,10 @@ pub(crate) async fn apply_bespoke_event_handling(
             };
             let command_presentation =
                 CommandExecutionPresentation::from_raw(&command, &parsed_cmd, &cwd_uri, None, "");
+            let mut approval_display = command_presentation.display;
+            if let Some(display) = approval_display.as_mut() {
+                display.omit_from_transcript = false;
+            }
             // Approval requests retain the exact command; only history is redacted.
             let command_actions = match cwd_uri.to_abs_path() {
                 Ok(native_cwd) => parsed_cmd
@@ -802,7 +806,7 @@ pub(crate) async fn apply_bespoke_event_handling(
                     command: command_presentation.command,
                     cwd: cwd.clone(),
                     command_actions: command_presentation.command_actions,
-                    display: command_presentation.display,
+                    display: approval_display,
                 };
                 CommandExecutionApprovalPresentation::Command(completion_item)
             };
@@ -1788,6 +1792,10 @@ pub(crate) async fn complete_command_execution_item(
         return;
     };
 
+    let mut display = completion_item.display;
+    if let Some(display) = display.as_mut() {
+        display.apply_item_context(CommandExecutionSource::Agent, &status);
+    }
     let item = ThreadItemPayload::CommandExecution {
         id: item_id,
         model_context: completion_item.model_context,
@@ -1799,7 +1807,7 @@ pub(crate) async fn complete_command_execution_item(
         process_id: None,
         source: CommandExecutionSource::Agent,
         status,
-        display: completion_item.display,
+        display,
         command_actions: completion_item.command_actions,
         aggregated_output: None,
         exit_code: None,
