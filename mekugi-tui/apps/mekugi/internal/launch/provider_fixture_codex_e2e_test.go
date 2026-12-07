@@ -10,8 +10,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -44,9 +47,49 @@ type fixtureResponsesProvider interface {
 	respond(context.Context, []byte, http.Header) (*http.Response, error)
 }
 
+var (
+	fixtureModelCatalogOnce  sync.Once
+	fixtureModelCatalogBytes []byte
+)
+
+func fixtureModelCatalog() []byte {
+	fixtureModelCatalogOnce.Do(func() {
+		if executable, err := exec.LookPath("mekugi-app-server"); err == nil {
+			if body, err := os.ReadFile(filepath.Join(filepath.Dir(executable), "mekugi-models.json")); err == nil {
+				fixtureModelCatalogBytes = body
+				return
+			}
+		}
+		dir, err := os.Getwd()
+		if err != nil {
+			return
+		}
+		for {
+			candidate := filepath.Join(dir, "codex-rs", "models-manager", "models.json")
+			if body, err := os.ReadFile(candidate); err == nil {
+				fixtureModelCatalogBytes = body
+				return
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				return
+			}
+			dir = parent
+		}
+	})
+	return fixtureModelCatalogBytes
+}
+
 // This is the local provider, not a relay. Nothing is rewritten or forwarded.
 func fixtureResponsesHandler(provider fixtureResponsesProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			if catalog := fixtureModelCatalog(); len(catalog) > 0 {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(catalog)
+				return
+			}
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
 			http.NotFound(w, r)
 			return
