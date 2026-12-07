@@ -238,16 +238,30 @@ impl CodeModeService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn record_fs_read(&self, cell_id: &CellId, read: fs_receipt::PreparedFsRead) {
+        self.lock_fs_receipts()
+            .entry(cell_id.clone())
+            .or_default()
+            .record_read(read);
+    }
+
+    fn record_fs_mutated_paths(&self, cell_id: &CellId, keys: Vec<PathBuf>) {
+        self.lock_fs_receipts()
+            .entry(cell_id.clone())
+            .or_default()
+            .record_mutated_keys(keys);
+    }
     fn record_fs_record(
         &self,
         cell_id: &CellId,
         is_rename: bool,
         record: &codex_change_history::ChangeRecord,
+        mutated_keys: Vec<PathBuf>,
     ) {
-        self.lock_fs_receipts()
-            .entry(cell_id.clone())
-            .or_default()
-            .record_record(is_rename, record);
+        let mut guard = self.lock_fs_receipts();
+        let entry = guard.entry(cell_id.clone()).or_default();
+        entry.record_mutated_keys(mutated_keys);
+        entry.record_record(is_rename, record);
     }
 
     fn record_fs_unchanged(
@@ -255,27 +269,50 @@ impl CodeModeService {
         cell_id: &CellId,
         paths: &[String],
         workspace_root: Option<&Path>,
+        mutated_keys: Vec<PathBuf>,
     ) {
-        self.lock_fs_receipts()
-            .entry(cell_id.clone())
-            .or_default()
-            .record_unchanged(paths, workspace_root);
+        let mut guard = self.lock_fs_receipts();
+        let entry = guard.entry(cell_id.clone()).or_default();
+        entry.record_mutated_keys(mutated_keys);
+        entry.record_unchanged(paths, workspace_root);
     }
 
-    async fn take_fs_receipt(
+    fn clear_cell_fs(&self, cell_id: &CellId) {
+        self.lock_fs_receipts().remove(cell_id);
+    }
+
+    async fn finish_cell_fs(
         &self,
+        exec: &ExecContext,
         response: &RuntimeResponse,
-        change_history_dir: PathBuf,
     ) -> Option<String> {
         let cell_id = match response {
             RuntimeResponse::Result { cell_id, .. }
             | RuntimeResponse::Terminated { cell_id, .. } => cell_id,
             RuntimeResponse::Yielded { .. } => return None,
         };
-        let receipts = self.lock_fs_receipts().remove(cell_id)?;
+        let mut receipts = self.lock_fs_receipts().remove(cell_id)?;
+        if let Some((item, started_at_ms)) = receipts.take_standalone_read_item(cell_id) {
+            exec.session
+                .send_event(
+                    &exec.turn,
+                    codex_protocol::protocol::EventMsg::ItemCompleted(
+                        codex_protocol::protocol::ItemCompletedEvent {
+                            thread_id: exec.session.thread_id,
+                            turn_id: exec.turn.sub_id.clone(),
+                            item: codex_protocol::items::TurnItem::CommandExecution(item),
+                            content_token_count: None,
+                            started_at_ms,
+                            completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
+                        },
+                    ),
+                )
+                .await;
+        }
         if !receipts.needs_store_reads() {
             return receipts.render(/*store_dir*/ None);
         }
+        let change_history_dir = crate::exec_env::change_history_dir(exec.session.session_id());
         tokio::task::spawn_blocking(move || receipts.render(Some(&change_history_dir)))
             .await
             .ok()

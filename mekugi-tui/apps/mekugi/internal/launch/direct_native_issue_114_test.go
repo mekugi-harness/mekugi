@@ -600,3 +600,32 @@ func TestUISnapshotDirectNativeStatusUnclipped(t *testing.T) {
 	// Tall frame so Usage (scalars then bars) and Account (including Usage details) are all unclipped.
 	f.assert("status-unclipped", ev, 110, 44)
 }
+
+func TestDirectNativeProjectionFsReadFileAsRead(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+		"id":"code-mode-read:1","type":"commandExecution",
+		"command":"fs.readFile README.md /tmp/ws/src/lib.rs",
+		"cwd":"/tmp/ws","status":"completed","exitCode":0,
+		"display":{
+			"script":"fs.readFile README.md /tmp/ws/src/lib.rs",
+			"segments":[],
+			"stepKinds":["read"],
+			"stepSubjects":["README.md /tmp/ws/src/lib.rs"],
+			"stepDetails":[{"type":"reads","targets":[{"path":"README.md","ranges":[]},{"path":"/tmp/ws/src/lib.rs","ranges":[]}]}]
+		}
+	}}`)
+	ev := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 1
+	})
+	val := ev.Frame.Main.Entries[0].Values[0]
+	if val.Verb != "Read" || val.Kind != "reads" || len(val.Reads) != 2 {
+		t.Fatalf("expected Read entry with 2 targets, got %+v", val)
+	}
+	if val.Reads[0].Path != "README.md" || val.Reads[1].Path != "src/lib.rs" || val.Reads[0].NonFile || val.Reads[1].NonFile {
+		t.Fatalf("expected workspace-relative file reads, got %+v", val.Reads)
+	}
+	if val.DetailCode != "fs.readFile README.md /tmp/ws/src/lib.rs" {
+		t.Fatalf("unexpected DetailCode %q", val.DetailCode)
+	}
+}

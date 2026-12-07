@@ -1,7 +1,10 @@
 //! Compact, deterministic one-line-per-file edit receipts for Code Mode `fs` calls.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -12,6 +15,13 @@ use codex_change_history::EntryKind;
 use codex_change_history::FileEvidence;
 use codex_change_history::FileSnapshot;
 use codex_change_history::FileState;
+use codex_code_mode::CellId;
+use codex_protocol::items::CommandExecutionItem;
+use codex_protocol::items::CommandExecutionStatus;
+use codex_protocol::parse_command::ParsedCommand;
+use codex_protocol::protocol::ExecCommandSource;
+use codex_utils_absolute_path::lexically_normalize_path;
+use codex_utils_path_uri::PathUri;
 use similar::DiffOp;
 use similar::TextDiff;
 
@@ -24,6 +34,25 @@ const MAX_DISPLAY_FILES: usize = 50;
 pub(super) struct CellFsReceipts {
     /// `None` represents an explicit no-op `writeFile`; `Some` represents mutations.
     entries: BTreeMap<String, Option<MutatedFileReceipt>>,
+    reads: Vec<RecordedFsRead>,
+    read_index_by_key: HashMap<PathBuf, usize>,
+    read_cwd: Option<PathUri>,
+    read_started_at_ms: Option<i64>,
+    mutated_keys: HashSet<PathBuf>,
+}
+
+#[derive(Debug)]
+struct RecordedFsRead {
+    display_path: String,
+    keys: Vec<PathBuf>,
+}
+
+#[derive(Debug)]
+pub(super) struct PreparedFsRead {
+    display_path: String,
+    keys: Vec<PathBuf>,
+    cwd: PathUri,
+    started_at_ms: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -41,6 +70,44 @@ impl CellFsReceipts {
             .values()
             .flatten()
             .any(|m| is_text_diff_candidate(&m.before, &m.after))
+    }
+
+    pub(super) fn record_read(&mut self, read: PreparedFsRead) {
+        if self.read_cwd.is_none() {
+            self.read_cwd = Some(read.cwd);
+        }
+        if let Some(started) = read.started_at_ms {
+            self.read_started_at_ms = Some(
+                self.read_started_at_ms
+                    .map_or(started, |prev| prev.min(started)),
+            );
+        }
+        if let Some(index) = read
+            .keys
+            .iter()
+            .find_map(|key| self.read_index_by_key.get(key).copied())
+        {
+            let existing = &mut self.reads[index];
+            for key in read.keys {
+                if !existing.keys.contains(&key) {
+                    self.read_index_by_key.insert(key.clone(), index);
+                    existing.keys.push(key);
+                }
+            }
+            return;
+        }
+        let index = self.reads.len();
+        for key in &read.keys {
+            self.read_index_by_key.insert(key.clone(), index);
+        }
+        self.reads.push(RecordedFsRead {
+            display_path: read.display_path,
+            keys: read.keys,
+        });
+    }
+
+    pub(super) fn record_mutated_keys(&mut self, keys: Vec<PathBuf>) {
+        self.mutated_keys.extend(keys);
     }
 
     pub(super) fn record_unchanged(&mut self, paths: &[String], workspace_root: Option<&Path>) {
@@ -163,6 +230,172 @@ impl CellFsReceipts {
         }
         Some(lines.join("\n"))
     }
+
+    pub(super) fn take_standalone_read_item(
+        &mut self,
+        cell_id: &CellId,
+    ) -> Option<(CommandExecutionItem, Option<i64>)> {
+        self.read_index_by_key.clear();
+        let mut paths: Vec<String> = std::mem::take(&mut self.reads)
+            .into_iter()
+            .filter(|read| !read.keys.iter().any(|k| self.mutated_keys.contains(k)))
+            .map(|read| read.display_path)
+            .collect();
+        if paths.is_empty() {
+            return None;
+        }
+        paths.sort_by(|a, b| {
+            Path::new(a)
+                .is_absolute()
+                .cmp(&Path::new(b).is_absolute())
+                .then_with(|| a.cmp(b))
+        });
+        let cwd = self.read_cwd.take()?;
+        let started_at_ms = self.read_started_at_ms.take();
+        let mut command = Vec::with_capacity(1 + paths.len());
+        command.push("fs.readFile".to_owned());
+        command.extend(paths.iter().cloned());
+        let parsed_cmd = paths
+            .into_iter()
+            .map(|path| {
+                let name = Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| path.clone());
+                ParsedCommand::Read {
+                    cmd: format!("fs.readFile {path}"),
+                    name,
+                    path: PathBuf::from(path),
+                }
+            })
+            .collect();
+        Some((
+            CommandExecutionItem {
+                sandbox_type: None,
+                model_context: None,
+                id: format!("code-mode-read:{cell_id}"),
+                plugin_id: None,
+                script_path: None,
+                process_id: None,
+                command,
+                cwd,
+                parsed_cmd,
+                source: ExecCommandSource::Agent,
+                interaction_input: None,
+                status: CommandExecutionStatus::Completed,
+                aggregated_output: None,
+                exit_code: Some(0),
+                duration: None,
+            },
+            started_at_ms,
+        ))
+    }
+}
+
+pub(super) fn prepare_fs_read(
+    raw_path: &str,
+    cwd_uri: &PathUri,
+    local_cwd: Option<&Path>,
+    started_at_ms: Option<i64>,
+) -> PreparedFsRead {
+    PreparedFsRead {
+        display_path: display_read_path(raw_path, local_cwd),
+        keys: normalize_fs_path_keys(Path::new(raw_path), local_cwd),
+        cwd: cwd_uri.clone(),
+        started_at_ms,
+    }
+}
+
+pub(super) fn collect_record_mutated_keys(record: &ChangeRecord) -> Vec<PathBuf> {
+    let root = Some(record.metadata.workspace_root.as_path());
+    let mut keys = Vec::new();
+    for file in &record.files {
+        keys.extend(normalize_fs_path_keys(&file.abs_path, None));
+        if let Some(moved_from) = file.moved_from.as_deref() {
+            keys.extend(normalize_fs_path_keys(Path::new(moved_from), root));
+        }
+    }
+    keys
+}
+
+pub(super) fn collect_unchanged_mutated_keys(
+    paths: &[String],
+    workspace_root: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut keys = Vec::new();
+    for path in paths {
+        keys.extend(normalize_fs_path_keys(Path::new(path), workspace_root));
+    }
+    keys
+}
+
+pub(super) fn normalize_fs_path_keys(raw: &Path, base: Option<&Path>) -> Vec<PathBuf> {
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else if let Some(base) = base {
+        base.join(raw)
+    } else {
+        raw.to_path_buf()
+    };
+    let lexical = lexically_normalize_path(&joined);
+    let canonical = canonicalize_best_effort(&lexical);
+    if canonical == lexical {
+        vec![lexical]
+    } else {
+        vec![lexical, canonical]
+    }
+}
+
+fn canonicalize_best_effort(normalized: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(normalized) {
+        return canon;
+    }
+    let mut suffix = Vec::new();
+    let mut cursor = normalized;
+    while let Some(name) = cursor.file_name() {
+        suffix.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if let Ok(mut canon) = std::fs::canonicalize(parent) {
+            for part in suffix.into_iter().rev() {
+                canon.push(part);
+            }
+            return canon;
+        }
+        cursor = parent;
+    }
+    normalized.to_path_buf()
+}
+
+fn display_read_path(raw: &str, cwd: Option<&Path>) -> String {
+    let path = Path::new(raw);
+    let Some(cwd) = cwd else {
+        return lexically_normalize_path(path)
+            .to_string_lossy()
+            .into_owned();
+    };
+    let abs = if path.is_absolute() {
+        lexically_normalize_path(path)
+    } else {
+        lexically_normalize_path(&cwd.join(path))
+    };
+    let norm_cwd = lexically_normalize_path(cwd);
+    if let Ok(rel) = abs.strip_prefix(&norm_cwd)
+        && !rel.as_os_str().is_empty()
+    {
+        return rel.to_string_lossy().into_owned();
+    }
+    if let (Ok(canon_cwd), Ok(canon_abs)) = (
+        std::fs::canonicalize(&norm_cwd),
+        std::fs::canonicalize(&abs),
+    ) && let Ok(rel) = canon_abs.strip_prefix(&canon_cwd)
+        && !rel.as_os_str().is_empty()
+    {
+        return rel.to_string_lossy().into_owned();
+    }
+    abs.to_string_lossy().into_owned()
 }
 
 fn render_entry(

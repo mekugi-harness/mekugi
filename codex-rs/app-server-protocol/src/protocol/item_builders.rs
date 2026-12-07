@@ -596,6 +596,18 @@ fn authored_command_step(argv: &[String]) -> Option<StepClassification> {
         ("skills-mgr", [verb, name, ..]) if verb == "run" => {
             Some((Skill, (!name.is_empty()).then_some(name.clone()), None))
         }
+        ("fs.readFile", [_, ..]) => {
+            let paths: Vec<String> = args.iter().filter(|arg| !arg.is_empty()).cloned().collect();
+            if paths.is_empty() {
+                return None;
+            }
+            let targets = plain_read_targets(&paths);
+            Some((
+                CommandStepKind::Read,
+                Some(shlex_join(&paths)),
+                Some(CommandStepDetail::Reads { targets }),
+            ))
+        }
         ("cat", [_, ..]) => cat_command_step(args),
         ("mcat", [_, ..]) => mcat_command_step(args),
         ("head" | "tail", [_, ..]) => head_tail_command_step(args),

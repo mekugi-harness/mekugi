@@ -1353,6 +1353,50 @@ test("command step details restore Go-era read lines, search styling, and fallba
     readHtml,
     /data-command-target="\/workspace\/src\/two\.go"[^>]*data-command-range="3:4"/,
   );
+
+  const fsRead = itemToEntry(
+    {
+      id: "code-mode-read:1",
+      type: "commandExecution",
+      command: "fs.readFile src/one.go pkg/sub/rel.go",
+      cwd: "/workspace",
+      status: "completed",
+      exitCode: 0,
+      display: {
+        script: "fs.readFile src/one.go pkg/sub/rel.go",
+        segments: [],
+        stepKinds: ["read"],
+        stepSubjects: ["src/one.go pkg/sub/rel.go"],
+        stepDetails: [
+          {
+            type: "reads",
+            targets: [
+              { path: "src/one.go", ranges: [] },
+              { path: "pkg/sub/rel.go", ranges: [] },
+            ],
+          },
+        ],
+      },
+    },
+    1,
+    1,
+    "t1",
+  );
+  assert.equal(fsRead.values[0].verb, "Read");
+  assert.equal(fsRead.values[0].kind, "reads");
+  assert.deepEqual(fsRead.values[0].reads, [{ path: "src/one.go" }, { path: "pkg/sub/rel.go" }]);
+  const fsReadHtml = render(EntryView, {
+    context,
+    props: {
+      entry: fsRead,
+      at: "",
+      stamp: "",
+      owner: "/root",
+      workspace: "/workspace",
+    },
+  }).body;
+  assert.match(fsReadHtml, /data-command-target="\/workspace\/src\/one\.go"/);
+  assert.match(fsReadHtml, /data-command-target="\/workspace\/pkg\/sub\/rel\.go"/);
   assert.match(readHtml, /<span[^>]*text-muted[^>]*>:1:2<\/span>/);
   assert.match(readHtml, /<span[^>]*text-muted[^>]*>:3:4<\/span>/);
 

@@ -184,3 +184,110 @@ fn guardian_stdin_reviews_preserve_parent_command_history() {
         }
     }
 }
+
+#[test]
+fn fs_read_file_command_execution_projects_reads_live_and_on_replay() {
+    let cwd = PathUri::parse("file:///workspace").expect("cwd");
+    let item = codex_protocol::items::CommandExecutionItem {
+        sandbox_type: None,
+        model_context: None,
+        id: "code-mode-read:1".into(),
+        plugin_id: None,
+        script_path: None,
+        process_id: None,
+        command: vec![
+            "fs.readFile".into(),
+            "README.md".into(),
+            "src/lib.rs".into(),
+        ],
+        cwd,
+        parsed_cmd: vec![
+            ParsedCommand::Read {
+                cmd: "fs.readFile README.md".into(),
+                name: "README.md".into(),
+                path: PathBuf::from("README.md"),
+            },
+            ParsedCommand::Read {
+                cmd: "fs.readFile src/lib.rs".into(),
+                name: "lib.rs".into(),
+                path: PathBuf::from("src/lib.rs"),
+            },
+        ],
+        source: ExecCommandSource::Agent,
+        interaction_input: None,
+        status: codex_protocol::items::CommandExecutionStatus::Completed,
+        aggregated_output: None,
+        exit_code: Some(0),
+        duration: None,
+    };
+
+    let live = crate::protocol::v2::ThreadItemPayload::from(
+        codex_protocol::items::TurnItem::CommandExecution(item.clone()),
+    );
+    let crate::protocol::v2::ThreadItemPayload::CommandExecution {
+        command,
+        display,
+        command_actions,
+        aggregated_output,
+        exit_code,
+        ..
+    } = &live
+    else {
+        panic!("expected CommandExecution payload");
+    };
+    assert_eq!(command, "fs.readFile README.md src/lib.rs");
+    assert_eq!(*aggregated_output, None);
+    assert_eq!(*exit_code, Some(0));
+    assert_eq!(
+        *display,
+        Some(crate::protocol::v2::CommandDisplay {
+            script: "fs.readFile README.md src/lib.rs".into(),
+            segments: Vec::new(),
+            step_kinds: vec![crate::protocol::v2::CommandStepKind::Read],
+            step_subjects: vec![Some("README.md src/lib.rs".into())],
+            step_details: vec![Some(crate::protocol::v2::CommandStepDetail::Reads {
+                targets: vec![
+                    crate::protocol::v2::CommandReadTarget {
+                        path: "README.md".into(),
+                        ranges: Vec::new(),
+                    },
+                    crate::protocol::v2::CommandReadTarget {
+                        path: "src/lib.rs".into(),
+                        ranges: Vec::new(),
+                    },
+                ],
+            })],
+            effective_cwd: None,
+            omit_from_transcript: false,
+        })
+    );
+    assert_eq!(command_actions.len(), 2);
+
+    let rollout = vec![
+        RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+            turn_attribution: None,
+            turn_id: "turn-1".into(),
+            root_turn_id: None,
+            trace_id: None,
+            started_at: None,
+            model_context_window: None,
+            collaboration_mode_kind: Default::default(),
+        })),
+        RolloutItem::EventMsg(EventMsg::ItemCompleted(
+            codex_protocol::protocol::ItemCompletedEvent {
+                thread_id: codex_protocol::ThreadId::default(),
+                turn_id: "turn-1".into(),
+                item: codex_protocol::items::TurnItem::CommandExecution(item),
+                content_token_count: None,
+                started_at_ms: Some(1_000),
+                completed_at_ms: 1_050,
+            },
+        )),
+    ];
+    let replayed = build_turns_from_rollout_items(&rollout);
+    assert_eq!(replayed.len(), 1);
+    assert_eq!(replayed[0].items.len(), 1);
+    assert_eq!(replayed[0].items[0].payload, live);
+    assert_eq!(replayed[0].items[0].started_at_ms, Some(1_000));
+    assert_eq!(replayed[0].items[0].completed_at_ms, Some(1_050));
+}

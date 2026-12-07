@@ -227,10 +227,7 @@ impl CodeModeWaitHandler {
                     .session
                     .services
                     .code_mode_service
-                    .take_fs_receipt(
-                        &response,
-                        crate::exec_env::change_history_dir(exec.session.session_id()),
-                    )
+                    .finish_cell_fs(&exec, &response)
                     .await;
                 Ok(boxed_tool_output(handle_runtime_response(
                     &step_context.settings.model_info,

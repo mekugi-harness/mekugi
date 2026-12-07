@@ -68,7 +68,11 @@ git diff rust-v0.173.0 HEAD
   directories. Completed cells with `fs` mutations or no-op `writeFile` calls
   append a compact one-line-per-file edit receipt (status, path, line counts
   and changed line ranges, or `unchanged`) to the cell output without diff
-  hunks or change IDs. Incomplete evidence is not undo data.
+  hunks or change IDs. Completed cells with standalone `fs.readFile` calls
+  (excluding paths mutated or written in the same cell) publish one coalesced
+  `commandExecution` `Read` item with workspace-relative paths when inside the
+  working directory (absolute otherwise) and no file contents. Incomplete
+  evidence is not undo data.
 - The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable

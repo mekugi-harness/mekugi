@@ -140,10 +140,16 @@ impl CodeModeExecuteHandler {
             .services
             .code_mode_service
             .mark_cell_ready_for_dispatch(&cell_id, originating_call);
-        let response = started_cell
-            .initial_response()
-            .await
-            .map_err(FunctionCallError::RespondToModel)?;
+        let response = match started_cell.initial_response().await {
+            Ok(response) => response,
+            Err(error) => {
+                exec.session
+                    .services
+                    .code_mode_service
+                    .clear_cell_fs(&cell_id);
+                return Err(FunctionCallError::RespondToModel(error));
+            }
+        };
         if let Some(code_mode_host_duration) = response.code_mode_host_duration() {
             telemetry.record_code_mode_host_duration(code_mode_host_duration);
         }
@@ -181,6 +187,12 @@ impl CodeModeExecuteHandler {
         let wall_time = response
             .code_mode_host_duration()
             .unwrap_or_else(|| started_at.elapsed());
+        let fs_receipt = exec
+            .session
+            .services
+            .code_mode_service
+            .finish_cell_fs(&exec, &response)
+            .await;
         if let codex_code_mode::RuntimeResponse::Result {
             error_text: Some(diagnostic),
             ..
@@ -204,15 +216,6 @@ impl CodeModeExecuteHandler {
                 )
                 .await;
         }
-        let fs_receipt = exec
-            .session
-            .services
-            .code_mode_service
-            .take_fs_receipt(
-                &response,
-                crate::exec_env::change_history_dir(exec.session.session_id()),
-            )
-            .await;
         Ok(handle_runtime_response(
             &step_context.settings.model_info,
             response,

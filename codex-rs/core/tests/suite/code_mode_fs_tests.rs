@@ -396,6 +396,173 @@ await fs.writeFile("c.txt", replaceText(c, "before", "after"));
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_fs_projects_standalone_reads_and_suppresses_transform_writes() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[])
+        .with_history_mode(codex_protocol::protocol::ThreadHistoryMode::Paginated)
+        .with_config(|config| config.workspace_roots = vec![config.cwd.clone()])
+        .with_workspace_setup(|cwd, _| async move {
+            fs::create_dir_all(cwd.join("sub"))?;
+            fs::write(cwd.join("a.txt"), "alpha\n")?;
+            fs::write(cwd.join("sub/b.txt"), "beta\n")?;
+            fs::write(cwd.join("same.txt"), "unchanged\n")?;
+            Ok(())
+        });
+
+    async fn load_fs_read_commands(rollout_path: &Path) -> Result<Vec<Vec<String>>> {
+        let (items, _, _) = RolloutRecorder::load_rollout_items(rollout_path).await?;
+        Ok(items
+            .into_iter()
+            .filter_map(|item| match item {
+                RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) => match event.item {
+                    TurnItem::CommandExecution(cmd) if cmd.id.starts_with("code-mode-read:") => {
+                        assert_eq!(cmd.aggregated_output, None);
+                        assert_eq!(cmd.exit_code, Some(0));
+                        Some(cmd.command)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect())
+    }
+
+    // Turn 1: batched standalone reads + duplicate read + failed ENOENT read.
+    let (test, _follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Read files via fs.readFile.",
+        r#"
+await Promise.all([
+  fs.readFile("a.txt", "utf8"),
+  fs.readFile("./sub/../a.txt", "utf8"),
+  fs.readFile("sub/b.txt", "utf8"),
+  fs.readFile("missing.txt", "utf8").catch(() => null),
+]);
+"#,
+        builder,
+    )
+    .await?;
+    let rollout_path = test.codex.rollout_path().expect("rollout path");
+    assert_eq!(
+        load_fs_read_commands(&rollout_path).await?,
+        vec![vec![
+            "fs.readFile".to_owned(),
+            "a.txt".to_owned(),
+            "sub/b.txt".to_owned(),
+        ]]
+    );
+
+    // Turn 2: transform-to-write (relative read + absolute write) and no-op write suppress Read.
+    let abs_a =
+        serde_json::to_string(&test.cwd_path().join("a.txt").to_string_lossy().into_owned())?;
+    let _transform = mount_code_mode_turn_with_call_id(
+        &server,
+        "call-2",
+        &format!(
+            r#"
+const textA = await fs.readFile("./a.txt", "utf8");
+await fs.writeFile({abs_a}, replaceText(textA, "alpha", "ALPHA"));
+const textSame = await fs.readFile("same.txt", "utf8");
+await fs.writeFile("same.txt", textSame);
+"#
+        ),
+    )
+    .await;
+    test.submit_turn("Transform a.txt and rewrite same.txt.")
+        .await?;
+    assert_eq!(load_fs_read_commands(&rollout_path).await?.len(), 1);
+
+    // Turn 3: mixed cell reads [a.txt, sub/b.txt] and writes only sub/b.txt.
+    let _mixed = mount_code_mode_turn_with_call_id(
+        &server,
+        "call-3",
+        r#"
+await fs.readFile("a.txt", "utf8");
+const b = await fs.readFile("sub/b.txt", "utf8");
+await fs.writeFile("sub/b.txt", replaceText(b, "beta", "BETA"));
+"#,
+    )
+    .await;
+    test.submit_turn("Read a.txt and edit sub/b.txt.").await?;
+    assert_eq!(
+        load_fs_read_commands(&rollout_path).await?,
+        vec![
+            vec![
+                "fs.readFile".to_owned(),
+                "a.txt".to_owned(),
+                "sub/b.txt".to_owned(),
+            ],
+            vec!["fs.readFile".to_owned(), "a.txt".to_owned()],
+        ]
+    );
+
+    // Turn 4: yielded cell reads [a.txt, sub/b.txt], yields, then writes sub/b.txt on wait.
+    let gate = test.workspace_path("fs-read-wait.ready");
+    let wait_gate = wait_for_file_source(&gate)?;
+    let yielded_mock = mount_code_mode_turn_with_call_id(
+        &server,
+        "call-4",
+        &format!(
+            r#"
+await fs.readFile("a.txt", "utf8");
+const b = await fs.readFile("sub/b.txt", "utf8");
+text("yielded");
+yield_control();
+{wait_gate}
+await fs.writeFile("sub/b.txt", replaceText(b, "BETA", "GAMMA"));
+"#
+        ),
+    )
+    .await;
+    test.submit_turn("Start yielded read/write cell.").await?;
+    let yield_items = custom_tool_output_items(&yielded_mock.single_request(), "call-4");
+    let cell_id = extract_running_cell_id(text_item(&yield_items, /*index*/ 0));
+    // While still yielded, no Read item is emitted yet.
+    assert_eq!(load_fs_read_commands(&rollout_path).await?.len(), 2);
+
+    fs::write(&gate, "go")?;
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("resp-wait-1"),
+            responses::ev_function_call(
+                "call-5",
+                "wait",
+                &serde_json::to_string(&serde_json::json!({
+                    "cell_id": cell_id,
+                    "yield_time_ms": 10_000,
+                }))?,
+            ),
+            ev_completed("resp-wait-1"),
+        ]),
+    )
+    .await;
+    responses::mount_sse_once(
+        &server,
+        sse(vec![
+            ev_assistant_message("msg-wait-done", "done"),
+            ev_completed("resp-wait-2"),
+        ]),
+    )
+    .await;
+    test.submit_turn("Wait for yielded cell.").await?;
+    assert_eq!(
+        load_fs_read_commands(&rollout_path).await?,
+        vec![
+            vec![
+                "fs.readFile".to_owned(),
+                "a.txt".to_owned(),
+                "sub/b.txt".to_owned(),
+            ],
+            vec!["fs.readFile".to_owned(), "a.txt".to_owned()],
+            vec!["fs.readFile".to_owned(), "a.txt".to_owned()],
+        ]
+    );
+    Ok(())
+}
+
 async fn mount_code_mode_turn_with_call_id(
     server: &MockServer,
     call_id: &str,

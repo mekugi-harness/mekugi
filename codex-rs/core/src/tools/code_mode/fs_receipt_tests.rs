@@ -259,3 +259,147 @@ fn handle_runtime_response_orders_fs_receipt_before_script_error() {
         );
     }
 }
+
+#[test]
+fn standalone_reads_dedupe_normalize_and_suppress_mutated_or_noop_writes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let workspace = dir.path().join("workspace");
+    let sub = workspace.join("sub");
+    std::fs::create_dir_all(&sub).expect("create sub");
+    let a = workspace.join("a.txt");
+    let b = sub.join("b.txt");
+    let noop = workspace.join("noop.txt");
+    let external = dir.path().join("external.txt");
+    std::fs::write(&a, "a\n").expect("write a");
+    std::fs::write(&b, "b\n").expect("write b");
+    std::fs::write(&noop, "same\n").expect("write noop");
+    std::fs::write(&external, "ext\n").expect("write ext");
+
+    let cwd_uri = codex_utils_path_uri::PathUri::from_abs_path(
+        &codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(&workspace)
+            .expect("abs workspace"),
+    );
+    let mut receipts = CellFsReceipts::default();
+
+    // Duplicate reads of a.txt (relative, ./, and absolute) collapse to one entry.
+    receipts.record_read(prepare_fs_read(
+        "a.txt",
+        &cwd_uri,
+        Some(&workspace),
+        Some(100),
+    ));
+    receipts.record_read(prepare_fs_read(
+        "./sub/../a.txt",
+        &cwd_uri,
+        Some(&workspace),
+        Some(110),
+    ));
+    receipts.record_read(prepare_fs_read(
+        &a.to_string_lossy(),
+        &cwd_uri,
+        Some(&workspace),
+        Some(120),
+    ));
+    // Read sub/b.txt via absolute path, noop.txt via relative path, and external file.
+    receipts.record_read(prepare_fs_read(
+        &b.to_string_lossy(),
+        &cwd_uri,
+        Some(&workspace),
+        Some(90),
+    ));
+    receipts.record_read(prepare_fs_read(
+        "noop.txt",
+        &cwd_uri,
+        Some(&workspace),
+        Some(130),
+    ));
+    receipts.record_read(prepare_fs_read(
+        &external.to_string_lossy(),
+        &cwd_uri,
+        Some(&workspace),
+        Some(140),
+    ));
+
+    // Mutate sub/b.txt via a ChangeRecord and mark noop.txt unchanged.
+    let store = ChangeHistoryStore::open(dir.path().join("store")).expect("open store");
+    let before = {
+        let mut w = store
+            .blob_writer(EntryKind::Regular { mode: 0o644 })
+            .expect("blob writer");
+        w.write_all(b"b\n").expect("write before");
+        w.finish().expect("finish before")
+    };
+    let after = {
+        let mut w = store
+            .blob_writer(EntryKind::Regular { mode: 0o644 })
+            .expect("blob writer");
+        w.write_all(b"B\n").expect("write after");
+        w.finish().expect("finish after")
+    };
+    let record = store
+        .record_evidence(
+            ChangeMetadata {
+                thread_id: "thr".into(),
+                session_id: "sess".into(),
+                turn_id: "turn".into(),
+                call_id: "call".into(),
+                author: None,
+                source_kind: ChangeSourceKind::AgentFs,
+                workspace_root: workspace.clone(),
+                created_at: 1,
+                exit_code: None,
+                summary: None,
+            },
+            vec![FileEvidence {
+                abs_path: b,
+                rel_path: "sub/b.txt".into(),
+                moved_from: None,
+                scope: ChangeScope::Workspace,
+                kind: FileChangeKind::from_endpoints(&before, &after),
+                before,
+                after,
+                coverage: CoverageStatus::Complete,
+            }],
+            Some(145),
+            None,
+        )
+        .expect("record evidence");
+    receipts.record_mutated_keys(collect_record_mutated_keys(&record));
+    receipts.record_record(/*is_rename*/ false, &record);
+    let unchanged = vec!["noop.txt".to_owned()];
+    receipts.record_mutated_keys(collect_unchanged_mutated_keys(&unchanged, Some(&workspace)));
+    receipts.record_unchanged(&unchanged, Some(&workspace));
+
+    let cell_id = CellId::new("cell-42".into());
+    let (item, started_at_ms) = receipts
+        .take_standalone_read_item(&cell_id)
+        .expect("expected standalone read item");
+    assert_eq!(started_at_ms, Some(90));
+    assert_eq!(item.id, "code-mode-read:cell-42");
+    assert_eq!(
+        item.command,
+        vec![
+            "fs.readFile".to_owned(),
+            "a.txt".to_owned(),
+            external.to_string_lossy().into_owned(),
+        ]
+    );
+    assert_eq!(item.aggregated_output, None);
+    assert_eq!(item.exit_code, Some(0));
+    assert_eq!(
+        item.parsed_cmd,
+        vec![
+            codex_protocol::parse_command::ParsedCommand::Read {
+                cmd: "fs.readFile a.txt".into(),
+                name: "a.txt".into(),
+                path: PathBuf::from("a.txt"),
+            },
+            codex_protocol::parse_command::ParsedCommand::Read {
+                cmd: format!("fs.readFile {}", external.display()),
+                name: "external.txt".into(),
+                path: external,
+            },
+        ]
+    );
+    assert!(receipts.take_standalone_read_item(&cell_id).is_none());
+}

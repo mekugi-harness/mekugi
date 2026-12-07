@@ -1,5 +1,6 @@
 //! Run the cell's filesystem callback on its originating turn executor.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use codex_change_history::CapturedEvidence;
@@ -32,14 +33,37 @@ pub(super) async fn execute(
 ) -> Result<Value, String> {
     let op: codex_file_system::AgentFsOp = serde_json::from_value(input.unwrap_or(Value::Null))
         .map_err(|err| format!("invalid fs call: {err}"))?;
+    let read_path = match &op {
+        codex_file_system::AgentFsOp::ReadFile { path } => Some(path.clone()),
+        _ => None,
+    };
     let is_write = matches!(op, codex_file_system::AgentFsOp::WriteFile { .. });
+    let mutated_paths: Vec<String> = match &op {
+        codex_file_system::AgentFsOp::WriteFile { path, .. }
+        | codex_file_system::AgentFsOp::Rm { path, .. }
+        | codex_file_system::AgentFsOp::Mkdir { path, .. }
+        | codex_file_system::AgentFsOp::Chmod { path, .. } => vec![path.clone()],
+        codex_file_system::AgentFsOp::Rename { old_path, new_path } => {
+            vec![old_path.clone(), new_path.clone()]
+        }
+        codex_file_system::AgentFsOp::CopyFile { dest, .. } => vec![dest.clone()],
+        codex_file_system::AgentFsOp::ReadFile { .. } => Vec::new(),
+    };
     let is_rename = matches!(op, codex_file_system::AgentFsOp::Rename { .. });
+    let read_started_at_ms = read_path
+        .as_ref()
+        .map(|_| crate::turn_timing::now_unix_timestamp_ms());
     let environment =
         resolve_tool_environment(&step.environments, None).map_err(|err| err.to_string())?;
+    let cwd_uri = environment.cwd().clone();
+    let local_cwd = cwd_uri
+        .to_abs_path()
+        .ok()
+        .map(codex_utils_absolute_path::AbsolutePathBuf::into_path_buf);
     let grants = step
         .turn
         .granted_permissions(&environment.selection.environment_id);
-    let capture = !matches!(op, codex_file_system::AgentFsOp::ReadFile { .. });
+    let capture = read_path.is_none();
     let receipt = capture
         .then(|| environment.cwd().to_abs_path())
         .transpose()
@@ -94,19 +118,85 @@ pub(super) async fn execute(
         other => (other, None),
     };
     let is_ok_done = matches!(result, Ok(AgentFsResult::Done { .. }));
+    if is_ok_done {
+        if let Some(path) = read_path {
+            let cwd_uri = cwd_uri.clone();
+            let local_cwd = local_cwd.clone();
+            if let Ok(prepared) = tokio::task::spawn_blocking(move || {
+                super::fs_receipt::prepare_fs_read(
+                    &path,
+                    &cwd_uri,
+                    local_cwd.as_deref(),
+                    read_started_at_ms,
+                )
+            })
+            .await
+            {
+                session
+                    .services
+                    .code_mode_service
+                    .record_fs_read(&cell_id, prepared);
+            }
+        }
+        if !mutated_paths.is_empty() {
+            let local_cwd = local_cwd.clone();
+            if let Ok(keys) = tokio::task::spawn_blocking(move || {
+                let mut keys = Vec::new();
+                for path in &mutated_paths {
+                    keys.extend(super::fs_receipt::normalize_fs_path_keys(
+                        Path::new(path),
+                        local_cwd.as_deref(),
+                    ));
+                }
+                keys
+            })
+            .await
+            {
+                session
+                    .services
+                    .code_mode_service
+                    .record_fs_mutated_paths(&cell_id, keys);
+            }
+        }
+    }
     if let (Some(receipt), Some(evidence)) = (receipt, evidence) {
         let workspace_root = receipt.metadata.workspace_root.clone();
         let unchanged = evidence.unchanged.clone();
-        let publication = tokio::task::spawn_blocking(move || receipt.publish(evidence)).await;
+        let unchanged_for_keys = (is_write && is_ok_done).then(|| unchanged.clone());
+        let root_for_keys = workspace_root.clone();
+        let publication = tokio::task::spawn_blocking(move || {
+            receipt.publish(evidence).map(|record| match record {
+                Some(record) => {
+                    let keys = super::fs_receipt::collect_record_mutated_keys(&record);
+                    (Some(record), keys)
+                }
+                None => {
+                    let keys = unchanged_for_keys
+                        .as_deref()
+                        .filter(|paths| !paths.is_empty())
+                        .map(|paths| {
+                            super::fs_receipt::collect_unchanged_mutated_keys(
+                                paths,
+                                Some(&root_for_keys),
+                            )
+                        })
+                        .unwrap_or_default();
+                    (None, keys)
+                }
+            })
+        })
+        .await;
         match publication
             .map_err(|err| err.to_string())
             .and_then(|r| r.map_err(|err| err.to_string()))
         {
-            Ok(Some(record)) => {
-                session
-                    .services
-                    .code_mode_service
-                    .record_fs_record(&cell_id, is_rename, &record);
+            Ok((Some(record), mutated_keys)) => {
+                session.services.code_mode_service.record_fs_record(
+                    &cell_id,
+                    is_rename,
+                    &record,
+                    mutated_keys,
+                );
                 if record.files.iter().any(|file| file.coverage.is_complete()) {
                     session
                         .send_event(
@@ -139,12 +229,13 @@ pub(super) async fn execute(
                     )
                     .await;
             }
-            Ok(None) => {
+            Ok((None, mutated_keys)) => {
                 if is_write && is_ok_done && !unchanged.is_empty() {
                     session.services.code_mode_service.record_fs_unchanged(
                         &cell_id,
                         &unchanged,
                         Some(&workspace_root),
+                        mutated_keys,
                     );
                 }
             }
