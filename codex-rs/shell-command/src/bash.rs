@@ -99,6 +99,41 @@ pub fn parse_shell_script_into_commands(script: &str) -> Option<Vec<Vec<String>>
 /// (`2>/dev/null`, `2>&1`). These are not runtime arguments and must not be
 /// used for approval decisions.
 pub fn display_command_words(script: &str) -> Option<Vec<String>> {
+    command_words_with_parser(script, parse_display_shell_word)
+}
+
+/// Extracts literal command words for a single simple command, rejecting globs,
+/// brace expansions, and variable/command substitutions.
+pub fn literal_command_words(script: &str) -> Option<Vec<String>> {
+    command_words_with_parser(script, parse_literal_shell_word)
+}
+
+/// Extracts the leftmost literal command name from a shell snippet, even when
+/// its arguments contain expansions or redirections.
+pub fn leading_command_name(script: &str) -> Option<String> {
+    let tree = try_parse_shell(script)?;
+    let mut node = tree.root_node();
+    if node.has_error() {
+        return None;
+    }
+    loop {
+        match node.kind() {
+            "program" | "list" | "pipeline" | "redirected_statement" => {
+                node = node.named_child(0)?;
+            }
+            "command" => {
+                let name = node.child_by_field_name("name")?;
+                return parse_literal_shell_word(name.named_child(0)?, script);
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn command_words_with_parser(
+    script: &str,
+    parse_arg: fn(Node<'_>, &str) -> Option<String>,
+) -> Option<Vec<String>> {
     let tree = try_parse_shell(script)?;
     let root = tree.root_node();
     if root.has_error() || root.named_child_count() != 1 {
@@ -130,7 +165,7 @@ pub fn display_command_words(script: &str) -> Option<Vec<String>> {
             words.push(command_name);
             found_command_name = true;
         } else if found_command_name {
-            words.push(parse_display_shell_word(child, script)?);
+            words.push(parse_arg(child, script)?);
         } else {
             return None;
         }

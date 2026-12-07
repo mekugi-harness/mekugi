@@ -178,6 +178,11 @@ pub struct CommandDisplay {
     #[serde(default)]
     pub step_details: Vec<Option<CommandStepDetail>>,
     pub effective_cwd: Option<LegacyAppPathString>,
+    /// Whether clients should omit this command item from the transcript
+    /// (for example, standalone no-op true readiness probes).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub omit_from_transcript: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -1162,13 +1167,18 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 content: reasoning.raw_content,
             },
             CoreTurnItem::CommandExecution(command) => {
-                let presentation = CommandExecutionPresentation::from_raw(
+                let mut presentation = CommandExecutionPresentation::from_raw(
                     &command.command,
                     &command.parsed_cmd,
                     &command.cwd,
                     command.exit_code,
                     command.aggregated_output.as_deref().unwrap_or_default(),
                 );
+                let source: CommandExecutionSource = command.source.into();
+                let status: CommandExecutionStatus = command.status.into();
+                if let Some(display) = presentation.display.as_mut() {
+                    display.apply_item_context(source, &status);
+                }
                 Self::CommandExecution {
                     id: command.id,
                     model_context: command.model_context,
@@ -1178,8 +1188,8 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                     command: presentation.command,
                     cwd: command.cwd.clone().into(),
                     process_id: command.process_id,
-                    source: command.source.into(),
-                    status: command.status.into(),
+                    source,
+                    status,
                     display: presentation.display,
                     command_actions: presentation.command_actions,
                     aggregated_output: command

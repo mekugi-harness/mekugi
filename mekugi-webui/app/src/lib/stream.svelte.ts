@@ -364,6 +364,7 @@ export function itemToEntry(
       };
     }
     case "commandExecution": {
+      if (item.display?.omitFromTranscript) return undefined;
       const running = item.status === "inProgress";
       const failed = item.status === "failed" || item.status === "declined";
       return {
