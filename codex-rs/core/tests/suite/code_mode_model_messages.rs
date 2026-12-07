@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use codex_features::Feature;
+use codex_models_manager::bundled_models_response;
 use codex_protocol::openai_models::ToolMessages;
 use codex_protocol::openai_models::ToolMode;
 use codex_protocol::protocol::ThreadSettingsOverrides;
@@ -32,9 +33,11 @@ async fn first_request_guidance_snapshot() -> Result<()> {
         std::fs::write(path, "")?;
     }
     let helper_path = helpers.path().display().to_string();
+    let model_catalog = bundled_models_response()?;
     let test = test_codex()
         .with_model("gpt-6.2-sol")
         .with_config(move |config| {
+            config.model_catalog = Some(model_catalog);
             config
                 .permissions
                 .shell_environment_policy
