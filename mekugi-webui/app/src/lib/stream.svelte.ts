@@ -1314,7 +1314,7 @@ export class Stream {
   #hooksByThread: HookCache;
   #hookSeq = 0;
   #reviewRevision = 0;
-  #changesRefreshInFlight = false;
+  #changesRefreshToken?: symbol;
   #changesRefreshDirty = false;
   #editReceipts = new SvelteMap<string, Value[]>();
   #workspaces = new Map<string, string>();
@@ -1447,7 +1447,8 @@ export class Stream {
       this.#requests.abort();
       this.#familyActions.clear();
       this.#rosterCountsRoot = undefined;
-      this.#changesRefreshInFlight = this.#changesRefreshDirty = false;
+      this.#changesRefreshToken = undefined;
+      this.#changesRefreshDirty = false;
       this.#readingFamily = undefined;
       this.#requests = new AbortController();
       this.#hydration = this.#resumeRequest = undefined;
@@ -1938,10 +1939,11 @@ export class Stream {
 
   async #requestChangesRefresh(): Promise<void> {
     this.#changesRefreshDirty = true;
-    if (!this.#selected || this.#changesRefreshInFlight) return;
-    this.#changesRefreshInFlight = true;
+    if (!this.#selected || this.#changesRefreshToken) return;
+    const token = Symbol();
+    this.#changesRefreshToken = token;
     try {
-      while (this.#selected && this.#changesRefreshDirty) {
+      while (this.#selected && this.#changesRefreshDirty && this.#changesRefreshToken === token) {
         this.#changesRefreshDirty = false;
         const id = this.#id;
         const machine = this.#machine;
@@ -1950,7 +1952,7 @@ export class Stream {
         await this.#loadChanges(id, machine, signal);
       }
     } finally {
-      this.#changesRefreshInFlight = false;
+      if (this.#changesRefreshToken === token) this.#changesRefreshToken = undefined;
     }
   }
 
@@ -2535,7 +2537,6 @@ export class Stream {
           this.#upsertTurn(turn);
           this.#liveItemIds.clear();
           this.#settledPreviews.clear();
-          this.#changesRefreshInFlight = this.#changesRefreshDirty = false;
           if (this.#hooks.some((h) => h.run.status === "running" && h.turnId === turn.id)) {
             this.#hooks = this.#hooks.filter(
               (h) => !(h.run.status === "running" && h.turnId === turn.id),
@@ -2907,6 +2908,8 @@ export class Stream {
     this.#stopOpen?.();
     this.#stopOpen = undefined;
     this.#requests.abort();
+    this.#changesRefreshToken = undefined;
+    this.#changesRefreshDirty = false;
     this.#processReads.clear();
     this.processes = [];
     if (predecessor) await predecessor;

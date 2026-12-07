@@ -3258,3 +3258,159 @@ test("Saved Diff and roster counts skip read-only activity and refresh on thread
   assert.equal(reviewReads(), 7, "reconnect must refresh Saved Diff");
   await s.close();
 });
+
+test("Saved Diff refresh coalescing survives turn/completed and stale reconnect settlement", async () => {
+  const rootThread = {
+    id: "t-root",
+    name: "root",
+    cwd: "/repo",
+    status: { type: "idle" },
+    turns: [],
+  };
+  let fileVersion = 1;
+  let releaseBlockedReview;
+  let blockNextReview = false;
+  const makeReview = () => ({
+    workspace: "/repo",
+    fileCount: fileVersion,
+    totalAdditions: fileVersion * 2,
+    totalDeletions: 0,
+    changes: [
+      {
+        changeId: `c${fileVersion}`,
+        sequence: fileVersion,
+        threadId: "t-root",
+        authorThreadId: "t-root",
+        sourceLabel: "Agent fs",
+        paths: [`f${fileVersion}.ts`],
+      },
+    ],
+    files: [
+      {
+        path: `f${fileVersion}.ts`,
+        absolutePath: `/repo/f${fileVersion}.ts`,
+        changeIds: [`c${fileVersion}`],
+        status: "A",
+        unifiedDiff: "+line\n",
+        additions: fileVersion * 2,
+        deletions: 0,
+        scope: "workspace",
+      },
+    ],
+  });
+  const machine = fakeMachine({
+    "thread/resume": () => ({ thread: rootThread }),
+    "thread/subtree/list": () => ({ data: [rootThread] }),
+    "thread/changes/read": (params) => {
+      if (params.callerCountsOnly) {
+        return {
+          fileCount: fileVersion,
+          totalAdditions: fileVersion * 2,
+          totalDeletions: 0,
+          callers: [],
+        };
+      }
+      if (params.receiptItemIds) {
+        return { workspace: "/repo", changes: [], files: [] };
+      }
+      if (blockNextReview) {
+        blockNextReview = false;
+        return new Promise((resolve) => {
+          releaseBlockedReview = () => resolve(makeReview());
+        });
+      }
+      return makeReview();
+    },
+  });
+
+  const reviewReads = () =>
+    machine.requests.filter(
+      (r) =>
+        r.method === "thread/changes/read" &&
+        !r.params.callerCountsOnly &&
+        !r.params.receiptItemIds,
+    ).length;
+
+  const s = new Stream();
+  s.connect("t-root", machine);
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 1);
+  assert.equal(s.review?.fileCount, 1);
+
+  // 1. turn/completed during an in-flight refresh must neither drop queued refreshes nor allow overlapping loops.
+  machine.emitNotification({
+    method: "turn/started",
+    params: { threadId: "t-root", turn: { id: "turn-1", status: "inProgress", items: [] } },
+  });
+  blockNextReview = true;
+  fileVersion = 2;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-root" },
+  });
+  assert.equal(reviewReads(), 2);
+
+  fileVersion = 3;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-root" },
+  });
+  machine.emitNotification({
+    method: "turn/completed",
+    params: { threadId: "t-root", turn: { id: "turn-1", status: "completed", items: [] } },
+  });
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-root" },
+  });
+  assert.equal(reviewReads(), 2, "turn/completed must not allow an overlapping review read");
+
+  releaseBlockedReview();
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 3, "queued trailing refresh must run after turn/completed");
+  assert.equal(s.review?.fileCount, 3);
+
+  // 2. Reconnect (onOpen) while an older refresh loop is still settling must not let the stale finally clear loop B's token.
+  blockNextReview = true;
+  fileVersion = 4;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-root" },
+  });
+  assert.equal(reviewReads(), 4);
+  const releaseOld = releaseBlockedReview;
+
+  machine.emitOpen();
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 5);
+
+  blockNextReview = true;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-root" },
+  });
+  assert.equal(reviewReads(), 6);
+  const releaseNew = releaseBlockedReview;
+
+  releaseOld();
+  await new Promise(setImmediate);
+
+  fileVersion = 5;
+  machine.emitNotification({
+    method: "thread/changes/updated",
+    params: { rootThreadId: "t-root", threadId: "t-root" },
+  });
+  assert.equal(
+    reviewReads(),
+    6,
+    "aborted refresh settlement must not clear the newer refresh token",
+  );
+
+  releaseNew();
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(reviewReads(), 7, "coalesced trailing refresh must flush after loop B finishes");
+  assert.equal(s.review?.fileCount, 5);
+  await s.close();
+});
