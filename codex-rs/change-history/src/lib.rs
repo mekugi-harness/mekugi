@@ -30,7 +30,6 @@ pub use diff::normalize_abs_path;
 pub use diff::normalize_review_moves;
 pub use diff::render_history;
 pub use error::ChangeHistoryError;
-pub use exclusions::EvidenceExclusions;
 pub use git_tree::GitWorkspace;
 pub use identity::ChangeId;
 pub use identity::UNATTRIBUTED_STREAM;

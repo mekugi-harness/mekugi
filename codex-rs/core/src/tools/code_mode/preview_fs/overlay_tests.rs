@@ -6,6 +6,10 @@ use codex_code_mode::CodeModePreviewFs;
 use codex_exec_server::ExecServerRuntimeOptions;
 use codex_exec_server::LocalFileSystem;
 use codex_protocol::models::PermissionProfile;
+use codex_protocol::permissions::FileSystemAccessMode;
+use codex_protocol::permissions::FileSystemSandboxEntry;
+use codex_protocol::permissions::FileSystemSandboxPolicy;
+use codex_protocol::protocol::NetworkSandboxPolicy;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -238,12 +242,35 @@ async fn shared_file_buffers_cannot_expand_the_logical_draft_budget() -> anyhow:
 #[tokio::test]
 async fn unavailable_targets_do_not_replace_a_completed_draft() -> anyhow::Result<()> {
     let cwd = tempfile::tempdir()?;
-    fs::write(cwd.path().join(".gitignore"), "private/\n")?;
     fs::create_dir(cwd.path().join("private"))?;
     fs::write(cwd.path().join("private/secret"), "not preview data")?;
     symlink("private/secret", cwd.path().join("follow"))?;
     symlink("missing", cwd.path().join("dangling"))?;
-    let inputs = baseline(cwd.path())?;
+    let program = codex_utils_cargo_bin::cargo_bin("mekugi-app-server")?;
+    let linux_sandbox = cfg!(target_os = "linux").then(|| program.clone());
+    let local_fs =
+        LocalFileSystem::with_runtime_paths(ExecServerRuntimeOptions::new(program, linux_sandbox)?);
+    let canonical_cwd = cwd.path().canonicalize()?;
+    let sandbox = FileSystemSandboxContext::from_permission_profile(
+        PermissionProfile::from_runtime_permissions(
+            &FileSystemSandboxPolicy::restricted(vec![
+                FileSystemSandboxEntry::new(
+                    PathUri::from_host_native_path(&canonical_cwd)?.into(),
+                    FileSystemAccessMode::Write,
+                ),
+                FileSystemSandboxEntry::new(
+                    PathUri::from_host_native_path(canonical_cwd.join("private"))?.into(),
+                    FileSystemAccessMode::Deny,
+                ),
+            ]),
+            NetworkSandboxPolicy::Restricted,
+        ),
+        PathUri::from_host_native_path(&canonical_cwd)?,
+    );
+    let inputs = Arc::new(Baseline::with_executor(
+        Some((Arc::new(local_fs), sandbox)),
+        SessionId::new(),
+    ));
     let mut overlay = Overlay::new(Arc::clone(&inputs));
     let write = |path, data, partial| json!({"op":"writeFile","path":path,"data":data,"flag":"w","partial":partial});
     call(&mut overlay, write("keep", "first", false)).await;
@@ -279,5 +306,30 @@ async fn unavailable_targets_do_not_replace_a_completed_draft() -> anyhow::Resul
     );
     assert!(!cwd.path().join("keep").exists());
     assert_eq!(fs::read(secret)?, b"not preview data");
+    Ok(())
+}
+
+#[tokio::test]
+async fn ignored_workspace_paths_are_previewed() -> anyhow::Result<()> {
+    let cwd = tempfile::tempdir()?;
+    fs::write(cwd.path().join(".gitignore"), "/.worktrees/\n")?;
+    fs::write(cwd.path().join(".ignore"), "private\n")?;
+    fs::create_dir_all(cwd.path().join(".worktrees/sub"))?;
+    fs::write(cwd.path().join(".worktrees/sub/file.txt"), "before\n")?;
+    fs::write(cwd.path().join("private"), "old\n")?;
+    let inputs = baseline(cwd.path())?;
+    let mut overlay = Overlay::new(inputs);
+    call(
+        &mut overlay,
+        json!({"op":"writeFile","path":".worktrees/sub/file.txt","data":"after\n","flag":"w"}),
+    )
+    .await;
+    call(
+        &mut overlay,
+        json!({"op":"writeFile","path":"private","data":"new\n","flag":"w"}),
+    )
+    .await;
+    let paths: Vec<_> = overlay.changes().into_iter().map(|c| c.path).collect();
+    assert_eq!(paths, vec![".worktrees/sub/file.txt", "private"]);
     Ok(())
 }

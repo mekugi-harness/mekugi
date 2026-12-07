@@ -292,6 +292,8 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
     std::fs::write(root.join("target"), b"\xff\0before")?;
     std::os::unix::fs::symlink("target", root.join("alias"))?;
     std::fs::write(root.join(".ignore"), "private\n")?;
+    std::fs::write(root.join(".gitignore"), "/.worktrees/\n")?;
+    std::fs::create_dir_all(root.join(".worktrees/nested"))?;
     let session_id = SessionId::new();
     let sandbox = FileSystemSandboxContext::from_permission_profile(
         PermissionProfile::Disabled,
@@ -346,19 +348,63 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
     assert!(noop_evidence.files.is_empty());
     assert_eq!(noop_evidence.incomplete, None);
     assert_eq!(noop_evidence.unchanged, vec!["target".to_string()]);
-    let blobs = store.root().join("blobs");
-    let blob_count = std::fs::read_dir(&blobs)?.count();
-    std::fs::write(root.join("private"), "excluded before")?;
-    let ignored = request("private", "excluded after");
+    std::fs::write(root.join("private"), "ignored before")?;
+    let ignored = context
+        .file_system
+        .agent_fs(request("private", "ignored after"))
+        .await?;
+    let AgentFsResult::Captured {
+        evidence: ignored_evidence,
+        result: ignored_result,
+    } = ignored
+    else {
+        bail!("missing fs evidence for .ignore-matched file")
+    };
     assert!(matches!(
-        context.file_system.agent_fs(ignored).await?,
+        *ignored_result,
         AgentFsResult::Done { value: None }
     ));
+    assert_eq!(ignored_evidence.incomplete, None);
+    assert_eq!(ignored_evidence.files.len(), 1);
+    assert_eq!(ignored_evidence.files[0].rel_path, "private");
+    assert_eq!(
+        store.read_file_state(&id, &ignored_evidence.files[0].before)?,
+        codex_change_history::FileSnapshot::Present(b"ignored before".to_vec())
+    );
+    assert_eq!(
+        store.read_file_state(&id, &ignored_evidence.files[0].after)?,
+        codex_change_history::FileSnapshot::Present(b"ignored after".to_vec())
+    );
     assert_eq!(
         std::fs::read_to_string(root.join("private"))?,
-        "excluded after"
+        "ignored after"
     );
-    assert_eq!(std::fs::read_dir(blobs)?.count(), blob_count);
+
+    let nested = context
+        .file_system
+        .agent_fs(request(".worktrees/nested/edit.txt", "nested after"))
+        .await?;
+    let AgentFsResult::Captured {
+        evidence: nested_evidence,
+        result: nested_result,
+    } = nested
+    else {
+        bail!("missing fs evidence for .gitignore-matched nested worktree file")
+    };
+    assert!(matches!(
+        *nested_result,
+        AgentFsResult::Done { value: None }
+    ));
+    assert_eq!(nested_evidence.incomplete, None);
+    assert_eq!(nested_evidence.files.len(), 1);
+    assert_eq!(
+        nested_evidence.files[0].rel_path,
+        ".worktrees/nested/edit.txt"
+    );
+    assert_eq!(
+        store.read_file_state(&id, &nested_evidence.files[0].after)?,
+        codex_change_history::FileSnapshot::Present(b"nested after".to_vec())
+    );
 
     std::fs::hard_link(root.join("target"), root.join("second-name"))?;
     let linked = context

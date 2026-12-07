@@ -5,8 +5,6 @@ use std::sync::Arc;
 use crate::FileSystemSandboxContext;
 
 /// Observe one entry on the selected executor without following its final link.
-/// The replay owner must evaluate workspace ignore rules before requesting
-/// target contents. It reads those rule files through this same sandbox.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewEntryRequest {

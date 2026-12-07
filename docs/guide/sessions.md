@@ -38,8 +38,8 @@ session started at a Git worktree root, Revert can undo both records.
 It does not restore the entire workspace to an earlier state.
 
 Without eligible edits, only Keep is available. Incomplete undo evidence
-also disables Revert. For example, removing a tree that contained an
-ignored file cannot be fully undone. Revert preserves unrelated edits
+also disables Revert. For example, overwriting a hard-linked file or an
+incomplete shell capture cannot be fully undone. Revert preserves unrelated edits
 when they can be merged and stops on conflicts. Keep remains available.
 If history replacement fails after file undo, the server attempts to
 restore the pre-undo files and reports any conflict. Recorded changes,

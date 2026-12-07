@@ -61,8 +61,10 @@ git diff rust-v0.173.0 HEAD
   session through `load`, but cannot `store` values, run tools, or publish saved
   evidence. Real mutations retain observed bytes, entry types and modes for
   review and rewind.
-  Verified effects publish a completed `fileChange` item tied to the
-  capture, including edits outside the workspace and in temporary
+  Workspace `.ignore` and `.gitignore` exclusions apply only to Git shell
+  capture, not agent `fs` capture or Live Diff. Verified effects publish a
+  completed `fileChange` item tied to the capture, including ignored paths
+  (such as nested worktrees), edits outside the workspace, and temporary
   directories. Completed cells with `fs` mutations or no-op `writeFile` calls
   append a compact one-line-per-file edit receipt (status, path, line counts
   and changed line ranges, or `unchanged`) to the cell output without diff

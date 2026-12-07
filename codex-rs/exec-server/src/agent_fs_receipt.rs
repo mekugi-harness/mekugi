@@ -55,12 +55,6 @@ impl Receipt {
     pub(crate) fn ingest(&mut self, frame: FsEvidenceFrame) {
         match frame {
             FsEvidenceFrame::After => self.after = true,
-            FsEvidenceFrame::Exclude { path } => {
-                if self.endpoints.remove(&path).is_some() {
-                    self.incomplete
-                        .get_or_insert_with(|| "entry became excluded".into());
-                }
-            }
             FsEvidenceFrame::Incomplete { reason } => {
                 self.writing = None;
                 self.incomplete.get_or_insert(reason);

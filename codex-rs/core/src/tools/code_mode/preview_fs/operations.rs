@@ -221,7 +221,6 @@ impl Overlay {
                 if !node.facts.entry_writable {
                     return Err(Stop::Unavailable);
                 }
-                self.baseline.admit_path(&path, true).await?;
                 let parent = self.check_parent(&path).await?;
                 node.facts.kind = Kind::Directory;
                 node.facts.chmodable = true;
@@ -404,9 +403,6 @@ impl Overlay {
             // Path::join("") retains a trailing separator, which would change
             // the executor's lstat semantics for file and symlink entries.
             let dest = if src == from { to.clone() } else { dest };
-            self.baseline
-                .admit_path(&dest, node.facts.kind == Kind::Directory)
-                .await?;
             let previous = self.node(&dest, false).await?;
             if !previous.facts.entry_writable {
                 return Err(Stop::Unavailable);

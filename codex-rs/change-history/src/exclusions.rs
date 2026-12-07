@@ -1,4 +1,4 @@
-//! Evidence admission uses only ignore files in the admitted workspace.
+//! Git shell evidence admission uses only ignore files in the admitted workspace.
 //! Retained rules let a Git comparison distinguish a newly visible path from
 //! a created file without reading excluded contents at either endpoint.
 use std::collections::BTreeMap;

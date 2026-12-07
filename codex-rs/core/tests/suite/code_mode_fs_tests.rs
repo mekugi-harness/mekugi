@@ -249,6 +249,8 @@ async fn agent_fs_appends_compact_receipts_and_handles_noop_and_ignored() -> Res
         .with_config(|config| config.workspace_roots = vec![config.cwd.clone()])
         .with_workspace_setup(move |cwd, _| async move {
             fs::write(cwd.join(".ignore"), "ignored.log\n")?;
+            fs::write(cwd.join(".gitignore"), "/.worktrees/\n")?;
+            fs::create_dir_all(cwd.join(".worktrees/sub"))?;
             fs::write(cwd.join("remote_selection.go"), lines)?;
             fs::write(cwd.join("removed.txt"), "goodbye\n")?;
             fs::write(cwd.join("before.txt"), "move me\n")?;
@@ -305,17 +307,22 @@ await fs.writeFile("multi.txt", m.replace("two\n", "TWO\n").replace("four\n", "F
     let ignored = mount_code_mode_turn_with_call_id(
         &server,
         "call-4",
-        r#"await fs.writeFile("ignored.log", "after\n");"#,
+        r#"await fs.writeFile("ignored.log", "after\n");
+await fs.writeFile(".worktrees/sub/edit.txt", "nested\n");"#,
     )
     .await;
-    test.submit_turn("Write excluded file.").await?;
+    test.submit_turn("Write ignored files.").await?;
     assert_eq!(
-        custom_tool_output_items(&ignored.single_request(), "call-4").len(),
-        1
+        custom_tool_output_body_and_success(&ignored.single_request(), "call-4").0,
+        "A .worktrees/sub/edit.txt\nM ignored.log (+1/-1 L1)"
     );
     assert_eq!(
         fs::read_to_string(test.cwd_path().join("ignored.log"))?,
         "after\n"
+    );
+    assert_eq!(
+        fs::read_to_string(test.cwd_path().join(".worktrees/sub/edit.txt"))?,
+        "nested\n"
     );
     Ok(())
 }

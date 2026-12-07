@@ -10,8 +10,6 @@ use codex_protocol::SessionId;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::future::Shared;
-use ignore::gitignore::Gitignore;
-use ignore::gitignore::GitignoreBuilder;
 use tokio::sync::Mutex;
 
 use super::Kind;
@@ -27,7 +25,6 @@ pub(in crate::tools::code_mode) struct Baseline {
     executor: Option<(Arc<dyn ExecutorFileSystem>, FileSystemSandboxContext)>,
     session_id: SessionId,
     cwd: Shared<BoxFuture<'static, Option<Arc<PathBuf>>>>,
-    roots: Shared<BoxFuture<'static, Option<Arc<[PathBuf]>>>>,
     cache: Mutex<Cache>,
 }
 
@@ -42,10 +39,7 @@ struct Cache {
     pending: Option<(PathBuf, bool, BoxFuture<'static, Option<Node>>)>,
     nodes: HashMap<PathBuf, Option<Node>>,
     file_images: HashMap<(u64, u64), Node>,
-    rules: HashMap<PathBuf, [Gitignore; 2]>,
-    admitted: HashMap<(PathBuf, bool), bool>,
     bytes: usize,
-    rule_bytes: usize,
 }
 
 impl Baseline {
@@ -77,37 +71,10 @@ impl Baseline {
         }
         .boxed()
         .shared();
-        let cwd_root = cwd.clone();
-        let source = executor.clone();
-        let roots = async move {
-            let (fs, sandbox) = source?;
-            let mut roots = Vec::new();
-            for root in &sandbox.workspace_roots {
-                if root == &sandbox.cwd {
-                    roots.push((*cwd_root.clone().await?).clone());
-                } else {
-                    roots.push(
-                        fs.canonicalize(root, Some(&sandbox))
-                            .await
-                            .ok()?
-                            .to_abs_path()
-                            .ok()?
-                            .into_path_buf(),
-                    );
-                }
-            }
-            if roots.is_empty() {
-                roots.push((*cwd_root.await?).clone());
-            }
-            Some(Arc::from(roots))
-        }
-        .boxed()
-        .shared();
         Self {
             executor,
             session_id,
             cwd,
-            roots,
             cache: Mutex::default(),
         }
     }
@@ -129,22 +96,7 @@ impl Baseline {
         // Serialize misses (including lazy directory listings) across concurrent
         // revisions. Cancellation while acquiring an entry publishes nothing.
         let mut cache = self.cache.lock().await;
-        let node = self.acquire(&mut cache, path, false).await?;
-        self.admit(&mut cache, path, node.facts.kind == Kind::Directory)
-            .await?;
-        if !contents {
-            return Ok(node);
-        }
-        self.acquire(&mut cache, path, true).await
-    }
-
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "serialize baseline cache admission across concurrent revisions"
-    )]
-    pub(super) async fn admit_path(&self, path: &Path, dir: bool) -> Result<(), Stop> {
-        let mut cache = self.cache.lock().await;
-        self.admit(&mut cache, path, dir).await
+        self.acquire(&mut cache, path, contents).await
     }
 
     async fn acquire(&self, cache: &mut Cache, path: &Path, contents: bool) -> Result<Node, Stop> {
@@ -247,84 +199,5 @@ impl Baseline {
         }
         cache.nodes.insert(path.to_owned(), observed.clone());
         observed.ok_or(Stop::Unavailable)
-    }
-
-    async fn admit(&self, cache: &mut Cache, path: &Path, dir: bool) -> Result<(), Stop> {
-        let key = (path.to_owned(), dir);
-        if let Some(allowed) = cache.admitted.get(&key) {
-            return allowed.then_some(()).ok_or(Stop::Unavailable);
-        }
-        if cache.admitted.len() >= MAX_ENTRIES * 2 {
-            return Err(Stop::Unavailable);
-        }
-        let result = self.evaluate_rules(cache, path, dir).await;
-        cache.admitted.insert(key, result.is_ok());
-        result
-    }
-
-    async fn evaluate_rules(&self, cache: &mut Cache, path: &Path, dir: bool) -> Result<(), Stop> {
-        let roots = self.roots.clone().await.ok_or(Stop::Unavailable)?;
-        let Some(root) = roots
-            .iter()
-            .filter(|r| path.starts_with(r))
-            .min_by_key(|r| r.components().count())
-        else {
-            return Ok(());
-        };
-        let mut parent = root.to_owned();
-        let mut matchers = Vec::new();
-        for part in path
-            .strip_prefix(root)
-            .map_err(|_| Stop::Unavailable)?
-            .iter()
-        {
-            if !cache.rules.contains_key(&parent) {
-                let mut compiled = [Gitignore::empty(), Gitignore::empty()];
-                for (name, slot) in [".ignore", ".gitignore"].into_iter().zip(&mut compiled) {
-                    let file = parent.join(name);
-                    let meta = self.acquire(cache, &file, false).await?;
-                    if meta.facts.kind == Kind::File {
-                        let node = self.acquire(cache, &file, true).await?;
-                        let bytes = node.facts.bytes.ok_or(Stop::Unavailable)?;
-                        // Compiling globs can cost substantially more memory
-                        // than retaining their text, especially many tiny rules.
-                        cache.rule_bytes += bytes.len();
-                        if cache.rule_bytes > 256 << 10 {
-                            return Err(Stop::Unavailable);
-                        }
-                        let rules = str::from_utf8(&bytes).map_err(|_| Stop::Unavailable)?;
-                        let mut builder = GitignoreBuilder::new(&parent);
-                        for rule in rules.lines() {
-                            builder
-                                .add_line(None, rule)
-                                .map_err(|_| Stop::Unavailable)?;
-                        }
-                        *slot = builder.build().map_err(|_| Stop::Unavailable)?;
-                    }
-                }
-                cache.rules.insert(parent.clone(), compiled);
-            }
-            matchers.push(parent.clone());
-            parent.push(part);
-            // .ignore has priority over .gitignore. Within each class the
-            // deepest match wins. An ignored directory is never traversed.
-            let mut decided = false;
-            for i in 0..2 {
-                for directory in matchers.iter().rev() {
-                    let rule = cache.rules[directory][i].matched(&parent, parent != path || dir);
-                    if rule.is_ignore() {
-                        return Err(Stop::Unavailable);
-                    }
-                    if rule.is_whitelist() {
-                        decided = true;
-                        break;
-                    }
-                }
-                if decided {
-                    break;
-                }
-            }
-        }
-        Ok(())
     }
 }

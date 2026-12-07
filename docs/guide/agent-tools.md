@@ -92,8 +92,9 @@ still have a diff. A running command has no final diff, and a command
 that changes nothing gets no ID. Interactive user shell (`!`) does not
 produce its own records.
 
-Both sources exclude paths matched by workspace `.ignore` or `.gitignore`
-rules, even if tracked. Exclusion affects evidence, not what can change.
+Shell capture excludes paths matched by workspace `.ignore` or `.gitignore`
+rules, even if tracked; `fs` captures every admitted edit regardless of
+ignore files. Exclusion affects shell evidence, not what can change.
 An empty Saved Diff is not proof that the workspace is unchanged. Older
 patch and shell-observer records no longer appear in change history.
 

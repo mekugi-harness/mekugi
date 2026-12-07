@@ -726,9 +726,6 @@ pub enum FsEvidenceFrame {
     },
     End,
     After,
-    Exclude {
-        path: String,
-    },
     Incomplete {
         reason: String,
     },

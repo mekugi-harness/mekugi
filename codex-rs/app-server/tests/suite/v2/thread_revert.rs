@@ -525,10 +525,10 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
     Ok(())
 }
 
-#[test_case::test_case(false; "complete_tree")]
-#[test_case::test_case(true; "tree_with_ignored_child")]
+#[test_case::test_case(false; "complete_tree_including_ignored_child")]
+#[test_case::test_case(true; "hard_linked_fs_write")]
 #[tokio::test]
-async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool) -> Result<()> {
+async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -> Result<()> {
     skip_if_remote!(Ok(()), "uses the local executor and Git worktree");
     let workspace = TempDir::new()?;
     let root = workspace.path();
@@ -545,27 +545,33 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool)
     );
     std::fs::create_dir(root.join("tree"))?;
     std::fs::write(root.join("tree/data"), b"\xff\0before")?;
+    std::fs::write(root.join(".ignore"), "private\n")?;
+    std::fs::write(root.join("tree/private"), b"captured-ignored")?;
     std::fs::write(root.join("shell.bin"), b"\x80\0original")?;
-    if ignored_child {
-        std::fs::write(root.join(".ignore"), "private\n")?;
-        std::fs::write(root.join("tree/private"), b"excluded")?;
+    if hard_linked {
+        std::fs::write(root.join("shared"), b"before")?;
+        std::fs::hard_link(root.join("shared"), root.join("second-name"))?;
     }
+    let fs_step = if hard_linked {
+        r#"await fs.writeFile("shared", "changed");"#
+    } else {
+        r#"await fs.rm("tree", {recursive:true});"#
+    };
+    let script = format!(
+        r#"{fs_step}
+           const run = await tools.exec_command({{cmd:"printf '\\0changed' > shell.bin; printf 'shell-ignored' > private; read answer; exit 7", tty:true, yield_time_ms:1}});
+           const during = await tools.exec_command({{cmd:"mchanges --list"}});
+           if (!during.output.includes("agent_fs") || during.output.includes("git_shell")) throw Error(during.output);
+           const done = await tools.write_stdin({{session_id:run.session_id, chars:"finish\n"}});
+           if (done.exit_code !== 7) throw Error(JSON.stringify(done));"#
+    );
 
     let provider = responses::start_mock_server().await;
     responses::mount_sse_sequence(
         &provider,
         vec![
             responses::sse(vec![
-                responses::ev_custom_tool_call(
-                    "edit",
-                    "exec",
-                    r#"await fs.rm("tree", {recursive:true});
-                       const run = await tools.exec_command({cmd:"printf '\\0changed' > shell.bin; read answer; exit 7", tty:true, yield_time_ms:1});
-                       const during = await tools.exec_command({cmd:"mchanges --list"});
-                       if (!during.output.includes("agent_fs") || during.output.includes("git_shell")) throw Error(during.output);
-                       const done = await tools.write_stdin({session_id:run.session_id, chars:"finish\n"});
-                       if (done.exit_code !== 7) throw Error(JSON.stringify(done));"#,
-                ),
+                responses::ev_custom_tool_call("edit", "exec", &script),
                 responses::ev_completed("edit-complete"),
             ]),
             responses::sse_completed("turn-done"),
@@ -603,8 +609,13 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool)
         })
         .await?
         .turn;
-    assert!(!root.join("tree").exists());
+    if hard_linked {
+        assert_eq!(std::fs::read(root.join("second-name"))?, b"changed");
+    } else {
+        assert!(!root.join("tree").exists());
+    }
     assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\0changed");
+    assert_eq!(std::fs::read(root.join("private"))?, b"shell-ignored");
 
     let store = ChangeHistoryStore::open_existing(
         codex_protocol::shell_environment::session_tmp_path(
@@ -638,11 +649,11 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool)
         before_item_id: None,
         expected_change_ids: Some(ids.clone()),
     };
-    if ignored_child {
+    if hard_linked {
         assert!(preview.change_ids.is_empty());
         assert!(preview.reason.is_some());
         rewind_error(&mut app, &revert).await?;
-        assert!(!root.join("tree").exists());
+        assert_eq!(std::fs::read(root.join("second-name"))?, b"changed");
         assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\0changed");
     } else {
         assert_eq!(preview.reason, None);
@@ -654,7 +665,13 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(ignored_child: bool)
             })
             .await?;
         assert_eq!(std::fs::read(root.join("tree/data"))?, b"\xff\0before");
+        assert_eq!(
+            std::fs::read(root.join("tree/private"))?,
+            b"captured-ignored"
+        );
         assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\x80\0original");
+        // Git shell capture still honors .ignore, so shell-written private is untouched.
+        assert_eq!(std::fs::read(root.join("private"))?, b"shell-ignored");
     }
     Ok(())
 }

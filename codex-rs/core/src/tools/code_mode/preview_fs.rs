@@ -251,31 +251,6 @@ impl Overlay {
             }
         }
         let node = self.node(&path, false).await?;
-        // Preserve exclusions on the authored side of a followed directory
-        // link as well as exclusions on the resolved target. Don't normalize
-        // a link/.. pair against the controller's filesystem.
-        let spelled = cwd.join(name);
-        if spelled != path {
-            if spelled
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-            {
-                // The resolver already admitted each actually traversed entry.
-                // For alias/child/.., also check the lexical prefix up to .. .
-                let mut prefix = PathBuf::new();
-                for part in spelled.components() {
-                    if part == std::path::Component::ParentDir {
-                        break;
-                    }
-                    prefix.push(part);
-                }
-                self.baseline.admit_path(&prefix, true).await?;
-            } else {
-                self.baseline
-                    .admit_path(&spelled, node.facts.kind == Kind::Directory)
-                    .await?;
-            }
-        }
         Ok((path, node))
     }
 

@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use codex_change_history::{ChangeScope, EntryKind, EvidenceExclusions, classify_change_scope};
+use codex_change_history::{ChangeScope, EntryKind, classify_change_scope};
 use codex_file_system::{AgentFsOp, AgentFsWriteFlag, FileSystemSandboxContext};
 use codex_protocol::permissions::LocalFileSystemPolicyMatcher;
 use codex_utils_path_uri::PathUri;
@@ -129,8 +129,7 @@ impl Capture {
             if roots.is_empty() {
                 roots.push(fs::canonicalize(&cwd)?);
             }
-            let mut observation = Observation {
-                exclusions: EvidenceExclusions::new(roots.clone()),
+            let observation = Observation {
                 roots,
                 matching,
                 session_tmp: &self.context.session_tmp,
@@ -157,7 +156,6 @@ impl Capture {
 }
 
 struct Observation<'a> {
-    exclusions: EvidenceExclusions,
     roots: Vec<PathBuf>,
     matching: LocalFileSystemPolicyMatcher<'a>,
     session_tmp: &'a Path,
@@ -165,40 +163,35 @@ struct Observation<'a> {
 }
 
 impl Observation<'_> {
-    fn eligible(&mut self, path: &Path, directory: bool) -> io::Result<bool> {
-        let readable = |path: &Path| {
-            PathUri::from_host_native_path(path)
-                .ok()
-                .is_some_and(|uri| {
-                    self.matching
-                        .is_read_denied(&uri)
-                        .is_ok_and(|denied| !denied)
-                        && self.matching.resolve_access(&uri).can_read()
-                })
-        };
-        if !readable(path) {
+    fn ensure_readable(&self, path: &Path) -> io::Result<()> {
+        let readable = PathUri::from_host_native_path(path)
+            .ok()
+            .is_some_and(|uri| {
+                self.matching
+                    .is_read_denied(&uri)
+                    .is_ok_and(|denied| !denied)
+                    && self.matching.resolve_access(&uri).can_read()
+            });
+        if !readable {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "evidence read not permitted",
             ));
         }
-        Ok(!self.exclusions.ignored_with(path, directory, readable)?)
+        Ok(())
     }
 
-    fn endpoint(&mut self, operand: &Path, follow: bool) -> io::Result<Option<PathBuf>> {
+    fn endpoint(&self, operand: &Path, follow: bool) -> io::Result<Option<PathBuf>> {
         if operand.as_os_str().is_empty() {
             return Ok(None);
         }
-        // The admission spelling and the actual endpoint are independent exclusions.
-        let directory = fs::metadata(operand).is_ok_and(|m| m.is_dir());
-        if !self.eligible(operand, directory)? {
-            return Ok(None);
-        }
+        self.ensure_readable(operand)?;
         let path = resolve_endpoint(operand, follow)?;
-        Ok(self.eligible(&path, directory)?.then_some(path))
+        self.ensure_readable(&path)?;
+        Ok(Some(path))
     }
 
-    fn plan(&mut self, targets: &Targets, paths: &mut BTreeSet<PathBuf>) -> io::Result<()> {
+    fn plan(&self, targets: &Targets, paths: &mut BTreeSet<PathBuf>) -> io::Result<()> {
         match targets {
             Targets::Follow(operand) => paths.extend(self.endpoint(operand, true)?),
             Targets::Copy(operand) => {
@@ -226,21 +219,11 @@ impl Observation<'_> {
             Targets::Move(from, to) => {
                 let from = self.endpoint(from, false)?;
                 let to = self.endpoint(to, false)?;
-                if let (Some(root), other) = (&from, &to) {
-                    self.tree(root, other.as_deref(), paths)?;
+                if let Some(root) = &from {
+                    self.tree(root, to.as_deref(), paths)?;
                 }
-                if let Some(dest) = &to {
-                    paths.insert(dest.clone());
-                    // A rename may replace an empty directory but not a populated one.
-                    if from.is_none() {
-                        (self.send)(FsEvidenceFrame::Incomplete {
-                            reason: "rename includes an excluded source".into(),
-                        })?;
-                    }
-                } else if from.is_some() {
-                    (self.send)(FsEvidenceFrame::Incomplete {
-                        reason: "rename includes an excluded destination".into(),
-                    })?;
+                if let Some(dest) = to {
+                    paths.insert(dest);
                 }
             }
         }
@@ -248,7 +231,7 @@ impl Observation<'_> {
     }
 
     fn tree(
-        &mut self,
+        &self,
         root: &Path,
         other: Option<&Path>,
         paths: &mut BTreeSet<PathBuf>,
@@ -261,7 +244,7 @@ impl Observation<'_> {
                     Err(err) if err.kind() == io::ErrorKind::NotFound => false,
                     Err(err) => return Err(err),
                 };
-                let included = self.eligible(&path, directory)?;
+                self.ensure_readable(&path)?;
                 if let Some(dest) = other {
                     let mut peer = dest.to_owned();
                     peer.extend(
@@ -269,19 +252,8 @@ impl Observation<'_> {
                             .map_err(io::Error::other)?
                             .components(),
                     );
-                    if self.eligible(&peer, directory)? {
-                        paths.insert(peer);
-                    } else {
-                        (self.send)(FsEvidenceFrame::Incomplete {
-                            reason: "tree includes excluded entries".into(),
-                        })?;
-                    }
-                }
-                if !included {
-                    (self.send)(FsEvidenceFrame::Incomplete {
-                        reason: "tree includes excluded entries".into(),
-                    })?;
-                    return Ok(());
+                    self.ensure_readable(&peer)?;
+                    paths.insert(peer);
                 }
                 paths.insert(path.clone());
                 if directory {
@@ -305,7 +277,7 @@ impl Observation<'_> {
         Ok(())
     }
 
-    fn snapshot(&mut self, path: &Path) -> io::Result<()> {
+    fn snapshot(&self, path: &Path) -> io::Result<()> {
         // Do not reinterpret a substituted parent as the same recorded endpoint.
         if resolve_endpoint(path, false)? != path {
             return Err(io::Error::other("endpoint parent changed"));
@@ -313,16 +285,12 @@ impl Observation<'_> {
         let path_str = path
             .to_str()
             .ok_or_else(|| io::Error::other("unrepresentable evidence path"))?;
+        self.ensure_readable(path)?;
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => Some(meta),
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
             Err(err) => return Err(err),
         };
-        if !self.eligible(path, meta.as_ref().is_some_and(fs::Metadata::is_dir))? {
-            return (self.send)(FsEvidenceFrame::Exclude {
-                path: path_str.to_string(),
-            });
-        }
         let root = self.roots.iter().find(|root| path.starts_with(root));
         let rel_path = root
             .and_then(|root| path.strip_prefix(root).ok())

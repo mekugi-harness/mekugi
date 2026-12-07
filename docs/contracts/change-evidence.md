@@ -104,20 +104,16 @@ edit. When a cell finishes with `fs` mutations or a no-op `writeFile`, the
 relative path, `+ins/-del` and changed line ranges, or `unchanged <path>`)
 without diff hunks or change IDs. Several awaited calls are not a transaction.
 
-Use only workspace `.ignore` and `.gitignore` files for evidence
-exclusions, not `.git/info/exclude` or a user's global excludes file.
-A linked rules file must resolve to a readable file inside the workspace.
-If its rules cannot be verified, evidence is incomplete.
-Check before taking any snapshot, including the referent of a followed
-link, each affected side of a rename and each descendant of a tree.
+Workspace `.ignore` and `.gitignore` exclusions do not apply to agent
+`fs` operations or Live Diff replay; every admitted `fs` effect is
+captured subject to session permissions.
 Rewind a followed write against
 the recorded target, not a new target of a subsequently retargeted link.
-Ignored files can still change. Show a confirmed tree operation as one
+Show a confirmed tree operation as one
 review item, not one per leaf. A path or count is not undo data. Offer
 rewind only for representations that can restore the affected bytes,
-entries or modes. If a tree removal included an ignored file, do not
-offer Revert for that tree. An fs write that changes a hard-linked file's
-contents also has no Revert because restoring one name would leave the
+entries or modes. An fs write that changes a hard-linked file's
+contents has no Revert because restoring one name would leave the
 others changed. Do not present a partial restore as undo.
 For complete records, keep the existing [rewind behavior](../guide/sessions.md).
 Preserve unrelated edits that can be merged and stop on conflicts.
@@ -161,8 +157,12 @@ Capture the two endpoints as follows.
    private store, but index refresh and tree creation must be serialized
    together. Each run retains its own before-tree until publication.
 
-Apply the evidence exclusions **before** reading contents, even for
-tracked paths. Omit files that enter or leave the comparison only
+Use only workspace `.ignore` and `.gitignore` files for shell evidence
+exclusions, not `.git/info/exclude` or a user's global excludes file. A
+linked rules file must resolve to a readable file inside the workspace; if
+its rules cannot be verified, shell evidence is incomplete. Apply these
+exclusions **before** reading contents, even for tracked paths. Ignored
+files can still change. Omit files that enter or leave the comparison only
 because the ignore rules changed. Removing `local.env` from `.gitignore`
 is an edit to `.gitignore`, not creation of `local.env`. Rewind must
 not delete that file. Index exact working bytes
