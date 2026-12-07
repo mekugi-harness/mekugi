@@ -1177,6 +1177,9 @@ func (v *View) RenderStrip(rows []activitypresentation.AgentRow, width int) stri
 
 type Feed struct {
 	detailRuns detailRunIndex
+	// mergedEdits holds each coalesced file row, whose edit snippet names only
+	// its first source, so its details can request every member invocation.
+	mergedEdits map[Snippet]*Block
 
 	images    []feedImage
 	Spans     []Span
@@ -1242,6 +1245,16 @@ func (feed *Feed) appendRows(first uint64, run Run) {
 			feed.detailRuns = make(detailRunIndex)
 		}
 		feed.detailRuns[first] = run.Blocks
+	}
+	for i := range run.Blocks {
+		block := &run.Blocks[i]
+		if !block.EditOperation() || len(block.Members) == 0 {
+			continue
+		}
+		if feed.mergedEdits == nil {
+			feed.mergedEdits = make(map[Snippet]*Block)
+		}
+		feed.mergedEdits[Snippet{Run: block.Source, Block: EditNavigationSnippet, Path: block.EditPath()}] = block
 	}
 	for _, span := range run.workdirs {
 		feed.workdirs = append(feed.workdirs, workdirSpan{head + span.start, head + span.end})

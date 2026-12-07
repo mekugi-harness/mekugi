@@ -1,12 +1,8 @@
 package terminalview
 
 import (
-	markdownsyntax "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/markdownsyntax"
-
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -204,7 +200,7 @@ func measureGroups(blocks []Block) {
 			groups[start] = g
 		}
 		g.verb = max(g.verb, len(b.EditVerb()))
-		path, added, removed, _, ok := EditStat(b.EditLabel())
+		path, added, removed, _, ok := presentation.EditStat(b.EditLabel())
 		if !ok {
 			continue
 		}
@@ -242,26 +238,8 @@ func editCounts(added, removed int) string {
 	return strings.Join(counts, " ")
 }
 
-// Receipts write "`path` +A -R"; app-server rows write "`path` · +A −R".
-var editStatPattern = regexp.MustCompile(`^(?: ·)? \+(\d+) [-−](\d+)((?: · [^` + "`" + `]*)?)$`)
-
-// EditStat reads a file row label as a path, line counts, and a trailing status.
-func EditStat(label string) (path string, added, removed int, tail string, ok bool) {
-	path, end, ok := markdownsyntax.CodeSpan(label, 0)
-	if !ok {
-		return "", 0, 0, "", false
-	}
-	match := editStatPattern.FindStringSubmatch(label[end:])
-	if match == nil {
-		return "", 0, 0, "", false
-	}
-	added, _ = strconv.Atoi(match[1])
-	removed, _ = strconv.Atoi(match[2])
-	return path, added, removed, match[3], true
-}
-
-// MergeTargets applies shared target grouping to terminal disclosure, retaining
-// each original invocation for details and navigation.
+// MergeTargets applies shared target and same-file edit grouping to terminal
+// disclosure, retaining each original invocation for details and navigation.
 func MergeTargets(blocks []Block) []Block {
 	values := make([]presentation.Value, len(blocks))
 	counts := make([]int, len(blocks))
@@ -276,6 +254,9 @@ func MergeTargets(blocks []Block) []Block {
 	var merged []Block
 	for i := 0; i < len(blocks); {
 		value, size := presentation.TargetRun(values[i:], counts[i:])
+		if size == 1 {
+			value, size = presentation.EditRun(values[i:])
+		}
 		first := blocks[i]
 		first.Value = value
 		for _, b := range blocks[i : i+size] {

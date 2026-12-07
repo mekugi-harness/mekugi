@@ -99,3 +99,29 @@ func TestOperationGroupsPreserveOutcomesAndAnnotations(t *testing.T) {
 		}
 	}
 }
+
+func TestEditRunJoinsOnlySettledEditsToOneFile(t *testing.T) {
+	edit := func(source uint64, verb, label string) Value {
+		return Value{Kind: "op", Source: source, Verb: verb, Label: label, EditTarget: "/repo/a.go", Exited: true}
+	}
+	first := edit(1, "Edit", "`a.go` +1 -0")
+	pending := edit(2, "Edit", "`a.go`")
+	pending.Running, pending.EditOutcome = true, "pending"
+	other := edit(2, "Edit", "`a.go` +1 -0")
+	other.Owner = "/root/worker"
+	for name, next := range map[string]Value{
+		"delete":      edit(2, "Delete", "`a.go` +0 -3"),
+		"create":      edit(2, "Create", "`a.go` +3 -0"),
+		"pending":     pending,
+		"other agent": other,
+		"other file":  {Kind: "op", Source: 2, Verb: "Edit", Label: "`b.go` +1 -0", EditTarget: "/repo/b.go", Exited: true},
+	} {
+		if _, size := EditRun([]Value{first, next}); size != 1 {
+			t.Errorf("%s joined the previous edit", name)
+		}
+	}
+	merged, size := EditRun([]Value{first, edit(2, "Edit", "`a.go` +2 -1"), edit(3, "Edit", "`a.go` +4 -0")})
+	if size != 3 || merged.Label != "`a.go` +7 -1" || len(merged.Members) != 3 || merged.Source != 1 {
+		t.Fatalf("merged = %d %#v", size, merged)
+	}
+}

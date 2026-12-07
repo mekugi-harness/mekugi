@@ -1,9 +1,14 @@
 package presentation
 
 import (
+	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/sourceanalysis/markdownsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 )
 
@@ -115,6 +120,79 @@ func MergeReads(values []Value, counts []int) Value {
 	return value
 }
 
+// EditRun coalesces the first run of consecutive settled edits to one file,
+// as successive writes by apply_patch or code mode. A created file stays
+// created; moves, deletions and unsettled or failed edits stay separate.
+func EditRun(values []Value) (Value, int) {
+	end := 1
+	for end < len(values) && joinsEdit(values[0], values[end]) {
+		end++
+	}
+	if end == 1 {
+		return values[0], end
+	}
+	return MergeEdits(values[:end]), end
+}
+
+func joinsEdit(first, next Value) bool {
+	settled := func(b Value) bool {
+		return b.EditOperation() && len(b.Members) == 0 && !b.Running && !b.Pending && !b.Requested && !b.Skipped &&
+			!b.Segment && !b.Effect && b.Hook == nil && b.EditOutcome == "" && !b.FailedOutcome() && b.EditHeading() == "Edited"
+	}
+	update := func(b Value) bool {
+		return b.Verb == "Edit" && (b.EditAction == "" || b.EditAction == diffmodel.ReviewUpdate)
+	}
+	created := first.Verb == "Create" && (first.EditAction == "" || first.EditAction == diffmodel.ReviewAdd)
+	if !settled(first) || !settled(next) || !created && !update(first) || !update(next) ||
+		first.EditPath() == "" || first.EditPath() != next.EditPath() || first.EditSource != next.EditSource ||
+		first.Owner != next.Owner || first.Workdir != next.Workdir || first.UserShell != next.UserShell || first.Approval != next.Approval {
+		return false
+	}
+	// Joined rows sum their counts, so each must state them alike.
+	_, _, _, firstTail, firstCounted := EditStat(first.Label)
+	_, _, _, nextTail, nextCounted := EditStat(next.Label)
+	return firstCounted && nextCounted && firstTail == nextTail
+}
+
+// MergeEdits joins one file's consecutive edits: line counts add up, and the
+// diffs stay in order. Members retain each original edit for its details.
+func MergeEdits(values []Value) Value {
+	value := Group(values[0], values)
+	_, end, _ := markdownsyntax.CodeSpan(values[0].Label, 0)
+	var added, removed int
+	var diffs []string
+	for _, member := range values {
+		_, a, r, _, _ := EditStat(member.Label)
+		added, removed = added+a, removed+r
+		if member.Code != "" {
+			diffs = append(diffs, member.Code)
+		}
+		value.Ended = member.Ended
+	}
+	_, _, _, tail, _ := EditStat(values[0].Label)
+	value.Label = values[0].Label[:end] + fmt.Sprintf(" +%d -%d", added, removed) + tail
+	value.Code = strings.Join(diffs, "\n")
+	return value
+}
+
+// Receipts write "`path` +A -R"; app-server rows write "`path` · +A −R".
+var editStatPattern = regexp.MustCompile(`^(?: ·)? \+(\d+) [-−](\d+)((?: · [^` + "`" + `]*)?)$`)
+
+// EditStat reads a file row label as a path, line counts, and a trailing status.
+func EditStat(label string) (path string, added, removed int, tail string, ok bool) {
+	path, end, ok := markdownsyntax.CodeSpan(label, 0)
+	if !ok {
+		return "", 0, 0, "", false
+	}
+	match := editStatPattern.FindStringSubmatch(label[end:])
+	if match == nil {
+		return "", 0, 0, "", false
+	}
+	added, _ = strconv.Atoi(match[1])
+	removed, _ = strconv.Atoi(match[2])
+	return path, added, removed, match[3], true
+}
+
 // Source: modules/activity/terminalview/reasoning.go:53:79@[3e523196].
 // Reasoning joins admitted sections while retaining each section's source.
 func Reasoning(values []Value) Value {
@@ -175,11 +253,23 @@ func GroupOperations(blocks []Value) []Value {
 			start = i
 		}
 		if b.EditOperation() && (b.EditHeader || b.GroupStart || b.Source != last.Source) {
-			blocks[start].GroupCount++
+			// A coalesced file row counts each invocation it stands for.
+			blocks[start].GroupCount += invocations(*b)
 		}
 		last, lastIndex = *b, i
 	}
 	return blocks
+}
+
+// invocations counts the distinct sources a displayed value stands for.
+func invocations(b Value) int {
+	var sources []uint64
+	for _, member := range Originals(b) {
+		if !slices.Contains(sources, member.Source) {
+			sources = append(sources, member.Source)
+		}
+	}
+	return len(sources)
 }
 
 const RequestedEditSuffix = " (requested)"
