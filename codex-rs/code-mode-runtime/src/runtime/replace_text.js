@@ -103,24 +103,11 @@
       if (nextCr !== -1 && nextCr < pos) {
         nextCr = apply(indexOf, content, ["\r", pos]);
       }
-      if (nextCr === -1) {
-        if (nextLf === -1) return -1;
-        const end = nextLf + 1;
-        nextLf = apply(indexOf, content, ["\n", end]);
-        return end;
-      }
+      if (nextCr === -1) return nextLf === -1 ? -1 : nextLf + 1;
       if (nextLf === -1 || nextCr < nextLf) {
-        const isCrlf = nextCr + 1 === nextLf;
-        const end = isCrlf ? nextLf + 1 : nextCr + 1;
-        if (isCrlf) {
-          nextLf = apply(indexOf, content, ["\n", end]);
-        }
-        nextCr = apply(indexOf, content, ["\r", end]);
-        return end;
+        return nextCr + 1 === nextLf ? nextLf + 1 : nextCr + 1;
       }
-      const end = nextLf + 1;
-      nextLf = apply(indexOf, content, ["\n", end]);
-      return end;
+      return nextLf + 1;
     };
   }
 

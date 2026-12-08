@@ -2019,6 +2019,7 @@ for (const bad of [0, -1, 1.5, NaN, Infinity]) {
 
 // Line-range mismatch diagnostics preserve original 1-based file line numbers.
 assertEq(replaceText("foo\nbar\nfoo\nfoo\n", "foo", "FOO", { start: 2, end: 4 }), "foo\nbar\nfoo\nfoo\n", "ambiguous match in range");
+assertEq(replaceText("  x\n  x\n", "x", "y"), "  x\n  x\n", "indented consecutive matches report distinct lines");
 assertEq(replaceText("header\rmode=off\nmode=off\n", "mode=off", "mode=manual"), "header\rmode=off\nmode=off\n", "mixed bare CR and LF diagnostic lines");
 assertEq(replaceText("foo\nbar\nbaz\n", "foo", "FOO", { start: 2, end: 3 }), "foo\nbar\nbaz\n", "not found in range");
 assertEq(replaceText("foo\nbar\nbaz\n", "bar\nbaz", "X", { start: 2, end: 2 }), "foo\nbar\nbaz\n", "multiline oldText crossing end bound");
@@ -2081,6 +2082,7 @@ text(doc);
             "replaceText: expected must be a positive safe integer",
             "replaceText: expected must be a positive safe integer",
             r#"replaceText: expected 1 match, found 2 in lines 2-4 (lines 3, 4): "foo""#,
+            r#"replaceText: expected 1 match, found 2 (lines 1, 2): "x""#,
             r#"replaceText: expected 1 match, found 2 (lines 2, 3): "mode=off""#,
             r#"replaceText: oldText not found in lines 2-3 (expected 1 match): "foo""#,
             r#"replaceText: oldText not found in line 2 (expected 1 match): "bar\nbaz""#,
