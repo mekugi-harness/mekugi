@@ -96,18 +96,32 @@ macro_rules! find_resource {
     }};
 }
 
+const REPO_ROOT_MARKER: &str = "codex-rs/utils/cargo-bin/repo_root.marker";
+
+/// Finds the repository that contains the running test's crate.
+///
+/// The lookup runs at run time from the `CARGO_MANIFEST_DIR` Cargo sets for test
+/// processes, falling back to the current directory. Embedding this crate's
+/// manifest path at compile time would tie its compiled output to one checkout.
 pub fn repo_root() -> io::Result<PathBuf> {
-    let mut root = Path::new(env!("CARGO_MANIFEST_DIR")).join("repo_root.marker");
-    for _ in 0..4 {
-        root = root
-            .parent()
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "repo_root.marker did not have expected parent depth",
-                )
-            })?
-            .to_path_buf();
-    }
-    Ok(root)
+    let start = match std::env::var_os("CARGO_MANIFEST_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::current_dir()?,
+    };
+    find_repo_root(&start).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "no ancestor of {} contains {REPO_ROOT_MARKER}",
+                start.display()
+            ),
+        )
+    })
+}
+
+fn find_repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| dir.join(REPO_ROOT_MARKER).is_file())
+        .map(Path::to_path_buf)
 }
