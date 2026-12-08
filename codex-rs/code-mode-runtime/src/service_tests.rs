@@ -1935,6 +1935,9 @@ assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\
 assertEq(replaceText("foo\nbar\nfoo\n", "bar\n", "", { start: 2, end: 2 }), "foo\nfoo\n", "delete full line including newline inside single-line range");
 assertEq(replaceText("a\r\nb\r\na\r\n", "a", "A", { start: 3, end: 3 }), "a\r\nb\r\nA\r\n", "CRLF line counting");
 assertEq(replaceText("header\rmode=off\nmode=off\n", "mode=off", "mode=manual", { start: 2, end: 2 }), "header\rmode=manual\nmode=off\n", "mixed bare CR and LF line counting");
+const largeLf = "key=off\n" + ("x".repeat(79) + "\n").repeat(40000) + "key=off\n";
+assertEq(replaceText(largeLf, "key=off", "key=on", { start: 1, end: 1 }).slice(0, 7), "key=on\n", "large LF-only file first-line range stays linear");
+assertEq(replaceText(largeLf, "key=off", "key=on", { start: 40002, end: 40002 }).slice(-7), "key=on\n", "large LF-only file last-line range stays linear");
 assertEq(replaceText("foo\nbar", "foo", "FOO", { start: undefined, end: undefined }), "FOO\nbar", "undefined start and end default to whole file");
 assertEq(replaceText("\n", "\n", "x", { start: 1, end: 1 }), "x", "single newline has 1 line");
 

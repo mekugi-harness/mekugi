@@ -93,14 +93,35 @@
     };
   }
 
-  function nextLineEnd(content, pos) {
-    const lf = apply(indexOf, content, ["\n", pos]);
-    const cr = apply(indexOf, content, ["\r", pos]);
-    if (cr === -1) return lf === -1 ? -1 : lf + 1;
-    if (lf === -1 || cr < lf) {
-      return cr + 1 === lf ? lf + 1 : cr + 1;
-    }
-    return lf + 1;
+  function createLineScanner(content) {
+    let nextLf = apply(indexOf, content, ["\n", 0]);
+    let nextCr = apply(indexOf, content, ["\r", 0]);
+    return function nextLineEnd(pos) {
+      if (nextLf !== -1 && nextLf < pos) {
+        nextLf = apply(indexOf, content, ["\n", pos]);
+      }
+      if (nextCr !== -1 && nextCr < pos) {
+        nextCr = apply(indexOf, content, ["\r", pos]);
+      }
+      if (nextCr === -1) {
+        if (nextLf === -1) return -1;
+        const end = nextLf + 1;
+        nextLf = apply(indexOf, content, ["\n", end]);
+        return end;
+      }
+      if (nextLf === -1 || nextCr < nextLf) {
+        const isCrlf = nextCr + 1 === nextLf;
+        const end = isCrlf ? nextLf + 1 : nextCr + 1;
+        if (isCrlf) {
+          nextLf = apply(indexOf, content, ["\n", end]);
+        }
+        nextCr = apply(indexOf, content, ["\r", end]);
+        return end;
+      }
+      const end = nextLf + 1;
+      nextLf = apply(indexOf, content, ["\n", end]);
+      return end;
+    };
   }
 
   function resolveLineWindow(content, startOpt, endOpt) {
@@ -117,11 +138,13 @@
     if (len > 0) {
       lineCount = 1;
       let pos = 0;
+      const nextLineEnd = createLineScanner(content);
       while (pos < len) {
-        const nextPos = nextLineEnd(content, pos);
+        const nextPos = nextLineEnd(pos);
         if (nextPos === -1) break;
         if (endOpt !== undefined && lineCount === endOpt) {
           windowEnd = nextPos;
+          break;
         }
         if (nextPos === len) break;
         lineCount++;
@@ -153,10 +176,11 @@
     let line = 1;
     let pos = 0;
     let out = "";
+    const nextLineEnd = createLineScanner(content);
     for (let i = 0; i < limit; i++) {
       const target = offsets[i];
       while (pos < target) {
-        const nextPos = nextLineEnd(content, pos);
+        const nextPos = nextLineEnd(pos);
         if (nextPos === -1 || nextPos > target) break;
         line++;
         pos = nextPos;
