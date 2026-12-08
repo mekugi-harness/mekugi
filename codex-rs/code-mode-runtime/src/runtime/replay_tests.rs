@@ -344,6 +344,8 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=o"));"#,
         r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "", "x"));"#,
         r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { all: true }));"#,
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { start: 2, end: 1 }));"#,
+        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { end: 99 }));"#,
     ] {
         let calls = replay(&format!(
             r#"
@@ -365,6 +367,7 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         let text = await fs.readFile("baseline", "utf8");
         text = replaceText(text, "missing", "x");
         text = replaceText(text, "=", ":");
+        text = replaceText(text, "=", ":", { start: 2, end: 2 });
         await import.meta.write(fs)("out", import.meta.call(replaceText)(text, "mode=off", "mode=ma"));
     "#,
     );
@@ -372,7 +375,7 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         continued,
         vec![
             json!({"op":"readFile","path":"baseline"}),
-            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=ma\nworkers=2\n","partial":true}),
+            json!({"op":"writeFile","path":"out","flag":"w","data":"mode=ma\nworkers:2\n","partial":true}),
         ]
     );
 }

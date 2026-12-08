@@ -218,7 +218,7 @@ Run JavaScript code to orchestrate/compose tool calls
 ### `fs`
 Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promises` semantics, relative to turn cwd):
 `readFile(path, "utf8" | { encoding: "utf8" })`, `writeFile(path, data, "utf8" | { encoding?, flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`.
-Use global `replaceText(content, oldText, newText, { expected?: number }?)` for literal replacements; on mismatch from `expected` (default 1) it records an error and returns `content` unchanged so later edits still run.
+Use global `replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.
 
 Some deferred nested tools may be omitted from this description. They are still available on the global `tools` object and listed in `ALL_TOOLS`.
 To find one, filter `ALL_TOOLS` by `name` and `description`.
