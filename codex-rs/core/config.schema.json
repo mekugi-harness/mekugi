@@ -843,15 +843,6 @@
             "app_server_websocket_compression": {
               "type": "boolean"
             },
-            "apply_patch_freeform": {
-              "type": "boolean"
-            },
-            "apply_patch_preserve_line_endings": {
-              "type": "boolean"
-            },
-            "apply_patch_streaming_events": {
-              "type": "boolean"
-            },
             "apps": {
               "type": "boolean"
             },
@@ -8195,15 +8186,6 @@
           "type": "boolean"
         },
         "app_server_websocket_compression": {
-          "type": "boolean"
-        },
-        "apply_patch_freeform": {
-          "type": "boolean"
-        },
-        "apply_patch_preserve_line_endings": {
-          "type": "boolean"
-        },
-        "apply_patch_streaming_events": {
           "type": "boolean"
         },
         "apps": {

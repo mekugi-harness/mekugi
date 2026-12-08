@@ -126,19 +126,14 @@ Settings:
     Output:
      | <input_image>
 -- request 5 (turn) --
-14:custom_tool_call/exec:text(await tools.apply_patch(`*** Begin Patch
-    *** Update File: release/status.md
-    @@
-    -Status: pending
-    +Status: blocked
-    +Reason: expected Apply; observed Save
-    +MCP: reachable
-    *** End Patch
-    `));
+14:custom_tool_call/exec:text((await tools.exec_command({
+      cmd: "printf '%s\\n' 'Status: blocked' 'Reason: expected Apply; observed Save' 'MCP: reachable' > release/status.md",
+      login: false,
+    })).exit_code);
 15:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
-     | {}
+     | 0
 -- request 6 (turn) --
 16:custom_tool_call/exec:text((await tools.exec_command({ cmd: "cat release/status.md", login: false })).output);
 17:custom_tool_call_output:Script completed

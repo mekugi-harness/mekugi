@@ -23,7 +23,6 @@ Settings:
           - function/exec_command
           - function/write_stdin
           - function/request_user_input
-          - custom/apply_patch
           - function/view_image
           - function/recording
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
@@ -56,7 +55,6 @@ Settings: same as window 1
           - function/exec_command
           - function/write_stdin
           - function/request_user_input
-          - custom/apply_patch
           - function/view_image
           - function/recording
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
@@ -99,7 +97,6 @@ Settings: same as window 1
           - function/exec_command
           - function/write_stdin
           - function/request_user_input
-          - custom/apply_patch
           - function/view_image
           - function/recording
         - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7

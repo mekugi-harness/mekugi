@@ -41,7 +41,6 @@ remote_compaction = "v2"
         .with_model_info_override("gpt-5.5", |model| {
             model.use_responses_lite = false;
             model.tool_mode = Some(ToolMode::Direct);
-            model.apply_patch_tool_type = None;
         })
         .build_with_auto_env(&server)
         .await?;

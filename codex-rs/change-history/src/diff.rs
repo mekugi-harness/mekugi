@@ -672,7 +672,7 @@ pub fn render_history(records: &[ChangeRecord], path_filters: &[String]) -> Stri
     out
 }
 
-/// Project an apply-patch move's two durable path effects into a logical
+/// Project a move's two durable path effects into a logical
 /// move for Saved Diff. Operation receipts and mutations keep the raw effects.
 pub fn normalize_review_moves(record: &mut ChangeRecord) {
     if !record.files.iter().any(|file| file.moved_from.is_some()) {

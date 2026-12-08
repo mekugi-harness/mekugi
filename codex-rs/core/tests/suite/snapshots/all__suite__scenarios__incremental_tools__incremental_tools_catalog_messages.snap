@@ -24,7 +24,6 @@ Settings:
           - function/list_mcp_resource_templates
           - function/read_mcp_resource
           - function/request_user_input
-          - custom/apply_patch
           - function/view_image
         - namespace/multi_agent_v1: Tools for spawning and managing sub-agents.; hash=c041c3bd4f63167c
           - function/close_agent

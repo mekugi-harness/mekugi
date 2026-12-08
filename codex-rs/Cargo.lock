@@ -2170,25 +2170,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-apply-patch"
-version = "0.173.0"
-dependencies = [
- "anyhow",
- "assert_matches",
- "codex-exec-server",
- "codex-utils-absolute-path",
- "codex-utils-cargo-bin",
- "codex-utils-path-uri",
- "pretty_assertions",
- "similar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tree-sitter",
- "tree-sitter-bash",
-]
-
-[[package]]
 name = "codex-arg0"
 version = "0.173.0"
 dependencies = [

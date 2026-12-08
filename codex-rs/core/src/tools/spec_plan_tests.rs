@@ -18,7 +18,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::error::CodexErrorDetails;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
@@ -1722,7 +1721,6 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
         model.tool_mode = Some(ToolMode::Direct);
         model.use_responses_lite = true;
         model.shell_type = ConfigShellToolType::Disabled;
-        model.apply_patch_tool_type = None;
     });
     let selected_model = Arc::clone(turn.model_info());
     let selected = ToolPlanProbe::from_router(plan_with_model(
@@ -1733,7 +1731,6 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
     let mut candidate_model = selected_model.as_ref().clone();
     candidate_model.tool_mode = Some(ToolMode::CodeModeOnly);
     candidate_model.shell_type = ConfigShellToolType::UnifiedExec;
-    candidate_model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
     let candidate = ToolPlanProbe::from_router(plan_with_model(
         &turn,
         &candidate_model,

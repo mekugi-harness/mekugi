@@ -23,7 +23,6 @@ Settings:
     - namespace/clock: Tools for reading and waiting on time.; hash=a80435c7a3a3943f
       - function/curr_time
       - function/sleep
-    - custom/apply_patch: The `apply_patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the pat...; hash=dea9f12b0111a4ba
     - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
     - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
       - function/followup_task

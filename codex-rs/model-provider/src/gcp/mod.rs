@@ -179,7 +179,6 @@ impl ModelProvider for GcpModelProvider {
         for model in &mut model_catalog.models {
             model.use_responses_lite = false;
             model.tool_mode = Some(ToolMode::Direct);
-            model.apply_patch_tool_type = None;
         }
         Arc::new(StaticModelsManager::new(
             self.auth_manager.clone(),

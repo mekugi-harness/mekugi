@@ -12,7 +12,6 @@ use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use codex_protocol::dynamic_tools::DynamicToolNamespaceSpec;
 use codex_protocol::dynamic_tools::DynamicToolNamespaceTool;
 use codex_protocol::dynamic_tools::DynamicToolSpec;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ToolMode;
 use codex_protocol::protocol::AskForApproval;
@@ -137,7 +136,6 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
         .with_model_info_override(model, |model| {
             model.use_responses_lite = true;
             model.tool_mode = Some(ToolMode::CodeModeOnly);
-            model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
             model.supports_search_tool = true;
             model.multi_agent_version = Some(MultiAgentVersion::V2);
         })

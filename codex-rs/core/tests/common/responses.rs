@@ -1086,21 +1086,6 @@ pub fn ev_custom_tool_call_with_namespace(
     })
 }
 
-/// Convenience: SSE event for an `apply_patch` custom tool call with raw patch
-/// text. This mirrors the payload produced by the Responses API when the model
-/// invokes `apply_patch` directly.
-pub fn ev_apply_patch_custom_tool_call(call_id: &str, patch: &str) -> Value {
-    serde_json::json!({
-        "type": "response.output_item.done",
-        "item": {
-            "type": "custom_tool_call",
-            "name": "apply_patch",
-            "input": patch,
-            "call_id": call_id
-        }
-    })
-}
-
 pub fn ev_exec_command_call(call_id: &str, command: &str) -> Value {
     let args = serde_json::json!({ "cmd": command });
     ev_exec_command_call_with_args(call_id, &args)

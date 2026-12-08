@@ -4,8 +4,6 @@ use codex_protocol::models::ImageReference;
 use codex_protocol::models::ResponseInputItem;
 use pretty_assertions::assert_eq;
 
-use super::MAX_INCOMPLETE_NOTES;
-use super::MAX_INCOMPLETE_SUFFIX_BYTES;
 use super::response_input_to_code_mode_result;
 
 #[test]

@@ -1,6 +1,5 @@
 use codex_models_manager::ModelsManagerConfig;
 use codex_protocol::config_types::ModelProviderAuthInfo;
-use codex_protocol::openai_models::ApplyPatchToolType;
 use codex_protocol::openai_models::ModelOrigin;
 use codex_protocol::protocol::MultiAgentVersion;
 use pretty_assertions::assert_eq;
@@ -269,7 +268,6 @@ async fn bundled_vertex_models_filter_catalog_and_normalize_unsupported_tool_met
     for model in &mut expected {
         model.use_responses_lite = false;
         model.tool_mode = Some(ToolMode::Direct);
-        model.apply_patch_tool_type = None;
     }
 
     assert_eq!(manager.get_remote_models().await, expected);
@@ -306,12 +304,10 @@ async fn configured_vertex_models_filter_catalog_and_normalize_tool_metadata_wit
             .expect("bundled model catalog should contain the supported Vertex model");
         configured_model.use_responses_lite = true;
         configured_model.tool_mode = Some(ToolMode::CodeModeOnly);
-        configured_model.apply_patch_tool_type = Some(ApplyPatchToolType::Freeform);
         configured_model.multi_agent_version = Some(MultiAgentVersion::V2);
         let mut expected_model = configured_model.clone();
         expected_model.use_responses_lite = false;
         expected_model.tool_mode = Some(ToolMode::Direct);
-        expected_model.apply_patch_tool_type = None;
         let mut unsupported_model = configured_model.clone();
         unsupported_model.slug = "gpt-6-sol".to_string();
         let mut unsupported_variant = configured_model.clone();

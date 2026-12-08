@@ -4498,10 +4498,7 @@ text(output.output);
 async fn legacy_patch_capability_does_not_expose_a_nested_tool() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
-    let builder = code_mode_test_builder(&[]).with_model_info_override("gpt-5.4", |model| {
-        model.apply_patch_tool_type =
-            Some(codex_protocol::openai_models::ApplyPatchToolType::Freeform);
-    });
+    let builder = code_mode_test_builder(&[]);
     let (test, result) = run_code_mode_turn_with_builder(
         &server,
         "inspect the available tools",

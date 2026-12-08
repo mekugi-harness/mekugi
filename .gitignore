@@ -62,8 +62,6 @@ yarn-error.log*
 /.tmp/sdk-ci/
 /upstream-rusty-v8/
 
-# patches
-apply_patch/
 
 # coverage
 coverage/

@@ -626,7 +626,6 @@ fn from_sources_applies_base_profile_and_overrides() {
     assert_eq!(features.enabled(Feature::CodeMode), true);
     assert_eq!(features.enabled(Feature::StepModelSwitching), true);
     assert_eq!(features.enabled(Feature::ReasoningEffortOverride), true);
-    assert_eq!(features.enabled(Feature::ApplyPatchFreeform), false);
     assert_eq!(features.enabled(Feature::WebSearchRequest), false);
 }
 
@@ -741,9 +740,12 @@ fn from_sources_ignores_removed_js_repl_feature_keys() {
 }
 
 #[test]
-fn from_sources_ignores_removed_apply_patch_freeform_feature_key() {
-    let features_toml =
-        FeaturesToml::from(BTreeMap::from([("apply_patch_freeform".to_string(), true)]));
+fn from_sources_ignores_removed_apply_patch_feature_keys() {
+    let features_toml = FeaturesToml::from(BTreeMap::from([
+        ("apply_patch_freeform".to_string(), true),
+        ("apply_patch_streaming_events".to_string(), true),
+        ("apply_patch_preserve_line_endings".to_string(), true),
+    ]));
 
     let features = Features::from_sources(
         FeatureConfigSource {

@@ -188,10 +188,6 @@ pub enum Feature {
     TerminalResizeReflow,
     /// Add terminal-specific visualization guidance to TUI developer instructions.
     TerminalVisualizationInstructions,
-    /// Removed compatibility flag for streaming patch tool input.
-    ApplyPatchStreamingEvents,
-    /// Removed compatibility flag for patch line ending preservation.
-    ApplyPatchPreserveLineEndings,
     /// Allow exec tools to request additional permissions while staying sandboxed.
     ExecPermissionApprovals,
     /// Require approval before writing input to escalated unified-exec terminals.
@@ -574,8 +570,6 @@ pub enum Feature {
     CodexGitCommit,
     /// Persist rollout metadata to a local SQLite database.
     Sqlite,
-    /// Removed compatibility flag for the deleted apply_patch fallback feature.
-    ApplyPatchFreeform,
     /// Removed compatibility flag for the deleted unavailable-tool placeholder backfill.
     UnavailableDummyTools,
     /// Steer feature flag - when enabled, Enter submits immediately instead of queuing.
@@ -803,7 +797,9 @@ impl Features {
                 "remote_control" | "remote_compaction_v2" => {
                     continue;
                 }
-                "apply_patch_freeform" => {
+                "apply_patch_freeform"
+                | "apply_patch_streaming_events"
+                | "apply_patch_preserve_line_endings" => {
                     continue;
                 }
                 "tool_search" | "tool_search_always_defer_mcp_tools" | "apps_mcp_path_override" => {
@@ -1553,24 +1549,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::Chronicle,
         key: "chronicle",
         stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::ApplyPatchFreeform,
-        key: "apply_patch_freeform",
-        stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::ApplyPatchStreamingEvents,
-        key: "apply_patch_streaming_events",
-        stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::ApplyPatchPreserveLineEndings,
-        key: "apply_patch_preserve_line_endings",
-        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {

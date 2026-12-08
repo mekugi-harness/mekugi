@@ -17,7 +17,6 @@ members = [
     "app-server-remote-client",
     "app-server-protocol",
     "app-server-protocol-noop-macros",
-    "apply-patch",
     "arg0",
     "change-history",
     "features",
@@ -217,7 +216,6 @@ codex-app-server-remote-client = { path = "app-server-remote-client" }
 codex-app-server-protocol = { path = "app-server-protocol" }
 codex-app-server-protocol-noop-macros = { path = "app-server-protocol-noop-macros" }
 codex-app-server-test-client = { path = "app-server-test-client" }
-codex-apply-patch = { path = "apply-patch" }
 codex-arg0 = { path = "arg0" }
 codex-async-utils = { path = "async-utils" }
 codex-backend-client = { path = "backend-client" }

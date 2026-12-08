@@ -89,7 +89,6 @@ fn remote_model_with_visibility(
             },
             "support_verbosity": false,
             "default_verbosity": null,
-            "apply_patch_tool_type": null,
             "truncation_policy": {"mode": "bytes", "limit": 10_000},
             "supports_image_detail_original": false,
             "context_window": 272_000,
