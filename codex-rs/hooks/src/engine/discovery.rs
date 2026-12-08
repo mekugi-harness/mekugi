@@ -66,6 +66,7 @@ struct HookHandlerSource<'a> {
     is_managed: bool,
     requirement: HookRequirement<'a>,
     bypass_hook_trust: bool,
+    mode: DiscoveryMode,
     hook_states: &'a HashMap<String, HookStateToml>,
     env: HashMap<String, String>,
     plugin_id: Option<String>,
@@ -93,6 +94,20 @@ struct NormalizedHandler {
     kind: ConfiguredHandlerKind,
     timeout_sec: u64,
     status_message: Option<String>,
+    additional_context_limit: Option<usize>,
+}
+
+struct PendingHandler {
+    key: String,
+    matcher: Option<String>,
+    compiled_matcher: Option<HookMatcher>,
+    builtin: bool,
+    declaration_hash: String,
+    current_hash: String,
+    kind: ConfiguredHandlerKind,
+    timeout_sec: u64,
+    status_message: Option<String>,
+    on_failure: Option<codex_config::HookFailurePolicy>,
     additional_context_limit: Option<usize>,
 }
 
@@ -164,6 +179,7 @@ pub(crate) fn discover_handlers(
                 is_managed,
                 requirement: HookRequirement::Optional,
                 bypass_hook_trust: false,
+                mode: policy.mode,
                 hook_states: &hook_states,
                 env: HashMap::new(),
                 plugin_id: None,
@@ -207,6 +223,7 @@ pub(crate) fn discover_handlers(
                         is_managed,
                         requirement: HookRequirement::Optional,
                         bypass_hook_trust: policy.bypass_hook_trust,
+                        mode: policy.mode,
                         hook_states: &hook_states,
                         env: HashMap::new(),
                         plugin_id: None,
@@ -265,6 +282,7 @@ fn append_managed_requirement_handlers(
             is_managed: true,
             requirement: HookRequirement::Required(&mut required_load_errors),
             bypass_hook_trust: false,
+            mode: policy.mode,
             hook_states,
             env: HashMap::new(),
             plugin_id: None,
@@ -333,6 +351,7 @@ fn append_plugin_hook_sources(
                 is_managed: false,
                 requirement: HookRequirement::Optional,
                 bypass_hook_trust: policy.bypass_hook_trust,
+                mode: policy.mode,
                 hook_states,
                 env,
                 plugin_id: Some(plugin_id),
@@ -568,6 +587,7 @@ fn append_environment_hooks(
             is_managed: true,
             requirement: HookRequirement::Required(&mut discovered.required_load_errors),
             bypass_hook_trust: false,
+            mode: DiscoveryMode::Runtime,
             hook_states: &HashMap::new(),
             env: HashMap::new(),
             plugin_id: None,
@@ -630,6 +650,7 @@ fn append_matcher_groups(
     event_name: codex_protocol::protocol::HookEventName,
     groups: Vec<MatcherGroup>,
 ) {
+    let mut pending = Vec::new();
     for (group_index, group) in groups.into_iter().enumerate() {
         let matcher = matcher_pattern_for_event(event_name, group.matcher.as_deref());
         let compiled_matcher = match matcher.map(HookMatcher::new).transpose() {
@@ -845,7 +866,6 @@ fn append_matcher_groups(
                 additional_context_limit,
             } = normalized;
             let key = crate::hook_key(&source.key_source, event_name, group_index, handler_index);
-            let state = source.hook_states.get(&key);
             let builtin = source.plugin_id.as_deref().is_some_and(|plugin_id| {
                 is_allowlisted_bundled_cleanup_hook(
                     plugin_id,
@@ -876,108 +896,174 @@ fn append_matcher_groups(
                 || declaration_hash.clone(),
                 |hash| format!("{declaration_hash}/{hash}"),
             );
-            let enabled = hook_enabled(source.is_managed, builtin, state);
-            let trusted_hash = hook_trusted_hash(source.is_managed, state);
-            let plugin_trust = if !builtin
-                && (!source.bypass_hook_trust || source.plugin_content_hash.is_some())
-                && let Some(root) = source.plugin_root
-                && let Some(plugin_id) = source.plugin_id.as_deref()
-                && let Some(trusted_hash) = trusted_hash
-            {
-                Some(PluginHookTrust {
-                    root: root.clone(),
-                    legacy_path: source
-                        .config_layer_stack
-                        .and_then(|stack| super::plugin_trust::legacy_trust_path(stack, plugin_id)),
-                    declaration_hash,
-                    trusted_hash: trusted_hash.to_owned(),
-                    trusted_content_hash: state
-                        .and_then(|state| state.trusted_content_hash.clone()),
-                })
-            } else {
-                None
-            };
-            let trust_status = if let Some(content_hash) = plugin_content_hash
-                && let Some(trust) = plugin_trust.as_ref()
-            {
-                match trust.matches_hash(content_hash) {
-                    Ok(true) => HookTrustStatus::Trusted,
-                    Ok(false) => HookTrustStatus::Modified,
-                    Err(err) => {
-                        source.record_load_failure(
-                            format!(
-                                "skipping plugin hook in {}: failed to migrate hook trust: {err}",
-                                source.path.display()
-                            ),
-                            warnings,
-                        );
-                        continue;
-                    }
-                }
-            } else {
-                hook_trust_status(source.is_managed, builtin, &current_hash, trusted_hash)
-            };
-            let handler = match &kind {
-                ConfiguredHandlerKind::Command {
-                    command, r#async, ..
-                } => HookListEntryHandler::Command {
-                    command: command.clone(),
-                    r#async: *r#async,
-                },
-                ConfiguredHandlerKind::McpTool { server, tool, .. } => {
-                    HookListEntryHandler::McpTool {
-                        server: server.clone(),
-                        tool: tool.clone(),
-                    }
-                }
-            };
-
-            hook_entries.push(HookListEntry {
-                builtin,
+            pending.push(PendingHandler {
                 key,
-                event_name,
-                handler,
                 matcher: matcher.map(ToOwned::to_owned),
+                compiled_matcher: compiled_matcher.clone(),
+                builtin,
+                declaration_hash,
+                current_hash,
+                kind,
+                timeout_sec,
+                status_message,
+                on_failure,
+                additional_context_limit,
+            });
+        }
+    }
+
+    let plugin_content_hash = source
+        .plugin_content_hash
+        .and_then(|result| result.as_ref().ok().map(String::as_str));
+    let event_key_prefix = format!(
+        "{}:{}:",
+        source.key_source,
+        crate::hook_event_key_label(event_name)
+    );
+    let discovered_hashes: HashSet<String> = pending
+        .iter()
+        .flat_map(|item| [item.declaration_hash.clone(), item.current_hash.clone()])
+        .collect();
+
+    for item in pending {
+        let PendingHandler {
+            key,
+            matcher,
+            compiled_matcher,
+            builtin,
+            declaration_hash,
+            current_hash,
+            kind,
+            timeout_sec,
+            status_message,
+            on_failure,
+            additional_context_limit,
+        } = item;
+        let state = resolve_hook_state(
+            source.hook_states,
+            &event_key_prefix,
+            &key,
+            &declaration_hash,
+            &current_hash,
+            &discovered_hashes,
+        );
+        let enabled = hook_enabled(source.is_managed, builtin, state);
+        let trusted_hash = hook_trusted_hash(source.is_managed, state);
+        let plugin_trust = if !builtin
+            && (!source.bypass_hook_trust || source.plugin_content_hash.is_some())
+            && let Some(root) = source.plugin_root
+            && let Some(plugin_id) = source.plugin_id.as_deref()
+            && let Some(trusted_hash) = trusted_hash
+        {
+            Some(PluginHookTrust {
+                root: root.clone(),
+                legacy_path: source
+                    .config_layer_stack
+                    .and_then(|stack| super::plugin_trust::legacy_trust_path(stack, plugin_id)),
+                declaration_hash,
+                trusted_hash: trusted_hash.to_owned(),
+                trusted_content_hash: state.and_then(|state| state.trusted_content_hash.clone()),
+            })
+        } else {
+            None
+        };
+        let trust_status = if let Some(content_hash) = plugin_content_hash
+            && let Some(trust) = plugin_trust.as_ref()
+        {
+            match trust.matches_hash(content_hash) {
+                Ok(true) => HookTrustStatus::Trusted,
+                Ok(false) => HookTrustStatus::Modified,
+                Err(err) => {
+                    source.record_load_failure(
+                        format!(
+                            "skipping plugin hook in {}: failed to migrate hook trust: {err}",
+                            source.path.display()
+                        ),
+                        warnings,
+                    );
+                    continue;
+                }
+            }
+        } else {
+            hook_trust_status(source.is_managed, builtin, &current_hash, trusted_hash)
+        };
+        let handler = match &kind {
+            ConfiguredHandlerKind::Command {
+                command, r#async, ..
+            } => HookListEntryHandler::Command {
+                command: command.clone(),
+                r#async: *r#async,
+            },
+            ConfiguredHandlerKind::McpTool { server, tool, .. } => HookListEntryHandler::McpTool {
+                server: server.clone(),
+                tool: tool.clone(),
+            },
+        };
+
+        if enabled
+            && (source.bypass_hook_trust
+                || (source.plugin_content_hash.is_none() && plugin_trust.is_some())
+                || matches!(
+                    trust_status,
+                    HookTrustStatus::Managed | HookTrustStatus::Trusted
+                ))
+        {
+            handlers.push(ConfiguredHandler {
+                builtin,
+                plugin_trust,
+                event_name,
+                matcher: compiled_matcher,
                 timeout_sec,
                 status_message: status_message.clone(),
-                additional_context_limit,
-                source_path: source.path.clone(),
+                on_failure: on_failure.unwrap_or_default(),
+                additional_context_limit: AdditionalContextLimit::from_config(
+                    additional_context_limit,
+                ),
+                source_path: source.path.clone().into(),
                 source: source.source,
-                plugin_id: source.plugin_id.clone(),
-                environment_id: None,
                 display_order: *display_order,
-                enabled,
-                is_managed: source.is_managed,
-                current_hash,
-                trust_status,
+                kind,
             });
-            if enabled
-                && (source.bypass_hook_trust
-                    || (source.plugin_content_hash.is_none() && plugin_trust.is_some())
-                    || matches!(
-                        trust_status,
-                        HookTrustStatus::Managed | HookTrustStatus::Trusted
-                    ))
-            {
-                handlers.push(ConfiguredHandler {
-                    builtin,
-                    plugin_trust,
-                    event_name,
-                    matcher: compiled_matcher.clone(),
-                    timeout_sec,
-                    status_message,
-                    on_failure: on_failure.unwrap_or_default(),
-                    additional_context_limit: AdditionalContextLimit::from_config(
-                        additional_context_limit,
-                    ),
-                    source_path: source.path.clone().into(),
-                    source: source.source,
-                    display_order: *display_order,
-                    kind,
-                });
-            }
-            *display_order += 1;
+        } else if enabled && source.mode == DiscoveryMode::Runtime {
+            let status_label = match trust_status {
+                HookTrustStatus::Untrusted => "untrusted",
+                HookTrustStatus::Modified => "modified",
+                HookTrustStatus::Managed | HookTrustStatus::Trusted => {
+                    unreachable!("managed and trusted hooks are admitted above")
+                }
+            };
+            let handler_desc = match &kind {
+                ConfiguredHandlerKind::Command { command, .. } => format!("command {command:?}"),
+                ConfiguredHandlerKind::McpTool { server, tool, .. } => {
+                    format!("MCP tool {server}/{tool}")
+                }
+            };
+            warnings.push(format!(
+                "skipping {status_label} hook `{key}` ({handler_desc}) in {}: review and trust this hook in `hooks.state` before it can run",
+                source.path.display(),
+            ));
         }
+
+        hook_entries.push(HookListEntry {
+            builtin,
+            key,
+            event_name,
+            handler,
+            matcher,
+            timeout_sec,
+            status_message,
+            additional_context_limit,
+            source_path: source.path.clone(),
+            source: source.source,
+            plugin_id: source.plugin_id.clone(),
+            environment_id: None,
+            display_order: *display_order,
+            enabled,
+            is_managed: source.is_managed,
+            current_hash,
+            trust_status,
+        });
+        *display_order += 1;
     }
 }
 
@@ -1062,6 +1148,60 @@ fn hook_trusted_hash(is_managed: bool, state: Option<&HookStateToml>) -> Option<
     (!is_managed)
         .then(|| state.and_then(|state| state.trusted_hash.as_deref()))
         .flatten()
+}
+
+fn resolve_hook_state<'a>(
+    hook_states: &'a HashMap<String, HookStateToml>,
+    event_key_prefix: &str,
+    positional_key: &str,
+    declaration_hash: &str,
+    current_hash: &str,
+    discovered_hashes: &HashSet<String>,
+) -> Option<&'a HookStateToml> {
+    let positional_state = hook_states.get(positional_key);
+    if let Some(state) = positional_state
+        && state_matches_hash(state, declaration_hash, current_hash)
+    {
+        return Some(state);
+    }
+
+    if let Some(matched_state) = hook_states
+        .iter()
+        .filter(|(key, state)| {
+            key.strip_prefix(event_key_prefix)
+                .is_some_and(is_positional_suffix)
+                && state_matches_hash(state, declaration_hash, current_hash)
+        })
+        .min_by_key(|(key, state)| (state.trusted_content_hash.is_none(), *key))
+        .map(|(_, state)| state)
+    {
+        return Some(matched_state);
+    }
+
+    // If the positional entry's trusted_hash belongs to another hook in this
+    // same (source, event) that shifted position, do not misattribute that
+    // shifted hook's state to a newly inserted hook.
+    if let Some(state) = positional_state
+        && let Some(trusted_hash) = state.trusted_hash.as_deref()
+        && discovered_hashes.contains(trusted_hash)
+    {
+        return None;
+    }
+
+    positional_state
+}
+
+fn state_matches_hash(state: &HookStateToml, declaration_hash: &str, current_hash: &str) -> bool {
+    state.trusted_hash.as_deref().is_some_and(|trusted_hash| {
+        trusted_hash == declaration_hash || trusted_hash == current_hash
+    })
+}
+
+fn is_positional_suffix(suffix: &str) -> bool {
+    let Some((group, handler)) = suffix.split_once(':') else {
+        return false;
+    };
+    group.parse::<usize>().is_ok() && handler.parse::<usize>().is_ok()
 }
 
 fn hook_metadata_for_config_layer_source(source: &ConfigLayerSource) -> (HookSource, bool) {
@@ -1152,6 +1292,7 @@ mod tests {
             is_managed: true,
             requirement: super::HookRequirement::Optional,
             bypass_hook_trust: false,
+            mode: super::DiscoveryMode::Runtime,
             hook_states,
             env: std::collections::HashMap::new(),
             plugin_id: None,
@@ -1173,6 +1314,7 @@ mod tests {
             is_managed: false,
             requirement: super::HookRequirement::Optional,
             bypass_hook_trust,
+            mode: super::DiscoveryMode::Runtime,
             hook_states,
             env: std::collections::HashMap::new(),
             plugin_id: None,
@@ -2056,5 +2198,279 @@ mod tests {
             ),
             (HookSource::LegacyManagedConfigMdm, true),
         );
+    }
+
+    fn command_group_with_command(matcher: Option<&str>, command: &str) -> MatcherGroup {
+        MatcherGroup {
+            matcher: matcher.map(str::to_string),
+            hooks: vec![HookHandlerConfig::Command {
+                command: command.to_string(),
+                command_windows: None,
+                timeout_sec: None,
+                r#async: false,
+                status_message: None,
+                on_failure: None,
+                additional_context_limit: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn inserting_hook_above_trusted_hook_preserves_shifted_trust() {
+        let source_path = source_path();
+        let mut initial_entries = Vec::new();
+        let empty_states = std::collections::HashMap::new();
+        append_matcher_groups(
+            &mut Vec::new(),
+            &mut initial_entries,
+            &mut Vec::new(),
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &empty_states, false),
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo existing")],
+        );
+        let existing_entry = &initial_entries[0];
+
+        let hook_states = std::collections::HashMap::from([(
+            existing_entry.key.clone(),
+            HookStateToml {
+                enabled: None,
+                trusted_hash: Some(existing_entry.current_hash.clone()),
+                trusted_content_hash: None,
+            },
+        )]);
+        let mut handlers = Vec::new();
+        let mut hook_entries = Vec::new();
+        let mut warnings = Vec::new();
+        let mut display_order = 0;
+
+        append_matcher_groups(
+            &mut handlers,
+            &mut hook_entries,
+            &mut warnings,
+            &mut display_order,
+            &mut unmanaged_hook_handler_source(&source_path, &hook_states, false),
+            HookEventName::SessionStart,
+            vec![
+                command_group_with_command(None, "echo inserted"),
+                command_group_with_command(None, "echo existing"),
+            ],
+        );
+
+        assert_eq!(hook_entries.len(), 2);
+        assert_eq!(hook_entries[0].trust_status, HookTrustStatus::Untrusted);
+        assert_eq!(hook_entries[1].trust_status, HookTrustStatus::Trusted);
+        assert_eq!(handlers.len(), 1);
+        assert_eq!(
+            handlers[0].kind,
+            ConfiguredHandlerKind::Command {
+                command: "echo existing".to_string(),
+                env: std::collections::HashMap::new(),
+                r#async: false,
+            }
+        );
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("untrusted"), "{}", warnings[0]);
+        assert!(warnings[0].contains("echo inserted"), "{}", warnings[0]);
+        assert!(
+            warnings[0].contains(&hook_entries[0].key),
+            "{}",
+            warnings[0]
+        );
+    }
+
+    #[test]
+    fn reordering_trusted_hooks_preserves_trust_for_all_entries() {
+        let source_path = source_path();
+        let mut initial_entries = Vec::new();
+        let empty_states = std::collections::HashMap::new();
+        append_matcher_groups(
+            &mut Vec::new(),
+            &mut initial_entries,
+            &mut Vec::new(),
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &empty_states, false),
+            HookEventName::SessionStart,
+            vec![
+                command_group_with_command(None, "echo first"),
+                command_group_with_command(None, "echo second"),
+            ],
+        );
+
+        let hook_states: std::collections::HashMap<_, _> = initial_entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.key.clone(),
+                    HookStateToml {
+                        enabled: None,
+                        trusted_hash: Some(entry.current_hash.clone()),
+                        trusted_content_hash: None,
+                    },
+                )
+            })
+            .collect();
+        let mut handlers = Vec::new();
+        let mut hook_entries = Vec::new();
+        let mut warnings = Vec::new();
+        let mut display_order = 0;
+
+        append_matcher_groups(
+            &mut handlers,
+            &mut hook_entries,
+            &mut warnings,
+            &mut display_order,
+            &mut unmanaged_hook_handler_source(&source_path, &hook_states, false),
+            HookEventName::SessionStart,
+            vec![
+                command_group_with_command(None, "echo second"),
+                command_group_with_command(None, "echo first"),
+            ],
+        );
+
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(handlers.len(), 2);
+        assert_eq!(hook_entries[0].trust_status, HookTrustStatus::Trusted);
+        assert_eq!(hook_entries[1].trust_status, HookTrustStatus::Trusted);
+    }
+
+    #[test]
+    fn trust_fallback_stays_scoped_to_same_source_and_event() {
+        let source_path = source_path();
+        let other_source_path = test_path_buf("/tmp/other/hooks.json").abs();
+        let mut initial_entries = Vec::new();
+        let empty_states = std::collections::HashMap::new();
+        append_matcher_groups(
+            &mut Vec::new(),
+            &mut initial_entries,
+            &mut Vec::new(),
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &empty_states, false),
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo shared")],
+        );
+        let hook_states = std::collections::HashMap::from([(
+            initial_entries[0].key.clone(),
+            HookStateToml {
+                enabled: None,
+                trusted_hash: Some(initial_entries[0].current_hash.clone()),
+                trusted_content_hash: None,
+            },
+        )]);
+
+        // Different event in the same file must not inherit trust.
+        let mut stop_handlers = Vec::new();
+        let mut stop_entries = Vec::new();
+        let mut stop_warnings = Vec::new();
+        append_matcher_groups(
+            &mut stop_handlers,
+            &mut stop_entries,
+            &mut stop_warnings,
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &hook_states, false),
+            HookEventName::Stop,
+            vec![command_group_with_command(None, "echo shared")],
+        );
+        assert!(stop_handlers.is_empty());
+        assert_eq!(stop_entries[0].trust_status, HookTrustStatus::Untrusted);
+        assert_eq!(stop_warnings.len(), 1);
+
+        // Same event in a different file must not inherit trust.
+        let mut other_handlers = Vec::new();
+        let mut other_entries = Vec::new();
+        let mut other_warnings = Vec::new();
+        append_matcher_groups(
+            &mut other_handlers,
+            &mut other_entries,
+            &mut other_warnings,
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&other_source_path, &hook_states, false),
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo shared")],
+        );
+        assert!(other_handlers.is_empty());
+        assert_eq!(other_entries[0].trust_status, HookTrustStatus::Untrusted);
+        assert_eq!(other_warnings.len(), 1);
+    }
+
+    #[test]
+    fn untrusted_and_modified_hooks_emit_warnings_in_runtime_mode_only() {
+        let source_path = source_path();
+        let empty_states = std::collections::HashMap::new();
+
+        // Untrusted hook in Runtime mode emits warning.
+        let mut handlers = Vec::new();
+        let mut entries = Vec::new();
+        let mut warnings = Vec::new();
+        append_matcher_groups(
+            &mut handlers,
+            &mut entries,
+            &mut warnings,
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &empty_states, false),
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo untrusted")],
+        );
+        assert!(handlers.is_empty());
+        assert_eq!(entries[0].trust_status, HookTrustStatus::Untrusted);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("untrusted"), "{}", warnings[0]);
+        assert!(warnings[0].contains("echo untrusted"), "{}", warnings[0]);
+        assert!(warnings[0].contains(&entries[0].key), "{}", warnings[0]);
+
+        // Modified hook in Runtime mode emits warning.
+        let stale_states = std::collections::HashMap::from([(
+            entries[0].key.clone(),
+            HookStateToml {
+                enabled: None,
+                trusted_hash: Some("stale-hash".to_string()),
+                trusted_content_hash: None,
+            },
+        )]);
+        let mut modified_handlers = Vec::new();
+        let mut modified_entries = Vec::new();
+        let mut modified_warnings = Vec::new();
+        append_matcher_groups(
+            &mut modified_handlers,
+            &mut modified_entries,
+            &mut modified_warnings,
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &stale_states, false),
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo modified")],
+        );
+        assert!(modified_handlers.is_empty());
+        assert_eq!(modified_entries[0].trust_status, HookTrustStatus::Modified);
+        assert_eq!(modified_warnings.len(), 1);
+        assert!(
+            modified_warnings[0].contains("modified"),
+            "{}",
+            modified_warnings[0]
+        );
+        assert!(
+            modified_warnings[0].contains("echo modified"),
+            "{}",
+            modified_warnings[0]
+        );
+        assert!(
+            modified_warnings[0].contains(&modified_entries[0].key),
+            "{}",
+            modified_warnings[0]
+        );
+
+        // Listing mode does not emit runtime skip warnings.
+        let mut listing_source = unmanaged_hook_handler_source(&source_path, &empty_states, false);
+        listing_source.mode = super::DiscoveryMode::Listing;
+        let mut listing_warnings = Vec::new();
+        append_matcher_groups(
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut listing_warnings,
+            &mut 0,
+            &mut listing_source,
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo untrusted")],
+        );
+        assert_eq!(listing_warnings, Vec::<String>::new());
     }
 }
