@@ -899,12 +899,23 @@ async fn wait_for_environment_falls_back_for_oversized_host_configuration() {
 #[tokio::test]
 async fn request_user_input_tool_respects_experimental_config_gate() {
     let enabled = probe(|_| {}).await;
-    enabled.assert_visible_contains(&["request_user_input"]);
-    enabled.assert_registered_contains(&["request_user_input"]);
+    enabled.assert_visible_contains(&["request_user_input", "request_user_input_async"]);
+    enabled.assert_registered_contains(&["request_user_input", "request_user_input_async"]);
     assert_eq!(
         enabled.exposure("request_user_input"),
         ToolExposure::DirectModelOnly
     );
+    assert_eq!(
+        enabled.exposure("request_user_input_async"),
+        ToolExposure::DirectModelOnly
+    );
+
+    let restricted = probe(|turn| {
+        turn.root_capabilities_restricted = true;
+    })
+    .await;
+    restricted.assert_visible_lacks(&["request_user_input_async"]);
+    restricted.assert_registered_lacks(&["request_user_input_async"]);
 
     let disabled = probe(|turn| {
         update_config(turn, |config| {
@@ -912,8 +923,8 @@ async fn request_user_input_tool_respects_experimental_config_gate() {
         });
     })
     .await;
-    disabled.assert_visible_lacks(&["request_user_input"]);
-    disabled.assert_registered_lacks(&["request_user_input"]);
+    disabled.assert_visible_lacks(&["request_user_input", "request_user_input_async"]);
+    disabled.assert_registered_lacks(&["request_user_input", "request_user_input_async"]);
 }
 
 #[tokio::test]
@@ -971,12 +982,17 @@ async fn request_user_input_stays_direct_in_code_mode_only() {
 
     plan.assert_visible_contains(&[
         "request_user_input",
+        "request_user_input_async",
         codex_code_mode::PUBLIC_TOOL_NAME,
         codex_code_mode::WAIT_TOOL_NAME,
     ]);
-    plan.assert_registered_contains(&["request_user_input"]);
+    plan.assert_registered_contains(&["request_user_input", "request_user_input_async"]);
     assert_eq!(
         plan.exposure("request_user_input"),
+        ToolExposure::DirectModelOnly
+    );
+    assert_eq!(
+        plan.exposure("request_user_input_async"),
         ToolExposure::DirectModelOnly
     );
 

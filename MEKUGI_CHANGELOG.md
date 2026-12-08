@@ -118,8 +118,9 @@ git diff rust-v0.173.0 HEAD
   step model switching, and reasoning-effort overrides. Stock direct tool mode
   is unsupported. Goals, Apps, agent message boards, Guardian V3, the stock
   sleep tool, and `send_message_to_user_async` are disabled. Agents use
-  commentary for updates; `request_user_input_async` remains available for
-  questions. Codex feedback operations are unsupported.
+  commentary for updates; `request_user_input_async` is always registered for
+  unrestricted root threads regardless of model catalog capabilities (subject to
+  `experimental_request_user_input_enabled`). Codex feedback operations are unsupported.
 - The fork owns default model instructions even when capabilities come from a
   remote catalog. Personality comes from user instructions. Native guidance
   describes available Mekugi shell helpers and can guide substantial child

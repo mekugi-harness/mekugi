@@ -40,7 +40,8 @@ enum ThreadKind {
     HostRestricted,
 }
 
-#[test_case(ThreadKind::Root, None, true, false; "root_without_capability")]
+#[test_case(ThreadKind::Root, None, true, true; "root_without_capability_enabled")]
+#[test_case(ThreadKind::Root, None, false, false; "root_without_capability_disabled")]
 #[test_case(ThreadKind::Root, Some("send_user_message_async"), true, true; "legacy_capability_enabled")]
 #[test_case(ThreadKind::Root, Some("send_user_message_async"), false, false; "legacy_capability_disabled")]
 #[test_case(ThreadKind::Root, Some("request_user_input_async"), true, true; "current_capability_enabled")]
@@ -160,6 +161,7 @@ async fn persistent_async_message_guidance_follows_tool_availability(
         })
         .build_with_auto_env(&server)
         .await?;
+    let is_non_root = session_source.is_non_root_agent();
     let thread = test
         .thread_manager
         .start_thread(StartThreadOptions {
@@ -192,7 +194,7 @@ async fn persistent_async_message_guidance_follows_tool_availability(
             .expect("request tools")
             .iter()
             .any(|tool| tool["name"] == "request_user_input_async"),
-        expect_tool_guidance,
+        !is_non_root,
     );
 
     Ok(())
