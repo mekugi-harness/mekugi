@@ -1,12 +1,7 @@
-use codex_protocol::request_user_input::RequestUserInputQuestion;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
 use codex_tools::JsonSchema;
-use codex_tools::ResponsesApiTool;
-use codex_tools::ToolSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-
-pub const REQUEST_USER_INPUT_TOOL_NAME: &str = "request_user_input";
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -20,19 +15,6 @@ pub(crate) struct QuestionInput {
     pub question: String,
     pub header: Option<String>,
     pub options: Option<Vec<RequestUserInputQuestionOption>>,
-}
-
-impl QuestionInput {
-    pub(crate) fn with_id(self, id: String) -> RequestUserInputQuestion {
-        RequestUserInputQuestion {
-            id,
-            header: self.header,
-            question: self.question,
-            options: self.options,
-            is_other: true,
-            is_secret: false,
-        }
-    }
 }
 
 pub(crate) fn question_parameters() -> JsonSchema {
@@ -73,17 +55,6 @@ pub(crate) fn question_parameters() -> JsonSchema {
     )
 }
 
-pub fn create_request_user_input_tool(description: String) -> ToolSpec {
-    ToolSpec::Function(ResponsesApiTool {
-        name: REQUEST_USER_INPUT_TOOL_NAME.into(),
-        description,
-        strict: false,
-        defer_loading: None,
-        parameters: question_parameters(),
-        output_schema: None,
-    })
-}
-
 pub(crate) fn normalize_request_user_input_tool_args(
     args: RequestUserInputToolArgs,
 ) -> Result<RequestUserInputToolArgs, String> {
@@ -104,10 +75,6 @@ pub(crate) fn normalize_request_user_input_tool_args(
         }
     }
     Ok(args)
-}
-
-pub fn request_user_input_tool_description() -> String {
-    "Ask questions and wait for answers. Mark recommendations with recommended: true. Returns ordered compact answers: {id,choice,note?} (1-based choice), {id,other}, or {id,skipped:true}.".to_string()
 }
 
 #[cfg(test)]

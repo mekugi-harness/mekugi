@@ -164,8 +164,6 @@ impl PendingApproval {
 /// Host receipt metadata follows the response through the asynchronous tool waiter.
 pub(crate) struct AcceptedUserInputResponse {
     pub(crate) response: RequestUserInputResponse,
-    /// Order reserved when the host accepts this response.
-    pub(crate) acceptance_order: u64,
 }
 
 pub(crate) struct PendingRequestPermissions {

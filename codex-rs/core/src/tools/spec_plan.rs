@@ -21,7 +21,6 @@ use crate::tools::handlers::ReadMcpResourceHandler;
 use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
-use crate::tools::handlers::RequestUserInputHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::SleepHandler;
 use crate::tools::handlers::TestSyncHandler;
@@ -1263,10 +1262,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
                     WaitForEnvironmentHandler::new,
                 ),
         );
-    }
-
-    if turn_context.config.experimental_request_user_input_enabled {
-        registry.add_with_exposure(RequestUserInputHandler, ToolExposure::DirectModelOnly);
     }
 
     if turn_context.config.experimental_request_user_input_enabled

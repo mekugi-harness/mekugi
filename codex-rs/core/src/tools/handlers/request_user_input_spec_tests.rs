@@ -5,10 +5,7 @@ use test_case::test_case;
 
 #[test]
 fn request_user_input_tool_includes_shared_questions_schema() {
-    let ToolSpec::Function(tool) = create_request_user_input_tool("Ask".into()) else {
-        panic!("function tool")
-    };
-    let schema = serde_json::to_value(tool.parameters).unwrap();
+    let schema = serde_json::to_value(question_parameters()).unwrap();
     let question = &schema["properties"]["questions"]["items"];
     assert_eq!(question["required"], json!(["question"]));
     assert_eq!(question["properties"].get("id"), None);
@@ -57,8 +54,7 @@ fn normalize_request_user_input_accepts_absent_options_and_preserves_order() {
         normalize_request_user_input_tool_args(args.clone()),
         Ok(args.clone())
     );
-    let question = args.questions[1].clone().with_id("q2".into());
-    assert!(question.is_other);
+    let question = args.questions[1].clone();
     let options = question.options.unwrap();
     assert_eq!(options[0].label, "A");
     assert_eq!(options[1].label, "B");
@@ -79,11 +75,4 @@ fn request_user_input_rejects_authored_ids_and_host_only_fields() {
                 .is_err()
         );
     }
-}
-
-#[test]
-fn request_user_input_description_includes_recommendation_guidance() {
-    let description = request_user_input_tool_description();
-    assert!(description.contains("recommended: true"));
-    assert!(!description.contains("(Recommended)"));
 }

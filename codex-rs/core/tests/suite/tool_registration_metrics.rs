@@ -69,7 +69,7 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
                 .features
                 .enable(Feature::IncrementalTools)
                 .expect("enable incremental tools");
-            // Keep request_user_input as the only model-only registration.
+            // Keep request_user_input_async as the only model-only registration.
             for feature in [Feature::Collab, Feature::SleepTool, Feature::TokenBudget] {
                 config.features.disable(feature).expect("disable feature");
             }
@@ -135,7 +135,7 @@ async fn sampling_records_tool_registrations_once_across_stream_retry() -> Resul
     assert!(
         tools
             .iter()
-            .any(|tool| tool["name"] == "request_user_input")
+            .any(|tool| tool["name"] == "request_user_input_async")
     );
     // The direct-mode request exposes every direct registration, plus the one
     // model-only registration and hosted web search. Namespace children count separately.

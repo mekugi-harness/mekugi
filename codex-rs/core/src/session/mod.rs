@@ -4008,21 +4008,15 @@ impl Session {
             match active.as_mut() {
                 Some(at) => {
                     let sender = at.turn_state.lock().await.remove_pending_user_input(sub_id);
-                    match sender {
-                        Some(sender) => Some((sender, self.reserve_user_input_order().await)),
-                        None => None,
-                    }
+                    sender
                 }
                 None => None,
             }
         };
         match entry {
-            Some((tx_response, acceptance_order)) => {
+            Some(tx_response) => {
                 tx_response
-                    .send(AcceptedUserInputResponse {
-                        response,
-                        acceptance_order,
-                    })
+                    .send(AcceptedUserInputResponse { response })
                     .ok();
             }
             None => {
