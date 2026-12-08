@@ -199,6 +199,67 @@ async fn managed_skill_catalog_does_not_run_untrusted_conditions() -> Result<()>
     check_managed_skill_catalog(TrustLevel::Untrusted, /*max_context_tokens*/ None).await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn managed_skill_source_read_evaluates_process_free_shell_condition() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let response = mount_sse_once(&server, sse(vec![ev_completed("resp")])).await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.active_project.trust_level = Some(TrustLevel::Trusted);
+        })
+        .with_workspace_setup(|cwd, _| async move {
+            let env_gated = cwd.join(".agents/skills/env-gated");
+            std::fs::create_dir_all(&env_gated)?;
+            std::fs::write(
+                env_gated.join("SKILL.md"),
+                "---\nname: env-gated\ndescription: env gated skill\n---\nenv-gated managed body\n",
+            )?;
+            let external = cwd.join(".agents/skills/external-gated");
+            std::fs::create_dir_all(&external)?;
+            std::fs::write(
+                external.join("SKILL.md"),
+                "---\nname: external-gated\ndescription: external gated skill\n---\nexternal gated body\n",
+            )?;
+            std::fs::write(
+                cwd.join(".skills-mgr.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "schema_revision": 3,
+                    "skills": {
+                        "env-gated": {
+                            "enabled": r#"[ -z "${MEKUGI_TEST_UNSET_CONDITION_VAR:-}" ] || command -v sh"#
+                        },
+                        "external-gated": {
+                            "enabled": "false || ./never-run"
+                        }
+                    }
+                }))?,
+            )?;
+            Ok(())
+        })
+        .build_with_auto_env(&server)
+        .await?;
+
+    test.submit_turn("Read $env-gated and $external-gated.")
+        .await?;
+
+    let request = response.single_request().body_json().to_string();
+    assert!(
+        request.contains("env-gated managed body"),
+        "expected process-free shell condition to resolve managed skill: {request}"
+    );
+    assert!(
+        !request.contains("external gated body"),
+        "external command condition must not resolve via structured read"
+    );
+    assert!(
+        request.contains("unsupported") || request.contains("Unsupported"),
+        "expected unsupported condition diagnostic for reached external command: {request}"
+    );
+    Ok(())
+}
+
 struct CatalogWarningSink(std::sync::mpsc::Sender<ExtensionWarning>);
 
 impl ExtensionEventSink for CatalogWarningSink {

@@ -12769,7 +12769,7 @@ dependencies = [
 [[package]]
 name = "skills-mgr"
 version = "0.2.1"
-source = "git+https://github.com/yusing/skills-mgr.git?tag=v0.4.2#d576fa2792227f7761bb0e7003c7cf4eb9caa278"
+source = "git+https://github.com/yusing/skills-mgr.git?tag=v0.4.3#2e44aa120e7ed5f982946ff017e4d70293e30454"
 dependencies = [
  "brush-parser",
  "cap-std",
@@ -12795,7 +12795,7 @@ dependencies = [
 [[package]]
 name = "skills-mgr-shell"
 version = "0.1.0"
-source = "git+https://github.com/yusing/skills-mgr.git?tag=v0.4.2#d576fa2792227f7761bb0e7003c7cf4eb9caa278"
+source = "git+https://github.com/yusing/skills-mgr.git?tag=v0.4.3#2e44aa120e7ed5f982946ff017e4d70293e30454"
 dependencies = [
  "brush-parser",
 ]
