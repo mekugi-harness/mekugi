@@ -1934,6 +1934,7 @@ assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { end: 2 }), "FO
 assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\nbar\nFOO", "last line without trailing newline");
 assertEq(replaceText("foo\nbar\nfoo\n", "bar\n", "", { start: 2, end: 2 }), "foo\nfoo\n", "delete full line including newline inside single-line range");
 assertEq(replaceText("a\r\nb\r\na\r\n", "a", "A", { start: 3, end: 3 }), "a\r\nb\r\nA\r\n", "CRLF line counting");
+assertEq(replaceText("header\rmode=off\nmode=off\n", "mode=off", "mode=manual", { start: 2, end: 2 }), "header\rmode=manual\nmode=off\n", "mixed bare CR and LF line counting");
 assertEq(replaceText("foo\nbar", "foo", "FOO", { start: undefined, end: undefined }), "FOO\nbar", "undefined start and end default to whole file");
 assertEq(replaceText("\n", "\n", "x", { start: 1, end: 1 }), "x", "single newline has 1 line");
 
@@ -2015,6 +2016,7 @@ for (const bad of [0, -1, 1.5, NaN, Infinity]) {
 
 // Line-range mismatch diagnostics preserve original 1-based file line numbers.
 assertEq(replaceText("foo\nbar\nfoo\nfoo\n", "foo", "FOO", { start: 2, end: 4 }), "foo\nbar\nfoo\nfoo\n", "ambiguous match in range");
+assertEq(replaceText("header\rmode=off\nmode=off\n", "mode=off", "mode=manual"), "header\rmode=off\nmode=off\n", "mixed bare CR and LF diagnostic lines");
 assertEq(replaceText("foo\nbar\nbaz\n", "foo", "FOO", { start: 2, end: 3 }), "foo\nbar\nbaz\n", "not found in range");
 assertEq(replaceText("foo\nbar\nbaz\n", "bar\nbaz", "X", { start: 2, end: 2 }), "foo\nbar\nbaz\n", "multiline oldText crossing end bound");
 assertEq(replaceText("", "foo", "bar"), "", "empty file without range still reports not found");
@@ -2076,6 +2078,7 @@ text(doc);
             "replaceText: expected must be a positive safe integer",
             "replaceText: expected must be a positive safe integer",
             r#"replaceText: expected 1 match, found 2 in lines 2-4 (lines 3, 4): "foo""#,
+            r#"replaceText: expected 1 match, found 2 (lines 2, 3): "mode=off""#,
             r#"replaceText: oldText not found in lines 2-3 (expected 1 match): "foo""#,
             r#"replaceText: oldText not found in line 2 (expected 1 match): "bar\nbaz""#,
             r#"replaceText: oldText not found (expected 1 match): "foo""#,

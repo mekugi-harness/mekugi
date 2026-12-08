@@ -93,6 +93,16 @@
     };
   }
 
+  function nextLineEnd(content, pos) {
+    const lf = apply(indexOf, content, ["\n", pos]);
+    const cr = apply(indexOf, content, ["\r", pos]);
+    if (cr === -1) return lf === -1 ? -1 : lf + 1;
+    if (lf === -1 || cr < lf) {
+      return cr + 1 === lf ? lf + 1 : cr + 1;
+    }
+    return lf + 1;
+  }
+
   function resolveLineWindow(content, startOpt, endOpt) {
     const len = content.length;
     if (startOpt === undefined && endOpt === undefined) {
@@ -108,9 +118,8 @@
       lineCount = 1;
       let pos = 0;
       while (pos < len) {
-        const nl = apply(indexOf, content, ["\n", pos]);
-        if (nl === -1) break;
-        const nextPos = nl + 1;
+        const nextPos = nextLineEnd(content, pos);
+        if (nextPos === -1) break;
         if (endOpt !== undefined && lineCount === endOpt) {
           windowEnd = nextPos;
         }
@@ -147,10 +156,10 @@
     for (let i = 0; i < limit; i++) {
       const target = offsets[i];
       while (pos < target) {
-        const nl = apply(indexOf, content, ["\n", pos]);
-        if (nl === -1 || nl >= target) break;
+        const nextPos = nextLineEnd(content, pos);
+        if (nextPos === -1 || nextPos > target) break;
         line++;
-        pos = nl + 1;
+        pos = nextPos;
       }
       out += i === 0 ? `${line}` : `, ${line}`;
     }
