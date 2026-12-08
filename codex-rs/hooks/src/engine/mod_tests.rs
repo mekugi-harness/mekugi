@@ -1217,7 +1217,13 @@ fn allow_managed_hooks_only_false_keeps_unmanaged_hooks() {
         mcp_executor(),
     );
 
-    assert!(engine.warnings().is_empty());
+    assert_eq!(engine.warnings().len(), 1);
+    assert!(
+        engine.warnings()[0].contains("untrusted")
+            && engine.warnings()[0].contains("python3 /tmp/user-hook.py"),
+        "unexpected warnings: {:?}",
+        engine.warnings()
+    );
     assert!(engine.handlers.is_empty());
     let discovered = super::discovery::discover_handlers(
         Some(&config_layer_stack),
@@ -1226,6 +1232,7 @@ fn allow_managed_hooks_only_false_keeps_unmanaged_hooks() {
         /*bypass_hook_trust*/ false,
         DiscoveryMode::Listing,
     );
+    assert!(discovered.warnings.is_empty());
     assert_eq!(discovered.hook_entries.len(), 1);
     assert!(!discovered.hook_entries[0].is_managed);
     assert_eq!(
@@ -1276,7 +1283,13 @@ fn allow_managed_hooks_only_in_config_toml_does_not_enable_policy() {
         mcp_executor(),
     );
 
-    assert!(engine.warnings().is_empty());
+    assert_eq!(engine.warnings().len(), 1);
+    assert!(
+        engine.warnings()[0].contains("untrusted")
+            && engine.warnings()[0].contains("python3 /tmp/user-hook.py"),
+        "unexpected warnings: {:?}",
+        engine.warnings()
+    );
     assert!(engine.handlers.is_empty());
     let discovered = super::discovery::discover_handlers(
         Some(&config_layer_stack),
@@ -1285,6 +1298,7 @@ fn allow_managed_hooks_only_in_config_toml_does_not_enable_policy() {
         /*bypass_hook_trust*/ false,
         DiscoveryMode::Listing,
     );
+    assert!(discovered.warnings.is_empty());
     assert_eq!(discovered.hook_entries.len(), 1);
     assert!(!discovered.hook_entries[0].is_managed);
     assert_eq!(

@@ -86,6 +86,10 @@ git diff rust-v0.173.0 HEAD
   usage-relevant lines on a cache miss during detached
   `thread/read(includeTurns=false)`, and bounds `HostSkillsService::cache_by_cwd`
   to 64 entries.
+- `codex-hooks` preserves `hooks.state` trust across hook insertions and
+  reordering by matching trusted hashes within the same `(source, event)` when
+  positional keys shift, and emits startup warnings when untrusted or modified
+  enabled hooks are skipped during runtime discovery.
 
 ## Execution and model guidance
 
