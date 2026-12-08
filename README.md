@@ -27,7 +27,8 @@ with Codex in charge of execution, sandboxing and permissions.
   `msymbol` (Go, TypeScript, Python, and Rust semantic definitions/references),
   and `mfinspect` (structural outlines) on `PATH`. Automatic output deduplication
   replaces repeated outputs with compact references while keeping full results in
-  history and the UI.
+  history and the UI, and large user prompts spill to `$SESSION_TMP` as `@path`
+  attachments so transcripts stay lean.
 - **Workspace facts up front.** Sessions start with an observed OS and Git
   snapshot and mark attached files and skills as reusable, cutting warm-up turns.
 
@@ -45,10 +46,14 @@ with Codex in charge of execution, sandboxing and permissions.
 
 ### Change tracking & surgical undo
 
-- **Hand off the edits, not the whole worktree.** Verified filesystem edits
-  and changes observed during agent commands get short IDs. Start the session
-  at a Git worktree root to include command diffs. Give a reviewer a range
-  like `amber1..amber3` to inspect with [`mchanges`](docs/guide/agent-tools.md#captured-changes).
+- **Hand off the edits, not the whole worktree.** Agents edit files through a
+  built-in JavaScript [`fs` promises subset](docs/guide/agent-tools.md#filesystem-edits)
+  and fail-fast `replaceText` helper (replacing `apply_patch`), with automatic
+  per-cell edit receipts that avoid extra readback turns. Verified filesystem
+  edits and changes observed during agent commands get short IDs; start the
+  session at a Git worktree root to include command diffs, and give a reviewer
+  a range like `amber1..amber3` to inspect with
+  [`mchanges`](docs/guide/agent-tools.md#captured-changes).
 - **Undo just the part you reject.** Revert an eligible change by ID or by
   path within it. Unrelated edits stay in place when they can be merged.
   To revisit an earlier turn, [rewind](docs/guide/sessions.md#rewind) the
@@ -59,12 +64,14 @@ with Codex in charge of execution, sandboxing and permissions.
 - **Watch edits take shape.** [Live Diff](docs/guide/terminal-ui.md#live-diff-pane)
   shows the agent's filesystem edits as it writes the code, before files
   change. Saved Diff lets you review the recorded result afterward.
-  Operations appear under the reasoning that led to them, and the
-  [Agents sheet](docs/guide/terminal-ui.md#agents) lets you inspect subagent
-  transcripts, metrics, and steer them live.
-- **Intervene before mistakes land.** Steer the running turn (`Enter`), queue
-  the next (`Tab`), interrupt (`Esc`), or inspect and stop one running command
-  without killing the turn (`/ps`).
+  Operations and `fs.readFile` reads appear under the reasoning that led to
+  them, and the [Agents sheet](docs/guide/terminal-ui.md#agents) lets you
+  inspect live-streaming subagent transcripts and metrics in place.
+- **Intervene before mistakes land—or step away safely.** Steer the running
+  turn (`Enter`), queue the next (`Tab`), interrupt (`Esc`), or inspect and
+  stop one running command without killing the turn (`/ps`). Toggle
+  [`/away`](docs/guide/terminal-ui.md#answering-questions) to let a session
+  family run unattended and pause at approvals or questions without timing out.
 - **Remote-write & `sudo` guards, even with `--yolo`.** Interactive sessions
   prompt before supported Git, GitHub, Mercurial, SVN, and Jujutsu remote
   writes and `sudo` commands (requires unsandboxed execution; see
@@ -78,8 +85,10 @@ with Codex in charge of execution, sandboxing and permissions.
 
 - **Detach without killing work.** Sessions are owned by a local background
   server: close your terminal or browser and agents keep running. Reattach
-  anytime from the terminal or control multiple machines from desktop or phone
-  through the [Web UI and authenticated connector](docs/guide/remote.md).
+  anytime from the terminal, control multiple machines from desktop or phone
+  through the [Web UI and authenticated connector](docs/guide/remote.md), and
+  manage or gracefully drain upgrades with `mekugi server status|restart|stop`
+  while open clients reconnect automatically.
 - **Full session lifecycle.** [Resume, fork, or rewind](docs/guide/sessions.md)
   sessions, inspect per-agent usage, throughput, and cost (`/session`), use
   [reusable prompt presets](docs/guide/terminal-ui.md#composer),
@@ -155,6 +164,7 @@ Closing the UI leaves threads running. See
 | Interrupt | `Esc` |
 | Show Main / toggle Diff / focus Agents | `Ctrl-B`, then `1` / `2` / `3` |
 | Inspect or stop a running command | `/ps` |
+| Pause at prompts while away | `/away` |
 | Ask a side question / run a one-off task | `/btw`, `/oneoff` |
 | Compact, fork, or rewind | `/compact`, `/fork`, `/rewind` |
 | Show all shortcuts | `?` in an empty draft |
