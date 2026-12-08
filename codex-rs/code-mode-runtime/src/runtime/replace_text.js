@@ -45,30 +45,99 @@
     return `${stringify(apply(slice, text, [0, end]))}...`;
   }
 
-  function parseExpected(opts) {
-    if (opts === undefined) return 1;
+  function parsePositiveIntOption(opts, name) {
+    if (!hasOwn(opts, name) || opts[name] === undefined) return undefined;
+    const value = opts[name];
+    if (typeof value !== "number") {
+      failArg(name, "a number");
+      return 0;
+    }
+    if (!isSafeInteger(value) || value < 1) {
+      failArg(name, "a positive safe integer", "ERR_OUT_OF_RANGE");
+      return 0;
+    }
+    return value;
+  }
+
+  function parseOptions(opts) {
+    if (opts === undefined) {
+      return { __proto__: null, expected: 1, start: undefined, end: undefined };
+    }
     if (opts === null || typeof opts !== "object" || isArray(opts)) {
       failArg("options", "an object");
-      return 0;
+      return null;
     }
     const keys = ownKeys(opts);
     for (let i = 0; i < keys.length; i++) {
-      if (keys[i] !== "expected") {
-        failArg(keys[i], "a supported option", "ERR_INVALID_ARG_VALUE");
-        return 0;
+      const key = keys[i];
+      if (key !== "expected" && key !== "start" && key !== "end") {
+        failArg(key, "a supported option", "ERR_INVALID_ARG_VALUE");
+        return null;
       }
     }
-    if (!hasOwn(opts, "expected") || opts.expected === undefined) return 1;
-    const expected = opts.expected;
-    if (typeof expected !== "number") {
-      failArg("expected", "a number");
-      return 0;
+    const expectedOpt = parsePositiveIntOption(opts, "expected");
+    if (expectedOpt === 0) return null;
+    const start = parsePositiveIntOption(opts, "start");
+    if (start === 0) return null;
+    const end = parsePositiveIntOption(opts, "end");
+    if (end === 0) return null;
+    if (start !== undefined && end !== undefined && start > end) {
+      failArg("start", `<= end (${end})`, "ERR_OUT_OF_RANGE");
+      return null;
     }
-    if (!isSafeInteger(expected) || expected < 1) {
-      failArg("expected", "a positive safe integer", "ERR_OUT_OF_RANGE");
-      return 0;
+    return {
+      __proto__: null,
+      expected: expectedOpt === undefined ? 1 : expectedOpt,
+      start,
+      end,
+    };
+  }
+
+  function resolveLineWindow(content, startOpt, endOpt) {
+    const len = content.length;
+    if (startOpt === undefined && endOpt === undefined) {
+      return { __proto__: null, windowStart: 0, windowEnd: len, rangeLabel: "" };
     }
-    return expected;
+
+    const startLine = startOpt === undefined ? 1 : startOpt;
+    let lineCount = 0;
+    let windowStart = 0;
+    let windowEnd = len;
+
+    if (len > 0) {
+      lineCount = 1;
+      let pos = 0;
+      while (pos < len) {
+        const nl = apply(indexOf, content, ["\n", pos]);
+        if (nl === -1) break;
+        const nextPos = nl + 1;
+        if (endOpt !== undefined && lineCount === endOpt) {
+          windowEnd = nextPos;
+        }
+        if (nextPos === len) break;
+        lineCount++;
+        if (lineCount === startLine) {
+          windowStart = nextPos;
+        }
+        pos = nextPos;
+      }
+    }
+
+    if (startOpt !== undefined && startOpt > lineCount) {
+      failArg("start", `within file line count (${lineCount})`, "ERR_OUT_OF_RANGE");
+      return null;
+    }
+    if (endOpt !== undefined && endOpt > lineCount) {
+      failArg("end", `within file line count (${lineCount})`, "ERR_OUT_OF_RANGE");
+      return null;
+    }
+
+    const endLine = endOpt === undefined ? lineCount : endOpt;
+    const rangeLabel =
+      startLine === endLine
+        ? ` in line ${startLine}`
+        : ` in lines ${startLine}-${endLine}`;
+    return { __proto__: null, windowStart, windowEnd, rangeLabel };
   }
 
   function matchLines(content, offsets, limit) {
@@ -104,16 +173,20 @@
       failArg("newText", "a string");
       return content;
     }
-    const expected = parseExpected(options);
-    if (expected === 0) return content;
+    const parsed = parseOptions(options);
+    if (parsed === null) return content;
+    const expected = parsed.expected;
+    const lineWindow = resolveLineWindow(content, parsed.start, parsed.end);
+    if (lineWindow === null) return content;
 
     const matches = { __proto__: null };
     let stored = 0;
     let count = 0;
-    let pos = 0;
-    while (true) {
+    const maxStart = lineWindow.windowEnd - oldText.length;
+    let pos = lineWindow.windowStart;
+    while (pos <= maxStart) {
       const idx = apply(indexOf, content, [oldText, pos]);
-      if (idx === -1) break;
+      if (idx === -1 || idx > maxStart) break;
       if (stored < expected || stored < MAX_ERROR_LINES) {
         matches[stored++] = idx;
       }
@@ -125,15 +198,16 @@
       if (reportError !== null) {
         const noun = expected === 1 ? "match" : "matches";
         const preview = previewText(oldText);
+        const rangeLabel = lineWindow.rangeLabel;
         let message;
         if (count === 0) {
-          message = `replaceText: oldText not found (expected ${expected} ${noun}): ${preview}`;
+          message = `replaceText: oldText not found${rangeLabel} (expected ${expected} ${noun}): ${preview}`;
         } else {
           const shown = count < MAX_ERROR_LINES ? count : MAX_ERROR_LINES;
           const lineNoun = shown === 1 ? "line" : "lines";
           const suffix = count > MAX_ERROR_LINES ? ", ..." : "";
           const lines = matchLines(content, matches, shown);
-          message = `replaceText: expected ${expected} ${noun}, found ${count} (${lineNoun} ${lines}${suffix}): ${preview}`;
+          message = `replaceText: expected ${expected} ${noun}, found ${count}${rangeLabel} (${lineNoun} ${lines}${suffix}): ${preview}`;
         }
         recordError(message);
       }

@@ -30,9 +30,10 @@ There is no `fs.edit` method; `fs` stays aligned with Node's
 `fs/promises` subset.
 
 For literal edits, cells also expose the pure global helper
-`replaceText(content, oldText, newText, { expected?: number }?)`. It
+`replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)`. It
 performs literal non-overlapping replacement (no regex or `$` replacement
-patterns). In live cells, only a non-string `content` throws `TypeError`;
+patterns), optionally scoped to 1-based inclusive `start`/`end` line bounds.
+In live cells, only a non-string `content` throws `TypeError`;
 unless `oldText` matches `expected` times (default `1`) or if `oldText`,
 `newText`, or `options` is invalid, it records a cell error (with a bounded
 `oldText` preview and 1-based match line numbers when `count > 0`) and returns

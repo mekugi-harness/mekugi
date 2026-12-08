@@ -1927,6 +1927,15 @@ assertEq(replaceText("aaa", "aa", "b"), "ba", "non-overlapping default");
 assertEq(replaceText("aaaa", "aa", "b", { expected: 2 }), "bb", "non-overlapping expected 2");
 assertEq(replaceText("foo\nbar\nfoo", "foo", "baz", { expected: 2 }), "baz\nbar\nbaz", "two matches");
 assertEq(replaceText("mode=off", "mode=off", "mode=manual", { expected: undefined }), "mode=manual", "undefined expected defaults to 1");
+assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { start: 3, end: 3 }), "foo\nbar\nFOO\nbaz\nfoo\n", "single-line range");
+assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { start: 2, end: 4 }), "foo\nbar\nFOO\nbaz\nfoo\n", "multi-line range");
+assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { start: 3, expected: 2 }), "foo\nbar\nFOO\nbaz\nFOO\n", "start-only range defaults end to last line");
+assertEq(replaceText("foo\nbar\nfoo\nbaz\nfoo\n", "foo", "FOO", { end: 2 }), "FOO\nbar\nfoo\nbaz\nfoo\n", "end-only range defaults start to line 1");
+assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\nbar\nFOO", "last line without trailing newline");
+assertEq(replaceText("foo\nbar\nfoo\n", "bar\n", "", { start: 2, end: 2 }), "foo\nfoo\n", "delete full line including newline inside single-line range");
+assertEq(replaceText("a\r\nb\r\na\r\n", "a", "A", { start: 3, end: 3 }), "a\r\nb\r\nA\r\n", "CRLF line counting");
+assertEq(replaceText("foo\nbar", "foo", "FOO", { start: undefined, end: undefined }), "FOO\nbar", "undefined start and end default to whole file");
+assertEq(replaceText("\n", "\n", "x", { start: 1, end: 1 }), "x", "single newline has 1 line");
 
 // Non-string content still throws TypeError because there is no string to return.
 let contentErr;
@@ -1948,6 +1957,7 @@ Array.prototype.push = () => { throw new Error("tampered push"); };
 JSON.stringify = () => { throw new Error("tampered stringify"); };
 globalThis.text = () => { throw new Error("tampered text"); };
 assertEq(replaceText("hello world", "world", "mekugi", { expected: 1 }), "hello mekugi", "tamper resilient");
+assertEq(replaceText("foo\nbar\nfoo", "foo", "FOO", { start: 3, end: 3 }), "foo\nbar\nFOO", "tamper resilient with line range");
 "#
             .to_string(),
             yield_time_ms: None,
@@ -2003,6 +2013,25 @@ for (const bad of [0, -1, 1.5, NaN, Infinity]) {
   assertEq(replaceText("a", "a", "b", { expected: bad }), "a", `bad expected ${bad}`);
 }
 
+// Line-range mismatch diagnostics preserve original 1-based file line numbers.
+assertEq(replaceText("foo\nbar\nfoo\nfoo\n", "foo", "FOO", { start: 2, end: 4 }), "foo\nbar\nfoo\nfoo\n", "ambiguous match in range");
+assertEq(replaceText("foo\nbar\nbaz\n", "foo", "FOO", { start: 2, end: 3 }), "foo\nbar\nbaz\n", "not found in range");
+assertEq(replaceText("foo\nbar\nbaz\n", "bar\nbaz", "X", { start: 2, end: 2 }), "foo\nbar\nbaz\n", "multiline oldText crossing end bound");
+assertEq(replaceText("", "foo", "bar"), "", "empty file without range still reports not found");
+
+// Invalid start/end options record errors and return content unchanged.
+assertEq(replaceText("a\nb\n", "a", "A", { start: "1" }), "a\nb\n", "start type");
+assertEq(replaceText("a\nb\n", "a", "A", { end: "2" }), "a\nb\n", "end type");
+for (const bad of [0, -1, 1.5, NaN, Infinity]) {
+  assertEq(replaceText("a\nb\n", "a", "A", { start: bad }), "a\nb\n", `bad start ${bad}`);
+  assertEq(replaceText("a\nb\n", "a", "A", { end: bad }), "a\nb\n", `bad end ${bad}`);
+}
+assertEq(replaceText("a\nb\nc\n", "a", "A", { start: 3, end: 2 }), "a\nb\nc\n", "start greater than end");
+assertEq(replaceText("a\nb\n", "a", "A", { start: 3 }), "a\nb\n", "start past trailing-newline EOF");
+assertEq(replaceText("a\nb\n", "a", "A", { start: 1, end: 3 }), "a\nb\n", "end past trailing-newline EOF");
+assertEq(replaceText("", "a", "A", { start: 1 }), "", "start on empty file");
+assertEq(replaceText("", "a", "A", { end: 1 }), "", "end on empty file");
+
 text(doc);
 "#
             .to_string(),
@@ -2046,6 +2075,27 @@ text(doc);
             "replaceText: expected must be a positive safe integer",
             "replaceText: expected must be a positive safe integer",
             "replaceText: expected must be a positive safe integer",
+            r#"replaceText: expected 1 match, found 2 in lines 2-4 (lines 3, 4): "foo""#,
+            r#"replaceText: oldText not found in lines 2-3 (expected 1 match): "foo""#,
+            r#"replaceText: oldText not found in line 2 (expected 1 match): "bar\nbaz""#,
+            r#"replaceText: oldText not found (expected 1 match): "foo""#,
+            "replaceText: start must be a number",
+            "replaceText: end must be a number",
+            "replaceText: start must be a positive safe integer",
+            "replaceText: end must be a positive safe integer",
+            "replaceText: start must be a positive safe integer",
+            "replaceText: end must be a positive safe integer",
+            "replaceText: start must be a positive safe integer",
+            "replaceText: end must be a positive safe integer",
+            "replaceText: start must be a positive safe integer",
+            "replaceText: end must be a positive safe integer",
+            "replaceText: start must be a positive safe integer",
+            "replaceText: end must be a positive safe integer",
+            "replaceText: start must be <= end (2)",
+            "replaceText: start must be within file line count (2)",
+            "replaceText: end must be within file line count (2)",
+            "replaceText: start must be within file line count (0)",
+            "replaceText: end must be within file line count (0)",
         ]
         .join("\n")
     );
