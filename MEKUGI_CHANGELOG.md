@@ -116,10 +116,13 @@ git diff rust-v0.173.0 HEAD
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
   step model switching, and reasoning-effort overrides. Stock direct tool mode
-  is unsupported. Goals, Apps, agent message boards, Guardian V3, the stock
-  sleep tool, and `send_message_to_user_async` are disabled. Agents use
-  commentary for updates; `request_user_input_async` is always registered for
-  unrestricted root threads regardless of model catalog capabilities (subject to
+  is unsupported. Goals, Apps, agent message boards, Guardian V3, and the stock
+  sleep tool are disabled; `Feature::SendMessageToUserAsync` stays disabled.
+  Bundled GPT models use commentary for updates, while non-GPT and fallback
+  models advertise `send_message_to_user_async` through catalog capabilities
+  for unrestricted root threads without commentary prompt instructions;
+  `request_user_input_async` is always registered for unrestricted root threads
+  regardless of model catalog capabilities (subject to
   `experimental_request_user_input_enabled`). Codex feedback operations are unsupported.
 - The fork owns default model instructions even when capabilities come from a
   remote catalog; the bundled fallback prompt (`models-manager/prompt.md`) is

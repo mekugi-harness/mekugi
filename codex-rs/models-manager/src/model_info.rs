@@ -83,7 +83,7 @@ pub fn model_info_from_slug(slug: &str) -> ModelInfo {
         auto_compact_token_limit: None,
         comp_hash: None,
         effective_context_window_percent: 95,
-        experimental_supported_tools: Vec::new(),
+        experimental_supported_tools: vec!["send_message_to_user_async".to_string()],
         input_modalities: default_input_modalities(),
         supports_search_tool: false,
         supports_experimental_context: false,

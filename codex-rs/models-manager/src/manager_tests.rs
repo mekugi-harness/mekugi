@@ -1962,3 +1962,36 @@ fn bundled_models_json_roundtrips() {
         "bundled models.json should contain at least one model"
     );
 }
+
+#[tokio::test]
+async fn remote_catalog_strips_send_message_to_user_async_for_bundled_gpt_models() {
+    let endpoint = TestModelsEndpoint::with_command_auth(vec![Ok(vec![
+        model_info::model_info_from_slug("gpt-6.2-sol"),
+        model_info::model_info_from_slug("claude-sonnet-4"),
+    ])]);
+    let manager = OpenAiModelsManager::new_without_cache(endpoint, /*auth_manager*/ None);
+    let catalog = manager
+        .raw_model_catalog(RefreshStrategy::Online, DEFAULT_HTTP_CLIENT_FACTORY)
+        .await;
+    let gpt = catalog
+        .models
+        .iter()
+        .find(|model| model.slug == "gpt-6.2-sol")
+        .expect("gpt-6.2-sol in catalog");
+    assert!(
+        !gpt.experimental_supported_tools
+            .iter()
+            .any(|tool| tool == "send_message_to_user_async")
+    );
+    let non_gpt = catalog
+        .models
+        .iter()
+        .find(|model| model.slug == "claude-sonnet-4")
+        .expect("claude-sonnet-4 in catalog");
+    assert!(
+        non_gpt
+            .experimental_supported_tools
+            .iter()
+            .any(|tool| tool == "send_message_to_user_async")
+    );
+}

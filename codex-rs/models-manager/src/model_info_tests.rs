@@ -239,3 +239,32 @@ fn bundled_instructions_omit_personality_and_disabled_plan_tool() {
         assert!(!instructions.contains("update_plan"));
     }
 }
+
+#[test]
+fn non_gpt_fallback_model_advertises_send_message_to_user_async_without_commentary() {
+    let model = model_info_from_slug("claude-sonnet-4");
+    assert!(
+        model
+            .experimental_supported_tools
+            .iter()
+            .any(|tool| tool == "send_message_to_user_async")
+    );
+    assert!(
+        !render_model_instructions(&model)
+            .to_ascii_lowercase()
+            .contains("commentary")
+    );
+
+    let models: codex_protocol::openai_models::ModelsResponse =
+        serde_json::from_str(include_str!("../models.json")).unwrap();
+    for bundled in &models.models {
+        assert!(
+            !bundled
+                .experimental_supported_tools
+                .iter()
+                .any(|tool| tool == "send_message_to_user_async"),
+            "bundled GPT model {} must not opt into send_message_to_user_async",
+            bundled.slug
+        );
+    }
+}

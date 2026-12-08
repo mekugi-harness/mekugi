@@ -928,6 +928,61 @@ async fn request_user_input_tool_respects_experimental_config_gate() {
 }
 
 #[tokio::test]
+async fn send_message_to_user_async_follows_catalog_capability_and_root_gate() {
+    let absent = probe(|turn| {
+        update_turn_settings_for_test(turn, |settings| {
+            Arc::make_mut(&mut settings.model_info)
+                .experimental_supported_tools
+                .retain(|tool| tool != "send_message_to_user_async");
+        });
+    })
+    .await;
+    absent.assert_visible_lacks(&["send_message_to_user_async"]);
+    absent.assert_registered_lacks(&["send_message_to_user_async"]);
+
+    let enabled = probe(|turn| {
+        update_turn_settings_for_test(turn, |settings| {
+            let model = Arc::make_mut(&mut settings.model_info);
+            if !model
+                .experimental_supported_tools
+                .iter()
+                .any(|tool| tool == "send_message_to_user_async")
+            {
+                model
+                    .experimental_supported_tools
+                    .push("send_message_to_user_async".into());
+            }
+        });
+    })
+    .await;
+    enabled.assert_visible_contains(&["send_message_to_user_async"]);
+    enabled.assert_registered_contains(&["send_message_to_user_async"]);
+    assert_eq!(
+        enabled.exposure("send_message_to_user_async"),
+        ToolExposure::DirectModelOnly
+    );
+
+    let restricted = probe(|turn| {
+        turn.root_capabilities_restricted = true;
+        update_turn_settings_for_test(turn, |settings| {
+            let model = Arc::make_mut(&mut settings.model_info);
+            if !model
+                .experimental_supported_tools
+                .iter()
+                .any(|tool| tool == "send_message_to_user_async")
+            {
+                model
+                    .experimental_supported_tools
+                    .push("send_message_to_user_async".into());
+            }
+        });
+    })
+    .await;
+    restricted.assert_visible_lacks(&["send_message_to_user_async"]);
+    restricted.assert_registered_lacks(&["send_message_to_user_async"]);
+}
+
+#[tokio::test]
 async fn request_user_input_async_ignores_catalog_legacy_parameters() {
     let plan = probe(|turn| {
         update_turn_settings_for_test(turn, |settings| {

@@ -1026,9 +1026,21 @@ impl OpenAiModelsManager {
             // Remote catalogs supply capabilities; Mekugi owns default model instructions.
             let bundled = load_remote_models_from_file().unwrap_or_default();
             for model in &mut entry.models {
-                let source = find_model_from_candidates(&model.slug, &bundled)
-                    .unwrap_or_else(|| model_info::model_info_from_slug(&model.slug));
-                model.model_messages = source.model_messages;
+                if let Some(bundled_model) = find_model_from_candidates(&model.slug, &bundled) {
+                    model.model_messages = bundled_model.model_messages;
+                    if !bundled_model
+                        .experimental_supported_tools
+                        .iter()
+                        .any(|tool| tool == "send_message_to_user_async")
+                    {
+                        model
+                            .experimental_supported_tools
+                            .retain(|tool| tool != "send_message_to_user_async");
+                    }
+                } else {
+                    model.model_messages =
+                        model_info::model_info_from_slug(&model.slug).model_messages;
+                }
             }
         }
         let remote_only = entry

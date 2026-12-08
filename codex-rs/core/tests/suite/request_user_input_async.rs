@@ -200,13 +200,17 @@ async fn persistent_async_message_guidance_follows_tool_availability(
     Ok(())
 }
 
-#[test_case(Some("send_message_to_user_async"), None; "catalog_opt_in")]
-#[test_case(None, Some(Feature::SendMessageToUserAsync); "feature_opt_in")]
-#[test_case(Some("send_message_to_user_async"), Some(Feature::SendMessageToUserAsync); "both_opt_ins")]
+#[test_case("gpt-6.2-sol", ThreadKind::Root, None, false; "bundled_gpt_default")]
+#[test_case("gpt-6.2-sol", ThreadKind::Root, Some(Feature::SendMessageToUserAsync), false; "bundled_gpt_ignores_feature_flag")]
+#[test_case("non-gpt-model", ThreadKind::Root, None, true; "non_gpt_root")]
+#[test_case("non-gpt-model", ThreadKind::NativeChild, None, false; "non_gpt_subagent")]
+#[test_case("non-gpt-model", ThreadKind::HostRestricted, None, false; "non_gpt_host_restricted")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn freeform_async_message_is_not_advertised(
-    catalog_tool: Option<&'static str>,
+async fn send_message_to_user_async_respects_model_capability_and_root_gate(
+    model: &'static str,
+    thread_kind: ThreadKind,
     feature: Option<Feature>,
+    expect_tool: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -216,13 +220,11 @@ async fn freeform_async_message_is_not_advertised(
         sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
     )
     .await;
+    let model_catalog = codex_models_manager::bundled_models_response()?;
     let test = test_codex()
-        .with_model_info_override("gpt-5.2", move |model| {
-            model.tool_mode = Some(ToolMode::CodeModeOnly);
-            model.experimental_supported_tools =
-                catalog_tool.into_iter().map(str::to_string).collect();
-        })
+        .with_model(model)
         .with_config(move |config| {
+            config.model_catalog = Some(model_catalog);
             if let Some(feature) = feature {
                 config
                     .features
@@ -238,15 +240,177 @@ async fn freeform_async_message_is_not_advertised(
             .features
             .enabled(Feature::SendMessageToUserAsync)
     );
-    test.submit_text_turn("Report progress.").await?;
+    let session_source = match thread_kind {
+        ThreadKind::Root => SessionSource::Exec,
+        ThreadKind::NativeChild => SessionSource::SubAgent(SubAgentSource::Other("test".into())),
+        ThreadKind::HostRestricted => SessionSource::Custom("host".into()),
+    };
+    let mut options = StartThreadOptions {
+        session_source: Some(session_source),
+        ..StartThreadOptions::new(test.config.clone())
+    };
+    if matches!(thread_kind, ThreadKind::HostRestricted) {
+        options
+            .thread_extension_init
+            .insert(RestrictRootCapabilities);
+    }
+    let thread = test.thread_manager.start_thread(options).await?.thread;
+    thread
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Report progress.".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    wait_for_event(&thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
 
-    assert!(
-        !responses
-            .single_request()
-            .body_json()
-            .to_string()
-            .contains("send_message_to_user_async"),
-        "the retired tool must not appear anywhere in the model request"
+    let request = responses.single_request();
+    let body = request.body_json();
+    let mut matching = body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|tool| tool["name"] == "send_message_to_user_async")
+        .cloned()
+        .collect::<Vec<_>>();
+    matching.extend(
+        request
+            .inputs_of_type("additional_tools")
+            .iter()
+            .filter_map(|item| {
+                core_test_support::responses::namespace_child_tool(
+                    item,
+                    "functions",
+                    "send_message_to_user_async",
+                )
+            })
+            .cloned(),
+    );
+    assert_eq!(matching.len(), usize::from(expect_tool));
+    if !expect_tool {
+        let additional_tools = serde_json::Value::Array(request.inputs_of_type("additional_tools"));
+        assert!(
+            !body["tools"]
+                .to_string()
+                .contains("send_message_to_user_async")
+                && !additional_tools
+                    .to_string()
+                    .contains("send_message_to_user_async"),
+            "unexpected send_message_to_user_async tool in request: {body}"
+        );
+    }
+    if let Some(tool) = matching.first() {
+        let description = tool["description"]
+            .as_str()
+            .expect("send_message_to_user_async description");
+        assert!(
+            !description.to_ascii_lowercase().contains("commentary"),
+            "non-GPT tool description must omit commentary: {description}"
+        );
+    }
+    if model == "non-gpt-model" {
+        assert!(
+            !request
+                .instructions_text()
+                .to_ascii_lowercase()
+                .contains("commentary"),
+            "non-GPT base instructions must omit commentary"
+        );
+        for dev_text in request.message_input_texts("developer") {
+            assert!(
+                !dev_text.to_ascii_lowercase().contains("commentary"),
+                "non-GPT developer instructions must omit commentary: {dev_text}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_message_to_user_async_emits_async_message_and_returns_accepted() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    const CALL_ID: &str = "send-msg-async-call";
+    const MESSAGE: &str = "Blocked on missing staging credentials.";
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call_with_namespace(
+                    CALL_ID,
+                    "functions",
+                    "send_message_to_user_async",
+                    &json!({ "message": MESSAGE }).to_string(),
+                ),
+                ev_completed("resp-1"),
+            ]),
+            sse(vec![
+                ev_response_created("resp-2"),
+                ev_assistant_message("final-message", "Done."),
+                ev_completed("resp-2"),
+            ]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_model("non-gpt-model")
+        .build_with_auto_env(&server)
+        .await?;
+
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Keep me updated.".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+
+    let started = wait_for_event_match(test.codex.as_ref(), |event| {
+        if let EventMsg::ItemStarted(item_started) = event
+            && let TurnItem::AgentMessage(message) = &item_started.item
+            && message.id == CALL_ID
+        {
+            Some(message.clone())
+        } else {
+            None
+        }
+    })
+    .await;
+    let completed = wait_for_event_match(test.codex.as_ref(), |event| {
+        if let EventMsg::ItemCompleted(item_completed) = event
+            && let TurnItem::AgentMessage(message) = &item_completed.item
+            && message.id == CALL_ID
+        {
+            Some(message.clone())
+        } else {
+            None
+        }
+    })
+    .await;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let expected = serde_json::to_value(AgentMessageItem {
+        moderation: None,
+        id: CALL_ID.to_string(),
+        content: vec![AgentMessageContent::Text {
+            text: MESSAGE.to_string(),
+        }],
+        phase: Some(MessagePhase::FinalAnswer),
+        memory_citation: None,
+        delivery: Some(AgentMessageDelivery::Async),
+        questions: None,
+    })?;
+    assert_eq!(serde_json::to_value(started)?, expected);
+    assert_eq!(serde_json::to_value(completed)?, expected);
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[1].function_call_output_text(CALL_ID),
+        Some(r#"{"accepted":true}"#.to_string())
     );
     Ok(())
 }
