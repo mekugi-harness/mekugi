@@ -31,11 +31,7 @@ async fn interrupt_during_remote_compaction_preserves_summary_on_resume() -> Res
         vec![chunk(
             None,
             vec![
-                ev_function_call(
-                    "plan",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Fix escaping in parser.rs","status":"in_progress"}]}"#,
-                ),
+                ev_function_call("plan", "exec_command", r#"{"cmd":"true"}"#),
                 ev_completed_with_tokens("first", /*total_tokens*/ 200_000),
             ],
         )],
@@ -84,7 +80,6 @@ async fn interrupt_during_remote_compaction_preserves_summary_on_resume() -> Res
             config.model_provider.supports_websockets = false;
             config.model_auto_compact_token_limit = Some(100_000);
             config.model_post_turn_compact_threshold_percent = 50;
-            config.update_plan_enabled = true;
             config.features.enable(Feature::MultiAgentV2).unwrap();
             config
                 .features

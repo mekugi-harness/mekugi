@@ -14,10 +14,7 @@ use codex_models_manager::client_version_to_whole;
 use codex_models_manager::manager::ModelCatalogSettings;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::ModelInfo;
@@ -276,14 +273,7 @@ async fn renews_cache_ttl_on_matching_models_etag() -> Result<()> {
                 approval_policy: Some(codex_protocol::protocol::AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
                 ..Default::default()
             }),
         )
@@ -708,7 +698,6 @@ fn test_remote_model(slug: &str, priority: i32) -> ModelInfo {
             tools: None,
             instructions_template: Some("base instructions".to_string()),
             approvals: None,
-            collaboration_modes: None,
             auto_review: None,
             permissions: None,
             multi_agent: None,

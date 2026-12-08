@@ -191,7 +191,6 @@ async fn partial_answers_survive_forked_child_requests(
                     .expect("enable agent tools in Code Mode");
             }
             if preserve_fork_prefix {
-                config.update_plan_enabled = true;
                 config
                     .features
                     .enable(Feature::TokenBudget)
@@ -241,8 +240,8 @@ async fn partial_answers_survive_forked_child_requests(
                 ev_function_call_with_namespace(
                     "child-pause",
                     "functions",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Check results","status":"in_progress"}]}"#,
+                    "exec_command",
+                    r#"{"cmd":"true"}"#,
                 ),
                 ev_completed("child-pause"),
             ])

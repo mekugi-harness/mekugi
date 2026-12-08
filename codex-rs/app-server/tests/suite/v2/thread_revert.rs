@@ -56,9 +56,6 @@ use codex_change_history::FileSnapshot;
 use codex_features::Feature;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -1710,14 +1707,8 @@ async fn thread_revert_interrupts_active_turn_and_keeps_thread_loaded() -> Resul
                     text: "sleep".to_string(),
                     text_elements: Vec::new(),
                 }],
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Plan,
-                    settings: Settings {
-                        model: "mock-model".to_string(),
-                        reasoning_effort: Some(ReasoningEffort::Medium),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some("mock-model".to_string()),
+                effort: Some(ReasoningEffort::Medium),
                 approval_policy: Some(AskForApproval::Never),
                 ..Default::default()
             },
@@ -1830,14 +1821,8 @@ async fn thread_revert_before_steered_user_message_preserves_prefix_and_model_co
                     text: "Manage your own work".to_string(),
                     text_elements: Vec::new(),
                 }],
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Plan,
-                    settings: Settings {
-                        model: "mock-model".to_string(),
-                        reasoning_effort: Some(ReasoningEffort::Medium),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some("mock-model".to_string()),
+                effort: Some(ReasoningEffort::Medium),
                 ..Default::default()
             },
         })

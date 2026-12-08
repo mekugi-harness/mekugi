@@ -100,8 +100,8 @@ impl TurnLifecycleContributor for SkillTelemetry {
     fn on_turn_start<'a>(&'a self, input: TurnStartInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
             let reasoning_effort = input
-                .collaboration_mode
-                .reasoning_effort()
+                .reasoning_effort
+                .cloned()
                 .or_else(|| {
                     input
                         .thread_store
@@ -116,7 +116,7 @@ impl TurnLifecycleContributor for SkillTelemetry {
                     .turn_store
                     .get::<Arc<dyn codex_analytics::TurnAnalyticsMetadata>>()
                     .map(|metadata| metadata.as_ref().clone()),
-                model_slug: sanitize_metric_tag_value(input.collaboration_mode.model()),
+                model_slug: sanitize_metric_tag_value(input.model),
                 reasoning_effort,
                 started_at: Instant::now(),
                 usage: Mutex::new(Some(TurnUsage::default())),

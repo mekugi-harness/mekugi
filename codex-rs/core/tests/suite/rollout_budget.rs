@@ -877,10 +877,7 @@ async fn host_accounting_reports_raw_usage_and_preserves_error_semantics(
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_config(move |config| {
-            for feature in [
-                Feature::InstantInterrupt,
-                Feature::DefaultModeRequestUserInput,
-            ] {
+            for feature in [Feature::InstantInterrupt] {
                 config
                     .features
                     .enable(feature)

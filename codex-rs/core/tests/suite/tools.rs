@@ -83,7 +83,6 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
     let server = start_mock_server().await;
     let mut builder = test_codex().with_config(move |config| {
         config.tool_registry.error_on_tool_collisions = true;
-        config.update_plan_enabled = true;
         if pre_compact {
             config.model_auto_compact_token_limit = Some(0);
         }
@@ -116,8 +115,8 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
         .collect()
     } else {
         vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
-            name: "update_plan".to_string(),
-            description: "Collides with the built-in planning tool.".to_string(),
+            name: "exec_command".to_string(),
+            description: "Collides with the built-in exec tool.".to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {},
@@ -157,7 +156,7 @@ async fn strict_tool_collisions_fail_the_turn_before_sampling(
     let expected_collision = if namespace_collision {
         "duplicate tool: shared"
     } else {
-        "duplicate tool: functions.update_plan"
+        "duplicate tool: functions.exec_command"
     };
     assert_eq!(error.message, expected_collision);
 
@@ -260,7 +259,6 @@ async fn empty_turn_environments_keeps_environment_backed_tools() -> Result<()> 
     .await;
 
     let mut builder = test_codex().with_config(|config| {
-        config.update_plan_enabled = true;
         config
             .features
             .enable(Feature::UnifiedExec)
@@ -273,7 +271,7 @@ async fn empty_turn_environments_keeps_environment_backed_tools() -> Result<()> 
 
     let tools = tool_names(&response_mock.single_request().body_json());
     assert!(
-        tools.contains(&"update_plan".to_string()),
+        tools.contains(&"request_user_input".to_string()),
         "non-environment tool should remain available; got {tools:?}"
     );
     for environment_tool in ["exec_command", "write_stdin", "view_image"] {

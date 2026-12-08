@@ -40,7 +40,6 @@ use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
 use codex_history::SenderUserMessages;
 use codex_history::UserInputOrigin;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::ResponseItem;
@@ -84,25 +83,6 @@ enum TurnStartKind {
     User,
     Automatic,
     Recovery,
-}
-
-impl TurnStartKind {
-    fn permits_mode(self, mode: ModeKind) -> bool {
-        match self {
-            Self::User | Self::Recovery => true,
-            Self::Automatic => mode != ModeKind::Plan,
-        }
-    }
-
-    /// Automatic work may neither leave an existing Plan mode nor enter it.
-    fn permits_settings(
-        self,
-        current: &SessionConfiguration,
-        proposed: &SessionConfiguration,
-    ) -> bool {
-        self.permits_mode(current.step_settings.collaboration_mode.mode)
-            && self.permits_mode(proposed.step_settings.collaboration_mode.mode)
-    }
 }
 
 /// Thread settings and start-only options prepared before Core knows whether
@@ -158,7 +138,7 @@ impl PreparedTurnInputSettings {
         session: &Arc<Session>,
         submission_id: String,
         kind: TurnStartKind,
-    ) -> CodexResult<Option<Arc<TurnContext>>> {
+    ) -> CodexResult<Arc<TurnContext>> {
         let TurnStartOptions {
             turn_trigger,
             final_output_json_schema,
@@ -193,26 +173,9 @@ impl PreparedTurnInputSettings {
             cyber_access_program,
             helper_admission,
         };
-        let turn_context = match kind {
-            TurnStartKind::User | TurnStartKind::Recovery => Some(
-                session
-                    .new_turn_with_sub_id(submission_id.clone(), updates, options)
-                    .await?,
-            ),
-            TurnStartKind::Automatic => {
-                session
-                    .new_turn_with_sub_id_if(
-                        submission_id.clone(),
-                        updates,
-                        options,
-                        |current, proposed| kind.permits_settings(current, proposed),
-                    )
-                    .await?
-            }
-        };
-        let Some((turn_context, settings_snapshot)) = turn_context else {
-            return Ok(None);
-        };
+        let (turn_context, settings_snapshot) = session
+            .new_turn_with_sub_id(submission_id.clone(), updates, options)
+            .await?;
         turn_context
             .turn_metadata_state
             .update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
@@ -242,7 +205,7 @@ impl PreparedTurnInputSettings {
                 .turn_metadata_state
                 .set_root_turn_id(root_turn_id);
         }
-        Ok(Some(turn_context))
+        Ok(turn_context)
     }
 
     /// Applies only persistent settings after steering succeeds. The active
@@ -563,12 +526,9 @@ pub(super) async fn start_or_steer(
                 };
                 Some(admission)
             };
-            let Some(turn_context) = settings
+            let turn_context = settings
                 .apply_started(session, submission_id.clone(), TurnStartKind::User)
-                .await?
-            else {
-                unreachable!("explicit user input can enter Plan mode");
-            };
+                .await?;
             turn_context
                 .turn_metadata_state
                 .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
@@ -724,15 +684,6 @@ async fn start_if_idle(
             reason: NotSubmittedReason::PendingTriggerTurn,
         });
     }
-    // Preserve current-Plan rejection before reservation and settings errors.
-    // The commit-time decision also checks the proposed mode.
-    if kind == TurnStartKind::Automatic
-        && !kind.permits_mode(session.collaboration_mode().await.mode)
-    {
-        return Ok(TurnInputSubmission::NotSubmitted {
-            reason: NotSubmittedReason::PlanMode,
-        });
-    }
 
     let _admission = session.services.extensions.admit_turn_start();
     // A one-shot review delegate completes its already-running parent's work.
@@ -811,13 +762,7 @@ async fn start_if_idle(
         .apply_started(session, submission_id.clone(), kind)
         .await
     {
-        Ok(Some(turn_context)) => turn_context,
-        Ok(None) => {
-            session.clear_reserved_idle_turn(&turn_state).await;
-            return Ok(TurnInputSubmission::NotSubmitted {
-                reason: NotSubmittedReason::PlanMode,
-            });
-        }
+        Ok(turn_context) => turn_context,
         Err(error) => {
             session.clear_reserved_idle_turn(&turn_state).await;
             return Err(error);
@@ -1077,18 +1022,12 @@ impl Session {
         {
             return None;
         }
-        let has_trigger_turn = self.input_queue.has_trigger_turn_mailbox_items().await;
         let state = self.state.lock().await;
         let configuration = &state.session_configuration;
-        if (self.enabled(Feature::WakeOnAgentMessages)
-            && !has_trigger_turn
-            && !self.has_outstanding_durable_sleep()
-            && !TurnStartKind::Automatic
-                .permits_mode(configuration.step_settings.collaboration_mode.mode))
-            || configuration
-                .step_settings
-                .validate(&configuration.step_settings_constraints(&configuration.environments))
-                .is_err()
+        if configuration
+            .step_settings
+            .validate(&configuration.step_settings_constraints(&configuration.environments))
+            .is_err()
         {
             *active = None;
             return None;
@@ -1104,7 +1043,6 @@ impl Session {
         let state = self.state.lock().await;
         let config = &state.session_configuration;
         !config.session_source.is_non_root_agent()
-            && TurnStartKind::Automatic.permits_mode(config.step_settings.collaboration_mode.mode)
     }
 
     async fn clear_reserved_idle_turn(&self, turn_state: &Arc<tokio::sync::Mutex<TurnState>>) {

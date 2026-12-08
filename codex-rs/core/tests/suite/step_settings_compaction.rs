@@ -21,12 +21,7 @@ async fn compaction_preserves_updated_summary(mode: CompactionMode) -> Result<()
     let mut bodies = vec![
         paused_response("pause", "pause-call"),
         sse(vec![
-            ev_function_call(
-                "plan",
-                "update_plan",
-                &json!({"plan": [{"step": "Finish the answer", "status": "in_progress"}]})
-                    .to_string(),
-            ),
+            ev_function_call("exec", "exec_command", &json!({"cmd": "true"}).to_string()),
             responses::ev_completed_with_tokens("plan-response", /*total_tokens*/ 330_000),
         ]),
     ];

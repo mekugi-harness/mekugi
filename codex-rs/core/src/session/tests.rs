@@ -166,9 +166,6 @@ use codex_network_proxy::NetworkProxyConfig;
 use codex_otel::MetricsClient;
 use codex_otel::MetricsConfig;
 use codex_otel::TelemetryAuthMode;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::items::HookPromptFragment;
 use codex_protocol::items::build_hook_prompt_message;
 use codex_protocol::models::BaseInstructions;
@@ -1086,7 +1083,7 @@ fn make_connector(id: &str, name: &str) -> AppInfo {
 
 #[test]
 fn assistant_message_stream_parsers_can_be_seeded_from_output_item_added_text() {
-    let mut parsers = AssistantMessageStreamParsers::new(/*plan_mode*/ false);
+    let mut parsers = AssistantMessageStreamParsers::new();
     let item_id = "msg-1";
 
     let seeded = parsers.seed_item_text(item_id, "hello <oai-mem-citation>doc");
@@ -1103,7 +1100,7 @@ fn assistant_message_stream_parsers_can_be_seeded_from_output_item_added_text() 
 
 #[test]
 fn assistant_message_stream_parsers_seed_buffered_prefix_stays_out_of_finish_tail() {
-    let mut parsers = AssistantMessageStreamParsers::new(/*plan_mode*/ false);
+    let mut parsers = AssistantMessageStreamParsers::new();
     let item_id = "msg-1";
 
     let seeded = parsers.seed_item_text(item_id, "hello <oai-mem-");
@@ -1116,34 +1113,6 @@ fn assistant_message_stream_parsers_seed_buffered_prefix_stays_out_of_finish_tai
     assert_eq!(parsed.citations, vec!["doc".to_string()]);
     assert_eq!(tail.visible_text, "");
     assert_eq!(tail.citations, Vec::<String>::new());
-}
-
-#[test]
-fn assistant_message_stream_parsers_seed_plan_parser_across_added_and_delta_boundaries() {
-    let mut parsers = AssistantMessageStreamParsers::new(/*plan_mode*/ true);
-    let item_id = "msg-1";
-
-    let seeded = parsers.seed_item_text(item_id, "Intro\n<proposed");
-    let parsed = parsers.parse_delta(item_id, "_plan>\n- step\n</proposed_plan>\nOutro");
-    let tail = parsers.finish_item(item_id);
-
-    assert_eq!(seeded.visible_text, "Intro\n");
-    assert_eq!(
-        seeded.plan_segments,
-        vec![ProposedPlanSegment::Normal("Intro\n".to_string())]
-    );
-    assert_eq!(parsed.visible_text, "Outro");
-    assert_eq!(
-        parsed.plan_segments,
-        vec![
-            ProposedPlanSegment::ProposedPlanStart,
-            ProposedPlanSegment::ProposedPlanDelta("- step\n".to_string()),
-            ProposedPlanSegment::ProposedPlanEnd,
-            ProposedPlanSegment::Normal("Outro".to_string()),
-        ]
-    );
-    assert_eq!(tail.visible_text, "");
-    assert!(tail.plan_segments.is_empty());
 }
 
 #[test]
@@ -3507,7 +3476,8 @@ async fn turn_start_lifecycle_exposes_turn_metadata_and_token_baseline() {
         thread_level_id: String,
         turn_level_id: String,
         turn_id: String,
-        collaboration_mode: CollaborationMode,
+        model: String,
+        reasoning_effort: Option<ReasoningEffortConfig>,
         token_usage_at_turn_start: Option<TokenUsage>,
         saw_session_store: bool,
         saw_thread_store: bool,
@@ -3531,7 +3501,8 @@ async fn turn_start_lifecycle_exposes_turn_metadata_and_token_baseline() {
                         thread_level_id: input.thread_store.level_id().to_string(),
                         turn_level_id: input.turn_store.level_id().to_string(),
                         turn_id: input.turn_id.to_string(),
-                        collaboration_mode: input.collaboration_mode.clone(),
+                        model: input.model.to_string(),
+                        reasoning_effort: input.reasoning_effort.cloned(),
                         token_usage_at_turn_start: input.token_usage_at_turn_start.cloned(),
                         saw_session_store: input
                             .session_store
@@ -3578,7 +3549,8 @@ async fn turn_start_lifecycle_exposes_turn_metadata_and_token_baseline() {
         thread_level_id: session.thread_id.to_string(),
         turn_level_id: turn_context.sub_id.clone(),
         turn_id: turn_context.sub_id.clone(),
-        collaboration_mode: turn_context.collaboration_mode(),
+        model: turn_context.model_info().slug.clone(),
+        reasoning_effort: turn_context.reasoning_effort().cloned(),
         token_usage_at_turn_start: Some(token_usage_at_turn_start),
         saw_session_store: true,
         saw_thread_store: true,
@@ -3769,7 +3741,7 @@ async fn config_change_contributor_observes_effective_config_changes() {
         .thread_extension_data
         .insert(ThreadConfigMarker);
 
-    let original_model = session.collaboration_mode().await.model().to_string();
+    let original_model = session.thread_settings_snapshot().await.model;
     let original_disabled_tools = session
         .get_config()
         .await
@@ -3781,15 +3753,10 @@ async fn config_change_contributor_observes_effective_config_changes() {
     } else {
         "gpt-5.4"
     };
-    let collaboration_mode = session.collaboration_mode().await.with_updates(
-        Some(next_model.to_string()),
-        /*effort*/ None,
-        /*developer_instructions*/ None,
-    );
     session
         .update_settings(SessionSettingsUpdate {
             step_settings: StepSettingsUpdate {
-                collaboration_mode: Some(collaboration_mode),
+                model: Some(next_model.to_string()),
                 ..Default::default()
             },
             ..Default::default()
@@ -4325,7 +4292,6 @@ async fn fork_startup_context_then_first_turn_diff_snapshot() -> anyhow::Result<
     .await;
 
     let mut builder = test_codex().with_config(|config| {
-        config.update_plan_enabled = true;
         config.permissions.approval_policy =
             codex_config::Constrained::allow_any(AskForApproval::OnRequest);
     });
@@ -4367,14 +4333,6 @@ async fn fork_startup_context_then_first_turn_diff_snapshot() -> anyhow::Result<
         )
         .await?;
 
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Plan,
-        settings: Settings {
-            model: forked.session_configured.model.clone(),
-            reasoning_effort: None,
-            developer_instructions: Some("Fork turn collaboration instructions.".to_string()),
-        },
-    };
     forked
         .thread
         .start_or_steer_turn(
@@ -4384,7 +4342,6 @@ async fn fork_startup_context_then_first_turn_diff_snapshot() -> anyhow::Result<
             }])
             .with_thread_settings(ThreadSettingsOverrides {
                 approval_policy: Some(AskForApproval::Never),
-                collaboration_mode: Some(collaboration_mode),
                 ..Default::default()
             }),
         )
@@ -4393,7 +4350,7 @@ async fn fork_startup_context_then_first_turn_diff_snapshot() -> anyhow::Result<
 
     let request = first_forked_request.single_request();
     let snapshot = context_snapshot::format_labeled_requests_snapshot(
-        "First request after fork when startup preserves the parent baseline, the fork changes approval policy, and the first forked turn enters plan mode.",
+        "First request after fork when startup preserves the parent baseline, the fork changes approval policy, and the first forked turn overrides approval policy.",
         &[("First Forked Turn Request", &request)],
         &ContextSnapshotOptions::default().rewrite_known_segments(),
     );
@@ -4428,7 +4385,6 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
         active_permission_profile: None,
         model: previous_model.to_string(),
         comp_hash: None,
-        collaboration_mode: Some(turn_context.collaboration_mode()),
         multi_agent_version: None,
         realtime_active: Some(turn_context.realtime_active),
         cyber_access_program: None,
@@ -4448,7 +4404,6 @@ async fn record_initial_history_forked_hydrates_previous_turn_settings() {
                 trace_id: None,
                 started_at: None,
                 model_context_window: Some(128_000),
-                collaboration_mode_kind: ModeKind::Default,
             },
         )),
         RolloutItem::EventMsg(EventMsg::UserMessage(
@@ -4684,8 +4639,7 @@ async fn turn_context_with_model_updates_model_fields() {
     config.model_reasoning_summary = Some(ReasoningSummaryConfig::Detailed);
     update_turn_settings_for_test(&mut turn_context, |settings| {
         let mut selected = settings.selected().clone();
-        selected.collaboration_mode.settings.reasoning_effort =
-            Some(ReasoningEffortConfig::Minimal);
+        selected.reasoning_effort = Some(ReasoningEffortConfig::Minimal);
         selected.reasoning_summary = Some(ReasoningSummaryConfig::Detailed);
         selected.service_tier = Some(ServiceTier::Fast.request_value().to_string());
         *settings = ResolvedStepSettings::new(
@@ -4700,10 +4654,7 @@ async fn turn_context_with_model_updates_model_fields() {
     let mut current_selection = captured.selected().clone();
     current_selection.reasoning_summary = Some(ReasoningSummaryConfig::None);
     current_selection.service_tier = None;
-    current_selection
-        .collaboration_mode
-        .settings
-        .reasoning_effort = Some(ReasoningEffortConfig::High);
+    current_selection.reasoning_effort = Some(ReasoningEffortConfig::High);
     let current = Arc::new(ResolvedStepSettings::new(
         Arc::new(current_selection),
         Arc::clone(turn_context.model_info()),
@@ -4759,15 +4710,11 @@ async fn turn_context_with_model_updates_model_fields() {
         &turn_context.next_step_settings.load_full()
     ));
     assert_eq!(updated.config.model.as_deref(), Some("gpt-5.5"));
-    assert_eq!(updated.collaboration_mode().model(), "gpt-5.5");
+    assert_eq!(updated.initial_settings.selected_model(), "gpt-5.5");
     assert_eq!(updated.model_info().as_ref(), &expected_model_info);
     assert_eq!(
         updated.reasoning_effort(),
         Some(&ReasoningEffortConfig::Medium)
-    );
-    assert_eq!(
-        updated.collaboration_mode().reasoning_effort(),
-        Some(ReasoningEffortConfig::Medium)
     );
     assert_eq!(
         updated.config.model_reasoning_effort,
@@ -5138,14 +5085,6 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
     let model_info =
         construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
     let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
 
     SessionConfiguration {
         turn_extension_init: Default::default(),
@@ -5153,7 +5092,8 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
         environments: Vec::new(),
         step_settings: Arc::new(StepSettings {
             request_country: RequestCountry::default(),
-            collaboration_mode,
+            model,
+            reasoning_effort,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
             model_tiers: Default::default(),
@@ -6727,14 +6667,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
     let model_info =
         construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
     let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
     let default_environments = vec![local(config.cwd.clone())];
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
@@ -6745,7 +6677,8 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         ),
         step_settings: Arc::new(StepSettings {
             request_country: RequestCountry::default(),
-            collaboration_mode,
+            model,
+            reasoning_effort,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
             model_tiers: Default::default(),
@@ -7084,14 +7017,6 @@ async fn make_session_with_config_and_rx(
     let model = get_model_offline_for_tests(config.model.as_deref());
     let model_info =
         construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort: config.model_reasoning_effort.clone(),
-            developer_instructions: None,
-        },
-    };
     let default_environments = vec![local(config.cwd.clone())];
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
@@ -7102,7 +7027,8 @@ async fn make_session_with_config_and_rx(
         ),
         step_settings: Arc::new(StepSettings {
             request_country: RequestCountry::default(),
-            collaboration_mode,
+            model,
+            reasoning_effort: config.model_reasoning_effort.clone(),
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
             model_tiers: Default::default(),
@@ -7228,14 +7154,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
     let model = get_model_offline_for_tests(config.model.as_deref());
     let model_info =
         construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort: config.model_reasoning_effort.clone(),
-            developer_instructions: None,
-        },
-    };
     let default_environments = vec![local(config.cwd.clone())];
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
@@ -7246,7 +7164,8 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         ),
         step_settings: Arc::new(StepSettings {
             request_country: RequestCountry::default(),
-            collaboration_mode,
+            model,
+            reasoning_effort: config.model_reasoning_effort.clone(),
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
             model_tiers: Default::default(),
@@ -9169,14 +9088,6 @@ where
     let model_info =
         construct_model_info_offline_for_tests(model.as_str(), &config.to_models_manager_config());
     let reasoning_effort = config.model_reasoning_effort.clone();
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort,
-            developer_instructions: None,
-        },
-    };
     let default_environments = vec![local(config.cwd.clone())];
     let session_configuration = SessionConfiguration {
         turn_extension_init: Default::default(),
@@ -9187,7 +9098,8 @@ where
         ),
         step_settings: Arc::new(StepSettings {
             request_country: RequestCountry::default(),
-            collaboration_mode,
+            model,
+            reasoning_effort,
             reasoning_summary: config.model_reasoning_summary,
             service_tier: None,
             model_tiers: Default::default(),
@@ -11584,7 +11496,7 @@ async fn build_initial_context_uses_retained_step_after_model_change() {
     .await;
 
     let mut selected_b = step_a.settings.selected().clone();
-    selected_b.collaboration_mode.settings.model = "model-b".to_string();
+    selected_b.model = "model-b".to_string();
     let mut model_b = step_a.settings.model_info.as_ref().clone();
     model_b.slug = "model-b".to_string();
     model_b.context_window = Some(128_000);

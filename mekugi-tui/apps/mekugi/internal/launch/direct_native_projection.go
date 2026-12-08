@@ -598,37 +598,6 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 			}
 		}
 
-	case "item/plan/delta":
-		var p struct {
-			ThreadID string `json:"threadId"`
-			TurnID   string `json:"turnId"`
-			ItemID   string `json:"itemId"`
-			Delta    string `json:"delta"`
-		}
-		if json.Unmarshal(msg.Params, &p) == nil && p.Delta != "" {
-			c.mu.Lock()
-			threadID := cmp.Or(p.ThreadID, c.mainThread)
-			rec := c.ensureItemLocked(threadID, p.TurnID, p.ItemID, "plan", "tool")
-			if !rec.entry.ItemComplete {
-				rec.entry.Text += p.Delta
-				rec.entry.Live = true
-				rec.entry.Running = true
-				rec.entry.Values = []activity.Value{{
-					Running: true,
-					Live:    true,
-					Content: activityfeed.Content{
-						Kind: "message",
-						Verb: "Plan",
-						Body: rec.entry.Text,
-					},
-				}}
-				activity.Identify(rec.entry.Values, rec.entry.Seq)
-				rec.entry.Revision++
-				c.publishLocked()
-			}
-			c.mu.Unlock()
-		}
-
 	case "hook/started", "hook/completed":
 		var p struct {
 			ThreadID string        `json:"threadId"`
@@ -1330,8 +1299,6 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 	case "reasoning":
 		kind = "reasoning"
-	case "plan":
-		kind = "plan"
 	case "contextCompaction", "contextResetOutcome":
 		kind = "compaction"
 	case "agentSideQuestion":
@@ -1463,16 +1430,6 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			ReplyDetails: textsanitize.MarkdownSource(decodeJSONString(fields["details"])),
 		}}
 		rec.entry.Values = append(rec.entry.Values, directSourceValues(fields["sourceReceipts"])...)
-		activity.Identify(rec.entry.Values, rec.entry.Seq)
-	case "plan":
-		rec.entry.Text = decodeJSONString(fields["text"])
-		rec.entry.Values = []activity.Value{{
-			Content: activityfeed.Content{
-				Kind: "message",
-				Verb: "Plan",
-				Body: rec.entry.Text,
-			},
-		}}
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
 	case "reasoning":
 		var summary []string

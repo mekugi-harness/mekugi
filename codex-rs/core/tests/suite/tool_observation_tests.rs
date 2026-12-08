@@ -59,7 +59,7 @@ impl ToolLifecycleContributor for Observations {
     }
 }
 
-#[test_case("update_plan", &["dispatch", "start", "finish", "handler"]; "completed")]
+#[test_case("exec_command", &["dispatch", "start", "finish", "handler"]; "completed")]
 #[test_case("missing_tool", &["dispatch", "handler"]; "rejected_before_start")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dispatch_and_timing_surround_tool_execution(
@@ -71,7 +71,7 @@ async fn dispatch_and_timing_surround_tool_execution(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call("plan", tool_name, &json!({"plan": []}).to_string()),
+                responses::ev_function_call("plan", tool_name, &json!({"cmd": "true"}).to_string()),
                 responses::ev_completed("first"),
             ]),
             responses::sse(vec![
@@ -86,7 +86,6 @@ async fn dispatch_and_timing_surround_tool_execution(
     extensions.tool_lifecycle_contributor(observations.clone());
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
-        .with_config(|config| config.update_plan_enabled = true)
         .build_with_auto_env(&server)
         .await?;
     test.submit_text_turn("update the plan").await?;
@@ -110,7 +109,11 @@ async fn cancelled_tool_still_reports_handler_timing() -> Result<()> {
     let requests = responses::mount_sse_once(
         &server,
         responses::sse(vec![
-            responses::ev_function_call("plan", "update_plan", &json!({"plan": []}).to_string()),
+            responses::ev_function_call(
+                "plan",
+                "exec_command",
+                &json!({"cmd": "true"}).to_string(),
+            ),
             responses::ev_completed("first"),
         ]),
     )
@@ -123,7 +126,6 @@ async fn cancelled_tool_still_reports_handler_timing() -> Result<()> {
     extensions.tool_lifecycle_contributor(observations.clone());
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
-        .with_config(|config| config.update_plan_enabled = true)
         .build_with_auto_env(&server)
         .await?;
     test.codex

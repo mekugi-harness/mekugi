@@ -18,9 +18,6 @@ use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnSteerParams;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput as V2UserInput;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ReasoningEffort;
 use core_test_support::responses;
 use core_test_support::streaming_sse::StreamingSseChunk;
@@ -102,10 +99,6 @@ async fn away_holds_questions_until_the_user_replies(asynchronous: bool) -> Resu
     let ThreadStartResponse { thread, .. } = app
         .start_thread(ThreadStartParams {
             ephemeral: Some(true),
-            config: Some(std::collections::HashMap::from([(
-                "features.default_mode_request_user_input".to_owned(),
-                json!(true),
-            )])),
             ..Default::default()
         })
         .await?;
@@ -238,43 +231,15 @@ async fn away_holds_questions_until_the_user_replies(asynchronous: bool) -> Resu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn request_user_input_round_trip() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Plan,
-        /*enable_default_mode_feature*/ false,
-        /*expected_is_blocking*/ true,
-        /*image_answers*/ None,
-    )
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn request_user_input_default_mode_forwards_non_blocking() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Default,
-        /*enable_default_mode_feature*/ true,
-        /*expected_is_blocking*/ false,
-        /*image_answers*/ None,
-    )
-    .await
+    request_user_input_round_trip_with_images(/*image_answers*/ None).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn request_user_input_delivers_typed_images_for_their_questions() -> Result<()> {
-    request_user_input_round_trip_for_mode(
-        ModeKind::Plan,
-        /*enable_default_mode_feature*/ false,
-        /*expected_is_blocking*/ true,
-        Some([RED_PNG, BLUE_PNG]),
-    )
-    .await
+    request_user_input_round_trip_with_images(Some([RED_PNG, BLUE_PNG])).await
 }
 
-async fn request_user_input_round_trip_for_mode(
-    mode: ModeKind,
-    enable_default_mode_feature: bool,
-    expected_is_blocking: bool,
-    image_answers: Option<[&str; 2]>,
-) -> Result<()> {
+async fn request_user_input_round_trip_with_images(image_answers: Option<[&str; 2]>) -> Result<()> {
     let codex_home = tempfile::TempDir::new()?;
     let responses = vec![
         create_request_user_input_sse_response("call1", image_answers.is_some())?,
@@ -293,12 +258,6 @@ async fn request_user_input_round_trip_for_mode(
     let ThreadStartResponse { thread, .. } = mcp
         .start_thread(ThreadStartParams {
             model: Some("mock-model".to_string()),
-            config: enable_default_mode_feature.then(|| {
-                std::collections::HashMap::from([(
-                    "features.default_mode_request_user_input".to_string(),
-                    json!(true),
-                )])
-            }),
             ..Default::default()
         })
         .await?;
@@ -315,14 +274,6 @@ async fn request_user_input_round_trip_for_mode(
                 }],
                 model: Some("mock-model".to_string()),
                 effort: Some(ReasoningEffort::Medium),
-                collaboration_mode: Some(CollaborationMode {
-                    mode,
-                    settings: Settings {
-                        model: "mock-model".to_string(),
-                        reasoning_effort: Some(ReasoningEffort::Medium),
-                        developer_instructions: None,
-                    },
-                }),
                 ..Default::default()
             },
         })
@@ -344,7 +295,7 @@ async fn request_user_input_round_trip_for_mode(
         params.questions.len(),
         if image_answers.is_some() { 2 } else { 1 }
     );
-    assert_eq!(params.is_blocking, expected_is_blocking);
+    assert!(!params.is_blocking);
     assert_eq!(params.auto_resolution_ms, None);
     let resolved_request_id = request_id.clone();
 

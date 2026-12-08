@@ -71,9 +71,6 @@ use codex_core::test_support::construct_model_info_offline;
 use codex_features::Feature;
 use codex_login::REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::items::UserMessageItem;
 use codex_protocol::models::ContentItem;
@@ -1337,7 +1334,6 @@ async fn thread_fork_can_cut_before_unfinished_stored_turn() -> Result<()> {
             trace_id: None,
             started_at: None,
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         })),
     )
     .await?;
@@ -1621,7 +1617,6 @@ async fn thread_fork_creates_reference_backed_paginated_thread() -> Result<()> {
             trace_id: None,
             started_at: Some(10),
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         })),
         RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
             root_turn_id: None,
@@ -2004,7 +1999,6 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
             trace_id: None,
             started_at: Some(10),
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         })),
     )
     .await?;
@@ -2921,14 +2915,8 @@ async fn inheriting_fork_preserves_parent_config(history_mode: ThreadHistoryMode
             text_elements: vec![],
         }],
         service_tier: Some(Some(tier.clone())),
-        collaboration_mode: Some(CollaborationMode {
-            mode: ModeKind::Plan,
-            settings: Settings {
-                model: model.id.clone(),
-                reasoning_effort: Some(ReasoningEffort::High),
-                developer_instructions: Some("Keep the parent's planning instructions.".into()),
-            },
-        }),
+        model: Some(model.id.clone()),
+        effort: Some(ReasoningEffort::High),
         disabled_plugin_ids: Some(vec!["unused@plugin".into()]),
         ..Default::default()
     })

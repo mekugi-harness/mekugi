@@ -46,7 +46,7 @@ async fn fresh_step_metadata_retires_only_incompatible_pins(
         .collect();
     let original = model.resolve_reasoning_effort(previous.clone());
     let mut choice = turn.initial_settings.selected().clone();
-    choice.collaboration_mode.settings.reasoning_effort = Some(previous.clone());
+    choice.reasoning_effort = Some(previous.clone());
     let old_step = ResolvedStepSettings::new(
         Arc::new(choice.clone()),
         Arc::new(model.clone()),
@@ -64,7 +64,7 @@ async fn fresh_step_metadata_retires_only_incompatible_pins(
             effort: selected.clone(),
         }];
     }
-    choice.collaboration_mode.settings.reasoning_effort = Some(selected.clone());
+    choice.reasoning_effort = Some(selected.clone());
     let expected = if previous == ReasoningEffort::High {
         model.resolve_reasoning_effort(selected)
     } else {
@@ -124,7 +124,7 @@ async fn initial_replay_preserves_prewarmed_effort(history: InitialHistory) {
     let mut model_info = Arc::clone(&turn_context.initial_settings.model_info);
     Arc::make_mut(&mut model_info).supports_reasoning_effort_updates = true;
     let mut selected = turn_context.initial_settings.selected().clone();
-    selected.collaboration_mode.settings.reasoning_effort = Some(ReasoningEffort::Medium);
+    selected.reasoning_effort = Some(ReasoningEffort::Medium);
     let prewarm_settings = ResolvedStepSettings::new(
         Arc::new(selected.clone()),
         Arc::clone(&model_info),
@@ -139,7 +139,7 @@ async fn initial_replay_preserves_prewarmed_effort(history: InitialHistory) {
     );
     session.record_initial_history(history).await;
 
-    selected.collaboration_mode.settings.reasoning_effort = Some(ReasoningEffort::High);
+    selected.reasoning_effort = Some(ReasoningEffort::High);
     let turn_settings = ResolvedStepSettings::new(
         Arc::new(selected),
         model_info,
@@ -271,7 +271,7 @@ async fn compaction_downgrades_ultra_to_max_without_overrides() {
     })
     .collect();
     let mut choice = turn.initial_settings.selected().clone();
-    choice.collaboration_mode.settings.reasoning_effort = Some(ReasoningEffort::Ultra);
+    choice.reasoning_effort = Some(ReasoningEffort::Ultra);
     let step = ResolvedStepSettings::new(
         Arc::new(choice.clone()),
         Arc::new(model.clone()),
@@ -285,7 +285,7 @@ async fn compaction_downgrades_ultra_to_max_without_overrides() {
     );
 
     // Also downgrade when Ultra comes from default_reasoning_level.
-    choice.collaboration_mode.settings.reasoning_effort = None;
+    choice.reasoning_effort = None;
     model.default_reasoning_level = Some(ReasoningEffort::Ultra);
     let default_ultra_step =
         ResolvedStepSettings::new(Arc::new(choice), Arc::new(model), &Default::default());

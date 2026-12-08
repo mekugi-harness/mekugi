@@ -13,11 +13,8 @@ use codex_features::Feature;
 use codex_network_proxy::NetworkProxyConfig;
 #[cfg(unix)]
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
 #[cfg(unix)]
 use codex_protocol::config_types::EnvironmentVariablePattern;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 #[cfg(unix)]
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 #[cfg(unix)]
@@ -205,14 +202,8 @@ async fn run_snapshot_command_with_options(
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -281,14 +272,8 @@ async fn run_tool_turn_on_harness(
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )

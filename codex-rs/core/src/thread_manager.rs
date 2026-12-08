@@ -91,7 +91,6 @@ use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::mcp::ClientMcpExtensions;
@@ -1283,10 +1282,6 @@ impl ThreadManager {
             .await
     }
 
-    pub fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
-        self.state.model_catalog.manager.list_collaboration_modes()
-    }
-
     pub async fn list_thread_ids(&self) -> Vec<ThreadId> {
         self.state.list_thread_ids().await
     }
@@ -1886,7 +1881,8 @@ impl ThreadManager {
                 ..StartThreadOptions::new(config)
             },
             CodexThreadSettingsOverrides {
-                collaboration_mode: Some(settings.collaboration_mode),
+                model: Some(settings.model),
+                effort: Some(settings.reasoning_effort),
                 windows_sandbox_level: Some(windows_sandbox_level),
                 ..Default::default()
             },

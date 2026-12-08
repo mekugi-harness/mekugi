@@ -5,7 +5,6 @@ use codex_protocol::config_types::Personality;
 use codex_protocol::openai_models::ApprovalMessages;
 use codex_protocol::openai_models::AppsMessages;
 use codex_protocol::openai_models::AutoReviewMessages;
-use codex_protocol::openai_models::CollaborationModeMessages;
 use codex_protocol::openai_models::ConfirmationPolicies;
 use codex_protocol::openai_models::GranularApprovalMessages;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
@@ -43,10 +42,6 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
             rejected_categories: Some("Denied: {{ categories }}".to_string()),
         }),
         ..Default::default()
-    };
-    let collaboration_modes = CollaborationModeMessages {
-        default: Some("default instructions".to_string()),
-        plan: Some("plan instructions".to_string()),
     };
     let auto_review = AutoReviewMessages {
         policy: Some("review policy".to_string()),
@@ -113,7 +108,6 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
         }),
         instructions_template: Some("template".to_string()),
         approvals: Some(approvals),
-        collaboration_modes: Some(collaboration_modes),
         auto_review: Some(auto_review),
         permissions: Some(permissions),
         multi_agent: Some(multi_agent),

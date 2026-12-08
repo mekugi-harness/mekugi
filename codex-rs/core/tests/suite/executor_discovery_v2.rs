@@ -517,11 +517,15 @@ async fn v2_captured_inventory_survives_refresh_without_restoring_revoked_mcp() 
                 .mcp_servers
                 .set(servers)
                 .expect("unconstrained MCP config");
-            config.update_plan_enabled = true;
             config
                 .features
                 .enable(Feature::ExecutorCapabilityDiscoveryV2)
                 .expect("enable discovery V2");
+        })
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
         })
         .build_with_auto_env(&model)
         .await?;
@@ -532,7 +536,7 @@ async fn v2_captured_inventory_survives_refresh_without_restoring_revoked_mcp() 
             responses::ev_response_created("first"),
             responses::ev_function_call(
                 "plan-call",
-                "update_plan",
+                "test_sync_tool",
                 r#"{"plan":[{"step":"Say hello","status":"completed"}]}"#,
             ),
             responses::ev_completed("first"),
@@ -1486,8 +1490,12 @@ async fn v1_reuses_session_and_turn_discovery_across_model_steps() -> Result<()>
     let model = responses::start_mock_server().await;
     let test = test_codex()
         .with_exec_server_url(executor.url.clone())
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        })
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config
                 .features
                 .enable(Feature::RequestPermissionsTool)
@@ -1548,7 +1556,7 @@ async fn v1_reuses_session_and_turn_discovery_across_model_steps() -> Result<()>
         sequence.push(responses::sse(vec![
             responses::ev_function_call(
                 id,
-                "update_plan",
+                "test_sync_tool",
                 r#"{"plan":[{"step":"Inspect skills","status":"completed"}]}"#,
             ),
             responses::ev_completed(id),

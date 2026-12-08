@@ -19,11 +19,7 @@ pub(super) fn usage_hint_text(step_context: &StepContext) -> Option<MultiAgentRo
 
     let multi_agent_messages =
         ResolvedModelMessages::from_model(&step_context.settings.model_info).multi_agent();
-    let snapshot = resolve_usage_hints(
-        &turn_context.config.multi_agent_v2,
-        multi_agent_messages,
-        !turn_context.config.update_plan_enabled && turn_context.config.model_catalog.is_none(),
-    );
+    let snapshot = resolve_usage_hints(&turn_context.config.multi_agent_v2, multi_agent_messages);
     match &turn_context.session_source {
         SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. }) => snapshot.subagent,
         SessionSource::Cli
@@ -39,7 +35,6 @@ pub(super) fn usage_hint_text(step_context: &StepContext) -> Option<MultiAgentRo
 pub(crate) fn resolve_usage_hints(
     config: &MultiAgentV2Config,
     multi_agent_messages: ResolvedMultiAgentMessages<'_>,
-    omit_update_plan_instructions: bool,
 ) -> ResolvedMultiAgentV2UsageHints {
     let resolve_role = |configured: Option<&str>, message: ResolvedMessage<'_>| {
         // Configured roles take precedence; empty configured or catalog roles suppress fallback.
@@ -54,7 +49,6 @@ pub(crate) fn resolve_usage_hints(
         }
         Some(MultiAgentRoleInstructions::Composed {
             base: base.to_owned(),
-            omit_update_plan_instructions,
             max_concurrency: config.max_concurrent_threads_per_session,
             wait_agent_enabled: config.wait_agent_enabled,
             expose_model_overrides: config.expose_spawn_agent_model_overrides,

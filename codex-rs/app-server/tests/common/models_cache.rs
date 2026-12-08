@@ -38,7 +38,6 @@ fn preset_to_info(preset: &ModelPreset, priority: i32) -> ModelInfo {
             tools: None,
             instructions_template: Some("base instructions".to_string()),
             approvals: None,
-            collaboration_modes: None,
             auto_review: None,
             permissions: None,
             multi_agent: None,

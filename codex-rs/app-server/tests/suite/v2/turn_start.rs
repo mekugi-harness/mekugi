@@ -87,12 +87,9 @@ use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_features::Feature;
 use codex_login::AuthCredentialsStoreMode;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::ImageDetail;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -1750,11 +1747,6 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
     let control_tools = [
         ("call1", "request_user_input", json!({})),
         (
-            "plan-call",
-            "update_plan",
-            json!({"plan": [{"step": "PRIVATE_PLAN", "status": "in_progress"}]}),
-        ),
-        (
             "image-call",
             "view_image",
             json!({"path": "PRIVATE_IMAGE_PATH.png"}),
@@ -1789,10 +1781,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri())
         .enable_feature(Feature::Goals)
-        .with_root_config(&format!(
-            "chatgpt_base_url = \"{}\"\ntools.update_plan.enabled = true",
-            server.uri()
-        ))
+        .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()))
         .write(codex_home.path())?;
     mount_analytics_capture(&server, codex_home.path()).await?;
 
@@ -1819,14 +1808,8 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
                     text: "ask something".to_string(),
                     text_elements: Vec::new(),
                 }],
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Plan,
-                    settings: Settings {
-                        model: "mock-model".to_string(),
-                        reasoning_effort: Some(ReasoningEffort::Medium),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some("mock-model".to_string()),
+                effort: Some(ReasoningEffort::Medium),
                 ..Default::default()
             },
         })
@@ -1891,14 +1874,8 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
                 text: "run the other control tools".to_string(),
                 text_elements: Vec::new(),
             }],
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Default,
-                settings: Settings {
-                    model: "mock-model".to_string(),
-                    reasoning_effort: Some(ReasoningEffort::Medium),
-                    developer_instructions: None,
-                },
-            }),
+            model: Some("mock-model".to_string()),
+            effort: Some(ReasoningEffort::Medium),
             ..Default::default()
         })
         .await?;
@@ -1938,7 +1915,6 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
         let serialized = event.to_string();
         assert!(
             ![
-                "PRIVATE_PLAN",
                 "PRIVATE_IMAGE_PATH",
                 "PRIVATE_GOAL",
                 "Proceed with the plan?"
@@ -1961,7 +1937,7 @@ async fn turn_profile_tracks_blocking_tool_and_follow_up_sampling() -> Result<()
             "total": second_turn_event["event_params"]["total_tool_call_count"],
             "dynamic": second_turn_event["event_params"]["dynamic_tool_call_count"],
         }),
-        json!({"rootTurnId": second_turn.turn.id, "total": 5, "dynamic": 0})
+        json!({"rootTurnId": second_turn.turn.id, "total": 4, "dynamic": 0})
     );
 
     Ok(())
@@ -2638,80 +2614,6 @@ async fn turn_start_emits_notifications_and_accepts_model_override() -> Result<(
     assert_eq!(completed2.thread_id, thread.id);
     assert_eq!(completed2.turn.id, turn2.id);
     assert_eq!(completed2.turn.status, TurnStatus::Completed);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn turn_start_uses_thread_feature_overrides_for_request_user_input_tool_description_v2()
--> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let body = responses::sse(vec![
-        responses::ev_response_created("resp-1"),
-        responses::ev_assistant_message("msg-1", "Done"),
-        responses::ev_completed("resp-1"),
-    ]);
-    let response_mock = responses::mount_sse_once(&server, body).await;
-
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .build_initialized()
-        .await?;
-
-    let ThreadStartResponse { thread, .. } = mcp
-        .start_thread(ThreadStartParams {
-            model: Some("gpt-5.4".to_string()),
-            config: Some(HashMap::from([(
-                "features.default_mode_request_user_input".to_string(),
-                json!(true),
-            )])),
-            ..Default::default()
-        })
-        .await?;
-
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model: "mock-model-collab".to_string(),
-            reasoning_effort: Some(ReasoningEffort::High),
-            developer_instructions: None,
-        },
-    };
-
-    let _turn: TurnStartResponse = mcp
-        .request(|request_id| ClientRequest::TurnStart {
-            request_id,
-            params: TurnStartParams {
-                thread_id: thread.id.clone(),
-                client_user_message_id: None,
-                input: vec![V2UserInput::Text {
-                    text: "Hello".to_string(),
-                    text_elements: Vec::new(),
-                }],
-                model: Some("mock-model-override".to_string()),
-                effort: Some(ReasoningEffort::Low),
-                summary: Some(ReasoningSummary::Auto),
-                output_schema: None,
-                collaboration_mode: Some(collaboration_mode),
-                ..Default::default()
-            },
-        })
-        .await?;
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let request = response_mock.single_request();
-    let payload_text = request.body_json().to_string();
-    assert!(payload_text.contains("Available in Default or Plan mode."));
 
     Ok(())
 }
@@ -3539,7 +3441,6 @@ async fn turn_start_explicit_local_environment_updates_legacy_cwd_between_turns(
                 service_tier_for_turn: None,
                 personality: None,
                 output_schema: None,
-                collaboration_mode: None,
                 multi_agent_mode: None,
                 cyber_access_program: None,
             },
@@ -3590,7 +3491,6 @@ async fn turn_start_explicit_local_environment_updates_legacy_cwd_between_turns(
                 service_tier_for_turn: None,
                 personality: None,
                 output_schema: None,
-                collaboration_mode: None,
                 multi_agent_mode: None,
                 cyber_access_program: None,
             },
@@ -3930,7 +3830,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     const CHILD_PROMPT: &str = "child: do work";
     const PARENT_PROMPT: &str = "spawn a child and continue";
     const SPAWN_CALL_ID: &str = "spawn-call-1";
-    const CHILD_PLAN_CALL_ID: &str = "child-plan-call";
+    const CHILD_TOOL_CALL_ID: &str = "child-tool-call";
     const REQUESTED_MODEL: &str = "gpt-5.5";
     const REQUESTED_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::Low;
 
@@ -3963,9 +3863,9 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
         responses::sse(vec![
             responses::ev_response_created("resp-child-1"),
             responses::ev_function_call(
-                CHILD_PLAN_CALL_ID,
-                "update_plan",
-                &json!({"plan": [{"step": "child work", "status": "completed"}]}).to_string(),
+                CHILD_TOOL_CALL_ID,
+                "view_image",
+                &json!({"path": "child-image.png"}).to_string(),
             ),
             responses::ev_completed("resp-child-1"),
         ]),
@@ -3973,7 +3873,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     .await;
     let _child_follow_up = responses::mount_sse_once_match(
         &server,
-        |req: &wiremock::Request| body_contains(req, CHILD_PLAN_CALL_ID),
+        |req: &wiremock::Request| body_contains(req, CHILD_TOOL_CALL_ID),
         responses::sse(vec![
             responses::ev_response_created("resp-child-2"),
             responses::ev_assistant_message("msg-child-2", "child done"),
@@ -3995,10 +3895,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     let codex_home = TempDir::new()?;
     MockResponsesConfig::new(&server.uri())
         .enable_feature(Feature::Collab)
-        .with_root_config(&format!(
-            "chatgpt_base_url = \"{}\"\ntools.update_plan.enabled = true",
-            server.uri()
-        ))
+        .with_root_config(&format!("chatgpt_base_url = \"{}\"", server.uri()))
         .write(codex_home.path())?;
     mount_analytics_capture(&server, codex_home.path()).await?;
 
@@ -4130,7 +4027,7 @@ async fn turn_start_emits_spawn_agent_item_with_model_metadata_v2() -> Result<()
     let child_tool_event =
         wait_for_matching_analytics_event(&server, DEFAULT_READ_TIMEOUT, |event| {
             event["event_type"] == "codex_control_tool_call_event"
-                && event["event_params"]["item_id"] == CHILD_PLAN_CALL_ID
+                && event["event_params"]["item_id"] == CHILD_TOOL_CALL_ID
         })
         .await?;
     let child_request = child_turn

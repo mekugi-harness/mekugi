@@ -251,7 +251,6 @@ pub(crate) mod async_compaction;
 pub(crate) mod file_audio;
 pub(crate) use file_audio::FileAudioDurations;
 
-mod approved_plan;
 pub(crate) mod capture_delivery;
 mod code_mode_warning;
 mod compaction_replacement;
@@ -389,11 +388,8 @@ use codex_otel::TelemetryAuthMode;
 use codex_protocol::ContextWindowId;
 use codex_protocol::ResponseItemId;
 use codex_protocol::approvals::ExecApprovalKind;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary as ReasoningSummaryConfig;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::OPENAI_STANDARD_FORM_INPUT_EXTENSION_ID;
@@ -439,8 +435,6 @@ use codex_tools::ToolName;
 use codex_user_input::LocalImagePreparation;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
-#[cfg(test)]
-use codex_utils_stream_parser::ProposedPlanSegment;
 
 /// Whether reported usage updates the installed context baseline or only spending.
 #[derive(Clone, Copy)]
@@ -978,71 +972,25 @@ impl Session {
                 .map(<[String]>::to_vec)
                 .unwrap_or_default()
         });
-        // TODO (aibrahim): Consolidate config.model and config.model_reasoning_effort into config.collaboration_mode
-        // to avoid extracting these fields separately and constructing CollaborationMode here.
-        let persisted_collaboration_mode = match &conversation_history {
-            InitialHistory::Resumed(resumed) => resumed
-                .history
-                .iter()
-                .rev()
-                .find_map(|item| match item {
-                    RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
-                        if event.thread_id == Some(resumed.conversation_id) =>
-                    {
-                        Some(&event.thread_settings.collaboration_mode)
-                    }
-                    _ => None,
-                })
-                .or_else(|| {
-                    resumed
-                        .history
-                        .iter()
-                        .rev()
-                        .find_map(|item| match item {
-                            RolloutItem::TurnContext(context) => {
-                                Some(context.collaboration_mode.as_ref())
-                            }
-                            _ => None,
-                        })
-                        .flatten()
-                }),
-            InitialHistory::New | InitialHistory::Cleared | InitialHistory::Forked(_) => None,
-        };
-        let collaboration_mode = CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model: model.clone(),
-                reasoning_effort: config.model_reasoning_effort.clone(),
-                developer_instructions: None,
-            },
-        };
-        let collaboration_mode = persisted_collaboration_mode.map_or(collaboration_mode, |saved| {
-            saved.with_updates(
-                Some(model.clone()),
-                Some(config.model_reasoning_effort.clone()),
-                /*developer_instructions*/ None,
-            )
-        });
-        let mut collaboration_mode = collaboration_mode;
+        let mut reasoning_effort = config.model_reasoning_effort.clone();
         if matches!(
             thread_source
                 .as_ref()
                 .and_then(crate::client::SideFork::from_source),
             Some(crate::client::SideFork::OneOff | crate::client::SideFork::Question)
         ) {
-            match collaboration_mode.settings.reasoning_effort.take() {
+            match reasoning_effort.take() {
                 Some(effort) => {
-                    collaboration_mode.settings.reasoning_effort =
+                    reasoning_effort =
                         Some(crate::client::downgrade_ultra_effort(&model_info, effort));
                 }
                 None if model_info.default_reasoning_level
                     == Some(codex_protocol::openai_models::ReasoningEffort::Ultra) =>
                 {
-                    collaboration_mode.settings.reasoning_effort =
-                        Some(crate::client::downgrade_ultra_effort(
-                            &model_info,
-                            codex_protocol::openai_models::ReasoningEffort::Ultra,
-                        ));
+                    reasoning_effort = Some(crate::client::downgrade_ultra_effort(
+                        &model_info,
+                        codex_protocol::openai_models::ReasoningEffort::Ultra,
+                    ));
                 }
                 None => {}
             }
@@ -1095,7 +1043,8 @@ impl Session {
             provider: provider_auth.model_provider(config.model_provider.clone()),
             step_settings: Arc::new(StepSettings {
                 request_country,
-                collaboration_mode,
+                model,
+                reasoning_effort,
                 reasoning_summary: config.model_reasoning_summary,
                 service_tier,
                 model_tiers: Arc::clone(&config.service_tiers),
@@ -1859,22 +1808,7 @@ impl Session {
 
     /// Render the request copy without changing instructions persisted or inherited by forks.
     pub(crate) async fn get_prompt_base_instructions(&self) -> BaseInstructions {
-        let config = self.get_config().await;
-        let instructions = self.get_base_instructions().await;
-        if !config.update_plan_enabled
-            && config.model_catalog.is_none()
-            && matches!(
-                instructions.provenance,
-                Some(BaseInstructionsProvenance::Model { .. })
-            )
-        {
-            BaseInstructions {
-                text: codex_prompts::without_update_plan_instructions(&instructions.text),
-                ..instructions
-            }
-        } else {
-            instructions
-        }
+        self.get_base_instructions().await
     }
 
     pub(super) async fn get_step_prompt_base_instructions(
@@ -2953,7 +2887,6 @@ impl Session {
             trace_id: turn_context.trace_id.clone(),
             started_at: turn_context.turn_timing_state.started_at_unix_secs().await,
             model_context_window: turn_context.model_context_window(),
-            collaboration_mode_kind: turn_context.mode(),
         };
         self.send_event(turn_context, EventMsg::TurnStarted(event))
             .await;
@@ -5549,15 +5482,6 @@ impl Session {
         self.features.clone()
     }
 
-    pub(crate) async fn collaboration_mode(&self) -> CollaborationMode {
-        let state = self.state.lock().await;
-        state
-            .session_configuration
-            .step_settings
-            .collaboration_mode
-            .clone()
-    }
-
     pub(crate) fn multi_agent_version(&self) -> Option<MultiAgentVersion> {
         self.multi_agent_version.get().copied()
     }
@@ -6415,7 +6339,7 @@ impl Session {
                 .await;
             if let Some(turn_state) = turn_state {
                 turn_state.lock().await.token_usage_by_model.record(
-                    settings.selected_collaboration_mode().model(),
+                    settings.selected_model(),
                     settings.telemetry(&turn_context.session_telemetry),
                     token_usage,
                 );

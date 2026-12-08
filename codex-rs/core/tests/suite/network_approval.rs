@@ -37,9 +37,6 @@ use codex_protocol::approvals::NetworkPolicyAmendment;
 use codex_protocol::approvals::NetworkPolicyRuleAction;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::NetworkPermissions;
 use codex_protocol::models::PermissionProfile;
@@ -985,16 +982,8 @@ async fn background_network_approval_uses_current_review_settings_and_original_e
                         current_cwd.abs(),
                         vec![local_request(current_cwd.abs())],
                     )),
-                    collaboration_mode: Some(CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: "guardian-parent-b".to_string(),
-                            reasoning_effort: Some(
-                                codex_protocol::openai_models::ReasoningEffort::Medium,
-                            ),
-                            developer_instructions: None,
-                        },
-                    }),
+                    model: Some("guardian-parent-b".to_string()),
+                    effort: Some(Some(codex_protocol::openai_models::ReasoningEffort::Medium)),
                     ..Default::default()
                 }),
             )
@@ -3594,14 +3583,8 @@ async fn submit_managed_network_turn(
                 approvals_reviewer: Some(approvals_reviewer),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(None),
                 ..Default::default()
             }),
         )

@@ -12,7 +12,6 @@ use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerResponse;
 use codex_plugin::PluginTelemetryMetadata;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
@@ -210,7 +209,6 @@ pub struct TurnResolvedConfigFact {
     pub guardian_v2_enabled: bool,
     pub multi_agent_version: codex_protocol::protocol::MultiAgentVersion,
     pub sandbox_network_access: bool,
-    pub collaboration_mode: ModeKind,
     pub personality: Option<Personality>,
     pub workspace_kind: Option<String>,
     pub is_first_turn: bool,

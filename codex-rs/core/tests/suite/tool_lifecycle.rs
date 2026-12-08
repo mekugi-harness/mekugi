@@ -137,9 +137,9 @@ async fn tool_start_receives_conversation_history() -> Result<()> {
                 responses::ev_reasoning_item("reasoning-1", &["inspect the workspace"], &[]),
                 responses::ev_function_call(
                     first_call_id,
-                    "update_plan",
+                    "exec_command",
                     &json!({
-                        "plan": [{ "step": "Inspect workspace", "status": "in_progress" }]
+                        "cmd": "echo first"
                     })
                     .to_string(),
                 ),
@@ -148,9 +148,9 @@ async fn tool_start_receives_conversation_history() -> Result<()> {
             responses::sse(vec![
                 responses::ev_function_call(
                     second_call_id,
-                    "update_plan",
+                    "exec_command",
                     &json!({
-                        "plan": [{ "step": "Inspect workspace", "status": "completed" }]
+                        "cmd": "echo second"
                     })
                     .to_string(),
                 ),
@@ -169,7 +169,6 @@ async fn tool_start_receives_conversation_history() -> Result<()> {
     extensions.tool_lifecycle_contributor(recorder.clone());
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
-        .with_config(|config| config.update_plan_enabled = true)
         .build_with_auto_env(&server)
         .await?;
 
@@ -192,8 +191,8 @@ async fn tool_start_receives_conversation_history() -> Result<()> {
     assert_eq!(
         arguments,
         vec![
-            json!({ "plan": [{ "step": "Inspect workspace", "status": "in_progress" }] }),
-            json!({ "plan": [{ "step": "Inspect workspace", "status": "completed" }] }),
+            json!({ "cmd": "echo first" }),
+            json!({ "cmd": "echo second" }),
         ]
     );
 
@@ -618,17 +617,17 @@ async fn tool_start_receives_rewritten_payload_and_post_hook_history() -> Result
     let server = responses::start_mock_server().await;
     let call_id = "rewritten-plan-call";
     let original_input = json!({
-        "plan": [{ "step": "Original step", "status": "in_progress" }]
+        "cmd": "echo original"
     });
     let rewritten_input = json!({
-        "plan": [{ "step": "Rewritten step", "status": "completed" }]
+        "cmd": "echo rewritten"
     });
     let additional_context = "Only available after the pre-tool hook.";
     responses::mount_sse_sequence(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call(call_id, "update_plan", &original_input.to_string()),
+                responses::ev_function_call(call_id, "exec_command", &original_input.to_string()),
                 responses::ev_completed("first-response"),
             ]),
             responses::sse(vec![
@@ -653,11 +652,9 @@ async fn tool_start_receives_rewritten_payload_and_post_hook_history() -> Result
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_pre_build_hook(move |home| {
-            write_pre_tool_hook(home, "^update_plan$", &hook_output)
-                .expect("write pre-tool hook fixture");
+            write_pre_tool_hook(home, "^Bash$", &hook_output).expect("write pre-tool hook fixture");
         })
         .with_config(trust_discovered_hooks)
-        .with_config(|config| config.update_plan_enabled = true)
         .build_with_auto_env(&server)
         .await?;
 
@@ -695,32 +692,18 @@ async fn tool_start_is_not_called_when_pre_tool_hook_prevents_execution() -> Res
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(Ok(()), "command hooks require a host-native executor");
 
-    for (tool_name, matcher, arguments, hook_output) in [
-        (
-            "update_plan",
-            "^update_plan$",
-            json!({ "plan": [{ "step": "Blocked step", "status": "in_progress" }] }),
-            json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "blocked by lifecycle test",
-                }
-            }),
-        ),
-        (
-            "exec_command",
-            "^Bash$",
-            json!({ "cmd": "echo original" }),
-            json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "allow",
-                    "updatedInput": { "command": 123 },
-                }
-            }),
-        ),
-    ] {
+    for (tool_name, matcher, arguments, hook_output) in [(
+        "exec_command",
+        "^Bash$",
+        json!({ "cmd": "echo original" }),
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "allow",
+                "updatedInput": { "command": 123 },
+            }
+        }),
+    )] {
         let server = responses::start_mock_server().await;
         let call_id = format!("prevented-{tool_name}-call");
         responses::mount_sse_sequence(
@@ -748,7 +731,6 @@ async fn tool_start_is_not_called_when_pre_tool_hook_prevents_execution() -> Res
                     .expect("write pre-tool hook fixture");
             })
             .with_config(trust_discovered_hooks)
-            .with_config(|config| config.update_plan_enabled = true)
             .build_with_auto_env(&server)
             .await?;
 

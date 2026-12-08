@@ -260,7 +260,6 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
         .with_provider_name("OpenAI")
         .with_provider_config("requires_openai_auth = true\nsupports_websockets = false")
         .with_root_config("approvals_reviewer = \"auto_review\"\nmodel_auto_compact_token_limit = 1000000")
-        .enable_feature(Feature::DefaultModeRequestUserInput)
         .enable_feature(Feature::GuardianApproval)
         .disable_feature(Feature::EnableRequestCompression)
         .disable_feature(Feature::TokenBudget)

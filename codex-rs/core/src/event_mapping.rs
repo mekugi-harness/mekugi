@@ -15,7 +15,6 @@ use codex_protocol::models::is_closing_media_label;
 use codex_protocol::models::is_opening_media_label;
 use codex_protocol::protocol::APPS_INSTRUCTIONS_OPEN_TAG;
 use codex_protocol::protocol::CATALOG_APPS_INSTRUCTIONS_OPEN_TAG;
-use codex_protocol::protocol::COLLABORATION_MODE_OPEN_TAG;
 use codex_protocol::protocol::CONTEXT_WINDOW_GUIDANCE_OPEN_TAG;
 use codex_protocol::protocol::CONTEXT_WINDOW_OPEN_TAG;
 use codex_protocol::protocol::ENVIRONMENTS_INSTRUCTIONS_OPEN_TAG;
@@ -41,7 +40,7 @@ const CONTEXTUAL_DEVELOPER_PREFIXES: &[&str] = &[
     "<persistent_mode>",
     APPS_INSTRUCTIONS_OPEN_TAG,
     CATALOG_APPS_INSTRUCTIONS_OPEN_TAG,
-    COLLABORATION_MODE_OPEN_TAG,
+    "<collaboration_mode>",
     "<multi_agent_role>",
     MULTI_AGENT_MODE_OPEN_TAG,
     ENVIRONMENTS_INSTRUCTIONS_OPEN_TAG,

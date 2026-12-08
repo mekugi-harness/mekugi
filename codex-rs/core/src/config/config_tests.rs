@@ -492,7 +492,6 @@ web_search = true
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: None,
-            update_plan: None,
         })
     );
 }
@@ -512,7 +511,6 @@ web_search = false
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: None,
-            update_plan: None,
         })
     );
 }
@@ -531,7 +529,6 @@ fn tools_experimental_request_user_input_defaults_to_enabled() {
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: true }),
-            update_plan: None,
         })
     );
 }
@@ -551,7 +548,6 @@ enabled = false
         Some(ToolsToml {
             web_search: None,
             experimental_request_user_input: Some(ExperimentalRequestUserInput { enabled: false }),
-            update_plan: None,
         })
     );
 }
@@ -566,7 +562,6 @@ async fn load_config_resolves_experimental_request_user_input_enabled() -> std::
                 experimental_request_user_input: Some(ExperimentalRequestUserInput {
                     enabled: false,
                 }),
-                update_plan: None,
             }),
             ..ConfigToml::default()
         },
@@ -634,30 +629,6 @@ async fn load_config_resolves_non_prefixed_mcp_tool_servers() -> std::io::Result
         assert_eq!(
             mcp_config.non_prefixed_mcp_tool_servers,
             expected_servers.unwrap_or_default()
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn load_config_resolves_update_plan_enabled() -> std::io::Result<()> {
-    let codex_home = tempdir()?;
-    for (config_toml, expected_enabled) in [
-        ("", false),
-        ("[tools.update_plan]", false),
-        ("[tools.update_plan]\nenabled = false", false),
-        ("[tools.update_plan]\nenabled = true", true),
-    ] {
-        let config = Config::load_from_base_config_with_overrides(
-            toml::from_str(config_toml).expect("TOML deserialization should succeed"),
-            ConfigOverrides::default(),
-            codex_home.abs(),
-        )
-        .await?;
-
-        assert_eq!(
-            config.update_plan_enabled, expected_enabled,
-            "{config_toml}"
         );
     }
     Ok(())
@@ -12974,9 +12945,7 @@ max_concurrent_threads_per_session = 17
     for wait_agent_enabled in [true, false] {
         let mut config = config.clone();
         config.wait_agent_enabled = wait_agent_enabled;
-        let usage_hints = resolve_usage_hints(
-            &config, messages, /*omit_update_plan_instructions*/ false,
-        );
+        let usage_hints = resolve_usage_hints(&config, messages);
         for hint in [usage_hints.root, usage_hints.subagent] {
             let hint = hint
                 .expect("default usage hints should be present")
@@ -12993,11 +12962,7 @@ max_concurrent_threads_per_session = 17
     let mut empty_messages = messages;
     empty_messages.root = ResolvedMessage::Catalog("");
     empty_messages.subagent = ResolvedMessage::Catalog("");
-    let usage_hints = resolve_usage_hints(
-        &config,
-        empty_messages,
-        /*omit_update_plan_instructions*/ false,
-    );
+    let usage_hints = resolve_usage_hints(&config, empty_messages);
     assert!(usage_hints.root.is_none() && usage_hints.subagent.is_none());
 }
 
@@ -13010,7 +12975,7 @@ fn multi_agent_v2_model_override_exposure_preserves_configured_usage_hints(
         r###"[features.multi_agent_v2]
 enabled = true
 root_agent_usage_hint_text = "## Plan tool\nRoot guidance."
-subagent_usage_hint_text = "## `update_plan`\nSubagent guidance."
+subagent_usage_hint_text = "## Subagent tool\nSubagent guidance."
 expose_spawn_agent_model_overrides = true
 "###,
     )
@@ -13025,14 +12990,12 @@ expose_spawn_agent_model_overrides = true
     );
     assert_eq!(
         config.subagent_usage_hint_text.as_deref(),
-        Some("## `update_plan`\nSubagent guidance.")
+        Some("## Subagent tool\nSubagent guidance.")
     );
     let mut messages = ResolvedModelMessages::bundled().multi_agent();
     messages.root = ResolvedMessage::Catalog("Catalog root base.");
     messages.subagent = ResolvedMessage::Catalog("Catalog subagent base.");
-    let usage_hints = resolve_usage_hints(
-        &config, messages, /*omit_update_plan_instructions*/ true,
-    );
+    let usage_hints = resolve_usage_hints(&config, messages);
     assert_eq!(
         (
             usage_hints.root.map(|hint| hint.body().expect_text()),
@@ -13040,7 +13003,7 @@ expose_spawn_agent_model_overrides = true
         ),
         (
             Some("## Plan tool\nRoot guidance.".to_string()),
-            Some("## `update_plan`\nSubagent guidance.".to_string()),
+            Some("## Subagent tool\nSubagent guidance.".to_string()),
         )
     );
 }
@@ -13055,9 +13018,7 @@ fn multi_agent_v2_disabled_native_tools_retain_default_roles() {
             messages.root = ResolvedMessage::Catalog("Catalog root base.");
             messages.subagent = ResolvedMessage::Catalog("Catalog subagent base.");
         }
-        let usage_hints = resolve_usage_hints(
-            &config, messages, /*omit_update_plan_instructions*/ false,
-        );
+        let usage_hints = resolve_usage_hints(&config, messages);
         assert!(usage_hints.root.is_some() && usage_hints.subagent.is_some());
     }
 }
@@ -13070,13 +13031,9 @@ fn multi_agent_v2_exposes_model_overrides_by_default() {
     let mut config = resolve_multi_agent_v2_config(&config_toml);
     assert!(config.expose_spawn_agent_model_overrides);
     let messages = ResolvedModelMessages::bundled().multi_agent();
-    let usage_hints = resolve_usage_hints(
-        &config, messages, /*omit_update_plan_instructions*/ false,
-    );
+    let usage_hints = resolve_usage_hints(&config, messages);
     config.expose_spawn_agent_model_overrides = false;
-    let usage_hints_without_model_overrides = resolve_usage_hints(
-        &config, messages, /*omit_update_plan_instructions*/ false,
-    );
+    let usage_hints_without_model_overrides = resolve_usage_hints(&config, messages);
 
     for (hint, hint_without_model_overrides) in [
         (usage_hints.root, usage_hints_without_model_overrides.root),
@@ -13192,11 +13149,7 @@ subagent_usage_hint_text = ""
     let mut messages = ResolvedModelMessages::bundled().multi_agent();
     messages.root = ResolvedMessage::Catalog("catalog root");
     messages.subagent = ResolvedMessage::Catalog("catalog subagent");
-    let usage_hints = resolve_usage_hints(
-        &config.multi_agent_v2,
-        messages,
-        /*omit_update_plan_instructions*/ false,
-    );
+    let usage_hints = resolve_usage_hints(&config.multi_agent_v2, messages);
     assert_eq!(
         (
             config.multi_agent_v2.root_agent_usage_hint_text.as_deref(),

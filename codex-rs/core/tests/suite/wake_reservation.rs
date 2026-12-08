@@ -28,7 +28,6 @@ use codex_models_manager::manager::ModelsManagerFuture;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::StaticModelsManager;
 use codex_protocol::AgentPath;
-use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelsResponse;
@@ -104,10 +103,6 @@ impl ModelsManager for GatedModelsManager {
 
     fn auth_manager(&self) -> Option<&AuthManager> {
         self.inner.auth_manager()
-    }
-
-    fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
-        self.inner.list_collaboration_modes()
     }
 
     fn refresh_if_new_etag(

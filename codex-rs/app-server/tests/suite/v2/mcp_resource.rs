@@ -1174,7 +1174,6 @@ async fn resume_reloads_config_when_saved_workspace_roots_change(
             "approval_policy": "never",
             "approvals_reviewer": "user",
             "permission_profile": PermissionProfile::read_only(),
-            "collaboration_mode": { "mode": "default", "settings": { "model": "gpt-5.4" } },
         },
     }))?;
     append_rollout_item_to_path(

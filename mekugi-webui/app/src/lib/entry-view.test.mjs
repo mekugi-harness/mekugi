@@ -1211,7 +1211,7 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   assert.doesNotMatch(dynHtml, /not-a-native-attachment/);
   assert.deepEqual(dynTool.images, ["data:image/png;base64,AA=="]);
 
-  // contextCompaction renders compaction divider, plan renders prose + copyable responseText,
+  // contextCompaction renders compaction divider,
   // and subAgentActivity renders the structured subagent traffic card.
   const compact = itemToEntry({ id: "cmp-1", type: "contextCompaction" }, 5, 1, "t1");
   const compactHtml = render(EntryView, {
@@ -1226,14 +1226,6 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   );
   assert.equal(reset.values[0].label, "Context reset");
   assert.equal(reset.values[0].body, undefined);
-
-  const plan = itemToEntry({ id: "pl-1", type: "plan", text: "1. Ship fix" }, 6, 1, "t1");
-  assert.equal(responseText(plan.kind, plan.text), "1. Ship fix");
-  const planHtml = render(EntryView, {
-    props: { entry: plan, at: "", stamp: "", owner: "/root" },
-  }).body;
-  assert.match(planHtml, /data-slot="message"/);
-  assert.match(planHtml, /Ship fix/);
 
   const sub = itemToEntry(
     {

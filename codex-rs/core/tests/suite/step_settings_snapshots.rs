@@ -56,10 +56,6 @@ async fn ordinary_settings_updates_keep_the_running_turn_snapshot() -> Result<()
         .with_config(|config| {
             // This regression exercises ordinary turn construction without
             // enabling the diagnostic active-settings path.
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .unwrap();
             config.features.enable(Feature::FastMode).unwrap();
             let template = bundled_models_response()
                 .unwrap()
@@ -112,11 +108,6 @@ async fn ordinary_settings_updates_keep_the_running_turn_snapshot() -> Result<()
     expected.reasoning_effort = Some(ReasoningEffort::High);
     expected.reasoning_summary = Some(ReasoningSummary::Detailed);
     expected.service_tier = Some(ServiceTier::Fast.request_value().to_string());
-    expected.collaboration_mode = expected.collaboration_mode.with_updates(
-        Some(expected.model.clone()),
-        Some(expected.reasoning_effort.clone()),
-        /*developer_instructions*/ None,
-    );
     assert_eq!(test.codex.thread_settings_snapshot().await, expected);
     test.codex
         .submit(Op::UserInputAnswer {

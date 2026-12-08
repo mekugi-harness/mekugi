@@ -64,8 +64,7 @@ The shared-daemon client does not add these interactive flags:
   `GET /daemon/status` on the private Unix control socket. `mekugi server {status,stop,restart}`
   manages the daemon under the startup lock; interactive startup auto-restarts stale idle managed
   daemons and surfaces a notice when busy or externally managed. Native runtime enforces
-  JavaScript-only execution and disables `features.sleep_tool`, Codex goals, and
-  collaboration-mode injection.
+  JavaScript-only execution and disables `features.sleep_tool` and Codex goals.
 - Native rollout tracing runs in a private session-scoped temp dir cleaned on exit.
 - Native shell guarding (`features.shell_guard`, enabled by default in interactive runs and forced
   off in headless runs via `-c features.shell_guard=false`) runs inside `mekugi-app-server` after

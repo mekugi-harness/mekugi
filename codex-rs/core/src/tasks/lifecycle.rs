@@ -25,7 +25,8 @@ impl Session {
         turn_context
             .extension_data
             .insert(turn_context.session_telemetry.clone());
-        let collaboration_mode = turn_context.collaboration_mode();
+        let model = &turn_context.model_info().slug;
+        let reasoning_effort = turn_context.reasoning_effort();
         for contributor in self.services.extensions.turn_lifecycle_contributors() {
             if contributor.turn_start_phase(&self.services.thread_extension_data) != phase {
                 continue;
@@ -33,7 +34,8 @@ impl Session {
             contributor
                 .on_turn_start(codex_extension_api::TurnStartInput {
                     turn_id: turn_context.sub_id.as_str(),
-                    collaboration_mode: &collaboration_mode,
+                    model,
+                    reasoning_effort,
                     token_usage_at_turn_start,
                     session_store: &self.services.session_extension_data,
                     thread_store: &self.services.thread_extension_data,

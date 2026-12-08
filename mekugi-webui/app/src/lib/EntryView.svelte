@@ -160,8 +160,7 @@
     entry.kind === "text" ||
       entry.kind === "final" ||
       entry.kind === "message" ||
-      entry.kind === "assistant" ||
-      entry.kind === "plan",
+      entry.kind === "assistant",
   );
   const edges: Record<string, string> = {
     final: "border-l-positive/55",

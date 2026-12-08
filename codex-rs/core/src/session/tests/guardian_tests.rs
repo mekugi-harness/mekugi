@@ -1129,8 +1129,7 @@ async fn compaction_initial_context_preserves_separate_guardian_developer_messag
     let (session, mut turn_context) = make_session_and_context().await;
     update_turn_settings_for_test(&mut turn_context, |settings| {
         update_selected_settings_for_test(settings, |selected| {
-            selected.collaboration_mode.settings.reasoning_effort =
-                Some(ReasoningEffortConfig::Persistent);
+            selected.reasoning_effort = Some(ReasoningEffortConfig::Persistent);
         });
     });
     let guardian_policy = "guardian policy".to_string();

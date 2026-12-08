@@ -116,14 +116,6 @@ fn thread_settings_snapshot(disabled_plugin_ids: Vec<String>) -> Result<ThreadSe
         "approvals_reviewer": "user",
         "permission_profile": codex_protocol::models::PermissionProfile::read_only(),
         "cwd": std::env::current_dir()?,
-        "collaboration_mode": {
-            "mode": "default",
-            "settings": {
-                "model": "gpt-5",
-                "reasoning_effort": null,
-                "developer_instructions": null
-            }
-        },
         "disabled_plugin_ids": disabled_plugin_ids
     }))?)
 }

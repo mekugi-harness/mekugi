@@ -14,10 +14,7 @@ use std::sync::OnceLock;
 use anyhow::Context;
 use anyhow::Result;
 use codex_exec_server::CreateDirectoryOptions;
-use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::EnvironmentVariablePattern;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -223,14 +220,8 @@ async fn submit_unified_exec_turn(
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -2990,14 +2981,8 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -3084,14 +3069,8 @@ async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -3685,14 +3664,8 @@ async fn unified_exec_runs_under_sandbox() -> Result<()> {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -3801,14 +3774,8 @@ async fn unified_exec_enforces_glob_deny_read_policy() -> Result<()> {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -3930,14 +3897,8 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
+                effort: Some(None),
                 ..Default::default()
             }),
         )

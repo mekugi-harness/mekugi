@@ -891,7 +891,6 @@ impl ThreadHistoryBuilder {
                 | codex_protocol::items::TurnItem::ExitedReviewMode(_)
         );
         let should_upsert = match item {
-            codex_protocol::items::TurnItem::Plan(plan) => !plan.text.is_empty(),
             codex_protocol::items::TurnItem::HookPrompt(_)
             | codex_protocol::items::TurnItem::FunctionCallOutput(_)
             | codex_protocol::items::TurnItem::CommandExecution(_)
@@ -2267,7 +2266,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             mode,
         );
@@ -2697,7 +2695,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -2765,7 +2762,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::ItemCompleted(ItemCompletedEvent {
                 content_token_count: None,
@@ -2851,7 +2847,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::ItemCompleted(ItemCompletedEvent {
                 content_token_count: None,
@@ -2957,7 +2952,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::ExecCommandBegin(ExecCommandBeginEvent {
                 call_id: "exec-1".to_string(),
@@ -3083,7 +3077,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::ItemStarted(ItemStartedEvent {
                 thread_id,
@@ -3204,7 +3197,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -3628,7 +3620,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -3698,7 +3689,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -3840,7 +3830,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::McpToolCallEnd(McpToolCallEndEvent {
                 turn_id: String::new(),
@@ -3926,7 +3915,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4012,7 +4000,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4123,7 +4110,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4229,7 +4215,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4341,7 +4326,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 message: "Find related incident discussions".into(),
@@ -4364,7 +4348,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 message: "Explain retry logic while that runs".into(),
@@ -4407,7 +4390,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4434,7 +4416,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4519,7 +4500,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4546,7 +4526,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4663,7 +4642,6 @@ mod tests {
             trace_id: None,
             started_at: Some(100),
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         }));
         builder.handle_event(&EventMsg::UserMessage(UserMessageEvent {
             message: "first".into(),
@@ -4735,7 +4713,6 @@ mod tests {
             trace_id: None,
             started_at: Some(100),
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         }));
         builder.handle_event(&EventMsg::UserMessage(UserMessageEvent {
             message: "hello".into(),
@@ -4797,7 +4774,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4867,7 +4843,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4938,7 +4913,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -4965,7 +4939,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5026,7 +4999,6 @@ mod tests {
                 trace_id: None,
                 started_at: Some(10),
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5043,7 +5015,6 @@ mod tests {
                 trace_id: None,
                 started_at: Some(30),
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5136,7 +5107,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5163,7 +5133,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5214,7 +5183,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::Compacted(Box::new(CompactedItem {
                 message: String::new(),
@@ -5501,7 +5469,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5568,7 +5535,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5631,7 +5597,6 @@ mod tests {
                 trace_id: None,
                 started_at: Some(10),
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
             EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5709,7 +5674,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,
@@ -5777,7 +5741,6 @@ mod tests {
             trace_id: None,
             started_at: None,
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         }));
         let changes =
             builder.handle_event_with_changes(&EventMsg::ItemCompleted(ItemCompletedEvent {
@@ -5841,7 +5804,6 @@ mod tests {
                     trace_id: None,
                     started_at: None,
                     model_context_window: None,
-                    collaboration_mode_kind: Default::default(),
                 })),
                 RolloutItem::EventMsg(spawn),
                 RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
@@ -5903,7 +5865,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::ResponseItem(
                 codex_protocol::models::ResponseItem::Message {
@@ -6065,7 +6026,6 @@ mod tests {
                 trace_id: None,
                 started_at: Some(10),
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
         ));
         assert_eq!(
@@ -6186,7 +6146,6 @@ mod tests {
                 trace_id: None,
                 started_at: Some(10),
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
                 root_turn_id: None,
@@ -6230,7 +6189,6 @@ mod tests {
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             })),
             RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,

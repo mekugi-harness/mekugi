@@ -1338,7 +1338,6 @@ mod tests {
                 active_permission_profile: None,
                 model: model.to_string(),
                 comp_hash: None,
-                collaboration_mode: None,
                 multi_agent_version: None,
                 realtime_active: None,
                 cyber_access_program: None,
@@ -1460,7 +1459,6 @@ mod tests {
                     trace_id: None,
                     started_at: None,
                     model_context_window: None,
-                    collaboration_mode_kind: Default::default(),
                 },
             ))])
             .await

@@ -10,7 +10,6 @@ use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_core::ConfigRefreshOutcome;
 use codex_core::TurnInputRequest;
-use codex_features::Feature;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::request_user_input::RequestUserInputAnswer;
@@ -127,10 +126,6 @@ async fn native_stop_hook_uses_plugin_policy_refreshed_during_turn(
         .with_home(home)
         .with_config(move |config| {
             config.bypass_hook_trust = true;
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .expect("enable request_user_input");
             config
                 .mcp_servers
                 .set(HashMap::from([(

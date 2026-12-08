@@ -53,9 +53,6 @@ use codex_mcp::codex_apps_mcp_server_config;
 use codex_models_manager::bundled_models_response;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
@@ -4498,31 +4495,6 @@ text(output.output);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_does_not_expose_update_plan_by_default() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn(
-        &server,
-        "inspect the available tools",
-        r#"
-text(JSON.stringify({
-  callable: typeof tools.update_plan === "function",
-  listed: ALL_TOOLS.some(({ name }) => name === "update_plan"),
-}));
-"#,
-    )
-    .await?;
-
-    let (output, _) = custom_tool_output_body_and_success(&second_mock.single_request(), "call-1");
-    assert_eq!(
-        serde_json::from_str::<Value>(&output)?,
-        serde_json::json!({ "callable": false, "listed": false })
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn legacy_patch_capability_does_not_expose_a_nested_tool() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
@@ -4553,38 +4525,6 @@ text({
         serde_json::json!({"listed": false, "callable": false, "rejected": true})
     );
     assert!(!test.workspace_path("unavailable.txt").exists());
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_update_plan_nested_tool_result_is_empty_object() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_config(
-        &server,
-        "use exec to run update_plan",
-        r#"
-const result = await tools.update_plan({
-  plan: [{ step: "Run update_plan from code mode", status: "in_progress" }],
-});
-text(JSON.stringify(result));
-"#,
-        |config| config.update_plan_enabled = true,
-    )
-    .await?;
-
-    let req = second_mock.single_request();
-    let (output, success) = custom_tool_output_body_and_success(&req, "call-1");
-    assert_ne!(
-        success,
-        Some(false),
-        "exec update_plan call failed unexpectedly: {output}"
-    );
-
-    let parsed: Value = serde_json::from_str(&output)?;
-    assert_eq!(parsed, serde_json::json!({}));
-
     Ok(())
 }
 
@@ -8666,14 +8606,7 @@ text(JSON.stringify({
                     approval_policy: Some(AskForApproval::Never),
                     sandbox_policy: Some(sandbox_policy),
                     permission_profile,
-                    collaboration_mode: Some(CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: test.session_configured.model.clone(),
-                            reasoning_effort: None,
-                            developer_instructions: None,
-                        },
-                    }),
+                    model: Some(test.session_configured.model.clone()),
                     ..Default::default()
                 }),
             )
@@ -9037,14 +8970,7 @@ text(
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
                 ..Default::default()
             }),
         )
@@ -9155,7 +9081,6 @@ async fn code_mode_excludes_configured_nested_tool_namespaces() -> Result<()> {
 
     let server = responses::start_mock_server().await;
     let mut builder = test_codex().with_config(|config| {
-        config.update_plan_enabled = true;
         let _ = config.features.enable(Feature::CodeMode);
         config.code_mode.excluded_tool_namespaces = vec!["excluded".to_string()];
     });
@@ -9197,8 +9122,8 @@ async fn code_mode_excludes_configured_nested_tool_namespaces() -> Result<()> {
 text(JSON.stringify({
   excludedType: typeof tools.excluded__lookup,
   excludedMetadata: ALL_TOOLS.some(({ name }) => name === "excluded__lookup"),
-  allowedType: typeof tools.update_plan,
-  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "update_plan"),
+  allowedType: typeof tools.exec_command,
+  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "exec_command"),
 }));
 "#,
             ),
@@ -9258,7 +9183,6 @@ async fn code_mode_omits_configured_mcp_server_tools() -> Result<()> {
             model.supports_search_tool = false;
         })
         .with_config(move |config| {
-            config.update_plan_enabled = true;
             let _ = config.features.enable(Feature::CodeMode);
             let mut servers = config.mcp_servers.get().clone();
             servers.insert(
@@ -9290,8 +9214,8 @@ async fn code_mode_omits_configured_mcp_server_tools() -> Result<()> {
 text(JSON.stringify({
   excludedType: typeof tools.mcp__rmcp__echo,
   excludedMetadata: ALL_TOOLS.some(({ name }) => name === "mcp__rmcp__echo"),
-  allowedType: typeof tools.update_plan,
-  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "update_plan"),
+  allowedType: typeof tools.exec_command,
+  allowedMetadata: ALL_TOOLS.some(({ name }) => name === "exec_command"),
 }));
 "#,
             ),

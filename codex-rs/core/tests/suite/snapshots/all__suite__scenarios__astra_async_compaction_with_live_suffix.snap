@@ -1,8 +1,8 @@
 ---
 source: core/tests/suite/scenarios.rs
-expression: "context_snapshot::format_context_snapshot(\"Astra compacts a completed launch-notes turn in the background. The user switches to Plan mode and the host changes which budget reminder opts out of full context. Adoption keeps the live suffix and refreshes both reminders after the tool output.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
+expression: "context_snapshot::format_context_snapshot(\"Astra compacts a completed launch-notes turn in the background. The host changes which budget reminder opts out of full context. Adoption keeps the live suffix and refreshes both reminders after the tool output.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
-Scenario: Astra compacts a completed launch-notes turn in the background. The user switches to Plan mode and the host changes which budget reminder opts out of full context. Adoption keeps the live suffix and refreshes both reminders after the tool output.
+Scenario: Astra compacts a completed launch-notes turn in the background. The host changes which budget reminder opts out of full context. Adoption keeps the live suffix and refreshes both reminders after the tool output.
 
 ## Window 1
 -- request 1 (request) --
@@ -78,7 +78,6 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 09:message/assistant:
     I drafted the launch notes.
 10:message/developer[3]:
-    [01] <COLLABORATION_MODE>
     [02] cutoff_budget: 350 tokens remain.
     [03] install_budget: 350 tokens remain.
 11:message/user:
@@ -116,7 +115,6 @@ Scenario: Astra compacts a completed launch-notes turn in the background. The us
 07:message/user:
     <ENVIRONMENT_CONTEXT>
 08:message/developer[3]:
-    [01] <COLLABORATION_MODE>
     [02] cutoff_budget: 350 tokens remain.
     [03] install_budget: 350 tokens remain.
 09:message/user:

@@ -1308,10 +1308,6 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
             config.workspace_roots = vec![config.cwd.clone()];
             config
                 .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .expect("enable request_user_input");
-            config
-                .features
                 .enable(Feature::PerEnvironmentContext)
                 .expect("enable per-environment context");
         })
@@ -3279,7 +3275,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
             sse(vec![
                 ev_custom_tool_call(
                     "selected", "exec",
-                    r#"await tools.update_plan({plan:[{step:"Inspect",status:"in_progress"}]}); text("selected-" + "x".repeat(640) + "-end");"#,
+                    r#"await tools.exec_command({cmd:"true"}); text("selected-" + "x".repeat(640) + "-end");"#,
                 ),
                 ev_completed("lookup"),
             ]),
@@ -3341,7 +3337,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
 sync_elastic_budgeting = true
 {}
 [features.guardianv2.sync_elastic_sections.transcript_selected_exec_results]
-nested_tool_names = ["update_plan"]
+nested_tool_names = ["exec_command"]
 min_total_section_tokens = {SELECTED_EXEC_TOKENS}
 max_section_entry_tokens = {SELECTED_EXEC_TOKENS}
 max_total_section_tokens = {SELECTED_EXEC_TOKENS}
@@ -3360,7 +3356,6 @@ max_total_section_tokens = {SELECTED_EXEC_TOKENS}
                 .features
                 .enable(Feature::ExecutedToolCallMetadata)
                 .unwrap();
-            config.update_plan_enabled = true;
             config
                 .features
                 .enable(Feature::GuardianReuseParentCompaction)
@@ -4078,9 +4073,6 @@ enum LiveSuffix {
 async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
     suffix: LiveSuffix,
 ) -> Result<()> {
-    use codex_protocol::config_types::CollaborationMode;
-    use codex_protocol::config_types::ModeKind;
-    use codex_protocol::config_types::Settings;
     use codex_protocol::protocol::ThreadSettingsOverrides;
     use core_test_support::responses::ev_completed_with_tokens;
 
@@ -4229,16 +4221,8 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
     };
     test.codex
         .start_or_steer_turn(next_input.with_thread_settings(ThreadSettingsOverrides {
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Plan,
-                settings: Settings {
-                    model: "gpt-6-astra".to_string(),
-                    reasoning_effort: None,
-                    developer_instructions: Some(
-                        "Plan Mode: prepare a plan before making changes.".to_string(),
-                    ),
-                },
-            }),
+            model: Some("gpt-6-astra".to_string()),
+            effort: Some(None),
             ..Default::default()
         }))
         .await?;
@@ -4312,7 +4296,7 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
         .items;
     assert!(history.windows(2).any(|items| matches!(items,
         [RolloutItem::Compacted(_), RolloutItem::WorldState(baseline)]
-        if baseline.full && baseline.state["collaboration_mode"]["mode"] == "plan"
+        if baseline.full
             && !baseline.state.contains_key("cutoff_budget")
             && !baseline.state.contains_key("install_budget")
     )));
@@ -4330,17 +4314,14 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
     let permissions = position("<permissions instructions>");
     let draft = position("Draft the launch notes.");
     let compaction = position("ASYNC_LAUNCH_CHECKPOINT");
-    let plan = position("Plan Mode");
     if matches!(suffix, LiveSuffix::User) {
         let user = position("Check who can finish the notes.");
-        assert!(
-            draft < compaction && compaction < permissions && permissions < plan && plan < user
-        );
+        assert!(draft < compaction && compaction < permissions && permissions < user);
         let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
         insta::assert_snapshot!(
             "astra_async_compaction_with_live_suffix",
             context_snapshot::format_context_snapshot(
-                "Astra compacts a completed launch-notes turn in the background. The user switches to Plan mode and the host changes which budget reminder opts out of full context. Adoption keeps the live suffix and refreshes both reminders after the tool output.",
+                "Astra compacts a completed launch-notes turn in the background. The host changes which budget reminder opts out of full context. Adoption keeps the live suffix and refreshes both reminders after the tool output.",
                 &entries,
                 &ContextSnapshotOptions::default().rewrite_known_segments(),
             )
@@ -4351,11 +4332,9 @@ async fn astra_async_compaction_keeps_work_added_after_its_snapshot(
             suffix,
             LiveSuffix::RetainedTool | LiveSuffix::OverBudgetRetainedTool
         ) {
-            assert!(
-                draft < compaction && compaction < permissions && permissions < plan && plan < tool
-            );
+            assert!(draft < compaction && compaction < permissions && permissions < tool);
         } else {
-            assert!(permissions < draft && draft < compaction && compaction < plan && plan < tool);
+            assert!(permissions < draft && draft < compaction && compaction < tool);
         }
         let assistant = position("I will check who is available.");
         let call = input

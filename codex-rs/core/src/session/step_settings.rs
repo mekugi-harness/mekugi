@@ -10,7 +10,6 @@ use codex_models_manager::manager::ModelsManager;
 use codex_otel::SessionTelemetry;
 use codex_protocol::RequestCountry;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
@@ -27,7 +26,8 @@ use std::sync::Arc;
 pub(crate) struct StepSettings {
     /// Trusted host country captured for requests issued with these settings.
     pub(crate) request_country: RequestCountry,
-    pub(crate) collaboration_mode: CollaborationMode,
+    pub(crate) model: String,
+    pub(crate) reasoning_effort: Option<ReasoningEffort>,
     /// `None` follows the pinned model's default.
     pub(crate) reasoning_summary: Option<ReasoningSummary>,
     /// Normalized requested tier; resolution filters it against the pinned model.
@@ -86,11 +86,7 @@ impl ResolvedStepSettings {
     }
 
     pub(crate) fn reasoning_effort(&self) -> Option<&ReasoningEffort> {
-        self.selected
-            .collaboration_mode
-            .settings
-            .reasoning_effort
-            .as_ref()
+        self.selected.reasoning_effort.as_ref()
     }
 
     pub(crate) fn effective_reasoning_effort(&self) -> Option<ReasoningEffort> {
@@ -99,10 +95,8 @@ impl ResolvedStepSettings {
             .cloned()
     }
 
-    pub(crate) fn effective_collaboration_mode(&self) -> CollaborationMode {
-        let mut collaboration_mode = self.selected.collaboration_mode.clone();
-        collaboration_mode.settings.model = self.model_info.slug.clone();
-        collaboration_mode
+    pub(super) fn selected_model(&self) -> &str {
+        &self.selected.model
     }
 
     pub(crate) fn approval_policy(&self) -> AskForApproval {
@@ -116,10 +110,6 @@ impl ResolvedStepSettings {
     /// Retained inputs for constructing a snapshot against different model metadata.
     pub(super) fn selected(&self) -> &StepSettings {
         &self.selected
-    }
-
-    pub(super) fn selected_collaboration_mode(&self) -> &CollaborationMode {
-        &self.selected.collaboration_mode
     }
 
     pub(crate) fn personality(&self) -> Option<Personality> {
@@ -141,12 +131,11 @@ impl ResolvedStepSettings {
         features: &Features,
     ) -> ConstraintResult<Self> {
         let selected = self.selected.apply(update, constraints)?;
-        let model_info =
-            if selected.collaboration_mode.model() == self.selected.collaboration_mode.model() {
-                Arc::clone(&self.model_info)
-            } else {
-                Arc::new(selected.resolve_model_info(models_manager, overrides).await)
-            };
+        let model_info = if selected.model == self.selected.model {
+            Arc::clone(&self.model_info)
+        } else {
+            Arc::new(selected.resolve_model_info(models_manager, overrides).await)
+        };
         let mut next = Self::new(Arc::new(selected), model_info, features);
         next.mcp_approvals_reviewer_override = update
             .approvals_reviewer
@@ -175,10 +164,8 @@ impl ResolvedStepSettings {
     }
 
     pub(super) fn telemetry(&self, base: &SessionTelemetry) -> SessionTelemetry {
-        base.clone().with_model(
-            self.selected.collaboration_mode.model(),
-            &self.model_info.slug,
-        )
+        base.clone()
+            .with_model(&self.selected.model, &self.model_info.slug)
     }
 }
 
@@ -231,8 +218,6 @@ pub(crate) struct StepSettingsUpdate {
     pub(crate) request_country: Option<RequestCountry>,
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<Option<ReasoningEffort>>,
-    /// A complete collaboration mode takes precedence over model and effort edits.
-    pub(crate) collaboration_mode: Option<CollaborationMode>,
     pub(crate) reasoning_summary: Option<ReasoningSummary>,
     pub(crate) service_tier: Option<Option<String>>,
     pub(crate) service_tier_choices: Option<Arc<BTreeMap<String, String>>>,
@@ -262,9 +247,7 @@ impl StepSettings {
         overrides: &ModelInfoOverrides,
     ) -> CatalogModel {
         let config = overrides.models_manager_config(self.personality);
-        models_manager
-            .get_model_info(self.collaboration_mode.model(), &config)
-            .await
+        models_manager.get_model_info(&self.model, &config).await
     }
 
     /// Applies edits and validates the result against the supplied constraints.
@@ -278,20 +261,19 @@ impl StepSettings {
         if let Some(request_country) = &update.request_country {
             next.request_country.clone_from(request_country);
         }
-        next.collaboration_mode = update.collaboration_mode.clone().unwrap_or_else(|| {
-            self.collaboration_mode.with_updates(
-                update.model.clone(),
-                update.effort.clone(),
-                /*developer_instructions*/ None,
-            )
-        });
+        if let Some(model) = &update.model {
+            next.model.clone_from(model);
+        }
+        if let Some(effort) = &update.effort {
+            next.reasoning_effort.clone_from(effort);
+        }
         if let Some(summary) = update.reasoning_summary {
             next.reasoning_summary = Some(summary);
         }
         if let Some(choices) = &update.service_tier_choices {
             next.service_tier_choices = Arc::clone(choices);
         }
-        let model = next.collaboration_mode.model();
+        let model = next.model.as_str();
         if let Some(service_tier) = update.service_tier.clone() {
             // TODO(aibrahim): Remove once v2 clients no longer send the legacy
             // "fast" service tier value.
@@ -304,8 +286,7 @@ impl StepSettings {
             };
             Arc::make_mut(&mut next.service_tier_choices).insert(model.to_owned(), tier.clone());
             next.service_tier = Some(tier);
-        } else if self.collaboration_mode.model() != model || update.service_tier_choices.is_some()
-        {
+        } else if self.model != model || update.service_tier_choices.is_some() {
             next.service_tier = next
                 .service_tier_choices
                 .get(model)
@@ -327,10 +308,10 @@ impl StepSettings {
             next.approvals_reviewer = approvals_reviewer;
         }
         if !constraints.trusted_guardian_reviewer
-            && self.collaboration_mode.model() != next.collaboration_mode.model()
+            && self.model != next.model
             && constraints
                 .requirements
-                .auto_review_required_for_model(next.collaboration_mode.model())
+                .auto_review_required_for_model(&next.model)
             && update.approvals_reviewer.is_none()
         {
             constraints
@@ -352,7 +333,7 @@ impl StepSettings {
             return Ok(());
         }
 
-        let model = self.collaboration_mode.model();
+        let model = self.model.as_str();
         if !constraints
             .requirements
             .auto_review_required_for_model(model)

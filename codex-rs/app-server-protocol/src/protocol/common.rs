@@ -1044,12 +1044,6 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadInjectItemsResponse,
     },
-    #[experimental("thread/prepareApprovedPlan")]
-    ThreadPrepareApprovedPlan => "thread/prepareApprovedPlan" {
-        params: v2::ThreadPrepareApprovedPlanParams,
-        serialization: thread_id(params.thread_id),
-        response: v2::ThreadPrepareApprovedPlanResponse,
-    },
     SkillsList => "skills/list" {
         params: v2::SkillsListParams,
         serialization: global_shared_read("config"),
@@ -1388,13 +1382,6 @@ client_request_definitions! {
         params: v2::RemoteControlClientsRevokeParams,
         serialization: global("remote-control-clients"),
         response: v2::RemoteControlClientsRevokeResponse,
-    },
-    #[experimental("collaborationMode/list")]
-    /// Lists collaboration mode presets.
-    CollaborationModeList => "collaborationMode/list" {
-        params: v2::CollaborationModeListParams,
-        serialization: None,
-        response: v2::CollaborationModeListResponse,
     },
     #[experimental("mock/experimentalMethod")]
     /// Test-only method used to validate experimental gating.
@@ -2217,7 +2204,6 @@ server_notification_definitions! {
     TurnCompleted => "turn/completed" (v2::TurnCompletedNotification),
     HookCompleted => "hook/completed" (v2::HookCompletedNotification),
     TurnDiffUpdated => "turn/diff/updated" (v2::TurnDiffUpdatedNotification),
-    TurnPlanUpdated => "turn/plan/updated" (v2::TurnPlanUpdatedNotification),
     ItemStarted => "item/started" (v2::ItemStartedNotification),
     ItemGuardianApprovalReviewStarted => "item/autoApprovalReview/started" (v2::ItemGuardianApprovalReviewStartedNotification),
     ItemGuardianApprovalReviewCompleted => "item/autoApprovalReview/completed" (v2::ItemGuardianApprovalReviewCompletedNotification),
@@ -2235,8 +2221,6 @@ server_notification_definitions! {
     AgentMessageDelta => "item/agentMessage/delta" (v2::AgentMessageDeltaNotification),
     #[experimental("item/codeMode/inputDelta")]
     CodeModeInputDelta => "item/codeMode/inputDelta" (v2::CodeModeInputDeltaNotification),
-    /// EXPERIMENTAL - proposed plan streaming deltas for plan items.
-    PlanDelta => "item/plan/delta" (v2::PlanDeltaNotification),
     /// Stream base64-encoded stdout/stderr chunks for a running `command/exec` session.
     CommandExecOutputDelta => "command/exec/outputDelta" (v2::CommandExecOutputDeltaNotification),
     /// Stream base64-encoded stdout/stderr chunks for a running `process/spawn` session.
@@ -3985,23 +3969,6 @@ mod tests {
     }
 
     #[test]
-    fn serialize_list_collaboration_modes() -> Result<()> {
-        let request = ClientRequest::CollaborationModeList {
-            request_id: RequestId::Integer(7),
-            params: v2::CollaborationModeListParams::default(),
-        };
-        assert_eq!(
-            json!({
-                "method": "collaborationMode/list",
-                "id": 7,
-                "params": {}
-            }),
-            serde_json::to_value(&request)?,
-        );
-        Ok(())
-    }
-
-    #[test]
     fn serialize_list_apps() -> Result<()> {
         let request = ClientRequest::AppsList {
             request_id: RequestId::Integer(8),
@@ -4787,14 +4754,6 @@ mod tests {
                     service_tier: None,
                     effort: None,
                     summary: None,
-                    collaboration_mode: codex_protocol::config_types::CollaborationMode {
-                        mode: codex_protocol::config_types::ModeKind::Default,
-                        settings: codex_protocol::config_types::Settings {
-                            model: "gpt-5.4".to_string(),
-                            reasoning_effort: None,
-                            developer_instructions: None,
-                        },
-                    },
                     multi_agent_mode: Default::default(),
                     personality: None,
                 },

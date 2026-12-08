@@ -339,12 +339,6 @@ export function itemToEntry(
         ],
       };
     }
-    case "plan":
-      return {
-        ...base,
-        kind: "plan",
-        text: item.text,
-      };
     case "reasoning": {
       const sections = (item.summary ?? []).map((part) => part.trim()).filter(Boolean);
       const values: Value[] = sections.map((body, index) => {
@@ -2641,14 +2635,6 @@ export class Stream {
         this.#appendItemDelta(notification.params.turnId, notification.params.itemId, (item) => {
           if (item.type === "agentMessage")
             return { ...item, text: item.text + notification.params.delta };
-          return item;
-        });
-        break;
-      }
-      case "item/plan/delta": {
-        if (notification.params.threadId !== id) return;
-        this.#appendItemDelta(notification.params.turnId, notification.params.itemId, (item) => {
-          if (item.type === "plan") return { ...item, text: item.text + notification.params.delta };
           return item;
         });
         break;

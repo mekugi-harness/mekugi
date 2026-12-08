@@ -404,15 +404,19 @@ async fn guardian_history_uses_deltas_between_eviction_batches(
                     .expect("exercise legacy transcript retention without checkpoint reuse");
             }
 
-            config.update_plan_enabled = true;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+        })
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
         })
         .build_with_auto_env(&server)
         .await?;
     let plan = r#"{"plan":[{"step":"inspect the repository","status":"completed"}]}"#;
     let mut inspection: Vec<_> = (0..155)
-        .map(|index| ev_function_call(&format!("initial-{index}"), "update_plan", plan))
+        .map(|index| ev_function_call(&format!("initial-{index}"), "test_sync_tool", plan))
         .collect();
     inspection.push(ev_completed("inspection"));
     mount_sse_sequence(
@@ -443,7 +447,7 @@ async fn guardian_history_uses_deltas_between_eviction_batches(
             // recent encrypted reply within the transcript's recent-entry limit.
             // Full fallback must not admit that reply twice.
             let mut traffic: Vec<_> = (0..10)
-                .map(|index| ev_function_call(&format!("later-{index}"), "update_plan", plan))
+                .map(|index| ev_function_call(&format!("later-{index}"), "test_sync_tool", plan))
                 .collect();
             traffic.push(ev_completed("more-inspection"));
             responses.push(sse(traffic));
@@ -573,13 +577,13 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
     );
     let server = start_mock_server().await;
     let test = test_codex()
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        })
         .with_config(|config| {
             config.features.enable(Feature::TokenBudget).unwrap();
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .unwrap();
-            config.update_plan_enabled = true;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
         })
@@ -588,7 +592,7 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
     // Enough real tool traffic to evict earlier tools when retention starts.
     let plan = r#"{"plan":[{"step":"verify repository visibility","status":"completed"}]}"#;
     let mut inspection: Vec<_> = (0..130)
-        .map(|index| ev_function_call(&format!("inspect-{index}"), "update_plan", plan))
+        .map(|index| ev_function_call(&format!("inspect-{index}"), "test_sync_tool", plan))
         .collect();
     inspection.push(ev_completed("inspection"));
     mount_sse_sequence(
@@ -596,7 +600,7 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
         vec![
             sse(inspection),
             sse(vec![
-                ev_function_call("inspect-latest", "update_plan", plan),
+                ev_function_call("inspect-latest", "test_sync_tool", plan),
                 ev_function_call(
                     "confirm-publish",
                     "request_user_input",
@@ -733,8 +737,8 @@ async fn guardian_answers_survive_compaction_and_eviction() -> Result<()> {
             .find(text)
             .unwrap_or_else(|| panic!("missing {text}: {transcript}"))
     });
-    assert!(!transcript.contains("tool update_plan call"));
-    assert!(!transcript.contains("tool update_plan result"));
+    assert!(!transcript.contains("tool test_sync_tool call"));
+    assert!(!transcript.contains("tool test_sync_tool result"));
     let mut ordered = positions;
     ordered.sort();
     assert_eq!(positions, ordered);

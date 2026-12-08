@@ -61,7 +61,6 @@ pub enum TurnItem {
     FunctionCallOutput(FunctionCallOutputItem),
     HookPrompt(HookPromptItem),
     AgentMessage(AgentMessageItem),
-    Plan(PlanItem),
     Reasoning(ReasoningItem),
     CommandExecution(CommandExecutionItem),
     DynamicToolCall(DynamicToolCallItem),
@@ -235,12 +234,6 @@ pub struct EnteredReviewModeItem {
 pub struct ExitedReviewModeItem {
     pub id: String,
     pub review_output: Option<ReviewOutputEvent>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
-pub struct PlanItem {
-    pub id: String,
-    pub text: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
@@ -938,7 +931,6 @@ impl TurnItem {
             TurnItem::FunctionCallOutput(item) => item.id.clone(),
             TurnItem::HookPrompt(item) => item.id.clone(),
             TurnItem::AgentMessage(item) => item.id.clone(),
-            TurnItem::Plan(item) => item.id.clone(),
             TurnItem::Reasoning(item) => item.id.clone(),
             TurnItem::CommandExecution(item) => item.id.clone(),
             TurnItem::DynamicToolCall(item) => item.id.clone(),

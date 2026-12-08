@@ -82,17 +82,8 @@ fn request_user_input_rejects_authored_ids_and_host_only_fields() {
 }
 
 #[test]
-fn request_user_input_unavailable_message_and_description() {
-    assert_eq!(
-        request_user_input_unavailable_message(ModeKind::Plan, &[ModeKind::Plan]),
-        None
-    );
-    assert_eq!(
-        request_user_input_unavailable_message(ModeKind::Default, &[ModeKind::Plan]),
-        Some("request_user_input is unavailable in Default mode".into())
-    );
-    let description = request_user_input_tool_description(&[ModeKind::Default, ModeKind::Plan]);
-    assert!(description.contains("Default or Plan mode"));
+fn request_user_input_description_includes_recommendation_guidance() {
+    let description = request_user_input_tool_description();
     assert!(description.contains("recommended: true"));
     assert!(!description.contains("(Recommended)"));
 }

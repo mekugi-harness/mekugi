@@ -131,9 +131,12 @@ pub(super) async fn prediction_fork_requests() -> anyhow::Result<Vec<ResponsesRe
         )
         .await?;
     child.thread.restore_thread_settings(settings).await?;
+    let child_snapshot = child.thread.config_snapshot().await;
+    let parent_snapshot = parent.config_snapshot().await;
+    assert_eq!(child_snapshot.model, parent_snapshot.model);
     assert_eq!(
-        child.thread.config_snapshot().await.collaboration_mode,
-        parent.config_snapshot().await.collaboration_mode,
+        child_snapshot.reasoning_effort,
+        parent_snapshot.reasoning_effort,
     );
     for thread in [child.thread, parent] {
         test.codex = thread;

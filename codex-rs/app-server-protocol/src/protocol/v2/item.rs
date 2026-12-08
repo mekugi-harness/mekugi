@@ -455,14 +455,6 @@ pub enum ThreadItemPayload {
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
-    /// EXPERIMENTAL - proposed plan item content. The completed plan item is
-    /// authoritative and may not match the concatenation of `PlanDelta` text.
-    Plan {
-        id: String,
-        text: String,
-    },
-    #[serde(rename_all = "camelCase")]
-    #[ts(rename_all = "camelCase")]
     Reasoning {
         id: String,
         #[serde(default)]
@@ -693,7 +685,6 @@ impl ThreadItemPayload {
             | Self::HookPrompt { id, .. }
             | Self::AgentMessage { id, .. }
             | Self::FunctionCallOutput { id, .. }
-            | Self::Plan { id, .. }
             | Self::Reasoning { id, .. }
             | Self::CommandExecution { id, .. }
             | Self::FileChange { id, .. }
@@ -1156,10 +1147,6 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 name: output.name,
                 namespace: output.namespace,
                 output: output.output,
-            },
-            CoreTurnItem::Plan(plan) => Self::Plan {
-                id: plan.id,
-                text: plan.text,
             },
             CoreTurnItem::Reasoning(reasoning) => Self::Reasoning {
                 id: reasoning.id,
@@ -1744,18 +1731,6 @@ pub struct CodeModeInputDeltaNotification {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct AgentMessageDeltaNotification {
-    pub thread_id: String,
-    pub turn_id: String,
-    pub item_id: String,
-    pub delta: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-/// EXPERIMENTAL - proposed plan streaming deltas for plan items. Clients should
-/// not assume concatenated deltas match the completed plan item content.
-pub struct PlanDeltaNotification {
     pub thread_id: String,
     pub turn_id: String,
     pub item_id: String,

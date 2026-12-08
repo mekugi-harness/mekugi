@@ -83,7 +83,6 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::TurnCompleted(_)
         | ServerNotification::HookCompleted(_)
         | ServerNotification::TurnDiffUpdated(_)
-        | ServerNotification::TurnPlanUpdated(_)
         | ServerNotification::ItemGuardianApprovalReviewStarted(_)
         | ServerNotification::ItemGuardianApprovalReviewCompleted(_)
         | ServerNotification::StrictReviewRequired(_)
@@ -92,7 +91,6 @@ pub(crate) fn without_notification_media(notification: ServerNotification) -> Se
         | ServerNotification::ThreadChangesUpdated(_)
         | ServerNotification::ThreadSkillsUpdated(_)
         | ServerNotification::AgentMessageDelta(_)
-        | ServerNotification::PlanDelta(_)
         | ServerNotification::CommandExecOutputDelta(_)
         | ServerNotification::ProcessOutputDelta(_)
         | ServerNotification::ProcessExited(_)
@@ -207,7 +205,6 @@ fn without_thread_item_media(mut item: ThreadItemPayload) -> ThreadItemPayload {
         }
         ThreadItemPayload::HookPrompt { .. }
         | ThreadItemPayload::AgentMessage { .. }
-        | ThreadItemPayload::Plan { .. }
         | ThreadItemPayload::Reasoning { .. }
         | ThreadItemPayload::FunctionCallOutput {
             output: FunctionCallOutputBody::Text(_),

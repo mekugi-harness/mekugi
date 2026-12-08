@@ -620,7 +620,6 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
                 .features
                 .disable(Feature::McpConnectionSharing)
                 .expect("use a cacheable legacy catalog");
-            config.update_plan_enabled = true;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
             config
                 .permissions
@@ -755,11 +754,7 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
         &responses_server,
         responses::sse(vec![
             responses::ev_response_created("unused"),
-            responses::ev_function_call(
-                "unused-plan",
-                "update_plan",
-                r#"{"plan":[{"step":"Work without MCP tools","status":"in_progress"}]}"#,
-            ),
+            responses::ev_function_call("unused-plan", "exec_command", r#"{"cmd":"true"}"#),
             responses::ev_completed("unused"),
         ]),
     )
@@ -825,8 +820,8 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
             ),
             responses::ev_function_call(
                 "cached-unrelated-plan",
-                "update_plan",
-                r#"{"plan":[{"step":"Continue while MCP starts","status":"in_progress"}]}"#,
+                "exec_command",
+                r#"{"cmd":"true"}"#,
             ),
             responses::ev_completed("cached-call"),
         ]),
@@ -851,7 +846,7 @@ pub(super) async fn cached_stdio_first_use_scenario() -> anyhow::Result<Vec<Valu
         let mut saw_starting = false;
         let mut saw_ready = false;
         let end = wait_for_event(&second_for_turn, |event| {
-            if matches!(event, EventMsg::PlanUpdate(_))
+            if matches!(event, EventMsg::ExecCommandEnd(_))
                 && let Some(sender) = unrelated_finished_tx.take()
             {
                 let _ = sender.send(());

@@ -90,7 +90,6 @@ fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<String
             }
         }
         Item::AgentMessage { .. } => "Writing",
-        Item::Plan { .. } => "Planning",
         Item::Reasoning { .. } => "Thinking",
         Item::CommandExecution { display, .. } => return Some(command_action(display.as_ref())),
         Item::FileChange { .. } => "Editing files",

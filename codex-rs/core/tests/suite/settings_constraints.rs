@@ -367,11 +367,6 @@ async fn protected_model_settings_use_the_proposed_permissions(
 
     let expected = ThreadSettingsSnapshot {
         model: PROTECTED_MODEL.to_string(),
-        collaboration_mode: initial.collaboration_mode.with_updates(
-            Some(PROTECTED_MODEL.to_string()),
-            /*effort*/ None,
-            /*developer_instructions*/ None,
-        ),
         approvals_reviewer: ApprovalsReviewer::AutoReview,
         permission_profile: PermissionProfile::read_only(),
         active_permission_profile: None,

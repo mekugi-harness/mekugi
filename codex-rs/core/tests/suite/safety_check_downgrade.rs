@@ -1,8 +1,5 @@
 use anyhow::Result;
 use codex_core::TurnInputRequest;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
@@ -53,14 +50,8 @@ fn disabled_text_turn(test: &TestCodex, text: &str) -> TurnInputRequest {
         approval_policy: Some(AskForApproval::Never),
         sandbox_policy: Some(sandbox_policy),
         permission_profile,
-        collaboration_mode: Some(CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model: test.session_configured.model.clone(),
-                reasoning_effort: test.config.model_reasoning_effort.clone(),
-                developer_instructions: None,
-            },
-        }),
+        model: Some(test.session_configured.model.clone()),
+        effort: Some(test.config.model_reasoning_effort.clone()),
         ..Default::default()
     })
 }

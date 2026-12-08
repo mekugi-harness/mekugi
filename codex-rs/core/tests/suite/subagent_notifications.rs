@@ -1296,11 +1296,7 @@ async fn grandchild_full_fork_preserves_context_baseline(
             },
             sse(vec![
                 ev_response_created("baseline-prelude"),
-                ev_function_call(
-                    PRELUDE_CALL,
-                    "update_plan",
-                    r#"{"plan":[{"step":"Check inherited context","status":"in_progress"}]}"#,
-                ),
+                ev_function_call(PRELUDE_CALL, "exec_command", r#"{"cmd":"true"}"#),
                 ev_completed_with_tokens("baseline-prelude", /*total_tokens*/ 250_000),
             ]),
         )
@@ -1382,7 +1378,6 @@ async fn grandchild_full_fork_preserves_context_baseline(
             config.agent_default_subagent_model = Some(V2_DEFAULT_MODEL.to_string());
             config.developer_instructions = Some(INSTRUCTIONS.to_string());
             if compact_parent {
-                config.update_plan_enabled = true;
                 // Use local compaction so the test controls the replacement history.
                 config.model_provider.name = "test-provider".to_string();
                 config.compact_prompt = Some(COMPACT_PROMPT.to_string());

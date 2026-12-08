@@ -34,9 +34,6 @@ use codex_core::config::ConfigBuilder;
 use codex_core::test_support::construct_model_info_offline;
 use codex_features::Feature;
 use codex_login::AuthCredentialsStoreMode;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ModelServiceTier;
 use codex_protocol::openai_models::ReasoningEffort;
 use core_test_support::context_snapshot;
@@ -488,16 +485,8 @@ async fn sample_preserves_context_and_keeps_source_unchanged(
             input: input("Initial turn"),
             turn_trigger: Some("parent-trigger".to_string()),
             service_tier: Some(Some("priority".to_string())),
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Plan,
-                settings: Settings {
-                    model: "gpt-5.4".to_string(),
-                    reasoning_effort: Some(ReasoningEffort::High),
-                    developer_instructions: Some(
-                        "Keep the parent's planning instructions.".to_string(),
-                    ),
-                },
-            }),
+            model: Some("gpt-5.4".to_string()),
+            effort: Some(ReasoningEffort::High),
             disabled_plugin_ids: Some(vec!["unused@plugin".to_string()]),
             ..Default::default()
         })

@@ -64,7 +64,7 @@ impl Session {
             .validate(&configuration.step_settings_constraints(&configuration.environments))
             .is_err();
         let model = (!configuration.trusted_guardian_reviewer)
-            .then_some(configuration.step_settings.collaboration_mode.model());
+            .then_some(configuration.step_settings.model.as_str());
         let requested = config
             .requested_approvals_reviewer
             .unwrap_or(configuration.step_settings.approvals_reviewer);

@@ -247,7 +247,7 @@
             {/if}
           </div>
         {/each}
-      {:else if item.type === "agentMessage" || item.type === "plan"}
+      {:else if item.type === "agentMessage"}
         <Markdown text={item.text} />
       {:else if item.type === "mcpToolCall"}
         <p class="mb-2 font-mono text-ink">{item.server}:{item.tool}</p>

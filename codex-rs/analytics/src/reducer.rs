@@ -163,7 +163,6 @@ use codex_git_utils::SanitizedGitUrl;
 use codex_git_utils::get_git_origin_url;
 use codex_git_utils::get_git_repo_root;
 use codex_login::default_client::originator;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::items::ModelInvocationContext;
@@ -570,7 +569,6 @@ impl TurnToolCounts {
             | ThreadItemPayload::AgentMessage { .. }
             | ThreadItemPayload::AgentMail { .. }
             | ThreadItemPayload::FunctionCallOutput { .. }
-            | ThreadItemPayload::Plan { .. }
             | ThreadItemPayload::Reasoning { .. }
             | ThreadItemPayload::ImageView { .. }
             | ThreadItemPayload::AgentSideQuestion(_)
@@ -2963,7 +2961,6 @@ pub(crate) fn tracked_tool_item_id(item: &ThreadItemPayload) -> Option<&str> {
         | ThreadItemPayload::AgentMessage { .. }
         | ThreadItemPayload::AgentMail { .. }
         | ThreadItemPayload::FunctionCallOutput { .. }
-        | ThreadItemPayload::Plan { .. }
         | ThreadItemPayload::Reasoning { .. }
         | ThreadItemPayload::SubAgentActivity { .. }
         | ThreadItemPayload::ImageView { .. }
@@ -3994,7 +3991,6 @@ fn codex_turn_event_params(
         guardian_v2_enabled,
         multi_agent_version,
         sandbox_network_access,
-        collaboration_mode,
         personality,
         workspace_kind,
         is_first_turn,
@@ -4047,7 +4043,6 @@ fn codex_turn_event_params(
         guardian_v2_enabled,
         multi_agent_version,
         sandbox_network_access,
-        collaboration_mode: Some(collaboration_mode_mode(collaboration_mode)),
         personality: personality_mode(personality),
         workspace_kind,
         num_input_images,
@@ -4127,13 +4122,6 @@ fn sandbox_policy_mode(permission_profile: &PermissionProfile, cwd: &Path) -> &'
                 "workspace_write"
             }
         }
-    }
-}
-
-fn collaboration_mode_mode(mode: ModeKind) -> &'static str {
-    match mode {
-        ModeKind::Plan => "plan",
-        ModeKind::Default => "default",
     }
 }
 

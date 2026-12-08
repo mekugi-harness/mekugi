@@ -255,7 +255,6 @@ fn started(turn_id: &str) -> RolloutItem {
         trace_id: None,
         started_at: Some(1_735_905_600),
         model_context_window: None,
-        collaboration_mode_kind: Default::default(),
     }))
 }
 
@@ -2510,7 +2509,6 @@ async fn migration_compacts_subagent_prefix_and_does_not_project_it() {
                 active_permission_profile: None,
                 model: "test-model".to_string(),
                 comp_hash: None,
-                collaboration_mode: None,
                 multi_agent_version: None,
                 realtime_active: None,
                 cyber_access_program: None,

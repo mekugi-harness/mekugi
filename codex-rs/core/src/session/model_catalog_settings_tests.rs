@@ -26,14 +26,11 @@ async fn correction_changes_only_supported_bounded_choices(scenario: &str) {
         "unknown" => ReasoningEffort::Custom("future-effort".into()),
         _ => ReasoningEffort::High,
     };
-    Arc::make_mut(&mut settings)
-        .collaboration_mode
-        .settings
-        .reasoning_effort = Some(previous);
+    Arc::make_mut(&mut settings).reasoning_effort = Some(previous);
     Arc::make_mut(&mut settings).service_tier = Some("priority".into());
     let mut expected = settings.clone();
     let mut model = bundled_models_response().unwrap().models.remove(0);
-    model.slug = settings.collaboration_mode.model().into();
+    model.slug = settings.model.clone();
     model.service_tiers.clear();
     model.default_reasoning_level = Some(ReasoningEffort::Low);
     let allowed = match scenario {
@@ -53,10 +50,7 @@ async fn correction_changes_only_supported_bounded_choices(scenario: &str) {
         model.supported_reasoning_levels.clear();
     }
     if matches!(scenario, "lower" | "invalid-persistent" | "invalid-ultra") {
-        Arc::make_mut(&mut expected)
-            .collaboration_mode
-            .settings
-            .reasoning_effort = Some(ReasoningEffort::Low);
+        Arc::make_mut(&mut expected).reasoning_effort = Some(ReasoningEffort::Low);
     }
     if scenario != "missing-model" {
         Arc::make_mut(&mut expected).service_tier = Some("default".into());

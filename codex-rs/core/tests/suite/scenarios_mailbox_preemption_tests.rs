@@ -74,8 +74,8 @@ async fn mailbox_preemption_preserves_response_when_deferred(
                     done,
                     responses::ev_function_call(
                         "planned-action",
-                        "update_plan",
-                        r#"{"plan":[{"step":"Reply to the user","status":"in_progress"}]}"#,
+                        "exec_command",
+                        r#"{"cmd":"true"}"#,
                     ),
                     responses::ev_completed("first"),
                 ]),
@@ -97,7 +97,6 @@ async fn mailbox_preemption_preserves_response_when_deferred(
         .with_model("gpt-5.4")
         .with_config(move |config| {
             config.model_provider.base_url = Some(base_url);
-            config.update_plan_enabled = true;
             config
                 .features
                 .set_enabled(Feature::DeferMailboxPreemption, defer_mailbox_preemption)
@@ -227,11 +226,8 @@ async fn mailbox_preemption_drains_websocket(scenario: MailboxDrain) -> anyhow::
             vec![completed]
         }
         MailboxDrain::BufferedItems | MailboxDrain::UserSteering => {
-            let mut call = responses::ev_function_call(
-                "buffered-tool",
-                "update_plan",
-                r#"{"plan":[{"step":"Must not run before reading mail","status":"in_progress"}]}"#,
-            );
+            let mut call =
+                responses::ev_function_call("buffered-tool", "exec_command", r#"{"cmd":"true"}"#);
             call["item"]["id"] = json!("buffered-tool-item");
             completed["type"] = json!("response.incomplete");
             completed["response"]["status"] = json!("incomplete");
@@ -510,11 +506,7 @@ async fn mailbox_preemption_preserves_mail_on_content_filter_retry() -> anyhow::
         vec![
             vec![
                 responses::ev_response_created("recovery"),
-                responses::ev_function_call(
-                    "planned-action",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Reply after reading mail","status":"in_progress"}]}"#,
-                ),
+                responses::ev_function_call("planned-action", "exec_command", r#"{"cmd":"true"}"#),
                 responses::ev_completed("recovery"),
             ],
             vec![
@@ -527,7 +519,7 @@ async fn mailbox_preemption_preserves_mail_on_content_filter_retry() -> anyhow::
     .await;
     let release = server.gate_response_event(&boundary);
     let test = start_mailbox_preemption(&server, release).await?;
-    let mut plan_updates = 0;
+    let mut exec_begins = 0;
     wait_for_event(&test.codex, |event| {
         assert!(!matches!(event, EventMsg::Error(_)), "{event:?}");
         if let EventMsg::StreamError(error) = event {
@@ -535,13 +527,13 @@ async fn mailbox_preemption_preserves_mail_on_content_filter_retry() -> anyhow::
                 "stream disconnected before completion: Incomplete response returned, reason: content_filter"
             ));
         }
-        if matches!(event, EventMsg::PlanUpdate(_)) {
-            plan_updates += 1;
+        if matches!(event, EventMsg::ExecCommandBegin(_)) {
+            exec_begins += 1;
         }
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    assert_eq!(plan_updates, 1);
+    assert_eq!(exec_begins, 1);
     test.codex.shutdown_and_wait().await?;
 
     let connections = server.connections();
@@ -616,7 +608,6 @@ async fn start_mailbox_preemption(
                 .features
                 .enable(Feature::InstantInterrupt)
                 .expect("enable InstantInterrupt feature");
-            config.update_plan_enabled = true;
             config.model_provider.base_url = Some(base_url);
             config.model_provider.supports_websockets = true;
         })
@@ -667,7 +658,7 @@ async fn finish_mailbox_preemption(test: TestCodex) -> anyhow::Result<()> {
             "{event:?}"
         );
         assert!(
-            !matches!(event, EventMsg::PlanUpdate(_)),
+            !matches!(event, EventMsg::ExecCommandBegin(_)),
             "buffered tool must not run"
         );
         match event {

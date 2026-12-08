@@ -94,7 +94,7 @@ fn normalizes_legacy_turn_context_collaboration_mode() {
             "collaboration_mode": {
                 "mode": "plan",
                 "model": "gpt-test",
-                "reasoning_effort": null,
+                "reasoning_effort": "high",
                 "developer_instructions": null,
             },
             "effort": null,
@@ -108,13 +108,27 @@ fn normalizes_legacy_turn_context_collaboration_mode() {
     let RolloutItem::TurnContext(context) = parsed.item else {
         panic!("expected turn context");
     };
+    assert_eq!(context.model, "gpt-test");
     assert_eq!(
-        context
-            .collaboration_mode
-            .expect("collaboration mode")
-            .model(),
-        "gpt-test"
+        context.effort,
+        Some(codex_protocol::openai_models::ReasoningEffort::High)
     );
+}
+
+#[test]
+fn skips_retired_plan_events_and_items() {
+    for payload in [
+        json!({"type": "plan_update", "plan": []}),
+        json!({"type": "plan_delta", "thread_id": "t", "turn_id": "1", "item_id": "p", "delta": "step"}),
+        json!({"type": "item_completed", "thread_id": "t", "turn_id": "1", "item": {"type": "plan", "id": "p", "text": "done"}}),
+    ] {
+        let bytes = line("event_msg", payload);
+        assert!(
+            parse_legacy_rollout_line(&bytes)
+                .expect("retired plan line parses cleanly")
+                .is_none()
+        );
+    }
 }
 
 #[test]

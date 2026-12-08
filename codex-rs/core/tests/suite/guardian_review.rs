@@ -893,15 +893,20 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
     );
 
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_config(move |config| {
-        config
-            .features
-            .enable(Feature::ExecutedToolCallMetadata)
-            .expect("enable tool-call metadata");
-        config.update_plan_enabled = true;
-        config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
-        config.approvals_reviewer = ApprovalsReviewer::AutoReview;
-    });
+    let mut builder = test_codex()
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        })
+        .with_config(move |config| {
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .expect("enable tool-call metadata");
+            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
+        });
     let test = builder.build_with_auto_env(&server).await?;
     let plan_args = json!({"plan": [{"step": "inspect", "status": "completed"}]});
     let guardian_tool_args = json!({
@@ -913,7 +918,7 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
         &server,
         vec![
             sse(vec![
-                ev_function_call("plan", "update_plan", &plan_args.to_string()),
+                ev_function_call("plan", "test_sync_tool", &plan_args.to_string()),
                 ev_completed("parent-plan"),
             ]),
             sse(vec![
@@ -947,11 +952,11 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
     test.submit_text_turn("Update the plan, then request a reviewed command")
         .await?;
 
-    let expected_calls = json!([{"name": "update_plan", "arguments": plan_args}]);
+    let expected_calls = json!([{"name": "test_sync_tool", "arguments": plan_args}]);
     let requests = responses.requests();
     assert_eq!(requests.len(), 5);
     let parent_output = requests[1].function_call_output("plan");
-    assert_eq!(parent_output["output"], "Plan updated");
+    assert_eq!(parent_output["output"], "ok");
     assert_eq!(
         parent_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"],
         expected_calls,

@@ -60,8 +60,8 @@ async fn agent_followup_preserves_native_boundaries(
                     responses::ev_reasoning_item("reasoning", &["Checking the task"], &[]),
                     responses::ev_function_call(
                         "must-not-run",
-                        "update_plan",
-                        r#"{"plan":[{"step":"This should be preempted","status":"in_progress"}]}"#,
+                        "exec_command",
+                        r#"{"cmd":"true"}"#,
                     ),
                     responses::ev_completed("first"),
                 ]),
@@ -97,7 +97,6 @@ async fn agent_followup_preserves_native_boundaries(
         .with_model("gpt-5.4")
         .with_config(move |config| {
             config.model_provider.base_url = Some(base_url);
-            config.update_plan_enabled = true;
             config
                 .features
                 .enable(Feature::MultiAgentV2)
@@ -198,7 +197,7 @@ async fn agent_followup_preserves_native_boundaries(
         assert!(
             !matches!(
                 event,
-                EventMsg::PlanUpdate(_) | EventMsg::TurnComplete(_) | EventMsg::Error(_)
+                EventMsg::ExecCommandBegin(_) | EventMsg::TurnComplete(_) | EventMsg::Error(_)
             ),
             "{event:?}"
         );
@@ -235,7 +234,7 @@ async fn agent_followup_preserves_native_boundaries(
     let mut completed_turns = Vec::new();
     wait_for_event(&child, |event| {
         assert!(
-            !matches!(event, EventMsg::PlanUpdate(_) | EventMsg::Error(_)),
+            !matches!(event, EventMsg::ExecCommandBegin(_) | EventMsg::Error(_)),
             "{event:?}"
         );
         if let EventMsg::TurnComplete(done) = event {

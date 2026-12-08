@@ -9,8 +9,6 @@ use codex_app_server_protocol::ThreadGuardianAssessment;
 use codex_app_server_protocol::ThreadGuardianReviewParams;
 use codex_app_server_protocol::ThreadGuardianReviewResponse;
 use codex_app_server_protocol::ThreadItem;
-use codex_app_server_protocol::ThreadPrepareApprovedPlanParams;
-use codex_app_server_protocol::ThreadPrepareApprovedPlanResponse;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::AgentMessageInputContent;
@@ -27,7 +25,6 @@ use codex_protocol::turn_input::AnnotatedResponseItem;
 use codex_protocol::turn_input::InjectedResponseItem;
 use codex_protocol::turn_input::ItemRetention;
 use codex_protocol::turn_input::ResponseItemAnnotations;
-use codex_utils_path_uri::PathUri;
 
 use crate::error_code::InvalidRequestReason;
 use crate::error_code::invalid_request_with_reason;
@@ -145,7 +142,6 @@ struct ThreadSettingsBuildParams {
     service_tier: Option<Option<String>>,
     effort: Option<ReasoningEffort>,
     summary: Option<ReasoningSummary>,
-    collaboration_mode: Option<CollaborationMode>,
     personality: Option<Personality>,
 }
 
@@ -273,33 +269,6 @@ impl TurnRequestProcessor {
         self.thread_inject_items_response_inner(request_id, params)
             .await
             .map(|response| Some(response.into()))
-    }
-
-    pub(crate) async fn thread_prepare_approved_plan(
-        &self,
-        request_id: &ConnectionRequestId,
-        params: ThreadPrepareApprovedPlanParams,
-    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        let (_, thread) = self.load_thread(&params.thread_id).await?;
-        self.ensure_direct_input_allowed(request_id, thread.as_ref())
-            .await?;
-        let actual_chars = params.markdown.chars().count();
-        if actual_chars > MAX_USER_INPUT_TEXT_CHARS {
-            return Err(Self::input_too_large_error(actual_chars));
-        }
-        let attachment_path = params
-            .attachment_path
-            .map(PathUri::from_host_native_path)
-            .transpose()
-            .map_err(|_| invalid_params("`attachmentPath` must be absolute on the app server"))?;
-        let prompt = thread
-            .prepare_approved_plan(attachment_path.as_ref(), &params.markdown)
-            .await
-            .map_err(|err| match err.details() {
-                CodexErrorDetails::InvalidRequest(message) => invalid_request(message.clone()),
-                _ => internal_error(format!("failed to prepare the approved plan: {err}")),
-            })?;
-        Ok(Some(ThreadPrepareApprovedPlanResponse { prompt }.into()))
     }
 
     pub(crate) async fn thread_settings_update(
@@ -510,23 +479,6 @@ impl TurnRequestProcessor {
             .inspect_err(|error| {
                 self.track_error_response(request_id, error, /*error_type*/ None);
             })
-    }
-
-    fn normalize_collaboration_mode(
-        &self,
-        mut collaboration_mode: CollaborationMode,
-    ) -> CollaborationMode {
-        if collaboration_mode.settings.developer_instructions.is_none()
-            && let Some(instructions) = builtin_collaboration_mode_presets()
-                .into_iter()
-                .find(|preset| preset.mode == Some(collaboration_mode.mode))
-                .and_then(|preset| preset.developer_instructions.flatten())
-                .filter(|instructions| !instructions.is_empty())
-        {
-            collaboration_mode.settings.developer_instructions = Some(instructions);
-        }
-
-        collaboration_mode
     }
 
     fn review_request_from_target(
@@ -745,7 +697,6 @@ impl TurnRequestProcessor {
                     service_tier: params.service_tier,
                     effort: params.effort,
                     summary: params.summary,
-                    collaboration_mode: params.collaboration_mode,
                     personality: params.personality,
                 },
             )
@@ -918,7 +869,6 @@ impl TurnRequestProcessor {
             service_tier,
             effort,
             summary,
-            collaboration_mode,
             personality,
         } = params;
 
@@ -928,8 +878,6 @@ impl TurnRequestProcessor {
             ));
         }
 
-        let collaboration_mode =
-            collaboration_mode.map(|mode| self.normalize_collaboration_mode(mode));
         let has_environment_override = environment_requests.is_some();
         let snapshot = if permissions.is_some() {
             Some(thread.config_snapshot().await)
@@ -947,7 +895,6 @@ impl TurnRequestProcessor {
             || service_tier.is_some()
             || effort.is_some()
             || summary.is_some()
-            || collaboration_mode.is_some()
             || personality.is_some();
 
         let approval_policy =
@@ -1016,7 +963,6 @@ impl TurnRequestProcessor {
                     summary,
                     service_tier: service_tier.clone(),
                     service_tier_choices: None,
-                    collaboration_mode: collaboration_mode.clone(),
                     personality,
                 })
                 .await
@@ -1041,7 +987,6 @@ impl TurnRequestProcessor {
             effort,
             summary,
             service_tier,
-            collaboration_mode,
             personality,
         })
     }
@@ -1080,7 +1025,6 @@ impl TurnRequestProcessor {
                     service_tier: params.service_tier,
                     effort: params.effort,
                     summary: params.summary,
-                    collaboration_mode: params.collaboration_mode,
                     personality: params.personality,
                 },
             )
@@ -1305,9 +1249,7 @@ impl TurnRequestProcessor {
                         None,
                         None,
                     ),
-                    NotSubmittedReason::PendingTriggerTurn
-                    | NotSubmittedReason::PlanMode
-                    | NotSubmittedReason::Superseded => (
+                    NotSubmittedReason::PendingTriggerTurn | NotSubmittedReason::Superseded => (
                         "no active turn to steer".to_string(),
                         None,
                         Some(AnalyticsJsonRpcError::TurnSteer(

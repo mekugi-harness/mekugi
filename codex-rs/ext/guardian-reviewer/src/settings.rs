@@ -5,11 +5,8 @@ use std::collections::HashMap;
 
 use codex_extension_api::ToolName;
 use codex_extension_api::ToolPolicy;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -98,14 +95,8 @@ impl ReviewerTurn {
                 permission_profile: Some(self.permission_profile),
                 summary: Some(self.reasoning_summary),
                 personality: self.personality,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: self.model,
-                        reasoning_effort: self.reasoning_effort,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(self.model),
+                effort: Some(self.reasoning_effort),
                 ..Default::default()
             })
             .with_responses_metadata(

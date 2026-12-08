@@ -58,7 +58,6 @@ async fn record_input(
             trace_id: turn.trace_id.clone(),
             started_at: Some(now.timestamp()),
             model_context_window: turn.model_context_window(),
-            collaboration_mode_kind: turn.mode(),
         });
         session
             .persist_rollout_items(&[RolloutItem::EventMsg(started)])

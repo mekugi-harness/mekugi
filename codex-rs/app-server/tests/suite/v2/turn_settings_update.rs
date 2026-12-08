@@ -301,13 +301,7 @@ async fn settings_updates_report_results_and_preserve_the_target_on_saved_thread
             assert_eq!(outcome, json!({ "status": "applied" }));
         }
         UpdateScenario::Rejected => {
-            for field in [
-                "personality",
-                "permissions",
-                "cwd",
-                "collaborationMode",
-                "scope",
-            ] {
+            for field in ["personality", "permissions", "cwd", "scope"] {
                 let mut params = serde_json::to_value(&patch)?;
                 params[field] = json!("unsupported");
                 let id = app
@@ -704,6 +698,5 @@ fn mock_config(codex_home: &Path, server_uri: &str) -> Result<MockResponsesConfi
             "model_catalog_json = {catalog_path}\nmodel_reasoning_effort = \"low\"\nmodel_reasoning_summary = \"concise\""
         ))
         .with_provider_config("supports_websockets = false")
-        .enable_feature(Feature::DefaultModeRequestUserInput)
         .enable_feature(Feature::FastMode))
 }

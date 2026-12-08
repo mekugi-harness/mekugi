@@ -11,11 +11,8 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::built_in_model_providers;
 use codex_models_manager::bundled_models_response;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
-use codex_protocol::config_types::Settings;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ImageReference;
 use codex_protocol::models::PermissionProfile;
@@ -138,14 +135,7 @@ fn disabled_permission_user_turn(
         approval_policy: Some(AskForApproval::Never),
         sandbox_policy: Some(sandbox_policy),
         permission_profile,
-        collaboration_mode: Some(CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model,
-                reasoning_effort: None,
-                developer_instructions: None,
-            },
-        }),
+        model: Some(model),
         ..Default::default()
     })
 }
@@ -520,13 +510,10 @@ fn format_history_snapshot(
     )
 }
 
-#[test_case::test_case(false, false; "checklist disabled")]
-#[test_case::test_case(true, false; "checklist enabled")]
-#[test_case::test_case(false, true; "custom instructions with checklist disabled")]
-#[test_case::test_case(true, true; "custom instructions with checklist enabled")]
+#[test_case::test_case(false; "default instructions")]
+#[test_case::test_case(true; "custom instructions")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn summarize_context_three_requests_and_instructions(
-    enable_plan: bool,
     custom_instructions: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -560,7 +547,6 @@ async fn summarize_context_three_requests_and_instructions(
     let model_provider = non_openai_model_provider(&server);
     let mut builder = test_codex().with_config(move |config| {
         config.model = Some("gpt-5.2".to_string());
-        config.update_plan_enabled = enable_plan;
         if custom_instructions {
             config.base_instructions = Some(CUSTOM_INSTRUCTIONS.to_string());
         }
@@ -620,8 +606,6 @@ async fn summarize_context_three_requests_and_instructions(
     let instr2 = requests[1].instructions_text();
     if custom_instructions {
         assert_eq!(instr1, CUSTOM_INSTRUCTIONS);
-    } else {
-        assert_eq!(instr1.contains("update_plan"), enable_plan);
     }
     assert_eq!(
         instr1, instr2,
@@ -1465,14 +1449,7 @@ async fn terminal_compaction_failure_preserves_usage_and_history(
                     text_elements: Vec::new(),
                 }])
                 .with_thread_settings(ThreadSettingsOverrides {
-                    collaboration_mode: Some(CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: selected_model.to_string(),
-                            reasoning_effort: None,
-                            developer_instructions: None,
-                        },
-                    }),
+                    model: Some(selected_model.to_string()),
                     ..Default::default()
                 }),
             )
@@ -3017,7 +2994,6 @@ async fn pre_sampling_compact_runs_on_switch_to_smaller_context_model() {
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_model(previous_model)
         .with_config(move |config| {
-            config.update_plan_enabled = true;
             config.model_provider = model_provider;
             set_test_compact_prompt(config);
         });
@@ -5022,7 +4998,6 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
     let model_provider = non_openai_model_provider(&server);
 
     let mut builder = test_codex().with_config(move |config| {
-        config.update_plan_enabled = true;
         config.model_provider = model_provider;
         set_test_compact_prompt(config);
     });
@@ -5380,16 +5355,8 @@ async fn paginated_compaction_cold_resume_from_bounded_suffix() -> Result<()> {
     core_test_support::submit_thread_settings(
         &test.codex,
         ThreadSettingsOverrides {
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Plan,
-                settings: Settings {
-                    model: test.session_configured.model.clone(),
-                    reasoning_effort: test.config.model_reasoning_effort.clone(),
-                    developer_instructions: Some(
-                        "Preserve the compaction's plan instructions.".into(),
-                    ),
-                },
-            }),
+            model: Some(test.session_configured.model.clone()),
+            effort: Some(test.config.model_reasoning_effort.clone()),
             ..Default::default()
         },
     )
@@ -5558,7 +5525,6 @@ async fn snapshot_request_shape_mid_turn_continuation_compaction() {
     let model_provider = non_openai_model_provider(&server);
 
     let mut builder = test_codex().with_config(move |config| {
-        config.update_plan_enabled = true;
         config.model_provider = model_provider;
         set_test_compact_prompt(config);
         config.model_context_window = Some(context_window);
@@ -6144,7 +6110,6 @@ async fn snapshot_request_shape_pre_turn_compaction_including_incoming_user_mess
     let model_provider = non_openai_model_provider(&server);
     let codex = test_codex()
         .with_config(move |config| {
-            config.update_plan_enabled = true;
             config.model_provider = model_provider;
             set_test_compact_prompt(config);
             config.model_auto_compact_token_limit = Some(200);
@@ -6265,7 +6230,6 @@ async fn snapshot_request_shape_pre_turn_compaction_strips_incoming_model_switch
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_model_info_override(previous_model, |_| {})
         .with_config(move |config| {
-            config.update_plan_enabled = true;
             config.model_provider = model_provider;
             set_test_compact_prompt(config);
             let _ = config.features.enable(Feature::RemoteModels);
@@ -6363,7 +6327,6 @@ async fn snapshot_request_shape_pre_turn_compaction_context_window_exceeded() {
     model_provider.stream_max_retries = Some(0);
     let codex = test_codex()
         .with_config(move |config| {
-            config.update_plan_enabled = true;
             config.model_provider = model_provider;
             set_test_compact_prompt(config);
             config.model_auto_compact_token_limit = Some(200);
@@ -6438,7 +6401,6 @@ async fn snapshot_request_shape_manual_compact_without_previous_user_messages() 
     let model_provider = non_openai_model_provider(&server);
     let codex = test_codex()
         .with_config(move |config| {
-            config.update_plan_enabled = true;
             config.model_provider = model_provider;
             set_test_compact_prompt(config);
         })

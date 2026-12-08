@@ -3901,8 +3901,8 @@ async fn build_agent_spawn_config_uses_captured_step_settings_and_turn_context_v
     let (_session, mut turn) = make_session_and_context().await;
     update_turn_settings_for_test(&mut turn, |settings| {
         update_selected_settings_for_test(settings, |selected| {
-            selected.collaboration_mode.settings.model = "stale-turn-model".to_string();
-            selected.collaboration_mode.settings.reasoning_effort = Some(ReasoningEffort::Low);
+            selected.model = "stale-turn-model".to_string();
+            selected.reasoning_effort = Some(ReasoningEffort::Low);
         });
         Arc::make_mut(&mut settings.model_info).slug = "stale-turn-model".to_string();
         settings.reasoning_summary = ReasoningSummary::Concise;
@@ -3983,8 +3983,8 @@ async fn build_agent_spawn_config_uses_captured_step_settings_and_turn_context_v
             .settings,
     );
     update_selected_settings_for_test(settings, |selected| {
-        selected.collaboration_mode.settings.model = "captured-step-model".to_string();
-        selected.collaboration_mode.settings.reasoning_effort = None;
+        selected.model = "captured-step-model".to_string();
+        selected.reasoning_effort = None;
     });
     let model_info = Arc::make_mut(&mut settings.model_info);
     model_info.slug = "captured-step-model".to_string();

@@ -7,7 +7,6 @@ mod permissions_instructions;
 mod realtime;
 mod review_exit;
 mod review_request;
-mod update_plan_instructions;
 
 pub use compact::SUMMARIZATION_PROMPT;
 pub use compact::SUMMARY_PREFIX;
@@ -39,4 +38,3 @@ pub use review_request::ResolvedReviewRequest;
 pub use review_request::resolve_review_request;
 pub use review_request::review_prompt;
 pub use review_request::user_facing_hint;
-pub use update_plan_instructions::without_update_plan_instructions;

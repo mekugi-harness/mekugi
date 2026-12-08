@@ -2094,7 +2094,6 @@ async fn resume_candidate_matches_cwd_reads_latest_turn_context() -> std::io::Re
             active_permission_profile: None,
             model: "test-model".to_string(),
             comp_hash: None,
-            collaboration_mode: None,
             multi_agent_version: None,
             realtime_active: None,
             cyber_access_program: None,
@@ -2152,7 +2151,6 @@ async fn load_usage_rollout_items_skips_response_items_and_keeps_usage_events()
                     trace_id: None,
                     started_at: Some(1_735_912_802),
                     model_context_window: None,
-                    collaboration_mode_kind: Default::default(),
                 },
             )),
         })?

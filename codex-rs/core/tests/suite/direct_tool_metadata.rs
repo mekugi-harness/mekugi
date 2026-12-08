@@ -259,34 +259,39 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     // An output schema stays in every wire request, including WebSocket deltas.
     let padding_bytes = message_limit - if websocket { 64 * 1024 } else { 192 * 1024 };
     let schema_description = "padding ".repeat(padding_bytes / 8);
-    let mut builder = test_codex().with_config(move |config| {
-        config.model_context_window = Some(20_000_000);
-        config.model_auto_compact_token_limit = Some(20_000_000);
-        config
-            .features
-            .disable(Feature::TokenBudget)
-            .expect("disable token budget");
-        config
-            .features
-            .disable(Feature::CodeModeOnly)
-            .expect("disable code-mode-only tools");
-        config
-            .features
-            .disable(Feature::CodeMode)
-            .expect("disable code mode");
-        config
-            .features
-            .enable(Feature::ExecutedToolCallMetadata)
-            .expect("enable tool-call metadata");
-        config.update_plan_enabled = true;
-        config.model_provider.request_max_retries = Some(0);
-        config.model_provider.stream_max_retries = Some(0);
-    });
+    let mut builder = test_codex()
+        .with_config(move |config| {
+            config.model_context_window = Some(20_000_000);
+            config.model_auto_compact_token_limit = Some(20_000_000);
+            config
+                .features
+                .disable(Feature::TokenBudget)
+                .expect("disable token budget");
+            config
+                .features
+                .disable(Feature::CodeModeOnly)
+                .expect("disable code-mode-only tools");
+            config
+                .features
+                .disable(Feature::CodeMode)
+                .expect("disable code mode");
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .expect("enable tool-call metadata");
+            config.model_provider.request_max_retries = Some(0);
+            config.model_provider.stream_max_retries = Some(0);
+        })
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        });
     let mut batch = vec![ev_response_created("resp-1")];
     for index in 0..call_count {
         let mut call = ev_function_call(
             &format!("plan-{index}"),
-            "update_plan",
+            "test_sync_tool",
             &arguments.to_string(),
         );
         // Stable server IDs keep the WebSocket continuation on the delta path.
@@ -294,7 +299,8 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
         batch.push(call);
     }
     batch.push(ev_completed("resp-1"));
-    let mut next_call = ev_function_call("plan-next", "update_plan", &next_arguments.to_string());
+    let mut next_call =
+        ev_function_call("plan-next", "test_sync_tool", &next_arguments.to_string());
     next_call["item"]["id"] = json!("fc_plan_next");
     let events = vec![
         batch,
@@ -403,11 +409,11 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
             ("plan-next".to_string(), &next_arguments)
         };
         assert_eq!(output["call_id"], call_id);
-        assert_eq!(output["output"], "Plan updated");
+        assert_eq!(output["output"], "ok");
         assert_eq!(
             tool_call_metadata((**output).clone()),
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": expected_arguments}],
+                "executed_tool_calls": [{"name": "test_sync_tool", "arguments": expected_arguments}],
                 "tool_calls_complete": true,
             })
         );
@@ -422,7 +428,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     assert_eq!(wire_calls.len(), if websocket { 0 } else { call_count });
     for (index, call) in wire_calls.iter().enumerate() {
         assert_eq!(call["call_id"], format!("plan-{index}"));
-        assert_eq!(call["name"], "update_plan");
+        assert_eq!(call["name"], "test_sync_tool");
         assert_eq!(call["arguments"], arguments.to_string());
     }
     // Inspect the bounded wire copy before rebuilding an unbounded comparison below.
@@ -438,7 +444,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
     let mut truncated_arguments = 0;
     for (index, output) in wire_outputs.iter().enumerate() {
         assert_eq!(output["call_id"], format!("plan-{index}"));
-        assert_eq!(output["output"], "Plan updated");
+        assert_eq!(output["output"], "ok");
         let metadata = tool_call_metadata((*output).clone());
         let calls = metadata["executed_tool_calls"]
             .as_array()
@@ -449,7 +455,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
             assert_eq!(
                 metadata,
                 json!({
-                    "executed_tool_calls": [{"name": "update_plan", "arguments": arguments}],
+                    "executed_tool_calls": [{"name": "test_sync_tool", "arguments": arguments}],
                     "tool_calls_complete": true,
                 })
             );
@@ -464,7 +470,7 @@ async fn message_budget_sheds_arguments_without_losing_inventory_completeness(
                 metadata,
                 json!({
                     "executed_tool_calls": [{
-                        "name": "update_plan",
+                        "name": "test_sync_tool",
                         "arguments": {"_codex_executed_tool_call_truncated": {
                             "original_bytes": argument_bytes,
                             "max_bytes": max_bytes,
@@ -534,16 +540,21 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
-    let mut builder = test_codex().with_config(move |config| {
-        config
-            .features
-            .enable(Feature::ExecutedToolCallMetadata)
-            .expect("enable tool-call metadata");
-        config.update_plan_enabled = true;
-        if remote_compaction == RemoteCompactionSupport::Unsupported {
-            config.model_provider.name = "OpenAI-compatible test provider".to_string();
-        }
-    });
+    let mut builder = test_codex()
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        })
+        .with_config(move |config| {
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .expect("enable tool-call metadata");
+            if remote_compaction == RemoteCompactionSupport::Unsupported {
+                config.model_provider.name = "OpenAI-compatible test provider".to_string();
+            }
+        });
     let test = builder.build_with_auto_env(&server).await?;
     let seed_arguments = json!({"plan": [{"step": "read", "status": "in_progress"}]});
     let arguments = json!({"plan": [{"step": "read", "status": "completed"}]});
@@ -559,7 +570,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         &server,
         vec![
             sse(vec![
-                ev_function_call("shared", "update_plan", &seed_arguments.to_string()),
+                ev_function_call("shared", "test_sync_tool", &seed_arguments.to_string()),
                 ev_completed("seed-call-response"),
             ]),
             sse(vec![
@@ -568,7 +579,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
             ]),
             sse(vec![compact_output, ev_completed("compact-response")]),
             sse(vec![
-                ev_function_call("shared", "update_plan", &arguments.to_string()),
+                ev_function_call("shared", "test_sync_tool", &arguments.to_string()),
                 ev_completed("reused-response"),
             ]),
             sse(vec![ev_completed("done")]),
@@ -585,11 +596,11 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         .iter()
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == "shared")
         .expect("direct output before compaction");
-    assert_eq!(seed_output["output"], "Plan updated");
+    assert_eq!(seed_output["output"], "ok");
     assert_eq!(
         tool_call_metadata(seed_output.clone()),
         json!({
-            "executed_tool_calls": [{"name": "update_plan", "arguments": seed_arguments}],
+            "executed_tool_calls": [{"name": "test_sync_tool", "arguments": seed_arguments}],
             "tool_calls_complete": true,
         }),
     );
@@ -688,7 +699,7 @@ async fn direct_call_metadata_during_compaction_respects_provider_support(
         tool_call_metadata(captured_output.clone()),
         if metadata_enabled {
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": arguments}],
+                "executed_tool_calls": [{"name": "test_sync_tool", "arguments": arguments}],
                 "tool_calls_complete": true,
             })
         } else {
@@ -710,7 +721,16 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     let server = start_mock_server().await;
     let mut builder = test_codex().with_config(move |config| {
         configure_search_capable_model(config);
-        config.update_plan_enabled = true;
+        if let Some(catalog) = config.model_catalog.as_mut()
+            && let Some(model) = catalog
+                .models
+                .iter_mut()
+                .find(|model| model.slug == "gpt-5.5")
+        {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        }
         if metadata_enabled {
             let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
         } else {
@@ -736,20 +756,20 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     if budget_calls > 0 {
         events.push(ev_function_call(
             "plan-oversized",
-            "update_plan",
+            "test_sync_tool",
             &oversized_arguments.to_string(),
         ));
     }
     for index in 0..budget_calls {
         events.push(ev_function_call(
             &format!("plan-budget-{index}"),
-            "update_plan",
+            "test_sync_tool",
             &budget_arguments_json,
         ));
     }
     events.extend([
-        ev_function_call("plan-valid", "update_plan", &valid_arguments.to_string()),
-        ev_function_call("plan-malformed", "update_plan", malformed_arguments),
+        ev_function_call("plan-valid", "test_sync_tool", &valid_arguments.to_string()),
+        ev_function_call("plan-malformed", "test_sync_tool", malformed_arguments),
         ev_tool_search_call("search", &search_arguments),
         ev_completed("resp-1"),
     ]);
@@ -788,8 +808,12 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
 
     let mut metadata_bytes = 0;
     for (output, name, arguments) in [
-        (valid_output, "update_plan", valid_arguments),
-        (malformed_output, "update_plan", json!(malformed_arguments)),
+        (valid_output, "test_sync_tool", valid_arguments),
+        (
+            malformed_output,
+            "test_sync_tool",
+            json!(malformed_arguments),
+        ),
         (
             search_output,
             "tool_search",
@@ -810,26 +834,26 @@ async fn direct_function_and_tool_search_mark_complete_attempts(
     }
     if budget_calls > 0 {
         let output = request.function_call_output("plan-oversized");
-        assert_eq!(output["output"], json!("Plan updated"));
+        assert_eq!(output["output"], json!("ok"));
         let metadata = tool_call_metadata(output);
         metadata_bytes += serde_json::to_vec(&metadata)?.len();
         assert_eq!(
             metadata,
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": oversized_arguments}],
+                "executed_tool_calls": [{"name": "test_sync_tool", "arguments": oversized_arguments}],
                 "tool_calls_complete": true,
             }),
         );
     }
     for index in 0..budget_calls {
         let output = request.function_call_output(&format!("plan-budget-{index}"));
-        assert_eq!(output["output"], json!("Plan updated"));
+        assert_eq!(output["output"], json!("ok"));
         let metadata = tool_call_metadata(output);
         metadata_bytes += serde_json::to_vec(&metadata)?.len();
         assert_eq!(
             metadata,
             json!({
-                "executed_tool_calls": [{"name": "update_plan", "arguments": budget_arguments}],
+                "executed_tool_calls": [{"name": "test_sync_tool", "arguments": budget_arguments}],
                 "tool_calls_complete": true,
             })
         );

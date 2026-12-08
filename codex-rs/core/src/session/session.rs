@@ -292,7 +292,7 @@ impl SessionConfiguration {
             .unwrap_or_else(|| self.permission_profile_state.snapshot());
         ThreadConfigSnapshot {
             request_country: self.step_settings.request_country.clone(),
-            model: self.step_settings.collaboration_mode.model().to_string(),
+            model: self.step_settings.model.clone(),
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
             service_tier: self.step_settings.service_tier.clone(),
             approval_policy: self.step_settings.approval_policy.value(),
@@ -313,10 +313,9 @@ impl SessionConfiguration {
             workspace_roots,
             profile_workspace_roots: permission_profile.profile_workspace_roots().to_vec(),
             ephemeral: self.original_config_do_not_use.ephemeral,
-            reasoning_effort: self.step_settings.collaboration_mode.reasoning_effort(),
+            reasoning_effort: self.step_settings.reasoning_effort.clone(),
             reasoning_summary: self.step_settings.reasoning_summary,
             personality: self.step_settings.personality,
-            collaboration_mode: self.step_settings.collaboration_mode.clone(),
             session_source: self.session_source.clone(),
             history_mode: self.history_mode,
             forked_from_thread_id: self.forked_from_thread_id,
@@ -334,7 +333,7 @@ impl SessionConfiguration {
         environment_selections: &[TurnEnvironmentSelection],
     ) -> ThreadSettingsSnapshot {
         ThreadSettingsSnapshot {
-            model: self.step_settings.collaboration_mode.model().to_string(),
+            model: self.step_settings.model.clone(),
             model_provider_id: self.original_config_do_not_use.model_provider_id.clone(),
             service_tier: self.step_settings.service_tier.clone(),
             service_tier_choices: Some(self.step_settings.service_tier_choices.as_ref().clone()),
@@ -347,10 +346,9 @@ impl SessionConfiguration {
             active_permission_profile: self.active_permission_profile(),
             cwd: self.legacy_fallback_cwd.clone(),
             runtime_workspace_roots: Some(self.runtime_workspace_roots.clone()),
-            reasoning_effort: self.step_settings.collaboration_mode.reasoning_effort(),
+            reasoning_effort: self.step_settings.reasoning_effort.clone(),
             reasoning_summary: self.step_settings.reasoning_summary,
             personality: self.step_settings.personality,
-            collaboration_mode: self.step_settings.collaboration_mode.clone(),
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
             guardian_retention: self.guardian_retention,
         }
@@ -383,9 +381,10 @@ impl SessionConfiguration {
             permission_profile: Some(self.permission_profile()),
             active_permission_profile: self.active_permission_profile(),
             windows_sandbox_level: Some(self.windows_sandbox_level),
+            model: Some(self.step_settings.model.clone()),
+            effort: Some(self.step_settings.reasoning_effort.clone()),
             summary: self.step_settings.reasoning_summary,
             service_tier_choices: Some(Arc::clone(&self.step_settings.service_tier_choices)),
-            collaboration_mode: Some(self.step_settings.collaboration_mode.clone()),
             personality: self.step_settings.personality,
             disabled_plugin_ids: Some(self.disabled_plugin_ids.clone()),
             turn_extension_init: Some(self.turn_extension_init.clone()),
@@ -534,15 +533,14 @@ impl SessionConfiguration {
         }
         if !next_configuration.trusted_guardian_reviewer
             && updates.step_settings.approvals_reviewer.is_none()
-            && self.step_settings.collaboration_mode.model()
-                != next_configuration.step_settings.collaboration_mode.model()
+            && self.step_settings.model != next_configuration.step_settings.model
         {
             let reviewer = crate::config::resolve_guardian_reviewer(
                 next_configuration
                     .original_config_do_not_use
                     .requested_approvals_reviewer
                     .unwrap_or(self.step_settings.approvals_reviewer),
-                Some(next_configuration.step_settings.collaboration_mode.model()),
+                Some(&next_configuration.step_settings.model),
                 next_configuration
                     .original_config_do_not_use
                     .config_layer_stack
@@ -841,11 +839,7 @@ impl Session {
     ) -> anyhow::Result<Arc<Self>> {
         debug!(
             "Configuring session: model={}; provider={:?}",
-            session_configuration
-                .step_settings
-                .collaboration_mode
-                .model(),
-            session_configuration.provider
+            session_configuration.step_settings.model, session_configuration.provider
         );
         let base_instructions_provenance = if config.base_instructions.is_some() {
             Some(
@@ -1359,11 +1353,7 @@ impl Session {
                 session_source: session_configuration.session_source.clone(),
                 cwd: session_configuration.cwd().to_path_buf(),
                 rollout_path: rollout_path.clone(),
-                model: session_configuration
-                    .step_settings
-                    .collaboration_mode
-                    .model()
-                    .to_string(),
+                model: session_configuration.step_settings.model.clone(),
                 provider_name: config.model_provider_id.clone(),
                 approval_policy: session_configuration
                     .step_settings
@@ -1414,11 +1404,7 @@ impl Session {
             let account_email = telemetry_auth.and_then(CodexAuth::get_account_email);
             let originator = session_configuration.originator.clone();
             let terminal_type = user_agent();
-            let session_model = session_configuration
-                .step_settings
-                .collaboration_mode
-                .model()
-                .to_string();
+            let session_model = session_configuration.step_settings.model.clone();
             let auth_env_telemetry = collect_auth_env_telemetry(
                 session_configuration.provider.info(),
                 auth_manager.codex_api_key_env_enabled(),
@@ -1492,10 +1478,7 @@ impl Session {
                     .collect::<Vec<_>>();
             session_telemetry.conversation_starts(
                 config.model_provider.name.as_str(),
-                session_configuration
-                    .step_settings
-                    .collaboration_mode
-                    .reasoning_effort(),
+                session_configuration.step_settings.reasoning_effort.clone(),
                 config
                     .model_reasoning_summary
                     .unwrap_or(ReasoningSummaryConfig::Auto),

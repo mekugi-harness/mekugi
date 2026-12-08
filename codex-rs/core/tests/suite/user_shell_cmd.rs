@@ -1,9 +1,6 @@
 use anyhow::Context;
 use codex_core::TurnInputRequest;
 use codex_features::Feature;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
@@ -325,14 +322,8 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: fixture.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(fixture.session_configured.model.clone()),
+                effort: Some(None),
                 ..Default::default()
             }),
         )

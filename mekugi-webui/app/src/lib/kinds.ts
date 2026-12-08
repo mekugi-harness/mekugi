@@ -203,7 +203,7 @@ export function responseText(kind?: string, text = "", body = ""): string {
   const response =
     kind === "reply"
       ? body
-      : kind === "text" || kind === "final" || kind === "assistant" || kind === "plan"
+      : kind === "text" || kind === "final" || kind === "assistant"
         ? text
         : "";
   return response.trim() ? response : "";

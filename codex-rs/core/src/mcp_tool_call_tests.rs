@@ -1526,11 +1526,8 @@ async fn mcp_tool_call_request_meta_uses_the_issuing_step(
     let mut step_b = StepContext::for_test(Arc::clone(&turn_context));
     let settings = Arc::make_mut(&mut Arc::get_mut(&mut step_b).expect("unique step").settings);
     update_selected_settings_for_test(settings, |selected| {
-        selected.collaboration_mode = selected.collaboration_mode.with_updates(
-            Some("model-b".to_string()),
-            Some(effort),
-            /*developer_instructions*/ None,
-        );
+        selected.model = "model-b".to_string();
+        selected.reasoning_effort = effort;
     });
     let model = Arc::make_mut(&mut settings.model_info);
     model.slug = "model-b".to_string();

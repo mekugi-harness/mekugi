@@ -59,13 +59,11 @@ use crate::skills::emit_explicit_skill_invocations;
 use crate::stream_events_utils::AssistantText;
 use crate::stream_events_utils::HandleOutputCtx;
 use crate::stream_events_utils::TurnItemContributorPolicy;
-use crate::stream_events_utils::finalize_non_tool_response_item;
 use crate::stream_events_utils::handle_non_tool_response_item;
 use crate::stream_events_utils::handle_output_item_done;
 use crate::stream_events_utils::last_assistant_message_from_item;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::stream_events_utils::raw_assistant_output_text_from_item;
-use crate::stream_events_utils::record_completed_response_item_with_finalized_facts;
 use crate::tasks::emit_compact_metric;
 use crate::tools::ToolRouter;
 use crate::tools::code_mode::LiveFsPreview;
@@ -96,12 +94,10 @@ use codex_login::CodexAuth;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_protocol::ResponseItemId;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
-use codex_protocol::items::PlanItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::build_hook_prompt_message;
 use codex_protocol::models::BaseInstructions;
@@ -116,7 +112,6 @@ use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InternalSessionSource;
-use codex_protocol::protocol::PlanDeltaEvent;
 use codex_protocol::protocol::ReasoningContentDeltaEvent;
 use codex_protocol::protocol::ReasoningRawContentDeltaEvent;
 use codex_protocol::protocol::SafetyBufferingEvent;
@@ -143,9 +138,6 @@ use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_stream_parser::AssistantTextChunk;
 use codex_utils_stream_parser::AssistantTextStreamParser;
-use codex_utils_stream_parser::ProposedPlanSegment;
-use codex_utils_stream_parser::extract_proposed_plan_text;
-use codex_utils_stream_parser::strip_citations;
 use futures::prelude::*;
 use futures::stream::FuturesOrdered;
 use tokio_util::sync::CancellationToken;
@@ -157,7 +149,6 @@ use tracing::instrument;
 use tracing::trace;
 use tracing::trace_span;
 use tracing::warn;
-use uuid::Uuid;
 
 const POST_SAMPLING_TOKEN_ESTIMATE_TARGET: &str = "codex_core::post_sampling_token_estimate";
 
@@ -534,7 +525,6 @@ pub(crate) async fn run_turn(
 
     let mut next_step_context = Some(first_step_context);
     let mut guardian_budget_compacted = false;
-    let mut unfinished_plan_id = None;
     loop {
         // Note that pending_input would be something like a message the user
         // submitted through the UI while the model was running. Though the UI
@@ -653,7 +643,6 @@ pub(crate) async fn run_turn(
                 Arc::clone(&turn_context.extension_data),
                 &mut client_session,
                 sampling_request_input,
-                &mut unfinished_plan_id,
                 cancellation_token.child_token(),
             )
             .await
@@ -1791,7 +1780,6 @@ async fn track_turn_resolved_config_analytics(
                 .is_some(),
             sandbox_network_access: turn_context.network_sandbox_policy().is_enabled(),
             multi_agent_version: turn_context.multi_agent_version,
-            collaboration_mode: turn_context.mode(),
             personality: turn_context.personality(),
             workspace_kind: turn_context.turn_metadata_state.workspace_kind(),
             is_first_turn,
@@ -2165,7 +2153,6 @@ async fn run_sampling_request(
     turn_store: Arc<codex_extension_api::ExtensionData>,
     client_session: &mut ModelClientSession,
     input: crate::context_manager::ContextManager,
-    unfinished_plan_id: &mut Option<String>,
     cancellation_token: CancellationToken,
 ) -> CodexResult<(SamplingRequestResult, Vec<String>)> {
     let turn_context = Arc::clone(&step_context.turn);
@@ -2282,7 +2269,6 @@ async fn run_sampling_request(
             prompt,
             pending_audio,
             input_item_count,
-            unfinished_plan_id,
             cancellation_token.child_token(),
             &mut draining_for_mailbox,
             &tool_cancellation,
@@ -2497,66 +2483,24 @@ struct SamplingRequestResult {
     last_agent_message: AssistantMessages,
 }
 
-/// Ephemeral per-response state for streaming a single proposed plan.
-/// This is intentionally not persisted or stored in session/state since it
-/// only exists while a response is actively streaming. The final plan text
-/// is extracted from the completed assistant message.
-/// Tracks a single proposed plan item across a streaming response.
-struct ProposedPlanItemState {
-    item_id: String,
-    started: bool,
-    completed: bool,
-}
-
-/// Aggregated state used only while streaming a plan-mode response.
-/// Includes per-item parsers, deferred agent message bookkeeping, and the plan item lifecycle.
-struct PlanModeStreamState {
-    /// Agent message items started by the model but deferred until we see non-plan text.
-    pending_agent_message_items: HashMap<String, TurnItem>,
-    /// Agent message items whose start notification has been emitted.
-    started_agent_message_items: HashSet<String>,
-    /// Leading whitespace buffered until we see non-whitespace text for an item.
-    leading_whitespace_by_item: HashMap<String, String>,
-    /// Tracks plan item lifecycle while streaming plan output.
-    plan_item_state: ProposedPlanItemState,
-}
-
-impl PlanModeStreamState {
-    fn new(unfinished_plan_id: Option<String>) -> Self {
-        Self {
-            pending_agent_message_items: HashMap::new(),
-            started_agent_message_items: HashSet::new(),
-            leading_whitespace_by_item: HashMap::new(),
-            plan_item_state: ProposedPlanItemState {
-                item_id: unfinished_plan_id.unwrap_or_else(|| Uuid::now_v7().to_string()),
-                started: false,
-                completed: false,
-            },
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub(super) struct AssistantMessageStreamParsers {
-    plan_mode: bool,
     parsers_by_item: HashMap<String, AssistantTextStreamParser>,
 }
 
 type ParsedAssistantTextDelta = AssistantTextChunk;
 
 impl AssistantMessageStreamParsers {
-    pub(super) fn new(plan_mode: bool) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            plan_mode,
             parsers_by_item: HashMap::new(),
         }
     }
 
     fn parser_mut(&mut self, item_id: &str) -> &mut AssistantTextStreamParser {
-        let plan_mode = self.plan_mode;
         self.parsers_by_item
             .entry(item_id.to_string())
-            .or_insert_with(|| AssistantTextStreamParser::new(plan_mode))
+            .or_insert_with(AssistantTextStreamParser::new)
     }
 
     pub(super) fn seed_item_text(&mut self, item_id: &str, text: &str) -> ParsedAssistantTextDelta {
@@ -2583,79 +2527,6 @@ impl AssistantMessageStreamParsers {
             .into_iter()
             .map(|(item_id, mut parser)| (item_id, parser.finish()))
             .collect()
-    }
-}
-
-impl ProposedPlanItemState {
-    /// Keep the ID across model requests until a completion claims it.
-    fn unfinished_id(self) -> Option<String> {
-        (!self.completed).then_some(self.item_id)
-    }
-
-    async fn start(&mut self, sess: &Session, turn_context: &TurnContext) {
-        if self.started || self.completed {
-            return;
-        }
-        self.started = true;
-        let item = TurnItem::Plan(PlanItem {
-            id: self.item_id.clone(),
-            text: String::new(),
-        });
-        sess.emit_turn_item_started(turn_context, &item).await;
-    }
-
-    async fn push_delta(&mut self, sess: &Session, turn_context: &TurnContext, delta: &str) {
-        if self.completed {
-            return;
-        }
-        if delta.is_empty() {
-            return;
-        }
-        let event = PlanDeltaEvent {
-            thread_id: sess.thread_id.to_string(),
-            turn_id: turn_context.sub_id.clone(),
-            item_id: self.item_id.clone(),
-            delta: delta.to_string(),
-        };
-        sess.send_event(turn_context, EventMsg::PlanDelta(event))
-            .await;
-    }
-
-    async fn complete_with_text(
-        &mut self,
-        sess: &Session,
-        turn_context: &TurnContext,
-        text: String,
-    ) {
-        if self.completed || !self.started {
-            return;
-        }
-        self.completed = true;
-        let item = TurnItem::Plan(PlanItem {
-            id: self.item_id.clone(),
-            text,
-        });
-        sess.emit_turn_item_completed(turn_context, item).await;
-    }
-}
-
-/// In plan mode we defer agent message starts until the parser emits non-plan
-/// text. The parser buffers each line until it can rule out a tag prefix, so
-/// plan-only outputs never show up as empty assistant messages.
-async fn maybe_emit_pending_agent_message_start(
-    sess: &Session,
-    turn_context: &TurnContext,
-    state: &mut PlanModeStreamState,
-    item_id: &str,
-) {
-    if state.started_agent_message_items.contains(item_id) {
-        return;
-    }
-    if let Some(item) = state.pending_agent_message_items.remove(item_id) {
-        sess.emit_turn_item_started(turn_context, &item).await;
-        state
-            .started_agent_message_items
-            .insert(item_id.to_string());
     }
 }
 
@@ -2782,7 +2653,6 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::StreamError(_)
         | EventMsg::TurnDiff(_)
         | EventMsg::RealtimeConversationListVoicesResponse(_)
-        | EventMsg::PlanUpdate(_)
         | EventMsg::TurnAborted(_)
         | EventMsg::ShutdownComplete
         | EventMsg::EnteredReviewMode(_)
@@ -2796,7 +2666,6 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
         | EventMsg::HookStarted(_)
         | EventMsg::HookCompleted(_)
         | EventMsg::AgentMessageContentDelta(_)
-        | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
         | EventMsg::CollabAgentSpawnBegin(_)
@@ -2817,76 +2686,9 @@ pub(super) fn realtime_text_for_event(msg: &EventMsg) -> Option<RealtimeEventTex
     }
 }
 
-/// Split the stream into normal assistant text vs. proposed plan content.
-/// Normal text becomes AgentMessage deltas; plan content becomes PlanDelta +
-/// TurnItem::Plan.
-async fn handle_plan_segments(
-    sess: &Session,
-    turn_context: &TurnContext,
-    state: &mut PlanModeStreamState,
-    item_id: &str,
-    segments: Vec<ProposedPlanSegment>,
-) {
-    for segment in segments {
-        match segment {
-            ProposedPlanSegment::Normal(delta) => {
-                if delta.is_empty() {
-                    continue;
-                }
-                let has_non_whitespace = delta.chars().any(|ch| !ch.is_whitespace());
-                if !has_non_whitespace && !state.started_agent_message_items.contains(item_id) {
-                    let entry = state
-                        .leading_whitespace_by_item
-                        .entry(item_id.to_string())
-                        .or_default();
-                    entry.push_str(&delta);
-                    continue;
-                }
-                let delta = if !state.started_agent_message_items.contains(item_id) {
-                    if let Some(prefix) = state.leading_whitespace_by_item.remove(item_id) {
-                        format!("{prefix}{delta}")
-                    } else {
-                        delta
-                    }
-                } else {
-                    delta
-                };
-                maybe_emit_pending_agent_message_start(sess, turn_context, state, item_id).await;
-
-                let event = AgentMessageContentDeltaEvent {
-                    thread_id: sess.thread_id.to_string(),
-                    turn_id: turn_context.sub_id.clone(),
-                    item_id: item_id.to_string(),
-                    delta,
-                };
-                sess.send_event(turn_context, EventMsg::AgentMessageContentDelta(event))
-                    .await;
-            }
-            ProposedPlanSegment::ProposedPlanStart => {
-                if !state.plan_item_state.completed {
-                    state.plan_item_state.start(sess, turn_context).await;
-                }
-            }
-            ProposedPlanSegment::ProposedPlanDelta(delta) => {
-                if !state.plan_item_state.completed {
-                    if !state.plan_item_state.started {
-                        state.plan_item_state.start(sess, turn_context).await;
-                    }
-                    state
-                        .plan_item_state
-                        .push_delta(sess, turn_context, &delta)
-                        .await;
-                }
-            }
-            ProposedPlanSegment::ProposedPlanEnd => {}
-        }
-    }
-}
-
 async fn emit_streamed_assistant_text_delta(
     sess: &Session,
     turn_context: &TurnContext,
-    plan_mode_state: Option<&mut PlanModeStreamState>,
     item_id: &str,
     parsed: ParsedAssistantTextDelta,
 ) {
@@ -2897,12 +2699,6 @@ async fn emit_streamed_assistant_text_delta(
         // Citation extraction is intentionally local for now; we strip citations from display text
         // but do not yet surface them in protocol events.
         let _citations = parsed.citations;
-    }
-    if let Some(state) = plan_mode_state {
-        if !parsed.plan_segments.is_empty() {
-            handle_plan_segments(sess, turn_context, state, item_id, parsed.plan_segments).await;
-        }
-        return;
     }
     if parsed.visible_text.is_empty() {
         return;
@@ -2922,12 +2718,11 @@ async fn emit_streamed_assistant_text_delta(
 async fn flush_assistant_text_segments_for_item(
     sess: &Session,
     turn_context: &TurnContext,
-    plan_mode_state: Option<&mut PlanModeStreamState>,
     parsers: &mut AssistantMessageStreamParsers,
     item_id: &str,
 ) {
     let parsed = parsers.finish_item(item_id);
-    emit_streamed_assistant_text_delta(sess, turn_context, plan_mode_state, item_id, parsed).await;
+    emit_streamed_assistant_text_delta(sess, turn_context, item_id, parsed).await;
 }
 
 /// Flush any remaining buffered assistant text parser state at response completion.
@@ -2935,190 +2730,11 @@ async fn flush_assistant_text_segments_for_item(
 async fn flush_assistant_text_segments_all(
     sess: &Session,
     turn_context: &TurnContext,
-    mut plan_mode_state: Option<&mut PlanModeStreamState>,
     parsers: &mut AssistantMessageStreamParsers,
 ) {
     for (item_id, parsed) in parsers.drain_finished() {
-        emit_streamed_assistant_text_delta(
-            sess,
-            turn_context,
-            plan_mode_state.as_deref_mut(),
-            &item_id,
-            parsed,
-        )
-        .await;
+        emit_streamed_assistant_text_delta(sess, turn_context, &item_id, parsed).await;
     }
-}
-
-/// Emit completion for plan items by parsing the finalized assistant message.
-async fn maybe_complete_plan_item_from_message(
-    sess: &Session,
-    turn_context: &TurnContext,
-    state: &mut PlanModeStreamState,
-    item: &ResponseItem,
-) {
-    if let ResponseItem::Message { role, content, .. } = item
-        && role == "assistant"
-    {
-        let mut text = String::new();
-        for entry in content {
-            if let ContentItem::OutputText { text: chunk, .. } = entry {
-                text.push_str(chunk);
-            }
-        }
-        if let Some(plan_text) = extract_proposed_plan_text(&text) {
-            let (plan_text, _citations) = strip_citations(&plan_text);
-            if !state.plan_item_state.started {
-                state.plan_item_state.start(sess, turn_context).await;
-            }
-            state
-                .plan_item_state
-                .complete_with_text(sess, turn_context, plan_text)
-                .await;
-        }
-    }
-}
-
-/// Emit a completed agent message in plan mode, respecting deferred starts.
-async fn emit_agent_message_in_plan_mode(
-    sess: &Session,
-    turn_context: &TurnContext,
-    agent_message: codex_protocol::items::AgentMessageItem,
-    content_token_count: Option<u64>,
-    state: &mut PlanModeStreamState,
-) {
-    let agent_message_id = agent_message.id.clone();
-    let text = agent_message_text(&agent_message);
-    if text.trim().is_empty() {
-        state.pending_agent_message_items.remove(&agent_message_id);
-        state.started_agent_message_items.remove(&agent_message_id);
-        return;
-    }
-
-    maybe_emit_pending_agent_message_start(sess, turn_context, state, &agent_message_id).await;
-
-    if !state
-        .started_agent_message_items
-        .contains(&agent_message_id)
-    {
-        let start_item = state
-            .pending_agent_message_items
-            .remove(&agent_message_id)
-            .unwrap_or_else(|| {
-                TurnItem::AgentMessage(codex_protocol::items::AgentMessageItem {
-                    moderation: None,
-                    id: agent_message_id.clone(),
-                    content: Vec::new(),
-                    phase: None,
-                    memory_citation: None,
-                    delivery: None,
-                    questions: None,
-                })
-            });
-        sess.emit_turn_item_started(turn_context, &start_item).await;
-        state
-            .started_agent_message_items
-            .insert(agent_message_id.clone());
-    }
-
-    sess.emit_turn_item_completed_with_metadata(
-        turn_context,
-        TurnItem::AgentMessage(agent_message),
-        content_token_count,
-        /*user_input_extension_data*/ None,
-    )
-    .await;
-    state.started_agent_message_items.remove(&agent_message_id);
-}
-
-/// Emit completion for a plan-mode turn item, handling agent messages specially.
-async fn emit_turn_item_in_plan_mode(
-    sess: &Session,
-    turn_context: &TurnContext,
-    turn_item: TurnItem,
-    content_token_count: Option<u64>,
-    previously_active_item: Option<&TurnItem>,
-    state: &mut PlanModeStreamState,
-) {
-    match turn_item {
-        TurnItem::AgentMessage(agent_message) => {
-            emit_agent_message_in_plan_mode(
-                sess,
-                turn_context,
-                agent_message,
-                content_token_count,
-                state,
-            )
-            .await;
-        }
-        _ => {
-            if previously_active_item.is_none() {
-                sess.emit_turn_item_started(turn_context, &turn_item).await;
-            }
-            sess.emit_turn_item_completed(turn_context, turn_item).await;
-        }
-    }
-}
-
-/// Handle a completed assistant response item in plan mode, returning true if handled.
-#[allow(clippy::too_many_arguments)]
-async fn handle_assistant_item_done_in_plan_mode(
-    sess: &Session,
-    step_context: &StepContext,
-    turn_store: &codex_extension_api::ExtensionData,
-    item: &ResponseItem,
-    state: &mut PlanModeStreamState,
-    previously_active_item: Option<&TurnItem>,
-    last_agent_message: &mut AssistantMessages,
-    moderation: Option<&codex_protocol::protocol::TargetedAnswerModeration>,
-) -> bool {
-    let turn_context = &step_context.turn;
-    if let ResponseItem::Message { role, .. } = item
-        && role == "assistant"
-    {
-        maybe_complete_plan_item_from_message(sess, turn_context, state, item).await;
-
-        let mut finalized_facts = None;
-        if let Some(mut finalized_turn_item) = finalize_non_tool_response_item(
-            sess,
-            TurnItemContributorPolicy::Run(turn_store),
-            item,
-            /*plan_mode*/ true,
-        )
-        .await
-        {
-            crate::stream_events_utils::apply_answer_moderation(
-                &mut finalized_turn_item.turn_item,
-                moderation,
-            );
-            finalized_facts = Some(finalized_turn_item.facts.clone());
-            emit_turn_item_in_plan_mode(
-                sess,
-                turn_context,
-                finalized_turn_item.turn_item,
-                finalized_turn_item.content_token_count,
-                previously_active_item,
-                state,
-            )
-            .await;
-        }
-        let final_last_agent_message = finalized_facts
-            .as_ref()
-            .and_then(|facts| facts.last_agent_message.clone());
-
-        record_completed_response_item_with_finalized_facts(
-            sess,
-            step_context,
-            item,
-            finalized_facts.as_ref(),
-        )
-        .await;
-        if let Some(agent_message) = final_last_agent_message {
-            last_agent_message.record(agent_message);
-        }
-        return true;
-    }
-    false
 }
 
 #[instrument(level = "trace", skip_all)]
@@ -3170,7 +2786,6 @@ async fn try_run_sampling_request(
     prompt: Prompt,
     mut pending_audio: Option<codex_history::AcceptedFileAudio>,
     input_item_count: usize,
-    unfinished_plan_id: &mut Option<String>,
     cancellation_token: CancellationToken,
     draining_for_mailbox: &mut bool,
     tool_cancellation: &CancellationToken,
@@ -3313,10 +2928,7 @@ async fn try_run_sampling_request(
             .as_ref())
         .map(std::string::ToString::to_string)
         .unwrap_or_else(|| "default".to_string());
-    let plan_mode = turn_context.mode() == ModeKind::Plan;
-    let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new(plan_mode);
-    let mut plan_mode_state =
-        plan_mode.then(|| PlanModeStreamState::new(unfinished_plan_id.clone()));
+    let mut assistant_message_stream_parsers = AssistantMessageStreamParsers::new();
     let defer_streamed_turn_items_for_contributors =
         !sess.services.extensions.turn_item_contributors().is_empty();
     let mut active_item_is_streaming_to_client = false;
@@ -3570,39 +3182,10 @@ async fn try_run_sampling_request(
                     flush_assistant_text_segments_for_item(
                         &sess,
                         &turn_context,
-                        plan_mode_state.as_mut(),
                         &mut assistant_message_stream_parsers,
                         &item_id,
                     )
                     .await;
-                }
-                if let Some(state) = plan_mode_state.as_mut()
-                    && handle_assistant_item_done_in_plan_mode(
-                        &sess,
-                        &step_context,
-                        turn_store.as_ref(),
-                        &item,
-                        state,
-                        previously_streamed_item.as_ref(),
-                        &mut last_agent_message,
-                        answer_moderation.as_ref(),
-                    )
-                    .await
-                {
-                    if steer_preempt_deferred
-                        && !*draining_for_mailbox
-                        && !draining_for_steer
-                        && !(interrupt_at_boundary && tool_cancellation.is_cancelled())
-                    {
-                        steer_preempt_deferred = false;
-                        trigger_steer_preempt(
-                            &mut stream,
-                            &mut wait_for_bill_only,
-                            &mut draining_for_steer,
-                            &mut needs_follow_up,
-                        );
-                    }
-                    continue;
                 }
 
                 let mut tool_runtime = tool_runtime.clone();
@@ -3771,7 +3354,6 @@ async fn try_run_sampling_request(
                     sess.as_ref(),
                     TurnItemContributorPolicy::Skip,
                     &item,
-                    plan_mode,
                 )
                 .await
                 {
@@ -3780,8 +3362,6 @@ async fn try_run_sampling_request(
                     // items received during this drain once OutputItemDone confirms them.
                     let stream_item_to_client =
                         !draining && !defer_streamed_turn_items_for_contributors;
-                    let mut seeded_parsed: Option<ParsedAssistantTextDelta> = None;
-                    let mut seeded_item_id: Option<String> = None;
                     if stream_item_to_client
                         && matches!(turn_item, TurnItem::AgentMessage(_))
                         && let Some(raw_text) = raw_assistant_output_text_from_item(&item)
@@ -3792,41 +3372,12 @@ async fn try_run_sampling_request(
                         if let TurnItem::AgentMessage(agent_message) = &mut turn_item {
                             agent_message.content =
                                 vec![codex_protocol::items::AgentMessageContent::Text {
-                                    text: if plan_mode {
-                                        String::new()
-                                    } else {
-                                        std::mem::take(&mut seeded.visible_text)
-                                    },
+                                    text: std::mem::take(&mut seeded.visible_text),
                                 }];
                         }
-                        seeded_parsed = plan_mode.then_some(seeded);
-                        seeded_item_id = Some(item_id);
                     }
                     if stream_item_to_client {
-                        if let Some(state) = plan_mode_state.as_mut()
-                            && matches!(turn_item, TurnItem::AgentMessage(_))
-                        {
-                            let item_id = turn_item.id();
-                            state
-                                .pending_agent_message_items
-                                .insert(item_id, turn_item.clone());
-                        } else {
-                            sess.emit_turn_item_started(&turn_context, &turn_item).await;
-                        }
-                        if let (Some(state), Some(item_id), Some(parsed)) = (
-                            plan_mode_state.as_mut(),
-                            seeded_item_id.as_deref(),
-                            seeded_parsed,
-                        ) {
-                            emit_streamed_assistant_text_delta(
-                                &sess,
-                                &turn_context,
-                                Some(state),
-                                item_id,
-                                parsed,
-                            )
-                            .await;
-                        }
+                        sess.emit_turn_item_started(&turn_context, &turn_item).await;
                     }
                     active_item = Some(turn_item);
                     active_item_is_streaming_to_client = stream_item_to_client;
@@ -3929,7 +3480,6 @@ async fn try_run_sampling_request(
                 flush_assistant_text_segments_all(
                     &sess,
                     &turn_context,
-                    plan_mode_state.as_mut(),
                     &mut assistant_message_stream_parsers,
                 )
                 .await;
@@ -4002,14 +3552,8 @@ async fn try_run_sampling_request(
                     let item_id = active.id();
                     if matches!(active, TurnItem::AgentMessage(_)) {
                         let parsed = assistant_message_stream_parsers.parse_delta(&item_id, &delta);
-                        emit_streamed_assistant_text_delta(
-                            &sess,
-                            &turn_context,
-                            plan_mode_state.as_mut(),
-                            &item_id,
-                            parsed,
-                        )
-                        .await;
+                        emit_streamed_assistant_text_delta(&sess, &turn_context, &item_id, parsed)
+                            .await;
                     } else {
                         let event = AgentMessageContentDeltaEvent {
                             thread_id: sess.thread_id.to_string(),
@@ -4164,16 +3708,8 @@ async fn try_run_sampling_request(
     drop(stream);
     drop(sampling_span);
     drop(sampling_timing_guard);
-    flush_assistant_text_segments_all(
-        &sess,
-        &turn_context,
-        plan_mode_state.as_mut(),
-        &mut assistant_message_stream_parsers,
-    )
-    .await;
-    if let Some(state) = plan_mode_state {
-        *unfinished_plan_id = state.plan_item_state.unfinished_id();
-    }
+    flush_assistant_text_segments_all(&sess, &turn_context, &mut assistant_message_stream_parsers)
+        .await;
 
     if !in_flight.is_empty() || !completed_tools.is_empty() {
         let _tool_blocking_timing_guard = turn_context
@@ -4209,7 +3745,7 @@ pub(crate) fn get_last_assistant_message_from_turn<'a>(
     responses: impl DoubleEndedIterator<Item = &'a ResponseItem>,
 ) -> Option<String> {
     for item in responses.rev() {
-        if let Some(message) = last_assistant_message_from_item(item, /*plan_mode*/ false) {
+        if let Some(message) = last_assistant_message_from_item(item) {
             return Some(message);
         }
     }

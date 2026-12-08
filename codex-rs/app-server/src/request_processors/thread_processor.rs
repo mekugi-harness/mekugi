@@ -2777,8 +2777,8 @@ impl ThreadRequestProcessor {
             client_mcp_extensions,
             thread,
         } = runtime_snapshot;
-        if let Some(collaboration_mode) = settings.collaboration_mode.as_ref() {
-            config.model = Some(collaboration_mode.model().to_string());
+        if let Some(model) = settings.model.as_ref() {
+            config.model = Some(model.clone());
         }
         if let Some(choices) = &settings.service_tier_choices {
             config.retained_service_tier_choices = Arc::clone(choices);
@@ -5124,7 +5124,6 @@ impl ThreadRequestProcessor {
                     sandbox,
                     active_permission_profile,
                     reasoning_effort: session_configured.reasoning_effort,
-                    collaboration_mode: Some(config_snapshot.collaboration_mode),
                     multi_agent_mode: MultiAgentMode::ExplicitRequestOnly,
                     initial_turns_page,
                     turns_backwards_cursor,

@@ -34,47 +34,65 @@ async fn injected_mail_respects_delivery_boundaries() -> anyhow::Result<()> {
     final_answer["item"]["phase"] = json!("final_answer");
     let (server, _completions) = start_streaming_sse_server(vec![
         vec![
-            chunk(None, vec![
-                responses::ev_response_created("first"),
-                responses::ev_reasoning_item_added("boundary", &["Preparing the plan"]),
-            ]),
-            chunk(Some(boundary_gate), vec![
-                responses::ev_reasoning_item("boundary", &["Preparing the plan"], &[]),
-                responses::ev_function_call(
-                    "stale-plan", "update_plan",
-                    r#"{"plan":[{"step":"Act before reading the worker update","status":"in_progress"}]}"#,
-                ),
-                responses::ev_completed("first"),
-            ]),
+            chunk(
+                None,
+                vec![
+                    responses::ev_response_created("first"),
+                    responses::ev_reasoning_item_added("boundary", &["Preparing the plan"]),
+                ],
+            ),
+            chunk(
+                Some(boundary_gate),
+                vec![
+                    responses::ev_reasoning_item("boundary", &["Preparing the plan"], &[]),
+                    responses::ev_function_call("stale-plan", "exec_command", r#"{"cmd":"true"}"#),
+                    responses::ev_completed("first"),
+                ],
+            ),
         ],
         vec![
-            chunk(None, vec![
-                responses::ev_response_created("after-mail"),
-                responses::ev_message_item_added("answer", ""),
-            ]),
-            chunk(Some(final_gate), vec![
-                final_answer,
-                // This event proves that final-answer handling has closed delivery.
-                responses::ev_reasoning_item_added("after-final", &["Finishing"]),
-            ]),
-            chunk(Some(completion_gate), vec![
-                responses::ev_reasoning_item("after-final", &["Finishing"], &[]),
-                responses::ev_completed("after-mail"),
-            ]),
+            chunk(
+                None,
+                vec![
+                    responses::ev_response_created("after-mail"),
+                    responses::ev_message_item_added("answer", ""),
+                ],
+            ),
+            chunk(
+                Some(final_gate),
+                vec![
+                    final_answer,
+                    // This event proves that final-answer handling has closed delivery.
+                    responses::ev_reasoning_item_added("after-final", &["Finishing"]),
+                ],
+            ),
+            chunk(
+                Some(completion_gate),
+                vec![
+                    responses::ev_reasoning_item("after-final", &["Finishing"], &[]),
+                    responses::ev_completed("after-mail"),
+                ],
+            ),
         ],
-        vec![chunk(None, vec![
-            responses::ev_response_created("next-task"),
-            responses::ev_assistant_message("next-answer", "The remaining updates are included."),
-            responses::ev_completed("next-task"),
-        ])],
-    ]).await;
+        vec![chunk(
+            None,
+            vec![
+                responses::ev_response_created("next-task"),
+                responses::ev_assistant_message(
+                    "next-answer",
+                    "The remaining updates are included.",
+                ),
+                responses::ev_completed("next-task"),
+            ],
+        )],
+    ])
+    .await;
     let config_server = responses::start_mock_server().await;
     let base_url = format!("{}/v1", server.uri());
     let test = test_codex()
         .with_model("gpt-5.4")
         .with_config(move |config| {
             config.model_provider.base_url = Some(base_url);
-            config.update_plan_enabled = true;
             // Hosted MAv2.5 owns delivery even when the model selects MAv2.
             config
                 .features
@@ -151,8 +169,8 @@ async fn injected_mail_respects_delivery_boundaries() -> anyhow::Result<()> {
         .expect("release sampling boundary");
     wait_for_event(&test.codex, |event| {
         assert!(
-            !matches!(event, EventMsg::PlanUpdate(_)),
-            "stale plan must not execute"
+            !matches!(event, EventMsg::ExecCommandBegin(_)),
+            "stale tool call must not execute"
         );
         matches!(event, EventMsg::ItemStarted(item) if item.item.id() == "answer")
     })

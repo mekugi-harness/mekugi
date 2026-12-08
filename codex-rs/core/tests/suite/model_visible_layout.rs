@@ -19,9 +19,6 @@ use codex_extension_api::ExtensionRegistryBuilder;
 use codex_extension_api::TurnInputContext;
 use codex_extension_api::TurnInputContributor;
 use codex_features::Feature;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -288,10 +285,7 @@ async fn snapshot_model_visible_layout_turn_overrides() -> Result<()> {
 
     let mut builder = test_codex()
         .with_extensions(skills_extensions())
-        .with_model("gpt-5.5")
-        .with_config(|config| {
-            config.update_plan_enabled = true;
-        });
+        .with_model("gpt-5.5");
     let test = builder.build(&server).await?;
     let preturn_context_diff_cwd = test.cwd_path().join(PRETURN_CONTEXT_DIFF_CWD);
     fs::create_dir_all(&preturn_context_diff_cwd)?;
@@ -311,14 +305,8 @@ async fn snapshot_model_visible_layout_turn_overrides() -> Result<()> {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(first_sandbox_policy),
                 permission_profile: first_permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: test.config.model_reasoning_effort.clone(),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(test.config.model_reasoning_effort.clone()),
                 ..Default::default()
             }),
         )
@@ -343,14 +331,8 @@ async fn snapshot_model_visible_layout_turn_overrides() -> Result<()> {
                 approval_policy: Some(AskForApproval::OnRequest),
                 sandbox_policy: Some(second_sandbox_policy),
                 permission_profile: second_permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: test.config.model_reasoning_effort.clone(),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(test.config.model_reasoning_effort.clone()),
                 ..Default::default()
             }),
         )
@@ -399,7 +381,6 @@ async fn snapshot_model_visible_layout_cwd_change_refreshes_agents() -> Result<(
     .await;
 
     let mut builder = test_codex()
-        .with_config(|config| config.update_plan_enabled = true)
         .with_extensions(skills_extensions())
         .with_model("gpt-5.5");
     let test = builder.build(&server).await?;
@@ -431,14 +412,8 @@ async fn snapshot_model_visible_layout_cwd_change_refreshes_agents() -> Result<(
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(first_sandbox_policy),
                 permission_profile: first_permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: test.config.model_reasoning_effort.clone(),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(test.config.model_reasoning_effort.clone()),
                 ..Default::default()
             }),
         )
@@ -461,14 +436,8 @@ async fn snapshot_model_visible_layout_cwd_change_refreshes_agents() -> Result<(
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(second_sandbox_policy),
                 permission_profile: second_permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: test.config.model_reasoning_effort.clone(),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(test.config.model_reasoning_effort.clone()),
                 ..Default::default()
             }),
         )
@@ -512,7 +481,6 @@ async fn snapshot_model_visible_layout_resume_with_personality_change() -> Resul
     let mut initial_builder = test_codex()
         .with_extensions(skills_extensions())
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config.model = Some("gpt-5.5".to_string());
         });
     let initial = initial_builder.build(&server).await?;
@@ -550,7 +518,6 @@ async fn snapshot_model_visible_layout_resume_with_personality_change() -> Resul
         .with_extensions(skills_extensions())
         .with_model_info_override("gpt-5.4", |_| {})
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config.personality = Some(Personality::Pragmatic);
         });
     let resumed = resume_builder.restart(&server, &initial).await?;
@@ -574,14 +541,8 @@ async fn snapshot_model_visible_layout_resume_with_personality_change() -> Resul
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
                 personality: Some(Personality::Friendly),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: resumed.session_configured.model.clone(),
-                        reasoning_effort: resumed.config.model_reasoning_effort.clone(),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(resumed.session_configured.model.clone()),
+                effort: Some(resumed.config.model_reasoning_effort.clone()),
                 ..Default::default()
             }),
         )
@@ -620,7 +581,6 @@ async fn snapshot_model_visible_layout_resume_override_matches_rollout_model() -
     let mut initial_builder = test_codex()
         .with_extensions(skills_extensions())
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config.model = Some("gpt-5.2".to_string());
         });
     let initial = initial_builder.build(&server).await?;
@@ -656,10 +616,7 @@ async fn snapshot_model_visible_layout_resume_override_matches_rollout_model() -
 
     let mut resume_builder = test_codex()
         .with_extensions(skills_extensions())
-        .with_model_info_override("gpt-5.4", |_| {})
-        .with_config(|config| {
-            config.update_plan_enabled = true;
-        });
+        .with_model_info_override("gpt-5.4", |_| {});
     let resumed = resume_builder.restart(&server, &initial).await?;
     let resume_override_cwd = resumed.cwd_path().join(PRETURN_CONTEXT_DIFF_CWD);
     fs::create_dir_all(&resume_override_cwd)?;

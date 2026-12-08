@@ -33,19 +33,13 @@ async fn observed_response_usage_accumulates_per_turn_and_thread() -> Result<()>
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let plan_args = json!({
-        "plan": [{
-            "step": "keep sampling",
-            "status": "in_progress"
-        }]
-    })
-    .to_string();
+    let exec_args = json!({"cmd": "true"}).to_string();
     mount_sse_sequence(
         &server,
         vec![
             sse(vec![
                 ev_response_created("response-a"),
-                ev_function_call("call-a", "update_plan", &plan_args),
+                ev_function_call("call-a", "exec_command", &exec_args),
                 ev_completed_with_tokens("response-a", /*total_tokens*/ 120),
             ]),
             sse(vec![

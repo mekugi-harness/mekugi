@@ -15,8 +15,7 @@ fn role_segment_filters_base_and_appends_bundled_guidance() {
         "Role.\n## Work\nContinue.\n{shared}\n{wait}\n\nThere are 2 available concurrency slots, meaning that up to 2 agents can be active at once, including you.\n\n{model_override}"
     );
     let instructions = MultiAgentRoleInstructions::Composed {
-        base: "Role.\n## Plan tool\nOmit role checklist guidance.\n## Work\nContinue.".to_string(),
-        omit_update_plan_instructions: true,
+        base: "Role.\n## Work\nContinue.".to_string(),
         max_concurrency: 2,
         wait_agent_enabled: true,
         expose_model_overrides: true,
@@ -39,7 +38,6 @@ fn subagent_guidance_preserves_selected_role_and_attribution() {
     let configured = MultiAgentRoleInstructions::Configured("Configured role.".to_string());
     let composed = MultiAgentRoleInstructions::Composed {
         base: "Catalog role.".to_string(),
-        omit_update_plan_instructions: false,
         max_concurrency: 2,
         wait_agent_enabled: false,
         expose_model_overrides: false,

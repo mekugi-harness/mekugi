@@ -80,7 +80,6 @@ async fn concurrent_preparation_preserves_warnings_and_errors(
         .with_extensions(Arc::new(extensions.build()))
         .with_config(|config| {
             config.tool_registry.error_on_tool_collisions = true;
-            config.update_plan_enabled = true;
         });
     let test = builder.build_with_auto_env(&server).await?;
     let succeeds = matches!(outcome, PreparationOutcome::Success);
@@ -89,8 +88,8 @@ async fn concurrent_preparation_preserves_warnings_and_errors(
         PreparationOutcome::ToolCollision | PreparationOutcome::BothErrors
     ) {
         vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
-            name: "update_plan".to_string(),
-            description: "Collides with the built-in planning tool.".to_string(),
+            name: "exec_command".to_string(),
+            description: "Collides with the built-in exec_command tool.".to_string(),
             input_schema: json!({"type": "object", "properties": {}}),
             defer_loading: false,
         })]
@@ -144,7 +143,10 @@ async fn concurrent_preparation_preserves_warnings_and_errors(
     match outcome {
         PreparationOutcome::Success => {}
         PreparationOutcome::ToolCollision => {
-            expected_notices.push(("error", "duplicate tool: functions.update_plan".to_string()));
+            expected_notices.push((
+                "error",
+                "duplicate tool: functions.exec_command".to_string(),
+            ));
         }
         PreparationOutcome::InstructionError | PreparationOutcome::BothErrors => {
             expected_notices.push((
@@ -300,14 +302,7 @@ async fn global_instructions_refresh_after_a_tool_in_the_same_turn() -> Result<(
     .await;
     let home = Arc::new(TempDir::new()?);
     write_global_file(&home, GLOBAL_AGENTS_FILENAME, GLOBAL_INSTRUCTIONS)?;
-    let mut builder = test_codex()
-        .with_home(Arc::clone(&home))
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .expect("test config should allow request-user-input feature");
-        });
+    let mut builder = test_codex().with_home(Arc::clone(&home));
     let test = builder.build_with_auto_env(&server).await?;
     test.codex
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {

@@ -311,42 +311,6 @@ async fn assert_child_retains_tool_search(test: &mut TestCodex, server: &MockSer
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn disabled_update_plan_preserves_custom_catalog_instructions() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    const INSTRUCTIONS: &str = "## Plan tool\nNever deploy without explicit approval.\n";
-    let server = start_mock_server().await;
-    let response = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
-    )
-    .await;
-    let mut catalog = bundled_models_response()?;
-    let model = catalog
-        .models
-        .iter_mut()
-        .find(|model| model.slug == "gpt-5.5")
-        .expect("bundled gpt-5.5 model");
-    let messages = model
-        .model_messages
-        .as_mut()
-        .expect("model prompt templates");
-    messages.instructions_template = Some(INSTRUCTIONS.to_string());
-    let test = test_codex()
-        .with_model("gpt-5.5")
-        .with_config(move |config| {
-            config.update_plan_enabled = false;
-            config.model_catalog = Some(catalog);
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.submit_turn("hello").await?;
-    let request = response.single_request().body_json();
-    assert_eq!(response.single_request().instructions_text(), INSTRUCTIONS);
-    assert!(!request["tools"].to_string().contains("update_plan"));
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unknown_model_sends_builtin_instructions() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -356,9 +320,7 @@ async fn unknown_model_sends_builtin_instructions() -> Result<()> {
         sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
     )
     .await;
-    let mut builder = test_codex()
-        .with_model("future-custom-model")
-        .with_config(|config| config.update_plan_enabled = true);
+    let mut builder = test_codex().with_model("future-custom-model");
     let test = builder.build_with_auto_env(&server).await?;
 
     test.submit_turn("use fallback model metadata").await?;
@@ -1183,7 +1145,6 @@ async fn remote_models_apply_legacy_instructions(auth: CodexAuth) -> Result<()> 
             .base_url
             .as_ref()
             .map(|base_url| format!("{base_url}/models").into());
-        config.update_plan_enabled = true;
         config.model = Some("gpt-5.2".to_string());
     });
     let TestCodex {

@@ -168,14 +168,9 @@ async fn handle_non_tool_response_item_strips_citations_from_assistant_message()
         "hello<oai-mem-citation><citation_entries>\nMEMORY.md:1-2|note=[x]\n</citation_entries>\n<rollout_ids>\n019cc2ea-1dff-7902-8d40-c8f6e5d83cc4\n</rollout_ids></oai-mem-citation> world",
     );
 
-    let turn_item = handle_non_tool_response_item(
-        &session,
-        TurnItemContributorPolicy::Skip,
-        &item,
-        /*plan_mode*/ false,
-    )
-    .await
-    .expect("assistant message should parse");
+    let turn_item = handle_non_tool_response_item(&session, TurnItemContributorPolicy::Skip, &item)
+        .await
+        .expect("assistant message should parse");
 
     let TurnItem::AgentMessage(agent_message) = turn_item else {
         panic!("expected agent message");
@@ -255,14 +250,10 @@ async fn handle_non_tool_response_item_runs_turn_item_contributors_only_when_req
         "hello<oai-mem-citation>ignored by memory parser</oai-mem-citation> world",
     );
 
-    let provisional_turn_item = handle_non_tool_response_item(
-        &session,
-        TurnItemContributorPolicy::Skip,
-        &item,
-        /*plan_mode*/ false,
-    )
-    .await
-    .expect("assistant message should parse");
+    let provisional_turn_item =
+        handle_non_tool_response_item(&session, TurnItemContributorPolicy::Skip, &item)
+            .await
+            .expect("assistant message should parse");
 
     assert!(turn_store.get::<TurnItemContributorRan>().is_none());
     let TurnItem::AgentMessage(provisional_agent_message) = provisional_turn_item else {
@@ -270,14 +261,10 @@ async fn handle_non_tool_response_item_runs_turn_item_contributors_only_when_req
     };
     assert_eq!(provisional_agent_message.memory_citation, None);
 
-    let turn_item = handle_non_tool_response_item(
-        &session,
-        TurnItemContributorPolicy::Run(&turn_store),
-        &item,
-        /*plan_mode*/ false,
-    )
-    .await
-    .expect("assistant message should parse");
+    let turn_item =
+        handle_non_tool_response_item(&session, TurnItemContributorPolicy::Run(&turn_store), &item)
+            .await
+            .expect("assistant message should parse");
 
     assert!(turn_store.get::<TurnItemContributorRan>().is_some());
     let TurnItem::AgentMessage(agent_message) = turn_item else {
@@ -347,16 +334,19 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
                 .features
                 .enable(Feature::ExecutedToolCallMetadata)
                 .expect("enable metadata");
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("enable token budget");
         },
     )
     .await;
     let mut ctx = output_context(Arc::clone(&session), turn_context).await;
     let mut pending = Vec::new();
     for step in ["read", "write"] {
-        let arguments = json!({"plan": [{"step": step, "status": "in_progress"}]});
+        let arguments = json!({"step": step});
         let call = serde_json::from_value(json!({
-            "type": "function_call", "call_id": "reused", "name": "update_plan",
+            "type": "function_call", "call_id": "reused", "name": "get_context_remaining",
             "arguments": arguments.to_string(),
         }))
         .expect("direct input");
@@ -382,7 +372,7 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
     // Await in reverse order: each result must already own its record before history attachment.
     let mut outputs = Vec::new();
     for (arguments, future) in pending.into_iter().rev() {
-        let envelope = future.await.expect("plan result");
+        let envelope = future.await.expect("direct result");
         let item = &envelope.item;
         let ResponseItem::FunctionCallOutput {
             call_id: output_call_id,
@@ -390,10 +380,10 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
             ..
         } = item
         else {
-            panic!("expected plan output");
+            panic!("expected direct output");
         };
         assert_eq!(output_call_id.as_deref(), Some("reused"));
-        assert_eq!(output.text_content(), Some("Plan updated"));
+        assert!(output.text_content().is_some());
         let metadata = item
             .executed_tool_call_metadata()
             .expect("recorded direct call");
@@ -401,7 +391,7 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
         assert_eq!(
             serde_json::to_value(&metadata.executed_tool_calls).expect("call metadata"),
             json!([{
-                "name": "update_plan", "arguments": arguments,
+                "name": "get_context_remaining", "arguments": arguments,
             }])
         );
         outputs.push(envelope.item);
@@ -416,8 +406,8 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
     let mut pending = Vec::new();
     for call_id in ["disabled", "re-enabled"] {
         let call = serde_json::from_value(json!({
-            "type": "function_call", "call_id": call_id, "name": "update_plan",
-            "arguments": "{\"plan\": []}",
+            "type": "function_call", "call_id": call_id, "name": "get_context_remaining",
+            "arguments": "{}",
         }))
         .expect("direct input");
         pending.push(
@@ -468,10 +458,8 @@ async fn direct_results_keep_their_own_records_when_call_ids_repeat() {
     assert!(result.item.executed_tool_call_metadata().is_none());
 }
 
-#[test_case::test_case(false; "default_mode")]
-#[test_case::test_case(true; "plan_mode")]
 #[tokio::test]
-async fn finalized_turn_item_defers_mailbox_for_contributed_visible_text(plan_mode: bool) {
+async fn finalized_turn_item_defers_mailbox_for_contributed_visible_text() {
     let (mut session, turn_context) = make_session_and_context().await;
     let mut builder = codex_extension_api::ExtensionRegistryBuilder::new();
     builder.turn_item_contributor(Arc::new(RewriteAgentMessageContributor));
@@ -493,7 +481,6 @@ async fn finalized_turn_item_defers_mailbox_for_contributed_visible_text(plan_mo
         &session,
         TurnItemContributorPolicy::Run(&turn_store),
         &item,
-        plan_mode,
     )
     .await
     .expect("assistant message should parse");
@@ -525,7 +512,6 @@ async fn finalized_turn_item_keeps_mailbox_open_for_nonterminal_text(phase: Mess
         &session,
         TurnItemContributorPolicy::Run(&turn_store),
         &item,
-        /*plan_mode*/ false,
     )
     .await
     .expect("assistant message should parse");
@@ -542,12 +528,10 @@ async fn finalized_turn_item_keeps_mailbox_open_for_nonterminal_text(phase: Mess
 }
 
 #[test]
-fn last_assistant_message_from_item_strips_citations_and_plan_blocks() {
-    let item = assistant_output_text(
-        "before<oai-mem-citation>doc1</oai-mem-citation>\n<proposed_plan>\n- x\n</proposed_plan>\nafter",
-    );
+fn last_assistant_message_from_item_strips_citations() {
+    let item = assistant_output_text("before<oai-mem-citation>doc1</oai-mem-citation>\nafter");
 
-    let message = last_assistant_message_from_item(&item, /*plan_mode*/ true)
+    let message = last_assistant_message_from_item(&item)
         .expect("assistant text should remain after stripping");
 
     assert_eq!(message, "before\nafter");
@@ -557,20 +541,7 @@ fn last_assistant_message_from_item_strips_citations_and_plan_blocks() {
 fn last_assistant_message_from_item_returns_none_for_citation_only_message() {
     let item = assistant_output_text("<oai-mem-citation>doc1</oai-mem-citation>");
 
-    assert_eq!(
-        last_assistant_message_from_item(&item, /*plan_mode*/ false),
-        None
-    );
-}
-
-#[test]
-fn last_assistant_message_from_item_returns_none_for_plan_only_hidden_message() {
-    let item = assistant_output_text("<proposed_plan>\n- x\n</proposed_plan>");
-
-    assert_eq!(
-        last_assistant_message_from_item(&item, /*plan_mode*/ true),
-        None
-    );
+    assert_eq!(last_assistant_message_from_item(&item), None);
 }
 
 #[test_case::test_case(Some(MessagePhase::FinalAnswer), "", true; "explicit_empty_final")]
@@ -584,7 +555,7 @@ fn completed_item_defers_mailbox_delivery_for_final_answers(
     let item = assistant_output_text_with_phase(text, phase);
 
     assert_eq!(
-        completed_item_defers_mailbox_delivery_to_next_turn(&item, /*plan_mode*/ false),
+        completed_item_defers_mailbox_delivery_to_next_turn(&item),
         expected
     );
 }
@@ -594,7 +565,5 @@ fn completed_item_defers_mailbox_delivery_for_final_answers(
 fn completed_item_keeps_mailbox_delivery_open_for_nonterminal_messages(phase: MessagePhase) {
     let item = assistant_output_text_with_phase("still working", Some(phase));
 
-    assert!(!completed_item_defers_mailbox_delivery_to_next_turn(
-        &item, /*plan_mode*/ false,
-    ));
+    assert!(!completed_item_defers_mailbox_delivery_to_next_turn(&item));
 }

@@ -2,7 +2,7 @@
 source: core/src/session/tests.rs
 expression: snapshot
 ---
-Scenario: First request after fork when startup preserves the parent baseline, the fork changes approval policy, and the first forked turn enters plan mode.
+Scenario: First request after fork when startup preserves the parent baseline, the fork changes approval policy, and the first forked turn overrides approval policy.
 
 ## Window 1
 -- request 1 (turn; First Forked Turn Request) --
@@ -18,8 +18,7 @@ Scenario: First request after fork when startup preserves the parent baseline, t
     <ENVIRONMENT_CONTEXT>
 03:message/user:
     fork seed
-04:message/developer[2]:
-    [01] <PERMISSIONS_INSTRUCTIONS>
-    [02] <COLLABORATION_MODE>
+04:message/developer:
+    <PERMISSIONS_INSTRUCTIONS>
 05:message/user:
     after fork

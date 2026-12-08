@@ -7,14 +7,10 @@ use std::sync::Arc;
 
 use codex_core::TurnInputRequest;
 use codex_core::shell::default_user_shell;
-use codex_features::Feature;
 use codex_models_manager::bundled_models_response;
 use codex_models_manager::manager::StaticModelsManager;
 use codex_prompts::render_model_instructions;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ModelsResponse;
@@ -122,16 +118,10 @@ fn normalize_newlines(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-#[test_case(None, false, false; "default with model instructions")]
-#[test_case(Some(true), true, false; "enabled with model instructions")]
-#[test_case(Some(false), false, false; "disabled with model instructions")]
-#[test_case(None, false, true; "default with custom instructions")]
-#[test_case(Some(true), true, true; "enabled with custom instructions")]
-#[test_case(Some(false), false, true; "disabled with custom instructions")]
+#[test_case(false; "model instructions")]
+#[test_case(true; "custom instructions")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn prompt_tools_are_consistent_across_requests(
-    update_plan_enabled: Option<bool>,
-    expected_update_plan_enabled: bool,
     custom_instructions: bool,
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
@@ -139,7 +129,7 @@ async fn prompt_tools_are_consistent_across_requests(
 
     const CUSTOM_BASE_INSTRUCTIONS: &str =
         "Custom base.\r\n## Plan tool\r\nPreserve this custom workflow.\r\n";
-    const MODEL_BASE_INSTRUCTIONS: &str = "Model base.\n\n## Planning\nYou have access to an `update_plan` tool which tracks steps.\n\n## Work\nKeep working.\n\n## `update_plan`\nUpdate the plan.\n";
+    const MODEL_BASE_INSTRUCTIONS: &str = "Model base.\n\n## Work\nKeep working.\n";
 
     let mut model = bundled_models_response()?
         .models
@@ -184,23 +174,16 @@ async fn prompt_tools_are_consistent_across_requests(
         .with_pre_build_hook(write_global_instructions)
         .with_config(move |config| {
             config.model = Some("gpt-5.5".to_string());
-            if let Some(update_plan_enabled) = update_plan_enabled {
-                config.update_plan_enabled = update_plan_enabled;
-            }
             if custom_instructions {
                 config.base_instructions = Some(CUSTOM_BASE_INSTRUCTIONS.to_string());
                 config.developer_instructions =
-                    Some("## `update_plan`\nNever deploy without explicit approval.\n".to_string());
+                    Some("Never deploy without explicit approval.\n".to_string());
             }
             // Keep tool expectations stable when the default web_search mode changes.
             config
                 .web_search_mode
                 .set(WebSearchMode::Cached)
                 .expect("test web_search_mode should satisfy constraints");
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
         })
         .build(&server)
         .await?;
@@ -217,15 +200,7 @@ async fn prompt_tools_are_consistent_across_requests(
     let base_instructions = if custom_instructions {
         CUSTOM_BASE_INSTRUCTIONS.to_string()
     } else {
-        let original = render_model_instructions(&model_info);
-        if expected_update_plan_enabled {
-            original
-        } else {
-            let (before, planning) = original.split_once("## Planning\n").unwrap();
-            let (_, after) = planning.split_once("\n## ").unwrap();
-            let (after, _) = after.split_once("## `update_plan`\n").unwrap();
-            format!("{before}## {after}")
-        }
+        render_model_instructions(&model_info)
     };
 
     codex
@@ -235,14 +210,8 @@ async fn prompt_tools_are_consistent_across_requests(
                 text_elements: Vec::new(),
             }])
             .with_thread_settings(ThreadSettingsOverrides {
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Plan,
-                    settings: Settings {
-                        model: "gpt-5.5".to_string(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some("gpt-5.5".to_string()),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -257,16 +226,14 @@ async fn prompt_tools_are_consistent_across_requests(
         .await?;
     wait_for_event(&codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
 
-    let mut expected_tools_names = vec!["exec_command", "write_stdin"];
-    if expected_update_plan_enabled {
-        expected_tools_names.push("update_plan");
-    }
-    expected_tools_names.extend([
+    let expected_tools_names = vec![
+        "exec_command",
+        "write_stdin",
         "request_user_input",
         "view_image",
         "tool_search",
         "web_search",
-    ]);
+    ];
     let body0 = req1.single_request().body_json();
 
     assert_eq!(req1.single_request().instructions_text(), base_instructions);
@@ -313,10 +280,6 @@ async fn gpt_5_base_instructions_are_stable_across_turns() -> anyhow::Result<()>
     } = test_codex()
         .with_pre_build_hook(write_global_instructions)
         .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
             config.model = Some("gpt-5.2".to_string());
         })
         .build(&server)
@@ -379,12 +342,6 @@ async fn prefixes_context_and_instructions_once_and_consistently_across_requests
         ..
     } = test_codex()
         .with_pre_build_hook(write_global_instructions)
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
-        })
         .build(&server)
         .await?;
 
@@ -473,12 +430,6 @@ async fn overrides_turn_context_but_keeps_cached_prefix_and_key_constant() -> an
         ..
     } = test_codex()
         .with_pre_build_hook(write_global_instructions)
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
-        })
         .build(&server)
         .await?;
 
@@ -588,22 +539,12 @@ async fn override_before_first_turn_emits_environment_context() -> anyhow::Resul
 
     let TestCodex { codex, .. } = test_codex().build(&server).await?;
 
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model: "gpt-5.4".to_string(),
-            reasoning_effort: Some(ReasoningEffort::High),
-            developer_instructions: None,
-        },
-    };
-
     core_test_support::submit_thread_settings(
         &codex,
         ThreadSettingsOverrides {
             approval_policy: Some(AskForApproval::Never),
             model: Some("gpt-5.4".to_string()),
-            effort: Some(Some(ReasoningEffort::Low)),
-            collaboration_mode: Some(collaboration_mode),
+            effort: Some(Some(ReasoningEffort::High)),
             ..Default::default()
         },
     )
@@ -743,12 +684,6 @@ async fn per_turn_overrides_keep_cached_prefix_and_key_constant() -> anyhow::Res
         home: _home, codex, ..
     } = test_codex()
         .with_pre_build_hook(write_global_instructions)
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
-        })
         .build(&server)
         .await?;
 
@@ -884,12 +819,6 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
         ..
     } = test_codex()
         .with_pre_build_hook(write_global_instructions)
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
-        })
         .build(&server)
         .await?;
 
@@ -911,14 +840,8 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
                 approval_policy: Some(default_approval_policy),
                 permission_profile: Some(default_permission_profile.clone()),
                 summary: Some(default_summary.unwrap_or(ReasoningSummary::Auto)),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: default_model.clone(),
-                        reasoning_effort: default_effort.clone(),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(default_model.clone()),
+                effort: Some(default_effort.clone()),
                 ..Default::default()
             }),
         )
@@ -936,14 +859,8 @@ async fn send_user_turn_with_no_changes_does_not_send_environment_context() -> a
                 approval_policy: Some(default_approval_policy),
                 permission_profile: Some(default_permission_profile.clone()),
                 summary: Some(default_summary.unwrap_or(ReasoningSummary::Auto)),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: default_model.clone(),
-                        reasoning_effort: default_effort,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(default_model.clone()),
+                effort: Some(default_effort),
                 ..Default::default()
             }),
         )
@@ -1021,12 +938,6 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
         ..
     } = test_codex()
         .with_pre_build_hook(write_global_instructions)
-        .with_config(|config| {
-            config
-                .features
-                .enable(Feature::CollaborationModes)
-                .expect("test config should allow feature update");
-        })
         .build(&server)
         .await?;
 
@@ -1048,14 +959,8 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
                 approval_policy: Some(default_approval_policy),
                 permission_profile: Some(default_permission_profile.clone()),
                 summary: Some(default_summary.unwrap_or(ReasoningSummary::Auto)),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: default_model,
-                        reasoning_effort: default_effort,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(default_model),
+                effort: Some(default_effort),
                 ..Default::default()
             }),
         )
@@ -1076,14 +981,8 @@ async fn send_user_turn_with_changes_sends_environment_context() -> anyhow::Resu
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
                 summary: Some(ReasoningSummary::Detailed),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: "o3".to_string(),
-                        reasoning_effort: Some(ReasoningEffort::High),
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some("o3".to_string()),
+                effort: Some(Some(ReasoningEffort::High)),
                 ..Default::default()
             }),
         )

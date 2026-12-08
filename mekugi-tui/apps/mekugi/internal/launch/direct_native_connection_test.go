@@ -1562,15 +1562,6 @@ func TestDirectNativeProjectionPopulatesEntryValues(t *testing.T) {
 	if rsn == nil || len(rsn.entry.Values) == 0 {
 		t.Fatalf("reasoning item did not project Values: %+v", rsn)
 	}
-
-	conn.handleNotification(appserver.Message{
-		Method: "item/completed",
-		Params: jsontext.Value(`{"threadId":"thr-main","turnId":"turn-1","item":{"type":"plan","id":"pln-1","text":"1. Fix bug"}}`),
-	})
-	pln := conn.itemsByID[directItemKey{"thr-main", "pln-1"}]
-	if pln == nil || len(pln.entry.Values) != 1 || pln.entry.Values[0].Body != "1. Fix bug" {
-		t.Fatalf("plan item did not project Values: %+v", pln)
-	}
 }
 
 func TestDirectNativeSlashCompletionAndMenuAccept(t *testing.T) {

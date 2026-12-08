@@ -55,7 +55,6 @@ func runRetryFixtureNativeCodex(t *testing.T, serverURL, prompt string) (stdout,
 	defer cancel()
 	cmd := exec.CommandContext(ctx, codex,
 		"-c", config, "-c", `model_provider="retry_fixture"`,
-		"-c", "tools.update_plan.enabled=false",
 		"--model", "gpt-6-astra", "--sandbox", "danger-full-access", "--ask-for-approval", "never",
 		"exec", "--ignore-user-config", "--skip-git-repo-check", "--json", "--color", "never",
 		"-C", t.TempDir(), prompt)

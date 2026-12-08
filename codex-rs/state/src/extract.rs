@@ -227,10 +227,7 @@ mod tests {
     use codex_history::RolloutItem;
     use codex_protocol::ThreadId;
     use codex_protocol::config_types::ApprovalsReviewer;
-    use codex_protocol::config_types::CollaborationMode;
-    use codex_protocol::config_types::ModeKind;
     use codex_protocol::config_types::ReasoningSummary;
-    use codex_protocol::config_types::Settings;
     use codex_protocol::items::TurnItem;
     use codex_protocol::items::UserMessageItem;
     use codex_protocol::models::ContentItem;
@@ -591,7 +588,6 @@ mod tests {
                 active_permission_profile: None,
                 model: "gpt-5".to_string(),
                 comp_hash: None,
-                collaboration_mode: None,
                 multi_agent_version: None,
                 realtime_active: None,
                 cyber_access_program: None,
@@ -634,7 +630,6 @@ mod tests {
                 active_permission_profile: None,
                 model: "gpt-5".to_string(),
                 comp_hash: None,
-                collaboration_mode: None,
                 multi_agent_version: None,
                 realtime_active: None,
                 cyber_access_program: None,
@@ -673,7 +668,6 @@ mod tests {
                 active_permission_profile: None,
                 model: "gpt-5".to_string(),
                 comp_hash: None,
-                collaboration_mode: None,
                 multi_agent_version: None,
                 realtime_active: None,
                 cyber_access_program: None,
@@ -709,7 +703,6 @@ mod tests {
                 active_permission_profile: None,
                 model: "gpt-5".to_string(),
                 comp_hash: None,
-                collaboration_mode: None,
                 multi_agent_version: None,
                 realtime_active: None,
                 cyber_access_program: None,
@@ -750,14 +743,6 @@ mod tests {
                     reasoning_effort: Some(ReasoningEffort::Ultra),
                     reasoning_summary: Some(ReasoningSummary::Auto),
                     personality: None,
-                    collaboration_mode: CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: "gpt-5.2-codex".to_string(),
-                            reasoning_effort: Some(ReasoningEffort::Ultra),
-                            developer_instructions: None,
-                        },
-                    },
                 },
             },
         ));

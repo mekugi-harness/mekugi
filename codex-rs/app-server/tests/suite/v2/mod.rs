@@ -18,7 +18,6 @@ mod bedrock_gov_cloud;
 mod bedrock_service_tier;
 mod bedrock_setup;
 mod client_metadata;
-mod collaboration_mode_list;
 mod compaction;
 #[path = "config_model_provider_requirements_tests.rs"]
 mod config_model_provider_requirements;
@@ -96,7 +95,6 @@ mod multi_agent_v2_developer_instructions;
 mod otel;
 mod output_schema;
 mod permission_profile_list;
-mod plan_item;
 mod plugin_install;
 mod plugin_list;
 mod plugin_manifest_cache;

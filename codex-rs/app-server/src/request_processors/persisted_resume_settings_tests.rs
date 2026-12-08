@@ -4,9 +4,6 @@ use super::PersistedResumeSettings;
 use super::latest_persisted_resume_settings;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
@@ -49,14 +46,6 @@ fn settings_item(
                 reasoning_effort: None,
                 reasoning_summary: None,
                 personality: None,
-                collaboration_mode: CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: "gpt-5".to_string(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                },
             },
         },
     ))
@@ -80,7 +69,6 @@ fn turn_context_item(
         active_permission_profile,
         model: "gpt-5".to_string(),
         comp_hash: None,
-        collaboration_mode: None,
         multi_agent_version: None,
         realtime_active: None,
         cyber_access_program: None,

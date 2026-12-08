@@ -24,8 +24,6 @@ use crate::approvals::ElicitationAbandonedEvent;
 use crate::approvals::ElicitationRequestEvent;
 use crate::capabilities::SelectedCapabilityRoot;
 use crate::config_types::ApprovalsReviewer;
-use crate::config_types::CollaborationMode;
-use crate::config_types::ModeKind;
 use crate::config_types::Personality;
 use crate::config_types::ReasoningSummary as ReasoningSummaryConfig;
 use crate::config_types::WindowsSandboxLevel;
@@ -57,7 +55,6 @@ use crate::models::WebSearchAction;
 use crate::num_format::format_with_separators;
 use crate::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use crate::parse_command::ParsedCommand;
-use crate::plan_tool::UpdatePlanArgs;
 use crate::request_permissions::RequestPermissionsEvent;
 use crate::request_permissions::RequestPermissionsResponse;
 use crate::request_user_input::RequestUserInputResponse;
@@ -147,8 +144,6 @@ pub const PLUGINS_INSTRUCTIONS_OPEN_TAG: &str = "<plugins_instructions>";
 pub const PLUGINS_INSTRUCTIONS_CLOSE_TAG: &str = "</plugins_instructions>";
 pub const TOOLS_OPEN_TAG: &str = "<tools>";
 pub const TOOLS_CLOSE_TAG: &str = "</tools>";
-pub const COLLABORATION_MODE_OPEN_TAG: &str = "<collaboration_mode>";
-pub const COLLABORATION_MODE_CLOSE_TAG: &str = "</collaboration_mode>";
 pub const MULTI_AGENT_MODE_OPEN_TAG: &str = "<multi_agent_mode>";
 pub const MULTI_AGENT_MODE_CLOSE_TAG: &str = "</multi_agent_mode>";
 pub const REALTIME_CONVERSATION_OPEN_TAG: &str = "<realtime_conversation>";
@@ -671,10 +666,6 @@ pub struct ThreadSettingsOverrides {
     /// Use `Some(Some(_))` to set a specific tier, `Some(None)` to clear the
     /// preference, or `None` to leave the existing value unchanged.
     pub service_tier: Option<Option<String>>,
-
-    /// EXPERIMENTAL - set a pre-set collaboration mode.
-    /// Takes precedence over model, effort, and developer instructions if set.
-    pub collaboration_mode: Option<CollaborationMode>,
 
     /// Updated personality preference.
     pub personality: Option<Personality>,
@@ -1856,8 +1847,6 @@ pub enum EventMsg {
     /// List of voices supported by realtime conversation streams.
     RealtimeConversationListVoicesResponse(RealtimeConversationListVoicesResponseEvent),
 
-    PlanUpdate(UpdatePlanArgs),
-
     TurnAborted(TurnAbortedEvent),
 
     /// Notification that the agent is shutting down.
@@ -1886,7 +1875,6 @@ pub enum EventMsg {
     HookCompleted(HookCompletedEvent),
 
     AgentMessageContentDelta(AgentMessageContentDeltaEvent),
-    PlanDelta(PlanDeltaEvent),
     ReasoningContentDelta(ReasoningContentDeltaEvent),
     ReasoningRawContentDelta(ReasoningRawContentDeltaEvent),
 
@@ -2450,9 +2438,8 @@ pub struct ItemCompletedEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub started_at_ms: Option<i64>,
-    // Old rollout files may contain ItemCompleted events for PlanItem without
-    // this field. Default to 0 so those persisted rollouts still deserialize
-    // after tightening the core event contract.
+    // Older rollout records omitted this field; default to 0 so persisted rollouts
+    // still deserialize after tightening the core event contract.
     #[serde(default = "default_item_completed_at_ms")]
     pub completed_at_ms: i64,
 }
@@ -2463,14 +2450,6 @@ const fn default_item_completed_at_ms() -> i64 {
 
 #[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
 pub struct AgentMessageContentDeltaEvent {
-    pub thread_id: String,
-    pub turn_id: String,
-    pub item_id: String,
-    pub delta: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, TS, JsonSchema)]
-pub struct PlanDeltaEvent {
     pub thread_id: String,
     pub turn_id: String,
     pub item_id: String,
@@ -2755,8 +2734,6 @@ pub struct TurnStartedEvent {
     pub started_at: Option<i64>,
     // TODO(aibrahim): make this not optional
     pub model_context_window: Option<i64>,
-    #[serde(default)]
-    pub collaboration_mode_kind: ModeKind,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, JsonSchema, TS)]
@@ -2804,7 +2781,6 @@ pub struct ThreadSettingsSnapshot {
     pub reasoning_summary: Option<ReasoningSummaryConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personality: Option<Personality>,
-    pub collaboration_mode: CollaborationMode,
     /// Thread-owned plugin selection, retained even when a plugin is unavailable.
     #[serde(default)]
     pub disabled_plugin_ids: Vec<String>,
@@ -3984,8 +3960,6 @@ pub struct TurnContextItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comp_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collaboration_mode: Option<CollaborationMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_version: Option<MultiAgentVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realtime_active: Option<bool>,
@@ -4005,6 +3979,17 @@ impl<'de> Deserialize<'de> for TurnContextItem {
         D: serde::Deserializer<'de>,
     {
         #[derive(Deserialize)]
+        struct LegacyCollaborationModeSettings {
+            reasoning_effort: Option<ReasoningEffortConfig>,
+        }
+
+        #[derive(Deserialize)]
+        struct LegacyCollaborationMode {
+            settings: Option<LegacyCollaborationModeSettings>,
+            reasoning_effort: Option<ReasoningEffortConfig>,
+        }
+
+        #[derive(Deserialize)]
         struct Wire {
             turn_id: Option<String>,
             root_turn_id: Option<String>,
@@ -4020,7 +4005,7 @@ impl<'de> Deserialize<'de> for TurnContextItem {
             file_system_sandbox_policy: Option<RawFileSystemSandboxPolicy>,
             model: String,
             comp_hash: Option<String>,
-            collaboration_mode: Option<CollaborationMode>,
+            collaboration_mode: Option<LegacyCollaborationMode>,
             multi_agent_version: Option<MultiAgentVersion>,
             realtime_active: Option<bool>,
             cyber_access_program: Option<CyberAccessProgram>,
@@ -4029,6 +4014,13 @@ impl<'de> Deserialize<'de> for TurnContextItem {
         }
 
         let wire = Wire::deserialize(deserializer)?;
+        let effort = wire.effort.or_else(|| {
+            wire.collaboration_mode.and_then(|mode| {
+                mode.settings
+                    .and_then(|settings| settings.reasoning_effort)
+                    .or(mode.reasoning_effort)
+            })
+        });
         let permission_profile = match wire.permission_profile {
             Some(permission_profile) => permission_profile,
             None => {
@@ -4066,11 +4058,10 @@ impl<'de> Deserialize<'de> for TurnContextItem {
             active_permission_profile: wire.active_permission_profile,
             model: wire.model,
             comp_hash: wire.comp_hash,
-            collaboration_mode: wire.collaboration_mode,
             multi_agent_version: wire.multi_agent_version,
             realtime_active: wire.realtime_active,
             cyber_access_program: wire.cyber_access_program,
-            effort: wire.effort,
+            effort,
             summary: wire.summary,
         })
     }

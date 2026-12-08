@@ -770,7 +770,6 @@ async fn run_guardian_subagent_review(
             for feature in [
                 Feature::Collab,
                 Feature::MultiAgentV2,
-                Feature::DefaultModeRequestUserInput,
             ] {
                 config
                     .features

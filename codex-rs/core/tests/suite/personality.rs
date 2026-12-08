@@ -1,7 +1,4 @@
 use codex_core::TurnInputRequest;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
@@ -38,14 +35,8 @@ fn read_only_text_turn(
         approval_policy: Some(approval_policy),
         sandbox_policy: Some(sandbox_policy),
         permission_profile,
-        collaboration_mode: Some(CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model,
-                reasoning_effort: test.config.model_reasoning_effort.clone(),
-                developer_instructions: None,
-            },
-        }),
+        model: Some(model),
+        effort: Some(test.config.model_reasoning_effort.clone()),
         ..Default::default()
     })
 }

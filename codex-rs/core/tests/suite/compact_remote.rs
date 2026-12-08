@@ -72,9 +72,7 @@ const CONTEXT_WINDOW_TRUNCATED_OUTPUT_MESSAGE: &str =
     "Output exceeded the available model context and was truncated";
 
 fn test_codex() -> TestCodexBuilder {
-    base_test_codex().with_config(|config| {
-        config.update_plan_enabled = true;
-    })
+    base_test_codex()
 }
 
 fn remote_realtime_test_codex_builder(

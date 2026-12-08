@@ -11,12 +11,9 @@ use codex_models_manager::bundled_models_response;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_prompts::render_model_instructions;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
 use codex_protocol::config_types::ServiceTier;
-use codex_protocol::config_types::Settings;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::BaseInstructionsProvenance;
@@ -72,14 +69,8 @@ fn read_only_user_turn(test: &TestCodex, items: Vec<UserInput>, model: String) -
         approval_policy: Some(AskForApproval::Never),
         sandbox_policy: Some(sandbox_policy),
         permission_profile,
-        collaboration_mode: Some(CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model,
-                reasoning_effort: test.config.model_reasoning_effort.clone(),
-                developer_instructions: None,
-            },
-        }),
+        model: Some(model),
+        effort: Some(test.config.model_reasoning_effort.clone()),
         ..Default::default()
     })
 }
@@ -508,10 +499,6 @@ async fn settings_update_during_active_turn_applies_to_next_turn_only() -> Resul
     let mut builder = test_codex()
         .with_model_info_override("gpt-5.6-terra", configure_model_switching_fixture)
         .with_config(|config| {
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .expect("test config should allow feature update");
             config.model_reasoning_effort = Some(ReasoningEffort::Low);
             config.model_reasoning_summary = Some(ReasoningSummary::Concise);
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);

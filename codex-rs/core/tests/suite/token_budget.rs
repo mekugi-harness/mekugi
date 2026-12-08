@@ -1196,12 +1196,7 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     let server = start_mock_server().await;
     let call_id = "new-window-call";
     let continue_call_id = "continue-call";
-    let continue_args = json!({
-        "plan": [
-            {"step": "Continue in the new context window", "status": "in_progress"}
-        ],
-    })
-    .to_string();
+    let continue_args = json!({"cmd": "true"}).to_string();
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -1212,7 +1207,7 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call(continue_call_id, "update_plan", &continue_args),
+                ev_function_call(continue_call_id, "exec_command", &continue_args),
                 ev_completed("resp-2"),
             ]),
             sse(vec![
@@ -1236,7 +1231,6 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     let test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config.model_context_window = Some(10_000);
             config.token_budget = Some(TokenBudgetConfig {
                 auto_compact_fallback_prompt: Some(AUTO_COMPACT_FALLBACK_PROMPT.to_string()),

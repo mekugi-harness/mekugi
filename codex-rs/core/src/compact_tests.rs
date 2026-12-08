@@ -63,7 +63,7 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
             status: None,
             encrypted_content: None,
             id: None,
-            name: "update_plan".to_string(),
+            name: "test_tool".to_string(),
             namespace: None,
             arguments: arguments.to_string(),
             encrypted_function_args: None,
@@ -85,7 +85,7 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
             ),
         };
         output.append_executed_tool_calls(vec![ExecutedToolCall::new(
-            "update_plan".to_string(),
+            "test_tool".to_string(),
             arguments,
         )]);
         output.mark_tool_calls_complete();

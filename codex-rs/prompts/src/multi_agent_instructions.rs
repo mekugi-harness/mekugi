@@ -1,7 +1,6 @@
 //! Assembles multi-agent role instructions from selected text and runtime capabilities.
 //! The segment owns rendering and attribution; consumers select and capture its inputs.
 
-use crate::without_update_plan_instructions;
 use codex_context_fragments::ContextualUserFragment;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ContentItemKind;
@@ -21,7 +20,6 @@ pub enum MultiAgentRoleInstructions {
     /// Selected catalog or bundled text, composed with captured runtime guidance.
     Composed {
         base: String,
-        omit_update_plan_instructions: bool,
         max_concurrency: usize,
         wait_agent_enabled: bool,
         expose_model_overrides: bool,
@@ -66,16 +64,10 @@ impl ContextualUserFragment for MultiAgentRoleInstructions {
             Self::Configured(text) => text.clone(),
             Self::Composed {
                 base,
-                omit_update_plan_instructions,
                 max_concurrency,
                 wait_agent_enabled,
                 expose_model_overrides,
             } => {
-                let base = if *omit_update_plan_instructions {
-                    without_update_plan_instructions(base)
-                } else {
-                    base.clone()
-                };
                 let wait_agent_guidance = if *wait_agent_enabled {
                     format!("{DEFAULT_MULTI_AGENT_V2_WAIT_AGENT_USAGE_HINT_TEXT}\n\n")
                 } else {

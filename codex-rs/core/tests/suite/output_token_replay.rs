@@ -34,9 +34,9 @@ async fn output_token_replay_respects_provider_and_preserves_history(
     commentary["item"]["phase"] = json!("commentary");
     commentary["item"]["encrypted_content"] = json!("encrypted-commentary");
     let mut call = ev_function_call(
-        "plan-call",
-        "update_plan",
-        &json!({"plan": [{"step": "Check the result", "status": "completed"}]}).to_string(),
+        "exec-call",
+        "exec_command",
+        &json!({"cmd": "true"}).to_string(),
     );
     call["item"]["encrypted_content"] = json!("encrypted-call");
     call["item"]["status"] = json!("completed");
@@ -81,7 +81,6 @@ async fn output_token_replay_respects_provider_and_preserves_history(
     )
     .await;
     let configure = move |config: &mut Config| {
-        config.update_plan_enabled = true;
         config
             .features
             .set_enabled(Feature::OutputTokenReplay, enabled)

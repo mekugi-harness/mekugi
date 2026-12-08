@@ -1,4 +1,4 @@
-//! Agent-message wakes preserve stop, Plan-mode, and turn-completion boundaries.
+//! Agent-message wakes preserve stop and turn-completion boundaries.
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -17,7 +17,6 @@ use codex_login::ExternalAuth;
 use codex_login::ExternalAuthFuture;
 use codex_login::ExternalAuthRefreshContext;
 use codex_protocol::AgentPath;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
@@ -96,7 +95,6 @@ impl ExternalAuth for WakeBarriers {
 #[derive(Clone, Copy)]
 enum WakeBoundary {
     Interrupt,
-    Plan,
 }
 
 #[derive(Clone, Copy)]
@@ -106,9 +104,7 @@ enum AgentMessageWake {
 }
 
 #[test_case(WakeBoundary::Interrupt, AgentMessageWake::Enabled; "interrupt_during_discovery")]
-#[test_case(WakeBoundary::Plan, AgentMessageWake::Enabled; "plan_mode_during_discovery")]
 #[test_case(WakeBoundary::Interrupt, AgentMessageWake::Disabled; "disabled_interrupt_preserves_status_and_explicit_followup")]
-#[test_case(WakeBoundary::Plan, AgentMessageWake::Disabled; "disabled_plan_allows_explicit_followup")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pending_agent_message_wake_respects_control_changes(
     boundary: WakeBoundary,
@@ -228,21 +224,6 @@ async fn pending_agent_message_wake_respects_control_changes(
                 .update_thread_settings(ThreadSettingsOverrides::default())
                 .await?;
             vec![first_mail, second_mail]
-        }
-        WakeBoundary::Plan => {
-            let mut collaboration_mode = test.codex.config_snapshot().await.collaboration_mode;
-            collaboration_mode.mode = ModeKind::Plan;
-            test.codex
-                .update_thread_settings(ThreadSettingsOverrides {
-                    collaboration_mode: Some(collaboration_mode),
-                    ..Default::default()
-                })
-                .await?;
-            assert_eq!(
-                test.codex.config_snapshot().await.collaboration_mode.mode,
-                ModeKind::Plan
-            );
-            vec![first_mail]
         }
     };
     release_discovery

@@ -274,7 +274,6 @@ fn format_labeled_requests_snapshot(
 }
 
 fn configure_deferred_tool_world_state_without_agents(config: &mut Config) {
-    config.update_plan_enabled = true;
     config.agents_enabled = false;
 }
 
@@ -1655,11 +1654,6 @@ async fn apps_guidance_and_deferred_namespace_appear_after_recovery_within_a_tur
     let mut builder = search_capable_apps_builder(apps_server.chatgpt_base_url.clone())
         .with_extensions(Arc::new(extensions.build()))
         .with_config(|config| {
-            config.update_plan_enabled = true;
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .expect("test config should allow feature update");
             config
                 .features
                 .enable(Feature::DeferredToolWorldState)
@@ -1820,10 +1814,6 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
                     .features
                     .enable(Feature::CodeModeHost)
                     .expect("test config should allow the Code Mode host");
-                config
-                    .features
-                    .enable(Feature::DefaultModeRequestUserInput)
-                    .expect("test config should allow user input");
             })
     };
     let warm = builder().build_with_auto_env(&server).await?;

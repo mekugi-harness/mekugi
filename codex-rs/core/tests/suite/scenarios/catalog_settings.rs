@@ -179,7 +179,6 @@ async fn catalog_refresh_updates_existing_chat_before_next_send(scenario: &str) 
     );
     let mut expected = before;
     expected.reasoning_effort = Some(ReasoningEffort::Low);
-    expected.collaboration_mode.settings.reasoning_effort = Some(ReasoningEffort::Low);
     expected.service_tier = Some(
         if initial_tier == "priority" {
             "priority"
@@ -261,7 +260,6 @@ async fn reopening_consumes_catalog_refreshed_while_chat_was_closed() -> Result<
     // The restart fixture creates a new runtime directory.
     expected.cwd = resumed.session_configured.cwd.clone();
     expected.reasoning_effort = Some(ReasoningEffort::Low);
-    expected.collaboration_mode.settings.reasoning_effort = Some(ReasoningEffort::Low);
     expected.service_tier = Some("default".into());
     wait_for_event(&resumed.codex, |event| {
         matches!(event, EventMsg::ThreadSettingsApplied(_))

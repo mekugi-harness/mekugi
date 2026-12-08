@@ -193,7 +193,7 @@ func TestDirectNativeIssue114CommandDisplayCompactionAndOutcomes(t *testing.T) {
 	}
 }
 
-func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) {
+func TestDirectNativeIssue114WebSearchHooksAndImageGeneration(t *testing.T) {
 	f := newNativeParitySnapshot(t)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
 		"id":"ws-1","type":"webSearch","query":"mekugi native runtime",
@@ -212,8 +212,6 @@ func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) 
 		"sourcePath":"/tmp/ws/hooks/check.sh","status":"failed","statusMessage":"policy denied",
 		"startedAt":1700000000,"durationMs":45,"entries":[{"kind":"error","text":"blocked by guard"}]
 	}}`)
-	f.notify("item/plan/delta", `{"threadId":"thr-main","turnId":"turn-1","itemId":"plan-1","delta":"Step 1: verify\n"}`)
-	f.notify("item/plan/delta", `{"threadId":"thr-main","turnId":"turn-1","itemId":"plan-1","delta":"Step 2: ship"}`)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
 		"id":"img-1","type":"imageGeneration","status":"completed",
 		"revisedPrompt":"clean architecture diagram","savedPath":"/tmp/ws/out.png"
@@ -224,7 +222,7 @@ func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) 
 	}}`)
 
 	ev := f.await(func(ev sessionapi.NativeEvent) bool {
-		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 6
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 5
 	})
 
 	ws := ev.Frame.Main.Entries[0].Values[0]
@@ -239,21 +237,17 @@ func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) 
 	if hookEntry.Kind != "hook" || hookEntry.Values[0].Hook == nil || !hookEntry.Values[0].Failed {
 		t.Fatalf("unexpected hook projection: %+v", hookEntry)
 	}
-	planEntry := ev.Frame.Main.Entries[3]
-	if !strings.Contains(planEntry.Text, "Step 1: verify\nStep 2: ship") {
-		t.Fatalf("plan delta did not accumulate: %q", planEntry.Text)
-	}
-	imgVal := ev.Frame.Main.Entries[4].Values[0]
+	imgVal := ev.Frame.Main.Entries[3].Values[0]
 	if imgVal.Verb != "Generate" || imgVal.Path != "out.png" {
 		t.Fatalf("unexpected imageGeneration projection: %+v", imgVal)
 	}
-	mcpVal := ev.Frame.Main.Entries[5].Values[0]
+	mcpVal := ev.Frame.Main.Entries[4].Values[0]
 	if mcpVal.Verb != "MCP" || !strings.Contains(mcpVal.Label, "github/list_prs") || mcpVal.Output != 1 {
 		t.Fatalf("unexpected mcpToolCall projection: %+v", mcpVal)
 	}
 
 	// First render establishes attachment (Expansion == 0); then Expansion == 2 discloses
-	// hooks, MCP arguments/output, plan heading, and webSearch rows cleanly.
+	// hooks, MCP arguments/output, and webSearch rows cleanly.
 	compactPlain := ansi.Strip(strings.Join(f.rows(ev, 110, 36), "\n"))
 	if strings.Contains(compactPlain, "PreToolUse") {
 		t.Fatalf("expected hook row hidden in Expansion == 0:\n%s", compactPlain)
@@ -261,7 +255,7 @@ func TestDirectNativeIssue114WebSearchHooksPlanAndImageGeneration(t *testing.T) 
 	f.client.renderer.terminal.Transcript.ToggleExpansion()
 	f.client.renderer.terminal.Transcript.ToggleExpansion()
 	plain := ansi.Strip(strings.Join(f.rows(ev, 110, 36), "\n"))
-	for _, want := range []string{"Web Search", "mekugi native runtime", "2 results", "Hook Failed", "PreToolUse", "Plan", "Step 2: ship", "Generate", "out.png", "MCP", "github/list_prs", "PR #114 open"} {
+	for _, want := range []string{"Web Search", "mekugi native runtime", "2 results", "Hook Failed", "PreToolUse", "Generate", "out.png", "MCP", "github/list_prs", "PR #114 open"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("expanded transcript missing %q:\n%s", want, plain)
 		}

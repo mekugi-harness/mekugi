@@ -174,11 +174,7 @@ async fn guardian_revalidates_owning_session_before_allow(
                 .set_permission_profile(permission_profile)
                 .expect("set permission profile");
             config.workspace_roots = config.permissions.workspace_roots().to_vec();
-            for feature in [
-                Feature::CodeMode,
-                Feature::CodeModeInterrupt,
-                Feature::DefaultModeRequestUserInput,
-            ] {
+            for feature in [Feature::CodeMode, Feature::CodeModeInterrupt] {
                 config
                     .features
                     .enable(feature)

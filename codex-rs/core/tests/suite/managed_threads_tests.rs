@@ -249,7 +249,7 @@ async fn owner_cancellation_closes_agent_and_preserves_history_and_parent() -> a
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[test_case(vec![ToolName::namespaced("functions", "update_plan")]; "selected_tool")]
+#[test_case(vec![ToolName::namespaced("functions", "test_sync_tool")]; "selected_tool")]
 #[test_case(vec![]; "no_tools")]
 async fn startup_allowlist_controls_advertising_and_execution(
     tools: Vec<ToolName>,
@@ -258,8 +258,12 @@ async fn startup_allowlist_controls_advertising_and_execution(
 
     let server = responses::start_mock_server().await;
     let fixture = test_codex()
+        .with_model_info_override("gpt-5.5", |model| {
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
+        })
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config
                 .features
                 .disable(codex_features::Feature::CodeMode)
@@ -290,11 +294,7 @@ async fn startup_allowlist_controls_advertising_and_execution(
         &server,
         vec![
             responses::sse(vec![
-                responses::ev_function_call(
-                    "plan",
-                    "update_plan",
-                    r#"{"plan":[{"step":"inspect","status":"completed"}]}"#,
-                ),
+                responses::ev_function_call("plan", "test_sync_tool", r#"{}"#),
                 responses::ev_function_call(
                     "excluded",
                     "exec_command",
@@ -338,9 +338,9 @@ async fn startup_allowlist_controls_advertising_and_execution(
     assert_eq!(
         requests[1].function_call_output("plan")["output"],
         if tools.is_empty() {
-            "unsupported call: update_plan"
+            "unsupported call: test_sync_tool"
         } else {
-            "Plan updated"
+            "ok"
         }
     );
     cancelled.cancel();

@@ -964,9 +964,6 @@
             "collab": {
               "type": "boolean"
             },
-            "collaboration_modes": {
-              "type": "boolean"
-            },
             "command_sessions_world_state": {
               "type": "boolean"
             },
@@ -1010,9 +1007,6 @@
               "type": "boolean"
             },
             "daybreak_program_propagation": {
-              "type": "boolean"
-            },
-            "default_mode_request_user_input": {
               "type": "boolean"
             },
             "defer_mailbox_preemption": {
@@ -1609,9 +1603,6 @@
             }
           ],
           "description": "Deprecated: `friendly` and `pragmatic` no longer select a style."
-        },
-        "plan_mode_reasoning_effort": {
-          "$ref": "#/definitions/ReasoningEffort"
         },
         "sandbox_mode": {
           "$ref": "#/definitions/SandboxMode"
@@ -5434,9 +5425,6 @@
         "experimental_request_user_input": {
           "$ref": "#/definitions/ExperimentalRequestUserInput"
         },
-        "update_plan": {
-          "$ref": "#/definitions/UpdatePlanToolConfig"
-        },
         "web_search": {
           "allOf": [
             {
@@ -7884,16 +7872,6 @@
       },
       "type": "object"
     },
-    "UpdatePlanToolConfig": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "default": false,
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
     "UriBasedFileOpener": {
       "oneOf": [
         {
@@ -8340,9 +8318,6 @@
         "collab": {
           "type": "boolean"
         },
-        "collaboration_modes": {
-          "type": "boolean"
-        },
         "command_sessions_world_state": {
           "type": "boolean"
         },
@@ -8386,9 +8361,6 @@
           "type": "boolean"
         },
         "daybreak_program_propagation": {
-          "type": "boolean"
-        },
-        "default_mode_request_user_input": {
           "type": "boolean"
         },
         "defer_mailbox_preemption": {
@@ -9220,9 +9192,6 @@
         }
       ],
       "description": "Deprecated: `friendly` and `pragmatic` no longer select a style."
-    },
-    "plan_mode_reasoning_effort": {
-      "$ref": "#/definitions/ReasoningEffort"
     },
     "plugins": {
       "allOf": [

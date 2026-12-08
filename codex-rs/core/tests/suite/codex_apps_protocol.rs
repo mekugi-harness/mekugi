@@ -210,7 +210,6 @@ async fn next_model_step_uses_the_in_flight_apps_refresh() -> anyhow::Result<()>
     let apps_server = responses::start_mock_server().await;
     let apps = AppsTestServer::mount(&apps_server).await?;
     let fixture = apps_enabled_builder(apps.chatgpt_base_url)
-        .with_config(|config| config.update_plan_enabled = true)
         .with_model_info_override("gpt-5.5", |model| model.supports_search_tool = false)
         .build_with_auto_env(&model)
         .await?;
@@ -222,7 +221,7 @@ async fn next_model_step_uses_the_in_flight_apps_refresh() -> anyhow::Result<()>
     let first_gate = std::sync::Mutex::new(Some(first_gate));
     let first = responses::sse_response(responses::sse(vec![
         responses::ev_response_created("first"),
-        responses::ev_function_call("plan", "update_plan", r#"{"plan":[]}"#),
+        responses::ev_function_call("plan", "exec_command", r#"{"cmd":"true"}"#),
         responses::ev_completed("first"),
     ]));
     let response = responses::mount_response_handler(&model, move |_| {
@@ -278,7 +277,7 @@ async fn next_model_step_uses_the_in_flight_apps_refresh() -> anyhow::Result<()>
     }
     release_first.send(())?;
     wait_for_event(&fixture.codex, |event| {
-        matches!(event, EventMsg::PlanUpdate(_))
+        matches!(event, EventMsg::ExecCommandEnd(_))
     })
     .await;
     tokio::time::timeout(

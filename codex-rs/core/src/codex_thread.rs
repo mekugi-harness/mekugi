@@ -32,7 +32,6 @@ use codex_protocol::AgentPath;
 use codex_protocol::RequestCountry;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -129,7 +128,6 @@ pub struct ThreadConfigSnapshot {
     pub reasoning_effort: Option<ReasoningEffort>,
     pub reasoning_summary: Option<ReasoningSummary>,
     pub personality: Option<Personality>,
-    pub collaboration_mode: CollaborationMode,
     pub session_source: SessionSource,
     pub history_mode: ThreadHistoryMode,
     pub forked_from_thread_id: Option<ThreadId>,
@@ -191,7 +189,6 @@ pub struct CodexThreadSettingsOverrides {
     pub summary: Option<ReasoningSummary>,
     pub service_tier: Option<Option<String>>,
     pub service_tier_choices: Option<Arc<BTreeMap<String, String>>>,
-    pub collaboration_mode: Option<CollaborationMode>,
     pub personality: Option<Personality>,
     pub disabled_plugin_ids: Option<Vec<String>>,
 }
@@ -769,7 +766,7 @@ impl CodexThread {
             .await
     }
 
-    /// Starts a new internal continuation turn when idle, including in Plan mode.
+    /// Starts a new internal continuation turn when idle.
     /// Rejects if a newer task has started, even if it has already finished.
     /// Supply an internal response item, or empty input to wake on a result already
     /// saved in history. An empty wake inherits the preceding turn's attribution
@@ -1161,7 +1158,6 @@ impl CodexThread {
             summary,
             service_tier,
             service_tier_choices,
-            collaboration_mode,
             personality,
             disabled_plugin_ids,
         } = overrides;
@@ -1172,7 +1168,6 @@ impl CodexThread {
                 request_country,
                 model,
                 effort,
-                collaboration_mode,
                 reasoning_summary: summary,
                 service_tier,
                 service_tier_choices,
@@ -1394,19 +1389,6 @@ impl CodexThread {
         self.record_injected_items(items).await?;
         self.checkpoint_preparation().await?;
         Ok(())
-    }
-
-    /// Returns the first prompt for an approved plan, recording untrusted context if needed.
-    pub async fn prepare_approved_plan(
-        &self,
-        path: Option<&PathUri>,
-        markdown: &str,
-    ) -> CodexResult<String> {
-        let (prompt, items) = self.session.prepare_approved_plan(path, markdown).await?;
-        if !items.is_empty() {
-            self.inject_response_items(items).await?;
-        }
-        Ok(prompt)
     }
 
     /// Record raw Responses API items immediately before admitting a user turn.

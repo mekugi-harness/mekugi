@@ -24,13 +24,10 @@ pub(super) async fn apply(session: &Session) {
 }
 
 pub(super) fn normalize(settings: &mut Arc<StepSettings>, catalog: &[ModelInfo]) {
-    let Some(model) = catalog
-        .iter()
-        .find(|model| model.slug == settings.collaboration_mode.model())
-    else {
+    let Some(model) = catalog.iter().find(|model| model.slug == settings.model) else {
         return;
     };
-    let effort = settings.collaboration_mode.reasoning_effort();
+    let effort = settings.reasoning_effort.clone();
     let allowed = &model.supported_reasoning_levels;
     if let Some(effort) = effort
         && !allowed.is_empty()
@@ -55,10 +52,7 @@ pub(super) fn normalize(settings: &mut Arc<StepSettings>, catalog: &[ModelInfo])
                     .filter(|default| allowed.iter().any(|preset| &preset.effort == *default))
             });
         if let Some(replacement) = replacement {
-            Arc::make_mut(settings)
-                .collaboration_mode
-                .settings
-                .reasoning_effort = Some(replacement.clone());
+            Arc::make_mut(settings).reasoning_effort = Some(replacement.clone());
         }
     }
 

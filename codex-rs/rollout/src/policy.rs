@@ -256,14 +256,12 @@ fn persisted_event_msg(
         | EventMsg::McpStartupUpdate(_)
         | EventMsg::McpStartupComplete(_)
         | EventMsg::WebSearchBegin(_)
-        | EventMsg::PlanUpdate(_)
         | EventMsg::ShutdownComplete
         | EventMsg::DeprecationNotice(_)
         | EventMsg::ItemStarted(_)
         | EventMsg::HookStarted(_)
         | EventMsg::HookCompleted(_)
         | EventMsg::AgentMessageContentDelta(_)
-        | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
         | EventMsg::ImageGenerationBegin(_)
@@ -288,7 +286,6 @@ fn persisted_item_completed_event<'a>(
             (matches!(
                 event.item,
                 TurnItem::FunctionCallOutput(_)
-                    | TurnItem::Plan(_)
                     | TurnItem::CollabAgentToolCall(_)
                     | TurnItem::ContextCompaction(_)
                     | TurnItem::Extension(

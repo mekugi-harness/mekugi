@@ -813,12 +813,10 @@ async fn websocket_test_codex_shell_chain() -> Result<()> {
     Ok(())
 }
 
-#[test_case::test_case(false, false; "update_plan disabled")]
-#[test_case::test_case(true, false; "update_plan enabled")]
-#[test_case::test_case(true, true; "incremental tools")]
+#[test_case::test_case(false; "full tools")]
+#[test_case::test_case(true; "incremental tools")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn websocket_first_turn_uses_startup_prewarm_and_create(
-    update_plan_enabled: bool,
     incremental_tools: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -836,7 +834,6 @@ async fn websocket_first_turn_uses_startup_prewarm_and_create(
     let mut builder = test_codex()
         .with_model("gpt-5.2")
         .with_config(move |config| {
-            config.update_plan_enabled = update_plan_enabled;
             config.analytics_enabled = Some(false);
             if incremental_tools {
                 config
@@ -874,14 +871,6 @@ async fn websocket_first_turn_uses_startup_prewarm_and_create(
                 .expect("turn input array")
                 .iter()
                 .any(|item| item["type"] == "additional_tools")
-        );
-    } else {
-        assert_eq!(
-            warmup["input"][0]["content"][0]["text"]
-                .as_str()
-                .expect("warmup base instructions")
-                .contains("update_plan"),
-            update_plan_enabled
         );
     }
     assert_eq!(warmup["type"].as_str(), Some("response.create"));

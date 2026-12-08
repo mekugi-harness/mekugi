@@ -133,7 +133,6 @@ async fn standalone_web_search_uses_new_permissions_only_on_the_next_turn() -> R
     MockResponsesConfig::new(&server.uri())
         .with_root_config(r#"web_search = "cached""#)
         .enable_feature(Feature::StandaloneWebSearch)
-        .enable_feature(Feature::DefaultModeRequestUserInput)
         .with_provider_config("supports_websockets = false")
         .with_provider_config("supports_standalone_web_search = true")
         .write(codex_home.path())?;

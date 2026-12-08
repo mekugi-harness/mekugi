@@ -351,7 +351,6 @@ fn known_segment_name(text: &str, source: TextSource<'_>) -> Option<String> {
         (
             TextSource::Message("developer"),
             "permissions instructions"
-                | "collaboration_mode"
                 | "multi_agent_role"
                 | "multi_agent_mode"
                 | "model_catalog"

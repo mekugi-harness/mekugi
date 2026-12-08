@@ -54,9 +54,6 @@ use codex_network_proxy::NetworkProxyConfig;
 use codex_protocol::approvals::GuardianAssessmentStatus;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::FileSystemPermissions;
@@ -259,14 +256,8 @@ async fn submit_turn_with_approval_and_environments(
                 approval_policy: Some(approval_policy),
                 approvals_reviewer: Some(ApprovalsReviewer::User),
                 sandbox_policy: Some(SandboxPolicy::new_read_only_policy()),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -893,12 +884,6 @@ async fn settings_update_does_not_retarget_active_turn_environment() -> Result<(
             ))
             .expect("workspace permissions");
         assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
-        assert!(
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .is_ok()
-        );
     });
     let test = builder.build(&server).await?;
     let initial_cwd = test.config.cwd.clone();
@@ -1044,12 +1029,6 @@ async fn active_environment_update_waits_for_a_configured_executor_to_connect(
     let mut builder = test_codex().with_config(|config| {
         config.project_doc_max_bytes = 0;
         assert!(config.features.disable(Feature::DeferredExecutor).is_ok());
-        assert!(
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .is_ok()
-        );
     });
     let test = builder.build_with_auto_env(&server).await?;
     let remote_environment_id = "connecting";
@@ -1212,12 +1191,6 @@ async fn deferred_executor_promotes_primary_environment_when_startup_completes()
                 .expect("set MCP server");
             config.project_doc_max_bytes = 0;
             assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
-            assert!(
-                config
-                    .features
-                    .enable(Feature::DefaultModeRequestUserInput)
-                    .is_ok()
-            );
         });
     let test = builder.build_with_remote_and_local_env(&server).await?;
     let local_selection = local(test.config.cwd.clone());
@@ -3585,12 +3558,6 @@ async fn deferred_executor_compaction_preserves_then_updates_environment_once() 
         .with_config(|config| {
             config.project_doc_max_bytes = 0;
             assert!(config.features.enable(Feature::DeferredExecutor).is_ok());
-            assert!(
-                config
-                    .features
-                    .enable(Feature::DefaultModeRequestUserInput)
-                    .is_ok()
-            );
             config.model_provider.name = "OpenAI (test)".to_string();
             config.compact_prompt = Some(SUMMARIZATION_PROMPT.to_string());
             config.model_context_window = Some(100);
@@ -4021,14 +3988,8 @@ async fn remote_exec_materializes_target_roots_before_sandbox_selection() -> Res
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(None),
                 ..Default::default()
             }),
         )

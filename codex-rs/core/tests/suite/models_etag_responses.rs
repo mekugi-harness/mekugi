@@ -8,9 +8,6 @@ use std::time::Duration;
 use anyhow::Result;
 use codex_features::Feature;
 use codex_login::CodexAuth;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::protocol::AskForApproval;
@@ -120,14 +117,7 @@ async fn refresh_models_on_models_etag_mismatch_and_avoid_duplicate_models_fetch
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
                 ..Default::default()
             }),
         )

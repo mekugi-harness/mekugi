@@ -1110,13 +1110,6 @@ pub struct Config {
     /// Value to use for `reasoning.effort` when making a request using the
     /// Responses API.
     pub model_reasoning_effort: Option<ReasoningEffort>,
-    /// Optional Plan-mode-specific reasoning effort override used by the TUI.
-    ///
-    /// When unset, Plan mode uses the built-in Plan preset default (currently
-    /// `medium`). When explicitly set (including `none`), this overrides the
-    /// Plan preset. The `none` value means "no reasoning" (not "inherit the
-    /// global default").
-    pub plan_mode_reasoning_effort: Option<ReasoningEffort>,
 
     /// Optional value to use for `reasoning.summary` when making a request
     /// using the Responses API. When unset, the model catalog default is used.
@@ -1189,9 +1182,6 @@ pub struct Config {
 
     /// Whether to register the experimental request_user_input tool.
     pub experimental_request_user_input_enabled: bool,
-
-    /// Whether to register the update_plan tool.
-    pub update_plan_enabled: bool,
 
     /// Policy for collecting and validating tool runtimes.
     pub tool_registry: ToolRegistryConfig,
@@ -2955,14 +2945,6 @@ fn resolve_experimental_request_user_input_enabled(config_toml: &ConfigToml) -> 
         .is_none_or(|config| config.enabled)
 }
 
-fn resolve_update_plan_enabled(config_toml: &ConfigToml) -> bool {
-    config_toml
-        .tools
-        .as_ref()
-        .and_then(|tools| tools.update_plan.as_ref())
-        .is_some_and(|config| config.enabled)
-}
-
 fn resolve_feature_enabled(feature: Option<&codex_config::config_toml::FeatureToggleToml>) -> bool {
     feature.and_then(|feature| feature.enabled).unwrap_or(true)
 }
@@ -4235,7 +4217,6 @@ impl Config {
         let web_search_config = resolve_web_search_config(&cfg);
         let experimental_request_user_input_enabled =
             resolve_experimental_request_user_input_enabled(&cfg);
-        let update_plan_enabled = resolve_update_plan_enabled(&cfg);
         let response_process_mode = cfg.responses.as_ref().and_then(|responses| responses.process_mode);
         let response_process_mode = response_process_mode.unwrap_or_default();
         let tool_registry = ToolRegistryConfig {
@@ -4984,7 +4965,6 @@ impl Config {
                 .and_then(|auto_review| auto_review.circuit_break_action)
                 .unwrap_or_default(),
             model_reasoning_effort: cfg.model_reasoning_effort,
-            plan_mode_reasoning_effort: cfg.plan_mode_reasoning_effort,
             model_reasoning_summary: cfg.model_reasoning_summary,
             model_catalog,
             model_verbosity: cfg.model_verbosity,
@@ -5026,7 +5006,6 @@ impl Config {
             web_search_mode: constrained_web_search_mode.value,
             web_search_config,
             experimental_request_user_input_enabled,
-            update_plan_enabled,
             tool_registry,
             response_process_mode,
             code_mode,

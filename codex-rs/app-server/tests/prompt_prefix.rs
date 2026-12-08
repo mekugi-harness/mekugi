@@ -149,27 +149,6 @@ async fn prompt_prefix_matches_release() -> Result<()> {
         let current: Value = serde_json::from_str(&prefixes[1])?;
         accept_spawn_agent_shortlist_rollout(&mut released, &current);
         accept_default_tool_description_rollouts(&mut released, &current);
-        // Releases before #19024 append the catalog's Default block after permissions.
-        // Accept only its removal from this position in the startup developer message.
-        if let Some(default) = catalog
-            .models
-            .iter()
-            .find(|model| model.slug == MODEL)
-            .and_then(|model| model.model_messages.as_ref())
-            .and_then(|messages| messages.collaboration_modes.as_ref())
-            .and_then(|modes| modes.default.as_deref())
-            && released["input"][2]["role"] == "developer"
-            && current.pointer("/input/2/content/1").is_none()
-            && let Some(content) = released["input"][2]["content"].as_array_mut()
-            && content.len() == 2
-            && content[1]
-                == json!({
-                    "type": "input_text",
-                    "text": format!("<collaboration_mode>{default}</collaboration_mode>"),
-                })
-        {
-            content.pop();
-        }
         prefixes[0] = serde_json::to_string_pretty(&released)?;
     }
     assert_eq!(

@@ -48,7 +48,7 @@ fn lite_tool_catalog_and_code_calls_are_visible() {
             json!({ "type": "additional_tools", "role": "developer", "tools": [
                 { "type": "namespace", "name": "functions", "tools": [
                     { "type": "custom", "name": "exec", "description": "Run JavaScript" },
-                    { "type": "function", "name": "update_plan" }
+                    { "type": "function", "name": "exec_command" }
                 ] }
             ] }),
             json!({ "type": "custom_tool_call", "name": "exec", "input": "text('ready');" }),
@@ -66,7 +66,7 @@ fn lite_tool_catalog_and_code_calls_are_visible() {
     assert!(rendered.contains("00:additional_tools/developer (1; hash="));
     assert!(rendered.contains("- custom/exec"));
     assert!(rendered.contains("- namespace/functions"));
-    assert!(rendered.contains("- function/update_plan"));
+    assert!(rendered.contains("- function/exec_command"));
     assert!(rendered.contains("01:custom_tool_call/exec:text('ready');"));
     assert!(rendered.contains(
         "02:custom_tool_call_output:Script completed\n    Wall time <DURATION> seconds\n    Output:"
@@ -548,10 +548,6 @@ fn base_instructions_use_the_same_mode_in_settings_and_annotated_developer_conte
 fn known_harness_text_stays_literal_unless_rewriting_is_enabled() {
     let developer = |tag, body| tagged_message("developer", tag, body);
     let items = [
-        developer(
-            "collaboration_mode",
-            "# Collaboration Mode: Plan\nHidden rule",
-        ),
         developer("multi_agent_role", "You are `/root`\nHidden rule"),
         developer("multi_agent_mode", "Delegation is enabled.\nHidden rule"),
         developer(
@@ -567,13 +563,13 @@ fn known_harness_text_stays_literal_unless_rewriting_is_enabled() {
         tagged_message("user", "skill", "Scenario-specific skill"),
         message(
             "developer",
-            "<collaboration_mode>unclosed developer instruction",
+            "<multi_agent_role>unclosed developer instruction",
         ),
-        tagged_message("user", "collaboration_mode", "user-supplied tags"),
-        json!({"type": "function_call_output", "output": "<collaboration_mode>tool-supplied tags</collaboration_mode>"}),
+        tagged_message("user", "multi_agent_role", "user-supplied tags"),
+        json!({"type": "function_call_output", "output": "<multi_agent_role>tool-supplied tags</multi_agent_role>"}),
         message(
             "developer",
-            "<collaboration_mode>One</collaboration_mode>\nIndependent instruction\n<collaboration_mode>Two</collaboration_mode>",
+            "<multi_agent_role>One</multi_agent_role>\nIndependent instruction\n<multi_agent_role>Two</multi_agent_role>",
         ),
         tagged_message(
             "user",
@@ -584,7 +580,6 @@ fn known_harness_text_stays_literal_unless_rewriting_is_enabled() {
     ];
     let rendered = detailed(&items);
     for visible in [
-        "# Collaboration Mode: Plan",
         "You are `/root`",
         "Delegation is enabled.",
         "Sandbox policy",
@@ -606,12 +601,11 @@ fn known_harness_text_stays_literal_unless_rewriting_is_enabled() {
         assert!(rendered.contains(visible), "{visible}: {rendered}");
     }
     assert!(!rendered.contains("[hash="));
-    let collaboration = |body| detailed(&[developer("collaboration_mode", body)]);
-    assert!(collaboration("# Collaboration Mode: Plan\nChanged rule").contains("Changed rule"));
-    let nested = collaboration(
-        "# Collaboration Mode: Plan\nQuote `<collaboration_mode>...</collaboration_mode>`.",
-    );
-    assert!(nested.contains("Quote `<collaboration_mode>...</collaboration_mode>`."));
+    let role_guidance = |body| detailed(&[developer("multi_agent_role", body)]);
+    assert!(role_guidance("You are `/root`\nChanged rule").contains("Changed rule"));
+    let nested =
+        role_guidance("You are `/root`\nQuote `<multi_agent_role>...</multi_agent_role>`.");
+    assert!(nested.contains("Quote `<multi_agent_role>...</multi_agent_role>`."));
     let environment = |path: &str, shell: &str, agent: &str| {
         detailed(&[tagged_message(
             "user",

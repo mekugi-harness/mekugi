@@ -774,7 +774,6 @@ async fn assert_still_running(server: &mut Child, message: &str) {
 }
 
 #[test_case::test_case("running")]
-#[test_case::test_case("plan")]
 #[test_case::test_case("read_only")]
 #[test_case::test_case("stricter_config")]
 #[test_case::test_case("different_environment")]
@@ -812,7 +811,6 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
         .and_then(|environments| environments.first())
         .cloned();
     let id = thread.thread.id;
-    let mode = if outcome == "plan" { "plan" } else { "default" };
     let schema = json!({"type":"object","properties":{},"additionalProperties":false});
     let turn = request(
         &mut client,
@@ -824,8 +822,7 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
                 "read_only" => json!({"type":"readOnly"}),
                 "stricter_config" => json!({"type":"workspaceWrite","writableRoots":[],"networkAccess":false,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}),
                 _ => serde_json::Value::Null,
-            },
-            "collaborationMode":{"mode":mode,"settings":{"model":"mock-model","reasoning_effort":null,"developer_instructions":null}}
+            }
         }),
     )
     .await?;
@@ -1057,15 +1054,6 @@ async fn managed_shutdown_records_interrupted_turn(outcome: &str) -> Result<()> 
     let input = body["input"].to_string();
     assert!(
         input.contains("Do the work") && input.contains("Continue the unfinished work"),
-        "{input}"
-    );
-    let collaboration = input
-        .rsplit("<collaboration_mode>")
-        .next()
-        .context("collaboration instructions")?;
-    assert_eq!(
-        collaboration.contains("# Plan Mode"),
-        mode == "plan",
         "{input}"
     );
     successor.kill().await?;

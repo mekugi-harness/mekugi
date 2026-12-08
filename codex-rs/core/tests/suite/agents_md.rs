@@ -1124,10 +1124,6 @@ impl ThreadInstructionsFixture {
             .with_user_instructions_provider(global_provider.clone())
             .with_config(|config| {
                 config.project_doc_max_bytes = PROJECT_INSTRUCTIONS.len();
-                config
-                    .features
-                    .enable(Feature::DefaultModeRequestUserInput)
-                    .expect("test config should allow request-user-input feature");
             })
             .with_workspace_setup(|cwd, fs| async move {
                 let project_agents_uri = executor_path_uri(cwd.join(GLOBAL_AGENTS_FILENAME))?;

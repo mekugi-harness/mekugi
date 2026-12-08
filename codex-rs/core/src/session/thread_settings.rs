@@ -119,7 +119,6 @@ pub(super) fn prepare_update(
         effort,
         summary,
         service_tier,
-        collaboration_mode,
         personality,
         disabled_plugin_ids,
     } = overrides;
@@ -129,7 +128,6 @@ pub(super) fn prepare_update(
             request_country,
             model,
             effort,
-            collaboration_mode,
             reasoning_summary: summary,
             service_tier,
             service_tier_choices: None,

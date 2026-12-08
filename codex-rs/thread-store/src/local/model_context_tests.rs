@@ -691,7 +691,6 @@ fn turn_started(turn_id: &str) -> RolloutItem {
         trace_id: None,
         started_at: None,
         model_context_window: Some(128_000),
-        collaboration_mode_kind: Default::default(),
     }))
 }
 
@@ -761,7 +760,6 @@ fn turn_context(root: &Path, turn_id: &str) -> RolloutItem {
         active_permission_profile: None,
         model: "test-model".to_string(),
         comp_hash: None,
-        collaboration_mode: None,
         multi_agent_version: None,
         realtime_active: None,
         cyber_access_program: None,

@@ -47,14 +47,22 @@ pub(super) fn parse_legacy_rollout_value(mut value: Value) -> Result<Option<Roll
 fn should_skip_retired_record(value: &Value) -> bool {
     matches!(
         event_type(value),
-        Some("guardian_assessment" | "thread_name_updated" | "undo_completed")
-    ) || (rollout_type(value) == Some("response_item")
-        && value
-            .get("payload")
-            .and_then(Value::as_object)
-            .and_then(|payload| payload.get("type"))
-            .and_then(Value::as_str)
-            == Some("ghost_snapshot"))
+        Some(
+            "guardian_assessment"
+                | "thread_name_updated"
+                | "undo_completed"
+                | "plan_update"
+                | "plan_delta"
+        )
+    ) || (matches!(event_type(value), Some("item_started" | "item_completed"))
+        && value.pointer("/payload/item/type").and_then(Value::as_str) == Some("plan"))
+        || (rollout_type(value) == Some("response_item")
+            && value
+                .get("payload")
+                .and_then(Value::as_object)
+                .and_then(|payload| payload.get("type"))
+                .and_then(Value::as_str)
+                == Some("ghost_snapshot"))
 }
 
 fn normalize_legacy_turn_context(value: &mut Value) {
@@ -65,23 +73,30 @@ fn normalize_legacy_turn_context(value: &mut Value) {
         return;
     };
     let Some(collaboration_mode) = payload
-        .get_mut("collaboration_mode")
-        .and_then(Value::as_object_mut)
+        .get("collaboration_mode")
+        .and_then(Value::as_object)
+        .cloned()
     else {
         return;
     };
-    if collaboration_mode.contains_key("settings") {
-        return;
+    let settings = collaboration_mode
+        .get("settings")
+        .and_then(Value::as_object);
+    if payload.get("model").is_none_or(Value::is_null)
+        && let Some(model) = settings
+            .and_then(|settings| settings.get("model"))
+            .or_else(|| collaboration_mode.get("model"))
+            .filter(|model| !model.is_null())
+    {
+        payload.insert("model".to_string(), model.clone());
     }
-
-    let mut settings = Map::new();
-    for key in ["model", "reasoning_effort", "developer_instructions"] {
-        if let Some(value) = collaboration_mode.get(key) {
-            settings.insert(key.to_string(), value.clone());
-        }
-    }
-    if !settings.is_empty() {
-        collaboration_mode.insert("settings".to_string(), Value::Object(settings));
+    if payload.get("effort").is_none_or(Value::is_null)
+        && let Some(effort) = settings
+            .and_then(|settings| settings.get("reasoning_effort"))
+            .or_else(|| collaboration_mode.get("reasoning_effort"))
+            .filter(|effort| !effort.is_null())
+    {
+        payload.insert("effort".to_string(), effort.clone());
     }
 }
 

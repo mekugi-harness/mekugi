@@ -66,7 +66,7 @@ fn retryability_preserves_error_details_distinctions() {
             true,
         ),
         (
-            CodexErrorDetails::ToolCollision("functions.update_plan".to_string()).into(),
+            CodexErrorDetails::ToolCollision("functions.view_image".to_string()).into(),
             false,
         ),
         (CodexErr::InternalServerError, true),

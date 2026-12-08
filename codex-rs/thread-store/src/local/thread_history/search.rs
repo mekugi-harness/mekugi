@@ -341,7 +341,6 @@ fn searchable_text(item: &ThreadItemPayload) -> Option<Cow<'_, str>> {
         }
         ThreadItemPayload::HookPrompt { .. }
         | ThreadItemPayload::FunctionCallOutput { .. }
-        | ThreadItemPayload::Plan { .. }
         | ThreadItemPayload::Reasoning { .. }
         | ThreadItemPayload::CommandExecution { .. }
         | ThreadItemPayload::FileChange { .. }

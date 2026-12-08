@@ -11,9 +11,6 @@ use codex_execpolicy::Policy;
 use codex_execpolicy::RequirementsExecPolicy;
 use codex_features::Feature;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::models::PermissionProfile;
@@ -49,23 +46,11 @@ use std::fs;
 
 const COMPLEX_FORCED_RM_COMMAND: &str = "for target in \"\"; do rm -rf \"$target\"; done";
 
-fn collaboration_mode_for_model(model: String) -> CollaborationMode {
-    CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model,
-            reasoning_effort: None,
-            developer_instructions: Some("exercise approvals in collaboration mode".to_string()),
-        },
-    }
-}
-
 async fn submit_user_turn(
     test: &core_test_support::test_codex::TestCodex,
     prompt: &str,
     approval_policy: AskForApproval,
     permission_profile: PermissionProfile,
-    collaboration_mode: Option<CollaborationMode>,
 ) -> Result<()> {
     let session_model = test.session_configured.model.clone();
     let (sandbox_policy, permission_profile) =
@@ -81,16 +66,7 @@ async fn submit_user_turn(
                 approval_policy: Some(approval_policy),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: collaboration_mode.or({
-                    Some(CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: session_model,
-                            reasoning_effort: None,
-                            developer_instructions: None,
-                        },
-                    })
-                }),
+                model: Some(session_model),
                 ..Default::default()
             }),
         )
@@ -279,7 +255,6 @@ async fn never_complex_forced_rm_denial_explains_why_the_command_was_rejected() 
         "run the forced rm loop",
         AskForApproval::Never,
         PermissionProfile::read_only(),
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -443,7 +418,6 @@ async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are
         "run the deeply nested forced rm",
         AskForApproval::Never,
         PermissionProfile::Disabled,
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -683,14 +657,7 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(session_model),
                 ..Default::default()
             }),
         )
@@ -1116,16 +1083,12 @@ async fn environment_command_policy_changes_invalidate_session_approvals() -> Re
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_empty_script_with_collaboration_mode_does_not_panic() -> Result<()> {
+async fn unified_exec_empty_script_does_not_panic() -> Result<()> {
     let server = start_mock_server().await;
     let mut builder = test_codex().with_model("gpt-5.2").with_config(|config| {
         config
             .features
             .enable(Feature::UnifiedExec)
-            .expect("test config should allow feature update");
-        config
-            .features
-            .enable(Feature::CollaborationModes)
             .expect("test config should allow feature update");
     });
     let test = builder.build(&server).await?;
@@ -1153,13 +1116,11 @@ async fn unified_exec_empty_script_with_collaboration_mode_does_not_panic() -> R
     )
     .await;
 
-    let collaboration_mode = collaboration_mode_for_model(test.session_configured.model.clone());
     submit_user_turn(
         &test,
         "run empty unified exec command",
         AskForApproval::OnRequest,
         PermissionProfile::Disabled,
-        Some(collaboration_mode),
     )
     .await?;
 
@@ -1175,16 +1136,12 @@ async fn unified_exec_empty_script_with_collaboration_mode_does_not_panic() -> R
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_whitespace_script_with_collaboration_mode_does_not_panic() -> Result<()> {
+async fn unified_exec_whitespace_script_does_not_panic() -> Result<()> {
     let server = start_mock_server().await;
     let mut builder = test_codex().with_model("gpt-5.2").with_config(|config| {
         config
             .features
             .enable(Feature::UnifiedExec)
-            .expect("test config should allow feature update");
-        config
-            .features
-            .enable(Feature::CollaborationModes)
             .expect("test config should allow feature update");
     });
     let test = builder.build(&server).await?;
@@ -1212,13 +1169,11 @@ async fn unified_exec_whitespace_script_with_collaboration_mode_does_not_panic()
     )
     .await;
 
-    let collaboration_mode = collaboration_mode_for_model(test.session_configured.model.clone());
     submit_user_turn(
         &test,
         "run whitespace unified exec command",
         AskForApproval::OnRequest,
         PermissionProfile::Disabled,
-        Some(collaboration_mode),
     )
     .await?;
 

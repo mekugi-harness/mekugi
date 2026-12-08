@@ -37,9 +37,6 @@ use codex_core_plugins::store::PluginStore;
 use codex_features::Feature;
 use codex_models_manager::bundled_models_response;
 use codex_plugin::PluginId;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -68,12 +65,8 @@ use wiremock::matchers::path_regex;
 const SERVICE_VERSION: &str = "0.0.0-test";
 
 // Completion metadata follows its source message without entering later model requests.
-#[test_case::test_case(ModeKind::Default; "normal")]
-#[test_case::test_case(ModeKind::Plan; "plan")]
 #[tokio::test]
-async fn native_counts_follow_completed_messages_without_request_replay(
-    mode: ModeKind,
-) -> Result<()> {
+async fn native_counts_follow_completed_messages_without_request_replay() -> Result<()> {
     #[cfg(windows)]
     const READ_TIMEOUT: Duration = Duration::from_secs(25);
     #[cfg(not(windows))]
@@ -130,14 +123,6 @@ async fn native_counts_follow_completed_messages_without_request_replay(
                         text: prompt.into(),
                         text_elements: Vec::new(),
                     }],
-                    collaboration_mode: Some(CollaborationMode {
-                        mode,
-                        settings: Settings {
-                            model: "mock-model".into(),
-                            reasoning_effort: None,
-                            developer_instructions: None,
-                        },
-                    }),
                     ..Default::default()
                 })
                 .await?;
@@ -1052,7 +1037,6 @@ async fn assert_plugin_measurement_analytics(remote: bool, background: bool) -> 
 {config}
 [features]
 step_model_switching = true
-default_mode_request_user_input = true
 plugins = true
 remote_plugin = false
 unified_exec = true

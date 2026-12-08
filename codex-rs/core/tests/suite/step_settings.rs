@@ -144,11 +144,7 @@ fn step_settings_models() -> Vec<ModelInfo> {
 
 fn step_settings_test() -> TestCodexBuilder {
     test_codex().with_model(MODEL_A).with_config(move |config| {
-        for feature in [
-            Feature::StepModelSwitching,
-            Feature::DefaultModeRequestUserInput,
-            Feature::FastMode,
-        ] {
+        for feature in [Feature::StepModelSwitching, Feature::FastMode] {
             config
                 .features
                 .enable(feature)
@@ -826,11 +822,6 @@ async fn settings_updates_preserve_turn_identity_and_target(target: SettingsTarg
     changed_settings.reasoning_effort = Some(ReasoningEffort::High);
     changed_settings.reasoning_summary = Some(ReasoningSummary::Detailed);
     changed_settings.service_tier = Some(ServiceTier::Fast.request_value().to_string());
-    changed_settings.collaboration_mode = changed_settings.collaboration_mode.with_updates(
-        Some(MODEL_B.to_string()),
-        Some(Some(ReasoningEffort::High)),
-        /*developer_instructions*/ None,
-    );
     let expected_future_settings = match target {
         SettingsTarget::Turn => {
             assert_eq!(settings_events, Vec::new());

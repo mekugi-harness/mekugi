@@ -90,8 +90,6 @@ use codex_app_server_protocol::TurnError;
 use codex_app_server_protocol::TurnInterruptResponse;
 use codex_app_server_protocol::TurnItemsView;
 use codex_app_server_protocol::TurnModerationMetadataNotification;
-use codex_app_server_protocol::TurnPlanStep;
-use codex_app_server_protocol::TurnPlanUpdatedNotification;
 use codex_app_server_protocol::TurnStartedNotification;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::WarningNotification;
@@ -110,7 +108,6 @@ use codex_protocol::mcp_approval_meta::APPROVAL_KIND_MCP_TOOL_CALL;
 use codex_protocol::mcp_approval_meta::CANCELLATION_REASON_KEY;
 use codex_protocol::mcp_approval_meta::McpApprovalCancellationReason;
 use codex_protocol::models::AdditionalPermissionProfile as CoreAdditionalPermissionProfile;
-use codex_protocol::plan_tool::UpdatePlanArgs;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecApprovalRequestEvent;
@@ -1175,7 +1172,6 @@ pub(crate) async fn apply_bespoke_event_handling(
             // App-server v2 receives the canonical TurnItem::McpToolCall lifecycle instead.
         }
         msg @ (EventMsg::AgentMessageContentDelta(_)
-        | EventMsg::PlanDelta(_)
         | EventMsg::ReasoningContentDelta(_)
         | EventMsg::ReasoningRawContentDelta(_)
         | EventMsg::AgentReasoningSectionBreak(_)) => {
@@ -1563,15 +1559,6 @@ pub(crate) async fn apply_bespoke_event_handling(
         EventMsg::TurnDiff(turn_diff_event) => {
             handle_turn_diff(conversation_id, &event_turn_id, turn_diff_event, &outgoing).await;
         }
-        EventMsg::PlanUpdate(plan_update_event) => {
-            handle_turn_plan_update(
-                conversation_id,
-                &event_turn_id,
-                plan_update_event,
-                &outgoing,
-            )
-            .await;
-        }
         EventMsg::ShutdownComplete => {
             // The proxy waiter may send its resolution after this last core event.
             let approvals = {
@@ -1604,28 +1591,6 @@ async fn handle_turn_diff(
     };
     outgoing
         .send_server_notification(ServerNotification::TurnDiffUpdated(notification))
-        .await;
-}
-
-async fn handle_turn_plan_update(
-    conversation_id: ThreadId,
-    event_turn_id: &str,
-    plan_update_event: UpdatePlanArgs,
-    outgoing: &ThreadScopedOutgoingMessageSender,
-) {
-    // `update_plan` is a todo/checklist tool; it is not related to plan-mode updates
-    let notification = TurnPlanUpdatedNotification {
-        thread_id: conversation_id.to_string(),
-        turn_id: event_turn_id.to_string(),
-        explanation: plan_update_event.explanation,
-        plan: plan_update_event
-            .plan
-            .into_iter()
-            .map(TurnPlanStep::from)
-            .collect(),
-    };
-    outgoing
-        .send_server_notification(ServerNotification::TurnPlanUpdated(notification))
         .await;
 }
 
@@ -2657,7 +2622,6 @@ mod tests {
     use codex_app_server_protocol::JSONRPCErrorError;
     use codex_app_server_protocol::ServerRequest;
     use codex_app_server_protocol::ThreadStatus;
-    use codex_app_server_protocol::TurnPlanStepStatus;
     use codex_login::CodexAuth;
     use codex_protocol::AgentPath;
     use codex_protocol::items::AgentMessageContent as CoreAgentMessageContent;
@@ -2668,8 +2632,6 @@ mod tests {
     use codex_protocol::items::TurnItem as CoreTurnItem;
     use codex_protocol::models::FileSystemPermissions as CoreFileSystemPermissions;
     use codex_protocol::models::NetworkPermissions as CoreNetworkPermissions;
-    use codex_protocol::plan_tool::PlanItemArg;
-    use codex_protocol::plan_tool::StepStatus;
     use codex_protocol::protocol::AuthRecoveryEvent;
     use codex_protocol::protocol::CreditsSnapshot;
     use codex_protocol::protocol::EventMsg;
@@ -3631,7 +3593,6 @@ mod tests {
                     trace_id: None,
                     started_at: Some(42),
                     model_context_window: None,
-                    collaboration_mode_kind: Default::default(),
                 }),
             );
             state.track_current_turn_event(
@@ -3668,7 +3629,6 @@ mod tests {
                     trace_id: None,
                     started_at: Some(42),
                     model_context_window: None,
-                    collaboration_mode_kind: Default::default(),
                 }),
             },
             conversation_id,
@@ -3958,7 +3918,6 @@ mod tests {
                     trace_id: None,
                     started_at: Some(42),
                     model_context_window: None,
-                    collaboration_mode_kind: Default::default(),
                 }),
             );
             state.track_current_turn_event(
@@ -4115,7 +4074,6 @@ mod tests {
                 trace_id: None,
                 started_at: Some(42),
                 model_context_window: None,
-                collaboration_mode_kind: Default::default(),
             }),
         );
         handle_error(
@@ -4165,54 +4123,6 @@ mod tests {
                 );
                 assert_eq!(n.turn.completed_at, Some(TEST_TURN_COMPLETED_AT));
                 assert_eq!(n.turn.duration_ms, Some(TEST_TURN_DURATION_MS));
-            }
-            other => bail!("unexpected message: {other:?}"),
-        }
-        assert!(rx.try_recv().is_err(), "no extra messages expected");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn test_handle_turn_plan_update_emits_notification_for_v2() -> Result<()> {
-        let (tx, mut rx) = mpsc::channel(CHANNEL_CAPACITY);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            tx,
-            codex_analytics::AnalyticsEventsClient::disabled(),
-        ));
-        let outgoing = ThreadScopedOutgoingMessageSender::new(
-            outgoing,
-            vec![ConnectionId(1)],
-            ThreadId::new(),
-        );
-        let update = UpdatePlanArgs {
-            explanation: Some("need plan".to_string()),
-            plan: vec![
-                PlanItemArg {
-                    step: "first".to_string(),
-                    status: StepStatus::Pending,
-                },
-                PlanItemArg {
-                    step: "second".to_string(),
-                    status: StepStatus::Completed,
-                },
-            ],
-        };
-
-        let conversation_id = ThreadId::new();
-
-        handle_turn_plan_update(conversation_id, "turn-123", update, &outgoing).await;
-
-        let msg = recv_broadcast_notification(&mut rx).await?;
-        match msg {
-            ServerNotification::TurnPlanUpdated(n) => {
-                assert_eq!(n.thread_id, conversation_id.to_string());
-                assert_eq!(n.turn_id, "turn-123");
-                assert_eq!(n.explanation.as_deref(), Some("need plan"));
-                assert_eq!(n.plan.len(), 2);
-                assert_eq!(n.plan[0].step, "first");
-                assert_eq!(n.plan[0].status, TurnPlanStepStatus::Pending);
-                assert_eq!(n.plan[1].step, "second");
-                assert_eq!(n.plan[1].status, TurnPlanStepStatus::Completed);
             }
             other => bail!("unexpected message: {other:?}"),
         }

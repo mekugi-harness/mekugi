@@ -449,7 +449,7 @@ test("HTTP resources send Mekugi-Protocol header and bearer token for content an
         JSON.stringify({
           threadId: "t1",
           turnId: "turn1",
-          item: { id: "i1", type: "plan", text: "ok" },
+          item: { id: "i1", type: "agentMessage", text: "ok" },
         }),
         {
           status: 200,

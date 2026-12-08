@@ -3750,10 +3750,7 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
         })
         .with_config(move |config| {
             trust_discovered_hooks(config);
-            for feature in [
-                Feature::StepModelSwitching,
-                Feature::DefaultModeRequestUserInput,
-            ] {
+            for feature in [Feature::StepModelSwitching] {
                 config
                     .features
                     .enable(feature)

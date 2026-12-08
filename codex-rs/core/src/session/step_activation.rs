@@ -37,8 +37,7 @@ fn check_legacy_turn_safety(
 ) -> Result<(), String> {
     let stack = &live_config.config_layer_stack;
     let requirements = stack.requirements();
-    let required_review = requirements
-        .auto_review_required_for_model(destination.selected_collaboration_mode().model());
+    let required_review = requirements.auto_review_required_for_model(destination.selected_model());
     let admitted_required_review = turn_context
         .config
         .config_layer_stack
@@ -61,9 +60,7 @@ fn check_legacy_turn_safety(
     {
         return Err("the destination changes the admitted approval policy".to_string());
     }
-    if required_review
-        != requirements
-            .auto_review_required_for_model(current.selected_collaboration_mode().model())
+    if required_review != requirements.auto_review_required_for_model(current.selected_model())
         || required_review != admitted_required_review
     {
         return Err("the destination changes model-required approval authority".to_string());

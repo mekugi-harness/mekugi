@@ -31,11 +31,8 @@ use codex_otel::SessionTelemetry;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::ResponseItemId;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ModelProviderAuthInfo;
 use codex_protocol::config_types::ReasoningSummary;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::Verbosity;
 use codex_protocol::error::CodexErr;
 use codex_protocol::items::TurnItem;
@@ -295,11 +292,7 @@ async fn bedrock_function_continuation_replays_assistant_commentary(
             sse(vec![
                 commentary,
                 reasoning.clone(),
-                ev_function_call(
-                    "plan",
-                    "update_plan",
-                    r#"{"plan":[{"step":"Check","status":"completed"}]}"#,
-                ),
+                ev_function_call("check", "exec_command", r#"{"cmd":"true"}"#),
                 ev_completed("tool"),
             ]),
             sse(vec![answer.clone(), ev_completed("answer")]),
@@ -320,7 +313,6 @@ async fn bedrock_function_continuation_replays_assistant_commentary(
                 .expect("built-in Bedrock provider");
             config.model_provider.base_url = base_url;
             config.model_provider.supports_websockets = false;
-            config.update_plan_enabled = true;
         })
         .build_with_auto_env(&server)
         .await?;
@@ -2959,7 +2951,7 @@ async fn includes_default_reasoning_effort_in_request_when_defined_by_model_info
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_turn_collaboration_mode_overrides_model_and_effort() -> anyhow::Result<()> {
+async fn user_turn_overrides_model_and_effort() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
     let server = MockServer::start().await;
 
@@ -2969,15 +2961,6 @@ async fn user_turn_collaboration_mode_overrides_model_and_effort() -> anyhow::Re
     )
     .await;
     let TestCodex { codex, config, .. } = test_codex().with_model("gpt-5.4").build(&server).await?;
-
-    let collaboration_mode = CollaborationMode {
-        mode: ModeKind::Default,
-        settings: Settings {
-            model: "gpt-5.4".to_string(),
-            reasoning_effort: Some(ReasoningEffort::High),
-            developer_instructions: None,
-        },
-    };
 
     codex
         .start_or_steer_turn(
@@ -2989,12 +2972,13 @@ async fn user_turn_collaboration_mode_overrides_model_and_effort() -> anyhow::Re
                 environments: Some(local_requests(config.cwd.clone())),
                 approval_policy: Some(config.permissions.approval_policy.value()),
                 permission_profile: Some(config.permissions.effective_permission_profile()),
+                model: Some("gpt-5.4".to_string()),
+                effort: Some(Some(ReasoningEffort::High)),
                 summary: Some(
                     config
                         .model_reasoning_summary
                         .unwrap_or(ReasoningSummary::Auto),
                 ),
-                collaboration_mode: Some(collaboration_mode),
                 ..Default::default()
             }),
         )
@@ -3247,15 +3231,8 @@ async fn user_turn_explicit_reasoning_summary_overrides_model_catalog_default() 
                 environments: Some(local_requests(config.cwd.clone())),
                 approval_policy: Some(config.permissions.approval_policy.value()),
                 permission_profile: Some(config.permissions.effective_permission_profile()),
+                model: Some(session_configured.model),
                 summary: Some(ReasoningSummary::Concise),
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: session_configured.model,
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
                 ..Default::default()
             }),
         )

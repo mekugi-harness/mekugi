@@ -4,8 +4,6 @@ use crate::context::GuardianReviewEvidence;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::make_session_and_context_with_rx;
-use crate::session::tests::update_selected_settings_for_test;
-use crate::session::tests::update_turn_settings_for_test;
 use crate::state::ActiveTurn;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -24,41 +22,39 @@ async fn request_user_input_rejects_restricted_threads() {
     turn.root_capabilities_restricted = true;
     let turn = Arc::new(turn);
 
-    let result = RequestUserInputHandler {
-        available_modes: Vec::new(),
-    }
-    .handle(ToolInvocation {
-        session: Arc::new(session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        turn,
-        cancellation_token: tokio_util::sync::CancellationToken::new(),
-        call_id: "call-1".to_string(),
-        tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
-        source: crate::tools::context::ToolCallSource::Direct,
-        native_call: None,
-        environments: Default::default(),
-        payload: ToolPayload::Function {
-            arguments: json!({
-                "questions": [{
-                    "header": "Hdr",
-                    "question": "Pick one",
+    let result = RequestUserInputHandler
+        .handle(ToolInvocation {
+            session: Arc::new(session),
+            step_context: StepContext::for_test(Arc::clone(&turn)),
+            turn,
+            cancellation_token: tokio_util::sync::CancellationToken::new(),
+            call_id: "call-1".to_string(),
+            tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
+            source: crate::tools::context::ToolCallSource::Direct,
+            native_call: None,
+            environments: Default::default(),
+            payload: ToolPayload::Function {
+                arguments: json!({
+                    "questions": [{
+                        "header": "Hdr",
+                        "question": "Pick one",
 
-                    "options": [
-                        {
-                            "label": "A",
-                            "description": "A"
-                        },
-                        {
-                            "label": "B",
-                            "description": "B"
-                        }
-                    ]
-                }]
-            })
-            .to_string(),
-        },
-    })
-    .await;
+                        "options": [
+                            {
+                                "label": "A",
+                                "description": "A"
+                            },
+                            {
+                                "label": "B",
+                                "description": "B"
+                            }
+                        ]
+                    }]
+                })
+                .to_string(),
+            },
+        })
+        .await;
 
     let Err(err) = result else {
         panic!("restricted request_user_input should fail");
@@ -86,22 +82,20 @@ async fn request_user_input_returns_ordered_compact_answers_and_continues_ids() 
             let turn = Arc::clone(&turn);
             let payload = payload.clone();
             async move {
-                RequestUserInputHandler {
-                    available_modes: vec![ModeKind::Default],
-                }
-                .handle(ToolInvocation {
-                    session,
-                    step_context: StepContext::for_test(Arc::clone(&turn)),
-                    turn,
-                    cancellation_token: tokio_util::sync::CancellationToken::new(),
-                    call_id: call.into(),
-                    tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
-                    source: crate::tools::context::ToolCallSource::Direct,
-                    native_call: None,
-                    environments: Default::default(),
-                    payload,
-                })
-                .await
+                RequestUserInputHandler
+                    .handle(ToolInvocation {
+                        session,
+                        step_context: StepContext::for_test(Arc::clone(&turn)),
+                        turn,
+                        cancellation_token: tokio_util::sync::CancellationToken::new(),
+                        call_id: call.into(),
+                        tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
+                        source: crate::tools::context::ToolCallSource::Direct,
+                        native_call: None,
+                        environments: Default::default(),
+                        payload,
+                    })
+                    .await
             }
         });
         let event = loop {
@@ -157,7 +151,7 @@ async fn request_user_input_returns_ordered_compact_answers_and_continues_ids() 
     complete: false,
 }; "oversized multiline answer")]
 #[tokio::test]
-async fn request_user_input_sets_non_blocking_outside_plan_mode(
+async fn request_user_input_sets_non_blocking(
     answer: Option<(&str, String)>,
     expected: RenderedVerifiedAnswers,
 ) {
@@ -173,41 +167,39 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
         let session = Arc::clone(&session);
         let turn = Arc::clone(&turn);
         async move {
-            RequestUserInputHandler {
-                available_modes: vec![ModeKind::Default],
-            }
-            .handle(ToolInvocation {
-                session,
-                step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
-                cancellation_token: tokio_util::sync::CancellationToken::new(),
-                call_id: "call-1".to_string(),
-                tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
-                source: crate::tools::context::ToolCallSource::Direct,
-                native_call: None,
-                environments: Default::default(),
-                payload: ToolPayload::Function {
-                    arguments: json!({
-                        "questions": [{
-                            "header": "Hdr",
-                            "question": "Pick one",
+            RequestUserInputHandler
+                .handle(ToolInvocation {
+                    session,
+                    step_context: StepContext::for_test(Arc::clone(&turn)),
+                    turn,
+                    cancellation_token: tokio_util::sync::CancellationToken::new(),
+                    call_id: "call-1".to_string(),
+                    tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
+                    source: crate::tools::context::ToolCallSource::Direct,
+                    native_call: None,
+                    environments: Default::default(),
+                    payload: ToolPayload::Function {
+                        arguments: json!({
+                            "questions": [{
+                                "header": "Hdr",
+                                "question": "Pick one",
 
-                            "options": [
-                                {
-                                    "label": "A",
-                                    "description": "A"
-                                },
-                                {
-                                    "label": "B",
-                                    "description": "B"
-                                }
-                            ]
-                        }]
-                    })
-                    .to_string(),
-                },
-            })
-            .await
+                                "options": [
+                                    {
+                                        "label": "A",
+                                        "description": "A"
+                                    },
+                                    {
+                                        "label": "B",
+                                        "description": "B"
+                                    }
+                                ]
+                            }]
+                        })
+                        .to_string(),
+                    },
+                })
+                .await
         }
     });
 
@@ -280,81 +272,4 @@ async fn request_user_input_sets_non_blocking_outside_plan_mode(
             retained_context_complete: expected.complete,
         },
     );
-}
-
-#[tokio::test]
-async fn request_user_input_sets_blocking_from_turn_mode() {
-    let (session, mut turn, events) = make_session_and_context_with_rx().await;
-    update_turn_settings_for_test(
-        Arc::get_mut(&mut turn).expect("turn context should be uniquely owned"),
-        |settings| {
-            update_selected_settings_for_test(settings, |selected| {
-                selected.collaboration_mode.mode = ModeKind::Plan;
-            });
-        },
-    );
-    *session.active_turn.lock().await = Some(ActiveTurn::default());
-
-    let request = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn = Arc::clone(&turn);
-        async move {
-            RequestUserInputHandler {
-                available_modes: vec![ModeKind::Plan],
-            }
-            .handle(ToolInvocation {
-                session,
-                step_context: StepContext::for_test(Arc::clone(&turn)),
-                turn,
-                cancellation_token: tokio_util::sync::CancellationToken::new(),
-                call_id: "call-1".to_string(),
-                tool_name: codex_tools::ToolName::plain(REQUEST_USER_INPUT_TOOL_NAME),
-                source: crate::tools::context::ToolCallSource::Direct,
-                native_call: None,
-                environments: Default::default(),
-                payload: ToolPayload::Function {
-                    arguments: json!({
-                        "questions": [{
-                            "header": "Hdr",
-                            "question": "Pick one",
-
-                            "options": [
-                                {
-                                    "label": "A",
-                                    "description": "A"
-                                },
-                                {
-                                    "label": "B",
-                                    "description": "B"
-                                }
-                            ]
-                        }]
-                    })
-                    .to_string(),
-                },
-            })
-            .await
-        }
-    });
-
-    let event = events.recv().await.expect("request_user_input event");
-    let EventMsg::RequestUserInput(request_event) = event.msg else {
-        panic!("expected request_user_input event");
-    };
-    assert_eq!(request_event.call_id, "call-1");
-    assert!(request_event.is_blocking);
-
-    session
-        .notify_user_input_response(
-            &request_event.turn_id,
-            RequestUserInputResponse {
-                answers: Vec::new(),
-            },
-        )
-        .await;
-
-    request
-        .await
-        .expect("request_user_input handler task should finish")
-        .expect("request_user_input handler should succeed");
 }

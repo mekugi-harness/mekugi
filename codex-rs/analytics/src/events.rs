@@ -1198,7 +1198,6 @@ pub(crate) struct CodexTurnEventParams {
     pub(crate) guardian_v2_enabled: bool,
     pub(crate) multi_agent_version: codex_protocol::protocol::MultiAgentVersion,
     pub(crate) sandbox_network_access: bool,
-    pub(crate) collaboration_mode: Option<&'static str>,
     pub(crate) personality: Option<String>,
     pub(crate) workspace_kind: Option<String>,
     pub(crate) num_input_images: usize,

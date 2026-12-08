@@ -439,7 +439,6 @@ pub(super) async fn prepare_forked_history(
             let parent_usage_hints = resolve_usage_hints(
                 &parent_config.multi_agent_v2,
                 ResolvedModelMessages::bundled().multi_agent(),
-                !parent_config.update_plan_enabled,
             );
             [parent_usage_hints.root, parent_usage_hints.subagent]
                 .into_iter()
@@ -589,7 +588,6 @@ pub(super) async fn prepare_forked_history(
                 resolve_usage_hints(
                     &config.multi_agent_v2,
                     ResolvedModelMessages::bundled().multi_agent(),
-                    !config.update_plan_enabled,
                 )
                 .subagent
             })

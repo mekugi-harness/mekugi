@@ -2718,12 +2718,9 @@ async fn assert_catalog_model_switch(max_context_tokens: Option<usize>) -> Resul
             sse(vec![
                 ev_response_created("resp-a"),
                 responses::ev_function_call(
-                    "plan",
-                    "update_plan",
-                    &json!({
-                        "plan": [{"step": "Inspect skills", "status": "completed"}]
-                    })
-                    .to_string(),
+                    "exec",
+                    "exec_command",
+                    &json!({"cmd": "true"}).to_string(),
                 ),
                 ev_completed("resp-a"),
             ]),

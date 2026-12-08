@@ -1959,9 +1959,6 @@ impl MessageProcessor {
                     self.catalog_processor.permission_profile_list(params).await
                 }
             }
-            ClientRequest::CollaborationModeList { params, .. } => {
-                self.catalog_processor.collaboration_mode_list(params).await
-            }
             ClientRequest::MockExperimentalMethod { params, .. } => {
                 self.catalog_processor
                     .mock_experimental_method(params)
@@ -1994,11 +1991,6 @@ impl MessageProcessor {
             ClientRequest::ThreadInjectItems { params, .. } => {
                 self.turn_processor
                     .thread_inject_items(&request_id, params)
-                    .await
-            }
-            ClientRequest::ThreadPrepareApprovedPlan { params, .. } => {
-                self.turn_processor
-                    .thread_prepare_approved_plan(&request_id, params)
                     .await
             }
             ClientRequest::TurnSteer { params, .. } => {
@@ -2353,7 +2345,6 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
             | "thread/items/list"
             | "thread/items/read"
             | "thread/timeline/list"
-            | "thread/prepareApprovedPlan"
     )
 }
 

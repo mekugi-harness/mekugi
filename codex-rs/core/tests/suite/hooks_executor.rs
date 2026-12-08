@@ -1021,12 +1021,7 @@ async fn session_hooks_survive_turn_skill_discovery_failure() -> Result<()> {
 async fn executor_stop_hook_uses_plugin_policy_refreshed_during_turn() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let fixture = executor_plugin_hook_fixture(
-        test_codex().with_config(|config| {
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .expect("enable request_user_input");
-        }),
+        test_codex(),
         &[("computer-use@openai-bundled", computer_use_hook_manifest())],
         vec![
             sse_response(sse(vec![

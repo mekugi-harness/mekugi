@@ -152,7 +152,6 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
         trace_id: None,
         started_at: Some(1),
         model_context_window: None,
-        collaboration_mode_kind: Default::default(),
     }));
     assert_eq!(
         history
@@ -366,7 +365,6 @@ fn legacy_history_retains_collaboration_and_reset_without_duplicate_markers() {
         trace_id: None,
         started_at: Some(1),
         model_context_window: None,
-        collaboration_mode_kind: Default::default(),
     }));
 
     let mut expected = Vec::new();
@@ -510,7 +508,6 @@ fn projects_turn_lifecycle_without_prior_builder_state() {
             trace_id: None,
             started_at: Some(10),
             model_context_window: None,
-            collaboration_mode_kind: Default::default(),
         },
     )));
     let completed = project(RolloutItem::EventMsg(EventMsg::TurnComplete(

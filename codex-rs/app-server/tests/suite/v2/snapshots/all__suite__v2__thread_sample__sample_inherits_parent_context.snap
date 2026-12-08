@@ -37,7 +37,7 @@ Settings:
           - function/run
 01:message/developer:
     Retain these base instructions.
-02:message/developer[4]:
+02:message/developer[3]:
     [01] Retain this system policy context.
     [02] <skills_instructions>
         ## Skills
@@ -54,7 +54,6 @@ Settings:
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
-    [04] <collaboration_mode>Keep the parent's planning instructions.</collaboration_mode>
 03:message/user:
     <environment_context>
       <cwd><CWD></cwd>
@@ -98,7 +97,7 @@ Settings: same as window 1
           - function/run
 01:message/developer:
     Retain these base instructions.
-02:message/developer[4]:
+02:message/developer[3]:
     [01] Retain this system policy context.
     [02] <skills_instructions>
         ## Skills
@@ -115,7 +114,6 @@ Settings: same as window 1
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
-    [04] <collaboration_mode>Keep the parent's planning instructions.</collaboration_mode>
 03:message/user:
     <environment_context>
       <cwd><CWD></cwd>
@@ -158,7 +156,7 @@ Settings: same as window 1
           - function/run
 01:message/developer:
     Retain these base instructions.
-02:message/developer[4]:
+02:message/developer[3]:
     [01] Retain this system policy context.
     [02] <skills_instructions>
         ## Skills
@@ -175,7 +173,6 @@ Settings: same as window 1
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `read-only`: The san... permits reading files. Network access is restricted. [hash=be7da4425f89053c]
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
-    [04] <collaboration_mode>Keep the parent's planning instructions.</collaboration_mode>
 03:message/user:
     <environment_context>
       <cwd><CWD></cwd>

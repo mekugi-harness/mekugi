@@ -1,4 +1,3 @@
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::request_user_input::RequestUserInputQuestion;
 use codex_protocol::request_user_input::RequestUserInputQuestionOption;
 use codex_tools::JsonSchema;
@@ -85,20 +84,6 @@ pub fn create_request_user_input_tool(description: String) -> ToolSpec {
     })
 }
 
-pub fn request_user_input_unavailable_message(
-    mode: ModeKind,
-    available_modes: &[ModeKind],
-) -> Option<String> {
-    if available_modes.contains(&mode) {
-        None
-    } else {
-        let mode_name = mode.display_name();
-        Some(format!(
-            "request_user_input is unavailable in {mode_name} mode"
-        ))
-    }
-}
-
 pub(crate) fn normalize_request_user_input_tool_args(
     args: RequestUserInputToolArgs,
 ) -> Result<RequestUserInputToolArgs, String> {
@@ -121,15 +106,8 @@ pub(crate) fn normalize_request_user_input_tool_args(
     Ok(args)
 }
 
-pub fn request_user_input_tool_description(available_modes: &[ModeKind]) -> String {
-    let modes = available_modes
-        .iter()
-        .map(|mode| mode.display_name())
-        .collect::<Vec<_>>()
-        .join(" or ");
-    format!(
-        "Ask questions and wait for answers. Available in {modes} mode. Mark recommendations with recommended: true. Returns ordered compact answers: {{id,choice,note?}} (1-based choice), {{id,other}}, or {{id,skipped:true}}."
-    )
+pub fn request_user_input_tool_description() -> String {
+    "Ask questions and wait for answers. Mark recommendations with recommended: true. Returns ordered compact answers: {id,choice,note?} (1-based choice), {id,other}, or {id,skipped:true}.".to_string()
 }
 
 #[cfg(test)]

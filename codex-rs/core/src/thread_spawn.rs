@@ -239,7 +239,6 @@ pub(crate) async fn prepare(
         Some(resolve_usage_hints(
             &config.multi_agent_v2,
             child_multi_agent_messages,
-            !config.update_plan_enabled && config.model_catalog.is_none(),
         ))
     } else {
         None

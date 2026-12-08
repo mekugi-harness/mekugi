@@ -37,7 +37,7 @@ pub(super) async fn spawn_review_thread(
     let review_prompt = resolved.prompt.clone();
     let model_info = review_model_info.clone();
     let mut selected = parent_turn_context.initial_settings.selected().clone();
-    let mut reasoning_effort = selected.collaboration_mode.reasoning_effort();
+    let mut reasoning_effort = selected.reasoning_effort.clone();
 
     // Build per‑turn client with the requested model/family.
     let mut per_turn_config = (*parent_turn_context.config).clone();
@@ -88,8 +88,8 @@ pub(super) async fn spawn_review_thread(
     );
     // The original config may retain a requested tier unsupported by the parent
     // model. Resolve it against the review model and the shared feature gate.
-    selected.collaboration_mode.settings.model = model.clone();
-    selected.collaboration_mode.settings.reasoning_effort = reasoning_effort.clone();
+    selected.model = model.clone();
+    selected.reasoning_effort = reasoning_effort.clone();
     selected.service_tier = service_tier;
     let step_settings = Arc::new(ResolvedStepSettings::new(
         Arc::new(selected),

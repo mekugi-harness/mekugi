@@ -872,7 +872,7 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
         ),
         (
             "intervening-call",
-            "update_plan",
+            "test_sync_tool",
             json!({ "plan": [{ "step": "Inspect permissions", "status": "in_progress" }] })
                 .to_string(),
         ),
@@ -982,9 +982,11 @@ async fn delayed_score_only_covers_the_tool_call_it_classified() -> Result<()> {
         .with_model_info_override("guardian-publication-parent", |model| {
             model.guardian = None;
             model.auto_review_model_override = Some("gpt-5.5".to_owned());
+            model
+                .experimental_supported_tools
+                .push("test_sync_tool".to_string());
         })
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config

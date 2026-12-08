@@ -617,7 +617,6 @@ pub struct ModelMessages {
     pub tools: Option<ToolMessages>,
     pub instructions_template: Option<String>,
     pub approvals: Option<ApprovalMessages>,
-    pub collaboration_modes: Option<CollaborationModeMessages>,
     pub auto_review: Option<AutoReviewMessages>,
     pub permissions: Option<PermissionMessages>,
     pub multi_agent: Option<MultiAgentMessages>,
@@ -878,12 +877,6 @@ pub struct GranularApprovalMessages {
     /// Uses the same byte limit and fallback rules as `intro`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejected_categories: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
-pub struct CollaborationModeMessages {
-    pub default: Option<String>,
-    pub plan: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, TS, JsonSchema)]
@@ -1615,41 +1608,6 @@ mod tests {
     }
 
     #[test]
-    fn collaboration_mode_messages_preserve_missing_and_empty_values() {
-        let messages: ModelMessages = from_str(
-            r#"{
-                "instructions_template": "legacy catalog instructions",
-                "instructions_variables": {
-                    "personality_default": "default",
-                    "personality_friendly": "friendly",
-                    "personality_pragmatic": "pragmatic"
-                },
-                "collaboration_modes": {
-                    "default": ""
-                }
-            }"#,
-        )
-        .expect("collaboration mode messages should deserialize");
-
-        assert_eq!(
-            messages,
-            ModelMessages {
-                instructions_template: Some("legacy catalog instructions".to_string()),
-                collaboration_modes: Some(CollaborationModeMessages {
-                    default: Some(String::new()),
-                    plan: None,
-                }),
-                ..Default::default()
-            }
-        );
-        let roundtripped: ModelMessages = serde_json::from_value(
-            serde_json::to_value(&messages).expect("serialize model messages"),
-        )
-        .expect("deserialize model messages");
-        assert_eq!(roundtripped, messages);
-    }
-
-    #[test]
     fn reasoning_effort_accepts_known_and_custom_values() {
         let custom = ReasoningEffort::Custom("future".to_string());
         let deserialized = from_str::<ReasoningEffort>(r#""future""#)
@@ -1825,10 +1783,6 @@ mod tests {
                     rejected_categories: Some("Denied: {{ categories }}".to_string()),
                 }),
                 ..Default::default()
-            }),
-            collaboration_modes: Some(CollaborationModeMessages {
-                default: Some("default collaboration".to_string()),
-                plan: Some("plan collaboration".to_string()),
             }),
             auto_review: Some(AutoReviewMessages {
                 policy: Some("policy".to_string()),

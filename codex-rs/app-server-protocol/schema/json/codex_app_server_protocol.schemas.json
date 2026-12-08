@@ -5622,26 +5622,6 @@
           "properties": {
             "method": {
               "enum": [
-                "turn/plan/updated"
-              ],
-              "title": "Turn/plan/updatedNotificationMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/v2/TurnPlanUpdatedNotification"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "title": "Turn/plan/updatedNotification",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "item/started"
               ],
               "title": "Item/startedNotificationMethod",
@@ -5856,27 +5836,6 @@
             "params"
           ],
           "title": "Item/codeMode/inputDeltaNotification",
-          "type": "object"
-        },
-        {
-          "description": "EXPERIMENTAL - proposed plan streaming deltas for plan items.",
-          "properties": {
-            "method": {
-              "enum": [
-                "item/plan/delta"
-              ],
-              "title": "Item/plan/deltaNotificationMethod",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/v2/PlanDeltaNotification"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "title": "Item/plan/deltaNotification",
           "type": "object"
         },
         {
@@ -10217,67 +10176,6 @@
           "progress"
         ],
         "type": "string"
-      },
-      "CollaborationMode": {
-        "description": "Collaboration mode for a Codex session.",
-        "properties": {
-          "mode": {
-            "$ref": "#/definitions/v2/ModeKind"
-          },
-          "settings": {
-            "$ref": "#/definitions/v2/Settings"
-          }
-        },
-        "required": [
-          "mode",
-          "settings"
-        ],
-        "type": "object"
-      },
-      "CollaborationModeMask": {
-        "description": "EXPERIMENTAL - collaboration mode preset metadata for clients.",
-        "properties": {
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/definitions/v2/ModeKind"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "anyOf": [
-                  {
-                    "$ref": "#/definitions/v2/ReasoningEffort"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
       },
       "CommandAction": {
         "oneOf": [
@@ -18011,14 +17909,6 @@
         ],
         "type": "object"
       },
-      "ModeKind": {
-        "description": "Initial collaboration mode to use when the TUI starts.",
-        "enum": [
-          "plan",
-          "default"
-        ],
-        "type": "string"
-      },
       "Model": {
         "properties": {
           "additionalSpeedTiers": {
@@ -19326,32 +19216,6 @@
           "pragmatic"
         ],
         "type": "string"
-      },
-      "PlanDeltaNotification": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "description": "EXPERIMENTAL - proposed plan streaming deltas for plan items. Clients should not assume concatenated deltas match the completed plan item content.",
-        "properties": {
-          "delta": {
-            "type": "string"
-          },
-          "itemId": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": "string"
-          },
-          "turnId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "delta",
-          "itemId",
-          "threadId",
-          "turnId"
-        ],
-        "title": "PlanDeltaNotification",
-        "type": "object"
       },
       "PlanType": {
         "enum": [
@@ -23628,34 +23492,6 @@
           }
         ]
       },
-      "Settings": {
-        "description": "Settings for a collaboration mode.",
-        "properties": {
-          "developer_instructions": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "model": {
-            "type": "string"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "$ref": "#/definitions/v2/ReasoningEffort"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "model"
-        ],
-        "type": "object"
-      },
       "SkillDependencies": {
         "properties": {
           "tools": {
@@ -26419,31 +26255,6 @@
             "type": "object"
           },
           {
-            "description": "EXPERIMENTAL - proposed plan item content. The completed plan item is authoritative and may not match the concatenation of `PlanDelta` text.",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              },
-              "type": {
-                "enum": [
-                  "plan"
-                ],
-                "title": "PlanThreadItemType",
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "text",
-              "type"
-            ],
-            "title": "PlanThreadItem",
-            "type": "object"
-          },
-          {
             "properties": {
               "content": {
                 "default": [],
@@ -28969,17 +28780,6 @@
             ],
             "description": "Reviewer currently used for approval requests on this thread."
           },
-          "collaborationMode": {
-            "anyOf": [
-              {
-                "$ref": "#/definitions/v2/CollaborationMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Effective collaboration mode. Absent when resuming from an older server."
-          },
           "cwd": {
             "$ref": "#/definitions/v2/AbsolutePathBuf"
           },
@@ -29476,9 +29276,6 @@
           "approvalsReviewer": {
             "$ref": "#/definitions/v2/ApprovalsReviewer"
           },
-          "collaborationMode": {
-            "$ref": "#/definitions/v2/CollaborationMode"
-          },
           "cwd": {
             "$ref": "#/definitions/v2/AbsolutePathBuf"
           },
@@ -29540,7 +29337,6 @@
         "required": [
           "approvalPolicy",
           "approvalsReviewer",
-          "collaborationMode",
           "cwd",
           "model",
           "modelProvider",
@@ -30963,59 +30759,6 @@
           "turnId"
         ],
         "title": "TurnModerationMetadataNotification",
-        "type": "object"
-      },
-      "TurnPlanStep": {
-        "properties": {
-          "status": {
-            "$ref": "#/definitions/v2/TurnPlanStepStatus"
-          },
-          "step": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "step"
-        ],
-        "type": "object"
-      },
-      "TurnPlanStepStatus": {
-        "enum": [
-          "pending",
-          "inProgress",
-          "completed"
-        ],
-        "type": "string"
-      },
-      "TurnPlanUpdatedNotification": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "properties": {
-          "explanation": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "plan": {
-            "items": {
-              "$ref": "#/definitions/v2/TurnPlanStep"
-            },
-            "type": "array"
-          },
-          "threadId": {
-            "type": "string"
-          },
-          "turnId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "plan",
-          "threadId",
-          "turnId"
-        ],
-        "title": "TurnPlanUpdatedNotification",
         "type": "object"
       },
       "TurnStartParams": {

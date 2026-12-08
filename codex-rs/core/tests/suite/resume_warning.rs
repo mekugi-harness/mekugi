@@ -8,7 +8,6 @@ use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
 use codex_login::CodexAuth;
 use codex_protocol::ThreadId;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::protocol::EventMsg;
@@ -40,7 +39,6 @@ fn resume_history(
         active_permission_profile: None,
         model: previous_model.to_string(),
         comp_hash: None,
-        collaboration_mode: None,
         multi_agent_version: None,
         realtime_active: None,
         cyber_access_program: None,
@@ -63,7 +61,6 @@ fn resume_history(
                 trace_id: None,
                 started_at: None,
                 model_context_window: None,
-                collaboration_mode_kind: ModeKind::Default,
             })),
             RolloutItem::EventMsg(EventMsg::UserMessage(UserMessageEvent {
                 client_id: None,

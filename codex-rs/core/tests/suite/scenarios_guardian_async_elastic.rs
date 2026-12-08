@@ -26,11 +26,7 @@ async fn async_elastic_classifier_request_history() -> anyhow::Result<()> {
                 ev_response_created("action"),
                 ev_assistant_message("evidence", &EVIDENCE_TEXT.repeat(REPEATS)),
                 // Keep raw argument bytes stable across serde_json map-order features.
-                ev_function_call(
-                    "plan",
-                    "update_plan",
-                    r#"{"plan":[{"status":"in_progress","step":"Inspect README.md"}]}"#,
-                ),
+                ev_function_call("plan", "exec_command", r#"{"cmd":"true"}"#),
                 ev_completed("action"),
             ]),
         }],
@@ -76,7 +72,6 @@ async fn async_elastic_classifier_request_history() -> anyhow::Result<()> {
         .with_cloud_config_bundle(cloud_config)
         .with_config(|config| {
             super::configure_scenario_catalog(config);
-            config.update_plan_enabled = true;
             config.approvals_reviewer = codex_protocol::config_types::ApprovalsReviewer::AutoReview;
             config.permissions.approval_policy = codex_core::config::Constrained::allow_any(
                 codex_protocol::protocol::AskForApproval::OnRequest,

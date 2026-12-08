@@ -18,9 +18,6 @@ use codex_features::Feature;
 use codex_history::RolloutItem;
 use codex_login::CodexAuth;
 use codex_protocol::AgentPath;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
 use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
 use codex_protocol::dynamic_tools::DynamicToolResponse;
@@ -76,12 +73,7 @@ use wiremock::matchers::path_regex;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn idle_user_input_reaches_the_first_model_request() -> anyhow::Result<()> {
-    assert_idle_user_input_reaches_the_first_model_request(ModeKind::Default).await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn idle_user_input_reaches_the_first_model_request_in_plan_mode() -> anyhow::Result<()> {
-    assert_idle_user_input_reaches_the_first_model_request(ModeKind::Plan).await
+    assert_idle_user_input_reaches_the_first_model_request().await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -186,9 +178,7 @@ async fn standalone_tool_output_starts_instruction_turn() -> anyhow::Result<()> 
     Ok(())
 }
 
-async fn assert_idle_user_input_reaches_the_first_model_request(
-    mode: ModeKind,
-) -> anyhow::Result<()> {
+async fn assert_idle_user_input_reaches_the_first_model_request() -> anyhow::Result<()> {
     let server = responses::start_mock_server().await;
     let response = responses::mount_sse_once(
         &server,
@@ -199,24 +189,6 @@ async fn assert_idle_user_input_reaches_the_first_model_request(
     )
     .await;
     let test = test_codex().build_with_auto_env(&server).await?;
-
-    if mode == ModeKind::Plan {
-        core_test_support::submit_thread_settings(
-            test.codex.as_ref(),
-            ThreadSettingsOverrides {
-                collaboration_mode: Some(CollaborationMode {
-                    mode,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
-                ..Default::default()
-            },
-        )
-        .await?;
-    }
 
     let expected_input = vec![UserInput::Text {
         text: "queued user input reaches the first request".to_string(),
@@ -346,7 +318,6 @@ fn response_completed_chunks(response_id: &str) -> Vec<StreamingSseChunk> {
 
 async fn build_codex(server: &StreamingSseServer) -> Arc<CodexThread> {
     test_codex()
-        .with_config(|config| config.update_plan_enabled = true)
         .with_model("gpt-5.4")
         .build_with_streaming_server(server)
         .await
@@ -378,14 +349,8 @@ async fn submit_danger_full_access_user_turn(test: &TestCodex, text: &str) {
                 approval_policy: Some(AskForApproval::Never),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
+                effort: Some(None),
                 ..Default::default()
             }),
         )
@@ -2547,7 +2512,6 @@ async fn user_input_does_not_preempt_after_reasoning_item() {
 
     let codex = test_codex()
         .with_config(|config| {
-            config.update_plan_enabled = true;
             config.features.disable(Feature::InstantInterrupt).unwrap();
         })
         .with_model("gpt-5.4")

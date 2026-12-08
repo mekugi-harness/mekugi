@@ -10,12 +10,9 @@ use codex_features::Feature;
 use codex_history::RolloutItem;
 use codex_login::CodexAuth;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
-use codex_protocol::config_types::Settings;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::PermissionProfile;
@@ -729,14 +726,8 @@ async fn review_uses_updated_turn_permissions_and_approval_policy() {
             approvals_reviewer: Some(ApprovalsReviewer::User),
             permission_profile: Some(PermissionProfile::Disabled),
             personality: Some(Personality::Friendly),
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Plan,
-                settings: Settings {
-                    model: "gpt-5.2".to_string(),
-                    reasoning_effort: Some(ReasoningEffort::XHigh),
-                    developer_instructions: Some("Parent planning instructions".to_string()),
-                },
-            }),
+            model: Some("gpt-5.2".to_string()),
+            effort: Some(Some(ReasoningEffort::XHigh)),
             ..Default::default()
         },
     )
@@ -831,18 +822,8 @@ async fn review_uses_updated_turn_permissions_and_approval_policy() {
         review_context.approvals_reviewer,
         Some(ApprovalsReviewer::User)
     );
-    // The review delegate still starts in its own default mode, not the parent's Plan mode.
-    assert_eq!(
-        review_context.collaboration_mode,
-        Some(CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model: "gpt-5.4".to_string(),
-                reasoning_effort: Some(ReasoningEffort::Medium),
-                developer_instructions: None,
-            },
-        })
-    );
+    assert_eq!(review_context.model, "gpt-5.4");
+    assert_eq!(review_context.effort, Some(ReasoningEffort::Medium));
 
     let _codex_home_guard = codex_home;
     server.verify().await;

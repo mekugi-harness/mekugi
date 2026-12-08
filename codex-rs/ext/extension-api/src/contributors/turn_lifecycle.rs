@@ -1,7 +1,7 @@
 //! Turn lifecycle inputs and scheduling phases for host-owned contributors.
 
-use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::TokenUsage;
 use codex_protocol::protocol::TurnAbortReason;
@@ -19,8 +19,10 @@ pub enum TurnStartPhase {
 pub struct TurnStartInput<'a> {
     /// Stable host-owned turn identifier.
     pub turn_id: &'a str,
-    /// Effective collaboration mode for this turn.
-    pub collaboration_mode: &'a CollaborationMode,
+    /// Effective model slug for this turn.
+    pub model: &'a str,
+    /// Effective reasoning effort for this turn, when configured.
+    pub reasoning_effort: Option<&'a ReasoningEffort>,
     /// Total token usage snapshot captured when the turn started.
     /// Present before task registration; absent during regular-task preparation.
     /// Token-accounting contributors must remain in `BeforeTaskRegistration`.

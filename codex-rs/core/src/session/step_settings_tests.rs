@@ -12,8 +12,6 @@ use codex_models_manager::manager::StaticModelsManager;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_prompts::render_model_instructions;
 use codex_protocol::RequestCountry;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::models::BaseInstructionsProvenance;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::AutoReviewMessages;
@@ -82,11 +80,6 @@ async fn proposed_permission_profile_is_checked_before_step_settings() {
         RequirementSource::Unknown,
     ));
     set_requirements(&mut configuration, requirements);
-    let protected_mode = configuration.step_settings.collaboration_mode.with_updates(
-        Some("protected-model".to_string()),
-        /*effort*/ None,
-        /*developer_instructions*/ None,
-    );
 
     let invalid_profile = SessionSettingsUpdate {
         permission_profile: Some(PermissionProfile::Disabled),
@@ -113,7 +106,7 @@ async fn proposed_permission_profile_is_checked_before_step_settings() {
         ),
         (
             StepSettingsUpdate {
-                collaboration_mode: Some(protected_mode),
+                model: Some("protected-model".to_string()),
                 ..Default::default()
             },
             &reviewer_error,
@@ -168,14 +161,9 @@ async fn model_review_requirement_uses_the_proposed_permission_profile() {
         RequirementSource::Unknown,
     ));
     set_requirements(&mut configuration, requirements);
-    let collaboration_mode = configuration.step_settings.collaboration_mode.with_updates(
-        Some("protected-model".to_string()),
-        /*effort*/ None,
-        /*developer_instructions*/ None,
-    );
     let updates = SessionSettingsUpdate {
         step_settings: StepSettingsUpdate {
-            collaboration_mode: Some(collaboration_mode.clone()),
+            model: Some("protected-model".to_string()),
             ..Default::default()
         },
         ..Default::default()
@@ -198,7 +186,7 @@ async fn model_review_requirement_uses_the_proposed_permission_profile() {
     assert_eq!(
         updated.step_settings.as_ref(),
         &StepSettings {
-            collaboration_mode,
+            model: "protected-model".to_string(),
             approvals_reviewer: ApprovalsReviewer::AutoReview,
             ..configuration.step_settings.as_ref().clone()
         }
@@ -247,11 +235,7 @@ async fn environment_only_update_revalidates_existing_step_settings() {
     configuration.permission_profile_state =
         PermissionProfileState::from_constrained_legacy(Constrained::allow_any(profile)).unwrap();
     let settings = Arc::make_mut(&mut configuration.step_settings);
-    settings.collaboration_mode = settings.collaboration_mode.with_updates(
-        Some("protected-model".to_string()),
-        /*effort*/ None,
-        /*developer_instructions*/ None,
-    );
+    settings.model = "protected-model".to_string();
     settings.approvals_reviewer = ApprovalsReviewer::AutoReview;
     Arc::make_mut(&mut configuration.original_config_do_not_use)
         .features
@@ -294,14 +278,8 @@ async fn environment_only_update_revalidates_existing_step_settings() {
 fn configured_settings() -> StepSettings {
     StepSettings {
         request_country: RequestCountry::from_iso_code("DE").unwrap(),
-        collaboration_mode: CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model: "model-a".to_string(),
-                reasoning_effort: Some(ReasoningEffort::Low),
-                developer_instructions: Some("keep these instructions".to_string()),
-            },
-        },
+        model: "model-a".to_string(),
+        reasoning_effort: Some(ReasoningEffort::Low),
         reasoning_summary: Some(ReasoningSummary::Concise),
         service_tier: None,
         model_tiers: Default::default(),
@@ -358,33 +336,25 @@ fn sparse_patch_uses_the_settings_version_being_updated() {
 }
 
 #[test]
-fn collaboration_replacement_wins_and_effort_clear_remains_sparse() {
+fn effort_clear_remains_sparse() {
     let requirements = ConfigRequirements::default();
     let constraints = step_settings_constraints(&requirements);
     let initial = configured_settings();
-    let replacement = CollaborationMode {
-        mode: ModeKind::Plan,
-        settings: Settings {
-            model: "model-b".to_string(),
-            reasoning_effort: Some(ReasoningEffort::Medium),
-            developer_instructions: None,
-        },
-    };
     let replaced = initial
         .apply(
             &StepSettingsUpdate {
-                model: Some("ignored-model".to_string()),
-                effort: Some(Some(ReasoningEffort::High)),
-                collaboration_mode: Some(replacement.clone()),
+                model: Some("model-b".to_string()),
+                effort: Some(Some(ReasoningEffort::Medium)),
                 ..Default::default()
             },
             &constraints,
         )
-        .expect("collaboration mode should replace model and effort edits");
+        .expect("model and effort edits should apply");
     assert_eq!(
         replaced,
         StepSettings {
-            collaboration_mode: replacement.clone(),
+            model: "model-b".to_string(),
+            reasoning_effort: Some(ReasoningEffort::Medium),
             ..initial
         }
     );
@@ -403,11 +373,7 @@ fn collaboration_replacement_wins_and_effort_clear_remains_sparse() {
         cleared,
         StepSettings {
             request_country: RequestCountry::UNKNOWN,
-            collaboration_mode: replacement.with_updates(
-                /*model*/ None,
-                Some(None),
-                /*developer_instructions*/ None,
-            ),
+            reasoning_effort: None,
             ..replaced
         }
     );
@@ -479,11 +445,7 @@ async fn model_resolution_preserves_startup_overrides_and_instruction_provenance
     ] {
         config.personality = Some(personality);
         let mut settings = configured_settings();
-        settings.collaboration_mode = settings.collaboration_mode.with_updates(
-            Some("model-b".to_string()),
-            /*effort*/ None,
-            /*developer_instructions*/ None,
-        );
+        settings.model = "model-b".to_string();
         settings.personality = config.personality;
 
         let legacy = models_manager

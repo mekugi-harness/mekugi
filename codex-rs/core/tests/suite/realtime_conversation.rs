@@ -5451,7 +5451,6 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
                         trace_id: None,
                         started_at: None,
                         model_context_window: None,
-                        collaboration_mode_kind: Default::default(),
                     },
                 )),
                 RolloutItem::ResponseItem(ResponseItemEnvelope {

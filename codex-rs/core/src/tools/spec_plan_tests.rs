@@ -518,7 +518,7 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
             allowed_tools: allowed.clone(),
             ..Default::default()
         }));
-        registry.add(crate::tools::handlers::PlanHandler);
+        registry.add(crate::tools::handlers::RequestPermissionsHandler);
         let hosted = append_source_tools(
             &turn,
             turn.model_info(),
@@ -548,7 +548,11 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
         let plan = ToolPlanProbe::from_router(router);
         match allowed {
             None => {
-                plan.assert_registered_contains(&["update_plan", "extension_echo", "dynamic_echo"]);
+                plan.assert_registered_contains(&[
+                    "request_permissions",
+                    "extension_echo",
+                    "dynamic_echo",
+                ]);
                 plan.assert_visible_contains(&["web_search", "tool_search", "exec", "wait"]);
             }
             Some(allowed) if allowed.is_empty() => {
@@ -568,7 +572,7 @@ async fn allowed_tools_filter_sources_before_code_mode_and_discovery() {
                 plan.assert_visible_lacks(&[
                     "web_search",
                     "tool_search",
-                    "update_plan",
+                    "request_permissions",
                     "dynamic_echo",
                     "extension_echo",
                 ]);
@@ -582,7 +586,6 @@ async fn reviewer_tool_policy_exclude_optional_core_tools() {
     let (mut session, mut turn) = make_session_and_context().await;
     session.tool_policy = Arc::new(codex_guardian_reviewer::reviewer_tool_policy());
     set_feature(&mut turn, Feature::ViewImage, /*enabled*/ true);
-    Arc::make_mut(&mut turn.config).update_plan_enabled = true;
     turn.multi_agent_version = MultiAgentVersion::V2;
     let turn = Arc::new(turn);
     let step_context = StepContext::for_test(Arc::clone(&turn));
@@ -1010,22 +1013,6 @@ async fn request_user_input_async_ignores_catalog_legacy_parameters() {
             codex_prompts::REQUEST_USER_INPUT_ASYNC_SEQUENCING_GUIDANCE
         )
     );
-}
-
-#[tokio::test]
-async fn update_plan_tool_respects_config_gate() {
-    let disabled = probe(|_| {}).await;
-    disabled.assert_visible_lacks(&["update_plan"]);
-    disabled.assert_registered_lacks(&["update_plan"]);
-
-    let enabled = probe(|turn| {
-        update_config(turn, |config| {
-            config.update_plan_enabled = true;
-        });
-    })
-    .await;
-    enabled.assert_visible_contains(&["update_plan"]);
-    enabled.assert_registered_contains(&["update_plan"]);
 }
 
 #[tokio::test]
@@ -1955,11 +1942,11 @@ async fn strict_tool_collisions_reject_external_and_synthetic_duplicates() {
             false,
         ),
         (
-            "functions.update_plan",
+            "functions.request_permissions",
             ToolPlanInputs {
                 dynamic_tools: vec![dynamic_tool(
                     /*namespace*/ None,
-                    "update_plan",
+                    "request_permissions",
                     /*defer_loading*/ false,
                 )],
                 ..ToolPlanInputs::default()
@@ -2059,8 +2046,12 @@ async fn strict_tool_collisions_reject_external_and_synthetic_duplicates() {
         let (_session, mut turn) = make_session_and_context().await;
         update_config(&mut turn, |config| {
             config.tool_registry.error_on_tool_collisions = true;
-            config.update_plan_enabled = true;
         });
+        set_feature(
+            &mut turn,
+            Feature::RequestPermissionsTool,
+            /*enabled*/ true,
+        );
         if code_mode_enabled {
             set_feature(&mut turn, Feature::CodeMode, /*enabled*/ true);
         }
@@ -2749,21 +2740,30 @@ async fn code_mode_only_exposes_configured_dynamic_namespace_directly() {
 #[tokio::test]
 async fn code_mode_only_exposes_default_namespace_tools_directly() {
     let plan = probe(|turn| {
-        set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]);
+        set_features(
+            turn,
+            &[
+                Feature::CodeMode,
+                Feature::CodeModeOnly,
+                Feature::RequestPermissionsTool,
+            ],
+        );
         update_config(turn, |config| {
-            config.update_plan_enabled = true;
             config.code_mode.direct_only_tool_namespaces = vec!["functions".to_string()];
         });
     })
     .await;
 
-    plan.assert_visible_contains(&["update_plan"]);
-    assert_eq!(plan.exposure("update_plan"), ToolExposure::DirectModelOnly);
+    plan.assert_visible_contains(&["request_permissions"]);
+    assert_eq!(
+        plan.exposure("request_permissions"),
+        ToolExposure::DirectModelOnly
+    );
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("update_plan(args:"));
+    assert!(!exec.description.contains("request_permissions(args:"));
 }
 
 #[tokio::test]
@@ -2807,22 +2807,21 @@ async fn excluded_deferred_namespaces_do_not_enable_nested_tool_guidance() {
 #[tokio::test]
 async fn code_mode_excludes_default_namespace_tools() {
     let plan = probe(|turn| {
-        set_feature(turn, Feature::CodeMode, /*enabled*/ true);
+        set_features(turn, &[Feature::CodeMode, Feature::RequestPermissionsTool]);
         update_config(turn, |config| {
-            config.update_plan_enabled = true;
             config.code_mode.excluded_tool_namespaces = vec!["functions".to_string()];
         });
     })
     .await;
 
-    plan.assert_visible_contains(&["update_plan"]);
-    plan.assert_registered_contains(&["update_plan"]);
-    assert_eq!(plan.exposure("update_plan"), ToolExposure::Direct);
+    plan.assert_visible_contains(&["request_permissions"]);
+    plan.assert_registered_contains(&["request_permissions"]);
+    assert_eq!(plan.exposure("request_permissions"), ToolExposure::Direct);
 
     let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
         panic!("expected code mode exec tool");
     };
-    assert!(!exec.description.contains("update_plan(args:"));
+    assert!(!exec.description.contains("request_permissions(args:"));
 }
 
 #[tokio::test]

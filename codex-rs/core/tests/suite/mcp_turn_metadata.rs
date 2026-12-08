@@ -16,9 +16,6 @@ use codex_history::RolloutItem;
 use codex_models_manager::bundled_models_response;
 use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
-use codex_protocol::config_types::Settings;
 use codex_protocol::items::McpAppDisplayMode;
 use codex_protocol::items::McpAppUi;
 use codex_protocol::items::McpToolCallStatus;
@@ -164,7 +161,6 @@ async fn mcp_app_ui_survives_tool_events_and_resume(
         "Use [$calendar](app://calendar) to open the calendar widget.",
         AskForApproval::Never,
         PermissionProfile::Disabled,
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -338,7 +334,6 @@ async fn auto_session_approval_is_scoped_to_tool_link_id() -> Result<()> {
             "Use [$calendar](app://calendar) to create a calendar event.",
             AskForApproval::OnRequest,
             PermissionProfile::Disabled,
-            /*collaboration_mode*/ None,
         )
         .await?;
         let event = wait_for_event(&test.codex, |event| {
@@ -422,7 +417,6 @@ async fn submit_user_turn(
     text: &str,
     approval_policy: AskForApproval,
     permission_profile: PermissionProfile,
-    collaboration_mode: Option<CollaborationMode>,
 ) -> Result<()> {
     let session_model = test.session_configured.model.clone();
     let (sandbox_policy, permission_profile) =
@@ -441,16 +435,7 @@ async fn submit_user_turn(
                 approval_policy: Some(approval_policy),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: collaboration_mode.or({
-                    Some(CollaborationMode {
-                        mode: ModeKind::Default,
-                        settings: Settings {
-                            model: session_model,
-                            reasoning_effort: None,
-                            developer_instructions: None,
-                        },
-                    })
-                }),
+                model: Some(session_model),
                 ..Default::default()
             }),
         )
@@ -671,14 +656,7 @@ async fn approved_mcp_tool_call_metadata_records_prior_user_input_request(
                 approval_policy: Some(AskForApproval::OnRequest),
                 sandbox_policy: Some(sandbox_policy),
                 permission_profile,
-                collaboration_mode: Some(CollaborationMode {
-                    mode: ModeKind::Default,
-                    settings: Settings {
-                        model: test.session_configured.model.clone(),
-                        reasoning_effort: None,
-                        developer_instructions: None,
-                    },
-                }),
+                model: Some(test.session_configured.model.clone()),
                 ..Default::default()
             }),
         )
@@ -937,7 +915,6 @@ approvals_reviewer = "auto_review"
         } else {
             PermissionProfile::Disabled
         },
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -1046,7 +1023,6 @@ approvals_reviewer = "auto_review"
             "Use [$calendar](app://calendar) to create another event.",
             AskForApproval::OnRequest,
             PermissionProfile::Disabled,
-            /*collaboration_mode*/ None,
         )
         .await?;
         let EventMsg::ElicitationRequest(request) = wait_for_event(&test.codex, |event| {
@@ -1138,7 +1114,6 @@ default_tools_approval_mode = '{mode}'"
             "Use [$calendar](app://calendar) to create a calendar event.",
             AskForApproval::OnRequest,
             PermissionProfile::Disabled,
-            /*collaboration_mode*/ None,
         )
     };
     let approval_or_completion = |event: &EventMsg| {
@@ -1339,7 +1314,6 @@ default_tools_approval_mode = "{selected_link_mode}"
         "Use [$calendar](app://calendar) to create a calendar event.",
         AskForApproval::OnRequest,
         PermissionProfile::Disabled,
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -1516,7 +1490,6 @@ async fn apps_missing_link_respects_advertised_selector(
         "Use [$calendar](app://calendar) to create a calendar event.",
         AskForApproval::OnRequest,
         PermissionProfile::Disabled,
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -1676,7 +1649,6 @@ async fn apps_default_approval_prompts_for_writes_but_not_reads(
         "Use [$calendar](app://calendar) to list events, then create one.",
         AskForApproval::OnRequest,
         PermissionProfile::Disabled,
-        /*collaboration_mode*/ None,
     )
     .await?;
 
@@ -1857,14 +1829,6 @@ async fn mcp_tool_call_metadata_uses_captured_step_after_request_user_input() ->
         "Ask for confirmation, then create a calendar event.",
         AskForApproval::OnRequest,
         PermissionProfile::Disabled,
-        Some(CollaborationMode {
-            mode: ModeKind::Plan,
-            settings: Settings {
-                model: test.session_configured.model.clone(),
-                reasoning_effort: None,
-                developer_instructions: None,
-            },
-        }),
     )
     .await?;
 

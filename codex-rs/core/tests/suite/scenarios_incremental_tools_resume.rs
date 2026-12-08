@@ -49,6 +49,10 @@ fn builder(incremental_tools: bool, token_budget: bool) -> TestCodexBuilder {
             }
             config.base_instructions =
                 Some("Use the available tools to help the user.".to_string());
+            config
+                .features
+                .disable(Feature::ViewImage)
+                .expect("disable view_image by default");
             config.model_auto_compact_token_limit = Some(100_000);
             config.code_mode.disable_in_process_fallback = true;
         })
@@ -112,7 +116,10 @@ async fn legacy_resume_switches_only_after_window_replacement(token_budget: bool
         .await?;
     let changed = builder(/*incremental_tools*/ true, token_budget)
         .with_config(|config| {
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::ViewImage)
+                .expect("enable view_image");
             config
                 .features
                 .disable(Feature::ShellTool)
@@ -126,7 +133,10 @@ async fn legacy_resume_switches_only_after_window_replacement(token_budget: bool
     changed.submit_turn("Continue with the same tools.").await?;
     let resumed_update = builder(/*incremental_tools*/ true, token_budget)
         .with_config(|config| {
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::ViewImage)
+                .expect("enable view_image");
             config
                 .features
                 .disable(Feature::ShellTool)
@@ -185,7 +195,10 @@ async fn disable_incremental_tools_at_next_window() -> Result<()> {
     initial.submit_turn("Begin with all tools.").await?;
     let disabled_builder = || {
         session_builder(/*enabled*/ false).with_config(|config| {
-            config.update_plan_enabled = true;
+            config
+                .features
+                .enable(Feature::ViewImage)
+                .expect("enable view_image");
             config
                 .features
                 .disable(Feature::ShellTool)
@@ -248,7 +261,10 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
                     .features
                     .set_enabled(Feature::IncrementalExecTools, enabled)
                     .expect("set incremental exec tools");
-                config.update_plan_enabled = planning;
+                config
+                    .features
+                    .set_enabled(Feature::ViewImage, planning)
+                    .expect("set view_image");
                 if changed_catalog {
                     config.features.disable(Feature::ShellTool).unwrap();
                 }
@@ -334,7 +350,10 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
 
     returned.codex.flush_rollout().await?;
     let mut fork_config = returned.config.clone();
-    fork_config.update_plan_enabled = true;
+    fork_config
+        .features
+        .enable(Feature::ViewImage)
+        .expect("enable view_image");
     let forked = returned
         .thread_manager
         .fork_legacy_thread(
@@ -443,14 +462,14 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
         declarations[8].last(),
         "fork and resume publish the same complete catalog while granular updates are disabled"
     );
-    let has_update_plan = [6, 8].map(|index| {
+    let has_view_image = [6, 8].map(|index| {
         declarations[index].last().expect("full exec declaration")["description"]
             .as_str()
             .expect("exec description")
             .lines()
-            .any(|line| line == "### `update_plan`")
+            .any(|line| line == "### `view_image`")
     });
-    assert_eq!(has_update_plan, [false, true]);
+    assert_eq!(has_view_image, [false, true]);
     assert_eq!(
         declarations[10].last(),
         declarations[8].last(),
@@ -487,7 +506,7 @@ async fn exec_tools_follow_current_settings_across_history() -> Result<()> {
                 .filter(|line| *line != "## Namespace: functions")
                 .filter(|line| line.starts_with("## ") || line.starts_with("### "))
                 .collect::<Vec<_>>(),
-            vec!["### `update_plan`"]
+            vec!["### `view_image`"]
         );
     }
     assert_eq!(

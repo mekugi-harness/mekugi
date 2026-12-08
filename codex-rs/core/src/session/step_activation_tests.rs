@@ -35,7 +35,6 @@ use codex_models_manager::manager::StaticModelsManager;
 use codex_models_manager::model_info::with_config_overrides;
 use codex_protocol::RequestCountry;
 use codex_protocol::config_types::ApprovalsReviewer;
-use codex_protocol::config_types::CollaborationModeMask;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::openai_models::AsyncClassifierMode;
@@ -386,10 +385,6 @@ impl ModelsManager for GatedModelsManager {
         self.inner.auth_manager()
     }
 
-    fn list_collaboration_modes(&self) -> Vec<CollaborationModeMask> {
-        self.inner.list_collaboration_modes()
-    }
-
     fn refresh_if_new_etag(
         &self,
         etag: String,
@@ -447,11 +442,8 @@ async fn activation_fixture(models: Vec<ModelInfo>) -> ActivationFixture {
     config.model = Some(MODEL_A.to_string());
     config.features = mutable.features.clone();
     let settings = Arc::make_mut(&mut configuration.step_settings);
-    settings.collaboration_mode = settings.collaboration_mode.with_updates(
-        Some(MODEL_A.to_string()),
-        Some(Some(ReasoningEffort::Low)),
-        /*developer_instructions*/ None,
-    );
+    settings.model = MODEL_A.to_string();
+    settings.reasoning_effort = Some(ReasoningEffort::Low);
     settings.reasoning_summary = Some(ReasoningSummary::Concise);
     settings.service_tier = None;
     let prepared = session
@@ -1128,7 +1120,7 @@ async fn activation_must_match_the_retained_turn_authority(change: ManagedPolicy
     let mut model_info = current.model_info.as_ref().clone();
     model_info.slug = "step-settings-policy-destination".to_string();
     let mut selected = current.selected().clone();
-    selected.collaboration_mode.settings.model = model_info.slug.clone();
+    selected.model = model_info.slug.clone();
     let destination =
         ResolvedStepSettings::new(Arc::new(selected), Arc::new(model_info), &session.features);
     let mut live = session.state.lock().await.session_configuration.clone();

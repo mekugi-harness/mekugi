@@ -24,7 +24,6 @@ use crate::TS;
 use codex_experimental_api_macros::ExperimentalApi;
 pub use codex_protocol::capabilities::CapabilityRootLocation;
 pub use codex_protocol::capabilities::SelectedCapabilityRoot;
-use codex_protocol::config_types::CollaborationMode;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::config_types::Personality;
 use codex_protocol::config_types::ReasoningSummary;
@@ -43,7 +42,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
-use std::fmt;
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
@@ -379,13 +377,6 @@ pub struct ThreadSettingsUpdateParams {
     /// Override the reasoning summary for subsequent turns.
     #[ts(optional = nullable)]
     pub summary: Option<ReasoningSummary>,
-    /// EXPERIMENTAL - Set a pre-set collaboration mode for subsequent turns.
-    ///
-    /// For `collaboration_mode.settings.developer_instructions`, `null` means
-    /// "use the built-in instructions for the selected mode".
-    #[experimental("thread/settings/update.collaborationMode")]
-    #[ts(optional = nullable)]
-    pub collaboration_mode: Option<CollaborationMode>,
     /// @deprecated Ignored. Use `effort: "ultra"` for proactive multi-agent behavior.
     #[experimental("thread/settings/update.multiAgentMode")]
     #[ts(optional = nullable)]
@@ -425,7 +416,6 @@ pub struct ThreadSettings {
     pub service_tier: Option<String>,
     pub effort: Option<ReasoningEffort>,
     pub summary: Option<ReasoningSummary>,
-    pub collaboration_mode: CollaborationMode,
     /// @deprecated Always `explicitRequestOnly`. Use `effort` for Ultra behavior.
     #[experimental("thread/settings.multiAgentMode")]
     #[serde(default)]
@@ -584,8 +574,6 @@ pub struct ThreadResumeResponse {
     #[serde(default)]
     pub active_permission_profile: Option<ActivePermissionProfile>,
     pub reasoning_effort: Option<ReasoningEffort>,
-    /// Effective collaboration mode. Absent when resuming from an older server.
-    pub collaboration_mode: Option<CollaborationMode>,
     /// @deprecated Always `explicitRequestOnly`. Use `reasoningEffort` for Ultra behavior.
     #[experimental("thread/resume.multiAgentMode")]
     #[serde(default)]
@@ -2166,34 +2154,6 @@ pub struct ThreadInjectItemsParams {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadInjectItemsResponse {}
-
-/// Prepare an approved plan for the first turn of a fresh thread.
-#[derive(Serialize, Deserialize, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadPrepareApprovedPlanParams {
-    pub thread_id: String,
-    pub markdown: String,
-    /// Absolute path to the optional app-server copy of the plan.
-    #[ts(optional = nullable)]
-    pub attachment_path: Option<String>,
-}
-
-impl fmt::Debug for ThreadPrepareApprovedPlanParams {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ThreadPrepareApprovedPlanParams")
-            .field("thread_id", &self.thread_id)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct ThreadPrepareApprovedPlanResponse {
-    /// Initial user prompt. If no attachment is readable, the plan is already in the thread's context.
-    pub prompt: String,
-}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]

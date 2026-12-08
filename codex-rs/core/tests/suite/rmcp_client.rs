@@ -50,11 +50,8 @@ use codex_models_manager::manager::RefreshStrategy;
 use codex_utils_path_uri::LegacyAppPathString;
 
 use codex_history::RolloutItem;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
-use codex_protocol::config_types::Settings;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::mcp_policy::McpServerIdentity;
 use codex_protocol::mcp_policy::McpServerRequirement;
@@ -207,14 +204,8 @@ fn user_turn_with_permission_profile(
         approval_policy: Some(AskForApproval::Never),
         sandbox_policy: Some(sandbox_policy),
         permission_profile,
-        collaboration_mode: Some(CollaborationMode {
-            mode: ModeKind::Default,
-            settings: Settings {
-                model,
-                reasoning_effort: None,
-                developer_instructions: None,
-            },
-        }),
+        model: Some(model),
+        effort: Some(None),
         ..Default::default()
     })
 }
@@ -1026,10 +1017,6 @@ async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Res
     let fixture = test_codex()
         .with_model_info_override("gpt-5.4", |model| model.supports_search_tool = false)
         .with_config(move |config| {
-            config
-                .features
-                .enable(Feature::DefaultModeRequestUserInput)
-                .unwrap();
             insert_mcp_server(
                 config,
                 "environment_policy",

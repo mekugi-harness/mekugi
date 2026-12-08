@@ -33,10 +33,7 @@ use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::UserInput as V2UserInput;
 use codex_core::test_support::all_model_presets;
-use codex_protocol::config_types::CollaborationMode;
-use codex_protocol::config_types::ModeKind;
 use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
-use codex_protocol::config_types::Settings;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_absolute_path::test_support::PathExt;
 use core_test_support::responses;
@@ -375,14 +372,7 @@ async fn thread_settings_update_emits_notification_and_updates_future_turns() ->
         &mut mcp,
         ThreadSettingsUpdateParams {
             thread_id: thread.id.clone(),
-            collaboration_mode: Some(CollaborationMode {
-                mode: ModeKind::Default,
-                settings: Settings {
-                    model: model_id.clone(),
-                    reasoning_effort: None,
-                    developer_instructions: None,
-                },
-            }),
+            model: Some(model_id.clone()),
             service_tier: Some(Some(service_tier_id.clone())),
             ..Default::default()
         },

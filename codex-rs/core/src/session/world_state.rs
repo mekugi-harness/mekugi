@@ -127,19 +127,7 @@ impl Session {
             if turn_context.config.model_catalog.is_none() {
                 ManagedSkills::apply_base_guidance(&step_context.extension_data, &mut instructions);
             }
-            if !turn_context.config.update_plan_enabled
-                && turn_context.config.model_catalog.is_none()
-                && (incremental_tools
-                    || turn_context.config.base_instructions.is_none()
-                    || matches!(
-                        turn_context.config.base_instructions_provenance,
-                        Some(BaseInstructionsProvenance::Model { .. })
-                    ))
-            {
-                codex_prompts::without_update_plan_instructions(&instructions)
-            } else {
-                instructions
-            }
+            instructions
         };
         let model_state = if incremental_tools {
             let base_instructions = self.get_base_instructions().await;

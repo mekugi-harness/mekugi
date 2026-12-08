@@ -634,12 +634,6 @@ impl TurnContext {
         self.initial_settings.reasoning_summary
     }
 
-    /// Legacy: returns the frozen initial-turn collaboration mode kind.
-    /// Step-scoped consumers should use their captured `StepContext::settings`.
-    pub(crate) fn mode(&self) -> ModeKind {
-        self.initial_settings.selected_collaboration_mode().mode
-    }
-
     /// Legacy: returns the frozen initial-turn personality.
     /// Step-scoped consumers should use their captured `StepContext::settings`.
     pub(crate) fn personality(&self) -> Option<Personality> {
@@ -651,12 +645,6 @@ impl TurnContext {
             unreachable!("every turn has a host skills snapshot");
         };
         snapshot
-    }
-
-    /// Legacy: returns the frozen initial-turn collaboration mode with the resolved model slug.
-    /// Step-scoped consumers should use their captured `StepContext::settings`.
-    pub(crate) fn collaboration_mode(&self) -> CollaborationMode {
-        self.initial_settings.effective_collaboration_mode()
     }
 
     /// Combines setup-time host identities with the first step's ready selected packages.
@@ -880,11 +868,8 @@ impl TurnContext {
             .await;
         let model_info = Arc::new(model_info);
         let mut selected = self.initial_settings.selected().clone();
-        selected.collaboration_mode = selected.collaboration_mode.with_updates(
-            Some(model),
-            Some(reasoning_effort),
-            /*developer_instructions*/ None,
-        );
+        selected.model = model;
+        selected.reasoning_effort = reasoning_effort;
         let step_settings = Arc::new(ResolvedStepSettings::new(
             Arc::new(selected),
             model_info,
@@ -965,7 +950,6 @@ impl TurnContext {
             ),
             model: self.model_info().slug.clone(),
             comp_hash: self.model_info().comp_hash.clone(),
-            collaboration_mode: Some(self.collaboration_mode()),
             multi_agent_version: Some(self.multi_agent_version),
             realtime_active: Some(self.realtime_active),
             cyber_access_program: self.cyber_access_program,
@@ -1024,10 +1008,8 @@ impl Session {
         per_turn_config
             .permissions
             .set_workspace_roots(workspace_roots);
-        per_turn_config.model_reasoning_effort = session_configuration
-            .step_settings
-            .collaboration_mode
-            .reasoning_effort();
+        per_turn_config.model_reasoning_effort =
+            session_configuration.step_settings.reasoning_effort.clone();
         per_turn_config.model_reasoning_summary =
             session_configuration.step_settings.reasoning_summary;
         per_turn_config.service_tier = session_configuration.step_settings.service_tier.clone();
@@ -1076,13 +1058,7 @@ impl Session {
                         && !matches!(environment.config, EnvironmentConfigState::Failed(_))
                 }),
         );
-        config.model = Some(
-            session_configuration
-                .step_settings
-                .collaboration_mode
-                .model()
-                .to_string(),
-        );
+        config.model = Some(session_configuration.step_settings.model.clone());
         config
     }
 

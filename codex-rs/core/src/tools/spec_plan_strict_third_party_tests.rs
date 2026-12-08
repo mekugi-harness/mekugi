@@ -28,6 +28,7 @@ async fn strict_defers_third_party_tools_despite_caller_settings_and_logs_overri
                         Feature::CodeMode,
                         Feature::CodeModeOnly,
                         Feature::CodeModeOnlyStrictThirdPartyTools,
+                        Feature::ViewImage,
                     ],
                 );
                 update_turn_settings_for_test(turn, |settings| {
@@ -35,7 +36,6 @@ async fn strict_defers_third_party_tools_despite_caller_settings_and_logs_overri
                         supports_search_tool;
                 });
                 update_config(turn, |config| {
-                    config.update_plan_enabled = true;
                     config.code_mode.direct_only_tool_namespaces =
                         vec!["direct_client".to_string()];
                     config.code_mode.excluded_tool_namespaces = vec!["excluded_client".to_string()];
@@ -60,7 +60,7 @@ async fn strict_defers_third_party_tools_despite_caller_settings_and_logs_overri
                     // A collision must not make the built-in tool third-party.
                     dynamic_tool(
                         /*namespace*/ None,
-                        "update_plan",
+                        "view_image",
                         /*defer_loading*/ false,
                     ),
                 ],
@@ -76,7 +76,7 @@ async fn strict_defers_third_party_tools_despite_caller_settings_and_logs_overri
             "excluded_client",
             "client_echo",
         ]);
-        assert_eq!(plan.exposure("update_plan"), ToolExposure::Direct);
+        assert_eq!(plan.exposure("view_image"), ToolExposure::Direct);
         let ToolSpec::Freeform(exec) = plan.visible_spec("exec") else {
             panic!("expected exec");
         };

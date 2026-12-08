@@ -59,7 +59,7 @@ approval?: ItemApproval, } & ({ "type": "userMessage", id: string, clientId: str
 /**
  * Source receipts when this item carried host-acquired context.
  */
-sourceReceipts?: Array<SourceReceipt>, } | { "type": "plan", id: string, text: string, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
+sourceReceipts?: Array<SourceReceipt>, } | { "type": "reasoning", id: string, summary: Array<string>, content: Array<string>, } | { "type": "commandExecution", id: string,
 /**
  * Trusted first-party plugin id when this command resolves to one plugin script.
  */
