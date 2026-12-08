@@ -25,7 +25,8 @@ STAGED_IDENTITY_FILE = ".staged-identity"
 STAGED_IDENTITY_ROOTS = (".cargo", "codex-rs", "scripts/codex_package", "third_party/v8")
 FORK_LIB_PACKAGES = ("codex-models-manager", "codex-features", "codex-prompts")
 CORE_LIB_TEST_FILTERS = ("context_sources::tests", "mekugi_guidance::tests")
-CORE_INTEGRATION_TEST = "suite::code_mode_model_messages::first_request_guidance_snapshot"
+# Own test target so the runtime selection does not compile the whole `all` suite.
+CORE_GUIDANCE_TEST = "first_request_guidance"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _NEXTEST_RULE_RE = re.compile(r"^─{4,}$")
@@ -716,7 +717,10 @@ def main():
                 fork_lib_expr = " | ".join([
                     *(f"package({pkg})" for pkg in FORK_LIB_PACKAGES),
                     f"(package(codex-core) & ({core_lib_expr}))",
+                    f"binary_id(codex-core::{CORE_GUIDANCE_TEST})",
                 ])
+                # One invocation lets Cargo overlap these compiles. The package set
+                # matches across both target kinds, so feature resolution is unchanged.
                 run(
                     [
                         *test_cmd,
@@ -725,22 +729,10 @@ def main():
                         "-p",
                         "codex-core",
                         "--lib",
+                        "--test",
+                        CORE_GUIDANCE_TEST,
                         "-E",
                         fork_lib_expr,
-                    ],
-                    env,
-                    extra_configs=release_configs,
-                )
-                run(
-                    [
-                        *test_cmd,
-                        *fork_lib_selection,
-                        "-p",
-                        "codex-core",
-                        "--test",
-                        "all",
-                        "-E",
-                        f"test(={CORE_INTEGRATION_TEST})",
                     ],
                     env,
                     extra_configs=release_configs,
@@ -786,10 +778,7 @@ def main():
                     "-p",
                     "codex-core",
                     "--test",
-                    "all",
-                    "--",
-                    CORE_INTEGRATION_TEST,
-                    "--exact",
+                    CORE_GUIDANCE_TEST,
                 ],
                 env,
                 extra_configs=release_configs,

@@ -1,5 +1,5 @@
 ---
-source: core/tests/suite/code_mode_model_messages.rs
+source: core/tests/first_request_guidance.rs
 assertion_line: 79
 expression: snapshot
 ---
