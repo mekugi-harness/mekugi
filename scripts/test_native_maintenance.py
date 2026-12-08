@@ -42,6 +42,7 @@ class NativeMaintenanceTests(unittest.TestCase):
                         command[:5],
                         ["cargo", "test", "-p", "codex-app-server-protocol", "--lib"],
                     )
+                    self.assertEqual(run.call_args.kwargs["env"]["OPENSSL_STATIC"], "1")
 
     def test_schema_generation_compacts_passing_output_and_preserves_failures(self):
         module = load(

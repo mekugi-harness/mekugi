@@ -501,6 +501,98 @@ func TestJustSchemaRecipeDenoise(t *testing.T) {
 	}
 }
 
+func TestJustTestEnvAndSchemaSanitization(t *testing.T) {
+	recipes := installJustFixture(t)
+	t.Chdir(t.TempDir())
+	writeWorkspaceSource(t, "justfile", recipes)
+	if err := os.MkdirAll("codex-rs/app-server-protocol/scripts", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	probe := `#!/bin/sh
+printf 'PWD=%s\nOPENSSL_STATIC=%s\nLIBRARY_PATH=%s\nLD_LIBRARY_PATH=%s\nDYLD_LIBRARY_PATH=%s\nDYLD_FALLBACK_LIBRARY_PATH=%s\nCARGO_TARGET_DIR=%s\nCARGO_BUILD_TARGET_DIR=%s\nCARGO_INCREMENTAL=%s\nCARGO_BUILD_INCREMENTAL=%s\nRUSTC_WRAPPER=%s\n' \
+    "$PWD" "${OPENSSL_STATIC-UNSET}" "${LIBRARY_PATH-UNSET}" "${LD_LIBRARY_PATH-UNSET}" \
+    "${DYLD_LIBRARY_PATH-UNSET}" "${DYLD_FALLBACK_LIBRARY_PATH-UNSET}" \
+    "${CARGO_TARGET_DIR-UNSET}" "${CARGO_BUILD_TARGET_DIR-UNSET}" \
+    "${CARGO_INCREMENTAL-UNSET}" "${CARGO_BUILD_INCREMENTAL-UNSET}" \
+    "${RUSTC_WRAPPER-UNSET}"
+`
+	for _, name := range []string{"cargo", "python3"} {
+		path := filepath.Join(bin, name)
+		writeWorkspaceSource(t, path, probe)
+		if err := os.Chmod(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, pair := range [][2]string{
+		{"LIBRARY_PATH", "/tmp/bad-lib"},
+		{"LD_LIBRARY_PATH", "/tmp/bad-ld"},
+		{"DYLD_LIBRARY_PATH", "/tmp/bad-dyld"},
+		{"DYLD_FALLBACK_LIBRARY_PATH", "/tmp/bad-dyld-fb"},
+		{"CARGO_TARGET_DIR", "/tmp/bad-target"},
+		{"CARGO_BUILD_TARGET_DIR", "/tmp/bad-build-target"},
+		{"CARGO_INCREMENTAL", "1"},
+		{"CARGO_BUILD_INCREMENTAL", "true"},
+	} {
+		t.Setenv(pair[0], pair[1])
+	}
+
+	assertStripped := func(t *testing.T, output []byte, wantWrapper string) {
+		t.Helper()
+		for _, want := range []string{
+			"LIBRARY_PATH=UNSET\n",
+			"LD_LIBRARY_PATH=UNSET\n",
+			"DYLD_LIBRARY_PATH=UNSET\n",
+			"DYLD_FALLBACK_LIBRARY_PATH=UNSET\n",
+			"CARGO_TARGET_DIR=UNSET\n",
+			"CARGO_BUILD_TARGET_DIR=UNSET\n",
+			"CARGO_INCREMENTAL=UNSET\n",
+			"CARGO_BUILD_INCREMENTAL=UNSET\n",
+			"RUSTC_WRAPPER=" + wantWrapper + "\n",
+		} {
+			if !bytes.Contains(output, []byte(want)) {
+				t.Fatalf("missing %q in output:\n%s", want, output)
+			}
+		}
+	}
+
+	t.Run("strips empty RUSTC_WRAPPER and build/linker overrides", func(t *testing.T) {
+		t.Setenv("RUSTC_WRAPPER", "")
+		output, err := exec.Command("just", "check-native").CombinedOutput()
+		if err != nil {
+			t.Fatalf("just check-native failed: %v\n%s", err, output)
+		}
+		assertStripped(t, output, "UNSET")
+	})
+
+	t.Run("preserves non-empty RUSTC_WRAPPER", func(t *testing.T) {
+		t.Setenv("RUSTC_WRAPPER", "sccache")
+		output, err := exec.Command("just", "build-native").CombinedOutput()
+		if err != nil {
+			t.Fatalf("just build-native failed: %v\n%s", err, output)
+		}
+		assertStripped(t, output, "sccache")
+	})
+
+	for _, recipe := range []string{"write-config-schema", "write-app-server-schema", "write-hooks-schema"} {
+		t.Run(recipe, func(t *testing.T) {
+			t.Setenv("RUSTC_WRAPPER", "")
+			output, err := exec.Command("just", recipe).CombinedOutput()
+			if err != nil {
+				t.Fatalf("just %s failed: %v\n%s", recipe, err, output)
+			}
+			assertStripped(t, output, "UNSET")
+			if !bytes.Contains(output, []byte("OPENSSL_STATIC=1\n")) {
+				t.Fatalf("just %s did not set OPENSSL_STATIC=1:\n%s", recipe, output)
+			}
+			if !bytes.Contains(output, []byte("/codex-rs\n")) {
+				t.Fatalf("just %s did not run inside codex-rs:\n%s", recipe, output)
+			}
+		})
+	}
+}
+
 func TestJustWorkspaceFixture(t *testing.T) {
 	if os.Getenv("MEKUGI_JUST_FIXTURE") == "" {
 		return

@@ -66,7 +66,7 @@ integrate +args:
 
 # Pass native build options directly; Cargo selectors go after --.
 build-native *args:
-    python3 runtime/build.py build "$@"
+    {{ just }} _test-env python3 runtime/build.py build "$@"
 
 check-native *args:
     {{ just }} _test-env python3 runtime/build.py check "$@"
@@ -75,7 +75,7 @@ test-native *args:
     {{ just }} _test-env python3 runtime/build.py test "$@"
 
 package-native *args:
-    python3 runtime/build.py package "$@"
+    {{ just }} _test-env python3 runtime/build.py package "$@"
 
 # Plain Go builds and tests can run without the browser bundle.
 [working-directory('mekugi-webui/app')]
@@ -308,18 +308,25 @@ test-ui-snapshots packages='@snapshots' pattern='^TestUISnapshot':
 update-ui-snapshots packages='@snapshots' pattern='^TestUISnapshot':
     {{ just }} _test-env env MEKUGI_UPDATE_UI_SNAPSHOTS=1 {{ go_test }} "$1" -run "$2" -count=1
 
-# Do not let an active Mekugi session intercept tests or taint the test cache.
+# Do not let an active Mekugi session or ad-hoc build/linker overrides taint tests or caches.
+[no-cd]
 [script('sh')]
 _test-env +command:
     set -eu
     clean_path=$(printf '%s:' "$PATH" | awk -v RS=: -v ORS=: '
         ($0 == "" || ($0 != ENVIRON["CODEX_SHELL_GUARD_VCS_DIR"] && $0 != ENVIRON["CODEX_SHELL_GUARD_SUDO_DIR"]))
     ' | sed 's/:$//')
+    if [ "${RUSTC_WRAPPER+set}" = set ] && [ -z "$RUSTC_WRAPPER" ]; then
+        unset RUSTC_WRAPPER
+    fi
     exec env -u BASH_ENV -u COLORFGBG -u CODEX_THREAD_ID -u CODEX_ROLLOUT_TRACE_ROOT \
         -u CODEX_SHELL_GUARD_SOCKET -u CODEX_SHELL_GUARD_VCS_DIR -u CODEX_SHELL_GUARD_SUDO_DIR \
         -u CODEX_SHELL_GUARD_SUDO_COMMAND -u MEKUGI_AX_OUTPUT -u MEKUGI_BASE_URL \
         -u MEKUGI_CONTROL_SOCKET \
         -u MEKUGI_UPDATE_UI_SNAPSHOTS \
+        -u LIBRARY_PATH -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
+        -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR \
+        -u CARGO_INCREMENTAL -u CARGO_BUILD_INCREMENTAL \
         TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" PATH="$clean_path" "$@"
 
 # Rust maintenance excludes upstream clients and SDKs.
@@ -340,13 +347,13 @@ test-rust *args:
 
 [working-directory('codex-rs')]
 write-config-schema:
-    cargo run {{ cargo_quiet }} -p codex-config-schema --bin codex-write-config-schema
+    {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} -p codex-config-schema --bin codex-write-config-schema
 
 # Regenerate native protocol artifacts without either SDK.
 [working-directory('codex-rs')]
 write-app-server-schema *args:
-    python3 app-server-protocol/scripts/write_schema_fixtures.py "$@"
+    {{ just }} _test-env env OPENSSL_STATIC=1 python3 app-server-protocol/scripts/write_schema_fixtures.py "$@"
 
 [working-directory('codex-rs')]
 write-hooks-schema:
-    cargo run {{ cargo_quiet }} -p codex-hooks --bin write_hooks_schema_fixtures
+    {{ just }} _test-env env OPENSSL_STATIC=1 cargo run {{ cargo_quiet }} -p codex-hooks --bin write_hooks_schema_fixtures
