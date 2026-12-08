@@ -1206,6 +1206,7 @@ fn resolve_hook_states<'a>(
             let positional_state = hook_states.get(&item.key);
             let positional_claimed_by_other = claimed_keys.contains(item.key.as_str())
                 && matched.is_none_or(|(key, _)| key != item.key);
+            let matched_from_other_key = matched.is_some_and(|(key, _)| key != item.key);
             let trust_state = if let Some((_, state)) = matched {
                 Some(state)
             } else if positional_claimed_by_other {
@@ -1215,6 +1216,12 @@ fn resolve_hook_states<'a>(
             };
             let enabled_override = if positional_claimed_by_other {
                 None
+            } else if matched_from_other_key {
+                // Only honor a toggle at the moved hook's current slot when that
+                // slot has no trusted_hash from a different (removed) hook.
+                positional_state
+                    .filter(|state| state.trusted_hash.is_none())
+                    .and_then(|state| state.enabled)
             } else {
                 positional_state.and_then(|state| state.enabled)
             };
@@ -2618,5 +2625,62 @@ mod tests {
         assert_eq!(handlers.len(), 1);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains(&entries[1].key), "{}", warnings[0]);
+    }
+
+    #[test]
+    fn removed_hooks_stale_toggle_does_not_override_surviving_hook() {
+        let source_path = source_path();
+        let mut initial_entries = Vec::new();
+        let empty_states = std::collections::HashMap::new();
+        append_matcher_groups(
+            &mut Vec::new(),
+            &mut initial_entries,
+            &mut Vec::new(),
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &empty_states, false),
+            HookEventName::SessionStart,
+            vec![
+                command_group_with_command(None, "echo removed"),
+                command_group_with_command(None, "echo surviving"),
+            ],
+        );
+        let hook_states = std::collections::HashMap::from([
+            (
+                initial_entries[0].key.clone(),
+                HookStateToml {
+                    enabled: Some(false),
+                    trusted_hash: Some(initial_entries[0].current_hash.clone()),
+                    trusted_content_hash: None,
+                },
+            ),
+            (
+                initial_entries[1].key.clone(),
+                HookStateToml {
+                    enabled: None,
+                    trusted_hash: Some(initial_entries[1].current_hash.clone()),
+                    trusted_content_hash: None,
+                },
+            ),
+        ]);
+
+        // Removing "echo removed" shifts "echo surviving" into slot 0:0.
+        let mut handlers = Vec::new();
+        let mut entries = Vec::new();
+        let mut warnings = Vec::new();
+        append_matcher_groups(
+            &mut handlers,
+            &mut entries,
+            &mut warnings,
+            &mut 0,
+            &mut unmanaged_hook_handler_source(&source_path, &hook_states, false),
+            HookEventName::SessionStart,
+            vec![command_group_with_command(None, "echo surviving")],
+        );
+
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].trust_status, HookTrustStatus::Trusted);
+        assert!(entries[0].enabled);
+        assert_eq!(handlers.len(), 1);
     }
 }
