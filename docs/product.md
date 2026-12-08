@@ -43,6 +43,11 @@ Rank tradeoffs within a change, while preserving correctness:
   ID. If stock Codex already assigns an ID, keep it unchanged.
 - **Auxiliary features stay non-invasive.** Presentation, previews, metrics, and diagnostics do not
   alter execution outcomes or add display-only text to model context.
+- **Fallback harness prompt stays Mekugi-only.** The fallback system prompt
+  carries only what an agent needs to understand and use Mekugi that other
+  instruction surfaces (tool schemas, runtime guidance, and developer context)
+  do not already cover, omitting general task-execution, validation,
+  coding-style, or presentation coaching.
 
 ### Core user capabilities
 

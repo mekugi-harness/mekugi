@@ -122,7 +122,10 @@ git diff rust-v0.173.0 HEAD
   unrestricted root threads regardless of model catalog capabilities (subject to
   `experimental_request_user_input_enabled`). Codex feedback operations are unsupported.
 - The fork owns default model instructions even when capabilities come from a
-  remote catalog. Personality comes from user instructions. Native guidance
+  remote catalog; the bundled fallback prompt (`models-manager/prompt.md`) is
+  minimal Mekugi-only harness guidance omitting stock task-execution,
+  validation, coding-style, and presentation boilerplate already covered by other
+  instruction surfaces. Personality comes from user instructions. Native guidance
   describes available Mekugi shell helpers and can guide substantial child
   replies through `child_reply_summary`. Plugin discovery is explicit rather
   than advertised automatically in model context. The managed skills catalog
