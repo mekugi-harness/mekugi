@@ -18,7 +18,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
 use codex_protocol::protocol::ExecOutputStream;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_sandboxing::SandboxType;
+use codex_protocol::sandbox::SandboxType;
 
 use pretty_assertions::assert_eq;
 use tokio::time::Duration;

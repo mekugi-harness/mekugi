@@ -270,16 +270,14 @@ async fn inactive_profiles_keep_snapshots_but_active_brokers_require_sandbox() -
     use crate::environment_selection::ThreadEnvironments;
     use crate::environment_selection::TurnEnvironmentSnapshot;
     use crate::tools::sandboxing::SandboxAttempt;
+    use crate::tools::sandboxing::SandboxablePreference;
     use codex_exec_server::EnvironmentManager;
     use codex_exec_server::LOCAL_ENVIRONMENT_ID;
     use codex_protocol::config_types::WindowsSandboxLevel;
     use codex_protocol::protocol::EnvironmentConfig;
     use codex_protocol::protocol::EnvironmentConfigState;
     use codex_protocol::protocol::TurnEnvironmentSelection;
-    use codex_sandboxing::SandboxManager;
-    use codex_sandboxing::SandboxSelection;
-    use codex_sandboxing::SandboxType;
-    use codex_sandboxing::SandboxablePreference;
+    use codex_protocol::sandbox::SandboxType;
     use tokio_util::sync::CancellationToken;
 
     let dir = tempdir()?;
@@ -491,26 +489,16 @@ async fn inactive_profiles_keep_snapshots_but_active_brokers_require_sandbox() -
     tool_config.permissions.network = Some(network_spec);
     let cwd = dir.path().abs();
     let cwd_uri = PathUri::from_abs_path(&cwd);
-    let manager = SandboxManager::new();
     let permissions = PermissionProfile::Disabled;
     let cancellation = CancellationToken::new();
     let mut attempt = SandboxAttempt {
         sandbox_override: SandboxOverride::NoOverride,
-        local_selection: SandboxSelection::Platform {
-            preference: SandboxablePreference::Auto,
-            windows_sandbox: SandboxType::None,
-        },
         sandbox_requested: false,
         permissions: &permissions,
         exec_server_permissions: &permissions,
         enforce_managed_network: false,
-        manager: &manager,
         sandbox_cwd: &cwd_uri,
         workspace_roots: std::slice::from_ref(&cwd_uri),
-        sandbox_exe: None,
-        use_legacy_landlock: false,
-        windows_sandbox_type: SandboxType::None,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         network_denial_cancellation_token: Some(cancellation.clone()),
         network_proxy: None,
     };

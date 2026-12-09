@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandboxing::ExecOptions;
+use crate::sandboxing::SandboxExecRequest;
 use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
 use crate::unified_exec::clamp_yield_time;
@@ -10,8 +11,7 @@ use codex_network_proxy::RemoteNetworkProxyConfig;
 use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::sandbox::SandboxOverride;
-use codex_sandboxing::SandboxExecRequest;
-use codex_sandboxing::SandboxType;
+use codex_protocol::sandbox::SandboxType;
 use core_test_support::assert_regex_match;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
@@ -176,7 +176,6 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
     };
     let launch = SandboxExecRequest {
         command: vec!["bash".to_string(), "-lc".to_string(), "true".to_string()],
-        native_program: None,
         cwd: command_cwd.clone(),
         sandbox_policy_cwd: policy_cwd.clone(),
         env: HashMap::from([
@@ -195,9 +194,7 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
         ]),
         network: None,
         network_environment_id: None,
-        sandbox: SandboxType::None,
         sandbox_override: SandboxOverride::NoOverride,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         permission_profile: permission_profile.clone(),
         arg0: None,
     };
@@ -207,10 +204,7 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
             expiration: crate::exec::ExecExpiration::DefaultTimeout,
             capture_policy: crate::exec::ExecCapturePolicy::ShellTool,
         },
-        &[],
-    )
-    .await
-    .expect("exec request");
+    );
     request.exec_server_env_config = Some(ExecServerEnvConfig {
         policy: codex_exec_server::ExecEnvPolicy {
             inherit: codex_protocol::config_types::ShellEnvironmentPolicyInherit::Core,
@@ -235,7 +229,8 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
     });
     request.exec_server_enforce_managed_network = true;
     request.exec_server_managed_network = Some(managed_network.clone());
-    let proxy_settings_mode = codex_sandboxing::WindowsSandboxProxySettingsMode::Preserve;
+    let proxy_settings_mode =
+        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve;
     let params_for_request = |request: &ExecRequest| {
         exec_server_params_for_request(
             /*process_id*/ 123,
@@ -303,7 +298,7 @@ async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
             .sandbox
             .as_ref()
             .and_then(|sandbox| sandbox.windows_sandbox_proxy_settings_mode),
-        Some(codex_sandboxing::WindowsSandboxProxySettingsMode::Preserve)
+        Some(codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve)
     );
     assert!(first.process_id.as_str().starts_with("123-"));
     assert!(second.process_id.as_str().starts_with("123-"));
@@ -764,7 +759,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         crate::unified_exec::process_tests::remote_process(
             codex_exec_server::WriteStatus::Accepted,
             /*terminate_error*/ None,
-            codex_sandboxing::SandboxType::None,
+            codex_protocol::sandbox::SandboxType::None,
         )
         .await,
     );
@@ -776,7 +771,7 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         crate::unified_exec::process_tests::remote_process(
             codex_exec_server::WriteStatus::Accepted,
             /*terminate_error*/ None,
-            codex_sandboxing::SandboxType::None,
+            codex_protocol::sandbox::SandboxType::None,
         )
         .await,
     );

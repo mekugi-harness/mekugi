@@ -1,5 +1,4 @@
 use codex_exec_server_protocol::JSONRPCErrorError;
-use codex_sandboxing::SandboxExecRequest;
 use codex_utils_path_uri::PathUri;
 use tokio::io;
 
@@ -18,12 +17,13 @@ use crate::fs_sandbox::reap_helper_after_response;
 use crate::fs_sandbox::spawn_command;
 #[cfg(unix)]
 use crate::fs_sandbox::wait_for_helper_output;
+use crate::process_sandbox::PreparedCommand;
 use crate::protocol::FsOpenMode;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_request;
 
 pub(crate) async fn open(
-    command: SandboxExecRequest,
+    command: PreparedCommand,
     path: PathUri,
     mode: FsOpenMode,
 ) -> Result<tokio::fs::File, JSONRPCErrorError> {
@@ -47,7 +47,7 @@ fn open_response(response: &[u8]) -> Result<FsHelperOpenResponse, JSONRPCErrorEr
 // Unix passes the opened fd over the helper's stdin socket.
 #[cfg(unix)]
 async fn open_platform(
-    command: SandboxExecRequest,
+    command: PreparedCommand,
     request: Vec<u8>,
 ) -> Result<tokio::fs::File, JSONRPCErrorError> {
     use std::io::Write;
@@ -71,7 +71,7 @@ async fn open_platform(
 // Windows duplicates the helper's handle before letting it exit.
 #[cfg(windows)]
 async fn open_platform(
-    command: SandboxExecRequest,
+    command: PreparedCommand,
     mut request: Vec<u8>,
 ) -> Result<tokio::fs::File, JSONRPCErrorError> {
     use tokio::io::AsyncWriteExt;

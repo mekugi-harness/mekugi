@@ -292,9 +292,6 @@ impl EnvironmentInfo {
 
     /// Returns information about the current local exec-server process.
     pub fn local() -> Self {
-        #[cfg(windows)]
-        let windows_mxc = codex_mxc_sandbox::is_available();
-        #[cfg(not(windows))]
         let windows_mxc = false;
         let cwd = std::env::current_dir().ok();
         let temporary_directories = Self::local_temporary_directories_with_cwd(cwd.as_deref());

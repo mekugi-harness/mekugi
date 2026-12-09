@@ -183,7 +183,6 @@ pub use thread_spawn::ThreadCreateRequest;
 pub use thread_spawn::ThreadSpawnError;
 pub use thread_spawn::ThreadSpawnResult;
 pub(crate) mod web_search;
-pub(crate) mod windows_sandbox_read_grants;
 pub use agent::control::ThreadEvictionOutcome;
 pub use thread_manager::AgentTreeShutdown;
 pub use thread_manager::AgentTreeShutdownFailure;
@@ -214,7 +213,6 @@ pub use thread_store_builder::ThreadStoreBuilder;
 pub use tools::MULTI_AGENT_V2_NAMESPACE_DESCRIPTION;
 pub use tools::handlers::WaitForEnvironmentToolConfig;
 pub use web_search::web_search_action_detail;
-pub use windows_sandbox_read_grants::grant_read_root_non_elevated;
 #[deprecated(note = "use ThreadManager")]
 pub type ConversationManager = ThreadManager;
 #[deprecated(note = "use NewThread")]

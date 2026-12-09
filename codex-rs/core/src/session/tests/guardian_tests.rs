@@ -52,7 +52,6 @@ use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
 use core_test_support::PathExt;
 use core_test_support::TempDirExt;
-use core_test_support::codex_linux_sandbox_exe_or_skip;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
@@ -581,7 +580,6 @@ async fn guardian_allows_exec_command_additional_permissions_requests_past_polic
     };
     environment.config_mut().permission_profile =
         config.permissions.permission_profile_state().snapshot();
-    config.codex_linux_sandbox_exe = codex_linux_sandbox_exe_or_skip!();
     config
         .features
         .enable(Feature::GuardianApproval)
@@ -961,8 +959,8 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
     }
 
     impl Sandboxable for DeniedOnceRuntime {
-        fn sandbox_preference(&self) -> codex_sandboxing::SandboxablePreference {
-            codex_sandboxing::SandboxablePreference::Auto
+        fn sandbox_preference(&self) -> crate::tools::sandboxing::SandboxablePreference {
+            crate::tools::sandboxing::SandboxablePreference::Auto
         }
     }
 
@@ -1370,7 +1368,7 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
         inherited_multi_agent_version: None,
         git_enrichment_policy: GitEnrichmentPolicy::Skip,
         windows_sandbox_proxy_settings_mode:
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Preserve,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve,
     })
     .await
     .expect("spawn guardian subagent");

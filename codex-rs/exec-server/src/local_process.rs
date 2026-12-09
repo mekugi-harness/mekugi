@@ -17,15 +17,11 @@ use codex_network_proxy::NetworkProtocol;
 use codex_network_proxy::NetworkProxyHandle;
 use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
-use codex_protocol::exec_output::ExecToolCallOutput;
-use codex_protocol::exec_output::StreamOutput;
 use codex_protocol::shell_environment;
 use codex_protocol::shell_environment::CODEX_THREAD_ID_ENV_VAR;
-use codex_sandboxing::SandboxType;
-use codex_sandboxing::SpawnOptions;
-use codex_sandboxing::is_likely_sandbox_denied;
 use codex_utils_pty::ExecCommandSession;
 use codex_utils_pty::ProcessSignal as PtyProcessSignal;
+use codex_utils_pty::SpawnOptions;
 use opentelemetry::trace::SpanContext;
 use opentelemetry::trace::TraceContextExt;
 use tokio::sync::Mutex;
@@ -48,7 +44,6 @@ use crate::ProcessId;
 use crate::StartedExecProcess;
 use crate::network_policy_decisions::network_policy_decider;
 use crate::process::ExecProcessEventLog;
-use crate::process::sandbox_type_from_protocol;
 use crate::process_sandbox::prepare_exec_request_with_telemetry;
 use crate::protocol::ByteChunk;
 use crate::protocol::EXEC_CLOSED_METHOD;
@@ -116,8 +111,6 @@ struct RunningProcess {
     closed: bool,
     metrics: Option<ProcessMetricGuard>,
     termination_requested: bool,
-    sandbox: SandboxType,
-    sandbox_denied: bool,
     // Descendants can still use the proxy after the leader exits while they hold output open.
     network_proxy_handle: Option<NetworkProxyHandle>,
     network_policy_shutdown: Option<CancellationToken>,
@@ -405,14 +398,8 @@ impl LocalProcess {
                 &self.inner.credential_brokers,
             )
             .await?;
-        let sandbox = prepared.backend();
-        let sandbox_type = match sandbox {
-            SandboxType::None => Some(ProcessSandboxType::None),
-            SandboxType::MacosSeatbelt => Some(ProcessSandboxType::MacosSeatbelt),
-            SandboxType::LinuxSeccomp => Some(ProcessSandboxType::LinuxSeccomp),
-            SandboxType::WindowsRestrictedToken => Some(ProcessSandboxType::WindowsRestrictedToken),
-            SandboxType::WindowsMxc => Some(ProcessSandboxType::WindowsMxc),
-        };
+        let sandbox = ProcessSandboxType::None;
+        let sandbox_type = Some(ProcessSandboxType::None);
 
         let start = Arc::new(ProcessStart);
         {
@@ -455,12 +442,9 @@ impl LocalProcess {
                 ) {
                     process_map.remove(&process_id);
                 }
-                let io_error = err
-                    .chain()
-                    .find_map(|cause| cause.downcast_ref::<std::io::Error>());
-                let kind = match io_error.map(std::io::Error::kind) {
-                    Some(std::io::ErrorKind::NotFound) => ProcessStartErrorData::SpawnNotFound,
-                    Some(std::io::ErrorKind::PermissionDenied) => {
+                let kind = match err.kind() {
+                    std::io::ErrorKind::NotFound => ProcessStartErrorData::SpawnNotFound,
+                    std::io::ErrorKind::PermissionDenied => {
                         ProcessStartErrorData::SpawnPermissionDenied
                     }
                     _ => ProcessStartErrorData::SpawnFailed,
@@ -509,8 +493,6 @@ impl LocalProcess {
                     closed: false,
                     metrics: Some(metrics),
                     termination_requested: false,
-                    sandbox,
-                    sandbox_denied: false,
                     network_proxy_handle,
                     network_policy_shutdown,
                 })),
@@ -631,7 +613,7 @@ impl LocalProcess {
                         exit_code: process.exit_code,
                         closed: process.closed,
                         failure: None,
-                        sandbox_denied: process.sandbox_denied,
+                        sandbox_denied: false,
                     },
                     Arc::clone(&process.output_notify),
                 )
@@ -840,7 +822,7 @@ impl LocalProcess {
             .start_process(params, ProcessTelemetry::default())
             .await
             .map_err(map_handler_error)?;
-        let sandbox_type = sandbox_type_from_protocol(response.sandbox_type);
+        let sandbox_type = response.sandbox_type;
         Ok(StartedExecProcess {
             process: Arc::new(LocalExecProcess {
                 process_id: response.process_id,
@@ -1109,81 +1091,44 @@ fn watch_exit(
     }
     async move {
         let exit_code = exit_rx.await.unwrap_or(-1);
-        let sandboxed = {
+        {
             let mut processes = inner.processes.lock().await;
-            match processes.get_mut(&process_id) {
-                Some(ProcessEntry::Running(process)) => {
-                    let sandboxed = process.sandbox != SandboxType::None;
-                    if let Some(metrics) = process.metrics.take() {
-                        metrics.finish(if process.termination_requested {
-                            "terminated"
-                        } else if exit_code == 0 {
-                            "success"
-                        } else {
-                            "error"
-                        });
-                    }
-                    sandboxed
-                }
-                Some(ProcessEntry::Starting(_)) | None => false,
+            if let Some(ProcessEntry::Running(process)) = processes.get_mut(&process_id)
+                && let Some(metrics) = process.metrics.take()
+            {
+                metrics.finish(if process.termination_requested {
+                    "terminated"
+                } else if exit_code == 0 {
+                    "success"
+                } else {
+                    "error"
+                });
             }
         };
-        if sandboxed {
-            let _ = tokio::time::timeout(Duration::from_millis(20), output_notify.notified()).await;
-        }
         let notification = {
             let mut processes = inner.processes.lock().await;
             if let Some(ProcessEntry::Running(process)) = processes.get_mut(&process_id) {
                 let seq = process.next_seq;
                 process.next_seq += 1;
                 process.exit_code = Some(exit_code);
-                if process.sandbox != SandboxType::None {
-                    let mut stdout = Vec::new();
-                    let mut stderr = Vec::new();
-                    let mut aggregated = Vec::new();
-                    for chunk in &process.output {
-                        match chunk.stream {
-                            ExecOutputStream::Stdout | ExecOutputStream::Pty => {
-                                stdout.extend_from_slice(&chunk.chunk.0);
-                            }
-                            ExecOutputStream::Stderr => stderr.extend_from_slice(&chunk.chunk.0),
-                        }
-                        aggregated.extend_from_slice(&chunk.chunk.0);
-                    }
-                    let exec_output = ExecToolCallOutput {
-                        exit_code,
-                        stdout: StreamOutput::new(String::from_utf8_lossy(&stdout).into_owned()),
-                        stderr: StreamOutput::new(String::from_utf8_lossy(&stderr).into_owned()),
-                        aggregated_output: StreamOutput::new(
-                            String::from_utf8_lossy(&aggregated).into_owned(),
-                        ),
-                        ..Default::default()
-                    };
-                    // Keep the classification in the result for caller approval/retry handling.
-                    process.sandbox_denied =
-                        is_likely_sandbox_denied(process.sandbox, &exec_output);
-                    if process.sandbox_denied {
-                        telemetry.log(ProcessTelemetryEvent::SandboxDenied, process.sandbox);
-                    }
-                }
                 telemetry.log(
                     ProcessTelemetryEvent::Exit {
                         exit_code,
                         termination_requested: process.termination_requested,
                     },
-                    process.sandbox,
+                    ProcessSandboxType::None,
                 );
                 let _ = process.wake_tx.send(seq);
                 process.events.publish(ExecProcessEvent::Exited {
                     seq,
                     exit_code,
-                    sandbox_denied: Some(process.sandbox_denied),
+                    sandbox_denied: Some(false),
                 });
                 Some(ExecExitedNotification {
                     process_id: process_id.clone(),
                     seq,
                     exit_code,
-                    sandbox_denied: Some(process.sandbox_denied),
+                    sandbox_denied: Some(false),
                 })
             } else {
                 None

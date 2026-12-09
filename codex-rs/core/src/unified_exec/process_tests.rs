@@ -92,7 +92,7 @@ impl ExecProcess for MockExecProcess {
 pub(super) async fn remote_process(
     write_status: WriteStatus,
     terminate_error: Option<String>,
-    sandbox_type: impl Into<Option<codex_sandboxing::SandboxType>>,
+    _sandbox_type: impl Into<Option<codex_protocol::sandbox::SandboxType>>,
 ) -> UnifiedExecProcess {
     let (wake_tx, _wake_rx) = watch::channel(0);
     let started = StartedExecProcess {
@@ -105,7 +105,7 @@ pub(super) async fn remote_process(
             terminate_error,
             wake_tx,
         }),
-        sandbox_type: sandbox_type.into(),
+        sandbox_type: None,
     };
 
     UnifiedExecProcess::from_exec_server_started(started, OutputDrainPolicy::WaitForOutputClosure)
@@ -118,7 +118,7 @@ async fn remote_write_unknown_process_marks_process_exited() {
     let process = remote_process(
         WriteStatus::UnknownProcess,
         /*terminate_error*/ None,
-        codex_sandboxing::SandboxType::None,
+        codex_protocol::sandbox::SandboxType::None,
     )
     .await;
 
@@ -136,7 +136,7 @@ async fn remote_write_closed_stdin_marks_process_exited() {
     let process = remote_process(
         WriteStatus::StdinClosed,
         /*terminate_error*/ None,
-        codex_sandboxing::SandboxType::None,
+        codex_protocol::sandbox::SandboxType::None,
     )
     .await;
 
@@ -154,7 +154,7 @@ async fn fail_and_terminate_preserves_failure_message() {
     let process = remote_process(
         WriteStatus::StdinClosed,
         /*terminate_error*/ None,
-        codex_sandboxing::SandboxType::None,
+        codex_protocol::sandbox::SandboxType::None,
     )
     .await;
 
@@ -203,7 +203,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
                 terminate_error: None,
                 wake_tx,
             }),
-            sandbox_type: Some(codex_sandboxing::SandboxType::None),
+            sandbox_type: None,
         },
         OutputDrainPolicy::WaitForOutputClosure,
     )
@@ -253,7 +253,7 @@ async fn remote_terminate_confirmed_updates_state_on_success_only() {
     let process = remote_process(
         WriteStatus::Accepted,
         Some("terminate unavailable".to_string()),
-        codex_sandboxing::SandboxType::None,
+        codex_protocol::sandbox::SandboxType::None,
     )
     .await;
 
@@ -268,7 +268,7 @@ async fn remote_terminate_confirmed_updates_state_on_success_only() {
     let process = remote_process(
         WriteStatus::Accepted,
         /*terminate_error*/ None,
-        codex_sandboxing::SandboxType::None,
+        codex_protocol::sandbox::SandboxType::None,
     )
     .await;
 
@@ -282,7 +282,7 @@ async fn remote_terminate_confirmed_updates_state_on_success_only() {
 
 #[tokio::test]
 async fn remote_process_preserves_executor_sandbox_type() {
-    use codex_sandboxing::SandboxType;
+    use codex_protocol::sandbox::SandboxType;
     for sandbox_type in [
         None,
         Some(SandboxType::None),
@@ -300,7 +300,7 @@ async fn remote_process_preserves_executor_sandbox_type() {
 
 #[tokio::test(start_paused = true)]
 async fn closed_output_is_classified_without_waiting_for_more_output() {
-    use codex_sandboxing::SandboxType;
+    use codex_protocol::sandbox::SandboxType;
     for sandbox_type in [SandboxType::None, SandboxType::LinuxSeccomp] {
         let process = remote_process(
             WriteStatus::Accepted,
@@ -336,7 +336,7 @@ async fn closed_output_is_classified_without_waiting_for_more_output() {
 
 #[tokio::test(start_paused = true)]
 async fn output_closing_during_denial_check_wakes_without_timeout() {
-    use codex_sandboxing::SandboxType;
+    use codex_protocol::sandbox::SandboxType;
     for sandbox_type in [SandboxType::None, SandboxType::LinuxSeccomp] {
         let process = remote_process(
             WriteStatus::Accepted,
@@ -375,7 +375,7 @@ async fn open_output_preserves_denial_context_timeout() {
     let process = remote_process(
         WriteStatus::Accepted,
         /*terminate_error*/ None,
-        codex_sandboxing::SandboxType::None,
+        codex_protocol::sandbox::SandboxType::None,
     )
     .await;
 

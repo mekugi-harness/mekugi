@@ -1637,11 +1637,8 @@ mod tests {
     }
 
     fn test_runtime_paths() -> ExecServerRuntimeOptions {
-        ExecServerRuntimeOptions::new(
-            std::env::current_exe().expect("current exe"),
-            /*codex_linux_sandbox_exe*/ None,
-        )
-        .expect("runtime paths")
+        ExecServerRuntimeOptions::new(std::env::current_exe().expect("current exe"))
+            .expect("runtime paths")
     }
 
     pub(super) async fn read_websocket_json(websocket: &mut WebSocketStream<TcpStream>) -> Value {

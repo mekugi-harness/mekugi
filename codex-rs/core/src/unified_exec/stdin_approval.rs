@@ -10,6 +10,8 @@ use super::UnifiedExecError;
 use crate::config::NetworkProxySpec;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
+use crate::tools::policy_transforms::effective_permission_profile;
+use crate::tools::policy_transforms::merge_permission_profiles;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ToolError;
 use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
@@ -21,8 +23,6 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::SandboxPermissions;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
-use codex_sandboxing::policy_transforms::effective_permission_profile;
-use codex_sandboxing::policy_transforms::merge_permission_profiles;
 
 #[derive(Clone, Copy)]
 pub(crate) enum TerminalSandboxSource {

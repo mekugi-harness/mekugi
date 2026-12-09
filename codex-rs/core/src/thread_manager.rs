@@ -3047,9 +3047,9 @@ impl ThreadManagerState {
             &session_source,
             SessionSource::Internal(InternalSessionSource::Guardian)
         ) {
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Preserve
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve
         } else {
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile
         };
         // A resumed actor and its descendants share an owner, not the harness default's credentials.
         let (runtime_auth, plugins_manager, analytics_events_client) = if Arc::ptr_eq(

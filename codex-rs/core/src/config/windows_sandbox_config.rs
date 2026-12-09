@@ -17,7 +17,7 @@ use codex_config::types::WindowsSandboxModeToml;
 use codex_features::FeaturesToml;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
-use codex_sandboxing::SandboxType;
+use codex_protocol::sandbox::SandboxType;
 
 impl Config {
     /// Reject a non-MXC selection without changing the final configuration.

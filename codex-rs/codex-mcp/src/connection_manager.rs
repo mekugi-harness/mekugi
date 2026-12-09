@@ -1533,7 +1533,6 @@ impl McpConnectionSet {
                 &mut meta,
                 SandboxState {
                     permission_profile: permission_profile.clone(),
-                    codex_linux_sandbox_exe: config.codex_linux_sandbox_exe.clone(),
                     sandbox_cwd: sandbox_cwd.clone(),
                     use_legacy_landlock: config.use_legacy_landlock,
                     use_mxc: config

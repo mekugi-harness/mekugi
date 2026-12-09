@@ -1,6 +1,8 @@
 # Approvals and guards
 
-Answer Codex approvals and guard remote writes and sudo commands.
+OS-level sandboxing has been removed from Mekugi. Auto-review (guardian),
+human approvals, and the shell guard for remote writes and `sudo` commands
+are the active guardrails.
 
 ## Approvals
 
@@ -33,8 +35,10 @@ is active), or an unreachable approval channel fails that command with status 1.
 Subsequent commands follow normal shell control flow. Remembered
 approvals are scoped to the thread and expire on detach or disconnect.
 
-The guard is not a sandbox. Commands that construct executable paths at
-runtime or invoke tools outside the guarded search path may not be recognized.
+OS-level sandboxing is not used; commands execute directly once approved by
+auto-review or a human. The shell guard is an additional interactive check, not
+an OS sandbox: commands that construct executable paths at runtime or invoke
+tools outside the guarded search path may not be recognized.
 
 Interactive sudo commands ask for approval even with cached credentials or
 passwordless sudo. If authentication is needed, a separate secret dialog keeps
@@ -45,8 +49,8 @@ own output and exit status.
 
 To disable remote-write approvals, sudo approvals, and GPG passphrase entry,
 set `shell_guard = false` under `[features]` in Codex's `config.toml` or pass
-`-c features.shell_guard=false` to Codex. Neither setting grants sandbox
-permissions.
+`-c features.shell_guard=false` to Codex. Neither setting bypasses Codex's
+configured approval policy or auto-review.
 
 GPG signing and decryption, including Git signing, request passphrases through the
 same secret editor. GPG keeps ownership of authentication and cached keys; a wrong

@@ -1050,26 +1050,6 @@ async fn test_tool_runtime(
     ToolCallRuntime::new(session, step_context)
 }
 
-fn make_connector(id: &str, name: &str) -> AppInfo {
-    AppInfo {
-        id: id.to_string(),
-        name: name.to_string(),
-        description: None,
-        logo_url: None,
-        logo_url_dark: None,
-        icon_assets: None,
-        icon_dark_assets: None,
-        distribution_channel: None,
-        branding: None,
-        app_metadata: None,
-        labels: None,
-        install_url: None,
-        is_accessible: true,
-        is_enabled: true,
-        plugin_display_names: Vec::new(),
-    }
-}
-
 #[test]
 fn assistant_message_stream_parsers_can_be_seeded_from_output_item_added_text() {
     let mut parsers = AssistantMessageStreamParsers::new();
@@ -1415,8 +1395,8 @@ async fn danger_full_access_tool_attempts_do_not_enforce_managed_network() -> an
     }
 
     impl crate::tools::sandboxing::Sandboxable for ProbeToolRuntime {
-        fn sandbox_preference(&self) -> codex_sandboxing::SandboxablePreference {
-            codex_sandboxing::SandboxablePreference::Auto
+        fn sandbox_preference(&self) -> crate::tools::sandboxing::SandboxablePreference {
+            crate::tools::sandboxing::SandboxablePreference::Auto
         }
     }
 
@@ -6853,7 +6833,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         isolation: codex_extension_api::SessionIsolation::Inherit,
         tool_policy: Arc::default(),
         windows_sandbox_proxy_settings_mode:
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
         multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
         mcp_refresh: McpRefresh::new(),
         cloud_catalog_preparation: Default::default(),
@@ -7075,7 +7055,7 @@ async fn make_session_with_config_and_rx(
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
-        codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
     )
     .await?;
 
@@ -7220,7 +7200,7 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
-        codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
     )
     .await?;
 
@@ -9273,7 +9253,7 @@ where
         isolation: codex_extension_api::SessionIsolation::Inherit,
         tool_policy: Arc::default(),
         windows_sandbox_proxy_settings_mode:
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
         multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
         mcp_refresh: McpRefresh::new(),
         cloud_catalog_preparation: Default::default(),

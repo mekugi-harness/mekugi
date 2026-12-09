@@ -24,7 +24,7 @@ use codex_core::exec::ExecExpirationOutcome;
 use codex_core::exec::IO_DRAIN_TIMEOUT_MS;
 use codex_core::sandboxing::PreparedLocalExecRequest;
 use codex_protocol::exec_output::bytes_to_string_smart;
-use codex_sandboxing::SandboxType;
+use codex_protocol::sandbox::SandboxType;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::ProcessHandle;
 use codex_utils_pty::SpawnedProcess;

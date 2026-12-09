@@ -464,8 +464,6 @@ def main():
         parser.error(f"unsupported native package host: {target}")
     spec = TARGET_SPECS[target]
     binaries = [("codex-app-server", "mekugi-app-server"), ("codex-code-mode-host", "codex-code-mode-host")]
-    if spec.is_linux:
-        binaries.append(("codex-bwrap", "bwrap"))
     output = args.output.resolve()
     staged_names = {*(binary for _, binary in binaries), "mekugi-models.json"}
     if args.reuse_staged:
@@ -813,8 +811,6 @@ def package_archive(archive: Path, output: Path, binaries, is_linux: bool):
         bundle.add(output / "mekugi-models.json", arcname="mekugi-models.json")
         for name in ("LICENSE", "NOTICE"):
             bundle.add(CODEX / name, arcname=name)
-        if is_linux:
-            bundle.add(RUST / "vendor/bubblewrap/COPYING", arcname="licenses/bubblewrap.txt")
         bundle.add(RUST / "app-server-protocol/schema", arcname="protocol")
         source = tarfile.TarInfo("SOURCE_REVISION")
         source.size = len(revision)

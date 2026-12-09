@@ -4,7 +4,6 @@ use crate::context::world_state::validate_managed_developer_instructions;
 use crate::path_utils::normalize_for_native_workdir;
 use crate::unified_exec::DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS;
 use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
-use crate::windows_sandbox::WindowsSandboxLevelExt;
 use crate::windows_sandbox::resolve_windows_sandbox_mode;
 use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
 use codex_agent_roles::load_agent_roles;
@@ -142,9 +141,9 @@ use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SandboxPolicy;
+use codex_protocol::sandbox::SandboxType;
 use codex_rmcp_client::McpOAuthRefreshMode;
 use codex_rollout_trace::TraceCaptureLimits;
-use codex_sandboxing::SandboxType;
 pub use codex_thread_store::ExtraConfig;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
@@ -212,7 +211,6 @@ pub use codex_config::ConstraintError;
 pub use codex_config::ConstraintResult;
 pub use codex_config::LoaderOverrides;
 pub use codex_network_proxy::NetworkProxyAuditMetadata;
-pub use codex_sandboxing::system_bwrap_warning;
 pub use managed_features::ManagedFeatures;
 pub(crate) use metrics::emit_session_start_metrics;
 pub(crate) use metrics::legacy_multi_agent_disabled_sources;
@@ -1088,14 +1086,6 @@ pub struct Config {
     /// Path to the current Codex executable. This cannot be set in the config
     /// file: it must be set in code via [`ConfigOverrides`].
     pub codex_self_exe: Option<PathBuf>,
-
-    /// Path to the `codex-linux-sandbox` executable. This must be set if
-    /// [`codex_sandboxing::SandboxType::LinuxSeccomp`] is used. Note that this
-    /// cannot be set in the config file: it must be set in code via
-    /// [`ConfigOverrides`].
-    ///
-    /// When this program is invoked, arg0 will be set to `codex-linux-sandbox`.
-    pub codex_linux_sandbox_exe: Option<PathBuf>,
 
     /// Ignored compatibility field for clients that still pass the retired wrapper path.
     pub main_execve_wrapper_exe: Option<PathBuf>,
@@ -2137,7 +2127,6 @@ impl Config {
             environment_use_mxc: HashMap::new(),
             server_permissions: HashMap::new(),
             codex_self_exe: self.codex_self_exe.clone(),
-            codex_linux_sandbox_exe: self.codex_linux_sandbox_exe.clone(),
             use_legacy_landlock: self.features.use_legacy_landlock(),
             apps_enabled: self.features.enabled(Feature::Apps),
             apps_early_resource_discovery: self
@@ -2299,7 +2288,7 @@ impl Config {
     /// designed to use [AskForApproval::Never] exclusively.
     ///
     /// Further, [ConfigOverrides] contains some options that are not supported
-    /// in [ConfigToml], such as `cwd`, `codex_self_exe`, and `codex_linux_sandbox_exe`.
+    /// in [ConfigToml], such as `cwd` and `codex_self_exe`.
     pub async fn load_with_cli_overrides_and_harness_overrides(
         cli_overrides: Vec<(String, TomlValue)>,
         harness_overrides: ConfigOverrides,
@@ -2865,7 +2854,6 @@ pub struct ConfigOverrides {
     pub model_provider: Option<String>,
     pub service_tier: Option<Option<String>>,
     pub codex_self_exe: Option<PathBuf>,
-    pub codex_linux_sandbox_exe: Option<PathBuf>,
     /// Ignored compatibility field for clients that still pass the retired wrapper path.
     pub main_execve_wrapper_exe: Option<PathBuf>,
     pub base_instructions: Option<String>,
@@ -3643,7 +3631,6 @@ impl Config {
             model_provider,
             service_tier: service_tier_override,
             codex_self_exe,
-            codex_linux_sandbox_exe,
             main_execve_wrapper_exe: _,
             base_instructions,
             developer_instructions,
@@ -3764,7 +3751,7 @@ impl Config {
             level: windows_sandbox_level,
         } = prepare_windows_sandbox_config(
             resolve_windows_sandbox_mode(&cfg),
-            WindowsSandboxLevel::from_features(&features),
+            WindowsSandboxLevel::Disabled,
             &mut constrained_windows_sandbox_mode,
             &mut startup_warnings,
         )?;
@@ -3904,7 +3891,7 @@ impl Config {
                 &cfg,
                 enable_network_proxy,
             )?
-            && codex_sandboxing::windows_mxc_available();
+            && false;
         let local_windows_sandbox_type =
             resolve_windows_sandbox_type(windows_sandbox_type, prefer_mxc);
         let legacy_windows_sandbox_level = windows_sandbox_level_for_legacy_checks(
@@ -4908,7 +4895,6 @@ impl Config {
             file_opener: cfg.file_opener.unwrap_or(UriBasedFileOpener::VsCode),
             mcp_launch_cwds: Arc::default(),
             codex_self_exe,
-            codex_linux_sandbox_exe,
             main_execve_wrapper_exe: None,
             zsh_path: None,
 

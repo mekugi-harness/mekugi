@@ -14,6 +14,7 @@ use crate::tools::network_approval::DeferredNetworkApproval;
 use crate::tools::network_approval::NetworkApprovalSpec;
 use crate::tools::network_approval::begin_network_approval;
 use crate::tools::network_approval::finish_deferred_network_approval;
+use crate::tools::policy_transforms::effective_network_sandbox_policy;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::SandboxOverride;
@@ -21,7 +22,6 @@ use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::default_exec_approval_requirement;
-use crate::tools::sandboxing::ensure_native_sandbox;
 use crate::tools::sandboxing::sandbox_override_for_first_attempt;
 use crate::tools::sandboxing::unsandboxed_execution_allowed;
 use codex_otel::ToolDecisionSource;
@@ -33,10 +33,6 @@ use codex_protocol::permissions::PROTECTED_METADATA_PATH_NAMES;
 use codex_protocol::permissions::file_system_root;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ReviewDecision;
-use codex_sandboxing::SandboxManager;
-use codex_sandboxing::SandboxSelection;
-use codex_sandboxing::SandboxType;
-use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -84,18 +80,12 @@ impl ToolOrchestrator {
         };
         let attempt_with_network_approval = SandboxAttempt {
             sandbox_override: attempt.sandbox_override,
-            local_selection: attempt.local_selection,
             sandbox_requested: attempt.sandbox_requested,
             permissions: attempt.permissions,
             exec_server_permissions: attempt.exec_server_permissions,
             enforce_managed_network: attempt.enforce_managed_network,
-            manager: attempt.manager,
             sandbox_cwd: attempt.sandbox_cwd,
             workspace_roots: attempt.workspace_roots,
-            sandbox_exe: attempt.sandbox_exe,
-            use_legacy_landlock: attempt.use_legacy_landlock,
-            windows_sandbox_type: attempt.windows_sandbox_type,
-            windows_sandbox_level: attempt.windows_sandbox_level,
             network_denial_cancellation_token: network_approval
                 .as_ref()
                 .map(ActiveNetworkApproval::cancellation_token),
@@ -142,14 +132,6 @@ impl ToolOrchestrator {
         let mut initial_approval_source = None;
 
         let environment = tool.turn_environment(req);
-        let sandbox_manager = SandboxManager::new();
-        #[cfg(target_os = "macos")]
-        let sandbox_manager = sandbox_manager.with_allowed_symlinked_codex_home(
-            environment
-                .environment()
-                .local_runtime_paths()
-                .and_then(|paths| paths.allowed_symlinked_codex_home.clone()),
-        );
         let sandbox_config = environment.config();
         let owner_network_policy = sandbox_config.network_policy.is_some();
         let workspace_roots = environment.workspace_roots();
@@ -331,62 +313,18 @@ impl ToolOrchestrator {
         } else {
             turn_ctx.network.is_some()
         };
-        let sandbox_preference = tool.sandbox_preference();
-        let policy_requires_sandbox = sandbox_manager.should_sandbox(
-            initial_permissions,
-            sandbox_preference,
-            managed_network_active,
-        );
-        let windows_sandbox_type = codex_protocol::sandbox::effective_windows_sandbox_type(
-            sandbox_config.windows_sandbox_type,
-            sandbox_config.windows_sandbox_level,
-        );
-        let sandbox_requested = sandbox_override != SandboxOverride::BypassSandboxFirstAttempt
-            && policy_requires_sandbox;
-        let platform_selection = SandboxSelection::Platform {
-            preference: sandbox_preference,
-            windows_sandbox: windows_sandbox_type,
-        };
-        let local_selection = if sandbox_requested {
-            platform_selection
-        } else {
-            SandboxSelection::Explicit(SandboxType::None)
-        };
-        if !executor_managed_process_sandbox
-            && sandbox_override == SandboxOverride::EscalatedSandboxWithRestrictions
-        {
-            let available = sandbox_manager.select_initial(
-                initial_permissions,
-                sandbox_preference,
-                windows_sandbox_type,
-                managed_network_active,
-            );
-            ensure_native_sandbox(sandbox_override, available)?;
-        }
-
         let sandbox_policy_cwd = tool
             .sandbox_cwd(req)
             .cloned()
             .unwrap_or_else(|| environment.cwd().clone());
-        let codex_sandbox_exe = if cfg!(windows) {
-            turn_ctx.config.codex_self_exe.as_ref()
-        } else {
-            turn_ctx.config.codex_linux_sandbox_exe.as_ref()
-        };
         let initial_attempt = SandboxAttempt {
             sandbox_override,
-            local_selection,
-            sandbox_requested,
+            sandbox_requested: false,
             permissions: initial_permissions,
             exec_server_permissions: escalated_profile.as_ref().unwrap_or(permission_profile),
             enforce_managed_network: managed_network_active,
-            manager: &sandbox_manager,
             sandbox_cwd: &sandbox_policy_cwd,
             workspace_roots,
-            sandbox_exe: codex_sandbox_exe,
-            use_legacy_landlock: sandbox_config.use_legacy_landlock,
-            windows_sandbox_type,
-            windows_sandbox_level: sandbox_config.windows_sandbox_level,
             network_denial_cancellation_token: None,
             network_proxy: None,
         };
@@ -558,33 +496,16 @@ impl ToolOrchestrator {
                         .result?;
                 }
 
-                let retry_sandbox_requested = !unsandboxed_allowed && policy_requires_sandbox;
-                let local_selection = if retry_sandbox_requested {
-                    platform_selection
-                } else {
-                    SandboxSelection::Explicit(SandboxType::None)
-                };
-                let retry_sandbox_exe = if unsandboxed_allowed {
-                    None
-                } else {
-                    codex_sandbox_exe
-                };
                 let retry_attempt = SandboxAttempt {
                     sandbox_override,
-                    local_selection,
-                    sandbox_requested: retry_sandbox_requested,
+                    sandbox_requested: false,
                     permissions: initial_permissions,
                     exec_server_permissions: escalated_profile
                         .as_ref()
                         .unwrap_or(permission_profile),
                     enforce_managed_network: managed_network_active,
-                    manager: &sandbox_manager,
                     sandbox_cwd: &sandbox_policy_cwd,
                     workspace_roots,
-                    sandbox_exe: retry_sandbox_exe,
-                    use_legacy_landlock: sandbox_config.use_legacy_landlock,
-                    windows_sandbox_type,
-                    windows_sandbox_level: sandbox_config.windows_sandbox_level,
                     network_denial_cancellation_token: None,
                     network_proxy: None,
                 };

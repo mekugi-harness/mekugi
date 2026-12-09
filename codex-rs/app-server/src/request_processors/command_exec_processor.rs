@@ -1,10 +1,11 @@
 use super::*;
-use codex_core::windows_sandbox::local_binding_policy_for_sandbox;
+use codex_network_proxy::LocalBindingPolicy;
+use codex_network_proxy::ManagedProxyRouting;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
-use codex_sandboxing::managed_proxy_routing_for_windows_sandbox;
 
 #[derive(Clone)]
 pub(crate) struct CommandExecRequestProcessor {
+    #[allow(dead_code)]
     arg0_paths: Arg0DispatchPaths,
     config: Arc<Config>,
     outgoing: Arc<OutgoingMessageSender>,
@@ -207,7 +208,7 @@ impl CommandExecRequestProcessor {
             network_proxy_spec,
             network_proxy_permission_profile,
             managed_network_requirements_enabled,
-            windows_sandbox_workspace_roots,
+            _windows_sandbox_workspace_roots,
         ) = if let Some(permission_profile) = permission_profile {
             let overrides = ConfigOverrides {
                 cwd: Some(cwd.to_path_buf()),
@@ -266,13 +267,8 @@ impl CommandExecRequestProcessor {
             Some(spec) => match spec
                 .start_proxy(
                     &network_proxy_permission_profile,
-                    managed_proxy_routing_for_windows_sandbox(
-                        self.config.effective_local_windows_sandbox_type(),
-                    ),
-                    local_binding_policy_for_sandbox(
-                        self.config.effective_local_windows_sandbox_type(),
-                        Some(std::env::consts::OS),
-                    ),
+                    ManagedProxyRouting::default(),
+                    LocalBindingPolicy::DefaultFalse,
                     /*policy_decider*/ None,
                     /*blocked_request_observer*/ None,
                     managed_network_requirements_enabled,
@@ -305,11 +301,9 @@ impl CommandExecRequestProcessor {
             arg0: None,
         };
 
-        let codex_linux_sandbox_exe = self.arg0_paths.codex_linux_sandbox_exe.clone();
         let outgoing = self.outgoing.clone();
         let request_for_task = request.clone();
         let started_network_proxy_for_task = started_network_proxy;
-        let use_legacy_landlock = self.config.features.use_legacy_landlock();
         let size = match size.map(crate::command_exec::terminal_size_from_protocol) {
             Some(Ok(size)) => Some(size),
             Some(Err(error)) => return Err(error),
@@ -320,11 +314,6 @@ impl CommandExecRequestProcessor {
             exec_params,
             &effective_permission_profile,
             &sandbox_cwd,
-            windows_sandbox_workspace_roots.as_slice(),
-            &codex_linux_sandbox_exe,
-            &self.arg0_paths.codex_self_exe,
-            self.config.effective_local_windows_sandbox_type(),
-            use_legacy_landlock,
         )
         .await
         .map_err(|err| internal_error(format!("exec failed: {err}")))?;

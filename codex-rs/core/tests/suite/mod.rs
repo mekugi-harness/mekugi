@@ -237,9 +237,6 @@ mod turn_state;
 mod unified_exec;
 #[path = "unified_exec_launch_failure_tests.rs"]
 mod unified_exec_launch_failure;
-#[cfg(windows)]
-#[path = "unified_exec_mxc_powershell_tests.rs"]
-mod unified_exec_mxc_powershell;
 mod unified_exec_process_events;
 mod unified_exec_stdin_approval;
 mod unified_exec_stdin_review_size;

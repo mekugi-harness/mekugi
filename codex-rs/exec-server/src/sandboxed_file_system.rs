@@ -30,6 +30,7 @@ use crate::discover_v2::capability_locations::CapabilityLocation;
 use crate::fs_helper::FsHelperPayload;
 use crate::fs_helper::FsHelperRequest;
 use crate::fs_sandbox::FileSystemSandboxRunner;
+use crate::process_sandbox::PreparedCommand;
 use crate::protocol::FsCanonicalizeParams;
 use crate::protocol::FsCopyParams;
 use crate::protocol::FsCreateDirectoryParams;
@@ -51,7 +52,7 @@ impl SandboxedFileSystem {
     pub(crate) async fn agent_command(
         &self,
         sandbox: &FileSystemSandboxContext,
-    ) -> FileSystemResult<codex_sandboxing::SandboxExecRequest> {
+    ) -> FileSystemResult<PreparedCommand> {
         self.sandbox_runner
             .prepare_agent_command(sandbox)
             .await

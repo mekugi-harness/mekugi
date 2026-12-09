@@ -200,7 +200,6 @@ pub struct McpConfig {
     /// Never infer this from PATH or an MCP server's configuration.
     pub codex_self_exe: Option<PathBuf>,
     /// Optional path to `codex-linux-sandbox` for sandboxed MCP tool execution.
-    pub codex_linux_sandbox_exe: Option<PathBuf>,
     /// Whether the MCP sandbox state requests legacy Landlock mode.
     // TODO(anp): Reconcile this runtime-wide copy with TurnEnvironment::sandbox_context
     // for the environment that owns each MCP server.

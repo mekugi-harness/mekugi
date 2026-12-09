@@ -557,7 +557,7 @@ HTTP clients retain their existing proxy configuration. A failed CONNECT never r
 The upstream resolves hostnames; named tunnels are refused if local binding is disabled or
 an IP deny/review rule requires local resolution. Private IP literals additionally require
 `--proxy-private-ips-via-upstream`; loopback, link-local and the upstream itself are rejected.
-The upstream must enforce policy on the address it dials. See the [Linux host requirements](../linux-sandbox/README.md#transparent-tcp).
+The upstream must enforce policy on the address it dials.
 
 ## Example session
 

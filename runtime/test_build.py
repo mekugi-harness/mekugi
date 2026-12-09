@@ -359,7 +359,7 @@ class NativeRunnerTests(unittest.TestCase):
             "--integration-test", "runner-test:scenario=integration",
             "--bin-test", "runner-test:runner-test",
         )
-        self.assertEqual(copies, 4)
+        self.assertEqual(copies, 3)
         stage, *tests = (call.args[0] for call in calls)
         self.assertNotIn("--test", stage)
         self.assertNotIn("exec-server", stage)
@@ -388,14 +388,14 @@ class NativeRunnerTests(unittest.TestCase):
     def test_default_regression_suite_keeps_runtime_helpers(self):
         calls, copies, output = self.run_action("test", "--profile", "")
         selection = ["--locked", "--profile", "dev-small", "-p", "codex-app-server",
-                     "-p", "codex-code-mode-host", "-p", "codex-bwrap",
+                     "-p", "codex-code-mode-host",
                      "-p", "codex-app-server-subprocess-tests"]
         build_cmd, compile_env = calls[0].args
         self.assertEqual(build_cmd, ["cargo", "build", *selection, "--bin", "mekugi-app-server",
-                                     "--bin", "codex-code-mode-host", "--bin", "bwrap",
+                                     "--bin", "codex-code-mode-host",
                                      "--bin", "exec-server", "--test", "subprocess"])
         self.assertEqual(calls[1].args[0], ["cargo", "test", *selection, "--bin", "mekugi-app-server"])
-        self.assertEqual(copies, 4)
+        self.assertEqual(copies, 3)
         lib_suites = [call.args[0] for call in calls if "--lib" in call.args[0]]
         self.assertEqual(
             [cmd[5:] for cmd in lib_suites],
@@ -427,7 +427,7 @@ class NativeRunnerTests(unittest.TestCase):
         test_filter = "websocket"
         calls, copies, output = self.run_action("test", "--test-filter", test_filter)
         self.assertEqual([call.args[0][1] for call in calls], ["build", "test"])
-        self.assertEqual(copies, 4)
+        self.assertEqual(copies, 3)
         compile_cmd, compile_env = calls[0].args
         run_cmd, run_env = calls[1].args
         targets = ["--test", "subprocess", "--test", "all"]
@@ -442,12 +442,12 @@ class NativeRunnerTests(unittest.TestCase):
     def test_nextest_used_when_available(self):
         calls, copies, output = self.run_action("test", nextest=True)
         packages = ["-p", "codex-app-server", "-p", "codex-code-mode-host",
-                    "-p", "codex-bwrap", "-p", "codex-app-server-subprocess-tests"]
+                    "-p", "codex-app-server-subprocess-tests"]
         list_prefix = ["cargo", "nextest", "list", "--list-type", "binaries-only",
                        "--message-format", "json", "--locked", "--cargo-profile",
                        "dev-small", "--target-dir"]
         selection = [*list_prefix, str(output.parent / "shared-target"), *packages]
-        self.assertEqual(copies, 4)
+        self.assertEqual(copies, 3)
         commands = [call.args[0] for call in calls]
         self.assertEqual(
             calls[1].args[0][-13:],
@@ -495,7 +495,7 @@ class NativeRunnerTests(unittest.TestCase):
             "--integration-test", "runner-test:scenario=integration",
             nextest=True,
         )
-        self.assertEqual(copies, 4)
+        self.assertEqual(copies, 3)
         # 1 build + 2 groups * (binaries-only list compile + metadata-reusing nextest run)
         self.assertEqual(len(calls), 5)
         self.assertEqual(calls[1].args[0][:7], [
@@ -536,7 +536,7 @@ class NativeRunnerTests(unittest.TestCase):
                     self.assertIn(expected_lto_cfg, extra_configs)
                 else:
                     self.assertNotIn("profile.release.lto=false", extra_configs)
-                self.assertEqual(copies, 4)
+                self.assertEqual(copies, 3)
 
     def test_dev_small_does_not_leak_release_profile_env_vars(self):
         calls, _, _ = self.run_action("check", "--", "-p", "codex-core")

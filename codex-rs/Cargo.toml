@@ -6,7 +6,6 @@ members = [
     "agent-identity",
     "agent-roles",
     "backend-client",
-    "bwrap",
     "build-info",
     "attachment-store",
     "async-utils",
@@ -61,7 +60,6 @@ members = [
     "keyring-store",
     "file-search",
     "file-watcher",
-    "linux-sandbox",
     "login",
     "codex-mcp",
     "mekugi-tools",
@@ -69,7 +67,6 @@ members = [
     "memories/write",
     "message-history",
     "model-provider-info",
-    "mxc-sandbox",
     "models-manager",
     "network-proxy",
     "process-hardening",
@@ -81,14 +78,12 @@ members = [
     "rmcp-client",
     "runtime-agent-instance",
     "response-debug-context",
-    "sandboxing",
     "shell-guard",
     "otel",
     "user-input",
     "tools",
     "websocket-auth",
     "websocket-client",
-    "windows-sandbox-rs/tests/support",
     "workload-identity",
     "utils/absolute-path",
     "utils/audio",
@@ -129,11 +124,9 @@ members = [
     "workspace-hack",
 ]
 # Mekugi ships these native entry points, not the upstream clients or SDKs.
-default-members = ["app-server", "code-mode-host", "bwrap"]
+default-members = ["app-server", "code-mode-host"]
 exclude = [
     "otel-trace-websocket",
-    "utils/sandbox-summary",
-    "windows-sandbox-service",
 ]
 resolver = "2"
 
@@ -203,7 +196,6 @@ codex-guardian-context = { path = "guardian-context" }
 codex-hooks = { path = "hooks" }
 codex-history = { path = "history" }
 codex-keyring-store = { path = "keyring-store" }
-codex-linux-sandbox = { path = "linux-sandbox" }
 codex-login = { path = "login" }
 codex-mekugi-tools = { path = "mekugi-tools" }
 codex-change-history = { path = "change-history" }
@@ -216,7 +208,6 @@ codex-mcp = { path = "codex-mcp" }
 codex-mcp-extension = { path = "ext/mcp" }
 codex-model-provider-info = { path = "model-provider-info" }
 codex-models-manager = { path = "models-manager" }
-codex-mxc-sandbox = { path = "mxc-sandbox" }
 codex-network-proxy = { path = "network-proxy" }
 codex-otel = { path = "otel" }
 codex-plugin = { path = "plugin" }
@@ -231,7 +222,6 @@ codex-rmcp-client = { path = "rmcp-client" }
 codex-rollout = { path = "rollout" }
 codex-rollout-trace = { path = "rollout-trace" }
 codex-runtime-agent-instance = { path = "runtime-agent-instance" }
-codex-sandboxing = { path = "sandboxing" }
 codex-secrets = { path = "secrets" }
 codex-shell-command = { path = "shell-command" }
 codex-shell-guard = { path = "shell-guard" }
@@ -265,14 +255,11 @@ codex-utils-process = { path = "utils/process" }
 codex-utils-pty = { path = "utils/pty" }
 codex-utils-redacted-string = { path = "utils/redacted-string" }
 codex-utils-rustls-provider = { path = "utils/rustls-provider" }
-codex-utils-sandbox-summary = { path = "utils/sandbox-summary" }
 codex-utils-stream-parser = { path = "utils/stream-parser" }
 codex-utils-string = { path = "utils/string" }
 codex-utils-template = { path = "utils/template" }
 codex-user-input = { path = "user-input" }
 codex-workload-identity = { path = "workload-identity" }
-codex-windows-sandbox = { path = "windows-sandbox-rs" }
-codex-windows-sandbox-test-support = { path = "windows-sandbox-rs/tests/support" }
 codex-workspace-hack = { path = "workspace-hack" }
 core_test_support = { path = "core/tests/common" }
 
@@ -350,7 +337,6 @@ inventory = "0.3.19"
 jsonptr = { version = "0.7.1", default-features = false }
 jsonwebtoken = "9.3.1"
 keyring = { version = "3.6", default-features = false }
-landlock = "0.4.4"
 lazy_static = "1"
 libc = { version = "0.2.182", features = ["extra_traits"] }
 # Keep SQLx's bundled SQLite on a version containing the WAL-reset corruption fix:

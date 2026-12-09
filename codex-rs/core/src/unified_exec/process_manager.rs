@@ -228,7 +228,7 @@ fn exec_server_params_for_request(
     process_id: i32,
     request: &ExecRequest,
     tool_ctx: Option<&ToolCtx>,
-    windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
+    windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
     tty: bool,
 ) -> codex_exec_server::ExecParams {
     let (env_policy, env) = exec_server_env_for_request(request);
@@ -1378,7 +1378,7 @@ impl UnifiedExecProcessManager {
         network: Option<&NetworkProxy>,
         exec_server_env_config: Option<ExecServerEnvConfig>,
         shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
-        windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
+        windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
         tty: bool,
         environment: &codex_exec_server::Environment,
     ) -> Result<UnifiedExecProcess, ToolError> {
@@ -1416,7 +1416,7 @@ impl UnifiedExecProcessManager {
         process_id: i32,
         request: &ExecRequest,
         tool_ctx: Option<&ToolCtx>,
-        windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
+        windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
         network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
         tty: bool,
         environment: &codex_exec_server::Environment,
@@ -1469,55 +1469,12 @@ impl UnifiedExecProcessManager {
         let (program, args) = request
             .program_and_args()
             .ok_or(UnifiedExecError::MissingCommandLine)?;
-        let network_proxy_restricting_sid = {
-            #[cfg(target_os = "windows")]
-            {
-                if let Some(launch) = request.native_windows() {
-                    launch
-                        .network
-                        .as_ref()
-                        .map(|network| {
-                            network
-                                .network_proxy_restricting_sid(
-                                    launch.network_environment_id.as_deref(),
-                                )
-                                .ok_or_else(|| {
-                                    UnifiedExecError::create_process(
-                                        "managed Windows proxy route is missing its restricting SID"
-                                            .to_string(),
-                                    )
-                                })
-                        })
-                        .transpose()?
-                } else {
-                    None
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                None::<String>
-            }
-        };
-        let windows_sandbox =
-            request
-                .native_windows()
-                .map(|launch| codex_sandboxing::WindowsSandboxSpawnRequest {
-                    permission_profile: &launch.permission_profile,
-                    workspace_roots: &request.windows_sandbox_workspace_roots,
-                    windows_sandbox_level: launch.windows_sandbox_level,
-                    proxy_enforced: request.has_network_proxy(),
-                    network_proxy_restricting_sid: network_proxy_restricting_sid.as_deref(),
-                    proxy_settings_mode: windows_sandbox_proxy_settings_mode,
-                    filesystem_overrides: request.windows_sandbox_filesystem_overrides.as_ref(),
-                });
-        let spawn_result = codex_sandboxing::spawn_process(codex_sandboxing::SpawnRequest {
+        let spawn_result = codex_utils_pty::spawn_process(codex_utils_pty::SpawnRequest {
             program,
             args,
             cwd: native_cwd.as_path(),
             env: request.env(),
             arg0: request.arg0(),
-            sandbox: request.sandbox(),
-            windows_sandbox,
             tty,
             stdin_open: tty,
             inherited_fds: codex_utils_pty::ChildFds::Inherited(&[]),

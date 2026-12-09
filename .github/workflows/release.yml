@@ -301,17 +301,11 @@ jobs:
           just webui build
           go build -trimpath -ldflags="-s -w -X github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/launch.buildVersion=$BUILD_TAG" -o "$package_dir/" ./mekugi-tui/apps/mekugi/cmd/mekugi
           native_files=(mekugi-app-server codex-code-mode-host mekugi-models.json)
-          if [ "$RUNNER_OS" = Linux ]; then
-            native_files+=(bwrap)
-          fi
           tar -xzf "$RUNNER_TEMP/artifacts/mekugi-native_${PLATFORM}.tar.gz" -C "$package_dir" "${native_files[@]}"
           cp LICENSE-MEKUGI "$package_dir/LICENSE"
           cp NOTICE "$package_dir/NOTICE"
           mkdir -p "$package_dir/licenses"
           cp LICENSE "$package_dir/licenses/codex.txt"
-          if [ "$RUNNER_OS" = Linux ]; then
-            cp codex-rs/vendor/bubblewrap/COPYING "$package_dir/licenses/bubblewrap.txt"
-          fi
           tar -czf "$RUNNER_TEMP/artifacts/mekugi_${PLATFORM}.tar.gz" -C "$package_dir" .
       - name: Install and smoke-test the release archive
         env:
@@ -352,10 +346,6 @@ jobs:
           MEKUGI_REQUIRE_NATIVE_INTEGRATION=1 PATH="$installed:$PATH" \
             just test ./mekugi-tui/apps/mekugi/internal/launch \
             -run '^TestDirectNativeRealAppServerIntegration$' -count=1 -v
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            "$installed/bwrap" --unshare-user --unshare-net \
-              --ro-bind / / -- /bin/true
-          fi
       - name: Install Playwright and its pinned headless browser
         if: matrix.platform == 'linux_amd64'
         run: |

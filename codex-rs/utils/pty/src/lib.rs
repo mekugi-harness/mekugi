@@ -12,6 +12,8 @@ pub mod pipe;
 mod process;
 pub mod process_group;
 pub mod pty;
+mod spawn;
+mod terminal_queries;
 pub use pty::ChildFds;
 #[cfg(test)]
 mod tests;
@@ -50,6 +52,9 @@ pub type SpawnedPty = SpawnedProcess;
 pub use pty::conpty_supported;
 /// Spawn a process attached to a PTY for interactive use.
 pub use pty::spawn_process as spawn_pty_process;
+pub use spawn::SpawnOptions;
+pub use spawn::SpawnRequest;
+pub use spawn::spawn_process;
 #[cfg(windows)]
 pub use win::JobObject;
 #[cfg(windows)]

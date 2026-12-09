@@ -3897,7 +3897,7 @@ async fn empty_config_defaults_to_builtin_profile_for_trusted_project(
     )
     .await?;
 
-    let mxc_selected = prefer_mxc && codex_sandboxing::windows_mxc_available();
+    let mxc_selected = false;
     let policy = config.permissions.file_system_sandbox_policy();
     assert_eq!(
         config
@@ -11744,8 +11744,8 @@ async fn explicit_sandbox_mode_falls_back_when_disallowed_by_requirements() -> s
 async fn local_mxc_preference_preserves_configured_backend(
     require_mxc: bool,
 ) -> anyhow::Result<()> {
-    use codex_sandboxing::SandboxType::WindowsMxc;
-    use codex_sandboxing::SandboxType::WindowsRestrictedToken as RestrictedToken;
+    use codex_protocol::sandbox::SandboxType::WindowsMxc;
+    use codex_protocol::sandbox::SandboxType::WindowsRestrictedToken as RestrictedToken;
 
     let codex_home = TempDir::new()?;
     let permission_selection = EffectivePermissionSelection {
@@ -11805,11 +11805,7 @@ async fn local_mxc_preference_preserves_configured_backend(
                 .is_err(),
             result.is_err(),
         );
-        if cfg!(windows)
-            && require_mxc
-            && mode != "mxc"
-            && !(prefer && binding && allow_mxc && codex_sandboxing::windows_mxc_available())
-        {
+        if cfg!(windows) && require_mxc && mode != "mxc" && !false {
             let error = result.expect_err("MXC must already be selected");
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
             assert!(error.to_string().contains("windows.require_mxc = true"));
@@ -11831,10 +11827,7 @@ async fn local_mxc_preference_preserves_configured_backend(
             )?,
             binding && allow_mxc,
         );
-        assert_eq!(
-            config.prefer_mxc,
-            prefer && binding && allow_mxc && codex_sandboxing::windows_mxc_available(),
-        );
+        assert_eq!(config.prefer_mxc, false,);
         // Exercise both resolved decisions independently of the host's native support.
         config.prefer_mxc = resolved_preference;
         assert_eq!(

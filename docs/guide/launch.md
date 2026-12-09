@@ -12,9 +12,10 @@ Start interactive sessions, choose their execution policy, and run headless auto
 Bare `mekugi` requires an explicitly configured custom Responses provider profile.
 Mekugi flags go **before** `codex` or the remaining Codex arguments.
 
-Codex's approval/sandbox policy applies. The UI's [remote-write guard](approvals.md#approvals) needs
-unsandboxed execution: configure `sandbox_mode="danger-full-access"`, or use `--yolo` to
-disable Codex approvals/sandboxing while keeping the guard. To disable Mekugi's
+OS-level sandboxing has been removed; Codex's approval policy (human approval
+and auto-review) and Mekugi's [remote-write/sudo guard](approvals.md#approvals)
+apply. Use `--yolo` to bypass Codex approvals while keeping the interactive
+remote-write and `sudo` guard. To disable Mekugi's
 remote-write/sudo guarding and GPG passphrase entry while retaining Codex policy, set
 `shell_guard = false` under `[features]` in Codex `config.toml` or pass `-c features.shell_guard=false`.
 

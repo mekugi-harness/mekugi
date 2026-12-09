@@ -84,7 +84,6 @@ codex-app-server-protocol = { workspace = true }
 codex-app-server-transport = { workspace = true }
 codex-rmcp-client = { workspace = true }
 codex-rollout = { workspace = true }
-codex-sandboxing = { workspace = true }
 codex-state = { workspace = true }
 codex-thread-store = { workspace = true }
 codex-tools = { workspace = true }
@@ -123,7 +122,6 @@ tikv-jemallocator = { workspace = true, features = ["background_threads"] }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-codex-windows-sandbox = { workspace = true }
 
 [dev-dependencies]
 codex-uds = { workspace = true }

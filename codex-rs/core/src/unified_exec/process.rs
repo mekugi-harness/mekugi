@@ -23,9 +23,7 @@ use codex_exec_server::WriteStatus;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::exec_output::StreamOutput;
 use codex_protocol::protocol::TruncationPolicy;
-use codex_sandboxing::SandboxType;
-use codex_sandboxing::is_likely_sandbox_denied;
-use codex_sandboxing::record_filesystem_sandbox_violation;
+use codex_protocol::sandbox::SandboxType;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
 use codex_utils_output_truncation::formatted_truncate_text;
 use codex_utils_pty::ExecCommandSession;
@@ -422,8 +420,7 @@ impl UnifiedExecProcess {
         text: &str,
     ) -> Result<(), UnifiedExecError> {
         let executor_reported_denial = self.state_rx.borrow().sandbox_denied;
-        let sandbox_type = self.sandbox_type().unwrap_or(SandboxType::None);
-        if !self.has_exited() || (!executor_reported_denial && sandbox_type == SandboxType::None) {
+        if !self.has_exited() || !executor_reported_denial {
             return Ok(());
         }
 
@@ -434,23 +431,16 @@ impl UnifiedExecProcess {
             aggregated_output: StreamOutput::new(text.to_string()),
             ..Default::default()
         };
-        let likely_sandbox_denial = is_likely_sandbox_denied(sandbox_type, &exec_output);
-        if likely_sandbox_denial {
-            record_filesystem_sandbox_violation(sandbox_type, &exec_output);
-        }
-        if executor_reported_denial || likely_sandbox_denial {
-            let snippet = formatted_truncate_text(
-                text,
-                TruncationPolicy::Tokens(UNIFIED_EXEC_OUTPUT_MAX_TOKENS),
-            );
-            let message = if snippet.is_empty() {
-                format!("Process exited with code {exit_code}")
-            } else {
-                snippet
-            };
-            return Err(UnifiedExecError::sandbox_denied(message, exec_output));
-        }
-        Ok(())
+        let snippet = formatted_truncate_text(
+            text,
+            TruncationPolicy::Tokens(UNIFIED_EXEC_OUTPUT_MAX_TOKENS),
+        );
+        let message = if snippet.is_empty() {
+            format!("Process exited with code {exit_code}")
+        } else {
+            snippet
+        };
+        Err(UnifiedExecError::sandbox_denied(message, exec_output))
     }
 
     pub(super) async fn from_spawned(
@@ -515,7 +505,7 @@ impl UnifiedExecProcess {
         let process_handle = ProcessHandle::ExecServer(Arc::clone(&started.process));
         // Older peers do not report this field. In that case, skip local
         // classification rather than attributing a violation to a guessed backend.
-        let sandbox_type = started.sandbox_type;
+        let sandbox_type = started.sandbox_type.map(|_| SandboxType::None);
         let mut managed = Self::new(process_handle, sandbox_type, output_drain_policy);
         let output_handles = managed.output_handles().clone();
         managed.output_task = Some(Self::spawn_exec_server_output_task(

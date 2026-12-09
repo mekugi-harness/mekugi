@@ -1909,8 +1909,8 @@ async fn spawn_internal_guardian_session_preserves_windows_sandbox_proxy_setting
             reviewer.thread.session.windows_sandbox_proxy_settings_mode,
         ),
         (
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Preserve,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve,
         )
     );
 

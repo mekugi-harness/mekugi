@@ -22,9 +22,7 @@ use codex_network_proxy::PROXY_GIT_SSH_COMMAND_ENV_KEY;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::sandbox::SandboxOverride;
-use codex_sandboxing::SandboxManager;
-use codex_sandboxing::SandboxSelection;
-use codex_sandboxing::SandboxType;
+use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use core_test_support::PathBufExt;
@@ -120,11 +118,6 @@ async fn prepare_proxy_capture(
         },
         &PermissionProfile::read_only(),
         cwd,
-        &[],
-        &None,
-        &None,
-        SandboxType::None,
-        /*use_legacy_landlock*/ false,
     )
     .await
 }
@@ -199,7 +192,7 @@ async fn explicit_escalation_prepares_exec_without_managed_network() -> anyhow::
     let mut env = HashMap::from([("CUSTOM_ENV".to_string(), "kept".to_string())]);
     proxy.apply_to_env(&mut env);
 
-    let command = codex_sandboxing::SandboxCommand {
+    let command = crate::sandboxing::SandboxCommand {
         program: "/bin/echo".into(),
         args: vec!["ok".to_string()],
         cwd: PathUri::from_abs_path(&command_cwd),
@@ -214,21 +207,14 @@ async fn explicit_escalation_prepares_exec_without_managed_network() -> anyhow::
         capture_policy: ExecCapturePolicy::ShellTool,
     };
     let permissions = PermissionProfile::Disabled;
-    let manager = SandboxManager::new();
     let attempt = SandboxAttempt {
         sandbox_override: SandboxOverride::NoOverride,
-        local_selection: SandboxSelection::Explicit(SandboxType::None),
         sandbox_requested: false,
         permissions: &permissions,
         exec_server_permissions: &permissions,
         enforce_managed_network: false,
-        manager: &manager,
         sandbox_cwd: &sandbox_policy_cwd,
         workspace_roots: std::slice::from_ref(&sandbox_policy_cwd),
-        sandbox_exe: None,
-        use_legacy_landlock: false,
-        windows_sandbox_type: SandboxType::None,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
         network_denial_cancellation_token: None,
         network_proxy: None,
     };

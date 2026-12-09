@@ -6,7 +6,9 @@ blade.
 
 **Mekugi is a fast, source-grounded workspace for Codex.** It keeps long
 sessions and multi-agent workflows lean, observable, and surgically reversible,
-with Codex in charge of execution, sandboxing and permissions.
+with Codex in charge of execution and approvals. OS-level sandboxing has been
+removed; auto-review (guardian), human approvals, and the shell guard remain the
+active guardrails.
 
 [Why Mekugi](#why-mekugi) · [Install](#install) · [Quick start](#quick-start) ·
 [Guides](#guides) · [Documentation](#documentation)
@@ -74,8 +76,8 @@ with Codex in charge of execution, sandboxing and permissions.
   family run unattended and pause at approvals or questions without timing out.
 - **Remote-write & `sudo` guards, even with `--yolo`.** Interactive sessions
   prompt before supported Git, GitHub, Mercurial, SVN, and Jujutsu remote
-  writes and `sudo` commands (requires unsandboxed execution; see
-  [Approvals and guards](docs/guide/approvals.md)).
+  writes and `sudo` commands, alongside auto-review and human approvals (OS-level
+  sandboxing has been removed; see [Approvals and guards](docs/guide/approvals.md)).
 - **Private secrets, never in model context.** Enter `sudo` passwords and GPG
   passphrases (including Git signing) in a dedicated masked dialog that stays
   completely out of model input and session history. New or modified Codex

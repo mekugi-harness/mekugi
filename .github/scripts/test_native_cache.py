@@ -273,7 +273,7 @@ class NativeCacheTest(unittest.TestCase):
         staged = self.root / "staged"
         staged.mkdir()
         archive = self.root / "native.tar.gz"
-        for name in ("mekugi-app-server", "codex-code-mode-host", "bwrap", "mekugi-models.json"):
+        for name in ("mekugi-app-server", "codex-code-mode-host", "mekugi-models.json"):
             (staged / name).write_bytes(b"fixture")
         # Missing or mismatched staging identity must be rejected.
         missing = subprocess.run(

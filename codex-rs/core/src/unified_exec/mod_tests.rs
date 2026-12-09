@@ -20,7 +20,7 @@ use codex_exec_server::ReadResponse;
 use codex_exec_server::StartedExecProcess;
 use codex_exec_server::WriteResponse;
 use codex_exec_server::WriteStatus;
-use codex_sandboxing::SandboxType;
+use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
@@ -115,7 +115,7 @@ async fn exec_command_with_tty(
                 process_id,
                 &request,
                 /*tool_ctx*/ None,
-                codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+                codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
                 /*network_policy_decider*/ None,
                 tty,
                 turn.initial_environments
@@ -301,7 +301,7 @@ async fn blocking_terminate_unified_process(
                     allow_terminate,
                     wake_tx,
                 }),
-                sandbox_type: Some(codex_sandboxing::SandboxType::None),
+                sandbox_type: None,
             },
             OutputDrainPolicy::WaitForOutputClosure,
         )
@@ -920,11 +920,6 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
             },
             &codex_protocol::models::PermissionProfile::read_only(),
             &cwd,
-            &[],
-            &Some(helper),
-            /*codex_self_exe*/ &None,
-            SandboxType::None,
-            /*use_legacy_landlock*/ false,
         )
         .await?
         .into_exec_request()
@@ -938,7 +933,7 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
             /*process_id*/ 1234,
             &request,
             /*tool_ctx*/ None,
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
             /*network_policy_decider*/ None,
             tty,
             &environment,
@@ -980,7 +975,7 @@ async fn unified_exec_uses_remote_exec_server_when_configured() -> anyhow::Resul
             /*process_id*/ 1234,
             &request,
             /*tool_ctx*/ None,
-            codex_sandboxing::WindowsSandboxProxySettingsMode::Reconcile,
+            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
             /*network_policy_decider*/ None,
             /*tty*/ true,
             remote_test_env.environment(),

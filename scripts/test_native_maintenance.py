@@ -101,15 +101,11 @@ class NativeMaintenanceTests(unittest.TestCase):
         workspace = tomllib.loads((ROOT / "codex-rs/Cargo.toml").read_text())[
             "workspace"
         ]
-        self.assertEqual(
-            workspace["default-members"], ["app-server", "code-mode-host", "bwrap"]
-        )
+        self.assertEqual(workspace["default-members"], ["app-server", "code-mode-host"])
         self.assertEqual(
             set(workspace["exclude"]),
             {
                 "otel-trace-websocket",
-                "utils/sandbox-summary",
-                "windows-sandbox-service",
             },
         )
         for removed in ("cli", "tui", "exec", "voice-host"):

@@ -35,7 +35,6 @@ use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::WarningEvent;
-use codex_sandboxing::record_network_sandbox_violation;
 use codex_tools::ToolName;
 use codex_utils_path_uri::Platform;
 use indexmap::IndexMap;
@@ -1187,7 +1186,7 @@ pub(crate) fn build_blocked_request_observer(
     Arc::new(move |blocked: BlockedRequest| {
         let network_approval = Arc::clone(&network_approval);
         async move {
-            record_network_sandbox_violation(&blocked);
+            let _ = &blocked;
             network_approval.record_blocked_request(blocked).await;
         }
     })

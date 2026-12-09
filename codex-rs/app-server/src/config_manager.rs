@@ -771,7 +771,6 @@ impl ConfigManager {
                     .map(|_| thread_config.bypass_hook_trust),
                 cwd: Some(cwd.to_path_buf()),
                 default_permissions: Some(permission_profile),
-                codex_linux_sandbox_exe: self.arg0_paths.codex_linux_sandbox_exe.clone(),
                 ..Default::default()
             },
             Some(cwd.to_path_buf()),
@@ -933,7 +932,6 @@ impl ConfigManager {
 
     fn apply_process_settings(&self, config: &mut Config) {
         config.codex_self_exe = self.arg0_paths.codex_self_exe.clone();
-        config.codex_linux_sandbox_exe = self.arg0_paths.codex_linux_sandbox_exe.clone();
         config.mcp_launch_cwds = Arc::clone(&self.mcp_launch_cwds);
     }
 

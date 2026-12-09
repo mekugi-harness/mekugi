@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -396,9 +395,6 @@ exec "$FAKE_PREV_GO" "$@"
 		_ = os.Remove(pathLog)
 		preStaged := t.TempDir()
 		binaries := []string{"mekugi-app-server", "codex-code-mode-host"}
-		if runtime.GOOS == "linux" {
-			binaries = append(binaries, "bwrap")
-		}
 		for _, name := range binaries {
 			p := filepath.Join(preStaged, name)
 			writeWorkspaceSource(t, p, "#!/bin/sh\n")
@@ -445,9 +441,6 @@ exec "$FAKE_PREV_GO" "$@"
 	t.Run("MEKUGI_NATIVE_RUNTIME_DIR fails when binary is not executable", func(t *testing.T) {
 		nonExec := t.TempDir()
 		binaries := []string{"mekugi-app-server", "codex-code-mode-host"}
-		if runtime.GOOS == "linux" {
-			binaries = append(binaries, "bwrap")
-		}
 		for _, name := range binaries {
 			writeWorkspaceSource(t, filepath.Join(nonExec, name), "#!/bin/sh\n")
 		}

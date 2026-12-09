@@ -25,9 +25,6 @@ use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
 use codex_features::Feature;
-use codex_sandboxing::SandboxManager;
-use codex_sandboxing::SandboxType;
-use codex_sandboxing::SandboxablePreference;
 use codex_shell_command::is_dangerous_command::DangerousCommandPlatform;
 use codex_shell_command::shell_detect::detect_shell_type;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -144,18 +141,8 @@ impl<'a> ParsedExecCommand<'a> {
         let cwd = workdir.resolve_cwd(turn_environment)?;
         let environment = turn_environment.environment();
 
-        // Remote executors enforce URI-native sandbox policy themselves. Only a host-local
-        // sandbox needs a native cwd for resolving paths nested in the permissions config.
-        let requires_host_native_cwd = !environment.is_remote()
-            && SandboxManager::new().select_initial(
-                turn_environment.permission_profile(),
-                SandboxablePreference::Auto,
-                codex_protocol::sandbox::effective_windows_sandbox_type(
-                    turn_environment.config().windows_sandbox_type,
-                    turn_environment.config().windows_sandbox_level,
-                ),
-                step.turn.network.is_some(),
-            ) != SandboxType::None;
+        let _ = (environment, step);
+        let requires_host_native_cwd = false;
         // `to_abs_path()` alone cannot identify foreign drive paths: `file:///C:/repo` is
         // representable as `/C:/repo` on POSIX. Require the inferred convention to match too.
         let cwd_uses_native_convention =

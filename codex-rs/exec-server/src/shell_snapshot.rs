@@ -22,7 +22,6 @@ use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
 use codex_protocol::shell_environment;
 use codex_protocol::shell_environment::CODEX_THREAD_ID_ENV_VAR;
 use codex_protocol::shell_environment::CODEX_TOOL_CALL_ID_ENV_VAR;
-use codex_sandboxing::WrappedSandboxCommand;
 use codex_shell_command::shell_detect::ShellType;
 use codex_shell_command::shell_snapshot::CapturedSnapshot;
 use codex_shell_command::shell_snapshot::SnapshotCaptureOptions;
@@ -38,6 +37,7 @@ use tokio::time::Instant;
 use crate::FileSystemSandboxContext;
 use crate::local_process::apply_exec_metadata;
 use crate::local_process::shell_environment_policy;
+use crate::process_sandbox::PreparedCommand;
 use crate::protocol::ExecEnvPolicy;
 use crate::protocol::ExecParams;
 use crate::protocol::ShellSnapshotRequest;
@@ -120,7 +120,7 @@ impl ShellSnapshotCache {
     pub(crate) async fn prepare(
         &self,
         params: &ExecParams,
-        prepared: &mut WrappedSandboxCommand,
+        prepared: &mut PreparedCommand,
         proxy: Option<&NetworkProxy>,
         telemetry: &ExecServerTelemetry,
         purpose: CapturePurpose,
@@ -135,7 +135,6 @@ impl ShellSnapshotCache {
         {
             return Ok(None);
         }
-        let sandbox = prepared.backend();
         if !prepared.supports_shell_snapshot(&params.argv) {
             return Ok(None);
         }
@@ -240,7 +239,7 @@ impl ShellSnapshotCache {
                     ("purpose", purpose),
                     ("attempt", &attempt),
                     ("shell", request.shell.name.as_str()),
-                    ("sandbox", sandbox.as_metric_tag()),
+                    ("sandbox", "none"),
                 ],
             );
             result
@@ -406,7 +405,7 @@ impl ShellSnapshotCache {
 )]
 async fn capture_snapshot(
     params: &ExecParams,
-    prepared: &WrappedSandboxCommand,
+    prepared: &PreparedCommand,
     shell_type: ShellType,
     proxy: Option<&NetworkProxy>,
     credential_brokers: &RemoteCredentialBrokerCache,

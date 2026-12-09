@@ -46,9 +46,6 @@ esac
 
 tar -xzf "$mekugi_archive"
 set -- mekugi mekugi-app-server codex-code-mode-host
-case "$mekugi_platform" in
-  linux_*) set -- "$@" bwrap ;;
-esac
 for mekugi_file in "$@" mekugi-models.json; do
   if [ ! -f "$mekugi_file" ]; then
     printf 'Incomplete release: %s is missing %s\n' \

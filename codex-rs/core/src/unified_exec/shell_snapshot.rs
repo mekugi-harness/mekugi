@@ -2,14 +2,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use codex_exec_server::ExecParams;
-use codex_exec_server::FileSystemSandboxContext;
 use codex_exec_server::ShellInfo;
 use codex_exec_server::ShellSnapshotRequest;
 use codex_features::Feature;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::sandbox::SandboxOverride;
-use codex_sandboxing::SandboxManager;
-use codex_sandboxing::SandboxablePreference;
 use codex_tools::ToolName;
 use tokio_util::task::AbortOnDropHandle;
 use uuid::Uuid;
@@ -25,7 +21,6 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::shell::ShellType;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
-use crate::tools::sandboxing::executor_windows_sandbox_selection;
 
 impl Session {
     pub(crate) fn prewarm_shell_snapshots(
@@ -79,30 +74,7 @@ impl Session {
                 ) {
                     continue;
                 }
-                let sandbox = SandboxManager::new()
-                    .should_sandbox(
-                        environment.permission_profile(),
-                        SandboxablePreference::Auto,
-                        /*has_managed_network_requirements*/ false,
-                    )
-                    .then(|| FileSystemSandboxContext {
-                        runtime_socket: None,
-                        sandbox_override: SandboxOverride::NoOverride,
-                        permissions: environment.permission_profile().clone(),
-                        cwd: environment.cwd().clone(),
-                        workspace_roots: environment.workspace_roots().to_vec(),
-                        user_home_dir: None,
-                        temporary_directories: None,
-                        windows_sandbox_selection: executor_windows_sandbox_selection(
-                            environment.config().windows_sandbox_type,
-                            environment.config().windows_sandbox_level,
-                            environment.cwd(),
-                        ),
-                        windows_sandbox_proxy_settings_mode: Some(
-                            session.windows_sandbox_proxy_settings_mode,
-                        ),
-                        use_legacy_landlock: environment.config().use_legacy_landlock,
-                    });
+                let sandbox = None;
                 let mut env = apply_unified_exec_env(HashMap::new());
                 env.insert(
                     CODEX_THREAD_ID_ENV_VAR.to_string(),

@@ -2,11 +2,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use codex_exec_server_protocol::JSONRPCErrorError;
-use codex_sandboxing::SandboxCommand;
-use codex_sandboxing::SandboxExecRequest;
-use codex_sandboxing::SandboxExecutables;
-use codex_sandboxing::SandboxManager;
-use codex_sandboxing::SandboxTransformRequest;
 use codex_utils_path_uri::PathUri;
 use codex_utils_pty::Child;
 use codex_utils_pty::ChildStdin;
@@ -25,6 +20,7 @@ use crate::fs_helper::CODEX_FS_HELPER_ARG1;
 use crate::fs_helper::FsHelperPayload;
 use crate::fs_helper::FsHelperRequest;
 use crate::fs_helper::FsHelperResponse;
+use crate::process_sandbox::PreparedCommand;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_request;
 
@@ -60,63 +56,22 @@ impl FileSystemSandboxRunner {
     pub(crate) async fn prepare_command(
         &self,
         sandbox: &FileSystemSandboxContext,
-    ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
-        let command = self.sandbox_command(sandbox)?;
-        crate::run_integrity_checks((&command).into()).await;
-        Ok(command)
+    ) -> Result<PreparedCommand, JSONRPCErrorError> {
+        self.helper_command(sandbox)
     }
 
     pub(crate) async fn prepare_agent_command(
         &self,
         sandbox: &FileSystemSandboxContext,
-    ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
-        if sandbox.should_read_from_sandbox() || sandbox.should_write_into_sandbox() {
-            return self.prepare_command(sandbox).await;
-        }
-        let command = self.command_for_selection(
-            sandbox,
-            SandboxManager::new(),
-            (
-                codex_sandboxing::SandboxSelection::Explicit(codex_sandboxing::SandboxType::None),
-                codex_protocol::config_types::WindowsSandboxLevel::Disabled,
-            ),
-        )?;
-        crate::run_integrity_checks((&command).into()).await;
-        Ok(command)
+    ) -> Result<PreparedCommand, JSONRPCErrorError> {
+        self.helper_command(sandbox)
     }
 
-    #[tracing::instrument(
-        name = "fs.sandbox_prepare",
-        skip_all,
-        fields(permission_entries = tracing::field::Empty)
-    )]
-    fn sandbox_command(
+    fn helper_command(
         &self,
         sandbox: &FileSystemSandboxContext,
-    ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
-        self.command_for_selection(
-            sandbox,
-            SandboxManager::for_file_system_helpers(),
-            crate::sandbox_selection::sandbox_selection(sandbox),
-        )
-    }
-
-    fn command_for_selection(
-        &self,
-        sandbox: &FileSystemSandboxContext,
-        sandbox_manager: SandboxManager,
-        (selection, windows_sandbox_level): (
-            codex_sandboxing::SandboxSelection,
-            codex_protocol::config_types::WindowsSandboxLevel,
-        ),
-    ) -> Result<SandboxExecRequest, JSONRPCErrorError> {
+    ) -> Result<PreparedCommand, JSONRPCErrorError> {
         let helper = &self.runtime_paths.codex_self_exe;
-        let sandbox_manager = sandbox_manager
-            .with_linux_sandbox_pid_namespace(self.runtime_paths.linux_sandbox_pid_namespace);
-        #[cfg(target_os = "macos")]
-        let sandbox_manager = sandbox_manager.with_allowed_symlinked_codex_home(
-            self.runtime_paths.allowed_symlinked_codex_home.clone(),
-        );
         // Requests use absolute paths. Start at the filesystem root even if the policy cwd was
         // removed, retaining its drive or share on Windows and handling opaque native paths.
         let helper_cwd = sandbox
@@ -126,43 +81,16 @@ impl FileSystemSandboxRunner {
             .ancestors()
             .last()
             .ok_or_else(|| invalid_request("filesystem sandbox cwd has no root".to_string()))?;
-        let command = SandboxCommand {
-            program: helper.as_os_str().to_owned(),
-            args: vec![CODEX_FS_HELPER_ARG1.to_string()],
-            cwd: PathUri::from_abs_path(&helper_cwd),
-            env: self.helper_env.clone(),
-            managed_network: None,
-            additional_permissions: None,
-        };
-        let mut request = sandbox_manager
-            .transform(SandboxTransformRequest {
-                command,
-                permissions: &sandbox.permissions,
-                workspace_roots: Some(&sandbox.workspace_roots),
-                selection,
-                network: Default::default(),
-                sandbox_policy_cwd: &sandbox.cwd,
-                executables: SandboxExecutables::Executor {
-                    codex: helper,
-                    linux_sandbox: self.runtime_paths.codex_linux_sandbox_exe.as_ref(),
-                    arg0: None,
-                },
-                use_legacy_landlock: sandbox.use_legacy_landlock,
-                windows_sandbox_level,
-            })
-            .map_err(|err| match err {
-                codex_sandboxing::SandboxTransformError::SandboxUnavailable => invalid_request(
-                    "filesystem sandbox cannot be enforced on this executor".to_string(),
-                ),
-                codex_sandboxing::SandboxTransformError::InvalidPolicy(err) => {
-                    invalid_request(err.to_string())
-                }
-                err => invalid_request(format!("failed to prepare fs sandbox: {err}")),
-            })?
-            .into_command_request()
-            .map_err(io_error)?;
-        request.sandbox_override = sandbox.sandbox_override;
-        Ok(request)
+        PreparedCommand::native(
+            vec![
+                helper.as_path().to_string_lossy().into_owned(),
+                CODEX_FS_HELPER_ARG1.to_string(),
+            ],
+            PathUri::from_abs_path(&helper_cwd),
+            self.helper_env.clone(),
+            None,
+        )
+        .map_err(io_error)
     }
 }
 
@@ -196,7 +124,7 @@ fn helper_env_key_is_allowed(key: &str) -> bool {
 
 #[tracing::instrument(name = "fs.sandbox_execute", skip_all)]
 pub(crate) async fn run_command(
-    command: SandboxExecRequest,
+    command: PreparedCommand,
     request_json: Vec<u8>,
 ) -> Result<FsHelperPayload, JSONRPCErrorError> {
     let mut child = spawn_command(command, ChildStdin::Piped)?;
@@ -323,7 +251,7 @@ pub(crate) async fn wait_for_helper_output(
 }
 
 pub(crate) fn spawn_command(
-    request: SandboxExecRequest,
+    request: PreparedCommand,
     stdin: ChildStdin,
 ) -> Result<Child, JSONRPCErrorError> {
     let Some((program, args)) = request.program_and_args() else {
@@ -359,10 +287,6 @@ fn json_error(err: serde_json::Error) -> JSONRPCErrorError {
         "failed to encode or decode fs sandbox helper message: {err}"
     ))
 }
-
-#[cfg(test)]
-#[path = "fs_sandbox_windows_tests.rs"]
-mod windows_tests;
 
 #[cfg(test)]
 mod tests {

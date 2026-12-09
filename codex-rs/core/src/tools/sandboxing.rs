@@ -5,6 +5,8 @@
 //! and helpers (`Sandboxable`, `ToolRuntime`, `SandboxAttempt`, etc.).
 
 use crate::sandboxing::ExecOptions;
+use crate::sandboxing::SandboxCommand;
+use crate::sandboxing::SandboxExecRequest;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
@@ -12,7 +14,7 @@ use crate::session::turn_context::TurnEnvironment;
 use crate::state::SessionServices;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::network_approval::NetworkApprovalSpec;
-use codex_file_system::FileSystemSandboxContext;
+use crate::tools::policy_transforms::effective_permission_profile;
 use codex_file_system::WindowsSandboxSelection;
 use codex_network_proxy::ManagedNetworkSandboxContext;
 use codex_network_proxy::NetworkProxy;
@@ -26,16 +28,7 @@ use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ReviewDecision;
 pub(crate) use codex_protocol::sandbox::SandboxOverride;
-use codex_sandboxing::SandboxCommand;
-use codex_sandboxing::SandboxExecRequest;
-use codex_sandboxing::SandboxExecutables;
-use codex_sandboxing::SandboxManager;
-use codex_sandboxing::SandboxNetwork;
-use codex_sandboxing::SandboxSelection;
-use codex_sandboxing::SandboxTransformRequest;
-use codex_sandboxing::SandboxType;
-use codex_sandboxing::SandboxablePreference;
-use codex_sandboxing::policy_transforms::effective_permission_profile;
+use codex_protocol::sandbox::SandboxType;
 use codex_tools::ToolName;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
@@ -44,6 +37,14 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SandboxablePreference {
+    Auto,
+    Require,
+    Forbid,
+}
 
 #[derive(Clone, Default, Debug)]
 pub(crate) struct ApprovalStore {
@@ -227,21 +228,6 @@ pub(crate) fn default_exec_approval_requirement(
     }
 }
 
-pub(crate) fn ensure_native_sandbox(
-    sandbox_override: SandboxOverride,
-    sandbox: SandboxType,
-) -> Result<(), ToolError> {
-    if sandbox_override == SandboxOverride::EscalatedSandboxWithRestrictions
-        && sandbox == SandboxType::None
-    {
-        return Err(ToolError::Rejected(
-            "command escalation with denied reads requires an available filesystem sandbox"
-                .to_string(),
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) fn sandbox_override_for_first_attempt(
     sandbox_permissions: SandboxPermissions,
     exec_approval_requirement: &ExecApprovalRequirement,
@@ -351,6 +337,7 @@ pub(crate) trait Approvable<Req> {
 }
 
 pub(crate) trait Sandboxable {
+    #[allow(dead_code)]
     fn sandbox_preference(&self) -> SandboxablePreference;
     fn escalate_on_failure(&self) -> bool {
         true
@@ -396,22 +383,14 @@ pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> + Sandboxable {
 
 pub(crate) struct SandboxAttempt<'a> {
     pub sandbox_override: SandboxOverride,
-    pub(crate) local_selection: SandboxSelection,
     /// Whether this attempt requests a sandbox, after applying any approved bypass.
     pub sandbox_requested: bool,
     pub permissions: &'a codex_protocol::models::PermissionProfile,
     /// Canonical permissions before this host materializes workspace roots.
     pub exec_server_permissions: &'a codex_protocol::models::PermissionProfile,
     pub enforce_managed_network: bool,
-    pub(crate) manager: &'a SandboxManager,
     pub(crate) sandbox_cwd: &'a PathUri,
     pub(crate) workspace_roots: &'a [PathUri],
-    pub sandbox_exe: Option<&'a std::path::PathBuf>,
-    // TODO(anp): Reconcile these attempt settings with TurnEnvironment::sandbox_context
-    // so process execution and patch writes honor the selected environment's backend.
-    pub use_legacy_landlock: bool,
-    pub windows_sandbox_type: SandboxType,
-    pub windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel,
     pub network_denial_cancellation_token: Option<CancellationToken>,
     pub(crate) network_proxy: Option<&'a NetworkProxy>,
 }
@@ -460,15 +439,9 @@ pub(crate) fn configured_windows_sandbox_selection(
 }
 
 impl<'a> SandboxAttempt<'a> {
-    /// Whether this attempt bypasses sandboxing required by its ambient policy.
-    /// Use the requested policy, not the controller's wrapper, for remote executors.
+    /// OS-level sandboxing has been removed; commands execute directly after approval.
     pub(crate) fn is_escalated(&self) -> bool {
-        !self.sandbox_requested
-            && self.manager.should_sandbox(
-                self.permissions,
-                SandboxablePreference::Auto,
-                self.enforce_managed_network,
-            )
+        false
     }
 
     pub(crate) fn network_proxy<'b>(
@@ -489,28 +462,36 @@ impl<'a> SandboxAttempt<'a> {
         options: ExecOptions,
         network: Option<&NetworkProxy>,
         environment_id: Option<&str>,
-        runtime_socket: Option<&PathUri>,
+        _runtime_socket: Option<&PathUri>,
     ) -> Result<crate::sandboxing::ExecRequest, CodexErr> {
-        crate::sandboxing::ExecRequest::prepare_local_sandbox(
-            self.manager,
-            SandboxTransformRequest {
-                command,
-                permissions: self.permissions,
-                workspace_roots: Some(self.workspace_roots),
-                selection: self.local_selection,
-                network: SandboxNetwork::new(self.enforce_managed_network, network, environment_id)
-                    .with_runtime_socket(runtime_socket),
-                sandbox_policy_cwd: self.sandbox_cwd,
-                executables: SandboxExecutables::Launcher(
-                    self.sandbox_exe.map(std::path::PathBuf::as_path),
-                ),
-                use_legacy_landlock: self.use_legacy_landlock,
-                windows_sandbox_level: self.windows_sandbox_level,
+        let mut argv = Vec::with_capacity(1 + command.args.len());
+        argv.push(command.program.to_string_lossy().into_owned());
+        argv.extend(command.args);
+        let mut env = command.env;
+        if self.enforce_managed_network
+            && let Some(proxy) = network
+        {
+            let prepared = proxy
+                .prepare_for_optional_environment(env, environment_id)
+                .map_err(|err| CodexErr::Io(std::io::Error::other(err.to_string())))?;
+            env = prepared.env;
+        }
+        let permission_profile =
+            effective_permission_profile(self.permissions, command.additional_permissions.as_ref());
+        Ok(crate::sandboxing::ExecRequest::from_sandbox_exec_request(
+            SandboxExecRequest {
+                command: argv,
+                cwd: command.cwd,
+                env,
+                network: network.cloned(),
+                network_environment_id: environment_id.map(str::to_owned),
+                sandbox_policy_cwd: self.sandbox_cwd.clone(),
+                permission_profile,
+                arg0: None,
+                sandbox_override: self.sandbox_override,
             },
             options,
-            self.sandbox_override,
-        )
-        .await
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -527,50 +508,24 @@ impl<'a> SandboxAttempt<'a> {
         let exec_server_permissions =
             effective_permission_profile(self.exec_server_permissions, additional_permissions);
         let request = SandboxExecRequest {
-            native_program: None,
             command: argv,
             cwd,
             env,
             network: None,
             network_environment_id: None,
-            sandbox: SandboxType::None,
             sandbox_override: self.sandbox_override,
             sandbox_policy_cwd: self.sandbox_cwd.clone(),
-            windows_sandbox_level: self.windows_sandbox_level,
-            permission_profile: exec_server_permissions.clone(),
+            permission_profile: exec_server_permissions,
             arg0: None,
         };
         let mut exec_request =
-            crate::sandboxing::ExecRequest::from_sandbox_exec_request(request, options, &[])
-                .await?;
+            crate::sandboxing::ExecRequest::from_sandbox_exec_request(request, options);
         exec_request.exec_server_managed_network = managed_network;
-        // A controller-only proxy may be disabled on the executor. With no launch config,
-        // a sandboxed attempt can still require managed networking.
         let proxy_disabled = network_proxy_launch
             .as_ref()
             .is_some_and(|launch| !launch.proxy.enabled);
         if !proxy_disabled {
             exec_request.exec_server_network_proxy = network_proxy_launch;
-        }
-        if self.sandbox_requested {
-            exec_request.exec_server_enforce_managed_network =
-                self.enforce_managed_network && !proxy_disabled;
-            exec_request.exec_server_sandbox = Some(FileSystemSandboxContext {
-                runtime_socket: None,
-                permissions: exec_server_permissions,
-                sandbox_override: self.sandbox_override,
-                cwd: exec_request.sandbox_policy_cwd().clone(),
-                workspace_roots: self.workspace_roots.to_vec(),
-                user_home_dir: None,
-                temporary_directories: None,
-                windows_sandbox_selection: executor_windows_sandbox_selection(
-                    self.windows_sandbox_type,
-                    self.windows_sandbox_level,
-                    self.sandbox_cwd,
-                ),
-                windows_sandbox_proxy_settings_mode: None,
-                use_legacy_landlock: self.use_legacy_landlock,
-            });
         }
         Ok(exec_request)
     }

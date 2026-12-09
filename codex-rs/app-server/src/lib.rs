@@ -529,8 +529,6 @@ pub async fn run_main_with_transport_options(
         }
         None => None,
     };
-    #[cfg(target_os = "windows")]
-    let _registered_core = codex_windows_sandbox::registered_core_requested();
     let managed_daemon = matches!(&transport, AppServerTransport::UnixSocket { .. })
         && runtime_options.managed_daemon;
     #[cfg(unix)]
@@ -555,10 +553,8 @@ pub async fn run_main_with_transport_options(
     })?;
     let codex_home = find_codex_home()?;
     let startup_cwd = std::env::current_dir().ok();
-    let local_runtime_paths = ExecServerRuntimeOptions::from_optional_paths(
-        arg0_paths.codex_self_exe.clone(),
-        arg0_paths.codex_linux_sandbox_exe.clone(),
-    )?;
+    let local_runtime_paths =
+        ExecServerRuntimeOptions::from_optional_paths(arg0_paths.codex_self_exe.clone())?;
     let ignore_user_config = loader_overrides.ignore_user_config;
     let config_manager = ConfigManager::new(
         codex_home.to_path_buf(),
@@ -692,18 +688,6 @@ pub async fn run_main_with_transport_options(
             range: None,
         });
     }
-    if let Some(warning) = codex_core::config::system_bwrap_warning(
-        &config.permissions.effective_permission_profile(),
-        &config.cwd,
-    ) {
-        config_warnings.push(ConfigWarningNotification {
-            summary: warning,
-            details: None,
-            path: None,
-            range: None,
-        });
-    }
-
     let runtime_auth_slot = config
         .features
         .enabled(Feature::RuntimeAgentInstances)
