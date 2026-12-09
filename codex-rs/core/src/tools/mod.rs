@@ -31,7 +31,6 @@ pub(crate) use approvals::ApprovalContext;
 pub(crate) use approvals::ApprovalResolution;
 pub(crate) use approvals::ApprovalResolutionSource;
 use codex_protocol::exec_output::ExecToolCallOutput;
-use codex_protocol::openai_models::ToolMode;
 use codex_tools::ToolName;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::formatted_truncate_text;
@@ -60,8 +59,6 @@ pub(crate) fn flat_tool_name(tool_name: &ToolName) -> Cow<'_, str> {
         None => Cow::Borrowed(tool_name.name.as_str()),
     }
 }
-
-pub(crate) const TOOL_MODE: ToolMode = ToolMode::CodeModeOnly;
 
 pub fn format_exec_output_str(
     exec_output: &ExecToolCallOutput,

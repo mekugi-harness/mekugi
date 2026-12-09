@@ -20,7 +20,6 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::models::SearchToolCallParams;
 #[cfg(test)]
 use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ToolMode;
 use codex_tools::DiscoverableTool;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::ToolName;
@@ -87,7 +86,6 @@ pub(crate) fn tool_log_payload<'a>(
 pub struct ToolRouter {
     registry: ToolRegistry,
     model_visible_specs: Arc<[ToolSpec]>,
-    tool_mode: ToolMode,
     code_mode_tool_names: BTreeMap<String, ToolName>,
     exec_definitions: Option<Arc<Vec<codex_code_mode::ExecDefinition>>>,
     tool_namespaces_info: Option<TurnToolNamespacesInfo>,
@@ -128,7 +126,6 @@ impl ToolRouter {
     pub(crate) fn from_parts(
         registry: ToolRegistry,
         model_visible_specs: Vec<ToolSpec>,
-        tool_mode: ToolMode,
         code_mode_tool_names: BTreeMap<String, ToolName>,
         exec_definitions: Option<Arc<Vec<codex_code_mode::ExecDefinition>>>,
         tool_namespaces_info: Option<TurnToolNamespacesInfo>,
@@ -137,7 +134,6 @@ impl ToolRouter {
         let mut router = Self {
             registry,
             model_visible_specs: model_visible_specs.into(),
-            tool_mode,
             code_mode_tool_names,
             exec_definitions,
             tool_namespaces_info,
@@ -156,15 +152,6 @@ impl ToolRouter {
 
     pub(crate) fn exec_definitions(&self) -> Option<Arc<Vec<codex_code_mode::ExecDefinition>>> {
         self.exec_definitions.clone()
-    }
-
-    pub(crate) fn tool_mode(&self) -> ToolMode {
-        self.tool_mode
-    }
-
-    /// Code Mode still needs its dispatcher when the nested tool set is empty.
-    pub(crate) fn requires_code_mode_worker(&self) -> bool {
-        matches!(self.tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
     }
 
     /// The normalized nested identities chosen after exclusions and collisions.

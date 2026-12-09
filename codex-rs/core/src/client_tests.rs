@@ -586,7 +586,7 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
             native_call: None,
         };
         let (mut recorded, permit) = recorder
-            .prepare_direct_call(&call, &ToolCallSource::Direct, &step)
+            .prepare_direct_call(&call, &ToolCallSource::Direct)
             .expect("direct observation slot");
         recorded.set_tool_result_metadata(ToolResultMetadata::new(&resource_metadata));
         let mut item = ResponseItem::from(ResponseInputItem::FunctionCallOutput {

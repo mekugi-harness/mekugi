@@ -2,7 +2,6 @@ use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::image_preparation::unified_image_budget_enabled;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
-use crate::tools::TOOL_MODE;
 use crate::tools::code_mode::execute_spec::create_code_mode_tool;
 use crate::tools::handlers::CodeModeExecuteHandler;
 use crate::tools::handlers::CodeModeWaitHandler;
@@ -63,7 +62,6 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ConfigShellToolType;
 use codex_protocol::openai_models::InputModality;
 use codex_protocol::openai_models::ModelInfo;
-use codex_protocol::openai_models::ToolMode;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_tools::IndirectNamespacePrefixes;
 use codex_tools::ResponsesApiNamespaceTool;
@@ -241,7 +239,7 @@ fn apply_mcp_tool_exposure_policy(
 
         exposures = if model_info.supports_search_tool
             && exposures.contains(ToolExposures::DEFERRED)
-            && (TOOL_MODE != ToolMode::CodeModeOnly || exposures.contains(ToolExposures::CODE_MODE))
+            && exposures.contains(ToolExposures::CODE_MODE)
         {
             exposures.difference(ToolExposures::DIRECT)
         } else {
@@ -356,16 +354,12 @@ pub(crate) fn finalize_tool_router(
     hosted_specs.retain(|spec| registry.tool_policy.allows(&ToolName::plain(spec.name())));
     apply_direct_model_only_namespace_overrides(turn_context, &mut registry);
     enforce_strict_3p_tools(turn_context, &mut registry);
-    let tool_mode = TOOL_MODE;
-    let code_mode_enabled = matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly);
-    if code_mode_enabled {
-        for tool_name in [
-            ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME),
-            ToolName::plain(codex_code_mode::WAIT_TOOL_NAME),
-        ] {
-            if registry.remove(&tool_name).is_some() {
-                registry.record_collision(tool_name);
-            }
+    for tool_name in [
+        ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME),
+        ToolName::plain(codex_code_mode::WAIT_TOOL_NAME),
+    ] {
+        if registry.remove(&tool_name).is_some() {
+            registry.record_collision(tool_name);
         }
     }
     let tool_search_name = ToolName::plain(TOOL_SEARCH_TOOL_NAME);
@@ -515,7 +509,6 @@ pub(crate) fn finalize_tool_router(
     Ok(ToolRouter::from_parts(
         registry,
         model_visible_specs,
-        tool_mode,
         code_mode_tool_names,
         exec_definitions,
         tool_namespaces_info,
@@ -630,9 +623,7 @@ fn spec_for_model_request(
     code_mode_tool_names: &BTreeMap<String, ToolName>,
     spec: ToolSpec,
 ) -> ToolSpec {
-    let tool_mode = TOOL_MODE;
-    if matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
-        && exposure.is_available_in_code_mode()
+    if exposure.is_available_in_code_mode()
         && !is_excluded_from_code_mode(turn_context, tool_name)
         && codex_code_mode::is_code_mode_nested_tool(spec.name())
         && code_mode_tool_names
@@ -798,9 +789,7 @@ fn agent_type_description(
 }
 
 fn is_hidden_by_code_mode_only(tool_name: &ToolName, exposure: ToolExposure) -> bool {
-    let tool_mode = TOOL_MODE;
-    tool_mode == ToolMode::CodeModeOnly
-        && exposure.is_available_in_code_mode()
+    exposure.is_available_in_code_mode()
         && codex_code_mode::is_code_mode_nested_tool(&codex_tools::code_mode_name_for_tool_name(
             tool_name,
         ))
@@ -826,11 +815,9 @@ fn code_mode_tools<'a>(
     turn_context: &'a TurnContext,
     registry: &'a ToolRegistry,
 ) -> impl Iterator<Item = (String, Arc<ToolSpec>, &'a RegisteredTool)> {
-    let tool_mode = TOOL_MODE;
-    let enabled = matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
-        && registry
-            .tool_policy
-            .allows(&ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME));
+    let enabled = registry
+        .tool_policy
+        .allows(&ToolName::plain(codex_code_mode::PUBLIC_TOOL_NAME));
     let mut seen = HashSet::new();
     registry.entries().filter_map(move |tool| {
         if !enabled || !tool.exposure.is_available_in_code_mode() {
@@ -891,11 +878,6 @@ fn register_code_mode_executors(
     BTreeMap<String, ToolName>,
     Option<Arc<Vec<codex_code_mode::ExecDefinition>>>,
 ) {
-    let tool_mode = TOOL_MODE;
-    if !matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly) {
-        return (BTreeMap::new(), None);
-    }
-
     let mut code_mode_tool_names = BTreeMap::new();
     let mut code_mode_nested_tool_specs = Vec::new();
     let mut exec_prompt_tool_specs = Vec::new();
@@ -946,9 +928,7 @@ fn register_code_mode_executors(
         code_mode_input_schema_max_bytes,
     );
     let model_messages = ResolvedModelMessages::from_model(model_info);
-    if tool_mode == ToolMode::CodeModeOnly {
-        indirect_prefixes.apply_exec_prompt(&mut enabled_tools, &mut namespace_descriptions);
-    }
+    indirect_prefixes.apply_exec_prompt(&mut enabled_tools, &mut namespace_descriptions);
     enabled_tools
         .sort_by(|left, right| compare_code_mode_tools(left, right, &namespace_descriptions));
     let image_detail_visibility =
@@ -960,15 +940,14 @@ fn register_code_mode_executors(
     let features = &turn_context.config.features;
     let incremental_exec_enabled = model_info.use_responses_lite
         && features.enabled(Feature::IncrementalTools)
-        && features.enabled(Feature::IncrementalExecTools)
-        && tool_mode == ToolMode::CodeModeOnly;
+        && features.enabled(Feature::IncrementalExecTools);
     let (exec_description, exec_definitions) =
         codex_code_mode::build_exec_tool_description_and_definitions(
             &enabled_tools,
             &deferred_tools,
             &namespace_descriptions,
             turn_context.config.code_mode.default_exec_yield_time_ms,
-            tool_mode == ToolMode::CodeModeOnly,
+            /*code_mode_only*/ true,
             image_detail_visibility,
             deferred_tool_discovery,
             incremental_exec_enabled,
@@ -1190,23 +1169,21 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
 
 #[instrument(level = "trace", skip_all)]
 fn add_mcp_resource_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
-    if context.mcp.has_servers() || TOOL_MODE == ToolMode::CodeModeOnly {
-        let messages = ResolvedModelMessages::from_model(context.model_info).mcp_resources();
-        let include_environment_id = context.mcp.config().mcp_server_catalog.exposure()
-            == codex_mcp::McpServerExposure::EnvironmentQualified;
-        registry.add(ListMcpResourcesHandler::new(
-            messages.and_then(|messages| messages.list_mcp_resources.as_ref()),
-            include_environment_id,
-        ));
-        registry.add(ListMcpResourceTemplatesHandler::new(
-            messages.and_then(|messages| messages.list_mcp_resource_templates.as_ref()),
-            include_environment_id,
-        ));
-        registry.add(ReadMcpResourceHandler::new(
-            messages.and_then(|messages| messages.read_mcp_resource.as_ref()),
-            include_environment_id,
-        ));
-    }
+    let messages = ResolvedModelMessages::from_model(context.model_info).mcp_resources();
+    let include_environment_id = context.mcp.config().mcp_server_catalog.exposure()
+        == codex_mcp::McpServerExposure::EnvironmentQualified;
+    registry.add(ListMcpResourcesHandler::new(
+        messages.and_then(|messages| messages.list_mcp_resources.as_ref()),
+        include_environment_id,
+    ));
+    registry.add(ListMcpResourceTemplatesHandler::new(
+        messages.and_then(|messages| messages.list_mcp_resource_templates.as_ref()),
+        include_environment_id,
+    ));
+    registry.add(ReadMcpResourceHandler::new(
+        messages.and_then(|messages| messages.read_mcp_resource.as_ref()),
+        include_environment_id,
+    ));
 }
 
 #[instrument(level = "trace", skip_all)]
@@ -1344,15 +1321,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
         let model_messages = ResolvedModelMessages::from_model(context.model_info);
         let spawn_agent_description =
             model_messages.multi_agent_tool_description_override("spawn_agent");
-        let tools_in_code_mode = context
-            .model_info
-            .multi_agent_tools_in_code_mode
-            .unwrap_or(!turn_context.config.multi_agent_v2.non_code_mode_only);
-        let exposure = if tools_in_code_mode {
-            ToolExposure::Direct
-        } else {
-            ToolExposure::DirectModelOnly
-        };
+        let exposure = ToolExposure::Direct;
         let tool_namespace = turn_context.config.multi_agent_v2.tool_namespace.as_deref();
         let native_review = if turn_context
             .config

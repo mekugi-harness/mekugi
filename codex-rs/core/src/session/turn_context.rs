@@ -1325,10 +1325,7 @@ impl Session {
         }
 
         if !tc.code_mode_available
-            && let Some(message) = self
-                .services
-                .code_mode_service
-                .take_unavailable_warning(crate::tools::TOOL_MODE)
+            && let Some(message) = self.services.code_mode_service.take_unavailable_warning()
         {
             self.send_event(tc, EventMsg::Warning(WarningEvent { message }))
                 .await;

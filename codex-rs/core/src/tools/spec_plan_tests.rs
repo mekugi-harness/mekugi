@@ -81,8 +81,6 @@ struct ToolPlanProbe {
     exposures: BTreeMap<String, ToolExposure>,
     tool_namespaces_info: Option<TurnToolNamespacesInfo>,
     code_mode_tool_names: BTreeMap<String, ToolName>,
-    tool_mode: ToolMode,
-    requires_code_mode_worker: bool,
     has_terminal_controls: bool,
     can_manage_children: bool,
 }
@@ -136,8 +134,6 @@ impl ToolPlanProbe {
             exposures,
             tool_namespaces_info: router.tool_namespaces_info().cloned(),
             code_mode_tool_names: router.code_mode_tool_names().clone(),
-            tool_mode: router.tool_mode(),
-            requires_code_mode_worker: router.requires_code_mode_worker(),
             has_terminal_controls: router.has_terminal_controls(),
             can_manage_children: router.can_manage_children(),
         }
@@ -1421,67 +1417,53 @@ async fn mcp_and_tool_search_follow_direct_and_deferred_tool_exposure() {
 
 #[tokio::test]
 async fn code_mode_tool_search_requires_experiment_and_model_capability() {
-    for tool_mode in [ToolMode::Direct, ToolMode::CodeMode, ToolMode::CodeModeOnly] {
-        for experiment_enabled in [false, true] {
-            for supports_search_tool in [false, true] {
-                let plan = probe_with(
-                    |turn| {
-                        set_feature(turn, Feature::Collab, /*enabled*/ false);
-                        set_feature(turn, Feature::CodeModeToolSearch, experiment_enabled);
-                        set_feature(turn, Feature::CodeMode, tool_mode != ToolMode::Direct);
-                        set_feature(
-                            turn,
-                            Feature::CodeModeOnly,
-                            tool_mode == ToolMode::CodeModeOnly,
-                        );
-                        update_turn_settings_for_test(turn, |settings| {
-                            Arc::make_mut(&mut settings.model_info).supports_search_tool =
-                                supports_search_tool;
-                        });
-                    },
-                    ToolPlanInputs {
-                        tool_runtimes: vec![mcp_runtime(
-                            "searchable",
-                            "mcp__searchable",
-                            "lookup",
-                            ToolExposure::Deferred,
-                        )],
-                        ..ToolPlanInputs::default()
-                    },
-                )
-                .await;
+    for experiment_enabled in [false, true] {
+        for supports_search_tool in [false, true] {
+            let plan = probe_with(
+                |turn| {
+                    set_feature(turn, Feature::Collab, /*enabled*/ false);
+                    set_feature(turn, Feature::CodeModeToolSearch, experiment_enabled);
+                    update_turn_settings_for_test(turn, |settings| {
+                        Arc::make_mut(&mut settings.model_info).supports_search_tool =
+                            supports_search_tool;
+                    });
+                },
+                ToolPlanInputs {
+                    tool_runtimes: vec![mcp_runtime(
+                        "searchable",
+                        "mcp__searchable",
+                        "lookup",
+                        ToolExposure::Deferred,
+                    )],
+                    ..ToolPlanInputs::default()
+                },
+            )
+            .await;
 
-                let nested_search_enabled =
-                    experiment_enabled && supports_search_tool && tool_mode != ToolMode::Direct;
-                assert_eq!(
-                    (
-                        plan.tool_mode,
-                        plan.registered_names
-                            .iter()
-                            .any(|name| name == "tool_search"),
-                        plan.visible_names.iter().any(|name| name == "tool_search"),
-                        plan.code_mode_tool_names.get("tool_search").cloned(),
-                    ),
-                    (
-                        tool_mode,
-                        supports_search_tool,
-                        supports_search_tool && tool_mode != ToolMode::CodeModeOnly,
-                        nested_search_enabled.then(|| ToolName::plain("tool_search")),
-                    ),
-                    "tool mode {tool_mode:?}, experiment {experiment_enabled}, model capability {supports_search_tool}",
-                );
-                if tool_mode != ToolMode::Direct {
-                    let ToolSpec::Freeform(exec) =
-                        plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME)
-                    else {
-                        panic!("expected code mode exec tool");
-                    };
-                    assert_eq!(
-                        exec.description.contains("await tools.tool_search("),
-                        nested_search_enabled,
-                    );
-                }
-            }
+            let nested_search_enabled = experiment_enabled && supports_search_tool;
+            assert_eq!(
+                (
+                    plan.registered_names
+                        .iter()
+                        .any(|name| name == "tool_search"),
+                    plan.visible_names.iter().any(|name| name == "tool_search"),
+                    plan.code_mode_tool_names.get("tool_search").cloned(),
+                ),
+                (
+                    supports_search_tool,
+                    false,
+                    nested_search_enabled.then(|| ToolName::plain("tool_search")),
+                ),
+                "experiment {experiment_enabled}, model capability {supports_search_tool}",
+            );
+            let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME)
+            else {
+                panic!("expected code mode exec tool");
+            };
+            assert_eq!(
+                exec.description.contains("await tools.tool_search("),
+                nested_search_enabled,
+            );
         }
     }
 }
@@ -1740,8 +1722,6 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
     candidate.assert_visible_lacks(&["exec_command", "write_stdin", "apply_patch"]);
     candidate.assert_registered_contains(&["exec_command", "write_stdin"]);
     candidate.assert_registered_lacks(&["apply_patch"]);
-    assert_eq!(candidate.tool_mode, ToolMode::CodeModeOnly);
-    assert!(candidate.requires_code_mode_worker);
     assert!(candidate.has_terminal_controls);
     assert_eq!(
         candidate
@@ -2615,10 +2595,6 @@ async fn code_mode_only_exposes_code_executor_and_hides_nested_tools() {
         codex_code_mode::PUBLIC_TOOL_NAME,
         codex_code_mode::WAIT_TOOL_NAME,
     ]);
-    assert_eq!(
-        (plain.tool_mode, plain.requires_code_mode_worker),
-        (ToolMode::CodeModeOnly, true)
-    );
     assert!(
         plain
             .code_mode_tool_names
@@ -2644,13 +2620,6 @@ async fn code_mode_only_exposes_code_executor_and_hides_nested_tools() {
         codex_code_mode::PUBLIC_TOOL_NAME,
         codex_code_mode::WAIT_TOOL_NAME,
     ]);
-    assert_eq!(
-        (
-            code_mode_only.tool_mode,
-            code_mode_only.requires_code_mode_worker
-        ),
-        (ToolMode::CodeModeOnly, true),
-    );
     assert_eq!(
         code_mode_only.namespace_function_names("codex_app"),
         Vec::<String>::new().as_slice()
@@ -2882,28 +2851,6 @@ async fn multi_agent_feature_selects_one_agent_tool_family() {
     assert!(spawn_agent_description.contains(
         "Note that passing `fork_turns=\"none\"` will not pass any surrounding context to the spawned subagent"
     ));
-
-    let direct_model_only = probe(|turn| {
-        set_features(
-            turn,
-            &[
-                Feature::CodeMode,
-                Feature::CodeModeOnly,
-                Feature::MultiAgentV2,
-            ],
-        );
-        update_config(turn, |config| {
-            config.multi_agent_v2.non_code_mode_only = true;
-        });
-    })
-    .await;
-    direct_model_only.assert_visible_contains(&[MULTI_AGENT_V2_NAMESPACE]);
-    direct_model_only.assert_visible_lacks(&["spawn_agent", "send_message", "wait_agent"]);
-    assert_eq!(
-        direct_model_only
-            .exposure(&ToolName::namespaced(MULTI_AGENT_V2_NAMESPACE, "spawn_agent").to_string()),
-        ToolExposure::DirectModelOnly
-    );
 }
 
 #[tokio::test]
@@ -3028,22 +2975,6 @@ async fn multi_agent_v2_can_disable_wait_agent() {
     assert!(plan.can_manage_children);
 }
 
-#[tokio::test]
-async fn tool_mode_selector_overrides_feature_flags() {
-    let direct = probe(|turn| {
-        set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]);
-        update_turn_settings_for_test(turn, |settings| {
-            Arc::make_mut(&mut settings.model_info).tool_mode = Some(ToolMode::Direct);
-        });
-    })
-    .await;
-    direct.assert_visible_lacks(&[
-        codex_code_mode::PUBLIC_TOOL_NAME,
-        codex_code_mode::WAIT_TOOL_NAME,
-    ]);
-}
-
-#[tokio::test]
 async fn multi_agent_v2_can_use_configured_tool_namespace() {
     let namespaced = probe(|turn| {
         set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
@@ -3172,108 +3103,6 @@ async fn multi_agent_v2_bedrock_workers_only_delegate_when_model_supports_v2() {
     }
 }
 
-#[tokio::test]
-async fn multi_agent_catalog_code_mode_follows_tool_mode_and_preserves_runtime_fallback() {
-    for (catalog, non_code_mode_only, follows_tool_mode) in [
-        (None, true, false),
-        (None, false, true),
-        (Some(true), true, true),
-        (Some(false), false, false),
-    ] {
-        for tool_mode in [ToolMode::Direct, ToolMode::CodeMode, ToolMode::CodeModeOnly] {
-            let plan = probe(|turn| {
-                set_feature(turn, Feature::MultiAgentV2, /*enabled*/ true);
-                update_config(turn, |config| {
-                    config.multi_agent_v2.non_code_mode_only = non_code_mode_only;
-                    config.multi_agent_v2.tool_namespace = Some("agents".to_string());
-                });
-                update_turn_settings_for_test(turn, |settings| {
-                    let model = Arc::make_mut(&mut settings.model_info);
-                    model.tool_mode = Some(tool_mode);
-                    model.multi_agent_tools_in_code_mode = catalog;
-                });
-            })
-            .await;
-            for name in [
-                "spawn_agent",
-                "send_message",
-                "followup_task",
-                "wait_agent",
-                "interrupt_agent",
-                "list_agents",
-            ] {
-                assert_eq!(
-                    (
-                        plan.namespace_function_names("agents")
-                            .iter()
-                            .any(|tool| tool == name),
-                        plan.code_mode_tool_names
-                            .contains_key(&format!("agents__{name}")),
-                    ),
-                    (
-                        !follows_tool_mode || tool_mode != ToolMode::CodeModeOnly,
-                        follows_tool_mode && tool_mode != ToolMode::Direct,
-                    ),
-                    "{name}: catalog={catalog:?}, non_code_mode_only={non_code_mode_only}, mode={tool_mode:?}",
-                );
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn code_mode_only_can_expose_namespaced_multi_agent_v2_as_normal_tools() {
-    let plan = probe(|turn| {
-        set_features(
-            turn,
-            &[
-                Feature::CodeMode,
-                Feature::CodeModeOnly,
-                Feature::MultiAgentV2,
-            ],
-        );
-        update_config(turn, |config| {
-            config.multi_agent_v2.non_code_mode_only = true;
-            config.multi_agent_v2.tool_namespace = Some("agents".to_string());
-        });
-    })
-    .await;
-
-    assert_eq!(
-        plan.visible_names,
-        vec![
-            "exec",
-            "wait",
-            "agents",
-            // Hosted Responses tool.
-            "web_search",
-        ]
-    );
-    assert!(
-        !plan
-            .namespace_function_names("agents")
-            .iter()
-            .any(|name| name == "assign_task"),
-        "expected assign_task to be absent from agents namespace"
-    );
-    for tool_name in [
-        "spawn_agent",
-        "send_message",
-        "followup_task",
-        "wait_agent",
-        "interrupt_agent",
-        "list_agents",
-    ] {
-        assert!(
-            plan.namespace_function_names("agents")
-                .iter()
-                .any(|name| name == tool_name),
-            "expected {tool_name} in agents namespace"
-        );
-    }
-}
-
-#[tokio::test]
 async fn hosted_web_search_fallback_follows_winning_browser_runtime() {
     let plan = probe_with(
         |turn| {

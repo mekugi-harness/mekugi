@@ -1047,12 +1047,6 @@
             "item_ids": {
               "type": "boolean"
             },
-            "js_repl": {
-              "type": "boolean"
-            },
-            "js_repl_tools_only": {
-              "type": "boolean"
-            },
             "local_thread_store_compression": {
               "type": "boolean"
             },
@@ -3324,9 +3318,6 @@
         },
         "multi_agent_mode_hint_text": {
           "type": "string"
-        },
-        "non_code_mode_only": {
-          "type": "boolean"
         },
         "preserve_fork_prefix": {
           "description": "Preserve the parent's model-visible history on full forks and append child instructions. Defaults to true. Legacy compaction without a reusable context baseline still rebuilds.",
@@ -7721,12 +7712,6 @@
           "type": "boolean"
         },
         "item_ids": {
-          "type": "boolean"
-        },
-        "js_repl": {
-          "type": "boolean"
-        },
-        "js_repl_tools_only": {
           "type": "boolean"
         },
         "local_thread_store_compression": {

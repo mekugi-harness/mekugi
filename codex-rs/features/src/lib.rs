@@ -523,10 +523,6 @@ pub enum Feature {
     /// Removed compatibility flag retained as a no-op so old configs can
     /// still parse `undo`.
     GhostCommit,
-    /// Removed compatibility flag for the deleted JavaScript REPL feature.
-    JsRepl,
-    /// Removed compatibility flag for the deleted JavaScript REPL tool-only mode.
-    JsReplToolsOnly,
     /// Legacy search-tool feature flag kept for backward compatibility.
     SearchTool,
     /// Removed legacy Linux bubblewrap opt-in flag retained as a no-op so old
@@ -1300,12 +1296,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
-        id: Feature::JsRepl,
-        key: "js_repl",
-        stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
         id: Feature::ContentItemKinds,
         key: "content_item_kinds",
         stage: Stage::Stable,
@@ -1417,12 +1407,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::CodeModeOnlyStrictThirdPartyTools,
         key: "code_mode_only_strict_3p_tools",
         stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::JsReplToolsOnly,
-        key: "js_repl_tools_only",
-        stage: Stage::Removed,
         default_enabled: false,
     },
     FeatureSpec {

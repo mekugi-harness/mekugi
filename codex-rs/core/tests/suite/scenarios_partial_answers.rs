@@ -179,7 +179,6 @@ async fn partial_answers_survive_forked_child_requests(
             if !preserve_fork_prefix {
                 config.multi_agent_v2.preserve_fork_prefix = false;
             }
-            config.multi_agent_v2.non_code_mode_only = !code_mode;
             if code_mode {
                 config
                     .features

@@ -54,7 +54,6 @@ use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::router::ToolCall;
 use crate::tools::router::ToolCallSource;
 use crate::unified_exec::resolve_max_tokens;
-use codex_protocol::openai_models::ToolMode;
 use codex_tools::ToolName;
 use codex_utils_audio::estimate_tool_audio_tokens_without_cache;
 use codex_utils_output_truncation::TruncationPolicy;
@@ -136,18 +135,14 @@ impl CodeModeService {
         self.availability.is_ok()
     }
 
-    pub(crate) fn take_unavailable_warning(&self, tool_mode: ToolMode) -> Option<String> {
+    pub(crate) fn take_unavailable_warning(&self) -> Option<String> {
         let error = self.availability.as_ref().err()?;
-        let behavior = match tool_mode {
-            ToolMode::Direct => "Falling back to direct tools",
-            ToolMode::CodeMode | ToolMode::CodeModeOnly => "Code mode will fail closed",
-        };
         (!self
             .unavailable_warning_emitted
             .swap(true, Ordering::Relaxed))
         .then(|| {
             format!(
-                "Code Mode is unavailable because {error}. {behavior}; enable `features.code_mode_host` and install `codex-code-mode-host`."
+                "Code Mode is unavailable because {error}. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`."
             )
         })
     }
@@ -365,15 +360,9 @@ impl CodeModeService {
         &self,
         session: &Arc<Session>,
         step_context: Arc<StepContext>,
-    ) -> Option<CodeModeDispatchWorker> {
-        if !step_context.tool_router.requires_code_mode_worker() {
-            return None;
-        }
-
-        Some(
-            self.dispatch_broker
-                .start_turn_worker(Arc::clone(session), step_context),
-        )
+    ) -> CodeModeDispatchWorker {
+        self.dispatch_broker
+            .start_turn_worker(Arc::clone(session), step_context)
     }
 
     pub(crate) async fn session(&self) -> Result<Arc<dyn CodeModeSession>, String> {
@@ -666,20 +655,17 @@ mod tests {
     use crate::tools::router::ToolRouter;
     use codex_code_mode::CodeModeToolKind;
     use codex_protocol::models::FunctionCallOutputContentItem;
-    use codex_protocol::openai_models::ToolMode;
     use codex_tools::ToolName;
     use serde_json::json;
 
     #[tokio::test]
-    async fn turn_worker_uses_step_router_mode_instead_of_admitted_turn() {
+    async fn start_turn_worker_creates_worker() {
         let (session, turn) = make_session_and_context().await;
-        assert_eq!(crate::tools::TOOL_MODE, ToolMode::Direct);
         let session = Arc::new(session);
         let step_context = StepContext::for_test(Arc::new(turn));
         let router = Arc::new(ToolRouter::from_parts(
             ToolRegistry::empty_for_test(),
             Vec::new(),
-            ToolMode::CodeModeOnly,
             BTreeMap::new(),
             /*exec_definitions*/ None,
             /*tool_namespaces_info*/ None,
@@ -687,12 +673,10 @@ mod tests {
         ));
         let step_context = step_context.with_tool_router_for_test(router);
 
-        let worker = session
+        let _worker = session
             .services
             .code_mode_service
             .start_turn_worker(&session, step_context);
-
-        assert!(worker.is_some());
     }
 
     #[test]

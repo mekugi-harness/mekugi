@@ -106,7 +106,6 @@ async fn catalog_namespace_prefixes_follow_the_selected_model(
     ] {
         builder = builder.with_model_info_override(slug, move |model| {
             model.tool_mode = Some(tool_mode);
-            model.multi_agent_tools_in_code_mode = Some(true);
             model.supports_search_tool = include_search;
             model.model_messages.as_mut().expect("model messages").tools = Some(
                 serde_json::from_value(json!({

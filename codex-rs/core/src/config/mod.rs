@@ -1398,7 +1398,6 @@ pub struct MultiAgentV2Config {
     pub disable_direct_message: bool,
     pub message_board_in_memory: bool,
     pub message_board_remote: Option<codex_features::RemoteMessageBoardConfigToml>,
-    pub non_code_mode_only: bool,
 }
 
 impl MultiAgentV2Config {
@@ -1423,7 +1422,6 @@ impl MultiAgentV2Config {
             disable_direct_message: false,
             message_board_in_memory: false,
             message_board_remote: None,
-            non_code_mode_only: false,
         }
     }
 }
@@ -2966,9 +2964,6 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
         .and_then(|config| config.tool_namespace.as_ref())
         .cloned()
         .or(default.tool_namespace);
-    let non_code_mode_only = base
-        .and_then(|config| config.non_code_mode_only)
-        .unwrap_or(default.non_code_mode_only);
 
     MultiAgentV2Config {
         max_concurrent_threads_per_session,
@@ -2990,7 +2985,6 @@ fn resolve_multi_agent_v2_config(config_toml: &ConfigToml) -> MultiAgentV2Config
         disable_direct_message,
         message_board_in_memory,
         message_board_remote: base.and_then(|config| config.message_board_remote.clone()),
-        non_code_mode_only,
     }
 }
 

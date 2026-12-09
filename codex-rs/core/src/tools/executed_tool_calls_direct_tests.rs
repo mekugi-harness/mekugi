@@ -452,9 +452,8 @@ async fn direct_pending_limit_releases_on_completion_or_dropped_future() {
         encrypted_function_args: None,
         native_call: None,
     };
-    let prepare = |recorder: &ExecutedToolCalls| {
-        recorder.prepare_direct_call(&call, &ToolCallSource::Direct, &step)
-    };
+    let prepare =
+        |recorder: &ExecutedToolCalls| recorder.prepare_direct_call(&call, &ToolCallSource::Direct);
     let mut pending = (0..MAX_PENDING_EXECUTED_TOOL_CALLS)
         .map(|_| prepare(&recorder).expect("metadata slot"))
         .collect::<Vec<_>>();
@@ -535,7 +534,7 @@ async fn direct_recording_preserves_encoded_arguments_in_history() {
     let ordinary_output = serde_json::to_value(&item).unwrap()["output"].clone();
     recorder.attach_direct_call_to_output(
         &mut item,
-        recorder.prepare_direct_call(&call, &ToolCallSource::Direct, &step),
+        recorder.prepare_direct_call(&call, &ToolCallSource::Direct),
         &thread_context_ids(),
     );
     let wire = serde_json::to_value(&item).unwrap();

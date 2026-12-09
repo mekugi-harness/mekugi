@@ -5,7 +5,6 @@ use super::*;
 use crate::session::step_context::StepContext;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::router::ToolRouter;
-use codex_protocol::openai_models::ToolMode;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -40,7 +39,6 @@ async fn spawned_dispatch_preserves_caller_context(level: LevelFilter) -> anyhow
     let router = Arc::new(ToolRouter::from_parts(
         ToolRegistry::from_tools([]),
         Vec::new(),
-        ToolMode::Direct,
         BTreeMap::new(),
         /*exec_definitions*/ None,
         /*tool_namespaces_info*/ None,

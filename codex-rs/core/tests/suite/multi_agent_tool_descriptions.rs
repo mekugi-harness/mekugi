@@ -150,7 +150,6 @@ async fn multi_agent_catalog_messages_change_only_selected_tool_fields(
                         .expect("enable Code Mode");
                     // Inspect declarations even when the test has no Code Mode host to execute them.
                     config.code_mode.disable_in_process_fallback = true;
-                    config.multi_agent_v2.non_code_mode_only = false;
                 }
                 config.multi_agent_v2.tool_namespace =
                     (!matches!(exposure, Exposure::Plain)).then(|| "delegation".to_string());
@@ -338,7 +337,6 @@ async fn channel_catalog_descriptions_change_only_selected_tools(exposure: Expos
                         .enable(Feature::CodeMode)
                         .expect("enable Code Mode");
                     config.code_mode.disable_in_process_fallback = true;
-                    config.multi_agent_v2.non_code_mode_only = false;
                 }
             })
             .build_with_auto_env(&server)

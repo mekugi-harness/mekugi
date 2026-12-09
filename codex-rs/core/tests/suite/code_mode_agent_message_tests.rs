@@ -58,7 +58,6 @@ async fn yielded_code_mode_spawn_preserves_metadata_and_plaintext() -> Result<()
                     .enable(feature)
                     .expect("enable test feature");
             }
-            config.multi_agent_v2.non_code_mode_only = false;
         })
         .build_with_auto_env(&server)
         .await?;
@@ -224,7 +223,6 @@ async fn code_mode_spawn_can_retry_malformed_preload(readable: bool) -> Result<(
             ] {
                 config.features.enable(feature).unwrap();
             }
-            config.multi_agent_v2.non_code_mode_only = false;
         })
         .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
         .build_with_auto_env(&server)
@@ -431,7 +429,6 @@ async fn native_wait_survives_grpc_outcome_deadline(
         .with_model("gpt-5.6-sol")
         .with_config(|config| {
             config.multi_agent_v2.tool_namespace = Some("team".into());
-            config.multi_agent_v2.non_code_mode_only = false;
             for feature in [
                 Feature::Collab,
                 Feature::MultiAgentV2,

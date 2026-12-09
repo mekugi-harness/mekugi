@@ -736,7 +736,7 @@ async fn load_config_resolves_tool_registry_config() -> std::io::Result<()> {
             config.tool_registry.turn_metadata_includes_tool_info,
             turn_metadata_includes_tool_info
         );
-        assert!(!config.features.enabled(Feature::CodeMode));
+        assert!(config.features.enabled(Feature::CodeMode));
     }
 
     Ok(())
@@ -12726,7 +12726,6 @@ interrupt_at_item_boundary = true
 disable_native_tools = true
 disable_direct_message = true
 message_board_in_memory = true
-non_code_mode_only = true
 
 [agents]
 max_concurrent_threads_per_session = 9
@@ -12786,7 +12785,6 @@ max_concurrent_threads_per_session = 9
     assert!(config.multi_agent_v2.disable_native_tools);
     assert!(config.multi_agent_v2.disable_direct_message);
     assert!(config.multi_agent_v2.message_board_in_memory);
-    assert!(config.multi_agent_v2.non_code_mode_only);
 
     Ok(())
 }
@@ -12795,7 +12793,6 @@ max_concurrent_threads_per_session = 9
 fn native_collaboration_defaults_preserve_stock_admission() {
     let config = resolve_multi_agent_v2_config(&ConfigToml::default());
     assert!(!config.disable_native_tools);
-    assert!(!config.non_code_mode_only);
     assert_eq!(
         config.max_concurrent_threads_per_session,
         DEFAULT_MULTI_AGENT_V2_MAX_CONCURRENT_THREADS_PER_SESSION,

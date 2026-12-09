@@ -35,12 +35,10 @@ use codex_protocol::models::ToolResultBody;
 use codex_protocol::models::ToolResultMetadata;
 use codex_protocol::models::executed_tool_call_metadata_bytes;
 use codex_protocol::models::normalize_executed_tool_call_completeness;
-use codex_protocol::openai_models::ToolMode;
 use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
-use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::CaptureDeliveryCandidate;
 use crate::tools::context::ToolCallSource;
@@ -751,13 +749,8 @@ impl ExecutedToolCalls {
             || features.enabled(Feature::ConnectorToolResultPassthrough)
     }
 
-    pub(crate) fn record_tool_call(
-        &self,
-        call: &ToolCall,
-        source: &ToolCallSource,
-        step_context: &StepContext,
-    ) {
-        self.record_call(call, source, step_context.tool_router.tool_mode());
+    pub(crate) fn record_tool_call(&self, call: &ToolCall, source: &ToolCallSource) {
+        self.record_call(call, source);
     }
 
     /// Keep a Direct record with its invocation so it can be attached to that invocation's output.
@@ -765,9 +758,8 @@ impl ExecutedToolCalls {
         &self,
         call: &ToolCall,
         source: &ToolCallSource,
-        step_context: &StepContext,
     ) -> Option<(ExecutedToolCall, DirectCallPermit)> {
-        if is_code_mode_wrapper(call, source, step_context.tool_router.tool_mode()) {
+        if is_code_mode_wrapper(call, source) {
             return None;
         }
         let permit = self.reserve_direct_call()?;
@@ -908,7 +900,7 @@ impl ExecutedToolCalls {
         }
     }
 
-    fn record_call(&self, call: &ToolCall, source: &ToolCallSource, tool_mode: ToolMode) {
+    fn record_call(&self, call: &ToolCall, source: &ToolCallSource) {
         if !self.lock_state().enabled {
             return;
         }
@@ -923,7 +915,7 @@ impl ExecutedToolCalls {
                     state.invalidate_origin(&call.call_id);
                 }
                 if fresh
-                    && is_code_mode_wrapper(call, source, tool_mode)
+                    && is_code_mode_wrapper(call, source)
                     && state.pending_wrapper_origins.len() < MAX_PENDING_EXECUTED_TOOL_CALLS
                 {
                     state.pending_wrapper_origins.insert(call.call_id.clone());
@@ -1146,9 +1138,8 @@ impl ExecutedToolCalls {
     }
 }
 
-fn is_code_mode_wrapper(call: &ToolCall, source: &ToolCallSource, tool_mode: ToolMode) -> bool {
+fn is_code_mode_wrapper(call: &ToolCall, source: &ToolCallSource) -> bool {
     matches!(source, ToolCallSource::Direct)
-        && matches!(tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)
         && call.tool_name.is_default_namespace()
         && matches!(
             (call.tool_name.name.as_str(), &call.payload),

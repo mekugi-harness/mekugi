@@ -153,7 +153,7 @@ impl ToolCallRuntime {
             .enabled(codex_features::Feature::FileBackedToolAudio);
         let recorder = self.session.services.executed_tool_calls.clone();
         let context_ids = self.session.context_ids.clone();
-        let recorded_call = recorder.prepare_direct_call(&call, &source, &self.step_context);
+        let recorded_call = recorder.prepare_direct_call(&call, &source);
         let step_context = Arc::clone(&self.step_context);
         let call_state = Arc::new(ToolCallState::default());
         let future = self.handle_tool_call_with_source(
@@ -212,7 +212,7 @@ impl ToolCallRuntime {
         self.session
             .services
             .executed_tool_calls
-            .record_tool_call(&call, &source, &step_context);
+            .record_tool_call(&call, &source);
         let router = &step_context.tool_router;
         let supports_parallel = router.tool_supports_parallel(&call);
         let registered_tool = router.registered_tool(&call.tool_name);
@@ -661,7 +661,6 @@ mod tests {
     use crate::tools::router::ToolRouter;
     use codex_protocol::models::FunctionCallOutputBody;
     use codex_protocol::models::FunctionCallOutputPayload;
-    use codex_protocol::openai_models::ToolMode;
     use codex_tools::ToolName;
     use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
@@ -877,7 +876,6 @@ mod tests {
         let router = Arc::new(ToolRouter::from_parts(
             ToolRegistry::from_tools([handler]),
             Vec::new(),
-            ToolMode::Direct,
             BTreeMap::new(),
             /*exec_definitions*/ None,
             /*tool_namespaces_info*/ None,
@@ -1095,7 +1093,6 @@ mod tests {
         let router = Arc::new(ToolRouter::from_parts(
             ToolRegistry::from_tools(handlers),
             Vec::new(),
-            ToolMode::Direct,
             BTreeMap::new(),
             /*exec_definitions*/ None,
             /*tool_namespaces_info*/ None,

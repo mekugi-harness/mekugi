@@ -2145,7 +2145,6 @@ async fn tool_messages_follow_mid_turn_model_changes() -> Result<()> {
                 .expect("test config should allow channel tools");
             config.ephemeral = false;
             config.multi_agent_v2.expose_spawn_agent_model_overrides = false;
-            config.multi_agent_v2.non_code_mode_only = true;
             config.code_mode.disable_in_process_fallback = true;
             for model in &mut config
                 .model_catalog

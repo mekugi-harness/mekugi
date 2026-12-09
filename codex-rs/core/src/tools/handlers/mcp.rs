@@ -904,7 +904,6 @@ mod tests {
                 native_call: None,
             },
             &invocation.source,
-            &invocation.step_context,
         );
         handler.on_tool_result_accepted(&invocation, &output);
         let mut items = [serde_json::from_value(json!({

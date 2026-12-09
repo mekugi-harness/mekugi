@@ -683,7 +683,7 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
             encrypted_function_args: None,
             native_call: None,
         };
-        let prepared = calls.prepare_direct_call(&call, &ToolCallSource::Direct, &step);
+        let prepared = calls.prepare_direct_call(&call, &ToolCallSource::Direct);
         let expected = ExecutedToolCall::new("test_tool".to_string(), json!({"value": 7}));
         assert_eq!(
             prepared.as_ref().map(|(call, _)| call),
@@ -699,7 +699,7 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
                 );
                 assert!(stale_output.executed_tool_call_metadata().is_none());
             }
-            prior_generation = calls.prepare_direct_call(&call, &ToolCallSource::Direct, &step);
+            prior_generation = calls.prepare_direct_call(&call, &ToolCallSource::Direct);
         }
         let mut direct_output = output(&call.call_id);
         calls.attach_direct_call_to_output(&mut direct_output, prepared, &session.context_ids);
@@ -713,7 +713,7 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
 
         if enabled {
             // Reapplying an enabled config must preserve already-recorded calls.
-            let prepared = calls.prepare_direct_call(&call, &ToolCallSource::Direct, &step);
+            let prepared = calls.prepare_direct_call(&call, &ToolCallSource::Direct);
             let current_config = session.get_config().await;
             assert_eq!(
                 session
@@ -782,7 +782,6 @@ fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
                 native_call: None,
             },
             &ToolCallSource::Direct,
-            ToolMode::CodeMode,
         );
     }
 
@@ -1052,7 +1051,6 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
                         native_call: None,
                     },
                     &ToolCallSource::Direct,
-                    ToolMode::CodeModeOnly,
                 );
                 recorder.register_cell(&cell_id, call_id);
             }
@@ -1319,7 +1317,6 @@ fn completeness_rejects_direct_id_collision_and_late_calls() {
             native_call: None,
         },
         &ToolCallSource::Direct,
-        ToolMode::Direct,
     );
     record_nested_call(&recorder, &cell, "nested");
     recorder.finish_cell_recording(&cell);

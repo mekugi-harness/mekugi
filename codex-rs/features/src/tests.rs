@@ -863,7 +863,6 @@ wait_agent_enabled = false
 disable_native_tools = true
 disable_direct_message = true
 message_board_in_memory = true
-non_code_mode_only = true
 "#,
     )
     .expect("features table should deserialize");
@@ -896,7 +895,6 @@ non_code_mode_only = true
             disable_direct_message: Some(true),
             message_board_in_memory: Some(true),
             message_board_remote: None,
-            non_code_mode_only: Some(true),
         }))
     );
 }
