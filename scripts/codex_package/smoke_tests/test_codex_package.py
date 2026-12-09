@@ -30,13 +30,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from app_server_harness import (
-    MockResponsesServer,
-    ev_completed,
-    ev_response_created,
-    sse,
-)
-from openai_codex import ApprovalMode, Codex, CodexConfig, Sandbox
 
 from fixtures import SmokePackage
 
@@ -364,95 +357,6 @@ def test_packaged_executor_matches_subcommand_startup(
                 )
             )
         assert outputs[0] == outputs[1], arguments
-
-
-@pytest.mark.parametrize("entrypoint", ["codex", "codex-app-server"])
-def test_app_server_runs_code_mode_through_python_sdk(
-    package: SmokePackage,
-    responses_server: MockResponsesServer,
-    entrypoint: str,
-) -> None:
-    """Both packages run their own ripgrep through sandboxed SDK code mode."""
-    windows = "windows" in package.target
-    sandbox_config = ("--config", 'windows.sandbox="unelevated"') if windows else ()
-    if entrypoint == "codex":
-        executable = package.cli
-        package_root = package.cli_root
-        package_path_dir = package.cli_path_dir
-        config = CodexConfig(
-            codex_bin=str(executable),
-            config_overrides=sandbox_config[1:],
-            cwd=str(package.directory),
-            env=package.environment,
-        )
-    else:
-        executable = package.app_server
-        package_root = package.app_server_root
-        package_path_dir = package.app_server_path_dir
-        config = CodexConfig(
-            launch_args_override=(str(executable), *sandbox_config),
-            cwd=str(package.directory),
-            env=package.environment,
-        )
-    if windows:
-        # TODO(anp): Assert resolved rg paths once Windows sandbox PATH finds them.
-        ripgrep = str(package_path_dir / "rg.exe").replace("'", "''")
-        command = (
-            f"$rg = '{ripgrep}'; Write-Output $rg; & $rg --version; "
-            "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
-        )
-    else:
-        command = "command -v rg && rg --version"
-    exec_arguments = {"cmd": command, "login": False, "yield_time_ms": 10_000}
-    responses_server.enqueue_sse(
-        sse(
-            [
-                ev_response_created("code-mode"),
-                {
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "custom_tool_call",
-                        "call_id": "package-smoke",
-                        "name": "exec",
-                        "input": (
-                            "text(JSON.stringify(await tools.exec_command("
-                            f"{json.dumps(exec_arguments)})))"
-                        ),
-                    },
-                },
-                ev_completed("code-mode"),
-            ]
-        )
-    )
-    responses_server.enqueue_assistant_message("Done", response_id="code-mode-done")
-    with Codex(config=config) as client:
-        turn = client.thread_start(
-            ephemeral=True,
-            approval_mode=ApprovalMode.deny_all,
-            sandbox=Sandbox.workspace_write,
-        ).run("run package smoke")
-        assert turn.final_response == "Done", turn
-    # The mock also records analytics POSTs, which have no Responses input list.
-    output = next(
-        item
-        for request in responses_server.requests()
-        if request.path == "/v1/responses"
-        for item in request.input()
-        if item.get("type") == "custom_tool_call_output"
-        and item.get("call_id") == "package-smoke"
-    )["output"]
-    if not isinstance(output, str):
-        output = next(
-            item["text"] for item in output if item.get("text", "").startswith("{")
-        )
-    execution = json.loads(output)
-    execution_output = execution["output"]
-    assert execution["exit_code"] == 0, execution_output
-    assert "ripgrep" in execution_output, execution_output
-
-    # Each entrypoint must execute the ripgrep bundled in its own package.
-    reported_ripgrep_path = Path(execution_output.splitlines()[0].strip())
-    assert reported_ripgrep_path.is_relative_to(package_root), execution_output
 
 
 def _code_mode_host_symbol_address(

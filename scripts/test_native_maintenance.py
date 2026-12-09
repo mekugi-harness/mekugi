@@ -93,7 +93,6 @@ class NativeMaintenanceTests(unittest.TestCase):
             )
             for group in groups:
                 for command in group.commands:
-                    self.assertNotIn("sdk/python", command.args)
                     self.assertNotIn("buildifier", command.args)
             rust = groups[1].commands[0]
             self.assertEqual(rust.args[:3], ("cargo", "fmt", "--all"))

@@ -4,14 +4,12 @@ import os
 import platform
 import subprocess
 import tarfile
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
 import pytest
 import zstandard
-from app_server_harness import MockResponsesServer
 
 
 @dataclass(frozen=True)
@@ -173,33 +171,6 @@ def package(
                 timeout=180,
             )
     return package
-
-
-@pytest.fixture
-def responses_server(package: SmokePackage) -> Iterator[MockResponsesServer]:
-    config_path = Path(package.environment["CODEX_HOME"]) / "config.toml"
-    original_config = config_path.read_text()
-    with MockResponsesServer() as server:
-        # Direct CLI commands and SDK-launched servers must share a provider;
-        # CodexConfig only controls how the SDK launches its server process.
-        config_path.write_text(
-            f"""model = "package-smoke"
-model_provider = "package_smoke"
-
-{original_config}
-
-[model_providers.package_smoke]
-name = "package smoke"
-base_url = "{server.url}/v1"
-wire_api = "responses"
-request_max_retries = 0
-stream_max_retries = 0
-"""
-        )
-        try:
-            yield server
-        finally:
-            config_path.write_text(original_config)
 
 
 @pytest.fixture(scope="session")

@@ -1,9 +1,9 @@
 from pathlib import Path
 
 import pytest
-from fixtures import code_mode_host_debug_symbols, package, responses_server
+from fixtures import code_mode_host_debug_symbols, package
 
-__all__ = ["code_mode_host_debug_symbols", "package", "responses_server"]
+__all__ = ["code_mode_host_debug_symbols", "package"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
