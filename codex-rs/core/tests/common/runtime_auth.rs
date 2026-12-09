@@ -151,13 +151,25 @@ pub async fn run_harness_through_proxy_until(
     command
         .args(["--exact", test_name, "--nocapture"])
         .kill_on_drop(true);
-    for &key in codex_network_proxy::PROXY_ENV_KEYS {
+    for &key in &[
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ] {
         command.env_remove(key);
     }
     command
         .env(PROBE_SERVER, server.uri())
         .env("HTTPS_PROXY", proxy_url)
-        .env("NO_PROXY", codex_network_proxy::DEFAULT_NO_PROXY_VALUE)
+        .env(
+            "NO_PROXY",
+            "localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+        )
         .env("CODEX_CA_CERTIFICATE", ca_path);
     for (key, value) in environment {
         match value {

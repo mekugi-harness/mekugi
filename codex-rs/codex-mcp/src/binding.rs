@@ -511,20 +511,13 @@ impl PreparedMcpCall {
                         }
                         None => None,
                     };
-                    let policy_meta = self.connections.network_policy_meta_for_call(
-                        &self.client,
-                        Some(self.permission_profile()),
-                        self.server_environment_id(),
-                        meta,
-                    );
                     self.client
                         .call_tool(
                             tool_name.clone(),
                             arguments,
-                            |capabilities| {
-                                let meta = policy_meta(capabilities)?;
+                            |_capabilities| {
                                 admit()?;
-                                Ok(meta)
+                                Ok(meta.clone())
                             },
                             remaining_timeout,
                         )

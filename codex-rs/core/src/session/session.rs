@@ -13,7 +13,6 @@ use crate::agent::host::AgentTurnOutcomeReporter;
 use crate::agent::host::InheritedSessionId;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::agents_md_manager::SessionInstructions;
-use crate::config::ConstraintError;
 use crate::environment_selection::ThreadEnvironments;
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::hook_mcp_executor::CoreHookMcpExecutor;
@@ -23,7 +22,6 @@ use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::CompactionTurnMetadata;
 use crate::runtime_auth::RuntimeAuthSlot;
 use crate::shell_snapshot::ShellSnapshot;
-use crate::shell_snapshot::SnapshotCredentialBrokerState;
 use crate::state::ActiveTurn;
 use crate::turn_metadata::ExecutionMetadata;
 use codex_analytics::ThreadProductUpdate;
@@ -91,7 +89,6 @@ pub(crate) struct Session {
     pub(super) code_mode_message_tasks: CodeModeMessageTasks,
     /// Serializes rebuild/apply cycles for the running proxy; each cycle
     /// rebuilds from the current SessionState while holding this lock.
-    pub(super) managed_network_proxy_refresh_lock: Semaphore,
     /// The set of enabled features should be invariant for the lifetime of the
     /// session.
     pub(super) features: ManagedFeatures,
@@ -220,7 +217,6 @@ impl SessionConfiguration {
             use_legacy_landlock: self.use_legacy_landlock,
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         }
     }
@@ -474,19 +470,6 @@ impl SessionConfiguration {
             {
                 let mut config = (*next_configuration.original_config_do_not_use).clone();
                 let permission_profile = next_configuration.permission_profile();
-                config.permissions.network = config
-                    .network_proxy_spec_for_active_permission_profile(
-                        &active_permission_profile,
-                        &permission_profile,
-                    )
-                    .map_err(|err| ConstraintError::InvalidValue {
-                        field_name: "default_permissions",
-                        candidate: active_permission_profile.id.clone(),
-                        allowed: format!(
-                            "configured permission profile with valid network policy ({err})"
-                        ),
-                        requirement_source: codex_config::RequirementSource::Unknown,
-                    })?;
                 config
                     .permissions
                     .set_permission_profile_from_session_snapshot(
@@ -1434,17 +1417,6 @@ impl Session {
             if let Some(service_name) = session_configuration.metrics_service_name.as_deref() {
                 session_telemetry = session_telemetry.with_metrics_service_name(service_name);
             }
-            let network_proxy_audit_metadata = NetworkProxyAuditMetadata {
-                conversation_id: Some(thread_id.to_string()),
-                app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
-                user_account_id: account_id,
-                auth_mode: auth_mode.map(|mode| mode.to_string()),
-                originator: Some(originator),
-                user_email: account_email,
-                terminal_type: Some(terminal_type),
-                model: Some(session_model.clone()),
-                slug: Some(session_model),
-            };
             crate::config::emit_session_start_metrics(config.as_ref(), &session_telemetry);
             let is_worktree = session_configuration
                 .cwd()
@@ -1495,50 +1467,17 @@ impl Session {
                 .user_shell_override
                 .clone()
                 .unwrap_or_else(shell::default_user_shell);
-            let credential_broker_available = (config.features.enabled(Feature::NetworkProxy)
-                || config.features.enabled(Feature::CredentialMasking))
-                && config
-                    .config_layer_stack
-                    .requirements()
-                    .network
-                    .as_ref()
-                    .is_none_or(|network| network.value.enabled != Some(false));
-            let credential_broker_configured = credential_broker_available
-                && (config.features.enabled(Feature::CredentialMasking)
-                    || effective_config
-                        .get("features")
-                        .and_then(|features| features.get("network_proxy"))
-                        .and_then(|network_proxy| network_proxy.get("credential_broker"))
-                        .and_then(TomlValue::as_bool)
-                        .unwrap_or(false));
-            let credential_broker_active = credential_broker_configured
-                && config
-                    .permissions
-                    .network
-                    .as_ref()
-                    .is_some_and(crate::config::NetworkProxySpec::credential_broker_enabled);
             let prefer_executor_shell_snapshots = config.features.enabled(Feature::ShellSnapshotV2)
                 && config.features.enabled(Feature::ShellTool)
                 && config.features.enabled(Feature::UnifiedExec);
-            let use_executor_shell_snapshots =
-                prefer_executor_shell_snapshots && !credential_broker_active;
             let shell_snapshot = if config.features.enabled(Feature::ShellSnapshot)
-                && (!use_executor_shell_snapshots || credential_broker_available)
+                && !prefer_executor_shell_snapshots
             {
-                let snapshot_credential_broker = credential_broker_available.then(|| {
-                    let state = if credential_broker_active {
-                        SnapshotCredentialBrokerState::Starting
-                    } else {
-                        SnapshotCredentialBrokerState::Inactive
-                    };
-                    watch::channel(state).0
-                });
                 ShellSnapshot::new(
                     config.codex_home.clone(),
                     thread_id,
                     session_telemetry.clone(),
                     state_db_ctx.clone(),
-                    snapshot_credential_broker,
                     prefer_executor_shell_snapshots,
                 )
             } else {
@@ -1641,70 +1580,6 @@ impl Session {
                 state.reasoning_effort_pin = pin.as_ref().clone();
             }
             state.active_disabled_plugin_ids = session_configuration.disabled_plugin_ids.clone();
-            let managed_network_requirements_configured =
-                config.config_layer_stack.requirements().network.is_some();
-            let managed_network_requirements_enabled =
-                config.managed_network_requirements_enabled();
-            let network_approval = Arc::new(NetworkApprovalService::default());
-            // The managed proxy can call back into core for allowlist-miss decisions.
-            let network_policy_decider_session = if managed_network_requirements_configured {
-                config
-                    .permissions
-                    .network
-                    .as_ref()
-                    .map(|_| Arc::new(RwLock::new(std::sync::Weak::<Session>::new())))
-            } else {
-                None
-            };
-            let network_policy_decider =
-                network_policy_decider_session
-                    .as_ref()
-                    .map(|network_policy_decider_session| {
-                        build_network_policy_decider(
-                            Arc::clone(&network_approval),
-                            Arc::clone(network_policy_decider_session),
-                        )
-                    });
-            let (network_proxy, session_network_proxy) = if let Some(spec) = config
-                .permissions
-                .network
-                .as_ref()
-                .filter(|spec| spec.enabled())
-            {
-                let current_exec_policy = exec_policy.current();
-                let (network_proxy, session_network_proxy) = Self::start_managed_network_proxy(
-                    spec,
-                    current_exec_policy.as_ref(),
-                    config.permissions.permission_profile(),
-                    config.effective_local_windows_sandbox_type(),
-                    network_policy_decider.as_ref().map(Arc::clone),
-                    Some(build_blocked_request_observer(Arc::clone(&network_approval))),
-                    managed_network_requirements_configured,
-                    network_proxy_audit_metadata.clone(),
-                )
-                .instrument(info_span!(
-                    "session_init.network_proxy",
-                    otel.name = "session_init.network_proxy",
-                    session_init.managed_network_requirements_enabled =
-                        managed_network_requirements_enabled,
-                ))
-                .await?;
-                (Some(network_proxy), Some(session_network_proxy))
-            } else {
-                (None, None)
-            };
-            if let Some(network_proxy) = network_proxy.as_ref()
-                && config
-                    .permissions
-                    .network
-                    .as_ref()
-                    .is_some_and(crate::config::NetworkProxySpec::credential_broker_enabled)
-            {
-                turn_environments.set_snapshot_credential_broker(
-                    SnapshotCredentialBrokerState::Ready(network_proxy.proxy()),
-                );
-            }
-
             // Hooks and extensions share one stable thread-owned MCP runtime handle.
             let mcp_runtime = Arc::new(McpRuntime::empty(
                 mcp_projection.config.prefix_mcp_tool_names,
@@ -2014,10 +1889,6 @@ impl Session {
                 local_agent_runtime,
                 budget_policy,
                 agent_control,
-                network_proxy: arc_swap::ArcSwapOption::from(network_proxy.map(Arc::new)),
-                network_proxy_audit_metadata,
-                managed_network_requirements_configured,
-                network_approval: Arc::clone(&network_approval),
                 shell_guard: Arc::new(crate::shell_guard::ShellGuardService::default()),
                 state_db: state_db_ctx.clone(),
                 live_thread: live_thread.clone(),
@@ -2055,7 +1926,6 @@ impl Session {
                 initial_context_publication: Semaphore::new(/*permits*/ 1),
                 thread_settings_persistence: Semaphore::new(/*permits*/ 1),
                 code_mode_message_tasks: CodeModeMessageTasks::default(),
-                managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
                 features: config.features.clone(),
                 isolation,
                 tool_policy,
@@ -2098,10 +1968,6 @@ impl Session {
                 }
                 return Err(err.into());
             }
-            if let Some(network_policy_decider_session) = network_policy_decider_session {
-                let mut guard = network_policy_decider_session.write().await;
-                *guard = Arc::downgrade(&sess);
-            }
             // Dispatch the SessionConfiguredEvent first and then report any errors.
             let thread_config = sess
                 .effective_thread_config_snapshot(
@@ -2124,11 +1990,7 @@ impl Session {
                     service_tier: thread_config.service_tier,
                     approval_policy: thread_config.approval_policy,
                     approvals_reviewer: thread_config.approvals_reviewer,
-                    network_proxy: session_network_proxy.filter(|_| {
-                        Self::managed_network_proxy_active_for_permission_profile(
-                            &thread_config.permission_profile,
-                        )
-                    }),
+                    network_proxy: None,
                     permission_profile: thread_config.permission_profile,
                     active_permission_profile: thread_config.active_permission_profile,
                     reasoning_effort: thread_config.reasoning_effort,

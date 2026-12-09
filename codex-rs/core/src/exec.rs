@@ -23,7 +23,6 @@ use crate::sandboxing::SandboxPermissions;
 use crate::spawn::SpawnChildRequest;
 use crate::spawn::StdioPolicy;
 use crate::spawn::spawn_child_async;
-use codex_network_proxy::NetworkProxy;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_protocol::error::SandboxErr;
@@ -84,8 +83,6 @@ pub struct ExecParams {
     pub expiration: ExecExpiration,
     pub capture_policy: ExecCapturePolicy,
     pub env: HashMap<String, String>,
-    pub network: Option<NetworkProxy>,
-    pub network_environment_id: Option<String>,
     pub sandbox_permissions: SandboxPermissions,
     // TODO(anp): Reconcile these launch settings with TurnEnvironment::sandbox_context
     // so turn-scoped execution uses the selected environment's backend.
@@ -286,8 +283,6 @@ pub async fn build_exec_request(
         env,
         expiration,
         capture_policy,
-        network,
-        network_environment_id,
         windows_sandbox_level: _,
         arg0,
         justification: _,
@@ -300,25 +295,11 @@ pub async fn build_exec_request(
             "command args are empty",
         )));
     }
-    let mut env = env;
-    if let Some(proxy) = network.as_ref() {
-        let prepared = proxy
-            .prepare_for_optional_environment(env, network_environment_id.as_deref())
-            .map_err(|err| {
-                let environment_id = network_environment_id.as_deref().unwrap_or("default");
-                CodexErr::Io(io::Error::other(format!(
-                    "failed to prepare network proxy for environment `{environment_id}`: {err}"
-                )))
-            })?;
-        env = prepared.env;
-    }
     let sandbox_policy_cwd_uri = PathUri::from_abs_path(sandbox_cwd);
     let request = SandboxExecRequest {
         command,
         cwd: PathUri::from_abs_path(&cwd),
         env,
-        network,
-        network_environment_id,
         sandbox_policy_cwd: sandbox_policy_cwd_uri,
         permission_profile: permission_profile.clone(),
         arg0,
@@ -345,9 +326,7 @@ pub(crate) async fn capture_sandbox_request(
         command,
         cwd,
         env,
-        network,
         permission_profile,
-        network_environment_id,
         arg0,
         ..
     } = request;
@@ -367,8 +346,6 @@ pub(crate) async fn capture_sandbox_request(
         expiration,
         capture_policy,
         env,
-        network,
-        network_environment_id,
         sandbox_permissions: SandboxPermissions::UseDefault,
         windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
         justification: None,
@@ -534,8 +511,6 @@ async fn exec(
         cwd,
         env,
         // Retain the proxy for the lifetime of the child.
-        network: _network,
-        network_environment_id: _,
         arg0,
         expiration,
         capture_policy,
@@ -561,7 +536,6 @@ async fn exec(
         arg0: arg0_ref,
         cwd,
         network_sandbox_policy,
-        network: None,
         stdio_policy: StdioPolicy::RedirectForShellTool,
         env,
     })

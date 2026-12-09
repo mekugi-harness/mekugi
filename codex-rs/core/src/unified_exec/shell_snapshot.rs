@@ -13,7 +13,6 @@ use uuid::Uuid;
 use super::UnifiedExecContext;
 use super::process_manager::apply_unified_exec_env;
 use super::process_manager::exec_env_policy_from_shell_policy;
-use crate::config::NetworkProxySpec;
 use crate::exec_env::CODEX_THREAD_ID_ENV_VAR;
 use crate::exec_env::inject_permission_profile_env;
 use crate::exec_env::inject_session_env;
@@ -43,12 +42,6 @@ impl Session {
                 step_context.settings.approval_policy(),
                 AskForApproval::UnlessTrusted
             )
-            || step_context.turn.network.is_some()
-            || config
-                .permissions
-                .network
-                .as_ref()
-                .is_some_and(NetworkProxySpec::enabled)
         {
             return None;
         }
@@ -62,7 +55,6 @@ impl Session {
                 if environment.environment().is_remote()
                     || !environment.shell_snapshot_v2_supported
                     || !environment.config().allow_login_shell
-                    || environment.config().network_policy.is_some()
                 {
                     continue;
                 }
@@ -119,9 +111,6 @@ impl Session {
                     pipe_stdin: false,
                     arg0: None,
                     sandbox,
-                    enforce_managed_network: false,
-                    managed_network: None,
-                    network_proxy: None,
                 };
 
                 let result = environment

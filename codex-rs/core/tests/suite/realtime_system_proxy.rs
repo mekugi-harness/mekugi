@@ -48,7 +48,16 @@ async fn webrtc_sideband_honors_configured_system_proxy() -> Result<()> {
     if std::env::var_os(SUBPROCESS_ENV_VAR).is_none() {
         let mut command = Command::new(std::env::current_exe()?);
         command.arg("--exact").arg(TEST_NAME);
-        for &key in codex_network_proxy::PROXY_ENV_KEYS {
+        for &key in &[
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ] {
             command.env_remove(key);
         }
         let output = command.env(SUBPROCESS_ENV_VAR, "1").output().await?;

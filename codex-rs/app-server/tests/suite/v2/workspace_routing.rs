@@ -139,9 +139,18 @@ async fn saved_workspace_is_discovered_once_and_not_the_default_account(
     )?;
     let mut env_overrides = vec![("OPENAI_API_KEY", None), ("CODEX_API_KEY", None)];
     env_overrides.extend(
-        codex_network_proxy::PROXY_ENV_KEYS
-            .iter()
-            .map(|key| (*key, None)),
+        &[
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ]
+        .iter()
+        .map(|key| (*key, None)),
     );
     let mut server = TestAppServer::builder()
         .with_codex_home(home.path())

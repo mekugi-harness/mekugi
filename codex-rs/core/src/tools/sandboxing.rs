@@ -13,12 +13,8 @@ use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::state::SessionServices;
 use crate::tools::hook_names::HookToolName;
-use crate::tools::network_approval::NetworkApprovalSpec;
 use crate::tools::policy_transforms::effective_permission_profile;
 use codex_file_system::WindowsSandboxSelection;
-use codex_network_proxy::ManagedNetworkSandboxContext;
-use codex_network_proxy::NetworkProxy;
-use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErr;
@@ -291,17 +287,6 @@ pub(crate) fn sandbox_permissions_preserving_denied_reads(
     }
 }
 
-pub(crate) fn managed_network_for_sandbox_permissions(
-    network: Option<&NetworkProxy>,
-    sandbox_permissions: SandboxPermissions,
-) -> Option<&NetworkProxy> {
-    if sandbox_permissions.requires_escalated_permissions() {
-        None
-    } else {
-        network
-    }
-}
-
 pub(crate) trait Approvable<Req> {
     /// Return per-request sandbox permissions for first-attempt sandbox
     /// selection. Most tools use the ambient sandbox policy unchanged.
@@ -365,10 +350,6 @@ pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> + Sandboxable {
         false
     }
 
-    fn network_approval_spec(&self, _req: &Req, _ctx: &ToolCtx) -> Option<NetworkApprovalSpec> {
-        None
-    }
-
     fn sandbox_cwd<'a>(&self, _req: &'a Req) -> Option<&'a PathUri> {
         None
     }
@@ -388,11 +369,9 @@ pub(crate) struct SandboxAttempt<'a> {
     pub permissions: &'a codex_protocol::models::PermissionProfile,
     /// Canonical permissions before this host materializes workspace roots.
     pub exec_server_permissions: &'a codex_protocol::models::PermissionProfile,
-    pub enforce_managed_network: bool,
     pub(crate) sandbox_cwd: &'a PathUri,
     pub(crate) workspace_roots: &'a [PathUri],
     pub network_denial_cancellation_token: Option<CancellationToken>,
-    pub(crate) network_proxy: Option<&'a NetworkProxy>,
 }
 
 pub(crate) fn executor_windows_sandbox_level(
@@ -444,38 +423,16 @@ impl<'a> SandboxAttempt<'a> {
         false
     }
 
-    pub(crate) fn network_proxy<'b>(
-        &'b self,
-        fallback: Option<&'b NetworkProxy>,
-    ) -> Option<&'b NetworkProxy> {
-        // Execution-only proxies need no fallback; offline attempts must not revive one.
-        if self.enforce_managed_network {
-            self.network_proxy.or(fallback)
-        } else {
-            None
-        }
-    }
-
     pub async fn env_for(
         &self,
         command: SandboxCommand,
         options: ExecOptions,
-        network: Option<&NetworkProxy>,
-        environment_id: Option<&str>,
         _runtime_socket: Option<&PathUri>,
     ) -> Result<crate::sandboxing::ExecRequest, CodexErr> {
         let mut argv = Vec::with_capacity(1 + command.args.len());
         argv.push(command.program.to_string_lossy().into_owned());
         argv.extend(command.args);
-        let mut env = command.env;
-        if self.enforce_managed_network
-            && let Some(proxy) = network
-        {
-            let prepared = proxy
-                .prepare_for_optional_environment(env, environment_id)
-                .map_err(|err| CodexErr::Io(std::io::Error::other(err.to_string())))?;
-            env = prepared.env;
-        }
+        let env = command.env;
         let permission_profile =
             effective_permission_profile(self.permissions, command.additional_permissions.as_ref());
         Ok(crate::sandboxing::ExecRequest::from_sandbox_exec_request(
@@ -483,8 +440,6 @@ impl<'a> SandboxAttempt<'a> {
                 command: argv,
                 cwd: command.cwd,
                 env,
-                network: network.cloned(),
-                network_environment_id: environment_id.map(str::to_owned),
                 sandbox_policy_cwd: self.sandbox_cwd.clone(),
                 permission_profile,
                 arg0: None,
@@ -500,8 +455,6 @@ impl<'a> SandboxAttempt<'a> {
         argv: Vec<String>,
         cwd: PathUri,
         env: HashMap<String, String>,
-        managed_network: Option<ManagedNetworkSandboxContext>,
-        network_proxy_launch: Option<RemoteNetworkProxyLaunchConfig>,
         additional_permissions: Option<&AdditionalPermissionProfile>,
         options: ExecOptions,
     ) -> Result<crate::sandboxing::ExecRequest, CodexErr> {
@@ -511,23 +464,14 @@ impl<'a> SandboxAttempt<'a> {
             command: argv,
             cwd,
             env,
-            network: None,
-            network_environment_id: None,
             sandbox_override: self.sandbox_override,
             sandbox_policy_cwd: self.sandbox_cwd.clone(),
             permission_profile: exec_server_permissions,
             arg0: None,
         };
-        let mut exec_request =
-            crate::sandboxing::ExecRequest::from_sandbox_exec_request(request, options);
-        exec_request.exec_server_managed_network = managed_network;
-        let proxy_disabled = network_proxy_launch
-            .as_ref()
-            .is_some_and(|launch| !launch.proxy.enabled);
-        if !proxy_disabled {
-            exec_request.exec_server_network_proxy = network_proxy_launch;
-        }
-        Ok(exec_request)
+        Ok(crate::sandboxing::ExecRequest::from_sandbox_exec_request(
+            request, options,
+        ))
     }
 }
 

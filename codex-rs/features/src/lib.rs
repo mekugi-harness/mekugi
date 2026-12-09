@@ -32,10 +32,6 @@ pub use feature_configs::GuardianV3ConfigToml;
 pub use feature_configs::GuardianV3HousekeeperConfigToml;
 pub use feature_configs::GuardianV3ReviewerConfigToml;
 pub use feature_configs::MultiAgentV2ConfigToml;
-pub use feature_configs::NetworkProxyConfigToml;
-pub use feature_configs::NetworkProxyDomainPermissionToml;
-pub use feature_configs::NetworkProxyModeToml;
-pub use feature_configs::NetworkProxyUnixSocketPermissionToml;
 pub use feature_configs::NonPrefixedMcpToolNamesConfigToml;
 pub use feature_configs::RemoteMessageBoardConfigToml;
 use feature_configs::RemovedAppsMcpPathOverrideConfigToml;
@@ -239,10 +235,6 @@ pub enum Feature {
     EnableRequestCompression,
     /// Keep active sampling turns alive until a failed network connection recovers.
     UnboundedConnectionRetries,
-    /// Start the managed network proxy for sandboxed sessions.
-    NetworkProxy,
-    /// Mask credentials and inject them through an already enabled network proxy.
-    CredentialMasking,
     /// Removed compatibility flag. Managed worktrees and repository-aware sessions are always available.
     Worktrees,
     /// Respect host system proxy settings for Codex-owned network clients.
@@ -1026,7 +1018,6 @@ pub struct FeaturesToml {
     #[serde(default, rename = "apps_mcp_path_override", skip_serializing)]
     #[schemars(skip)]
     removed_apps_mcp_path_override: Option<FeatureToml<RemovedAppsMcpPathOverrideConfigToml>>,
-    pub network_proxy: Option<FeatureToml<NetworkProxyConfigToml>>,
     /// Boolean feature toggles keyed by canonical or legacy feature name.
     #[serde(flatten)]
     entries: BTreeMap<String, bool>,
@@ -1089,9 +1080,6 @@ impl FeaturesToml {
             .and_then(FeatureToml::enabled)
         {
             entries.insert(Feature::CurrentTimeReminder.key().to_string(), enabled);
-        }
-        if let Some(enabled) = self.network_proxy.as_ref().and_then(FeatureToml::enabled) {
-            entries.insert(Feature::NetworkProxy.key().to_string(), enabled);
         }
         if let Some(enabled) = self.sleep_tool.as_ref().and_then(FeatureToml::enabled) {
             entries.insert(Feature::SleepTool.key().to_string(), enabled);
@@ -1642,22 +1630,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         key: "unbounded_connection_retries",
         stage: Stage::Stable,
         default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::NetworkProxy,
-        key: "network_proxy",
-        stage: Stage::Experimental {
-            name: "Network proxy",
-            menu_description: "Apply network proxy restrictions to sandboxed sessions that already have network access.",
-            announcement: "NEW: Network proxy can now be enabled from /experimental. Restart Codex after enabling it.",
-        },
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::CredentialMasking,
-        key: "credential_masking",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
     },
     FeatureSpec {
         id: Feature::Worktrees,

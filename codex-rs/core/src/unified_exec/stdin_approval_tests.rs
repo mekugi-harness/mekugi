@@ -2,8 +2,6 @@
 
 use super::*;
 use crate::session::tests::make_session_and_context;
-use codex_network_proxy::NetworkMode;
-use codex_network_proxy::NetworkProxyConfig;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfileSnapshot;
 use codex_protocol::permissions::FileSystemAccessMode;

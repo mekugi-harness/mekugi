@@ -160,9 +160,18 @@ async fn standalone_web_search_uses_workspace_routing(
         ("SSL_CERT_FILE", cert_path.to_str()),
     ];
     env_overrides.extend(
-        codex_network_proxy::PROXY_ENV_KEYS
-            .iter()
-            .map(|key| (*key, None)),
+        &[
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "NO_PROXY",
+            "no_proxy",
+        ]
+        .iter()
+        .map(|key| (*key, None)),
     );
     let exercise = async {
         let mut app = TestAppServer::builder()

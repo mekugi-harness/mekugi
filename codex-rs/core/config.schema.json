@@ -475,95 +475,6 @@
       ],
       "type": "object"
     },
-    "AwsSigV4Config": {
-      "additionalProperties": false,
-      "description": "AWS SigV4 action selected by an exact-host, method, and path MITM hook.",
-      "properties": {
-        "access_key_id": {
-          "$ref": "#/definitions/ProxySecretSource"
-        },
-        "max_body_bytes": {
-          "default": 8388608,
-          "format": "uint",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "placeholder_access_key_id": {
-          "description": "Nonsecret access key ID installed in the guest AWS profile.",
-          "type": "string"
-        },
-        "port": {
-          "default": 443,
-          "format": "uint16",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "region": {
-          "type": "string"
-        },
-        "secret_access_key": {
-          "$ref": "#/definitions/ProxySecretSource"
-        },
-        "service": {
-          "type": "string"
-        },
-        "session_token": {
-          "$ref": "#/definitions/ProxySecretSource"
-        }
-      },
-      "required": [
-        "access_key_id",
-        "placeholder_access_key_id",
-        "region",
-        "secret_access_key",
-        "service"
-      ],
-      "type": "object"
-    },
-    "BodySecretReplacement": {
-      "additionalProperties": false,
-      "properties": {
-        "placeholder": {
-          "type": "string"
-        },
-        "secret": {
-          "$ref": "#/definitions/ProxySecretSource"
-        }
-      },
-      "required": [
-        "placeholder",
-        "secret"
-      ],
-      "type": "object"
-    },
-    "BodySecretSubstitutionConfig": {
-      "additionalProperties": false,
-      "description": "Exact opaque placeholders scoped by their enclosing host/method/path MITM hook.",
-      "properties": {
-        "max_body_bytes": {
-          "default": 8388608,
-          "format": "uint",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "port": {
-          "default": 443,
-          "format": "uint16",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "replacements": {
-          "items": {
-            "$ref": "#/definitions/BodySecretReplacement"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "replacements"
-      ],
-      "type": "object"
-    },
     "BrowserUseConfigToml": {
       "additionalProperties": false,
       "properties": {
@@ -953,9 +864,6 @@
             "context_management": {
               "$ref": "#/definitions/FeatureToml_for_ContextManagementConfigToml"
             },
-            "credential_masking": {
-              "type": "boolean"
-            },
             "critical_path_timing": {
               "type": "boolean"
             },
@@ -1201,9 +1109,6 @@
             },
             "multi_environment_mcp": {
               "type": "boolean"
-            },
-            "network_proxy": {
-              "$ref": "#/definitions/FeatureToml_for_NetworkProxyConfigToml"
             },
             "non_prefixed_mcp_tool_names": {
               "$ref": "#/definitions/FeatureToml_for_NonPrefixedMcpToolNamesConfigToml"
@@ -1632,16 +1537,6 @@
         }
       ]
     },
-    "CredentialAuthMethod": {
-      "description": "Authentication formats supported by declarative credential providers.",
-      "enum": [
-        "bearer",
-        "token",
-        "basic",
-        "header"
-      ],
-      "type": "string"
-    },
     "CredentialExportConfig": {
       "additionalProperties": false,
       "description": "Command used to export credentials for a model provider.",
@@ -1674,52 +1569,6 @@
     "CredentialPermissionsToml": {
       "additionalProperties": false,
       "description": "In `requirements.toml`, `[permissions.credentials]` sets shared credential policy and `[permissions.<profile>.credentials]` sets policy for a named profile. Omit the shared table until it contains a supported policy setting. In `config.toml`, credentials use the named-profile form alongside filesystem and network.",
-      "type": "object"
-    },
-    "CredentialProviderConfig": {
-      "additionalProperties": false,
-      "description": "Declarative description of an environment-backed credential family.",
-      "properties": {
-        "auth": {
-          "default": [],
-          "items": {
-            "$ref": "#/definitions/CredentialAuthMethod"
-          },
-          "type": "array"
-        },
-        "env": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "header": {
-          "type": "string"
-        },
-        "patterns": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "prefix": {
-          "type": "string"
-        },
-        "url_prefix_from_env": {
-          "description": "Environment variable containing an additional URL prefix or hostname.",
-          "type": "string"
-        },
-        "url_prefixes": {
-          "default": [],
-          "description": "URL prefixes authorized for injection. Bare loopback hosts imply HTTP; other bare hosts imply HTTPS.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
       "type": "object"
     },
     "CurrentTimeReminderConfigToml": {
@@ -1892,16 +1741,6 @@
         },
         {
           "$ref": "#/definitions/MultiAgentV2ConfigToml"
-        }
-      ]
-    },
-    "FeatureToml_for_NetworkProxyConfigToml": {
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/definitions/NetworkProxyConfigToml"
         }
       ]
     },
@@ -3526,323 +3365,6 @@
       },
       "type": "object"
     },
-    "NetworkDomainPermissionToml": {
-      "enum": [
-        "allow",
-        "deny"
-      ],
-      "type": "string"
-    },
-    "NetworkDomainPermissionsToml": {
-      "type": "object"
-    },
-    "NetworkMitmActionToml": {
-      "additionalProperties": false,
-      "properties": {
-        "aws_sigv4": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/AwsSigV4Config"
-            }
-          ],
-          "default": null
-        },
-        "body_secret_substitution": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/BodySecretSubstitutionConfig"
-            }
-          ],
-          "default": null
-        },
-        "inject_request_headers": {
-          "default": [],
-          "items": {
-            "$ref": "#/definitions/NetworkMitmInjectedHeaderToml"
-          },
-          "type": "array"
-        },
-        "strip_request_headers": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "NetworkMitmHookToml": {
-      "additionalProperties": false,
-      "properties": {
-        "action": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "body": true,
-        "headers": {
-          "additionalProperties": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "default": {},
-          "type": "object"
-        },
-        "host": {
-          "type": "string"
-        },
-        "methods": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "path_prefixes": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "ports": {
-          "default": [],
-          "items": {
-            "format": "uint16",
-            "minimum": 0.0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "query": {
-          "additionalProperties": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "default": {},
-          "type": "object"
-        },
-        "schemes": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "action",
-        "host",
-        "methods",
-        "path_prefixes"
-      ],
-      "type": "object"
-    },
-    "NetworkMitmInjectedHeaderToml": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "default": "",
-          "type": "string"
-        },
-        "placeholder": {
-          "default": null,
-          "type": "string"
-        },
-        "prefix": {
-          "default": null,
-          "type": "string"
-        },
-        "secret_env_var": {
-          "default": null,
-          "type": "string"
-        },
-        "secret_file": {
-          "default": null,
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "NetworkMitmToml": {
-      "additionalProperties": false,
-      "properties": {
-        "actions": {
-          "additionalProperties": {
-            "$ref": "#/definitions/NetworkMitmActionToml"
-          },
-          "type": "object"
-        },
-        "hooks": {
-          "additionalProperties": {
-            "$ref": "#/definitions/NetworkMitmHookToml"
-          },
-          "type": "object"
-        },
-        "version": {
-          "description": "Set to 2 when using origin-scoped hooks or credential substitution.",
-          "format": "uint8",
-          "maximum": 2.0,
-          "minimum": 2.0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
-    "NetworkModeSchema": {
-      "enum": [
-        "limited",
-        "full"
-      ],
-      "type": "string"
-    },
-    "NetworkProxyConfigToml": {
-      "additionalProperties": false,
-      "properties": {
-        "allow_local_binding": {
-          "description": "Permits local servers and direct host-loopback connections and skips the proxy's additional private-network destination checks. Proxy domain rules still apply. Defaults to true for MXC, which cannot enforce false; otherwise defaults to false.",
-          "type": "boolean"
-        },
-        "allow_upstream_proxy": {
-          "type": "boolean"
-        },
-        "credential_broker": {
-          "type": "boolean"
-        },
-        "credentials": {
-          "additionalProperties": {
-            "$ref": "#/definitions/CredentialProviderConfig"
-          },
-          "type": "object"
-        },
-        "dangerously_allow_all_unix_sockets": {
-          "type": "boolean"
-        },
-        "dangerously_allow_non_loopback_proxy": {
-          "type": "boolean"
-        },
-        "domains": {
-          "additionalProperties": {
-            "$ref": "#/definitions/NetworkProxyDomainPermissionToml"
-          },
-          "type": "object"
-        },
-        "enable_socks5": {
-          "type": "boolean"
-        },
-        "enable_socks5_udp": {
-          "type": "boolean"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "mode": {
-          "$ref": "#/definitions/NetworkProxyModeToml"
-        },
-        "proxy_url": {
-          "type": "string"
-        },
-        "socks_url": {
-          "type": "string"
-        },
-        "transparent_tcp": {
-          "description": "Route outbound TCP from managed Linux sandbox commands through the managed SOCKS5 proxy.",
-          "type": "boolean"
-        },
-        "unix_sockets": {
-          "additionalProperties": {
-            "$ref": "#/definitions/NetworkProxyUnixSocketPermissionToml"
-          },
-          "type": "object"
-        }
-      },
-      "type": "object"
-    },
-    "NetworkProxyDomainPermissionToml": {
-      "enum": [
-        "allow",
-        "deny"
-      ],
-      "type": "string"
-    },
-    "NetworkProxyModeToml": {
-      "enum": [
-        "limited",
-        "full"
-      ],
-      "type": "string"
-    },
-    "NetworkProxyUnixSocketPermissionToml": {
-      "enum": [
-        "allow",
-        "deny"
-      ],
-      "type": "string"
-    },
-    "NetworkToml": {
-      "additionalProperties": false,
-      "properties": {
-        "allow_local_binding": {
-          "description": "Permits local servers and direct host-loopback connections and skips the proxy's additional private-network destination checks. Proxy domain rules still apply. Defaults to true for MXC, which cannot enforce false; otherwise defaults to false.",
-          "type": "boolean"
-        },
-        "allow_upstream_proxy": {
-          "type": "boolean"
-        },
-        "dangerously_allow_all_unix_sockets": {
-          "type": "boolean"
-        },
-        "dangerously_allow_non_loopback_proxy": {
-          "type": "boolean"
-        },
-        "domains": {
-          "$ref": "#/definitions/NetworkDomainPermissionsToml"
-        },
-        "enable_socks5": {
-          "type": "boolean"
-        },
-        "enable_socks5_udp": {
-          "type": "boolean"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "mitm": {
-          "$ref": "#/definitions/NetworkMitmToml"
-        },
-        "mode": {
-          "$ref": "#/definitions/NetworkModeSchema"
-        },
-        "proxy_url": {
-          "type": "string"
-        },
-        "socks_url": {
-          "type": "string"
-        },
-        "transparent_tcp": {
-          "description": "Route outbound TCP from managed Linux sandbox commands through the managed SOCKS5 proxy.",
-          "type": "boolean"
-        },
-        "unix_sockets": {
-          "$ref": "#/definitions/NetworkUnixSocketPermissionsToml"
-        }
-      },
-      "type": "object"
-    },
-    "NetworkUnixSocketPermissionToml": {
-      "enum": [
-        "allow",
-        "deny"
-      ],
-      "type": "string"
-    },
-    "NetworkUnixSocketPermissionsToml": {
-      "type": "object"
-    },
     "NonPrefixedMcpToolNamesConfigToml": {
       "additionalProperties": false,
       "properties": {
@@ -4239,9 +3761,6 @@
         "filesystem": {
           "$ref": "#/definitions/FilesystemPermissionsToml"
         },
-        "network": {
-          "$ref": "#/definitions/NetworkToml"
-        },
         "workspace_roots": {
           "$ref": "#/definitions/WorkspaceRootsToml"
         }
@@ -4407,35 +3926,6 @@
         }
       },
       "type": "object"
-    },
-    "ProxySecretSource": {
-      "description": "A credential source in the trusted proxy process, never in the executor environment.",
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "env_var": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "env_var"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "file": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "file"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "RawMcpServerConfig": {
       "additionalProperties": false,
@@ -8273,9 +7763,6 @@
         "context_management": {
           "$ref": "#/definitions/FeatureToml_for_ContextManagementConfigToml"
         },
-        "credential_masking": {
-          "type": "boolean"
-        },
         "critical_path_timing": {
           "type": "boolean"
         },
@@ -8521,9 +8008,6 @@
         },
         "multi_environment_mcp": {
           "type": "boolean"
-        },
-        "network_proxy": {
-          "$ref": "#/definitions/FeatureToml_for_NetworkProxyConfigToml"
         },
         "non_prefixed_mcp_tool_names": {
           "$ref": "#/definitions/FeatureToml_for_NonPrefixedMcpToolNamesConfigToml"

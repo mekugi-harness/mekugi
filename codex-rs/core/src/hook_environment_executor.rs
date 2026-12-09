@@ -17,8 +17,6 @@ use codex_hooks::EnvironmentHookOutput;
 use codex_hooks::EnvironmentHookSource;
 use codex_hooks::HookEnvironmentExecutor;
 use codex_hooks::Hooks;
-use codex_network_proxy::NetworkProxy;
-use codex_protocol::models::PermissionProfile;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 
@@ -27,8 +25,6 @@ use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
-use crate::tools::network_approval::execution_network_proxy;
-use crate::tools::network_approval::remote_network_proxy_launch;
 use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::exec_env_policy_from_shell_policy;
 
@@ -94,33 +90,9 @@ impl EnvironmentCommandExecutor {
         environment: &TurnEnvironment,
         argv: Vec<String>,
         env: HashMap<String, String>,
-    ) -> Result<(ExecParams, Option<NetworkProxy>), ToolError> {
+    ) -> Result<ExecParams, ToolError> {
         let process_id = ProcessId::from(format!("hook-{}", uuid::Uuid::new_v4()));
-        let network = execution_network_proxy(
-            &self.session,
-            &self.turn,
-            Some(environment),
-            self.turn.network.clone(),
-            &environment.selection.environment_id,
-            environment.permission_profile(),
-            environment.config().network_policy.as_ref(),
-            process_id.as_str(),
-            /*fallback_policy_decider*/ None,
-        )
-        .await?;
-        let network_proxy = if let Some(network) = &network {
-            let (launch, _) = remote_network_proxy_launch(environment, network, &self.turn).await?;
-            launch.proxy.enabled.then_some(launch)
-        } else {
-            None
-        };
-        let sandbox = network_proxy.as_ref().map(|_| {
-            // Enforce managed network policy with the hook owner's filesystem access.
-            let mut sandbox = environment.sandbox_context(/*additional_permissions*/ None);
-            sandbox.permissions = PermissionProfile::Disabled;
-            sandbox
-        });
-        let params = ExecParams {
+        Ok(ExecParams {
             process_id,
             metadata: None,
             argv,
@@ -133,12 +105,8 @@ impl EnvironmentCommandExecutor {
             tty: false,
             pipe_stdin: true,
             arg0: None,
-            enforce_managed_network: sandbox.is_some(),
-            sandbox,
-            managed_network: None,
-            network_proxy,
-        };
-        Ok((params, network))
+            sandbox: None,
+        })
     }
 }
 
@@ -201,7 +169,7 @@ impl HookEnvironmentExecutor for EnvironmentCommandExecutor {
             let argv = shell.derive_exec_args(&script, environment.config().allow_login_shell);
             // Keep network attribution registered until the hook and its output are complete.
             let deadline = tokio::time::Instant::now() + timeout;
-            let (params, _execution_network) = tokio::time::timeout_at(deadline, self.launch_params(environment, argv, env))
+            let params = tokio::time::timeout_at(deadline, self.launch_params(environment, argv, env))
                 .await
                 .context("environment command hook timed out during launch")?
                 .map_err(|error| match error {

@@ -1,17 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use crate::process_telemetry::ProcessTelemetry;
 use codex_exec_server_protocol::JSONRPCErrorError;
-use codex_network_proxy::ManagedNetworkSandboxContext;
-use codex_network_proxy::ManagedProxyRouting;
-use codex_network_proxy::NetworkPolicyAuditObserver;
-use codex_network_proxy::NetworkPolicyDecider;
-use codex_network_proxy::NetworkProxy;
-use codex_network_proxy::NetworkProxyHandle;
-use codex_network_proxy::NetworkProxyState;
-use codex_network_proxy::RemoteCredentialBrokerCache;
-use codex_network_proxy::ShellStartupCredentials;
 use codex_utils_path_uri::PathUri;
 use codex_utils_pty::SpawnOptions;
 use codex_utils_pty::SpawnRequest;
@@ -20,7 +10,6 @@ use codex_utils_pty::SpawnedProcess;
 use crate::ExecServerRuntimeOptions;
 use crate::process_telemetry::trace_process_id;
 use crate::protocol::ExecParams;
-use crate::rpc::internal_error;
 use crate::rpc::invalid_params;
 
 /// Prepared unsandboxed command ready to spawn via `codex-utils-pty`.
@@ -140,22 +129,9 @@ impl PreparedCommand {
 pub(crate) async fn prepare_exec_request_with_telemetry(
     params: &ExecParams,
     env: HashMap<String, String>,
-    runtime_paths: Option<&ExecServerRuntimeOptions>,
-    network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
-    network_policy_audit_observer: Option<NetworkPolicyAuditObserver>,
-    credential_brokers: &RemoteCredentialBrokerCache,
-    telemetry: &ProcessTelemetry,
-) -> Result<(PreparedCommand, Option<NetworkProxyHandle>), JSONRPCErrorError> {
-    let (env, _managed_network, proxy_handle) = prepare_managed_network(
-        params,
-        credential_brokers,
-        runtime_paths,
-        env,
-        network_policy_decider,
-        network_policy_audit_observer,
-        telemetry,
-    )
-    .await?;
+    _runtime_paths: Option<&ExecServerRuntimeOptions>,
+    _telemetry: &ProcessTelemetry,
+) -> Result<PreparedCommand, JSONRPCErrorError> {
     validate_native_cwd(&params.cwd)?;
     let prepared = PreparedCommand::native(
         params.argv.clone(),
@@ -164,113 +140,7 @@ pub(crate) async fn prepare_exec_request_with_telemetry(
         params.arg0.clone(),
     )
     .map_err(|err| invalid_params(err.to_string()))?;
-    Ok((prepared, proxy_handle))
-}
-
-async fn prepare_managed_network(
-    params: &ExecParams,
-    credential_brokers: &RemoteCredentialBrokerCache,
-    runtime_paths: Option<&ExecServerRuntimeOptions>,
-    env: HashMap<String, String>,
-    network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
-    network_policy_audit_observer: Option<NetworkPolicyAuditObserver>,
-    telemetry: &ProcessTelemetry,
-) -> Result<
-    (
-        HashMap<String, String>,
-        Option<ManagedNetworkSandboxContext>,
-        Option<NetworkProxyHandle>,
-    ),
-    JSONRPCErrorError,
-> {
-    let without_executor_proxy = |env| {
-        if (params.enforce_managed_network || params.managed_network.is_some())
-            && runtime_paths.is_some_and(|paths| paths.tcp_upstream_proxy.is_some())
-        {
-            return Err(invalid_params(
-                "a mandatory TCP upstream requires an executor-local managed proxy".to_string(),
-            ));
-        }
-        Ok((env, params.managed_network.clone(), None))
-    };
-    let Some(launch) = &params.network_proxy else {
-        return without_executor_proxy(env);
-    };
-    let routing = ManagedProxyRouting::default();
-    let mut state = NetworkProxyState::from_remote_launch_config(
-        launch.clone(),
-        codex_utils_path_uri::Platform::native(),
-        credential_brokers,
-        &env,
-    )
-    .map_err(|err| invalid_params(format!("invalid network proxy config: {err}")))?;
-    let credential_masking = state
-        .current_cfg()
-        .await
-        .map_err(|err| {
-            internal_error(format!(
-                "failed to read executor network proxy config: {err}"
-            ))
-        })?
-        .credential_broker;
-    if let Some(paths) = runtime_paths {
-        state.set_proxy_private_ips_via_upstream(paths.proxy_private_ips_via_upstream);
-        if let Some(proxy) = &paths.tcp_upstream_proxy {
-            state.set_tcp_upstream_proxy(proxy.clone());
-        }
-    }
-    if let Some(observer) = network_policy_audit_observer {
-        state.set_policy_audit_observer(observer);
-    }
-    if let Some(launch_context) = &telemetry.launch_context {
-        state.set_launch_span_context(launch_context.clone());
-    }
-    state.set_process_log_metadata(codex_network_proxy::NetworkProxyProcessLogMetadata {
-        thread_id: telemetry.thread_id.clone(),
-        tool_call_id: telemetry.tool_call_id.clone(),
-        executor_identity: telemetry
-            .executor_registration
-            .as_ref()
-            .map(|registration| codex_network_proxy::ExecutorLogIdentity {
-                environment_id: registration.environment_id.clone(),
-                registration_id: registration.executor_registration_id.clone(),
-            }),
-    });
-    let (proxy, handle) = NetworkProxy::start_managed(
-        state,
-        routing,
-        network_policy_decider,
-        /*blocked_request_observer*/ None,
-    )
-    .await
-    .map_err(|err| internal_error(err.to_string()))?;
-    let credentials = credential_masking.then(|| {
-        ShellStartupCredentials::for_command(
-            &params.argv,
-            params.arg0.as_deref(),
-            params
-                .shell_snapshot
-                .as_ref()
-                .map(|snapshot| (snapshot.shell.name.as_str(), snapshot.shell.path.as_str())),
-            &env,
-        )
-    });
-    let mut prepared = proxy
-        .prepare_for_optional_environment(env, /*environment_id*/ None)
-        .map_err(|err| {
-            internal_error(format!("failed to prepare executor network proxy: {err}"))
-        })?;
-    if let Some(credentials) = credentials {
-        if matches!(credentials, ShellStartupCredentials::UnmaskedCommand) {
-            tracing::warn!(
-                "Credential masking is unavailable for this shell startup; preserving shell profiles and snapshots and running with unmasked credentials."
-            );
-        }
-        credentials
-            .apply(&proxy, &mut prepared.env)
-            .map_err(|err| invalid_params(err.to_string()))?;
-    }
-    Ok((prepared.env, Some(prepared.sandbox_context), Some(handle)))
+    Ok(prepared)
 }
 
 pub(crate) fn validate_native_cwd(cwd: &PathUri) -> Result<(), JSONRPCErrorError> {

@@ -1,6 +1,5 @@
 use crate::FeatureConfig;
 use crate::FeatureToml;
-use codex_network_proxy::CredentialProviderConfig;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_utils_redacted_string::RedactedString;
 use schemars::JsonSchema;
@@ -599,70 +598,4 @@ pub(crate) struct RemovedAppsMcpPathOverrideConfigToml {
     enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NetworkProxyConfigToml {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub proxy_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enable_socks5: Option<bool>,
-    /// Route outbound TCP from managed Linux sandbox commands through the managed SOCKS5 proxy.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transparent_tcp: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub socks_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub enable_socks5_udp: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub allow_upstream_proxy: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dangerously_allow_non_loopback_proxy: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dangerously_allow_all_unix_sockets: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mode: Option<NetworkProxyModeToml>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub domains: Option<BTreeMap<String, NetworkProxyDomainPermissionToml>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unix_sockets: Option<BTreeMap<String, NetworkProxyUnixSocketPermissionToml>>,
-    /// Permits local servers and direct host-loopback connections and skips the proxy's
-    /// additional private-network destination checks. Proxy domain rules still apply.
-    /// Defaults to true for MXC, which cannot enforce false; otherwise defaults to false.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub allow_local_binding: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credential_broker: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credentials: Option<BTreeMap<String, CredentialProviderConfig>>,
-}
-
-impl FeatureConfig for NetworkProxyConfigToml {
-    fn enabled(&self) -> Option<bool> {
-        self.enabled
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkProxyModeToml {
-    Limited,
-    Full,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkProxyDomainPermissionToml {
-    Allow,
-    Deny,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum NetworkProxyUnixSocketPermissionToml {
-    Allow,
-    Deny,
 }

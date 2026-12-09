@@ -28,7 +28,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Weak;
 
-use codex_network_proxy::NetworkProxy;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_path_uri::PathUri;
 use rand::Rng;
@@ -40,7 +39,6 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
-use crate::tools::network_approval::DeferredNetworkApproval;
 use codex_core_plugins::PluginMetricsSidecar;
 
 mod async_watcher;
@@ -111,7 +109,6 @@ impl UnifiedExecContext {
 pub(crate) struct ExecCommandRequest {
     pub prepared: PreparedExecCommand,
     pub process_id: i32,
-    pub network: Option<NetworkProxy>,
 }
 
 /// The process and environment behind a terminal session ID at the time of lookup.
@@ -202,7 +199,6 @@ struct ProcessEntry {
     tty: bool,
     environment_id: String,
     permissions: TerminalPermissions,
-    network_approval: Option<DeferredNetworkApproval>,
     session: Weak<Session>,
     last_used: tokio::time::Instant,
 }

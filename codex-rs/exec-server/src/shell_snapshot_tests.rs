@@ -100,9 +100,6 @@ async fn snapshot_failure_retries_are_bounded_and_single_flight(
             &params,
             params.env.clone(),
             /*runtime_paths*/ None,
-            /*network_policy_decider*/ None,
-            /*network_policy_audit_observer*/ None,
-            &codex_network_proxy::RemoteCredentialBrokerCache::default(),
             &ProcessTelemetry::default(),
         )
         .await
@@ -111,9 +108,6 @@ async fn snapshot_failure_retries_are_bounded_and_single_flight(
             &params,
             params.env.clone(),
             /*runtime_paths*/ None,
-            /*network_policy_decider*/ None,
-            /*network_policy_audit_observer*/ None,
-            &codex_network_proxy::RemoteCredentialBrokerCache::default(),
             &ProcessTelemetry::default(),
         )
         .await
@@ -124,11 +118,10 @@ async fn snapshot_failure_retries_are_bounded_and_single_flight(
         } else {
             CapturePurpose::Execution
         };
-        let credential_brokers = codex_network_proxy::RemoteCredentialBrokerCache::default();
         let (first, second) = tokio::join!(
             biased;
-            cache.prepare(&params, &mut prepared, /*proxy*/ None, &telemetry, purpose, &credential_brokers),
-            cache.prepare(&params, &mut concurrent, /*proxy*/ None, &telemetry, CapturePurpose::Execution, &credential_brokers),
+            cache.prepare(&params, &mut prepared, &telemetry, purpose),
+            cache.prepare(&params, &mut concurrent, &telemetry, CapturePurpose::Execution),
         );
         let first = if prewarming {
             first.expect_err("prewarm must report failure without caching it");

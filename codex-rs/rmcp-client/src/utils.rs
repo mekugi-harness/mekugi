@@ -1,8 +1,21 @@
 use anyhow::Result;
 use anyhow::anyhow;
 use codex_config::types::McpServerEnvVar;
-use codex_network_proxy::CUSTOM_CA_ENV_KEYS;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
+
+pub const CUSTOM_CA_ENV_KEYS: [&str; 11] = [
+    "CODEX_CA_CERTIFICATE",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "GIT_SSL_CAINFO",
+    "CARGO_HTTP_CAINFO",
+    "PIP_CERT",
+    "BUNDLE_SSL_CA_CERT",
+    "npm_config_cafile",
+    "NPM_CONFIG_CAFILE",
+];
 use http::HeaderMap;
 use http::HeaderName;
 use http::HeaderValue;

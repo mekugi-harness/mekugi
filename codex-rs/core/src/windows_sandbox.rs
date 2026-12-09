@@ -3,7 +3,6 @@
 use crate::config::Config;
 use codex_config::config_toml::ConfigToml;
 use codex_config::types::WindowsSandboxModeToml;
-use codex_network_proxy::LocalBindingPolicy;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::sandbox::SandboxType;
 use std::collections::HashMap;
@@ -23,13 +22,6 @@ pub(crate) fn windows_sandbox_level_for_legacy_checks(
     _sandbox_level: WindowsSandboxLevel,
 ) -> WindowsSandboxLevel {
     WindowsSandboxLevel::Disabled
-}
-
-pub(crate) fn local_binding_policy_for_sandbox(
-    _sandbox_type: SandboxType,
-    _platform_os: Option<&str>,
-) -> LocalBindingPolicy {
-    LocalBindingPolicy::DefaultFalse
 }
 
 pub trait WindowsSandboxLevelExt {

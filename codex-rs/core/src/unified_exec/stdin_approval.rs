@@ -7,7 +7,6 @@
 use super::ProcessEntry;
 use super::UnifiedExecContext;
 use super::UnifiedExecError;
-use crate::config::NetworkProxySpec;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::policy_transforms::effective_permission_profile;
@@ -17,7 +16,6 @@ use crate::tools::sandboxing::ToolError;
 use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
-use codex_network_proxy::EnvironmentNetworkPolicy;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::SandboxPermissions;
@@ -43,15 +41,12 @@ pub(crate) struct TerminalPermissions {
 #[derive(PartialEq, Eq)]
 struct TerminalPolicy {
     sandbox: FileSystemSandboxContext,
-    environment_network: Option<EnvironmentNetworkPolicy>,
-    controller_network: Option<NetworkProxySpec>,
-    controller_proxy: bool,
 }
 
 impl TerminalPolicy {
     fn capture(
         environment: &TurnEnvironment,
-        turn: &TurnContext,
+        _turn: &TurnContext,
         sandbox_source: TerminalSandboxSource,
         additional_permissions: Option<AdditionalPermissionProfile>,
     ) -> Self {
@@ -67,12 +62,7 @@ impl TerminalPolicy {
             sandbox.windows_sandbox_selection =
                 codex_protocol::config_types::WindowsSandboxLevel::Disabled.into();
         }
-        Self {
-            sandbox,
-            environment_network: environment.config().network_policy.clone(),
-            controller_network: turn.config.permissions.network.clone(),
-            controller_proxy: turn.network.is_some(),
-        }
+        Self { sandbox }
     }
 
     fn file_system_context(&self) -> FileSystemSandboxContext {

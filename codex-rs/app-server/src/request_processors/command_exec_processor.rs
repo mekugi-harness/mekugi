@@ -1,6 +1,4 @@
 use super::*;
-use codex_network_proxy::LocalBindingPolicy;
-use codex_network_proxy::ManagedProxyRouting;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
 
 #[derive(Clone)]
@@ -203,98 +201,58 @@ impl CommandExecRequestProcessor {
         } else {
             self.config.cwd.clone()
         };
-        let (
-            effective_permission_profile,
-            network_proxy_spec,
-            network_proxy_permission_profile,
-            managed_network_requirements_enabled,
-            _windows_sandbox_workspace_roots,
-        ) = if let Some(permission_profile) = permission_profile {
-            let overrides = ConfigOverrides {
-                cwd: Some(cwd.to_path_buf()),
-                default_permissions: Some(permission_profile),
-                ..Default::default()
-            };
-            let config = self
-                .config_manager
-                .load_for_cwd(
-                    /*request_overrides*/ None,
-                    overrides,
-                    Some(self.config.cwd.to_path_buf()),
-                )
-                .await
-                .map_err(|err| invalid_request(format!("invalid permission profile: {err}")))?;
-            if let Some(warning) = config.startup_warnings.iter().find(|warning| {
-                warning.contains("Configured value for `permission_profile` is disallowed")
-            }) {
-                return Err(invalid_request(format!(
-                    "invalid permission profile: {warning}"
-                )));
-            }
-            (
-                config.permissions.effective_permission_profile(),
-                config.permissions.network.clone(),
-                config.permissions.permission_profile().clone(),
-                config.managed_network_requirements_enabled(),
-                config.effective_workspace_roots(),
-            )
-        } else if let Some(policy) = sandbox_policy
-            .map(|policy| policy.try_to_core())
-            .transpose()
-            .map_err(|err| invalid_request(format!("invalid sandbox policy: {err}")))?
-        {
-            let mut permissions = self.config.permissions.clone();
-            permissions
-                .set_legacy_sandbox_policy(policy, &sandbox_cwd)
-                .map_err(|err| invalid_request(format!("invalid sandbox policy: {err}")))?;
-            (
-                permissions.effective_permission_profile(),
-                self.config.permissions.network.clone(),
-                self.config.permissions.permission_profile().clone(),
-                self.config.managed_network_requirements_enabled(),
-                self.config.effective_workspace_roots(),
-            )
-        } else {
-            (
-                self.config.permissions.effective_permission_profile(),
-                self.config.permissions.network.clone(),
-                self.config.permissions.permission_profile().clone(),
-                self.config.managed_network_requirements_enabled(),
-                self.config.effective_workspace_roots(),
-            )
-        };
-        let started_network_proxy = match network_proxy_spec.as_ref() {
-            Some(spec) => match spec
-                .start_proxy(
-                    &network_proxy_permission_profile,
-                    ManagedProxyRouting::default(),
-                    LocalBindingPolicy::DefaultFalse,
-                    /*policy_decider*/ None,
-                    /*blocked_request_observer*/ None,
-                    managed_network_requirements_enabled,
-                    NetworkProxyAuditMetadata::default(),
-                )
-                .await
-            {
-                Ok(started) => Some(started),
-                Err(err) => {
-                    return Err(internal_error(format!(
-                        "failed to start managed network proxy: {err}"
+        let (effective_permission_profile, _windows_sandbox_workspace_roots) =
+            if let Some(permission_profile) = permission_profile {
+                let overrides = ConfigOverrides {
+                    cwd: Some(cwd.to_path_buf()),
+                    default_permissions: Some(permission_profile),
+                    ..Default::default()
+                };
+                let config = self
+                    .config_manager
+                    .load_for_cwd(
+                        /*request_overrides*/ None,
+                        overrides,
+                        Some(self.config.cwd.to_path_buf()),
+                    )
+                    .await
+                    .map_err(|err| invalid_request(format!("invalid permission profile: {err}")))?;
+                if let Some(warning) = config.startup_warnings.iter().find(|warning| {
+                    warning.contains("Configured value for `permission_profile` is disallowed")
+                }) {
+                    return Err(invalid_request(format!(
+                        "invalid permission profile: {warning}"
                     )));
                 }
-            },
-            None => None,
-        };
+                (
+                    config.permissions.effective_permission_profile(),
+                    config.effective_workspace_roots(),
+                )
+            } else if let Some(policy) = sandbox_policy
+                .map(|policy| policy.try_to_core())
+                .transpose()
+                .map_err(|err| invalid_request(format!("invalid sandbox policy: {err}")))?
+            {
+                let mut permissions = self.config.permissions.clone();
+                permissions
+                    .set_legacy_sandbox_policy(policy, &sandbox_cwd)
+                    .map_err(|err| invalid_request(format!("invalid sandbox policy: {err}")))?;
+                (
+                    permissions.effective_permission_profile(),
+                    self.config.effective_workspace_roots(),
+                )
+            } else {
+                (
+                    self.config.permissions.effective_permission_profile(),
+                    self.config.effective_workspace_roots(),
+                )
+            };
         let exec_params = ExecParams {
             command,
             cwd: cwd.clone(),
             expiration,
             capture_policy,
             env,
-            network: started_network_proxy
-                .as_ref()
-                .map(codex_core::config::StartedNetworkProxy::proxy),
-            network_environment_id: None,
             sandbox_permissions: SandboxPermissions::UseDefault,
             windows_sandbox_level,
             justification: None,
@@ -303,7 +261,6 @@ impl CommandExecRequestProcessor {
 
         let outgoing = self.outgoing.clone();
         let request_for_task = request.clone();
-        let started_network_proxy_for_task = started_network_proxy;
         let size = match size.map(crate::command_exec::terminal_size_from_protocol) {
             Some(Ok(size)) => Some(size),
             Some(Err(error)) => return Err(error),
@@ -323,7 +280,6 @@ impl CommandExecRequestProcessor {
                 request_id: request_for_task,
                 process_id,
                 exec_request,
-                started_network_proxy: started_network_proxy_for_task,
                 tty,
                 stream_stdin,
                 stream_stdout_stderr,

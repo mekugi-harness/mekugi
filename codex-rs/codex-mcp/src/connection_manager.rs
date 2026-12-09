@@ -7,12 +7,8 @@
 
 #[path = "connection_manager/catalog_telemetry.rs"]
 mod catalog_telemetry;
-#[path = "connection_manager/network_policy.rs"]
-mod network_policy;
 #[path = "connection_manager/required.rs"]
 mod required;
-pub use network_policy::NetworkPolicyMetadata;
-pub use network_policy::NetworkPolicyMetadataProvider;
 #[path = "connection_manager/resources.rs"]
 mod resources;
 #[path = "connection_manager/startup.rs"]
@@ -378,7 +374,6 @@ pub(crate) struct PreviousMcpConnections<'a> {
 /// A published view over a set of running MCP server connections.
 pub(crate) struct McpConnectionSet {
     config: Option<Arc<crate::McpConfig>>,
-    network_policy_metadata: Option<Arc<dyn NetworkPolicyMetadataProvider>>,
     servers: HashMap<McpServerKey, McpServerView>,
     pub(crate) event_stream_connection: Option<Arc<EventStreamConnectionSettings>>,
     disabled_servers: Vec<McpServerKey>,
@@ -427,7 +422,6 @@ impl McpConnectionSet {
         let McpRuntimeInput {
             startup_policy,
             config,
-            network_policy_metadata,
             plugins_available: _,
             ready_selected_capability_roots: _,
             mcp_servers,
@@ -536,7 +530,6 @@ impl McpConnectionSet {
                 &client_mcp_extensions,
                 &server_name,
                 registration,
-                network_policy_metadata.is_some(),
                 &config.client.chatgpt_base_url,
             );
             let is_host_owned_codex_apps = registration.is_some_and(|server| {
@@ -1149,7 +1142,6 @@ impl McpConnectionSet {
         let summary_config = Arc::clone(&config);
         let manager = Self {
             config: Some(config),
-            network_policy_metadata,
             servers,
             event_stream_connection,
             disabled_servers,
@@ -1238,7 +1230,6 @@ impl McpConnectionSet {
     pub fn empty(prefix_mcp_tool_names: bool) -> Self {
         Self {
             config: None,
-            network_policy_metadata: None,
             servers: HashMap::new(),
             event_stream_connection: None,
             disabled_servers: Vec::new(),
@@ -1549,12 +1540,7 @@ impl McpConnectionSet {
             .call_tool(
                 tool.to_string(),
                 arguments,
-                self.network_policy_meta_for_call(
-                    &client,
-                    permission_profile,
-                    environment_id,
-                    meta,
-                ),
+                move |_capabilities| Ok(meta.clone()),
                 effective_timeout,
             )
             .await

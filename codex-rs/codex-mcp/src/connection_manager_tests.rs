@@ -1,9 +1,7 @@
 use super::*;
+use crate::McpBinding;
 use crate::McpServerExposure;
 use crate::McpServerKey;
-#[path = "connection_manager/network_policy_tests.rs"]
-mod network_policy_tests;
-use crate::McpBinding;
 use crate::McpServerPermissions;
 use crate::client_tool_catalog::ClientToolCatalog;
 use crate::elicitation::ElicitationLifecycle;
@@ -107,7 +105,6 @@ impl McpConnectionSet {
     ) -> Self {
         Self {
             config: None,
-            network_policy_metadata: None,
             servers: HashMap::new(),
             event_stream_connection: None,
             disabled_servers: Vec::new(),
@@ -516,7 +513,6 @@ async fn create_test_managed_client(tools: Vec<ToolInfo>) -> ManagedClient {
         tool_timeout: None,
         server_instructions: None,
         server_supports_sandbox_state_meta_capability: false,
-        client_supports_network_policy_meta_capability: false,
     }
 }
 
@@ -946,7 +942,6 @@ pub(crate) async fn create_test_manager_with_ready_apps_client(
         tool_timeout: Some(Duration::from_secs(5)),
         server_instructions: None,
         server_supports_sandbox_state_meta_capability: false,
-        client_supports_network_policy_meta_capability: false,
     };
     let approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
     let permission_profile = Constrained::allow_any(PermissionProfile::default());
@@ -2192,7 +2187,6 @@ async fn hosted_apps_protocol_mode_is_independent_of_generic_mode() -> anyhow::R
             /*previous*/ None,
             McpPublicationGate::already_published(),
             McpRuntimeInput {
-                network_policy_metadata: None,
                 runtime_auth: None,
                 startup_policy: McpStartupPolicy::Eager,
                 config: Arc::new(config),
@@ -4266,7 +4260,6 @@ async fn executor_owned_chatgpt_mcp_accepts_only_safe_explicit_authorization() -
             /*previous*/ None,
             McpPublicationGate::already_published(),
             McpRuntimeInput {
-                network_policy_metadata: None,
                 runtime_auth: None,
                 startup_policy: McpStartupPolicy::Eager,
                 config: Arc::new(runtime_config.clone()),
@@ -4384,7 +4377,6 @@ async fn no_local_runtime_fails_local_stdio_but_keeps_local_http_server() {
         /*previous*/ None,
         McpPublicationGate::already_published(),
         McpRuntimeInput {
-            network_policy_metadata: None,
             runtime_auth: None,
             startup_policy: McpStartupPolicy::Eager,
             config: Arc::new(crate::mcp::tests::test_mcp_config(
@@ -4848,7 +4840,6 @@ async fn reconcile_reusable_server_with_mcp_config(
         }),
         McpPublicationGate::already_published(),
         McpRuntimeInput {
-            network_policy_metadata: None,
             runtime_auth: None,
             startup_policy: McpStartupPolicy::Eager,
             config: Arc::new(mcp_config),
@@ -4957,7 +4948,6 @@ async fn reconciliation_reuses_connection_without_relisting_regular_tools() -> a
         tool_timeout: None,
         server_instructions: initialize.instructions,
         server_supports_sandbox_state_meta_capability: false,
-        client_supports_network_policy_meta_capability: false,
     };
     let runtime_context = reusable_server_runtime_context();
     let mut config = reusable_server_config("http://127.0.0.1:1");
@@ -5558,7 +5548,6 @@ async fn reconciliation_replaces_connection_when_protocol_mode_changes() {
         }),
         McpPublicationGate::already_published(),
         McpRuntimeInput {
-            network_policy_metadata: None,
             runtime_auth: None,
             startup_policy: McpStartupPolicy::Eager,
             config: Arc::new(mcp_config),
@@ -5619,7 +5608,6 @@ async fn reconciliation_reuses_legacy_stdio_server_when_modern_protocol_is_enabl
         }),
         McpPublicationGate::already_published(),
         McpRuntimeInput {
-            network_policy_metadata: None,
             runtime_auth: None,
             startup_policy: McpStartupPolicy::Eager,
             config: Arc::new(mcp_config),

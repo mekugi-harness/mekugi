@@ -12,9 +12,6 @@ use crate::exec::StdoutStream;
 use crate::exec::capture_sandbox_request;
 use crate::spawn::CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR;
 use codex_file_system::FileSystemSandboxContext;
-use codex_network_proxy::ManagedNetworkSandboxContext;
-use codex_network_proxy::NetworkProxy;
-use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -46,7 +43,6 @@ pub struct SandboxCommand {
     pub args: Vec<String>,
     pub cwd: PathUri,
     pub env: HashMap<String, String>,
-    pub managed_network: Option<ManagedNetworkSandboxContext>,
     pub additional_permissions: Option<AdditionalPermissionProfile>,
 }
 
@@ -55,8 +51,6 @@ pub struct SandboxExecRequest {
     pub command: Vec<String>,
     pub cwd: PathUri,
     pub env: HashMap<String, String>,
-    pub network: Option<NetworkProxy>,
-    pub network_environment_id: Option<String>,
     pub sandbox_policy_cwd: PathUri,
     pub permission_profile: PermissionProfile,
     pub arg0: Option<String>,
@@ -78,9 +72,6 @@ pub struct ExecRequest {
     pub expiration: ExecExpiration,
     pub capture_policy: ExecCapturePolicy,
     pub(crate) exec_server_sandbox: Option<FileSystemSandboxContext>,
-    pub(crate) exec_server_enforce_managed_network: bool,
-    pub(crate) exec_server_managed_network: Option<ManagedNetworkSandboxContext>,
-    pub(crate) exec_server_network_proxy: Option<RemoteNetworkProxyLaunchConfig>,
 }
 
 /// A prepared workload ready to spawn directly.
@@ -151,8 +142,6 @@ impl ExecRequest {
                 command,
                 cwd,
                 env,
-                network: None,
-                network_environment_id: None,
                 sandbox_policy_cwd,
                 permission_profile,
                 arg0,
@@ -163,9 +152,6 @@ impl ExecRequest {
             exec_server_env_config: None,
             exec_server_shell_snapshot: None,
             exec_server_sandbox: None,
-            exec_server_enforce_managed_network: false,
-            exec_server_managed_network: None,
-            exec_server_network_proxy: None,
         }
     }
 
@@ -194,11 +180,6 @@ impl ExecRequest {
         &self.launch.sandbox_policy_cwd
     }
 
-    #[cfg(test)]
-    pub(crate) fn has_network_proxy(&self) -> bool {
-        self.launch.network.is_some()
-    }
-
     pub(crate) fn from_sandbox_exec_request(
         mut request: SandboxExecRequest,
         options: ExecOptions,
@@ -217,9 +198,6 @@ impl ExecRequest {
             exec_server_env_config: None,
             exec_server_shell_snapshot: None,
             exec_server_sandbox: None,
-            exec_server_enforce_managed_network: false,
-            exec_server_managed_network: None,
-            exec_server_network_proxy: None,
         }
     }
 }

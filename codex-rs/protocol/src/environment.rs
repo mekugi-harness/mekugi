@@ -11,7 +11,6 @@ use crate::models::PermissionProfileSnapshot;
 use crate::protocol::AskForApproval;
 use crate::sandbox::SandboxType;
 use codex_execpolicy_rules::RequirementsExecPolicy;
-use codex_network_proxy::EnvironmentNetworkPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 
@@ -210,8 +209,6 @@ pub struct EnvironmentConfig {
     pub exec_policy: Option<RequirementsExecPolicy>,
     /// Additional managed MCP restrictions for this environment attachment.
     pub mcp_policy: Option<EnvironmentMcpPolicy>,
-    /// Owner-provided traffic restrictions. `None` keeps the existing controller policy.
-    pub network_policy: Option<EnvironmentNetworkPolicy>,
     /// Capability roots selected for this thread's environment attachment.
     pub selected_capability_roots: Vec<SelectedCapabilityRoot>,
 }
@@ -230,7 +227,6 @@ impl std::fmt::Debug for EnvironmentConfig {
             .field("use_legacy_landlock", &self.use_legacy_landlock)
             .field("exec_policy", &self.exec_policy)
             .field("mcp_policy", &self.mcp_policy)
-            .field("network_policy", &self.network_policy)
             .field("selected_capability_roots", &self.selected_capability_roots)
             .finish()
     }

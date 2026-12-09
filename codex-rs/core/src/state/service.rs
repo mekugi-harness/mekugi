@@ -7,8 +7,6 @@ use crate::agent::control::LocalAgentRuntime;
 use crate::agents_md_manager::AgentsMdManager;
 use crate::attestation::AttestationProvider;
 use crate::client::ModelClient;
-use crate::config::NetworkProxyAuditMetadata;
-use crate::config::StartedNetworkProxy;
 use crate::current_time::TimeProvider;
 use crate::elicitation::ElicitationService;
 use crate::environment_selection::ThreadEnvironments;
@@ -20,12 +18,10 @@ use crate::shell_guard::ShellGuardService;
 use crate::tools::ExecutedToolCalls;
 use crate::tools::code_mode::CodeModeService;
 use crate::tools::handlers::ToolSearchHandlerCache;
-use crate::tools::network_approval::NetworkApprovalService;
 use crate::tools::policy_transforms::merge_permission_profiles;
 use crate::tools::sandboxing::ApprovalStore;
 use crate::unified_exec::UnifiedExecProcessManager;
 use arc_swap::ArcSwap;
-use arc_swap::ArcSwapOption;
 use codex_analytics::AnalyticsEventsClient;
 use codex_attachment_store::AttachmentStore;
 use codex_core_plugins::PluginsManager;
@@ -91,10 +87,6 @@ pub(crate) struct SessionServices {
     pub(crate) agent_control: Arc<dyn AgentControl>,
     pub(crate) local_agent_runtime: LocalAgentRuntime,
     pub(crate) budget_policy: crate::rollout_budget::ThreadBudgetPolicy,
-    pub(crate) network_proxy: ArcSwapOption<StartedNetworkProxy>,
-    pub(crate) network_proxy_audit_metadata: NetworkProxyAuditMetadata,
-    pub(crate) managed_network_requirements_configured: bool,
-    pub(crate) network_approval: Arc<NetworkApprovalService>,
     pub(crate) shell_guard: Arc<ShellGuardService>,
     pub(crate) state_db: Option<StateDbHandle>,
     pub(crate) live_thread: Option<LiveThread>,

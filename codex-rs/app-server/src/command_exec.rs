@@ -18,7 +18,6 @@ use codex_app_server_protocol::CommandExecWriteParams;
 use codex_app_server_protocol::CommandExecWriteResponse;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ServerNotification;
-use codex_core::config::StartedNetworkProxy;
 use codex_core::exec::ExecExpiration;
 use codex_core::exec::ExecExpirationOutcome;
 use codex_core::exec::IO_DRAIN_TIMEOUT_MS;
@@ -89,7 +88,6 @@ pub(crate) struct StartCommandExecParams {
     pub(crate) request_id: ConnectionRequestId,
     pub(crate) process_id: Option<String>,
     pub(crate) exec_request: PreparedLocalExecRequest,
-    pub(crate) started_network_proxy: Option<StartedNetworkProxy>,
     pub(crate) tty: bool,
     pub(crate) stream_stdin: bool,
     pub(crate) stream_stdout_stderr: bool,
@@ -149,7 +147,6 @@ impl CommandExecManager {
             request_id,
             process_id,
             exec_request,
-            started_network_proxy,
             tty,
             stream_stdin,
             stream_stdout_stderr,
@@ -201,7 +198,6 @@ impl CommandExecManager {
             }
             let sessions = Arc::clone(&self.sessions);
             tokio::spawn(async move {
-                let _started_network_proxy = started_network_proxy;
                 match codex_core::sandboxing::execute_env(
                     exec_request.into_exec_request(),
                     /*stdout_stream*/ None,
@@ -298,7 +294,6 @@ impl CommandExecManager {
             }
         };
         tokio::spawn(async move {
-            let _started_network_proxy = started_network_proxy;
             run_command(RunCommandParams {
                 outgoing,
                 request_id: request_id.clone(),
@@ -727,7 +722,6 @@ mod tests {
                     args: args.iter().copied().map(str::to_owned).collect(),
                     cwd: cwd.clone(),
                     env: HashMap::new(),
-                    managed_network: None,
                     additional_permissions: None,
                 },
                 permissions: &PermissionProfile::read_only(),
@@ -772,7 +766,6 @@ mod tests {
                     ExecExpiration::DefaultTimeout,
                 )
                 .await,
-                started_network_proxy: None,
                 tty: false,
                 stream_stdin: false,
                 stream_stdout_stderr: true,
@@ -814,7 +807,6 @@ mod tests {
                     ExecExpiration::DefaultTimeout,
                 )
                 .await,
-                started_network_proxy: None,
                 tty: false,
                 stream_stdin: false,
                 stream_stdout_stderr: false,
@@ -869,7 +861,6 @@ mod tests {
                     ExecExpiration::Cancellation(CancellationToken::new()),
                 )
                 .await,
-                started_network_proxy: None,
                 tty: false,
                 stream_stdin: false,
                 stream_stdout_stderr: false,
@@ -954,7 +945,6 @@ mod tests {
                     },
                 )
                 .await,
-                started_network_proxy: None,
                 tty: false,
                 stream_stdin: false,
                 stream_stdout_stderr: false,

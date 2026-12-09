@@ -129,11 +129,6 @@ pub(super) async fn guardian_review_session_config(
     retrieval: ReviewRetrieval,
 ) -> anyhow::Result<GuardianReviewSessionConfig> {
     let turn = context.turn();
-    let network_proxy = session.services.network_proxy.load_full();
-    let live_network_config = match network_proxy.as_ref() {
-        Some(network_proxy) => Some(network_proxy.proxy().current_cfg().await?),
-        None => None,
-    };
     let (review_model, guardian_model_info) =
         super::reviewer_config::resolve_review_model(session, context).await?;
     let reviewer_config = session
@@ -155,7 +150,6 @@ pub(super) async fn guardian_review_session_config(
     };
     let mut spawn_config = build_guardian_review_session_config(
         reviewer_config,
-        live_network_config,
         review_model.model.as_str(),
         review_model.reasoning_effort.clone(),
         reasoning_summary,

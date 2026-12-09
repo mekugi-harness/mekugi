@@ -34,12 +34,6 @@ pub(super) fn record_origins(
                     return;
                 }
                 if matches!(value, TomlValue::Boolean(_)) && is_structured_feature_path(path) {
-                    if path
-                        .last()
-                        .is_some_and(|feature| feature == "network_proxy")
-                    {
-                        origins.insert(path.join("."), meta.clone());
-                    }
                     path.push("enabled".to_string());
                     origins.insert(path.join("."), meta.clone());
                     path.pop();

@@ -54,7 +54,6 @@ use crate::session::step_context::StepContext;
 use crate::session::step_settings::ResolvedStepSettings;
 use crate::session::step_settings::StepSettings;
 use crate::session::turn_context::TurnEnvironment;
-use crate::shell_snapshot::SnapshotCredentialBrokerState;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::tools::policy_transforms::intersect_permission_profiles_with_context;
 use crate::turn_metadata::TurnMetadataState;
@@ -100,10 +99,6 @@ use codex_mcp::McpRuntimeInput;
 use codex_models_manager::manager::ModelsManager;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
-use codex_network_proxy::ManagedProxyRouting;
-use codex_network_proxy::NetworkProxy;
-use codex_network_proxy::NetworkProxyAuditMetadata;
-use codex_network_proxy::normalize_host;
 use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_otel::current_span_trace_id;
 use codex_otel::current_span_w3c_trace_context;
@@ -206,7 +201,6 @@ use rmcp::model::RequestId;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tokio::sync::MutexGuard;
-use tokio::sync::RwLock;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -228,7 +222,6 @@ use crate::config::Config;
 use crate::config::ConstraintResult;
 use crate::config::PermissionProfileSnapshot;
 use crate::config::PermissionProfileState;
-use crate::config::StartedNetworkProxy;
 use crate::config::resolve_web_search_mode_for_turn;
 use crate::context_manager::ContextManager;
 use crate::context_manager::HistoryReplacement;
@@ -349,9 +342,6 @@ use crate::stream_events_utils::handle_output_item_done;
 use crate::tasks::ReviewTask;
 use crate::tools::ApprovalContext;
 use crate::tools::handlers::PreparedPermissionRequest;
-use crate::tools::network_approval::NetworkApprovalService;
-use crate::tools::network_approval::build_blocked_request_observer;
-use crate::tools::network_approval::build_network_policy_decider;
 #[cfg(test)]
 use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::sandboxing::ApprovalStore;
@@ -360,7 +350,6 @@ use crate::turn_timing::TurnTimingState;
 use crate::turn_timing::record_turn_ttfm_metric;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::windows_sandbox::WindowsSandboxLevelExt;
-use crate::windows_sandbox::local_binding_policy_for_sandbox;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::PluginsManager;
 use codex_git_utils::get_git_repo_root;
@@ -407,7 +396,6 @@ use codex_protocol::protocol::RequestUserInputEvent;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::protocol::SandboxPolicy;
 use codex_protocol::protocol::SessionConfiguredEvent;
-use codex_protocol::protocol::SessionNetworkProxyRuntime;
 use codex_protocol::protocol::StreamErrorEvent;
 use codex_protocol::protocol::ThreadMemoryMode;
 use codex_protocol::protocol::TokenCountEvent;
@@ -611,6 +599,23 @@ pub(crate) fn assign_missing_item_id(
 }
 
 impl Session {
+    /// Builds the `x-codex-beta-features` header value for this session.
+    ///
+    /// `ModelClient` is session-scoped and intentionally does not depend on the full `Config`, so
+    /// we precompute the comma-separated list of enabled experimental feature keys at session
+    /// creation time and thread it into the client.
+    fn build_model_client_beta_features_header(config: &Config) -> Option<String> {
+        let features: Vec<&str> = FEATURES
+            .iter()
+            .filter(|spec| {
+                spec.stage.experimental_menu_description().is_some()
+                    && config.features.enabled(spec.id)
+            })
+            .map(|spec| spec.key)
+            .collect();
+        (!features.is_empty()).then(|| features.join(","))
+    }
+
     fn compaction_resume_metadata(&self, state: &SessionState) -> CompactionResumeMetadata {
         CompactionResumeMetadata {
             question_id_high_water_mark: (state.question_id_high_water_mark > 0)
@@ -890,15 +895,8 @@ impl Session {
                 let permission_profile = PermissionProfile::workspace_write();
                 config
                     .permissions
-                    .set_permission_profile(permission_profile.clone())
+                    .set_permission_profile(permission_profile)
                     .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
-                if let Some(network) = config.permissions.network.as_ref() {
-                    config.permissions.network = Some(
-                        network
-                            .recompute_for_permission_profile(&permission_profile)
-                            .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?,
-                    );
-                }
             }
         }
         let reviewer = crate::config::resolve_guardian_reviewer(
@@ -1485,183 +1483,6 @@ impl Session {
                 .session_configuration
                 .app_server_client_version
                 .clone(),
-        }
-    }
-
-    fn managed_network_proxy_active_for_permission_profile(
-        permission_profile: &PermissionProfile,
-    ) -> bool {
-        !matches!(permission_profile, PermissionProfile::Disabled)
-    }
-
-    /// Builds the `x-codex-beta-features` header value for this session.
-    ///
-    /// `ModelClient` is session-scoped and intentionally does not depend on the full `Config`, so
-    /// we precompute the comma-separated list of enabled experimental feature keys at session
-    /// creation time and thread it into the client.
-    fn build_model_client_beta_features_header(config: &Config) -> Option<String> {
-        let features: Vec<&str> = FEATURES
-            .iter()
-            .filter(|spec| {
-                spec.stage.experimental_menu_description().is_some()
-                    && config.features.enabled(spec.id)
-            })
-            .map(|spec| spec.key)
-            .collect();
-        (!features.is_empty()).then(|| features.join(","))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn start_managed_network_proxy(
-        spec: &crate::config::NetworkProxySpec,
-        exec_policy: &codex_execpolicy::Policy,
-        permission_profile: &PermissionProfile,
-        windows_sandbox_type: SandboxType,
-        network_policy_decider: Option<Arc<dyn codex_network_proxy::NetworkPolicyDecider>>,
-        blocked_request_observer: Option<Arc<dyn codex_network_proxy::BlockedRequestObserver>>,
-        managed_network_requirements_enabled: bool,
-        audit_metadata: NetworkProxyAuditMetadata,
-    ) -> anyhow::Result<(StartedNetworkProxy, SessionNetworkProxyRuntime)> {
-        let spec = spec
-            .with_exec_policy_network_rules(exec_policy)
-            .map_err(|err| {
-                tracing::warn!(
-                    "failed to apply execpolicy network rules to managed proxy; continuing with configured network policy: {err}"
-                );
-                err
-            })
-            .unwrap_or_else(|_| spec.clone());
-        let network_proxy = spec
-            .start_proxy(
-                permission_profile,
-                ManagedProxyRouting::default(),
-                local_binding_policy_for_sandbox(windows_sandbox_type, Some(std::env::consts::OS)),
-                network_policy_decider,
-                blocked_request_observer,
-                managed_network_requirements_enabled,
-                audit_metadata,
-            )
-            .await
-            .map_err(|err| anyhow::anyhow!("failed to start managed network proxy: {err}"))?;
-        let session_network_proxy = {
-            let proxy = network_proxy.proxy();
-            SessionNetworkProxyRuntime {
-                http_addr: proxy.http_addr().to_string(),
-                socks_addr: proxy.socks_addr().to_string(),
-            }
-        };
-        Ok((network_proxy, session_network_proxy))
-    }
-
-    async fn refresh_managed_network_proxy_for_current_permission_profile(&self) {
-        let Ok(_refresh_guard) = self.managed_network_proxy_refresh_lock.acquire().await else {
-            error!("managed network proxy refresh semaphore closed");
-            return;
-        };
-        let session_configuration = {
-            let state = self.state.lock().await;
-            state.session_configuration.clone()
-        };
-        let Some(spec) = session_configuration
-            .original_config_do_not_use
-            .permissions
-            .network
-            .as_ref()
-            .cloned()
-        else {
-            self.services.network_proxy.store(None);
-            self.services
-                .turn_environments
-                .set_snapshot_credential_broker(SnapshotCredentialBrokerState::Inactive);
-            return;
-        };
-
-        let spec = match spec
-            .recompute_for_permission_profile(&session_configuration.permission_profile())
-        {
-            Ok(spec) => spec,
-            Err(err) => {
-                warn!("failed to rebuild managed network proxy policy for sandbox change: {err}");
-                return;
-            }
-        };
-        let current_exec_policy = self.services.exec_policy.current();
-        let spec = match spec.with_exec_policy_network_rules(current_exec_policy.as_ref()) {
-            Ok(spec) => spec,
-            Err(err) => {
-                warn!(
-                    "failed to apply execpolicy network rules while refreshing managed network proxy: {err}"
-                );
-                spec
-            }
-        };
-        // Disabled specs still carry managed requirements and constraints, but they do not have
-        // listeners and must not be exposed as active managed proxy runtimes.
-        if !spec.enabled() {
-            self.services.network_proxy.store(None);
-            self.services
-                .turn_environments
-                .set_snapshot_credential_broker(SnapshotCredentialBrokerState::Inactive);
-            return;
-        }
-        let managed_proxy_routing = ManagedProxyRouting::default();
-        let started_proxy = self.services.network_proxy.load_full();
-        let network_policy_decider = started_proxy
-            .as_ref()
-            .and_then(|started_proxy| started_proxy.network_policy_decider());
-        if let Some(started_proxy) = started_proxy
-            && started_proxy.proxy().managed_proxy_routing() == managed_proxy_routing
-        {
-            if let Err(err) = spec.apply_to_started_proxy(started_proxy.as_ref()).await {
-                warn!("failed to refresh managed network proxy for sandbox change: {err}");
-            } else {
-                self.services
-                    .turn_environments
-                    .set_snapshot_credential_broker(if spec.credential_broker_enabled() {
-                        SnapshotCredentialBrokerState::Ready(started_proxy.proxy())
-                    } else {
-                        SnapshotCredentialBrokerState::Inactive
-                    });
-            }
-            return;
-        }
-
-        match Self::start_managed_network_proxy(
-            &spec,
-            current_exec_policy.as_ref(),
-            &session_configuration.permission_profile(),
-            session_configuration.windows_sandbox_type,
-            network_policy_decider,
-            Some(build_blocked_request_observer(Arc::clone(
-                &self.services.network_approval,
-            ))),
-            self.services.managed_network_requirements_configured,
-            self.services.network_proxy_audit_metadata.clone(),
-        )
-        .await
-        {
-            Ok((started_proxy, _session_network_proxy)) => {
-                if spec.credential_broker_enabled() {
-                    self.services
-                        .turn_environments
-                        .set_snapshot_credential_broker(SnapshotCredentialBrokerState::Ready(
-                            started_proxy.proxy(),
-                        ));
-                }
-                self.services
-                    .network_proxy
-                    .store(Some(Arc::new(started_proxy)));
-            }
-            Err(err) => {
-                self.services
-                    .turn_environments
-                    .set_snapshot_credential_broker(if spec.credential_broker_enabled() {
-                        SnapshotCredentialBrokerState::Unavailable
-                    } else {
-                        SnapshotCredentialBrokerState::Inactive
-                    });
-                warn!("failed to start managed network proxy for sandbox change: {err}");
-            }
         }
     }
 
@@ -2335,14 +2156,7 @@ impl Session {
     ) -> ConstraintResult<Option<SessionSettingsCommit>> {
         let notify_config_contributors = !self.services.extensions.config_contributors().is_empty();
         let windows_sandbox_changed;
-        let (
-            commit,
-            previous_config,
-            new_config,
-            refresh_network_proxy,
-            mcp_inputs_changed,
-            credential_masking_warning,
-        ) = {
+        let (commit, previous_config, new_config, mcp_inputs_changed) = {
             let mut state = self.state.lock().await;
             let mut updated =
                 match self.apply_session_settings(&state.session_configuration, &updates) {
@@ -2361,25 +2175,8 @@ impl Session {
                 return Ok(None);
             }
 
-            let credential_masking_warning = updated
-                .original_config_do_not_use
-                .credential_masking_warning(&updated.permission_profile())
-                .filter(|warning| {
-                    Some(*warning)
-                        != state
-                            .session_configuration
-                            .original_config_do_not_use
-                            .credential_masking_warning(
-                                &state.session_configuration.permission_profile(),
-                            )
-                });
             let previous_config = notify_config_contributors
                 .then(|| self.build_effective_session_config(&state.session_configuration));
-            let current = &state.session_configuration;
-            let refresh_network_proxy = current.permission_profile()
-                != updated.permission_profile()
-                || current.original_config_do_not_use.permissions.network
-                    != updated.original_config_do_not_use.permissions.network;
             let root_service_tier_changed = updated.parent_thread_id.is_none()
                 && state.session_configuration.step_settings.service_tier
                     != updated.step_settings.service_tier;
@@ -2435,14 +2232,7 @@ impl Session {
                     .thread_settings_snapshot(&state.session_configuration.environments),
                 host_acceptance,
             };
-            (
-                commit,
-                previous_config,
-                new_config,
-                refresh_network_proxy,
-                mcp_inputs_changed,
-                credential_masking_warning,
-            )
+            (commit, previous_config, new_config, mcp_inputs_changed)
         };
         if windows_sandbox_changed {
             crate::windows_sandbox::log_windows_sandbox_change(
@@ -2452,20 +2242,6 @@ impl Session {
             );
         }
         self.emit_config_changed_contributors(previous_config.as_ref(), new_config.as_ref());
-        if refresh_network_proxy {
-            self.refresh_managed_network_proxy_for_current_permission_profile()
-                .await;
-        }
-        if let Some(message) = credential_masking_warning {
-            warn!("{message}");
-            self.send_event_raw(Event {
-                id: INITIAL_SUBMIT_ID.to_owned(),
-                msg: EventMsg::Warning(WarningEvent {
-                    message: message.to_string(),
-                }),
-            })
-            .await;
-        }
         if mcp_inputs_changed {
             self.schedule_mcp_prewarm();
         }
@@ -3462,53 +3238,10 @@ impl Session {
 
     pub(crate) async fn persist_network_policy_amendment(
         &self,
-        amendment: &NetworkPolicyAmendment,
-        network_approval_context: &NetworkApprovalContext,
-        on_policy_applied: impl FnOnce() + Send,
+        _amendment: &NetworkPolicyAmendment,
+        _network_approval_context: &NetworkApprovalContext,
     ) -> anyhow::Result<()> {
-        let _refresh_guard = self
-            .managed_network_proxy_refresh_lock
-            .acquire()
-            .await
-            .map_err(|_| anyhow::anyhow!("managed network proxy refresh semaphore closed"))?;
-        let host =
-            Self::validated_network_policy_amendment_host(amendment, network_approval_context)?;
-        let codex_home = self
-            .state
-            .lock()
-            .await
-            .session_configuration
-            .codex_home()
-            .clone();
-        let started_proxy = self.services.network_proxy.load_full();
-        let proxy = started_proxy.as_deref().map(StartedNetworkProxy::proxy);
-        self.services
-            .exec_policy
-            .apply_network_rule_and_persist(
-                &codex_home,
-                &host,
-                amendment,
-                network_approval_context,
-                proxy.as_ref(),
-                on_policy_applied,
-            )
-            .await
-    }
-
-    fn validated_network_policy_amendment_host(
-        amendment: &NetworkPolicyAmendment,
-        network_approval_context: &NetworkApprovalContext,
-    ) -> anyhow::Result<String> {
-        let approved_host = normalize_host(&network_approval_context.host);
-        let amendment_host = normalize_host(&amendment.host);
-        if amendment_host != approved_host {
-            return Err(anyhow::anyhow!(
-                "network policy amendment host '{}' does not match approved host '{}'",
-                amendment.host,
-                network_approval_context.host
-            ));
-        }
-        Ok(approved_host)
+        Ok(())
     }
 
     pub(crate) async fn record_network_policy_amendment_message(

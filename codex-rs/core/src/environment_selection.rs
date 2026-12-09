@@ -47,7 +47,6 @@ use crate::session::turn_context::ShellSnapshotTask;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::Shell;
 use crate::shell_snapshot::ShellSnapshot;
-use crate::shell_snapshot::SnapshotCredentialBrokerState;
 
 mod attachment;
 pub(crate) use attachment::EnvironmentAttachment;
@@ -476,13 +475,7 @@ impl ThreadEnvironments {
                 let selection = environment.selection;
                 let config_origin = environment.config_origin;
                 let selected_environment = &environment.attachment.environment;
-                let inherited_snapshot = if !selected_environment.is_remote()
-                    && shell_snapshot.should_rebuild_inherited()
-                {
-                    futures::future::ready(None).boxed().shared()
-                } else {
-                    environment.shell_snapshot
-                };
+                let inherited_snapshot = environment.shell_snapshot;
                 let resolution: TurnEnvironmentResolution =
                     futures::future::ready(Ok(ResolvedEnvironment {
                         shell: environment.shell,
@@ -492,9 +485,7 @@ impl ThreadEnvironments {
                         shell_snapshot: inherited_snapshot,
                         shell_snapshot_builder: shell_snapshot.clone(),
                         shell_snapshot_cache: Arc::default(),
-                        shell_snapshot_v2_supported: environment.shell_snapshot_v2_supported
-                            && (selected_environment.is_remote()
-                                || !shell_snapshot.should_rebuild_inherited()),
+                        shell_snapshot_v2_supported: environment.shell_snapshot_v2_supported,
                         installed_config: None,
                     }))
                     .boxed()
@@ -573,10 +564,6 @@ impl ThreadEnvironments {
         shell: Option<Shell>,
         config: &EnvironmentConfigState,
     ) -> ShellSnapshotTask {
-        // Protected snapshots require the command's sandbox and are captured lazily.
-        if shell_snapshot.should_rebuild_inherited() {
-            return futures::future::ready(None).boxed().shared();
-        }
         let EnvironmentConfigState::Ready(config) = config else {
             return futures::future::ready(None).boxed().shared();
         };
@@ -759,21 +746,8 @@ impl ThreadEnvironments {
                     }
                 }
                 if reuse_startup {
-                    let shell_settings_changed = matches!(
-                        (&environment.selection.config, &selected_environment.config),
-                        (EnvironmentConfigState::Ready(previous), EnvironmentConfigState::Ready(current))
-                            if previous.allow_login_shell != current.allow_login_shell
-                                || previous.shell_environment_policy != current.shell_environment_policy
-                    );
                     environment.selection = selected_environment;
                     environment.config_origin = config_origin;
-                    if shell_settings_changed
-                        && !environment.attachment.environment.is_remote()
-                        && self.shell_snapshot.should_rebuild_inherited()
-                        && let Some(Ok(resolved)) = environment.resolution.clone().now_or_never()
-                    {
-                        self.restart_shell_snapshot(&mut environment, resolved);
-                    }
                     next.push(environment);
                     continue;
                 }
@@ -950,69 +924,8 @@ impl ThreadEnvironments {
         }
         thread_defaults.common = defaults;
         for environment in environments.iter_mut() {
-            let shell_settings_changed = environment.config_origin
-                == EnvironmentConfigOrigin::Thread
-                && matches!(
-                    &environment.selection.config,
-                    EnvironmentConfigState::Ready(previous)
-                        if previous.allow_login_shell != thread_defaults.common.allow_login_shell
-                            || previous.shell_environment_policy != thread_defaults.common.shell_environment_policy
-                );
             environment.refresh_thread_config(thread_defaults);
-            if shell_settings_changed
-                && !environment.attachment.environment.is_remote()
-                && self.shell_snapshot.should_rebuild_inherited()
-                && let Some(Ok(resolved)) = environment.resolution.clone().now_or_never()
-            {
-                self.restart_shell_snapshot(environment, resolved);
-            }
         }
-    }
-
-    pub(crate) fn set_snapshot_credential_broker(&self, broker: SnapshotCredentialBrokerState) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut configured = self
-            .configured
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !self.shell_snapshot.set_credential_broker(broker) {
-            return;
-        }
-
-        for selected in state
-            .environments
-            .iter_mut()
-            .chain(&mut configured.environments)
-        {
-            if !selected.attachment.environment.is_remote()
-                && let Some(Ok(resolved)) = selected.resolution.clone().now_or_never()
-            {
-                self.restart_shell_snapshot(selected, resolved);
-            }
-        }
-    }
-
-    fn restart_shell_snapshot(
-        &self,
-        selected: &mut SelectedTurnEnvironment,
-        resolved: ResolvedEnvironment,
-    ) {
-        let shell_snapshot = Self::start_shell_snapshot_task(
-            self.shell_snapshot.clone(),
-            Arc::clone(&selected.attachment.environment),
-            selected.selection.cwd.clone(),
-            resolved.shell.clone(),
-            &selected.selection.config,
-        );
-        selected.resolution = futures::future::ready(Ok(ResolvedEnvironment {
-            shell_snapshot,
-            shell_snapshot_cache: Arc::default(),
-            shell_snapshot_v2_supported: cfg!(unix)
-                && !self.shell_snapshot.should_rebuild_inherited(),
-            ..resolved
-        }))
-        .boxed()
-        .shared();
     }
 
     /// Combines persisted thread roots with installed attachment roots, keeping
@@ -1145,8 +1058,7 @@ impl ThreadEnvironments {
             shell.clone(),
             &snapshot_config,
         );
-        let shell_snapshot_v2_supported = snapshot_v2
-            && (environment.is_remote() || !shell_snapshot_builder.should_rebuild_inherited());
+        let shell_snapshot_v2_supported = snapshot_v2;
         Ok(ResolvedEnvironment {
             shell,
             user_home_dir,

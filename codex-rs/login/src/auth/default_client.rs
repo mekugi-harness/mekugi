@@ -317,8 +317,7 @@ fn create_client_for_route_with_builder(
         return Ok(build_default_client(builder));
     }
     if is_sandboxed() {
-        // Preserve the sandbox's existing no-proxy policy; sandboxed command egress is routed
-        // separately through network-proxy.
+        // Preserve the sandbox's existing no-proxy policy.
         return Ok(build_default_client(builder));
     }
 

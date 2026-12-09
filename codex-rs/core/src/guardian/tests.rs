@@ -36,7 +36,6 @@ use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_models_manager::manager::StaticModelsManager;
-use codex_network_proxy::NetworkProxyConfig;
 use codex_prompts::GuardianPolicyInstructions;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::ThreadId;
@@ -3332,57 +3331,6 @@ async fn guardian_ephemeral_retry_preserves_parallel_trunk_and_fork_history() ->
     }
 }
 #[tokio::test]
-async fn guardian_review_session_config_preserves_parent_network_proxy() {
-    let mut parent_config = test_config().await;
-    let network = NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(true),
-            domains: Some(NetworkDomainPermissionsToml {
-                entries: std::collections::BTreeMap::from([(
-                    "github.com".to_string(),
-                    NetworkDomainPermissionToml::Allow,
-                )]),
-            }),
-            ..Default::default()
-        }),
-        parent_config.permissions.permission_profile(),
-    )
-    .expect("network proxy spec");
-    parent_config.permissions.network = Some(network.clone());
-
-    let guardian_config = build_guardian_review_session_config_for_test(
-        crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
-        "parent-active-model",
-        Some(codex_protocol::openai_models::ReasoningEffort::Low),
-        ReasoningSummary::default(),
-        /*personality*/ None,
-        ResolvedModelMessages::bundled(),
-        ReviewRetrieval::ConversationHistory,
-    )
-    .expect("guardian config");
-
-    assert_eq!(guardian_config.permissions.network, Some(network));
-    assert_eq!(
-        guardian_config.model,
-        Some("parent-active-model".to_string())
-    );
-    assert_eq!(
-        guardian_config.model_reasoning_effort,
-        Some(codex_protocol::openai_models::ReasoningEffort::Low)
-    );
-    assert_eq!(
-        guardian_config.permissions.approval_policy,
-        Constrained::allow_only(AskForApproval::Never)
-    );
-    assert_eq!(
-        guardian_config.permissions.permission_profile(),
-        &PermissionProfile::read_only()
-    );
-}
-
-#[tokio::test]
 async fn guardian_review_session_config_clears_context_overrides_for_distinct_effective_model() {
     let server = start_mock_server().await;
     let (mut session, mut turn) = guardian_test_session_and_turn(&server).await;
@@ -3630,54 +3578,6 @@ async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_fo
             Some(ReasoningSummary::default()),
             None,
             expected_provider
-        )
-    );
-}
-
-#[tokio::test]
-async fn guardian_review_session_config_uses_live_network_proxy_state() {
-    let mut parent_config = test_config().await;
-    let mut parent_network = NetworkProxyConfig {
-        enabled: true,
-        ..Default::default()
-    };
-    parent_network.set_allowed_domains(vec!["parent.example".to_string()]);
-    parent_config.permissions.network = Some(
-        NetworkProxySpec::from_config_and_constraints(
-            parent_network,
-            /*requirements*/ None,
-            parent_config.permissions.permission_profile(),
-        )
-        .expect("parent network proxy spec"),
-    );
-
-    let mut live_network = NetworkProxyConfig {
-        enabled: true,
-        ..Default::default()
-    };
-    live_network.set_allowed_domains(vec!["github.com".to_string()]);
-
-    let guardian_config = build_guardian_review_session_config_for_test(
-        crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        Some(live_network.clone()),
-        "active-model",
-        /*reasoning_effort*/ None,
-        ReasoningSummary::default(),
-        /*personality*/ None,
-        ResolvedModelMessages::bundled(),
-        ReviewRetrieval::ConversationHistory,
-    )
-    .expect("guardian config");
-
-    assert_eq!(
-        guardian_config.permissions.network,
-        Some(
-            NetworkProxySpec::from_config_and_constraints(
-                live_network,
-                /*requirements*/ None,
-                &PermissionProfile::read_only(),
-            )
-            .expect("live network proxy spec")
         )
     );
 }

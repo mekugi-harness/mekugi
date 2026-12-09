@@ -48,7 +48,6 @@ pub mod memory_citation;
 mod memory_version;
 pub use memory_version::MemoryVersion;
 pub mod models;
-pub mod network_policy;
 pub mod num_format;
 pub mod openai_models;
 pub mod parse_command;

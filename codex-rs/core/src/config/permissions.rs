@@ -7,22 +7,9 @@ use std::path::Path;
 use codex_config::ConfigPathContext;
 use codex_config::permissions_toml::FilesystemPermissionToml;
 use codex_config::permissions_toml::FilesystemPermissionsToml;
-use codex_config::permissions_toml::NetworkDomainPermissionToml;
-use codex_config::permissions_toml::NetworkDomainPermissionsToml;
-use codex_config::permissions_toml::NetworkToml;
-use codex_config::permissions_toml::NetworkUnixSocketPermissionToml;
-use codex_config::permissions_toml::NetworkUnixSocketPermissionsToml;
 use codex_config::permissions_toml::PermissionProfileToml;
 use codex_config::permissions_toml::PermissionsToml;
 use codex_config::permissions_toml::WorkspaceRootsToml;
-use codex_features::NetworkProxyConfigToml;
-use codex_features::NetworkProxyDomainPermissionToml;
-use codex_features::NetworkProxyModeToml;
-use codex_features::NetworkProxyUnixSocketPermissionToml;
-use codex_network_proxy::NetworkMode;
-use codex_network_proxy::NetworkProxyConfig;
-#[cfg(test)]
-use codex_network_proxy::NetworkUnixSocketPermission as ProxyNetworkUnixSocketPermission;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
@@ -141,87 +128,6 @@ pub(crate) fn validate_user_permission_profile_names(
     Ok(())
 }
 
-pub fn network_proxy_config_from_profile_network(
-    network: Option<&NetworkToml>,
-) -> NetworkProxyConfig {
-    let mut config = network.map_or_else(
-        NetworkProxyConfig::default,
-        NetworkToml::to_network_proxy_config,
-    );
-    // Profile `network.enabled` controls sandbox network access. Profiles may
-    // provide proxy settings for the feature gate to consume when that network
-    // access is enabled, but they do not start the managed proxy on their own.
-    config.enabled = false;
-    config
-}
-
-pub(crate) fn apply_network_proxy_feature_config(
-    config: &mut NetworkProxyConfig,
-    feature_config: &NetworkProxyConfigToml,
-) {
-    NetworkToml {
-        enabled: feature_config.enabled,
-        proxy_url: feature_config.proxy_url.clone(),
-        enable_socks5: feature_config.enable_socks5,
-        transparent_tcp: feature_config.transparent_tcp,
-        socks_url: feature_config.socks_url.clone(),
-        enable_socks5_udp: feature_config.enable_socks5_udp,
-        allow_upstream_proxy: feature_config.allow_upstream_proxy,
-        dangerously_allow_non_loopback_proxy: feature_config.dangerously_allow_non_loopback_proxy,
-        dangerously_allow_all_unix_sockets: feature_config.dangerously_allow_all_unix_sockets,
-        mode: feature_config.mode.map(|mode| match mode {
-            NetworkProxyModeToml::Limited => NetworkMode::Limited,
-            NetworkProxyModeToml::Full => NetworkMode::Full,
-        }),
-        domains: feature_config
-            .domains
-            .as_ref()
-            .map(|domains| NetworkDomainPermissionsToml {
-                entries: domains
-                    .iter()
-                    .map(|(pattern, permission)| {
-                        let permission = match permission {
-                            NetworkProxyDomainPermissionToml::Allow => {
-                                NetworkDomainPermissionToml::Allow
-                            }
-                            NetworkProxyDomainPermissionToml::Deny => {
-                                NetworkDomainPermissionToml::Deny
-                            }
-                        };
-                        (pattern.clone(), permission)
-                    })
-                    .collect(),
-            }),
-        unix_sockets: feature_config.unix_sockets.as_ref().map(|unix_sockets| {
-            NetworkUnixSocketPermissionsToml {
-                entries: unix_sockets
-                    .iter()
-                    .map(|(path, permission)| {
-                        let permission = match permission {
-                            NetworkProxyUnixSocketPermissionToml::Allow => {
-                                NetworkUnixSocketPermissionToml::Allow
-                            }
-                            NetworkProxyUnixSocketPermissionToml::Deny => {
-                                NetworkUnixSocketPermissionToml::Deny
-                            }
-                        };
-                        (path.clone(), permission)
-                    })
-                    .collect(),
-            }
-        }),
-        allow_local_binding: feature_config.allow_local_binding,
-        mitm: None,
-    }
-    .apply_to_network_proxy_config(config);
-    if let Some(credential_broker) = feature_config.credential_broker {
-        config.set_credential_broker_enabled(credential_broker);
-    }
-    if let Some(credentials) = feature_config.credentials.as_ref() {
-        config.credential_providers.clone_from(credentials);
-    }
-}
-
 /// Resolves a named permission profile and its inherited configuration.
 pub fn resolve_permission_profile(
     permissions: &PermissionsToml,
@@ -261,7 +167,6 @@ fn permission_profile_toml_from_file_system_policy(
         extends: None,
         workspace_roots: None,
         filesystem: Some(filesystem),
-        network: None,
     }
 }
 
@@ -356,28 +261,6 @@ fn insert_scoped_filesystem_permission_toml(
     }
 }
 
-pub(crate) fn network_proxy_config_for_profile_selection(
-    permissions: Option<&PermissionsToml>,
-    profile_name: &str,
-) -> io::Result<NetworkProxyConfig> {
-    if is_builtin_permission_profile_name(profile_name) {
-        return Ok(NetworkProxyConfig::default());
-    }
-    reject_unknown_builtin_permission_profile(profile_name)?;
-
-    let permissions = permissions.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "default_permissions requires a `[permissions]` table",
-        )
-    })?;
-    let profile = resolve_permission_profile(permissions, profile_name)?;
-    Ok(network_proxy_config_from_profile_network(
-        profile.network.as_ref(),
-    ))
-}
-
-/// Supplied legacy workspace-write settings, using paths owned by the execution host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceWriteSettings {
     pub writable_roots: Vec<PathUri>,
@@ -515,9 +398,7 @@ fn compile_resolved_permission_profile(
     if let Some(glob_scan_max_depth) = glob_scan_max_depth {
         file_system_sandbox_policy.glob_scan_max_depth = Some(glob_scan_max_depth);
     }
-    let network_sandbox_policy =
-        compile_network_sandbox_policy(profile.network.as_ref(), base_network_sandbox_policy);
-    Ok((file_system_sandbox_policy, network_sandbox_policy))
+    Ok((file_system_sandbox_policy, base_network_sandbox_policy))
 }
 
 pub(crate) fn reject_unknown_builtin_permission_profile(profile_name: &str) -> io::Result<()> {
@@ -529,21 +410,6 @@ pub(crate) fn reject_unknown_builtin_permission_profile(profile_name: &str) -> i
     }
 
     Ok(())
-}
-
-fn compile_network_sandbox_policy(
-    network: Option<&NetworkToml>,
-    base_network_sandbox_policy: NetworkSandboxPolicy,
-) -> NetworkSandboxPolicy {
-    let Some(network) = network else {
-        return base_network_sandbox_policy;
-    };
-
-    match network.enabled {
-        Some(true) => NetworkSandboxPolicy::Enabled,
-        Some(false) => NetworkSandboxPolicy::Restricted,
-        None => base_network_sandbox_policy,
-    }
 }
 
 fn compile_filesystem_permission(

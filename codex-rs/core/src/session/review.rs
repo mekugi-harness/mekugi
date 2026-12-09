@@ -127,7 +127,7 @@ pub(super) async fn spawn_review_thread(
         parent_turn_context.cwd.clone(),
         &parent_turn_context.permission_profile(),
         windows_sandbox_selection,
-        parent_turn_context.network.is_some(),
+        false,
         auto_review_enabled,
         &model_info,
     ));

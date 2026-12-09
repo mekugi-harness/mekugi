@@ -955,9 +955,6 @@ impl ExecutorStdioServerLauncher {
                 pipe_stdin: true,
                 arg0: None,
                 sandbox: None,
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await
             .map_err(io::Error::other)?;

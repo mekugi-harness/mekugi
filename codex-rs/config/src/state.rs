@@ -366,30 +366,7 @@ impl ConfigLayerStack {
             is_projectless: false,
             project_trust: None,
         };
-        stack.validate_project_mitm_profiles()?;
         Ok(stack)
-    }
-
-    /// Recheck project provenance after combining layer snapshots as well as on initial load.
-    pub fn validate_project_mitm_profiles(&self) -> std::io::Result<()> {
-        crate::loader::validate_project_mitm_profiles(
-            self.layers_low_to_high()
-                .map(|layer| (&layer.name, &layer.config)),
-            self.requirements_toml
-                .permissions
-                .iter()
-                .flat_map(|permissions| permissions.profiles.iter())
-                .map(|(name, profile)| {
-                    (
-                        name.clone(),
-                        profile.extends.clone(),
-                        profile
-                            .network
-                            .as_ref()
-                            .is_some_and(|network| network.mitm.is_some()),
-                    )
-                }),
-        )
     }
 
     pub fn with_user_and_project_exec_policy_rules_ignored(
@@ -687,7 +664,6 @@ impl ConfigLayerStack {
             )),
         );
         validate_enabled_config_layers(self.all_layers_low_to_high())?;
-        self.validate_project_mitm_profiles()?;
         Ok(self)
     }
 

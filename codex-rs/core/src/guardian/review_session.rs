@@ -490,13 +490,6 @@ async fn run_review_on_session(
         deadline,
         params.external_cancel.as_ref(),
         Box::pin(async {
-            params
-                .parent_session
-                .services
-                .network_approval
-                .sync_session_approved_hosts_to(&review_session.session.services.network_approval)
-                .await;
-
             let parent_history = params.parent_history.conversation_history_snapshot();
             let policy = ReviewContextPolicy::for_context(
                 GuardianContextMode::from_history(parent_history.as_ref()),

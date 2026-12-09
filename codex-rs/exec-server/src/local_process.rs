@@ -11,10 +11,6 @@ use crate::process_telemetry::ProcessTelemetry;
 use crate::process_telemetry::ProcessTelemetryEvent;
 use codex_exec_server_protocol::JSONRPCErrorError;
 use codex_exec_server_protocol::ProcessStartErrorData;
-use codex_network_proxy::NetworkPolicyAuditEvent;
-use codex_network_proxy::NetworkPolicyAuditObserver;
-use codex_network_proxy::NetworkProtocol;
-use codex_network_proxy::NetworkProxyHandle;
 use codex_protocol::config_types::EnvironmentVariablePattern;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::shell_environment;
@@ -28,7 +24,6 @@ use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 
@@ -42,7 +37,6 @@ use crate::ExecServerError;
 use crate::ExecServerRuntimeOptions;
 use crate::ProcessId;
 use crate::StartedExecProcess;
-use crate::network_policy_decisions::network_policy_decider;
 use crate::process::ExecProcessEventLog;
 use crate::process_sandbox::prepare_exec_request_with_telemetry;
 use crate::protocol::ByteChunk;
@@ -54,10 +48,6 @@ use crate::protocol::ExecOutputDeltaNotification;
 use crate::protocol::ExecOutputStream;
 use crate::protocol::ExecParams;
 use crate::protocol::ExecResponse;
-use crate::protocol::ExecServerNetworkProtocol;
-use crate::protocol::MAX_NETWORK_POLICY_PROCESS_ID_BYTES;
-use crate::protocol::NETWORK_POLICY_DECISION_METHOD;
-use crate::protocol::NetworkPolicyDecisionNotification;
 use crate::protocol::ProcessOutputChunk;
 use crate::protocol::ProcessSandboxType;
 use crate::protocol::ProcessSignal;
@@ -111,9 +101,6 @@ struct RunningProcess {
     closed: bool,
     metrics: Option<ProcessMetricGuard>,
     termination_requested: bool,
-    // Descendants can still use the proxy after the leader exits while they hold output open.
-    network_proxy_handle: Option<NetworkProxyHandle>,
-    network_policy_shutdown: Option<CancellationToken>,
 }
 
 /// Bounded cache of stdin write ids that have already been accepted for one process.
@@ -159,7 +146,6 @@ struct Inner {
     requests: Arc<std::sync::RwLock<Option<RpcServerRequestSender>>>,
     processes: Mutex<HashMap<ProcessId, ProcessEntry>>,
     rpc_output_retention: Option<Duration>,
-    credential_brokers: codex_network_proxy::RemoteCredentialBrokerCache,
     #[cfg(unix)]
     shell_snapshots: crate::shell_snapshot::ShellSnapshotCache,
     telemetry: ExecServerTelemetry,
@@ -228,7 +214,6 @@ impl LocalProcess {
                 requests: Arc::new(std::sync::RwLock::new(Some(requests))),
                 processes: Mutex::new(HashMap::new()),
                 rpc_output_retention,
-                credential_brokers: codex_network_proxy::RemoteCredentialBrokerCache::default(),
                 #[cfg(unix)]
                 shell_snapshots: crate::shell_snapshot::ShellSnapshotCache::default(),
                 telemetry,
@@ -249,9 +234,6 @@ impl LocalProcess {
                 .collect::<Vec<_>>()
         };
         for mut process in remaining {
-            if let Some(network_policy_shutdown) = process.network_policy_shutdown.take() {
-                network_policy_shutdown.cancel();
-            }
             if let Some(metrics) = process.metrics.take() {
                 metrics.finish("terminated");
             }
@@ -304,80 +286,16 @@ impl LocalProcess {
             })
             .cloned();
         let process_id = params.process_id.clone();
-        let policy_decision_timeout_ms = params
-            .network_proxy
-            .as_ref()
-            .and_then(|launch| launch.policy_decision_timeout_ms);
-        if policy_decision_timeout_ms == Some(0) {
-            return Err(invalid_params(
-                "network policy decision callback timeout must be nonzero".to_string(),
-            ));
-        }
-        if policy_decision_timeout_ms.is_some()
-            && (process_id.is_empty() || process_id.len() > MAX_NETWORK_POLICY_PROCESS_ID_BYTES)
-        {
-            return Err(invalid_params(format!(
-                "callback-enabled process ID must be non-empty and at most {MAX_NETWORK_POLICY_PROCESS_ID_BYTES} bytes"
-            )));
-        }
-        let policy_decision_timeout = policy_decision_timeout_ms.map(Duration::from_millis);
-        let network_policy_shutdown = policy_decision_timeout.map(|_| CancellationToken::new());
-        let network_policy_decider = network_policy_shutdown
-            .as_ref()
-            .zip(policy_decision_timeout)
-            .map(|(process_shutdown, controller_timeout)| {
-                network_policy_decider(
-                    process_id.clone(),
-                    Arc::clone(&self.inner.requests),
-                    controller_timeout,
-                    process_shutdown.clone(),
-                )
-            });
-        let network_policy_audit_observer = params.network_proxy.as_ref().map(|_| {
-            let process_id = process_id.clone();
-            let inner = Arc::downgrade(&self.inner);
-            Arc::new(move |event: NetworkPolicyAuditEvent| {
-                let Some(inner) = inner.upgrade() else {
-                    return;
-                };
-                let Some(notifications) = notification_sender(&inner) else {
-                    return;
-                };
-                let notification = NetworkPolicyDecisionNotification {
-                    process_id: process_id.clone(),
-                    timestamp: event.timestamp,
-                    scope: event.scope,
-                    decision: event.decision,
-                    source: event.source,
-                    reason: event.reason,
-                    protocol: match event.protocol {
-                        NetworkProtocol::Http => ExecServerNetworkProtocol::Http,
-                        NetworkProtocol::HttpsConnect => ExecServerNetworkProtocol::HttpsConnect,
-                        NetworkProtocol::Socks5Tcp => ExecServerNetworkProtocol::Socks5Tcp,
-                        NetworkProtocol::Socks5Udp => ExecServerNetworkProtocol::Socks5Udp,
-                    },
-                    host: event.host,
-                    port: event.port,
-                    method: event.method,
-                    client: event.client,
-                    policy_override: event.policy_override,
-                };
-                let _ = notifications.try_notify(NETWORK_POLICY_DECISION_METHOD, &notification);
-            }) as NetworkPolicyAuditObserver
-        });
         #[cfg(not(unix))]
         if params.shell_snapshot.is_some() {
             return Err(invalid_params(
                 "shell snapshots are unsupported on this platform".to_string(),
             ));
         }
-        let (prepared, network_proxy_handle) = prepare_exec_request_with_telemetry(
+        let prepared = prepare_exec_request_with_telemetry(
             &params,
             child_env(&params),
             self.runtime_paths.as_ref(),
-            network_policy_decider,
-            network_policy_audit_observer,
-            &self.inner.credential_brokers,
             &telemetry,
         )
         .await?;
@@ -390,12 +308,8 @@ impl LocalProcess {
             .prepare(
                 &params,
                 &mut prepared,
-                network_proxy_handle
-                    .as_ref()
-                    .and_then(NetworkProxyHandle::proxy),
                 &self.inner.telemetry,
                 CapturePurpose::Execution,
-                &self.inner.credential_brokers,
             )
             .await?;
         let sandbox = ProcessSandboxType::None;
@@ -493,8 +407,6 @@ impl LocalProcess {
                     closed: false,
                     metrics: Some(metrics),
                     termination_requested: false,
-                    network_proxy_handle,
-                    network_policy_shutdown,
                 })),
             );
         }
@@ -548,18 +460,6 @@ impl LocalProcess {
         params: ExecParams,
         telemetry: ProcessTelemetry,
     ) -> Result<ExecResponse, JSONRPCErrorError> {
-        // RPC callers must obtain capture from a proxy started by this executor.
-        // In-process launches can reuse the controller's own managed listener.
-        if params.requests_transparent_tcp()
-            && !params
-                .network_proxy
-                .as_ref()
-                .is_some_and(|launch| launch.proxy.transparent_tcp)
-        {
-            return Err(invalid_params(
-                "transparent TCP requires an executor-local managed proxy".into(),
-            ));
-        }
         self.start_process(params, telemetry)
             .await
             .map(|(response, _, _)| response)
@@ -736,9 +636,6 @@ impl LocalProcess {
             let mut process_map = self.inner.processes.lock().await;
             match process_map.get_mut(&params.process_id) {
                 Some(ProcessEntry::Running(process)) => {
-                    if let Some(network_policy_shutdown) = &process.network_policy_shutdown {
-                        network_policy_shutdown.cancel();
-                    }
                     if process.exit_code.is_some() {
                         return Ok(TerminateResponse { running: false });
                     }
@@ -843,14 +740,6 @@ impl ExecBackend for LocalProcess {
     #[cfg(unix)]
     fn prewarm_shell_snapshot(&self, params: ExecParams) -> ExecProcessFuture<'_, ()> {
         Box::pin(async move {
-            if params.enforce_managed_network
-                || params.managed_network.is_some()
-                || params.network_proxy.is_some()
-            {
-                return Err(ExecServerError::Protocol(
-                    "shell snapshot prewarming does not support managed networking".to_string(),
-                ));
-            }
             if params.sandbox.is_none() && params.argv.is_empty() {
                 crate::process_sandbox::validate_native_cwd(&params.cwd)
                     .map_err(map_handler_error)?;
@@ -860,13 +749,10 @@ impl ExecBackend for LocalProcess {
                 }
                 return Ok(());
             }
-            let (mut prepared, _) = prepare_exec_request_with_telemetry(
+            let mut prepared = prepare_exec_request_with_telemetry(
                 &params,
                 child_env(&params),
                 self.runtime_paths.as_ref(),
-                /*network_policy_decider*/ None,
-                /*network_policy_audit_observer*/ None,
-                &self.inner.credential_brokers,
                 &ProcessTelemetry::default(),
             )
             .await
@@ -876,10 +762,8 @@ impl ExecBackend for LocalProcess {
                 .prepare(
                     &params,
                     &mut prepared,
-                    /*proxy*/ None,
                     &self.inner.telemetry,
                     CapturePurpose::Prewarm,
-                    &self.inner.credential_brokers,
                 )
                 .await
                 .map(|_| ())
@@ -1164,7 +1048,7 @@ async fn finish_output_stream(process_id: ProcessId, inner: Arc<Inner>) {
 }
 
 async fn maybe_emit_closed(process_id: ProcessId, inner: Arc<Inner>) {
-    let (notification, output_notify, network_proxy_handle) = {
+    let (notification, output_notify) = {
         let mut processes = inner.processes.lock().await;
         let Some(ProcessEntry::Running(process)) = processes.get_mut(&process_id) else {
             return;
@@ -1175,9 +1059,6 @@ async fn maybe_emit_closed(process_id: ProcessId, inner: Arc<Inner>) {
         }
 
         process.closed = true;
-        if let Some(network_policy_shutdown) = process.network_policy_shutdown.take() {
-            network_policy_shutdown.cancel();
-        }
         let seq = process.next_seq;
         process.next_seq += 1;
         let _ = process.wake_tx.send(seq);
@@ -1188,15 +1069,8 @@ async fn maybe_emit_closed(process_id: ProcessId, inner: Arc<Inner>) {
                 seq,
             },
             Arc::clone(&process.output_notify),
-            process.network_proxy_handle.take(),
         )
     };
-
-    if let Some(network_proxy_handle) = network_proxy_handle
-        && let Err(err) = network_proxy_handle.shutdown().await
-    {
-        tracing::warn!("failed to shut down executor network proxy: {err}");
-    }
 
     output_notify.notify_waiters();
     let cleanup_process_id = process_id.clone();
@@ -1249,11 +1123,6 @@ mod tests {
     use codex_exec_server_protocol::JSONRPCMessage;
     use codex_exec_server_protocol::JSONRPCResponse;
     use codex_exec_server_protocol::RequestId;
-    use codex_network_proxy::NetworkProxy;
-    use codex_network_proxy::NetworkProxyConfig;
-    use codex_network_proxy::NetworkProxyState;
-    use codex_network_proxy::RemoteNetworkProxyConfig;
-    use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
     use codex_otel::MetricsConfig;
     use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
     use codex_utils_path_uri::PathUri;
@@ -1310,103 +1179,6 @@ mod tests {
             managed_network: None,
             network_proxy: None,
         }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn executor_proxy_sends_final_network_policy_notification() {
-        let (outgoing_tx, mut outgoing_rx) = mpsc::channel(NOTIFICATION_CHANNEL_CAPACITY);
-        let backend = LocalProcess::with_runtime_paths(
-            RpcNotificationSender::new(outgoing_tx),
-            ExecServerTelemetry::default(),
-            /*runtime_paths*/ None,
-            /*rpc_output_retention*/ None,
-        );
-        let proxy_config = RemoteNetworkProxyConfig::from_effective_config(&NetworkProxyConfig {
-            enabled: true,
-            ..NetworkProxyConfig::default()
-        })
-        .expect("build remote network proxy config");
-        let mut params = test_exec_params(HashMap::new());
-        params.process_id = ProcessId::from("audit-process");
-        params.argv = vec![
-            "/bin/sh".to_string(),
-            "-c".to_string(),
-            "printf '%s\\n' \"$HTTP_PROXY\"; exec sleep 60".to_string(),
-        ];
-        params.network_proxy = Some(
-            RemoteNetworkProxyLaunchConfig::new(proxy_config)
-                .for_execution("environment-1".to_string(), "execution-1".to_string()),
-        );
-        backend
-            .exec(params, ProcessTelemetry::default())
-            .await
-            .expect("start process with proxy");
-        let output = backend
-            .exec_read(ReadParams {
-                process_id: ProcessId::from("audit-process"),
-                after_seq: None,
-                max_bytes: None,
-                wait_ms: Some(1_000),
-            })
-            .await
-            .expect("read executor proxy address");
-        let proxy_addr = String::from_utf8(
-            output
-                .chunks
-                .into_iter()
-                .find(|chunk| matches!(chunk.stream, ExecOutputStream::Stdout))
-                .expect("executor proxy address output")
-                .chunk
-                .into_inner(),
-        )
-        .expect("UTF-8 proxy address");
-        let proxy_addr = proxy_addr
-            .trim()
-            .strip_prefix("http://")
-            .expect("HTTP executor proxy address");
-        let mut stream = tokio::net::TcpStream::connect(proxy_addr)
-            .await
-            .expect("connect to executor proxy");
-        stream
-            .write_all(b"CONNECT 8.8.8.8:443 HTTP/1.1\r\nHost: 8.8.8.8:443\r\n\r\n")
-            .await
-            .expect("write CONNECT request");
-        let mut response = [0_u8; 256];
-        let response_len = timeout(Duration::from_secs(2), stream.read(&mut response))
-            .await
-            .expect("proxy response timeout")
-            .expect("read proxy response");
-        assert!(String::from_utf8_lossy(&response[..response_len]).starts_with("HTTP/1.1 403"));
-
-        let notification = timeout(Duration::from_secs(2), async {
-            loop {
-                match outgoing_rx.recv().await {
-                    Some(RpcServerOutboundMessage::Notification(notification))
-                        if notification.method == NETWORK_POLICY_DECISION_METHOD =>
-                    {
-                        break serde_json::from_value::<NetworkPolicyDecisionNotification>(
-                            notification
-                                .params
-                                .expect("network policy notification params"),
-                        )
-                        .expect("deserialize network policy notification");
-                    }
-                    Some(_) => {}
-                    None => panic!("outbound notifications closed"),
-                }
-            }
-        })
-        .await
-        .expect("network policy notification timeout");
-        assert_eq!(notification.process_id, ProcessId::from("audit-process"));
-        assert_eq!(notification.decision, "deny");
-        assert_eq!(notification.host, "8.8.8.8");
-        assert_eq!(
-            notification.protocol,
-            ExecServerNetworkProtocol::HttpsConnect
-        );
-        backend.shutdown().await;
     }
 
     fn telemetry_backend() -> (
@@ -1534,68 +1306,6 @@ mod tests {
                 .err()
                 .expect("empty native command");
             assert_eq!(error, invalid_params("argv must not be empty".into()));
-        }
-    }
-
-    #[tokio::test]
-    async fn callback_enabled_start_bounds_process_id_before_proxy_launch() {
-        let proxy_config =
-            RemoteNetworkProxyConfig::from_effective_config(&NetworkProxyConfig::default())
-                .expect("remote proxy config");
-        let mut proxy = RemoteNetworkProxyLaunchConfig::new(proxy_config);
-        proxy.policy_decision_timeout_ms = Some(1_000);
-        let expected = invalid_params(format!(
-            "callback-enabled process ID must be non-empty and at most {MAX_NETWORK_POLICY_PROCESS_ID_BYTES} bytes"
-        ));
-
-        for process_id in [
-            String::new(),
-            "p".repeat(MAX_NETWORK_POLICY_PROCESS_ID_BYTES + 1),
-        ] {
-            let mut params = test_exec_params(HashMap::new());
-            params.process_id = ProcessId::from(process_id);
-            params.network_proxy = Some(proxy.clone());
-            let error = LocalProcess::default()
-                .start_process(params, ProcessTelemetry::default())
-                .await
-                .err()
-                .expect("invalid callback process ID should be rejected");
-
-            assert_eq!(error, expected);
-        }
-
-        let mut boundary = test_exec_params(HashMap::new());
-        boundary.process_id = ProcessId::from("p".repeat(MAX_NETWORK_POLICY_PROCESS_ID_BYTES));
-        boundary.network_proxy = Some(proxy);
-        boundary.argv.clear();
-        let error = LocalProcess::default()
-            .start_process(boundary, ProcessTelemetry::default())
-            .await
-            .err()
-            .expect("valid boundary process ID should proceed to process preparation");
-        #[cfg(not(target_os = "windows"))]
-        assert!(
-            error
-                .message
-                .contains("executor-local network proxy launch requires an enabled proxy")
-        );
-        #[cfg(target_os = "windows")]
-        assert_eq!(error, invalid_params("argv must not be empty".to_string()));
-
-        for process_id in [
-            String::new(),
-            "p".repeat(MAX_NETWORK_POLICY_PROCESS_ID_BYTES + 1),
-        ] {
-            let mut ordinary = test_exec_params(HashMap::new());
-            ordinary.process_id = ProcessId::from(process_id);
-            ordinary.argv.clear();
-            let error = LocalProcess::default()
-                .start_process(ordinary, ProcessTelemetry::default())
-                .await
-                .err()
-                .expect("empty argv should be rejected after ID validation");
-
-            assert_eq!(error, invalid_params("argv must not be empty".to_string()));
         }
     }
 
@@ -1761,43 +1471,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn termination_request_after_exit_cancels_network_policy_decisions() {
-        let backend = LocalProcess::default();
-        let mut process = spawn_test_process(&backend, "terminate-after-exit").await;
-        let network_policy_shutdown = CancellationToken::new();
-        {
-            let mut processes = backend.inner.processes.lock().await;
-            let Some(ProcessEntry::Running(running)) = processes.get_mut(&process.process_id)
-            else {
-                panic!("test process should be running");
-            };
-            running.network_policy_shutdown = Some(network_policy_shutdown.clone());
-        }
-
-        process.exit(/*exit_code*/ 0);
-        let response =
-            read_process_until_change(&backend, &process.process_id, /*after_seq*/ None).await;
-        assert!(response.exited);
-        assert!(!response.closed);
-        assert!(!network_policy_shutdown.is_cancelled());
-        assert_eq!(
-            backend
-                .terminate_process(TerminateParams {
-                    process_id: process.process_id.clone(),
-                })
-                .await
-                .expect("terminate exited process"),
-            TerminateResponse { running: false },
-        );
-        assert!(network_policy_shutdown.is_cancelled());
-
-        drop(process.stdout_tx);
-        drop(process.stderr_tx);
-        let _ = read_process_until_closed(&backend, &process.process_id).await;
-        backend.shutdown().await;
-    }
-
-    #[tokio::test]
     async fn shutdown_before_exit_records_terminated() {
         let (backend, metrics, exporter) = telemetry_backend();
         let mut process = spawn_test_process(&backend, "shutdown-before-exit").await;
@@ -1960,137 +1633,6 @@ mod tests {
             .expect("retained process/read response should fit the JSON value budget");
         assert_eq!(decoded, message);
 
-        backend.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn exited_process_keeps_network_proxy_until_inherited_streams_close() {
-        let backend = LocalProcess::default();
-        let mut process = spawn_test_process(&backend, "proc-background-child").await;
-        let (outgoing_tx, outgoing_rx) = mpsc::channel(NOTIFICATION_CHANNEL_CAPACITY);
-        #[cfg(not(target_os = "windows"))]
-        let mut outgoing_rx = outgoing_rx;
-        #[cfg(target_os = "windows")]
-        let _outgoing_rx = outgoing_rx;
-        let requests = RpcNotificationSender::new(outgoing_tx).request_sender();
-        *backend
-            .inner
-            .requests
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(requests.clone());
-        let network_policy_shutdown = CancellationToken::new();
-        let decider = network_policy_decider(
-            process.process_id.clone(),
-            Arc::clone(&backend.inner.requests),
-            Duration::from_secs(30),
-            network_policy_shutdown.clone(),
-        );
-        let config = NetworkProxyConfig {
-            enabled: true,
-            ..Default::default()
-        };
-        let proxy_config = RemoteNetworkProxyConfig::from_effective_config(&config)
-            .expect("build remote network proxy config");
-        let state = NetworkProxyState::from_remote_launch_config(
-            RemoteNetworkProxyLaunchConfig::new(proxy_config),
-            codex_utils_path_uri::Platform::native(),
-            &codex_network_proxy::RemoteCredentialBrokerCache::default(),
-            &HashMap::new(),
-        )
-        .expect("build network proxy state");
-        let proxy = NetworkProxy::builder()
-            .state(Arc::new(state))
-            .policy_decider_arc(decider)
-            .build()
-            .await
-            .expect("build network proxy");
-        let handle = proxy.run().await.expect("start network proxy");
-        let prepared = proxy
-            .prepare_for_optional_environment(HashMap::new(), /*environment_id*/ None)
-            .expect("prepare network proxy environment");
-        let proxy_addr: std::net::SocketAddr = prepared
-            .env
-            .get("HTTP_PROXY")
-            .and_then(|value| value.strip_prefix("http://"))
-            .expect("HTTP proxy address")
-            .parse()
-            .expect("parse HTTP proxy address");
-
-        {
-            let mut processes = backend.inner.processes.lock().await;
-            let Some(ProcessEntry::Running(running)) = processes.get_mut(&process.process_id)
-            else {
-                panic!("test process should be running");
-            };
-            running.network_proxy_handle = Some(handle);
-            running.network_policy_shutdown = Some(network_policy_shutdown.clone());
-        }
-
-        process.exit(/*exit_code*/ 0);
-        let exit_response =
-            read_process_until_change(&backend, &process.process_id, /*after_seq*/ None).await;
-        assert!(exit_response.exited);
-        assert!(!exit_response.closed);
-        assert!(!network_policy_shutdown.is_cancelled());
-        let stream = tokio::net::TcpStream::connect(proxy_addr)
-            .await
-            .expect("proxy should remain available to a child holding inherited output streams");
-        #[cfg(target_os = "windows")]
-        {
-            assert!(proxy.network_proxy_restricting_sid(None).is_some());
-            drop(stream);
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let mut stream = stream;
-            stream
-                .write_all(b"CONNECT 8.8.8.8:443 HTTP/1.1\r\nHost: 8.8.8.8:443\r\n\r\n")
-                .await
-                .expect("write CONNECT request");
-            let outbound = timeout(Duration::from_secs(1), outgoing_rx.recv())
-                .await
-                .expect("policy request should arrive")
-                .expect("policy request");
-            let RpcServerOutboundMessage::Request(request) = outbound else {
-                panic!("expected policy request");
-            };
-            assert_eq!(request.method, NETWORK_POLICY_REQUEST_METHOD);
-            let params: NetworkPolicyRequestParams =
-                serde_json::from_value(request.params.expect("request params"))
-                    .expect("deserialize policy request");
-            assert_eq!(params.process_id, process.process_id);
-            assert_eq!(params.request.host, "8.8.8.8");
-            requests.complete(
-                request.id,
-                Ok(serde_json::to_value(NetworkPolicyRequestResponse {
-                    decision: ExecServerNetworkPolicyDecision::Deny {
-                        reason: "not_allowed".to_string(),
-                    },
-                })
-                .expect("serialize policy response")),
-            );
-            let mut response = [0_u8; 256];
-            let response_len = timeout(Duration::from_secs(1), stream.read(&mut response))
-                .await
-                .expect("proxy response timeout")
-                .expect("read proxy response");
-            assert!(String::from_utf8_lossy(&response[..response_len]).starts_with("HTTP/1.1 403"));
-        }
-
-        drop(process.stdout_tx);
-        drop(process.stderr_tx);
-        let closed_response = timeout(
-            Duration::from_secs(1),
-            read_process_until_closed(&backend, &process.process_id),
-        )
-        .await
-        .expect("process should close");
-        assert!(closed_response.closed);
-        assert!(network_policy_shutdown.is_cancelled());
-        #[cfg(target_os = "windows")]
-        assert_eq!(proxy.network_proxy_restricting_sid(None), None);
-        #[cfg(not(target_os = "windows"))]
-        assert!(tokio::net::TcpStream::connect(proxy_addr).await.is_err());
         backend.shutdown().await;
     }
 

@@ -10,7 +10,6 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use codex_exec_server::HttpClient;
-use codex_network_proxy::is_non_public_ip;
 use codex_protocol::mcp::ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID;
 use futures::StreamExt;
 use http::Method;
@@ -217,6 +216,52 @@ pub(super) fn validate_ema_metadata_issuer(resource: &Url, issuer: &Url) -> Resu
         bail!("enterprise discovery refused a private authorization-server metadata destination");
     }
     Ok(())
+}
+
+fn is_non_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => is_non_public_ipv4(ip),
+        IpAddr::V6(ip) => is_non_public_ipv6(ip),
+    }
+}
+
+fn is_non_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ipv4_in_cidr(ip, [0, 0, 0, 0], 8)
+        || ipv4_in_cidr(ip, [100, 64, 0, 0], 10)
+        || ipv4_in_cidr(ip, [192, 0, 0, 0], 24)
+        || ipv4_in_cidr(ip, [192, 0, 2, 0], 24)
+        || ipv4_in_cidr(ip, [198, 18, 0, 0], 15)
+        || ipv4_in_cidr(ip, [198, 51, 100, 0], 24)
+        || ipv4_in_cidr(ip, [203, 0, 113, 0], 24)
+        || ipv4_in_cidr(ip, [240, 0, 0, 0], 4)
+}
+
+fn ipv4_in_cidr(ip: std::net::Ipv4Addr, base: [u8; 4], prefix: u8) -> bool {
+    let ip = u32::from(ip);
+    let base = u32::from(std::net::Ipv4Addr::from(base));
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
+    (ip & mask) == (base & mask)
+}
+
+fn is_non_public_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4() {
+        return is_non_public_ipv4(v4) || ip.is_loopback();
+    }
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_unique_local()
+        || ip.is_unicast_link_local()
 }
 
 pub(super) struct EmaDiscoveryRequest<'a> {

@@ -4,7 +4,6 @@ use crate::auth::PlanType;
 pub use crate::auth::RefreshTokenFailedError;
 pub use crate::auth::RefreshTokenFailedReason;
 use crate::exec_output::ExecToolCallOutput;
-use crate::network_policy::NetworkPolicyDecisionPayload;
 use crate::protocol::CodexErrorInfo;
 use crate::protocol::ErrorEvent;
 use crate::protocol::MisalignmentErrorDetails;
@@ -47,10 +46,7 @@ pub enum SandboxErr {
         "sandbox denied exec error, exit code: {}, stdout: {}, stderr: {}",
         .output.exit_code, .output.stdout.text, .output.stderr.text
     )]
-    Denied {
-        output: Box<ExecToolCallOutput>,
-        network_policy_decision: Option<NetworkPolicyDecisionPayload>,
-    },
+    Denied { output: Box<ExecToolCallOutput> },
 
     /// Command timed out
     #[error("command timed out")]

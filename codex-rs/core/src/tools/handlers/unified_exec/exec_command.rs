@@ -196,7 +196,6 @@ impl ExecCommandHandler {
         let request = ExecCommandRequest {
             prepared,
             process_id,
-            network: context.step_context.turn.network.clone(),
         };
         let result = match request.prepared.completion_timeout {
             Some(timeout) => {

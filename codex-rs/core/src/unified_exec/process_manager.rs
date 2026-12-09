@@ -36,10 +36,7 @@ use crate::tools::events::ToolEmitter;
 use crate::tools::events::ToolEventCtx;
 use crate::tools::events::ToolEventFailure;
 use crate::tools::events::ToolEventStage;
-use crate::tools::network_approval::DeferredNetworkApproval;
-use crate::tools::network_approval::finish_deferred_network_approval;
 use crate::tools::orchestrator::ToolOrchestrator;
-use crate::tools::runtimes::is_managed_proxy_env_var;
 use crate::tools::runtimes::unified_exec::UnifiedExecAttempt;
 use crate::tools::runtimes::unified_exec::UnifiedExecRequest as UnifiedExecToolRequest;
 use crate::tools::runtimes::unified_exec::UnifiedExecRuntime;
@@ -74,8 +71,6 @@ use codex_core_plugins::PLUGIN_METRICS_OUTPUT_ENV_VAR;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::PluginMetricsSidecar;
 use codex_core_plugins::strip_output_env;
-use codex_network_proxy::NetworkPolicyDecider;
-use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
@@ -101,9 +96,6 @@ const UNIFIED_EXEC_ENV: [(&str, &str); 10] = [
     ("GH_PAGER", "cat"),
     ("CODEX_CI", "1"),
 ];
-const NETWORK_ACCESS_DENIED_MESSAGE: &str =
-    "Network access was denied by the Codex sandbox network proxy.";
-const LATE_NETWORK_DENIAL_GRACE_PERIOD: Duration = Duration::from_millis(100);
 const MAX_STDIN_APPROVAL_BYTES: usize = 8_000;
 const INTERRUPT: &str = "\u{3}";
 
@@ -211,13 +203,6 @@ fn exec_server_env_for_request(
         {
             env.remove("PATH");
         }
-        if request.exec_server_managed_network.is_some() {
-            for (key, value) in request.env() {
-                if is_managed_proxy_env_var(key, value) {
-                    env.insert(key.clone(), value.clone());
-                }
-            }
-        }
         (Some(exec_server_env_config.policy.clone()), env)
     } else {
         (None, request.env().clone())
@@ -239,7 +224,7 @@ fn exec_server_params_for_request(
     // Threads sharing an executor and sandbox retries can reuse a public handle
     // while the executor still retains its previous process.
     let exec_server_process_id = format!("{process_id}-{}", Uuid::new_v4());
-    let mut params = codex_exec_server::ExecParams {
+    codex_exec_server::ExecParams {
         process_id: exec_server_process_id.into(),
         metadata: tool_ctx.map(|ctx| codex_exec_server::ExecMetadata {
             thread_id: Some(ctx.session.thread_id()),
@@ -254,19 +239,7 @@ fn exec_server_params_for_request(
         pipe_stdin: false,
         arg0: request.arg0().clone(),
         sandbox,
-        enforce_managed_network: request.exec_server_enforce_managed_network,
-        managed_network: request.exec_server_managed_network.clone(),
-        network_proxy: request.exec_server_network_proxy.clone(),
-    };
-    let sandboxed = params.sandbox.is_some();
-    // A prepared context uses the local sandbox. A remote proxy uses the executor's OS.
-    if let Some(local) = &mut params.managed_network {
-        local.transparent_tcp &= sandboxed && cfg!(target_os = "linux");
     }
-    if let Some(remote) = &mut params.network_proxy {
-        remote.proxy.transparent_tcp &= sandboxed;
-    }
-    params
 }
 
 /// Borrowed process state prepared for a `write_stdin` or poll operation.
@@ -275,7 +248,6 @@ struct PreparedProcessHandles {
     output: OutputHandles,
     pause_state: Option<watch::Receiver<bool>>,
     session: Option<Arc<crate::session::session::Session>>,
-    network_approval: Option<DeferredNetworkApproval>,
     call_id: String,
     hook_command: String,
     tool_cwd: Option<PathUri>,
@@ -311,86 +283,6 @@ impl Drop for InitialExecCommandGuard {
         }
         self.collection_finished.cancel();
     }
-}
-
-async fn unregister_network_approval_for_entry(entry: &ProcessEntry) {
-    if let Some(network_approval) = entry.network_approval.as_ref()
-        && let Some(session) = entry.session.upgrade()
-    {
-        session
-            .services
-            .network_approval
-            .unregister_call(network_approval.registration_id())
-            .await;
-    }
-}
-
-async fn finish_network_approval_after_process_exit_for_entry(
-    entry: &ProcessEntry,
-) -> Result<(), String> {
-    let session = entry.session.upgrade();
-    finish_deferred_network_approval_after_process_exit_for_session(
-        session.as_ref(),
-        entry.network_approval.clone(),
-    )
-    .await
-}
-
-async fn finish_deferred_network_approval_for_session(
-    session: Option<&Arc<crate::session::session::Session>>,
-    deferred: Option<DeferredNetworkApproval>,
-) -> Result<(), String> {
-    let Some(session) = session else {
-        return Ok(());
-    };
-    finish_deferred_network_approval(session.as_ref(), deferred)
-        .await
-        .map_err(network_approval_error_message)
-}
-
-fn network_approval_error_message(err: ToolError) -> String {
-    match err {
-        ToolError::Rejected(message) => message,
-        ToolError::Codex(err) => err.to_string(),
-    }
-}
-
-async fn network_denial_message_for_session(
-    session: Option<&Arc<crate::session::session::Session>>,
-    deferred: Option<DeferredNetworkApproval>,
-) -> String {
-    let Some(session) = session else {
-        return NETWORK_ACCESS_DENIED_MESSAGE.to_string();
-    };
-    match finish_deferred_network_approval(session.as_ref(), deferred).await {
-        Ok(()) => NETWORK_ACCESS_DENIED_MESSAGE.to_string(),
-        Err(err) => network_approval_error_message(err),
-    }
-}
-
-async fn wait_for_late_network_denial(network_cancelled: &CancellationToken) -> bool {
-    tokio::time::timeout(
-        LATE_NETWORK_DENIAL_GRACE_PERIOD,
-        network_cancelled.cancelled(),
-    )
-    .await
-    .is_ok()
-}
-
-async fn finish_deferred_network_approval_after_process_exit_for_session(
-    session: Option<&Arc<crate::session::session::Session>>,
-    deferred: Option<DeferredNetworkApproval>,
-) -> Result<(), String> {
-    if let Some(approval) = &deferred {
-        let network_cancelled = approval.cancellation_token();
-        // Finishing below unregisters the call before we report the outcome.
-        tokio::select! {
-            biased;
-            _ = approval.remote_decisions_drained() => {}
-            _ = wait_for_late_network_denial(&network_cancelled) => {}
-        }
-    }
-    finish_deferred_network_approval_for_session(session, deferred).await
 }
 
 fn fail_process_with_message(process: &UnifiedExecProcess, message: String) -> UnifiedExecError {
@@ -436,30 +328,6 @@ async fn emit_failed_initial_exec_end_if_unstored(
         wall_time,
     )
     .await;
-}
-
-fn terminate_process_on_network_denial(
-    process: Arc<UnifiedExecProcess>,
-    session: std::sync::Weak<crate::session::session::Session>,
-    deferred: DeferredNetworkApproval,
-) -> tokio::task::JoinHandle<()> {
-    let network_cancelled = deferred.cancellation_token();
-    let process_exited = process.cancellation_token();
-    tokio::spawn(async move {
-        let denied = tokio::select! {
-            _ = network_cancelled.cancelled() => true,
-            _ = process_exited.cancelled() => {
-                // A yielded process stays registered until its next poll.
-                wait_for_late_network_denial(&network_cancelled).await
-            }
-        };
-        if !denied {
-            return;
-        }
-        let session = session.upgrade();
-        let message = network_denial_message_for_session(session.as_ref(), Some(deferred)).await;
-        process.fail_and_terminate(message);
-    })
 }
 
 impl UnifiedExecProcessManager {
@@ -512,9 +380,7 @@ impl UnifiedExecProcessManager {
             }
             store.remove(process_id)
         };
-        if let Some(entry) = removed {
-            unregister_network_approval_for_entry(&entry).await;
-        }
+        let _ = removed;
     }
 
     #[tracing::instrument(
@@ -560,8 +426,8 @@ impl UnifiedExecProcessManager {
         let watch = self.shell_roots.watch(&request, context).await;
         let process = self.open_session_with_sandbox(&request, context).await;
 
-        let (attempt, mut deferred_network_approval) = match process {
-            Ok((attempt, deferred_network_approval)) => (attempt, deferred_network_approval),
+        let attempt = match process {
+            Ok(attempt) => attempt,
             Err(err) => {
                 self.release_process_id(request.process_id).await;
                 return Err(err);
@@ -578,13 +444,6 @@ impl UnifiedExecProcessManager {
         if let Some(completion) = completion.as_ref() {
             let _ = completion.process.set(Arc::clone(&process));
         }
-        let network_denial_monitor = deferred_network_approval.as_ref().map(|deferred| {
-            terminate_process_on_network_denial(
-                Arc::clone(&process),
-                Arc::downgrade(&context.session),
-                deferred.clone(),
-            )
-        });
 
         let output_buffer = Arc::clone(&process.output_handles().output_buffer);
         let model_context = context.step_context.model_context();
@@ -654,8 +513,7 @@ impl UnifiedExecProcessManager {
                 start,
                 request.process_id,
                 prepared.tty,
-                deferred_network_approval.clone(),
-                network_denial_monitor,
+                None,
                 initial_exec_command_guard.metrics_sidecar.take(),
                 Arc::clone(&output_buffer),
                 Arc::clone(&initial_exec_command_active),
@@ -702,37 +560,7 @@ impl UnifiedExecProcessManager {
 
         let mut text = collected.text.clone();
         let chunk_id = generate_chunk_id();
-        if deferred_network_approval
-            .as_ref()
-            .is_some_and(DeferredNetworkApproval::is_cancelled)
-        {
-            let message = network_denial_message_for_session(
-                Some(&context.session),
-                deferred_network_approval.take(),
-            )
-            .await;
-            emit_failed_initial_exec_end_if_unstored(
-                process_stored,
-                process.sandbox_type(),
-                context,
-                &request,
-                cwd.clone(),
-                plugin_attribution.clone(),
-                Arc::clone(&output_buffer),
-                text.clone(),
-                message.clone(),
-                wall_time,
-            )
-            .await;
-            self.release_process_id(request.process_id).await;
-            return Err(fail_process_with_message(process.as_ref(), message));
-        }
         if let Some(message) = process.failure_message() {
-            let finish_result = finish_deferred_network_approval_for_session(
-                Some(&context.session),
-                deferred_network_approval.take(),
-            )
-            .await;
             emit_failed_initial_exec_end_if_unstored(
                 process_stored,
                 process.sandbox_type(),
@@ -747,9 +575,6 @@ impl UnifiedExecProcessManager {
             )
             .await;
             self.release_process_id(request.process_id).await;
-            if let Err(message) = finish_result {
-                return Err(fail_process_with_message(process.as_ref(), message));
-            }
             return Err(UnifiedExecError::process_failed(message));
         }
         let process_id = request.process_id;
@@ -780,15 +605,6 @@ impl UnifiedExecProcessManager {
                         output_omitted_bytes = NonZeroUsize::new(collected_output.omitted_bytes());
                         collected = CapturedStream::from(&collected_output);
                         text = collected.text.clone();
-                    }
-                    if let Err(message) =
-                        finish_deferred_network_approval_after_process_exit_for_session(
-                            Some(&context.session),
-                            deferred_network_approval.take(),
-                        )
-                        .await
-                    {
-                        return Err(fail_process_with_message(entry.process.as_ref(), message));
                     }
                     if !completion
                         .as_ref()
@@ -827,28 +643,6 @@ impl UnifiedExecProcessManager {
         } else {
             // Short-lived command: emit the completed command item immediately
             // using the same helper as the background watcher.
-            let finish_result = finish_deferred_network_approval_after_process_exit_for_session(
-                Some(&context.session),
-                deferred_network_approval.take(),
-            )
-            .await;
-            if let Err(message) = finish_result {
-                emit_failed_initial_exec_end_if_unstored(
-                    process_stored,
-                    process.sandbox_type(),
-                    context,
-                    &request,
-                    cwd.clone(),
-                    plugin_attribution.clone(),
-                    Arc::clone(&output_buffer),
-                    text.clone(),
-                    message.clone(),
-                    wall_time,
-                )
-                .await;
-                self.release_process_id(request.process_id).await;
-                return Err(fail_process_with_message(process.as_ref(), message));
-            }
             let exit_code = process.exit_code();
             let exit = exit_code.unwrap_or(-1);
             process.wait_for_evidence().await;
@@ -1033,8 +827,7 @@ impl UnifiedExecProcessManager {
             process,
             output,
             pause_state,
-            session,
-            network_approval,
+            session: _,
             call_id,
             hook_command,
             tool_cwd,
@@ -1105,26 +898,8 @@ impl UnifiedExecProcessManager {
         .unwrap_or(usize::MAX);
         let mut collected = CapturedStream::from(&collected_output);
         let chunk_id = generate_chunk_id();
-        if network_approval
-            .as_ref()
-            .is_some_and(DeferredNetworkApproval::is_cancelled)
-        {
-            let message =
-                network_denial_message_for_session(session.as_ref(), network_approval.clone())
-                    .await;
-            self.release_process(process_id, Some(locked_process)).await;
-            return Err(fail_process_with_message(process.as_ref(), message));
-        }
         if let Some(message) = process.failure_message() {
-            let finish_result = finish_deferred_network_approval_for_session(
-                session.as_ref(),
-                network_approval.clone(),
-            )
-            .await;
             self.release_process(process_id, Some(locked_process)).await;
-            if let Err(message) = finish_result {
-                return Err(fail_process_with_message(process.as_ref(), message));
-            }
             return Err(UnifiedExecError::process_failed(message));
         }
 
@@ -1151,11 +926,6 @@ impl UnifiedExecProcessManager {
                 }
                 entry.process.record_skill_reads();
                 let call_id = entry.call_id.clone();
-                if let Err(message) =
-                    finish_network_approval_after_process_exit_for_entry(&entry).await
-                {
-                    return Err(fail_process_with_message(entry.process.as_ref(), message));
-                }
                 (None, exit_code, call_id)
             }
             ProcessStatus::Unknown => {
@@ -1287,7 +1057,6 @@ impl UnifiedExecProcessManager {
             output,
             pause_state,
             session,
-            network_approval: entry.network_approval.clone(),
             call_id: entry.call_id.clone(),
             hook_command: entry.hook_command.clone(),
             // Capture the original process's locality before it can be removed
@@ -1313,7 +1082,6 @@ impl UnifiedExecProcessManager {
         started_at: Instant,
         process_id: i32,
         tty: bool,
-        network_approval: Option<DeferredNetworkApproval>,
         network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
         metrics_sidecar: Option<PluginMetricsSidecar>,
         output_buffer: Arc<tokio::sync::Mutex<OutputBuffers>>,
@@ -1333,7 +1101,6 @@ impl UnifiedExecProcessManager {
             tty,
             environment_id,
             permissions,
-            network_approval,
             session: Arc::downgrade(&context.session),
             last_used: started_at,
         };
@@ -1357,7 +1124,6 @@ impl UnifiedExecProcessManager {
         );
         // Install the watcher before cancellable cleanup, and outside the process-store lock.
         if let Some(pruned_entry) = pruned_entry {
-            unregister_network_approval_for_entry(&pruned_entry).await;
             pruned_entry.process.terminate();
         }
         context
@@ -1375,18 +1141,12 @@ impl UnifiedExecProcessManager {
         process_id: i32,
         tool_ctx: &ToolCtx,
         mut request: ExecRequest,
-        network: Option<&NetworkProxy>,
         exec_server_env_config: Option<ExecServerEnvConfig>,
         shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
         windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
         tty: bool,
         environment: &codex_exec_server::Environment,
     ) -> Result<UnifiedExecProcess, ToolError> {
-        let network_policy_decider = request
-            .exec_server_network_proxy
-            .as_ref()
-            .filter(|launch| launch.policy_decision_timeout_ms.is_some())
-            .and_then(|launch| network?.remote_policy_decider(launch.proxy.allow_local_binding));
         request.exec_server_env_config = exec_server_env_config;
         request.exec_server_shell_snapshot = shell_snapshot;
         self.open_session_with_prepared_exec_env(
@@ -1394,7 +1154,6 @@ impl UnifiedExecProcessManager {
             &request,
             Some(tool_ctx),
             windows_sandbox_proxy_settings_mode,
-            network_policy_decider,
             tty,
             environment,
         )
@@ -1403,7 +1162,6 @@ impl UnifiedExecProcessManager {
             UnifiedExecError::SandboxDenied { output, .. } => {
                 ToolError::Codex(CodexErr::Sandbox(SandboxErr::Denied {
                     output: Box::new(output),
-                    network_policy_decision: None,
                 }))
             }
             other => ToolError::Rejected(other.to_string()),
@@ -1417,7 +1175,6 @@ impl UnifiedExecProcessManager {
         request: &ExecRequest,
         tool_ctx: Option<&ToolCtx>,
         windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
-        network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
         tty: bool,
         environment: &codex_exec_server::Environment,
     ) -> Result<UnifiedExecProcess, UnifiedExecError> {
@@ -1439,15 +1196,10 @@ impl UnifiedExecProcessManager {
                 unified_exec_process_id = process_id,
                 process.id = params.process_id.as_str(),
             );
-            let started = match network_policy_decider {
-                Some(decider) => {
-                    backend
-                        .start_with_network_policy_decider(params, decider)
-                        .await
-                }
-                None => backend.start(params).await,
-            }
-            .map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
+            let started = backend
+                .start(params)
+                .await
+                .map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
             let output_drain_policy = if environment.is_remote() {
                 OutputDrainPolicy::WaitForOutputClosure
             } else {
@@ -1495,7 +1247,7 @@ impl UnifiedExecProcessManager {
         &self,
         request: &ExecCommandRequest,
         context: &UnifiedExecContext,
-    ) -> Result<(UnifiedExecAttempt, Option<DeferredNetworkApproval>), UnifiedExecError> {
+    ) -> Result<UnifiedExecAttempt, UnifiedExecError> {
         let prepared = &request.prepared;
         let shell_environment_policy = prepared.turn_environment.shell_environment_policy();
         let local_policy_env = create_env(shell_environment_policy, /*thread_id*/ None);
@@ -1543,7 +1295,6 @@ impl UnifiedExecProcessManager {
             exec_server_env_config: Some(exec_server_env_config),
             shell_snapshot,
             explicit_env_overrides,
-            network: request.network.clone(),
             exec_approval_requirement,
         };
         let tool_ctx = ToolCtx {
@@ -1580,24 +1331,22 @@ impl UnifiedExecProcessManager {
             )
             .await;
         }
-        let result = result
-            .map(|result| (result.output, result.deferred_network_approval))
-            .map_err(|err| match err {
-                ToolError::Codex(err) => match err.details() {
-                    CodexErrorDetails::Sandbox(SandboxErr::Denied { output, .. }) => {
-                        let output = output.as_ref().clone();
-                        let message = if output.aggregated_output.text.is_empty() {
-                            let exit_code = output.exit_code;
-                            format!("Process exited with code {exit_code}")
-                        } else {
-                            output.aggregated_output.text.clone()
-                        };
-                        UnifiedExecError::sandbox_denied(message, output)
-                    }
-                    _ => UnifiedExecError::create_process(format!("{err:?}")),
-                },
-                other => UnifiedExecError::create_process(format!("{other:?}")),
-            });
+        let result = result.map(|result| result.output).map_err(|err| match err {
+            ToolError::Codex(err) => match err.details() {
+                CodexErrorDetails::Sandbox(SandboxErr::Denied { output, .. }) => {
+                    let output = output.as_ref().clone();
+                    let message = if output.aggregated_output.text.is_empty() {
+                        let exit_code = output.exit_code;
+                        format!("Process exited with code {exit_code}")
+                    } else {
+                        output.aggregated_output.text.clone()
+                    };
+                    UnifiedExecError::sandbox_denied(message, output)
+                }
+                _ => UnifiedExecError::create_process(format!("{err:?}")),
+            },
+            other => UnifiedExecError::create_process(format!("{other:?}")),
+        });
         let outcome = match &result {
             Ok(_) => "completed",
             Err(_) if context.cancellation_token.is_cancelled() => "cancelled",
@@ -1861,7 +1610,6 @@ impl UnifiedExecProcessManager {
         };
 
         for entry in entries {
-            unregister_network_approval_for_entry(&entry).await;
             entry.process.terminate();
         }
         self.publications.close();
@@ -1950,7 +1698,7 @@ impl UnifiedExecProcessManager {
             return false;
         }
 
-        let entry = {
+        let _entry = {
             let mut store = self.process_store.lock().await;
             let Some(entry) = store.processes.get(&process_id) else {
                 return true;
@@ -1967,7 +1715,6 @@ impl UnifiedExecProcessManager {
             entry
         };
 
-        unregister_network_approval_for_entry(&entry).await;
         true
     }
 }

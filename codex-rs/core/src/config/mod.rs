@@ -81,7 +81,6 @@ use codex_features::Features;
 use codex_features::FeaturesToml;
 use codex_features::GuardianV3ConfigToml;
 use codex_features::MultiAgentV2ConfigToml;
-use codex_features::NetworkProxyConfigToml;
 use codex_features::RuntimeAuthMode;
 use codex_features::SleepToolMode;
 use codex_features::TokenBudgetConfigToml;
@@ -171,10 +170,8 @@ use std::time::Duration;
 use crate::config::permissions::BUILT_IN_READ_ONLY_PROFILE;
 use crate::config::permissions::BUILT_IN_WORKSPACE_PROFILE;
 use crate::config::permissions::default_builtin_permission_profile_name;
-use crate::config::permissions::network_proxy_config_for_profile_selection;
 use crate::config::permissions::validate_user_permission_profile_names;
 use crate::responses_metadata::validate_extra_metadata;
-use codex_network_proxy::NetworkProxyConfig;
 use toml::Value as TomlValue;
 use toml_edit::DocumentMut;
 
@@ -185,8 +182,6 @@ pub mod edit;
 mod guardian_policy;
 mod managed_features;
 mod metrics;
-mod network_config;
-mod network_proxy_spec;
 mod otel;
 mod permission_path;
 mod permission_profile_catalog;
@@ -210,19 +205,9 @@ pub use codex_config::Constrained;
 pub use codex_config::ConstraintError;
 pub use codex_config::ConstraintResult;
 pub use codex_config::LoaderOverrides;
-pub use codex_network_proxy::NetworkProxyAuditMetadata;
 pub use managed_features::ManagedFeatures;
 pub(crate) use metrics::emit_session_start_metrics;
 pub(crate) use metrics::legacy_multi_agent_disabled_sources;
-pub use network_config::EnvironmentNetworkConfigError;
-pub use network_config::NetworkConfigInputs;
-pub use network_config::PreparedNetworkConfig;
-pub use network_config::project_environment_profile_network;
-pub use network_config::validate_environment_network_policy;
-#[cfg(test)]
-pub(crate) use network_proxy_spec::McpNetworkRoute;
-pub use network_proxy_spec::NetworkProxySpec;
-pub use network_proxy_spec::StartedNetworkProxy;
 pub use permission_profile_catalog::PermissionProfileCatalogEntry;
 pub use permission_profile_catalog::permission_profile_catalog;
 use permission_profile_catalog::permission_profile_catalog_from_permissions;
@@ -234,7 +219,6 @@ pub use permissions::CompiledPermissionProfile;
 pub use permissions::WorkspaceWriteSettings;
 pub use permissions::compile_permission_profile;
 pub(crate) use permissions::is_builtin_permission_profile_name;
-pub use permissions::network_proxy_config_from_profile_network;
 pub use permissions::resolve_permission_profile;
 pub(crate) use resolved_permission_profile::PermissionProfileState;
 pub use token_budget_startup::TokenBudgetStartupConfig;
@@ -372,8 +356,6 @@ pub struct Permissions {
     /// Thread-scoped runtime workspace roots. Symbolic `:workspace_roots`
     /// entries in the permission profile are materialized against these roots.
     workspace_roots: Vec<AbsolutePathBuf>,
-    /// Effective network configuration applied to all spawned processes.
-    pub network: Option<NetworkProxySpec>,
     /// Whether the model may request a login shell for shell-based tools.
     /// Default to `true`
     ///
@@ -406,7 +388,6 @@ impl Permissions {
             )?,
             managed_deny_read_policy: None,
             workspace_roots: Vec::new(),
-            network: None,
             allow_login_shell: true,
             shell_environment_policy: ShellEnvironmentPolicy::default(),
             windows_sandbox_mode: None,
@@ -588,43 +569,6 @@ impl Permissions {
             network_policy,
         )
     }
-}
-
-// A profile override only inherits the selected profile's proxy/allowlist config
-// when Codex is still responsible for the network policy. `Disabled` means no
-// outer sandbox, so starting the managed proxy would narrow the override.
-fn profile_allows_configured_network_proxy(permission_profile: &PermissionProfile) -> bool {
-    match permission_profile {
-        PermissionProfile::Managed { network, .. } | PermissionProfile::External { network } => {
-            network.is_enabled()
-        }
-        PermissionProfile::Disabled => false,
-    }
-}
-
-fn build_network_proxy_spec(
-    mut configured_network_proxy_config: NetworkProxyConfig,
-    network_requirements: Option<Sourced<codex_config::NetworkConstraints>>,
-    permission_profile: &PermissionProfile,
-    environment_overrides: &HashMap<String, String>,
-    features: &ManagedFeatures,
-    feature_settings: Option<&FeaturesToml>,
-) -> std::io::Result<Option<NetworkProxySpec>> {
-    if features.enabled(Feature::CredentialMasking) {
-        configured_network_proxy_config.set_credential_broker_enabled(/*enabled*/ true);
-        if let Some(credentials) = network_proxy_toml_config(feature_settings)
-            .and_then(|network_proxy| network_proxy.credentials.as_ref())
-        {
-            configured_network_proxy_config
-                .credential_providers
-                .clone_from(credentials);
-        }
-    }
-    configured_network_proxy_config.configure_credential_broker_environment(environment_overrides);
-    PreparedNetworkConfig {
-        configured_proxy: configured_network_proxy_config,
-    }
-    .build(network_requirements, permission_profile)
 }
 
 /// Configured thread persistence backend.
@@ -3288,13 +3232,6 @@ fn current_time_reminder_toml_config(
     }
 }
 
-fn network_proxy_toml_config(features: Option<&FeaturesToml>) -> Option<&NetworkProxyConfigToml> {
-    match features?.network_proxy.as_ref()? {
-        FeatureToml::Enabled(_) => None,
-        FeatureToml::Config(config) => Some(config),
-    }
-}
-
 /// Bootstrap-only resolver for the cloud-config fetch.
 ///
 /// Call before a cloud-config bundle is available. Final [`Config`] loading
@@ -3497,7 +3434,6 @@ impl Config {
         codex_home: AbsolutePathBuf,
         config_layer_stack: ConfigLayerStack,
     ) -> std::io::Result<Self> {
-        config_layer_stack.validate_project_mitm_profiles()?;
         // Keep the large config-construction future off small test thread stacks.
         Box::pin(async move {
         if cfg.experimental_thread_store_endpoint.is_some() {
@@ -3725,7 +3661,6 @@ impl Config {
             None
         };
         let respect_system_proxy = features.enabled(Feature::RespectSystemProxy);
-        let enable_network_proxy = features.enabled(Feature::NetworkProxy);
         let allow_mxc =
             cfg.windows.as_ref().and_then(|windows| windows.allow_mxc) != Some(false);
         if !allow_mxc && resolve_windows_sandbox_mode(&cfg) == Some(WindowsSandboxModeToml::Mxc) {
@@ -3873,12 +3808,8 @@ impl Config {
         let prefer_mxc = features.enabled(Feature::PreferMxc)
             && config_allows_mxc(
                 &constrained_windows_sandbox_mode,
-                &effective_permission_selection,
-                profiles_are_active,
-                permission_profile.as_ref(),
                 network_requirements.as_ref(),
                 &cfg,
-                enable_network_proxy,
             )?
             && false;
         let local_windows_sandbox_type =
@@ -3938,7 +3869,6 @@ impl Config {
         };
         dedupe_absolute_paths(&mut workspace_roots);
         let (
-            mut configured_network_proxy_config,
             mut permission_profile,
             mut file_system_sandbox_policy,
             mut active_permission_profile,
@@ -3946,30 +3876,7 @@ impl Config {
         ) = if let Some(permission_profile) = permission_profile {
             let (file_system_sandbox_policy, _network_sandbox_policy) =
                 permission_profile.to_runtime_permissions();
-            let configured_network_proxy_config =
-                if profile_allows_configured_network_proxy(&permission_profile)
-                    && profiles_are_active
-                {
-                    // PermissionProfile carries the active network sandbox bit, not the configured
-                    // proxy/allowlist policy. Keep that config so active profiles can round-trip
-                    // without broadening network behavior.
-                    let default_permissions = effective_permission_selection
-                        .selected_profile_id
-                        .unwrap_or_else(|| {
-                            default_builtin_permission_profile_name(
-                                &active_project,
-                                legacy_windows_sandbox_level,
-                            )
-                        });
-                    network_proxy_config_for_profile_selection(
-                        effective_permission_selection.profiles.as_ref(),
-                        default_permissions,
-                    )?
-                } else {
-                    NetworkProxyConfig::default()
-                };
             (
-                configured_network_proxy_config,
                 permission_profile,
                 file_system_sandbox_policy,
                 None,
@@ -3994,10 +3901,6 @@ impl Config {
             } else {
                 None
             };
-            let configured_network_proxy_config = network_proxy_config_for_profile_selection(
-                effective_permission_selection.profiles.as_ref(),
-                default_permissions,
-            )?;
             let CompiledPermissionProfile {
                 permission_profile,
                 workspace_roots: configured_workspace_roots,
@@ -4031,14 +3934,12 @@ impl Config {
                 })
             };
             (
-                configured_network_proxy_config,
                 permission_profile,
                 file_system_sandbox_policy,
                 active_permission_profile,
                 configured_workspace_roots,
             )
         } else {
-            let configured_network_proxy_config = NetworkProxyConfig::default();
             let mut permission_profile = if let Some(PermissionConfig::Legacy { mode, workspace_write }) = permission_config {
                 translate_legacy_permissions(
                     mode,
@@ -4071,7 +3972,6 @@ impl Config {
             let (file_system_sandbox_policy, _network_sandbox_policy) =
                 permission_profile.to_runtime_permissions();
             (
-                configured_network_proxy_config,
                 permission_profile,
                 file_system_sandbox_policy,
                 None,
@@ -4107,20 +4007,10 @@ impl Config {
             ) {
                 permission_profile = restored;
                 file_system_sandbox_policy = saved_file_system;
-                if persisted_read_only {
-                    configured_network_proxy_config = NetworkProxyConfig::default();
-                }
                 active_permission_profile = None;
                 profile_workspace_roots.clear();
             }
         }
-        let prepared_network = PreparedNetworkConfig::from_inputs(NetworkConfigInputs {
-            configured_proxy: configured_network_proxy_config,
-            feature_enabled: enable_network_proxy,
-            features: cfg.features.as_ref(),
-            candidate_permission_profile: &permission_profile,
-            credential_broker_base_url: cfg.openai_base_url.as_deref(),
-        });
         if cfg.approval_policy == Some(AskForApproval::UnlessTrusted) {
             return Err(std::io::Error::new(
                 ErrorKind::InvalidData,
@@ -4630,15 +4520,6 @@ impl Config {
         let mcp_servers = constrain_mcp_servers(cfg.mcp_servers.clone(), mcp_servers.as_ref())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{e}")))?;
 
-        let network_permission_profile = constrained_permission_profile.get().clone();
-        let network = build_network_proxy_spec(
-            prepared_network.configured_proxy,
-            network_requirements,
-            &network_permission_profile,
-            &shell_environment_policy.r#set,
-            &features,
-            cfg.features.as_ref(),
-        )?;
         let mut helper_readable_roots: Vec<_> = std::env::var_os("PATH")
             .as_deref()
             .and_then(|path| permissions::active_arg0_helper_dir(&codex_home, path))
@@ -4750,7 +4631,7 @@ impl Config {
         )
         .map_err(std::io::Error::from)?;
         let otel = otel::resolve_config(cfg.otel.unwrap_or_default(), &mut startup_warnings);
-        let mut config = Self {
+        let config = Self {
             family,
             plugins: cfg.plugins,
             prefer_mxc,
@@ -4781,7 +4662,6 @@ impl Config {
                 permission_profile_state,
                 managed_deny_read_policy,
                 workspace_roots,
-                network,
                 allow_login_shell,
                 shell_environment_policy,
                 windows_sandbox_mode,
@@ -5078,10 +4958,6 @@ impl Config {
                 .unwrap_or_default(),
             otel,
         };
-        if let Some(message) = config.credential_masking_warning(config.permissions.permission_profile()) {
-            tracing::warn!("{message}");
-            config.startup_warnings.push(message.to_string());
-        }
         Ok(config)
         })
         .await
@@ -5175,90 +5051,6 @@ impl Config {
         .unwrap_or_default();
 
         permissions::resolve_permission_profile(&permissions, profile_name)
-    }
-
-    pub fn network_proxy_spec_for_active_permission_profile(
-        &self,
-        active_permission_profile: &ActivePermissionProfile,
-        permission_profile: &PermissionProfile,
-    ) -> std::io::Result<Option<NetworkProxySpec>> {
-        let profile_allows_network_proxy =
-            profile_allows_configured_network_proxy(permission_profile);
-        let cfg =
-            ConfigToml::try_from(self.config_layer_stack.effective_config()).map_err(|err| {
-                std::io::Error::new(
-                    ErrorKind::InvalidInput,
-                    format!(
-                        "failed to read effective config for selected permission profile: {err}"
-                    ),
-                )
-            })?;
-        let configured_network_proxy_config = if profile_allows_network_proxy {
-            let permissions = merge_managed_permission_profiles(
-                cfg.permissions.as_ref(),
-                self.config_layer_stack.requirements_toml(),
-            )?;
-            network_proxy_config_for_profile_selection(
-                permissions.as_ref(),
-                active_permission_profile.id.as_str(),
-            )?
-        } else {
-            NetworkProxyConfig::default()
-        };
-        let prepared_network = PreparedNetworkConfig::from_inputs(NetworkConfigInputs {
-            configured_proxy: configured_network_proxy_config,
-            feature_enabled: profile_allows_network_proxy
-                && self.features.enabled(Feature::NetworkProxy),
-            features: cfg.features.as_ref(),
-            candidate_permission_profile: permission_profile,
-            credential_broker_base_url: cfg.openai_base_url.as_deref(),
-        });
-        build_network_proxy_spec(
-            prepared_network.configured_proxy,
-            self.config_layer_stack.requirements().network.clone(),
-            permission_profile,
-            &self.permissions.shell_environment_policy.r#set,
-            &self.features,
-            cfg.features.as_ref(),
-        )
-    }
-
-    pub(crate) fn credential_masking_warning(
-        &self,
-        permission_profile: &PermissionProfile,
-    ) -> Option<&'static str> {
-        if !self.features.enabled(Feature::CredentialMasking) {
-            return None;
-        }
-        // The session bypasses the configured proxy for unsandboxed execution,
-        // even when managed requirements keep the proxy spec enabled.
-        if matches!(permission_profile, PermissionProfile::Disabled) {
-            return Some(
-                "Credential masking is inactive because sandboxing is disabled. Commands will receive unmasked credentials. Select a sandboxed permission profile to use credential masking.",
-            );
-        }
-        if self
-            .permissions
-            .network
-            .as_ref()
-            .is_some_and(NetworkProxySpec::credential_broker_enabled)
-        {
-            return None;
-        }
-        if self
-            .permissions
-            .network
-            .as_ref()
-            .is_some_and(NetworkProxySpec::enabled)
-        {
-            Some(
-                "Credential masking is inactive because shell environment overrides contain conflicting case-insensitive provider keys. Commands will receive unmasked credentials. Remove the conflicting entries from `shell_environment_policy.set`.",
-            )
-        } else {
-            Some(
-                "Credential masking is inactive because the network proxy is disabled. Commands will receive unmasked credentials. Enable `features.network_proxy` or configure managed network requirements to use credential masking.",
-            )
-        }
     }
 
     pub fn bundled_skills_enabled(&self) -> bool {

@@ -276,7 +276,6 @@ impl Fixture {
         let config = Arc::new(config);
         let startup_cancellation_token = CancellationToken::new();
         let runtime_input = || McpRuntimeInput {
-            network_policy_metadata: None,
             runtime_auth: None,
             startup_policy: McpStartupPolicy::Eager,
             config: Arc::clone(&config),

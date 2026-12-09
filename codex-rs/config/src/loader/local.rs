@@ -214,34 +214,6 @@ pub(super) async fn load_local_config_layers_with_overrides(
             merge_toml_values(&mut managed_profiles, permissions);
         }
     }
-    super::validate_project_mitm_profiles(
-        config_layers
-            .iter()
-            .map(|layer| (&layer.source, &layer.toml)),
-        managed_profiles
-            .as_table()
-            .into_iter()
-            .flatten()
-            .map(|(name, profile)| {
-                (
-                    name.clone(),
-                    profile
-                        .get("extends")
-                        .and_then(TomlValue::as_str)
-                        .map(str::to_owned),
-                    profile
-                        .get("network")
-                        .and_then(|network| network.get("mitm"))
-                        .is_some(),
-                )
-            })
-            .filter(|(name, parent, has_mitm)| match name.as_str() {
-                "filesystem" | "network" => false,
-                // Older hosts can still interpret this raw table as a managed sandbox profile.
-                "credentials" => parent.is_some() || *has_mitm,
-                _ => true,
-            }),
-    )?;
 
     Ok(LocalConfigLayers {
         config: LocalTomlLayerStack {

@@ -134,65 +134,6 @@ fn network_permission_containers_project_allowed_and_denied_entries() {
 }
 
 #[test]
-fn network_toml_overlays_unix_socket_permissions_by_path() {
-    let mut config = NetworkProxyConfig::default();
-
-    NetworkToml {
-        unix_sockets: Some(NetworkUnixSocketPermissionsToml {
-            entries: BTreeMap::from([
-                (
-                    "/tmp/base.sock".to_string(),
-                    NetworkUnixSocketPermissionToml::Allow,
-                ),
-                (
-                    "/tmp/override.sock".to_string(),
-                    NetworkUnixSocketPermissionToml::Allow,
-                ),
-            ]),
-        }),
-        ..Default::default()
-    }
-    .apply_to_network_proxy_config(&mut config);
-
-    NetworkToml {
-        unix_sockets: Some(NetworkUnixSocketPermissionsToml {
-            entries: BTreeMap::from([
-                (
-                    "/tmp/extra.sock".to_string(),
-                    NetworkUnixSocketPermissionToml::Allow,
-                ),
-                (
-                    "/tmp/override.sock".to_string(),
-                    NetworkUnixSocketPermissionToml::Deny,
-                ),
-            ]),
-        }),
-        ..Default::default()
-    }
-    .apply_to_network_proxy_config(&mut config);
-
-    assert_eq!(
-        config.unix_sockets,
-        Some(codex_network_proxy::NetworkUnixSocketPermissions {
-            entries: BTreeMap::from([
-                (
-                    "/tmp/base.sock".to_string(),
-                    ProxyNetworkUnixSocketPermission::Allow,
-                ),
-                (
-                    "/tmp/extra.sock".to_string(),
-                    ProxyNetworkUnixSocketPermission::Allow,
-                ),
-                (
-                    "/tmp/override.sock".to_string(),
-                    ProxyNetworkUnixSocketPermission::Deny,
-                ),
-            ]),
-        })
-    );
-}
-
-#[test]
 fn permissions_profiles_resolve_extends_parent_first_with_child_overrides() {
     let permissions = toml::from_str::<PermissionsToml>(
         r#"
@@ -352,35 +293,6 @@ fn profile_network_proxy_config_keeps_proxy_disabled_for_bare_network_access() {
     }));
 
     assert!(!config.enabled);
-}
-
-#[test]
-fn profile_network_proxy_config_keeps_proxy_disabled_for_proxy_policy() {
-    let config = network_proxy_config_from_profile_network(Some(&NetworkToml {
-        enabled: Some(true),
-        proxy_url: Some("http://127.0.0.1:43128".to_string()),
-        enable_socks5: Some(false),
-        domains: Some(NetworkDomainPermissionsToml {
-            entries: BTreeMap::from([(
-                "openai.com".to_string(),
-                NetworkDomainPermissionToml::Allow,
-            )]),
-        }),
-        ..Default::default()
-    }));
-
-    assert!(!config.enabled);
-    assert_eq!(config.proxy_url, "http://127.0.0.1:43128");
-    assert!(!config.enable_socks5);
-    assert_eq!(
-        config.domains,
-        Some(codex_network_proxy::NetworkDomainPermissions {
-            entries: vec![codex_network_proxy::NetworkDomainPermissionEntry {
-                pattern: "openai.com".to_string(),
-                permission: codex_network_proxy::NetworkDomainPermission::Allow,
-            }],
-        })
-    );
 }
 
 #[test]

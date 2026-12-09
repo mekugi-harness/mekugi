@@ -396,12 +396,12 @@ impl NetworkDomainPermissionToml {
     /// Unsupported patterns retain their exact spelling. They can never compare equal
     /// to a valid selector and disappear when two published declarations are combined.
     pub(crate) fn pattern_identity(self, pattern: &str) -> Result<String, String> {
-        match self {
-            Self::Allow => codex_network_proxy::canonical_allow_pattern(pattern),
-            Self::Deny => codex_network_proxy::canonical_deny_pattern(pattern),
-        }
-        .map_err(|_| pattern.to_owned())
+        Ok(normalize_domain_pattern(pattern))
     }
+}
+
+fn normalize_domain_pattern(pattern: &str) -> String {
+    pattern.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
 impl std::fmt::Display for NetworkDomainPermissionToml {
@@ -492,10 +492,7 @@ impl NetworkRequirementsToml {
             policy.review_domains.as_ref().map(|patterns| {
                 patterns
                     .iter()
-                    .map(|pattern| {
-                        codex_network_proxy::canonical_review_pattern(pattern)
-                            .map_err(|_| pattern.to_owned())
-                    })
+                    .map(|pattern| Ok::<String, String>(normalize_domain_pattern(pattern)))
                     .collect::<BTreeSet<_>>()
             })
         };

@@ -1,6 +1,5 @@
 use crate::key_aliases::normalize_base_key_aliases;
 use crate::key_aliases::normalize_key_aliases;
-use codex_network_proxy::normalize_host;
 use toml::Value as TomlValue;
 
 /// The mutually exclusive shell-environment filter representations.
@@ -231,6 +230,20 @@ fn normalize_network_domain_keys(table: &mut toml::map::Map<String, TomlValue>) 
     for (pattern, value) in entries {
         table.insert(normalize_host(&pattern), value);
     }
+}
+
+fn normalize_host(host: &str) -> String {
+    let host = host.trim();
+    let host = if host.starts_with('[')
+        && let Some(end) = host.find(']')
+    {
+        &host[1..end]
+    } else if host.bytes().filter(|b| *b == b':').count() == 1 {
+        host.split(':').next().unwrap_or_default()
+    } else {
+        host
+    };
+    host.trim_end_matches('.').to_ascii_lowercase()
 }
 
 fn normalize_case_insensitive_keys(table: &mut toml::map::Map<String, TomlValue>) {

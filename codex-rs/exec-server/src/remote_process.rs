@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use codex_network_proxy::NetworkPolicyDecider;
 use tokio::sync::watch;
 use tracing::trace;
 
@@ -35,10 +34,9 @@ impl RemoteProcess {
     async fn start(
         &self,
         params: ExecParams,
-        network_policy_decider: Option<Arc<dyn NetworkPolicyDecider>>,
     ) -> Result<StartedExecProcess, crate::ExecServerError> {
         let client = self.client.get().await?;
-        let session = client.start_process(params, network_policy_decider).await?;
+        let session = client.start_process(params).await?;
         let sandbox_type = session.sandbox_type();
 
         Ok(StartedExecProcess {
@@ -50,17 +48,7 @@ impl RemoteProcess {
 
 impl ExecBackend for RemoteProcess {
     fn start(&self, params: ExecParams) -> ExecBackendFuture<'_> {
-        Box::pin(RemoteProcess::start(
-            self, params, /*network_policy_decider*/ None,
-        ))
-    }
-
-    fn start_with_network_policy_decider(
-        &self,
-        params: ExecParams,
-        decider: Arc<dyn NetworkPolicyDecider>,
-    ) -> ExecBackendFuture<'_> {
-        Box::pin(RemoteProcess::start(self, params, Some(decider)))
+        Box::pin(RemoteProcess::start(self, params))
     }
 }
 
@@ -127,7 +115,6 @@ impl ExecProcess for RemoteExecProcess {
 
 impl Drop for RemoteExecProcess {
     fn drop(&mut self) {
-        self.session.cancel_network_policy_decisions();
         let session = self.session.clone();
         tokio::spawn(async move {
             session.unregister().await;

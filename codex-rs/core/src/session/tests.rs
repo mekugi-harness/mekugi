@@ -8,9 +8,6 @@ use codex_thread_store::ThreadPersistenceMetadata;
 #[path = "mailbox_prewarm_tests.rs"]
 mod mailbox_prewarm_tests;
 
-#[path = "network_policy_tests.rs"]
-mod network_policy_tests;
-
 #[path = "notification_tests.rs"]
 mod notification_tests;
 
@@ -154,8 +151,6 @@ use codex_history::ResponseItemEnvelope;
 use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
 #[cfg(windows)]
-use codex_network_proxy::ManagedProxyRouting;
-use codex_network_proxy::NetworkProxyConfig;
 use codex_otel::MetricsClient;
 use codex_otel::MetricsConfig;
 use codex_otel::TelemetryAuthMode;
@@ -1120,143 +1115,6 @@ fn validated_network_policy_amendment_host_rejects_mismatch() {
 }
 
 #[tokio::test]
-async fn start_managed_network_proxy_applies_execpolicy_network_rules() -> anyhow::Result<()> {
-    let permission_profile = PermissionProfile::workspace_write();
-    let spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        /*requirements*/ None,
-        &permission_profile,
-    )?;
-    let mut exec_policy = Policy::empty();
-    exec_policy.add_network_rule(
-        "example.com",
-        NetworkRuleProtocol::Https,
-        Decision::Allow,
-        /*justification*/ None,
-    )?;
-
-    let (started_proxy, _) = Session::start_managed_network_proxy(
-        &spec,
-        &exec_policy,
-        &permission_profile,
-        SandboxType::None,
-        /*network_policy_decider*/ None,
-        /*blocked_request_observer*/ None,
-        /*managed_network_requirements_enabled*/ false,
-        crate::config::NetworkProxyAuditMetadata::default(),
-    )
-    .await?;
-
-    let current_cfg = started_proxy.proxy().current_cfg().await?;
-    assert_eq!(
-        current_cfg.allowed_domains(),
-        Some(vec!["example.com".to_string()])
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn new_turn_refreshes_managed_network_proxy_for_sandbox_change() -> anyhow::Result<()> {
-    let (session, _turn_context) = make_session_and_context().await;
-    let initial_permission_profile = PermissionProfile::workspace_write();
-
-    let mut network_config = NetworkProxyConfig::default();
-    network_config.set_allowed_domains(vec!["evil.com".to_string()]);
-    let requirements = NetworkConstraints {
-        enabled: Some(true),
-        domains: Some(NetworkDomainPermissionsToml {
-            entries: std::collections::BTreeMap::from([(
-                "*.example.com".to_string(),
-                NetworkDomainPermissionToml::Allow,
-            )]),
-        }),
-        ..Default::default()
-    };
-    let spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        network_config,
-        Some(requirements),
-        &initial_permission_profile,
-    )?;
-    let network_policy_decider: Arc<dyn codex_network_proxy::NetworkPolicyDecider> =
-        Arc::new(|_request| async { codex_network_proxy::NetworkDecision::ask("not_allowed") });
-    let (started_proxy, _) = Session::start_managed_network_proxy(
-        &spec,
-        &Policy::empty(),
-        &initial_permission_profile,
-        SandboxType::None,
-        Some(Arc::clone(&network_policy_decider)),
-        /*blocked_request_observer*/ None,
-        /*managed_network_requirements_enabled*/ false,
-        crate::config::NetworkProxyAuditMetadata::default(),
-    )
-    .await?;
-    assert_eq!(
-        started_proxy.proxy().current_cfg().await?.allowed_domains(),
-        Some(vec!["*.example.com".to_string(), "evil.com".to_string()])
-    );
-
-    {
-        let mut state = session.state.lock().await;
-        let mut config = (*state.session_configuration.original_config_do_not_use).clone();
-        config.permissions.network = Some(spec);
-        config
-            .permissions
-            .set_permission_profile(initial_permission_profile.clone())
-            .expect("test setup should allow permission profile");
-        state.session_configuration.original_config_do_not_use = Arc::new(config);
-        state
-            .session_configuration
-            .set_permission_profile_for_tests(initial_permission_profile)
-            .expect("test setup should allow permission profile");
-        #[cfg(windows)]
-        {
-            state.session_configuration.windows_sandbox_type = SandboxType::WindowsMxc;
-        }
-    }
-    session
-        .services
-        .network_proxy
-        .store(Some(Arc::new(started_proxy)));
-
-    session
-        .new_turn_with_sub_id(
-            "sandbox-policy-change".to_string(),
-            SessionSettingsUpdate {
-                sandbox_policy: Some(SandboxPolicy::DangerFullAccess),
-                ..Default::default()
-            },
-            Default::default(),
-        )
-        .await?;
-
-    let started_proxy = session
-        .services
-        .network_proxy
-        .load_full()
-        .expect("managed network proxy should be present");
-    assert_eq!(
-        started_proxy.proxy().current_cfg().await?.allowed_domains(),
-        Some(vec!["*.example.com".to_string()])
-    );
-    #[cfg(windows)]
-    {
-        assert_eq!(
-            started_proxy.proxy().managed_proxy_routing(),
-            ManagedProxyRouting::DedicatedListeners
-        );
-        let rebuilt_policy_decider = started_proxy
-            .network_policy_decider()
-            .expect("rebuilt managed network proxy should retain its policy decider");
-        assert!(Arc::ptr_eq(
-            &network_policy_decider,
-            &rebuilt_policy_decider
-        ));
-    }
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn switching_profiles_updates_live_transparent_tcp() -> anyhow::Result<()> {
     let home = tempfile::tempdir()?;
     std::fs::write(
@@ -1293,76 +1151,6 @@ network.transparent_tcp = true
             .prepare_for_optional_environment(HashMap::new(), /*environment_id*/ None)?;
         assert_eq!(prepared.sandbox_context.transparent_tcp, capture);
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn refresh_clears_disabled_managed_network_proxy() -> anyhow::Result<()> {
-    let permission_profile = PermissionProfile::workspace_write();
-    let enabled_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        &permission_profile,
-    )?;
-    let disabled_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(false),
-            ..Default::default()
-        }),
-        &permission_profile,
-    )?;
-    let session = make_session_with_config(move |config| {
-        config
-            .permissions
-            .set_permission_profile(permission_profile)
-            .expect("test setup should allow permission profile");
-        config.permissions.network = Some(enabled_spec);
-    })
-    .await?;
-    assert!(session.services.network_proxy.load_full().is_some());
-
-    {
-        let mut state = session.state.lock().await;
-        let mut config = (*state.session_configuration.original_config_do_not_use).clone();
-        config.permissions.network = Some(disabled_spec);
-        state.session_configuration.original_config_do_not_use = Arc::new(config);
-    }
-
-    session
-        .refresh_managed_network_proxy_for_current_permission_profile()
-        .await;
-
-    assert!(session.services.network_proxy.load_full().is_none());
-    assert!(session.new_default_turn().await.network.is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn danger_full_access_turns_do_not_expose_managed_network_proxy() -> anyhow::Result<()> {
-    let network_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        &PermissionProfile::Disabled,
-    )?;
-
-    let session = make_session_with_config(move |config| {
-        config
-            .permissions
-            .set_permission_profile(PermissionProfile::Disabled)
-            .expect("test setup should allow permission profile");
-        config.permissions.network = Some(network_spec);
-    })
-    .await?;
-
-    let turn_context = session.new_default_turn().await;
-    assert!(turn_context.network.is_none());
     Ok(())
 }
 
@@ -1486,32 +1274,6 @@ async fn danger_full_access_tool_attempts_do_not_enforce_managed_network() -> an
 }
 
 #[tokio::test]
-async fn workspace_write_turns_continue_to_expose_managed_network_proxy() -> anyhow::Result<()> {
-    let permission_profile = PermissionProfile::workspace_write();
-    let network_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        &permission_profile,
-    )?;
-
-    let session = make_session_with_config(move |config| {
-        config
-            .permissions
-            .set_permission_profile(permission_profile)
-            .expect("test setup should allow permission profile");
-        config.permissions.network = Some(network_spec);
-    })
-    .await?;
-
-    let turn_context = session.new_default_turn().await;
-    assert!(turn_context.network.is_some());
-    Ok(())
-}
-
-#[tokio::test]
 async fn disabled_managed_network_does_not_start_or_expose_proxy() -> anyhow::Result<()> {
     let permission_profile = PermissionProfile::workspace_write();
     let network_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
@@ -1539,57 +1301,6 @@ async fn disabled_managed_network_does_not_start_or_expose_proxy() -> anyhow::Re
         let event = rx.recv().await.expect("channel open");
         if let EventMsg::SessionConfigured(event) = event.msg {
             assert!(event.network_proxy.is_none());
-            break;
-        }
-    }
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn user_shell_commands_do_not_inherit_managed_network_proxy() -> anyhow::Result<()> {
-    let permission_profile = PermissionProfile::workspace_write();
-    let network_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        &permission_profile,
-    )?;
-
-    let (session, rx) = make_session_with_config_and_rx(move |config| {
-        config
-            .permissions
-            .set_permission_profile(permission_profile)
-            .expect("test setup should allow permission profile");
-        config.permissions.network = Some(network_spec);
-    })
-    .await?;
-
-    let turn_context = session.new_default_turn().await;
-    assert!(turn_context.network.is_some());
-
-    #[cfg(windows)]
-    let command = r#"$val = $env:HTTP_PROXY; if ([string]::IsNullOrEmpty($val)) { $val = 'not-set' } ; [System.Console]::Write($val)"#.to_string();
-    #[cfg(not(windows))]
-    let command = r#"sh -c "printf '%s' \"${HTTP_PROXY:-not-set}\"""#.to_string();
-
-    execute_user_shell_command(
-        Arc::clone(&session),
-        turn_context,
-        command,
-        /*timeout_ms*/ None,
-        CancellationToken::new(),
-        UserShellCommandMode::StandaloneTurn,
-    )
-    .await;
-
-    loop {
-        let event = rx.recv().await.expect("channel open");
-        if let EventMsg::ExecCommandEnd(event) = event.msg {
-            assert_eq!(event.exit_code, 0);
-            assert_eq!(event.aggregated_output.trim(), "not-set");
             break;
         }
     }
@@ -5525,131 +5236,6 @@ async fn session_configuration_apply_permission_profile_accepts_direct_write_roo
         updated.file_system_sandbox_policy(&[]),
         file_system_sandbox_policy
     );
-}
-
-#[test_case::test_case(false; "ordinary_proxy")]
-#[test_case::test_case(true; "credential_broker")]
-#[tokio::test]
-async fn active_profile_update_rebuilds_network_proxy_config(
-    credential_broker: bool,
-) -> std::io::Result<()> {
-    let codex_home = tempfile::tempdir().expect("create codex home");
-    let cwd = tempfile::tempdir().expect("create cwd");
-    let permissions = PermissionsToml {
-        entries: std::collections::BTreeMap::from([
-            (
-                "locked-down".to_string(),
-                PermissionProfileToml {
-                    credentials: None,
-                    description: None,
-                    extends: None,
-                    workspace_roots: None,
-                    filesystem: Some(FilesystemPermissionsToml {
-                        glob_scan_max_depth: None,
-                        entries: std::collections::BTreeMap::from([(
-                            ":minimal".to_string(),
-                            FilesystemPermissionToml::Access(FileSystemAccessMode::Read),
-                        )]),
-                    }),
-                    network: None,
-                },
-            ),
-            (
-                "web-enabled".to_string(),
-                PermissionProfileToml {
-                    credentials: None,
-                    description: None,
-                    extends: None,
-                    workspace_roots: None,
-                    filesystem: Some(FilesystemPermissionsToml {
-                        glob_scan_max_depth: None,
-                        entries: std::collections::BTreeMap::from([(
-                            ":minimal".to_string(),
-                            FilesystemPermissionToml::Access(FileSystemAccessMode::Read),
-                        )]),
-                    }),
-                    network: Some(NetworkToml {
-                        enabled: Some(true),
-                        proxy_url: Some("http://127.0.0.1:43128".to_string()),
-                        enable_socks5: Some(false),
-                        ..Default::default()
-                    }),
-                },
-            ),
-        ]),
-    };
-    let base_config = ConfigToml {
-        features: Some(
-            toml::from_str(if credential_broker {
-                "network_proxy = { enabled = true, credential_broker = true }"
-            } else {
-                "network_proxy = true"
-            })
-            .expect("valid features"),
-        ),
-        default_permissions: Some("locked-down".to_string()),
-        permissions: Some(permissions),
-        ..Default::default()
-    };
-    std::fs::write(
-        codex_home.path().join(codex_config::CONFIG_TOML_FILE),
-        toml::to_string(&base_config).expect("serialize config"),
-    )?;
-    let locked_config = Arc::new(
-        ConfigBuilder::default()
-            .codex_home(codex_home.path().to_path_buf())
-            .harness_overrides(ConfigOverrides {
-                cwd: Some(cwd.path().to_path_buf()),
-                ..Default::default()
-            })
-            .build()
-            .await?,
-    );
-    assert_ne!(
-        locked_config
-            .permissions
-            .network
-            .as_ref()
-            .map(crate::config::NetworkProxySpec::proxy_host_and_port)
-            .as_deref(),
-        Some("127.0.0.1:43128")
-    );
-    let selected_config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .harness_overrides(ConfigOverrides {
-            cwd: Some(cwd.path().to_path_buf()),
-            default_permissions: Some("web-enabled".to_string()),
-            ..Default::default()
-        })
-        .build()
-        .await?;
-
-    let mut session_configuration = make_session_configuration_for_tests().await;
-    session_configuration.permission_profile_state =
-        locked_config.permissions.permission_profile_state().clone();
-    session_configuration.original_config_do_not_use = Arc::clone(&locked_config);
-
-    let updated = session_configuration
-        .apply(
-            &SessionSettingsUpdate {
-                permission_profile: Some(selected_config.permissions.permission_profile().clone()),
-                active_permission_profile: selected_config.permissions.active_permission_profile(),
-                ..Default::default()
-            },
-            &[],
-        )
-        .expect("active profile update should apply");
-
-    let network = updated
-        .original_config_do_not_use
-        .permissions
-        .network
-        .as_ref()
-        .expect("selected profile proxy should become the session proxy config");
-    assert_eq!(network.proxy_host_and_port(), "127.0.0.1:43128");
-    assert!(!network.socks_enabled());
-    assert_eq!(network.credential_broker_enabled(), credential_broker);
-    Ok(())
 }
 
 #[cfg_attr(windows, ignore)]

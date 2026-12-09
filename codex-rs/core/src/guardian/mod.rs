@@ -78,7 +78,6 @@ pub(crate) use runtime::ReviewAction;
 pub(crate) use runtime::from_approval_action;
 
 pub(crate) use codex_guardian_reviewer::GUARDIAN_REVIEWER_NAME;
-pub(crate) use codex_guardian_reviewer::REVIEW_TIMEOUT as GUARDIAN_REVIEW_TIMEOUT;
 pub(crate) const AUTO_REVIEW_DENIED_ACTION_APPROVAL_DEVELOPER_PREFIX: &str =
     codex_guardian_context::MANUAL_APPROVAL_DEVELOPER_PREFIX;
 const GUARDIAN_MAX_TOOL_ENTRY_TOKENS: usize = {

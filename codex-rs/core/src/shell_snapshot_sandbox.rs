@@ -11,7 +11,6 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
-use codex_network_proxy::NetworkProxy;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::SandboxErr;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -29,10 +28,8 @@ pub(crate) struct ShellSnapshotSandbox {
     // Launch observation only. Snapshot reuse depends on the effective policy below.
     sandbox_override: SandboxOverride,
     permissions: PermissionProfile,
-    enforce_managed_network: bool,
     sandbox_policy_cwd: PathUri,
     workspace_roots: Vec<PathUri>,
-    network: Option<NetworkProxy>,
     environment_id: String,
     additional_permissions: Option<AdditionalPermissionProfile>,
     network_denial_cancellation_token: Option<CancellationToken>,
@@ -62,17 +59,14 @@ pub(crate) fn snapshot_read_permissions(
 impl ShellSnapshotSandbox {
     pub(crate) fn new(
         attempt: &SandboxAttempt<'_>,
-        network: Option<&NetworkProxy>,
         environment_id: &str,
         additional_permissions: Option<&AdditionalPermissionProfile>,
     ) -> Self {
         Self {
             sandbox_override: attempt.sandbox_override,
             permissions: attempt.permissions.clone(),
-            enforce_managed_network: attempt.enforce_managed_network,
             sandbox_policy_cwd: attempt.sandbox_cwd.clone(),
             workspace_roots: attempt.workspace_roots.to_vec(),
-            network: network.cloned(),
             environment_id: environment_id.to_string(),
             additional_permissions: additional_permissions.cloned(),
             network_denial_cancellation_token: attempt.network_denial_cancellation_token.clone(),
@@ -82,12 +76,8 @@ impl ShellSnapshotSandbox {
     pub(crate) fn cache_key(&self) -> Result<String> {
         serde_json::to_string(&(
             &self.permissions,
-            self.enforce_managed_network,
             &self.sandbox_policy_cwd,
             &self.workspace_roots,
-            self.network
-                .as_ref()
-                .map(|network| (network.http_addr(), network.socks_addr())),
             &self.environment_id,
             &self.additional_permissions,
         ))
@@ -98,17 +88,11 @@ impl ShellSnapshotSandbox {
         &self,
         args: Vec<String>,
         cwd: &AbsolutePathBuf,
-        mut env: HashMap<String, String>,
+        env: HashMap<String, String>,
         snapshot_timeout: Duration,
         shell_name: &str,
         snapshot_read_path: Option<&AbsolutePathBuf>,
     ) -> Result<String> {
-        if let Some(network) = self.network.as_ref() {
-            let prepared = network
-                .prepare_for_optional_environment(env, Some(&self.environment_id))
-                .context("failed to prepare managed network for shell snapshot")?;
-            env = prepared.env;
-        };
         if args.is_empty() {
             bail!("shell snapshot command is empty");
         }
@@ -142,8 +126,6 @@ impl ShellSnapshotSandbox {
                 command: args,
                 cwd: PathUri::from_abs_path(cwd),
                 env,
-                network: self.network.clone(),
-                network_environment_id: Some(self.environment_id.clone()),
                 sandbox_policy_cwd: self.sandbox_policy_cwd.clone(),
                 permission_profile,
                 arg0: None,

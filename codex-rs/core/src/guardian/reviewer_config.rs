@@ -28,7 +28,6 @@ use futures::future::Shared;
 use tokio_util::task::AbortOnDropHandle;
 
 use crate::config::Config;
-use crate::config::NetworkProxySpec;
 use crate::context::ContextualUserFragment;
 use crate::context::GuardianConversationHistory;
 
@@ -43,7 +42,6 @@ enum GuardianCatalogLookup {
 #[allow(clippy::too_many_arguments)]
 pub fn build_guardian_review_session_config(
     mut guardian_config: Config,
-    live_network_config: Option<codex_network_proxy::NetworkProxyConfig>,
     active_model: &str,
     reasoning_effort: Option<codex_protocol::openai_models::ReasoningEffort>,
     reasoning_summary: codex_protocol::config_types::ReasoningSummary,
@@ -100,21 +98,6 @@ pub fn build_guardian_review_session_config(
     );
     guardian_config.base_instructions = Some(instructions);
     guardian_config.base_instructions_provenance = Some(BaseInstructionsProvenance::Custom);
-    if let Some(live_network_config) = live_network_config
-        && guardian_config.permissions.network.is_some()
-    {
-        let network_constraints = guardian_config
-            .config_layer_stack
-            .requirements()
-            .network
-            .as_ref()
-            .map(|network| network.value.clone());
-        guardian_config.permissions.network = Some(NetworkProxySpec::from_config_and_constraints(
-            live_network_config,
-            network_constraints,
-            guardian_config.permissions.permission_profile(),
-        )?);
-    }
     Ok(guardian_config)
 }
 

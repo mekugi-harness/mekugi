@@ -9,10 +9,6 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 pub struct ExecServerRuntimeOptions {
     /// Stable path to the Codex executable used to launch hidden helper modes.
     pub codex_self_exe: AbsolutePathBuf,
-    /// Trusted startup routing; request policy still controls destination access.
-    pub proxy_private_ips_via_upstream: bool,
-    /// Mandatory next hop for opaque SOCKS TCP when set by provisioning.
-    pub tcp_upstream_proxy: Option<codex_network_proxy::TcpUpstreamProxy>,
 }
 
 impl ExecServerRuntimeOptions {
@@ -28,16 +24,8 @@ impl ExecServerRuntimeOptions {
 
     pub fn new(codex_self_exe: PathBuf) -> std::io::Result<Self> {
         Ok(Self {
-            proxy_private_ips_via_upstream: false,
-            tcp_upstream_proxy: None,
             codex_self_exe: absolute_path(codex_self_exe)?,
         })
-    }
-
-    /// Routes permitted private IPs through the executor's configured upstream proxy.
-    pub fn with_proxy_private_ips_via_upstream(mut self, enabled: bool) -> Self {
-        self.proxy_private_ips_via_upstream = enabled;
-        self
     }
 }
 

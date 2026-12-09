@@ -1044,22 +1044,11 @@ impl Session {
                     "false"
                 },
             );
-            let network_proxy = self.services.network_proxy.load_full();
-            let network_proxy_active = match network_proxy.as_ref() {
-                Some(started_network_proxy) => {
-                    match started_network_proxy.proxy().current_cfg().await {
-                        Ok(config) => config.enabled,
-                        Err(err) => {
-                            warn!(
-                                "failed to read managed network proxy state for turn metrics: {err:#}"
-                            );
-                            false
-                        }
-                    }
-                }
-                None => false,
-            };
-            emit_turn_network_proxy_metric(turn_telemetry, network_proxy_active, tmp_mem);
+            emit_turn_network_proxy_metric(
+                turn_telemetry,
+                /*network_proxy_active*/ false,
+                tmp_mem,
+            );
             turn_telemetry.histogram(
                 TURN_TOOL_CALL_METRIC,
                 i64::try_from(turn_tool_calls).unwrap_or(i64::MAX),

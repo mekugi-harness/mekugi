@@ -6,19 +6,7 @@ use crate::shell::ShellType;
 use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::managed_network_for_sandbox_permissions;
 #[cfg(target_os = "macos")]
-use codex_network_proxy::CODEX_PROXY_GIT_SSH_COMMAND_MARKER;
-use codex_network_proxy::CUSTOM_CA_ENV_KEYS;
-use codex_network_proxy::ConfigReloader;
-use codex_network_proxy::ConfigReloaderFuture;
-use codex_network_proxy::ConfigState;
-use codex_network_proxy::NetworkProxy;
-use codex_network_proxy::NetworkProxyConfig;
-use codex_network_proxy::NetworkProxyConstraints;
-use codex_network_proxy::NetworkProxyState;
-use codex_network_proxy::PROXY_ACTIVE_ENV_KEY;
-use codex_network_proxy::PROXY_ENV_KEYS;
 #[cfg(target_os = "macos")]
-use codex_network_proxy::PROXY_GIT_SSH_COMMAND_ENV_KEY;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::sandbox::SandboxOverride;
@@ -73,26 +61,6 @@ pub(super) async fn test_credential_broker_network_proxy() -> anyhow::Result<Net
     test_network_proxy_with_config(config).await
 }
 
-async fn test_network_proxy_with_config(
-    config: NetworkProxyConfig,
-) -> anyhow::Result<NetworkProxy> {
-    let state = codex_network_proxy::build_config_state(
-        config,
-        NetworkProxyConstraints::default(),
-        codex_utils_path_uri::Platform::native(),
-    )?;
-    NetworkProxy::builder()
-        .state(Arc::new(NetworkProxyState::with_reloader(
-            state,
-            Arc::new(StaticReloader),
-        )))
-        .managed_by_codex(/*managed_by_codex*/ false)
-        .http_addr("127.0.0.1:43128".parse()?)
-        .socks_addr("127.0.0.1:48081".parse()?)
-        .build()
-        .await
-}
-
 async fn prepare_proxy_capture(
     cwd: &AbsolutePathBuf,
     proxy: &NetworkProxy,
@@ -144,42 +112,6 @@ async fn capture_reports_proxy_setup_errors_for_the_requested_environment() -> a
         error.to_string(),
         "failed to prepare network proxy for environment `other`: execution-scoped network proxy belongs to environment `owner`, not `other`"
     );
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn capture_preserves_the_proxy_environment_bound_by_build_exec_request() -> anyhow::Result<()>
-{
-    let dir = tempdir()?;
-    let cwd = AbsolutePathBuf::from_absolute_path(dir.path())?;
-    let proxy = test_network_proxy_with_config(NetworkProxyConfig {
-        enabled: true,
-        ..Default::default()
-    })
-    .await?;
-    let before_reload = prepare_proxy_capture(&cwd, &proxy, /*environment_id*/ None).await?;
-    let mut config = proxy.current_cfg().await?;
-    config.set_credential_broker_enabled(/*enabled*/ true);
-    proxy
-        .replace_config_state(codex_network_proxy::build_config_state(
-            config,
-            Default::default(),
-            codex_utils_path_uri::Platform::native(),
-        )?)
-        .await?;
-    let after_reload = prepare_proxy_capture(&cwd, &proxy, /*environment_id*/ None).await?;
-    for (request, expected) in [(before_reload, "unset"), (after_reload, "1")] {
-        let output = crate::sandboxing::execute_env(
-            request.into_exec_request(),
-            /*stdout_stream*/ None,
-        )
-        .await?;
-        assert_eq!(
-            (output.exit_code, output.stdout.text.as_str()),
-            (0, expected)
-        );
-    }
     Ok(())
 }
 

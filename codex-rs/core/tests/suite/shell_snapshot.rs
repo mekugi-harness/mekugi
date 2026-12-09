@@ -10,7 +10,6 @@ use codex_core::shell::get_shell_by_model_provided_path;
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
 use codex_features::Feature;
 #[cfg(unix)]
-use codex_network_proxy::NetworkProxyConfig;
 #[cfg(unix)]
 use codex_protocol::config_types::ApprovalsReviewer;
 #[cfg(unix)]
@@ -1105,93 +1104,6 @@ async fn shell_snapshot_deleted_after_shutdown_with_skills() -> Result<()> {
         snapshot_path.exists(),
         false,
         "snapshot should be removed after shutdown"
-    );
-
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-#[test_case::test_case(false; "default")]
-#[test_case::test_case(true; "disabled_proxy_with_broker_configured")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn macos_unified_exec_resolves_command_from_tied_path_snapshot(
-    disabled_proxy: bool,
-) -> Result<()> {
-    let builder = test_codex()
-        .with_user_shell(get_shell_by_model_provided_path(&PathBuf::from("/bin/zsh")))
-        .with_config(move |config| {
-            config
-                .features
-                .enable(Feature::ShellSnapshot)
-                .expect("test config should allow feature update");
-            if disabled_proxy {
-                let mut network = codex_network_proxy::NetworkProxyConfig {
-                    enabled: false,
-                    ..Default::default()
-                };
-                network.set_credential_broker_enabled(/*enabled*/ true);
-                config.permissions.network = Some(
-                    codex_core::config::NetworkProxySpec::from_config_and_constraints(
-                        network,
-                        Some(Default::default()),
-                        config.permissions.permission_profile(),
-                    )
-                    .expect("disabled proxy configuration"),
-                );
-            }
-        });
-    let harness = TestCodexHarness::with_builder(builder).await?;
-    let command_dir = harness
-        .test()
-        .config
-        .cwd
-        .join("path with spaces")
-        .join("bin");
-    fs::create_dir_all(&command_dir).await?;
-    let command_path = command_dir.join("snapshot-only-command");
-    codex_utils_cargo_bin::write_executable(&command_path, "#!/bin/sh\nprintf tied-path-command")?;
-
-    run_tool_turn_on_harness(
-        &harness,
-        "warm up the tied PATH shell snapshot",
-        "shell-snapshot-tied-path-warmup",
-        "exec_command",
-        json!({
-            "cmd": "printf warmup",
-            "yield_time_ms": 5_000,
-        }),
-    )
-    .await?;
-    let snapshot_path = wait_for_snapshot(harness.test().home.path()).await?;
-    fs::write(
-        &snapshot_path,
-        format!(
-            "# Snapshot file\nexport -UT PATH path=('{}' /usr/bin /bin)\n",
-            command_dir.display()
-        ),
-    )
-    .await?;
-
-    let end = run_tool_turn_on_harness(
-        &harness,
-        "resolve a command from the tied PATH snapshot",
-        "shell-snapshot-tied-path",
-        "exec_command",
-        json!({
-            "cmd": "snapshot-only-command",
-            "yield_time_ms": 5_000,
-        }),
-    )
-    .await?;
-
-    assert_eq!(
-        end.exit_code, 0,
-        "tied-path command failed: output={:?}",
-        end.aggregated_output
-    );
-    assert_eq!(
-        normalize_newlines(&end.aggregated_output).trim(),
-        "tied-path-command"
     );
 
     Ok(())

@@ -43,18 +43,15 @@ use std::path::PathBuf;
 use thiserror::Error;
 use tokio::task;
 use toml::Value as TomlValue;
+#[cfg(test)]
 use toml_edit::Item as TomlItem;
 
-#[path = "config_manager_service_credential_edits.rs"]
-mod credential_edits;
 #[path = "config_manager_service_model_providers.rs"]
 mod model_providers;
 #[path = "config_manager_service_provider_setup.rs"]
 mod provider_setup;
 #[path = "config_manager_service_provider_write.rs"]
 mod provider_write;
-
-use credential_edits::CredentialProviderEdits;
 
 #[derive(Debug, Error)]
 pub(crate) enum ConfigManagerError {
@@ -356,7 +353,6 @@ impl ConfigManager {
         edits: Vec<(String, JsonValue, MergeStrategy)>,
     ) -> Result<ConfigWriteResponse, ConfigManagerError> {
         let mut user_config = user_layer.config.clone();
-        let mut credential_provider_edits = CredentialProviderEdits::new(&user_config);
         let mut parsed_segments = Vec::new();
         let mut config_edits = Vec::new();
 
@@ -385,29 +381,7 @@ impl ConfigManager {
                     _ => {}
                 }
             }
-            let preserves_network_proxy_settings = value.is_null()
-                && is_structured_feature_path(&segments)
-                && segments
-                    .last()
-                    .is_some_and(|feature| feature == "network_proxy")
-                && {
-                    let has_broker_settings = |config: &TomlValue| {
-                        value_at_path(config, &segments)
-                            .and_then(TomlValue::as_table)
-                            .is_some_and(|feature| {
-                                feature.contains_key("credential_broker")
-                                    || feature.contains_key("credentials")
-                            })
-                    };
-                    has_broker_settings(&user_config)
-                        || !has_broker_settings(&user_layer.config)
-                            && has_broker_settings(&layers.effective_config())
-                };
-            let parsed_value = if preserves_network_proxy_settings {
-                Some(TomlValue::Boolean(false))
-            } else {
-                parse_value(value)?
-            };
+            let parsed_value = parse_value(value)?;
             if matches!(strategy, MergeStrategy::Upsert)
                 && let Some(value) = parsed_value.as_ref()
                 && matches!(segments.as_slice(), [policy, ..] if policy == "shell_environment_policy")
@@ -421,31 +395,20 @@ impl ConfigManager {
                     })?;
             }
 
-            let structured_feature_toggle = preserves_network_proxy_settings
-                || is_structured_feature_path(&segments)
-                    && parsed_value.as_ref().is_some_and(|value| {
-                        value.is_bool()
-                            || matches!(strategy, MergeStrategy::Upsert)
-                                && value.as_table().is_some_and(|table| {
-                                    table.len() == 1 && table.contains_key("enabled")
-                                })
-                    });
-
-            if let Some(edit) = credential_provider_edits.apply(
-                &mut user_config,
-                &segments,
-                parsed_value.as_ref(),
-                strategy,
-            )? {
-                config_edits.push(edit);
-            }
+            let structured_feature_toggle = is_structured_feature_path(&segments)
+                && parsed_value.as_ref().is_some_and(|value| {
+                    value.is_bool()
+                        || matches!(strategy, MergeStrategy::Upsert)
+                            && value.as_table().is_some_and(|table| {
+                                table.len() == 1 && table.contains_key("enabled")
+                            })
+                });
 
             if structured_feature_toggle {
                 segments.push("enabled".to_string());
             }
             parsed_segments.push(segments);
         }
-        config_edits.extend(credential_provider_edits.remapping_edits(&user_config)?);
 
         // hooks/list returns an opaque declaration/content approval value. Split it
         // on persistence so older clients still recognize the declaration approval.
@@ -513,20 +476,12 @@ impl ConfigManager {
                 )
             })?;
         let effective = updated_layers.effective_config();
-        validate_config(&effective)
-            .and_then(|()| {
-                credential_provider_edits.validate_remapping(
-                    &user_layer.config,
-                    &user_config,
-                    &updated_layers,
-                )
-            })
-            .map_err(|err| {
-                ConfigManagerError::write(
-                    ConfigWriteErrorCode::ConfigValidationError,
-                    format!("Invalid configuration: {err}"),
-                )
-            })?;
+        validate_config(&effective).map_err(|err| {
+            ConfigManagerError::write(
+                ConfigWriteErrorCode::ConfigValidationError,
+                format!("Invalid configuration: {err}"),
+            )
+        })?;
 
         if !config_edits.is_empty() {
             ConfigEditsBuilder::for_config_path(provided_path.as_path())
@@ -708,19 +663,6 @@ fn structured_feature_depth(segments: &[String]) -> Option<usize> {
     is_structured_feature_path(&segments[..depth]).then_some(depth)
 }
 
-fn credential_providers_path(segments: &[String]) -> Option<&[String]> {
-    match segments {
-        [features, proxy, credentials, ..]
-            if features == "features"
-                && proxy == "network_proxy"
-                && credentials == "credentials" =>
-        {
-            Some(&segments[..3])
-        }
-        _ => None,
-    }
-}
-
 fn apply_merge(
     root: &mut TomlValue,
     segments: &[String],
@@ -752,8 +694,7 @@ fn apply_merge(
 
     if preserves_structured_feature_config
         || matches!(strategy, MergeStrategy::Upsert)
-            && (credential_providers_path(segments).is_some()
-                || shell_environment_policy_representation_switch(root, segments, value)
+            && (shell_environment_policy_representation_switch(root, segments, value)
                 || (matches!(value_at_path(root, segments), Some(TomlValue::Table(_)))
                     && matches!(value, TomlValue::Table(_))))
     {
@@ -841,6 +782,7 @@ fn clear_path(root: &mut TomlValue, segments: &[String]) -> Result<bool, MergeEr
     Ok(parent.remove(last).is_some())
 }
 
+#[cfg(test)]
 fn toml_value_to_item(value: &TomlValue) -> anyhow::Result<TomlItem> {
     match value {
         TomlValue::Table(table) => {
@@ -855,6 +797,7 @@ fn toml_value_to_item(value: &TomlValue) -> anyhow::Result<TomlItem> {
     }
 }
 
+#[cfg(test)]
 fn toml_value_to_value(value: &TomlValue) -> anyhow::Result<toml_edit::Value> {
     match value {
         TomlValue::String(val) => Ok(toml_edit::Value::from(val.clone())),
@@ -1027,23 +970,6 @@ fn find_effective_layer(
     layers: &ConfigLayerStack,
     segments: &[String],
 ) -> Option<ConfigLayerMetadata> {
-    if credential_providers_path(segments).is_some() {
-        // A provider can be displaced by another provider's environment sources,
-        // even when that layer never writes the edited path itself.
-        let mut merged = TomlValue::Table(Default::default());
-        let mut origin = None;
-        for layer in layers.layers_low_to_high() {
-            let previous = value_at_path(&merged, segments).cloned();
-            merge_toml_values(&mut merged, &layer.config);
-            if value_at_path(&layer.config, segments).is_some()
-                || previous.as_ref() != value_at_path(&merged, segments)
-            {
-                origin = Some(layer.metadata());
-            }
-        }
-        return origin;
-    }
-
     for layer in layers.layers_high_to_low() {
         if value_at_semantic_path(&layer.config, segments).is_some() {
             return Some(layer.metadata());

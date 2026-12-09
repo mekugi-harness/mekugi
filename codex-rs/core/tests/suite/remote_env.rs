@@ -49,7 +49,6 @@ use codex_features::Feature;
 use codex_history::RolloutItem;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
-use codex_network_proxy::NetworkProxyConfig;
 use codex_prompts::SUMMARIZATION_PROMPT;
 use codex_protocol::approvals::GuardianAssessmentStatus;
 use codex_protocol::capabilities::CapabilityRootLocation;

@@ -148,83 +148,21 @@ impl TurnEnvironment {
         &self,
         cwd: &AbsolutePathBuf,
         command: &[String],
-        shell: &shell::Shell,
+        _shell: &shell::Shell,
         config: &Config,
-        sandbox: Option<ShellSnapshotSandbox>,
+        _sandbox: Option<ShellSnapshotSandbox>,
     ) -> Option<Arc<ShellSnapshotFile>> {
-        let credential_broker_enabled = config
-            .permissions
-            .network
-            .as_ref()
-            .is_some_and(|spec| spec.enabled() && spec.credential_broker_enabled());
         let cwd_matches_selection = self.selection.cwd == PathUri::from_abs_path(cwd);
         if !config.features.enabled(Feature::ShellSnapshot)
-            || (!cwd_matches_selection && !credential_broker_enabled)
+            || !cwd_matches_selection
             || command.len() < 3
-            || !matches!(command[1].as_str(), "-lc" | "-c")
-            || (command[1] == "-c" && !credential_broker_enabled)
+            || command[1].as_str() != "-lc"
         {
             return None;
         }
-        if credential_broker_enabled {
-            let sandbox = sandbox?;
-            let use_login_shell = command[1] == "-lc";
-            let shell_snapshot_builder = self.shell_snapshot_builder.as_ref()?;
-            let key = ShellSnapshotCacheKey {
-                cwd: cwd.clone(),
-                shell_path: shell.shell_path.clone(),
-                allow_login_shell: use_login_shell,
-                sandbox: sandbox
-                    .cache_key()
-                    .inspect_err(|err| {
-                        tracing::warn!("Failed to identify shell snapshot sandbox: {err:?}");
-                    })
-                    .ok()?,
-            };
-            if let Some(snapshot) = self
-                .shell_snapshot_cache
-                .lock()
-                .await
-                .get(&key)
-                .filter(|snapshot| {
-                    snapshot.path().as_path().is_file()
-                        && snapshot.is_brokered_for(self.shell_environment_policy())
-                })
-                .cloned()
-            {
-                return Some(snapshot);
-            }
-            // Captures keep this command's cancellation token. Retry once if brokerage
-            // changes during startup, without retrying failed or cancelled captures.
-            for _ in 0..2 {
-                let snapshot = shell_snapshot_builder
-                    .as_ref()
-                    .clone()
-                    .build(
-                        Arc::clone(self.environment()),
-                        PathUri::from_abs_path(cwd),
-                        Some(shell.clone()),
-                        use_login_shell,
-                        self.shell_environment_policy().clone(),
-                        Some(sandbox.clone()),
-                    )
-                    .await?;
-                if !snapshot.is_brokered_for(self.shell_environment_policy()) {
-                    continue;
-                }
-                let mut snapshots = self.shell_snapshot_cache.lock().await;
-                if snapshots.len() >= 32 && !snapshots.contains_key(&key) {
-                    snapshots.clear();
-                }
-                snapshots.insert(key, Arc::clone(&snapshot));
-                return Some(snapshot);
-            }
-            None
-        } else {
-            self.shell_snapshot.peek()?.clone().filter(|snapshot| {
-                &snapshot.shell_environment_policy == self.shell_environment_policy()
-            })
-        }
+        self.shell_snapshot.peek()?.clone().filter(|snapshot| {
+            &snapshot.shell_environment_policy == self.shell_environment_policy()
+        })
     }
 
     pub(crate) fn cwd(&self) -> &PathUri {
@@ -387,7 +325,6 @@ pub struct TurnContext {
     pub(crate) app_server_client_name: Option<String>,
     pub(crate) developer_instructions: Option<String>,
     pub(crate) multi_agent_version: MultiAgentVersion,
-    pub(crate) network: Option<NetworkProxy>,
     // TODO(anp): Reconcile this parallel turn snapshot with TurnEnvironment::sandbox_context
     // so owner-provided environment settings govern the remaining sandbox decisions.
     pub(crate) windows_sandbox_level: WindowsSandboxLevel,
@@ -475,7 +412,6 @@ impl TurnContext {
             app_server_client_name: self.app_server_client_name.clone(),
             developer_instructions: None,
             multi_agent_version: MultiAgentVersion::Disabled,
-            network: self.network.clone(),
             windows_sandbox_level: self.windows_sandbox_level,
             #[allow(deprecated)]
             cwd: self.cwd.clone(),
@@ -908,7 +844,6 @@ impl TurnContext {
             app_server_client_name: self.app_server_client_name.clone(),
             developer_instructions: self.developer_instructions.clone(),
             multi_agent_version: self.multi_agent_version,
-            network: self.network.clone(),
             windows_sandbox_level: self.windows_sandbox_level,
             available_models,
             final_output_json_schema: self.final_output_json_schema.clone(),
@@ -1076,7 +1011,6 @@ impl Session {
         per_turn_config: Config,
         step_settings: Arc<ResolvedStepSettings>,
         models_manager: &SharedModelsManager,
-        network: Option<NetworkProxy>,
         environments: TurnEnvironmentSnapshot,
         cwd: AbsolutePathBuf,
         sub_id: String,
@@ -1125,7 +1059,7 @@ impl Session {
             cwd.clone(),
             &permission_profile,
             windows_sandbox_selection,
-            network.is_some(),
+            false,
             auto_review_enabled,
             model_info,
         ));
@@ -1169,7 +1103,6 @@ impl Session {
             app_server_client_name: session_configuration.app_server_client_name.clone(),
             developer_instructions: session_configuration.developer_instructions.clone(),
             multi_agent_version,
-            network,
             windows_sandbox_level: session_configuration.windows_sandbox_level,
             available_models,
             final_output_json_schema: None,
@@ -1330,10 +1263,6 @@ impl Session {
         } else {
             None
         };
-        let network_permission_profile = primary_turn_environment
-            .map(TurnEnvironment::permission_profile)
-            .cloned()
-            .unwrap_or_else(|| session_configuration.permission_profile());
         let model_info = session_configuration
             .step_settings
             .resolve_model_info(
@@ -1433,16 +1362,6 @@ impl Session {
             per_turn_config,
             step_settings,
             &self.services.models_manager,
-            self.services
-                .network_proxy
-                .load_full()
-                .as_ref()
-                .and_then(|started_proxy| {
-                    Self::managed_network_proxy_active_for_permission_profile(
-                        &network_permission_profile,
-                    )
-                    .then(|| started_proxy.proxy())
-                }),
             turn_environments,
             cwd,
             sub_id,

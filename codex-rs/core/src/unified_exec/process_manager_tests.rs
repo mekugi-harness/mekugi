@@ -5,10 +5,6 @@ use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
 use crate::unified_exec::clamp_yield_time;
 use codex_exec_server::ExecOutputStream;
-use codex_network_proxy::ManagedNetworkSandboxContext;
-use codex_network_proxy::NetworkProxyConfig;
-use codex_network_proxy::RemoteNetworkProxyConfig;
-use codex_network_proxy::RemoteNetworkProxyLaunchConfig;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::sandbox::SandboxOverride;
 use codex_protocol::sandbox::SandboxType;
@@ -493,123 +489,6 @@ async fn output_collection_drains_final_chunk_arriving_before_exit_and_closure()
 
     let (collected, ()) = tokio::join!(collect, produce);
     assert_eq!(collected.to_bytes(), b"final-chunk");
-}
-
-#[tokio::test(start_paused = true)]
-async fn late_network_denial_grace_observes_cancellation_after_exit() -> anyhow::Result<()> {
-    use crate::environment_selection::EnvironmentAttachment;
-    use crate::environment_selection::TurnEnvironmentSnapshot;
-    use crate::environment_selection::TurnEnvironmentState;
-    use crate::guardian::GuardianNetworkAccessTrigger;
-    use crate::tools::network_approval::NetworkApprovalSpec;
-    use crate::tools::network_approval::begin_network_approval;
-    use crate::tools::network_approval::build_blocked_request_observer;
-    use codex_network_proxy::BlockedRequest;
-    use codex_network_proxy::BlockedRequestArgs;
-    use codex_network_proxy::EnvironmentNetworkPolicy;
-    use codex_tools::ToolName;
-
-    let (session, mut turn) = crate::session::tests::make_session_and_context().await;
-    let session = Arc::new(session);
-    Arc::make_mut(&mut turn.config).permissions.network = None;
-    let mut remote = turn
-        .initial_environments
-        .primary()
-        .expect("primary environment")
-        .clone();
-    let remote_id = codex_exec_server::REMOTE_ENVIRONMENT_ID;
-    let (attachment, _guard, _) = EnvironmentAttachment::new(
-        remote_id,
-        Arc::new(codex_exec_server::Environment::create_for_tests(Some(
-            "ws://127.0.0.1:1".into(),
-        ))?),
-    );
-    remote.attachment = attachment;
-    remote.selection.environment_id = remote_id.to_string();
-    remote.config_mut().permission_profile =
-        codex_protocol::models::PermissionProfileSnapshot::legacy(
-            codex_protocol::models::PermissionProfile::workspace_write(),
-        );
-    remote.config_mut().network_policy = Some(EnvironmentNetworkPolicy::from_config(
-        &codex_network_proxy::NetworkProxyConfig {
-            enabled: true,
-            ..Default::default()
-        },
-        /*managed_allowed_domains_only*/ false,
-    ));
-    let environments = TurnEnvironmentSnapshot {
-        environments: vec![TurnEnvironmentState::Ready(remote)],
-    };
-    let remote = environments.primary().expect("remote environment");
-
-    for register_shared_listener in [false, true] {
-        let approval = begin_network_approval(
-            &session,
-            &turn,
-            &environments,
-            /*managed_network_active*/ true,
-            Some(NetworkApprovalSpec {
-                network: None,
-                environment_id: remote_id.to_string(),
-                tool_name: ToolName::plain("exec_command"),
-                command: "pwd".into(),
-                trigger: GuardianNetworkAccessTrigger {
-                    call_id: "exec".into(),
-                    tool_name: "exec_command".into(),
-                    command: vec!["pwd".into()],
-                    cwd: remote.cwd().clone(),
-                    sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
-                    additional_permissions: None,
-                    justification: None,
-                    tty: None,
-                },
-                permission_profile: remote.permission_profile().clone(),
-                network_policy: remote.config().network_policy.clone(),
-            }),
-        )
-        .await
-        .expect("build network proxy")
-        .expect("network approval");
-        let callback = approval
-            .execution_proxy()
-            .remote_policy_decider(/*allow_local_binding*/ true)
-            .expect("remote policy callback");
-        let finish = finish_deferred_network_approval_after_process_exit_for_session(
-            Some(&session),
-            approval.into_deferred(),
-        );
-        tokio::pin!(finish);
-        assert!(futures::poll!(&mut finish).is_pending());
-
-        let observer = register_shared_listener.then(|| {
-            build_blocked_request_observer(Arc::clone(&session.services.network_approval))
-        });
-        drop(callback);
-        if let Some(observer) = observer {
-            // A shared listener started during the command and can report an untagged denial.
-            tokio::time::advance(Duration::from_millis(10)).await;
-            assert!(futures::poll!(&mut finish).is_pending());
-            let blocked = BlockedRequest::new(BlockedRequestArgs {
-                host: "blocked.example".into(),
-                protocol: "http".into(),
-                port: Some(80),
-                reason: "not_allowed".into(),
-                decision: Some("deny".into()),
-                source: Some("decider".into()),
-                client: None,
-                method: None,
-                mode: None,
-            });
-            let expected = crate::network_policy_decision::denied_network_policy_message(&blocked)
-                .expect("blocked request must describe the denied host");
-            observer.on_blocked_request(blocked).await;
-            assert_eq!(finish.await, Err(expected));
-        } else {
-            assert_eq!(futures::poll!(&mut finish), std::task::Poll::Ready(Ok(())));
-        }
-    }
-
-    Ok(())
 }
 
 #[tokio::test]
