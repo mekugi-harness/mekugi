@@ -1,15 +1,11 @@
 //! Resolves the configured MCP OAuth store and pins that concrete source for one client lifecycle.
 //! Retains the originating client for later background storage observations.
 
-use super::telemetry;
 use anyhow::Context;
 use anyhow::Result;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
 use codex_keyring_store::KeyringStore;
-use codex_otel::auth_storage::AuthStorageOriginator;
-use codex_otel::auth_storage::Operation;
-use codex_otel::auth_storage::Store;
 use rmcp::transport::auth::AuthError;
 
 use super::FallbackTokenEntry;
@@ -17,7 +13,6 @@ use super::OAuthKeyringLoadError;
 use super::OAuthStore;
 use super::OAuthStoreLock;
 use super::OAuthStoreLockFailure;
-use super::OAuthStoreWriteOperation;
 use super::StoredOAuthTokens;
 use super::compute_store_key;
 use super::delete_oauth_tokens_from_direct_keyring;
@@ -47,7 +42,6 @@ pub(crate) struct ResolvedOAuthCredentialStore {
     pub(super) backend: Backend,
     pub(super) mode: OAuthCredentialsStoreMode,
     pub(super) kind: AuthKeyringBackendKind,
-    pub(super) originator: AuthStorageOriginator,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +64,6 @@ impl ResolvedOAuthCredentialStore {
             backend: Backend::File,
             mode: OAuthCredentialsStoreMode::File,
             kind: AuthKeyringBackendKind::Direct,
-            originator: AuthStorageOriginator::current(),
         }
     }
 
@@ -79,7 +72,6 @@ impl ResolvedOAuthCredentialStore {
             backend: Backend::Keyring(kind),
             mode: OAuthCredentialsStoreMode::Keyring,
             kind,
-            originator: AuthStorageOriginator::current(),
         }
     }
 
@@ -103,8 +95,8 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         url: &str,
     ) -> Result<Option<StoredOAuthTokens>> {
-        let mut observation = telemetry::resolved(self, Operation::Load);
-        let result = self.originator.sync_scope(|| match self.backend {
+        run_sync(|| {
+            match self.backend {
             Backend::File => load_oauth_tokens_from_file(server_name, url)
                 .context("failed to reread OAuth tokens from resolved file storage"),
             Backend::Keyring(keyring_backend_kind) => load_oauth_tokens_from_keyring(
@@ -117,14 +109,8 @@ impl ResolvedOAuthCredentialStore {
             .context(
                 "failed to reread OAuth tokens from resolved keyring storage; refusing file fallback",
             ),
-        });
-        observation.record_load_attempt(telemetry::store(self), &result);
-        if matches!(self.backend, Backend::Keyring(_))
-            && let Err(error) = &result
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
         }
-        result
+        })
     }
 
     /// Reads the selected authority without waiting for its aggregate-store lock.
@@ -166,8 +152,7 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         tokens: &StoredOAuthTokens,
     ) -> Result<()> {
-        let mut observation = telemetry::resolved(self, Operation::Save);
-        let result = self.originator.sync_scope(|| match self.backend {
+        run_sync(|| match self.backend {
             Backend::File => save_oauth_tokens_to_file(tokens),
             Backend::Keyring(keyring_backend_kind) => save_oauth_tokens_with_keyring(
                 keyring_store,
@@ -175,14 +160,7 @@ impl ResolvedOAuthCredentialStore {
                 server_name,
                 tokens,
             ),
-        });
-        observation.record_save_attempt(telemetry::store(self), &result);
-        if matches!(self.backend, Backend::Keyring(_))
-            && let Err(error) = &result
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
-        }
-        result
+        })
     }
 
     /// Persists a refresh to the pinned authority and records the refresh-persistence milestone.
@@ -196,50 +174,33 @@ impl ResolvedOAuthCredentialStore {
         expected: Option<&StoredOAuthTokens>,
         tokens: &StoredOAuthTokens,
     ) -> Result<()> {
-        let mut observation = telemetry::resolved(self, Operation::RefreshPersist);
-        let result = match self.backend {
-            Backend::File => {
-                let mut save = telemetry::resolved(self, Operation::Save);
-                let result = self.originator.sync_scope(|| {
-                    let _store_lock = OAuthStoreLock::acquire_for_write(
-                        OAuthStore::File,
-                        OAuthStoreWriteOperation::Save,
-                    )?;
-                    let (key, current) =
-                        load_oauth_tokens_from_file_with_lock_held(server_name, &tokens.url)?
-                            .ok_or(AuthError::AuthorizationRequired)?;
-                    if normalized_oauth_credentials(Some(&current))
-                        != normalized_file_oauth_credentials(expected)
-                    {
-                        return Err(AuthError::AuthorizationRequired.into());
-                    }
+        match self.backend {
+            Backend::File => run_sync(|| {
+                let _store_lock = OAuthStoreLock::acquire_for_write(OAuthStore::File)?;
+                let (key, current) =
+                    load_oauth_tokens_from_file_with_lock_held(server_name, &tokens.url)?
+                        .ok_or(AuthError::AuthorizationRequired)?;
+                if normalized_oauth_credentials(Some(&current))
+                    != normalized_file_oauth_credentials(expected)
+                {
+                    return Err(AuthError::AuthorizationRequired.into());
+                }
 
-                    let mut store =
-                        read_fallback_file_unlocked()?.context("OAuth file disappeared")?;
-                    // Keep the same matched row and stored identity, including legacy keys.
-                    let entry = store
-                        .get_mut(&key)
-                        .context("OAuth file entry disappeared")?;
-                    *entry = FallbackTokenEntry {
-                        server_name: current.server_name,
-                        server_url: current.url,
-                        executor_owned: entry.executor_owned,
-                        ..FallbackTokenEntry::from(tokens)
-                    };
-                    write_fallback_file(&store)
-                });
-                save.record_save_attempt(Store::File, &result);
-                result
-            }
+                let mut store = read_fallback_file_unlocked()?.context("OAuth file disappeared")?;
+                // Keep the same matched row and stored identity, including legacy keys.
+                let entry = store
+                    .get_mut(&key)
+                    .context("OAuth file entry disappeared")?;
+                *entry = FallbackTokenEntry {
+                    server_name: current.server_name,
+                    server_url: current.url,
+                    executor_owned: entry.executor_owned,
+                    ..FallbackTokenEntry::from(tokens)
+                };
+                write_fallback_file(&store)
+            }),
             Backend::Keyring(_) => self.save(keyring_store, server_name, tokens),
-        };
-        observation.record_save_attempt(telemetry::store(self), &result);
-        if matches!(self.backend, Backend::Keyring(_))
-            && let Err(error) = &result
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
         }
-        result
     }
 
     /// Retires a rejected refresh token only while its durable snapshot still matches.
@@ -254,16 +215,12 @@ impl ResolvedOAuthCredentialStore {
         url: &str,
         expected: &StoredOAuthTokens,
     ) -> Result<()> {
-        let mut observation = telemetry::resolved(self, Operation::Load);
         let mut store_lock = None;
         let mut file_key = None;
-        let current = self.originator.sync_scope(|| -> Result<_> {
+        let current = run_sync(|| -> Result<_> {
             match self.backend {
                 Backend::File => {
-                    store_lock = Some(OAuthStoreLock::acquire_for_write(
-                        OAuthStore::File,
-                        OAuthStoreWriteOperation::RetireRefreshToken,
-                    )?);
+                    store_lock = Some(OAuthStoreLock::acquire_for_write(OAuthStore::File)?);
                     Ok(
                         load_oauth_tokens_from_file_with_lock_held(server_name, url)?.map(
                             |(key, tokens)| {
@@ -274,10 +231,8 @@ impl ResolvedOAuthCredentialStore {
                     )
                 }
                 Backend::Keyring(AuthKeyringBackendKind::Secrets) => {
-                    let guard = store_lock.insert(OAuthStoreLock::acquire_for_write(
-                        OAuthStore::Secrets,
-                        OAuthStoreWriteOperation::RetireRefreshToken,
-                    )?);
+                    let guard =
+                        store_lock.insert(OAuthStoreLock::acquire_for_write(OAuthStore::Secrets)?);
                     load_oauth_tokens_from_secrets_keyring(keyring_store, server_name, url, guard)
                         .map_err(anyhow::Error::from)
                 }
@@ -289,15 +244,7 @@ impl ResolvedOAuthCredentialStore {
                 )
                 .map_err(anyhow::Error::from),
             }
-        });
-        observation.record_load_attempt(telemetry::store(self), &current);
-        if matches!(self.backend, Backend::Keyring(_))
-            && let Err(error) = &current
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
-        }
-        drop(observation);
-        let current = current?;
+        })?;
         if normalized_oauth_credentials(current.as_ref())
             != normalized_oauth_credentials(Some(expected))
         {
@@ -305,8 +252,7 @@ impl ResolvedOAuthCredentialStore {
         }
         let mut retired = expected.clone();
         retired.token_response.0.set_refresh_token(None);
-        let mut observation = telemetry::resolved(self, Operation::Save);
-        let result = match self.backend {
+        match self.backend {
             Backend::File => {
                 let mut store = read_fallback_file_unlocked()?.context("OAuth file disappeared")?;
                 // Reuse the key we compared: another binary may compute a different key.
@@ -330,14 +276,7 @@ impl ResolvedOAuthCredentialStore {
             Backend::Keyring(AuthKeyringBackendKind::Direct) => {
                 save_oauth_tokens_to_direct_keyring(keyring_store, server_name, &retired)
             }
-        };
-        observation.record_save_attempt(telemetry::store(self), &result);
-        if matches!(self.backend, Backend::Keyring(_))
-            && let Err(error) = &result
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
         }
-        result
     }
 
     /// Deletes credentials only from this already-resolved authority.
@@ -347,8 +286,7 @@ impl ResolvedOAuthCredentialStore {
         server_name: &str,
         url: &str,
     ) -> Result<bool> {
-        let mut observation = telemetry::resolved(self, Operation::Delete);
-        let result = self.originator.sync_scope(|| match self.backend {
+        run_sync(|| match self.backend {
             Backend::File => compute_store_key(server_name, url)
                 .and_then(|key| delete_oauth_tokens_from_file(server_name, url, &key)),
             Backend::Keyring(AuthKeyringBackendKind::Direct) => {
@@ -357,14 +295,7 @@ impl ResolvedOAuthCredentialStore {
             Backend::Keyring(AuthKeyringBackendKind::Secrets) => {
                 delete_oauth_tokens_from_secrets_keyring(keyring_store, server_name, url)
             }
-        });
-        observation.record_delete_attempt(telemetry::store(self), &result);
-        if matches!(self.backend, Backend::Keyring(_))
-            && let Err(error) = &result
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
-        }
-        result
+        })
     }
 }
 
@@ -381,7 +312,6 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<Option<ResolvedOAuthTokens>> {
-    let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Load);
     match store_mode {
         OAuthCredentialsStoreMode::Auto => {
             // Auto remains keyring-first at lifecycle startup. The returned source is then pinned
@@ -397,7 +327,6 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
                 server_name,
                 url,
             );
-            observation.record_load_attempt(telemetry::keyring(keyring_backend_kind), &result);
             match result {
                 Ok(Some(tokens)) => Ok(Some(ResolvedOAuthTokens {
                     tokens,
@@ -406,7 +335,6 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
                 })),
                 Ok(None) => {
                     let result = load_oauth_tokens_from_file(server_name, url);
-                    observation.record_load_attempt(Store::File, &result);
                     Ok(result?.map(|tokens| ResolvedOAuthTokens {
                         tokens,
                         store: ResolvedOAuthCredentialStore::file()
@@ -416,14 +344,9 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
                 // Auto may fall back when the keyring backend is unavailable, but a Secrets
                 // aggregate-lock failure means authority may be changing. Consulting File in
                 // that state could replay credentials hidden behind a newer Secrets entry.
-                Err(OAuthKeyringLoadError::StoreLock(error)) => {
-                    telemetry::record_secure_error(&mut observation, &error);
-                    Err(error.into())
-                }
+                Err(OAuthKeyringLoadError::StoreLock(error)) => Err(error.into()),
                 Err(error) => {
-                    telemetry::record_secure_error(&mut observation, &error);
                     let result = load_oauth_tokens_from_file(server_name, url);
-                    observation.record_load_attempt(Store::File, &result);
                     Ok(result
                         .with_context(|| {
                             format!("failed to read OAuth tokens from keyring: {error}")
@@ -438,7 +361,6 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
         }
         OAuthCredentialsStoreMode::File => {
             let result = load_oauth_tokens_from_file(server_name, url);
-            observation.record_load_attempt(Store::File, &result);
             Ok(result?.map(|tokens| ResolvedOAuthTokens {
                 tokens,
                 store: ResolvedOAuthCredentialStore::file()
@@ -452,10 +374,6 @@ pub(crate) fn resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone + '
                 server_name,
                 url,
             );
-            observation.record_load_attempt(telemetry::keyring(keyring_backend_kind), &result);
-            if let Err(error) = &result {
-                telemetry::record_secure_error(&mut observation, error);
-            }
             Ok(result
                 .map_err(anyhow::Error::from)
                 .context("failed to read OAuth tokens from keyring")?
@@ -475,15 +393,8 @@ pub(crate) fn try_resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone
     store_mode: OAuthCredentialsStoreMode,
     keyring_backend_kind: AuthKeyringBackendKind,
 ) -> Result<Option<ResolvedOAuthTokens>> {
-    let mut observation = telemetry::policy(store_mode, keyring_backend_kind, Operation::Load);
-    let mut load = |store: ResolvedOAuthCredentialStore| {
+    let load = |store: ResolvedOAuthCredentialStore| {
         let result = store.try_load(keyring_store, server_name, url);
-        observation.record_load_attempt(telemetry::store(store), &result);
-        if matches!(store.backend, Backend::Keyring(_))
-            && let Err(error) = &result
-        {
-            telemetry::record_secure_error(&mut observation, error.as_ref());
-        }
         result.map(|tokens| tokens.map(|tokens| ResolvedOAuthTokens { tokens, store }))
     };
     let keyring = ResolvedOAuthCredentialStore::keyring(keyring_backend_kind)
@@ -505,4 +416,8 @@ pub(crate) fn try_resolve_oauth_tokens_from_store_policy<K: KeyringStore + Clone
             .with_context(|| format!("failed to read OAuth tokens from keyring: {error}")),
         },
     }
+}
+
+fn run_sync<T>(f: impl FnOnce() -> T) -> T {
+    f()
 }

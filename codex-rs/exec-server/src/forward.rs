@@ -17,14 +17,12 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use crate::ExecServerError;
-use crate::ExecServerTelemetry;
 use crate::client_api::DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT;
 use crate::noise_relay::message_framing::MAX_NOISE_JSONRPC_MESSAGE_LEN;
 use crate::noise_relay::message_framing::frame_message;
 use crate::noise_relay::stream_handler::NoiseOutboundMessage;
 use crate::noise_relay::stream_handler::NoiseStreamConnection;
 use crate::noise_relay::stream_handler::NoiseStreamHandler;
-use crate::telemetry::ConnectionTransport;
 
 // Existing exec-server listeners accept 64 MiB messages but only 16 MiB frames.
 const WEBSOCKET_FRAGMENT_LEN: usize = 8 * 1024 * 1024;
@@ -55,14 +53,12 @@ where
 pub(crate) struct Forwarder {
     websocket_url: String,
     connector: WebSocketConnector,
-    telemetry: ExecServerTelemetry,
 }
 
 impl Forwarder {
     pub(crate) fn new(
         websocket_url: String,
         http_client_factory: &HttpClientFactory,
-        telemetry: ExecServerTelemetry,
     ) -> Result<Self, ExecServerError> {
         let url = url::Url::parse(&websocket_url)
             .map_err(|error| ExecServerError::WebSocketConfiguration(error.to_string()))?;
@@ -77,15 +73,11 @@ impl Forwarder {
         Ok(Self {
             websocket_url,
             connector,
-            telemetry,
         })
     }
 
     pub(crate) async fn run_connection(self, mut remote: NoiseStreamConnection<Bytes, Bytes>) {
         let mut writer_task = AbortOnDropHandle::new(remote.writer_task);
-        let _metrics = self
-            .telemetry
-            .connection_started(ConnectionTransport::Relay);
         let connect = async {
             let request = self.websocket_url.as_str().into_client_request()?;
             self.connector

@@ -66,7 +66,6 @@ use crate::tools::parallel::ToolCallRuntime;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::router::ToolSuggestCandidates;
 use crate::tools::router::ToolSuggestPresentation;
-use crate::tools::router::record_registration_metrics;
 use crate::tools::spec_plan::build_tool_router;
 use crate::util::error_or_panic;
 use codex_async_utils::OrCancelExt;
@@ -385,17 +384,6 @@ pub(crate) async fn run_turn(
     .await?
     {
         return Ok(None);
-    }
-
-    // Guardian can replace its submitted prompt with response items during finalization.
-    // Those skip UserInput telemetry above, so emit the saved prompt after acceptance.
-    if crate::guardian::is_basic_session_source(&turn_context.session_source)
-        && !user_input.is_empty()
-        && input
-            .iter()
-            .all(|item| matches!(item, TurnInput::ResponseItem(_)))
-    {
-        turn_context.session_telemetry.user_prompt(&user_input);
     }
 
     // Only speculate after hooks accept the turn, using its finalized tools and permissions.
@@ -1050,7 +1038,7 @@ pub(crate) async fn record_delivered_additional_context(
     model_info: &ModelInfo,
     context: &SubmittedAdditionalContext,
 ) {
-    let items = merge_submitted_context(sess, turn_context, context).await;
+    let items = merge_submitted_context(sess, context).await;
     if !items.is_empty() {
         sess.record_annotated_conversation_items(turn_context, model_info, items)
             .await;
@@ -1059,13 +1047,11 @@ pub(crate) async fn record_delivered_additional_context(
 
 pub(crate) async fn merge_submitted_context(
     sess: &Session,
-    turn_context: &TurnContext,
     context: &SubmittedAdditionalContext,
 ) -> Vec<ResponseItemEnvelope> {
     let items = sess.state.lock().await.additional_context.merge(
         context.0.clone(),
         sess.additional_context_format(),
-        &turn_context.session_telemetry,
         &sess.context_ids,
     );
     items
@@ -1406,15 +1392,12 @@ async fn build_extension_turn_input_items(
         user_input,
         environments,
     };
-    let extension_metrics =
-        super::extension_metrics::from_session_telemetry(turn_context.session_telemetry.clone());
-
     let mut items = Vec::new();
     for contributor in contributors {
         let contributed_fragments = contributor
             .contribute(
                 input.clone(),
-                Some(Arc::clone(&extension_metrics)),
+                None,
                 &sess.services.session_extension_data,
                 &sess.services.thread_extension_data,
                 turn_context.extension_data.as_ref(),
@@ -1685,11 +1668,6 @@ async fn run_sampling_request(
     let incremental_tools = sess
         .current_window_uses_incremental_tools(&step_context)
         .await;
-    record_registration_metrics(
-        &step_context.tool_router,
-        &step_context.session_telemetry,
-        incremental_tools,
-    );
     let mut retry_state = ResponsesStreamRetryState::default();
     let mut initial_input = Some(input);
     let mut notify_messages = Vec::new();
@@ -2002,9 +1980,7 @@ impl AssistantMessageStreamParsers {
     }
 
     fn parser_mut(&mut self, item_id: &str) -> &mut AssistantTextStreamParser {
-        self.parsers_by_item
-            .entry(item_id.to_string())
-            .or_insert_with(AssistantTextStreamParser::new)
+        self.parsers_by_item.entry(item_id.to_string()).or_default()
     }
 
     pub(super) fn seed_item_text(&mut self, item_id: &str, text: &str) -> ParsedAssistantTextDelta {
@@ -2353,7 +2329,6 @@ async fn try_run_sampling_request(
             .open_model_response(
                 &prompt,
                 &step_context.settings.model_info,
-                &step_context.session_telemetry,
                 SamplingOptions {
                     reasoning_effort: effort.clone(),
                     reasoning_summary: step_context.settings.reasoning_summary,
@@ -2581,13 +2556,8 @@ async fn try_run_sampling_request(
             Ok(event) => event,
             Err(err) => {
                 if let CodexErrorDetails::ResponseIncomplete(incomplete) = err.details() {
-                    sess.record_incomplete_response_usage(
-                        &turn_context,
-                        &step_context.settings,
-                        incomplete,
-                        hook_output,
-                    )
-                    .await;
+                    sess.record_incomplete_response_usage(&turn_context, incomplete, hook_output)
+                        .await;
                     should_emit_token_count |= incomplete.token_usage.is_some();
                 }
                 if *draining_for_mailbox
@@ -2615,10 +2585,6 @@ async fn try_run_sampling_request(
         let Some(event) = resampling.filter(event, &step_context.tool_router) else {
             continue;
         };
-        step_context
-            .session_telemetry
-            .record_responses(&handle_responses, &event);
-
         match event {
             ResponseEvent::Created { response_id } => {
                 answer_moderation = None;
@@ -2973,7 +2939,6 @@ async fn try_run_sampling_request(
                 let budget_result = sess
                     .record_token_usage_info(
                         &turn_context,
-                        &step_context.settings,
                         crate::client_common::SamplingUsage {
                             provider: token_usage,
                             charge: hook_output,

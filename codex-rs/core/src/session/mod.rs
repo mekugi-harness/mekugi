@@ -84,7 +84,6 @@ use codex_hooks::Hooks;
 use codex_hooks::HooksConfig;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::auth_env_telemetry::collect_auth_env_telemetry;
 use codex_mcp::McpResourceClient;
 use codex_mcp::McpRuntime;
 use codex_mcp::McpRuntimeContext;
@@ -92,10 +91,6 @@ use codex_mcp::McpRuntimeInput;
 use codex_models_manager::manager::ModelsManager;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_models_manager::manager::SharedModelsManager;
-use codex_otel::auth_storage::AuthStorageOriginator;
-use codex_otel::current_span_trace_id;
-use codex_otel::current_span_w3c_trace_context;
-use codex_otel::set_parent_from_w3c_trace_context;
 use codex_prompts::ResolvedModelMessages;
 use codex_prompts::render_model_instructions;
 use codex_protocol::ResponseUsageMetadata;
@@ -171,7 +166,6 @@ use codex_rollout_trace::CompactionTraceContext;
 use codex_rollout_trace::ThreadStartedTraceMetadata;
 use codex_rollout_trace::ThreadTraceContext;
 use codex_shell_command::parse_command::parse_command;
-use codex_terminal_detection::user_agent;
 use codex_thread_store::CreateThreadParams;
 use codex_thread_store::InheritedHistoryVisibility;
 use codex_thread_store::LiveThread;
@@ -241,7 +235,6 @@ mod environment;
 mod executor_discovery;
 pub(crate) use executor_discovery::ExecutorDiscovery;
 mod extension_interruption;
-pub(crate) mod extension_metrics;
 mod guardian_checkpoint;
 mod handlers;
 pub(crate) use handlers::inter_agent_communication;
@@ -295,7 +288,6 @@ pub(crate) use self::input_queue::TurnInput;
 pub(crate) use self::input_queue::TurnInputQueue;
 pub(crate) use self::input_queue::UserInputMetadata;
 use self::review::spawn_review_thread;
-use self::session::AppServerClientMetadata;
 use self::session::Session;
 use self::session::SessionConfiguration;
 use self::session::SessionSettingsCommit;
@@ -344,7 +336,6 @@ use crate::unified_exec::UnifiedExecProcessManager;
 use crate::windows_sandbox::WindowsSandboxLevelExt;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_core_plugins::PluginsManager;
-use codex_git_utils::get_git_repo_root;
 use codex_history::CodexHarnessMetadata;
 use codex_history::CompactedItem;
 use codex_history::CompactionResumeMetadata;
@@ -354,9 +345,6 @@ pub(crate) use codex_history::PreviousTurnSettings;
 use codex_history::ResponseItemEnvelope;
 use codex_mcp::McpConfig;
 use codex_mcp::effective_mcp_servers;
-use codex_otel::SessionTelemetry;
-use codex_otel::THREAD_STARTED_METRIC;
-use codex_otel::TelemetryAuthMode;
 use codex_protocol::ContextWindowId;
 use codex_protocol::ResponseItemId;
 use codex_protocol::approvals::ExecApprovalKind;
@@ -402,7 +390,6 @@ use codex_protocol::turn_input::TurnInputSubmission;
 use codex_protocol::turn_input::TurnStartOptions;
 use codex_protocol::user_input::UserInput;
 use codex_skills_extension::HostSkillsService;
-use codex_tools::ToolName;
 use codex_user_input::LocalImagePreparation;
 use codex_user_input::ResolvedUserInput;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -530,7 +517,6 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) originator: String,
     pub(crate) agent_control: AgentControlInit,
     pub(crate) dynamic_tools: Vec<DynamicToolSpec>,
-    pub(crate) metrics_service_name: Option<String>,
     pub(crate) inherited_exec_policy: Option<Arc<ExecPolicyManager>>,
     pub(crate) inherited_environments: Option<TurnEnvironmentSnapshot>,
     /// Parent rollout trace used only to derive fresh spawned child traces.
@@ -671,23 +657,9 @@ impl Session {
     ) -> BoxFuture<'static, CodexResult<(Arc<Self>, SessionIo)>> {
         let tree_shutdown = args.agent_control.runtime().shutdown.clone();
         Box::pin(async move {
-            let parent_trace = match args.parent_trace {
-                Some(trace) => {
-                    if codex_otel::context_from_w3c_trace_context(&trace).is_some() {
-                        Some(trace)
-                    } else {
-                        warn!("ignoring invalid thread spawn trace carrier");
-                        None
-                    }
-                }
-                None => None,
-            };
             let thread_spawn_span = info_span!("thread_spawn", otel.name = "thread_spawn");
-            if let Some(trace) = parent_trace.as_ref() {
-                let _ = set_parent_from_w3c_trace_context(&thread_spawn_span, trace);
-            }
             let spawn = Self::spawn_internal(SessionSpawnArgs {
-                parent_trace,
+                parent_trace: None,
                 ..args
             })
             .instrument(thread_spawn_span);
@@ -744,7 +716,6 @@ impl Session {
             originator,
             agent_control,
             dynamic_tools,
-            metrics_service_name,
             user_shell_override,
             inherited_exec_policy,
             inherited_environments,
@@ -995,7 +966,6 @@ impl Session {
             &config.features,
             &model_info,
         );
-        let storage_originator = AuthStorageOriginator::from_client_name(&originator);
         let root_capabilities_restricted = session_source.is_non_root_agent()
             || thread_extension_init
                 .get::<RestrictRootCapabilities>()
@@ -1057,7 +1027,6 @@ impl Session {
             disabled_plugin_ids,
             guardian_retention: config.guardian_retention_policy(),
             original_config_do_not_use: Arc::clone(&config),
-            metrics_service_name,
             app_server_client_name: None,
             app_server_client_version: None,
             trusted_guardian_reviewer,
@@ -1145,14 +1114,14 @@ impl Session {
             .as_ref()
             .and_then(|startup| startup.session_teardown(thread_id));
         let session_for_loop = Arc::clone(&session);
-        let session_loop_handle = tokio::spawn(Box::pin(storage_originator.scope(async move {
+        let session_loop_handle = tokio::spawn(Box::pin(async move {
             submission_loop(session_for_loop, configured_config, rx_sub)
                 .instrument(info_span!("session_loop", thread_id = %thread_id))
                 .await;
             if let Some(tree_teardown) = tree_teardown {
                 tree_teardown.complete();
             }
-        })));
+        }));
         let io = SessionIo {
             tx_sub,
             rx_event,
@@ -1214,10 +1183,7 @@ impl SessionIo {
     }
 
     /// Use sparingly: prefer `submit()` so submission IDs are generated consistently.
-    pub(crate) async fn submit_with_id(&self, mut sub: Box<Submission>) -> CodexResult<()> {
-        if sub.trace.is_none() {
-            sub.trace = current_span_w3c_trace_context();
-        }
+    pub(crate) async fn submit_with_id(&self, sub: Box<Submission>) -> CodexResult<()> {
         self.tx_sub
             .send(sub)
             .await
@@ -1464,17 +1430,6 @@ async fn thread_title_from_thread_store(
 }
 
 impl Session {
-    pub(crate) async fn app_server_client_metadata(&self) -> AppServerClientMetadata {
-        let state = self.state.lock().await;
-        AppServerClientMetadata {
-            client_name: state.session_configuration.app_server_client_name.clone(),
-            client_version: state
-                .session_configuration
-                .app_server_client_version
-                .clone(),
-        }
-    }
-
     #[cfg(test)]
     pub(crate) async fn codex_home(&self) -> AbsolutePathBuf {
         let state = self.state.lock().await;
@@ -2642,7 +2597,6 @@ impl Session {
 
     /// Persist the event to rollout and send it to clients.
     pub(crate) async fn send_event(&self, turn_context: &TurnContext, mut msg: EventMsg) {
-        crate::agent::turn_metrics::record_terminal_event(turn_context, &msg);
         if let Some((item_id, started_at_ms)) = msg.command_approval_start() {
             // The client can see the command before execution. Keep its first start
             // for the canonical lifecycle events that will be saved in history.
@@ -3524,7 +3478,6 @@ impl Session {
                 review_context: crate::guardian::GuardianReviewContext::from(step_context),
                 cancellation_token: Some(cancellation_token.clone()),
                 call_id: call_id.clone(),
-                tool_name: ToolName::plain("request_permissions"),
                 strict_auto_review: false,
                 approval_reason: None,
                 retry_reason: None,
@@ -4429,7 +4382,6 @@ impl Session {
         }
         let dynamic_tools = self.dynamic_tools().await;
         let token_budget = turn_context.configured_token_budget.clone();
-        let session_telemetry = settings.telemetry(&turn_context.session_telemetry);
         let environments = environments.or_cancel(cancellation_token).await?;
         let inherited_environments = inherited_environments.unwrap_or_else(|| environments.clone());
         // Keep both preparation futures off caller stacks while they are live together.
@@ -4477,9 +4429,6 @@ impl Session {
             }
             let extension_data =
                 codex_extension_api::ExtensionData::new(turn_context.sub_id.clone());
-            extension_data.insert(extension_metrics::from_session_telemetry(
-                session_telemetry.clone(),
-            ));
             extension_data.insert_arc(Arc::clone(&settings.model_info.model));
             // Standalone and hosted search must use the same turn-scoped permission mode.
             extension_data.insert(turn_context.config.web_search_mode.value());
@@ -4677,7 +4626,6 @@ impl Session {
             realtime: self.conversation.snapshot().await,
             settings,
             token_budget,
-            session_telemetry,
             turn: turn_context,
             extension_data: Arc::new(extension_data),
             environments,
@@ -5707,7 +5655,6 @@ impl Session {
     pub(crate) async fn record_incomplete_response_usage(
         &self,
         turn_context: &TurnContext,
-        settings: &ResolvedStepSettings,
         incomplete: &ResponseIncompleteError,
         charge: crate::client_common::SamplingCharge,
     ) {
@@ -5723,7 +5670,6 @@ impl Session {
         let _ = self
             .record_token_usage_info(
                 turn_context,
-                settings,
                 crate::client_common::SamplingUsage {
                     provider: incomplete.token_usage.clone(),
                     charge,
@@ -5742,7 +5688,6 @@ impl Session {
         let result = self
             .record_token_usage_info(
                 turn_context,
-                &turn_context.initial_settings,
                 usage,
                 TokenUsageContext::Sampling {
                     includes_reasoning,
@@ -5797,12 +5742,9 @@ impl Session {
         let metadata = Self::title_request_metadata(self.installation_id.clone(), request_id);
         let (name, response_id, token_usage, usage_metadata) = tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            self.services.model_client.sample_title(
-                prompt,
-                &model,
-                &self.services.session_telemetry,
-                &metadata,
-            ),
+            self.services
+                .model_client
+                .sample_title(prompt, &model, &metadata),
         )
         .await
         .ok()??;
@@ -5911,64 +5853,49 @@ impl Session {
     pub(crate) async fn record_token_usage_info(
         &self,
         turn_context: &TurnContext,
-        settings: &ResolvedStepSettings,
         usage: crate::client_common::SamplingUsage,
         context: TokenUsageContext,
     ) -> CodexResult<()> {
         let token_info = if let Some(token_usage) = usage.provider.as_ref() {
-            let token_info = {
-                let mut state = self.state.lock().await;
-                match context {
-                    TokenUsageContext::Sampling {
+            let mut state = self.state.lock().await;
+            match context {
+                TokenUsageContext::Sampling {
+                    includes_reasoning,
+                    input_item_count,
+                } => {
+                    state.update_token_info_from_usage(
+                        token_usage,
+                        turn_context.model_context_window(),
                         includes_reasoning,
                         input_item_count,
-                    } => {
-                        state.update_token_info_from_usage(
-                            token_usage,
-                            turn_context.model_context_window(),
-                            includes_reasoning,
-                            input_item_count,
-                        );
-                        if matches!(
-                            turn_context.config.model_auto_compact_token_limit_scope,
-                            AutoCompactTokenLimitScope::BodyAfterPrefix
-                        ) {
-                            state.ensure_auto_compact_window_server_prefill_from_usage(token_usage);
-                        }
-                        state.token_info()
+                    );
+                    if matches!(
+                        turn_context.config.model_auto_compact_token_limit_scope,
+                        AutoCompactTokenLimitScope::BodyAfterPrefix
+                    ) {
+                        state.ensure_auto_compact_window_server_prefill_from_usage(token_usage);
                     }
-                    TokenUsageContext::SpendingOnly => {
-                        let mut info = state.token_info().unwrap_or(TokenUsageInfo {
-                            total_token_usage: TokenUsage::default(),
-                            last_usage_includes_reasoning: None,
-                            last_token_usage: TokenUsage::default(),
-                            model_context_window: turn_context.model_context_window(),
-                        });
-                        info.total_token_usage.add_assign(token_usage);
-                        state.set_token_info(Some(info.clone()));
-
-                        // Contributors receive the reported usage; stored context stays unchanged.
-                        info.last_token_usage = token_usage.clone();
-                        info.last_usage_includes_reasoning = None;
-                        info.model_context_window = turn_context
-                            .model_context_window()
-                            .or(info.model_context_window);
-                        Some(info)
-                    }
+                    state.token_info()
                 }
-            };
-            let turn_state = self
-                .input_queue
-                .turn_state_for_sub_id(&self.active_turn, &turn_context.sub_id)
-                .await;
-            if let Some(turn_state) = turn_state {
-                turn_state.lock().await.token_usage_by_model.record(
-                    settings.selected_model(),
-                    settings.telemetry(&turn_context.session_telemetry),
-                    token_usage,
-                );
+                TokenUsageContext::SpendingOnly => {
+                    let mut info = state.token_info().unwrap_or(TokenUsageInfo {
+                        total_token_usage: TokenUsage::default(),
+                        last_usage_includes_reasoning: None,
+                        last_token_usage: TokenUsage::default(),
+                        model_context_window: turn_context.model_context_window(),
+                    });
+                    info.total_token_usage.add_assign(token_usage);
+                    state.set_token_info(Some(info.clone()));
+
+                    // Contributors receive the reported usage; stored context stays unchanged.
+                    info.last_token_usage = token_usage.clone();
+                    info.last_usage_includes_reasoning = None;
+                    info.model_context_window = turn_context
+                        .model_context_window()
+                        .or(info.model_context_window);
+                    Some(info)
+                }
             }
-            token_info
         } else {
             None
         };
@@ -6121,8 +6048,6 @@ impl Session {
             .map(ResolvedUserInput::to_user_input)
             .collect::<Vec<_>>();
         let mut user_message_item = UserMessageItem::new(&display_input);
-        // Emit full prompt telemetry only for inputs selected for recording.
-        turn_context.session_telemetry.user_prompt(&display_input);
         let (mut response_item, user_image_content_indices) =
             Self::response_item_from_user_input_with_image_positions(input);
         if let Some(uuid) = metadata.response_item_uuid {
@@ -6204,17 +6129,6 @@ impl Session {
             additional_details: Some(additional_details),
         });
         self.send_event(turn_context, event).await;
-    }
-
-    pub(crate) async fn record_memory_citation_for_turn(&self, sub_id: &str) {
-        let turn_state = self
-            .input_queue
-            .turn_state_for_sub_id(&self.active_turn, sub_id)
-            .await;
-        let Some(turn_state) = turn_state else {
-            return;
-        };
-        turn_state.lock().await.has_memory_citation = true;
     }
 
     pub(crate) fn hooks(&self) -> Arc<Hooks> {

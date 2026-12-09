@@ -5,7 +5,6 @@ pub(crate) use executor::prepare_executor_hook_sources;
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::responses_metadata::CompactionTrigger;
 use codex_hooks::InterruptRequest;
@@ -23,10 +22,6 @@ use codex_hooks::StopOutcome;
 use codex_hooks::SubagentHookContext;
 use codex_hooks::UserPromptSubmitOutcome;
 use codex_hooks::UserPromptSubmitRequest;
-use codex_hooks::hook_execution_mode_label;
-use codex_hooks::hook_handler_type_label;
-use codex_otel::HOOK_RUN_DURATION_METRIC;
-use codex_otel::HOOK_RUN_METRIC;
 use codex_protocol::items::FunctionCallOutputItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
@@ -36,13 +31,11 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookCompletedEvent;
-use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookExecutionMode;
 use codex_protocol::protocol::HookHandlerType;
 use codex_protocol::protocol::HookOutputEntryKind;
 use codex_protocol::protocol::HookRunStatus;
 use codex_protocol::protocol::HookRunSummary;
-use codex_protocol::protocol::HookSource;
 use codex_protocol::protocol::HookStartedEvent;
 use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::SessionSource;
@@ -964,77 +957,11 @@ pub(crate) async fn emit_hook_completed_events(
     }
 
     for completed in completed_events {
-        emit_hook_completed_metrics(turn_context, &completed);
         if should_emit_hook_notification(&completed.run) {
             sess.send_event(turn_context, EventMsg::HookCompleted(completed))
                 .await;
         }
     }
-}
-
-fn emit_hook_completed_metrics(turn_context: &TurnContext, completed: &HookCompletedEvent) {
-    let tags = hook_run_metric_tags(&completed.run);
-    turn_context
-        .session_telemetry
-        .counter(HOOK_RUN_METRIC, /*inc*/ 1, &tags);
-    if let Some(duration_ms) = completed.run.duration_ms
-        && let Ok(duration_ms) = u64::try_from(duration_ms)
-    {
-        turn_context.session_telemetry.record_duration(
-            HOOK_RUN_DURATION_METRIC,
-            Duration::from_millis(duration_ms),
-            &tags,
-        );
-    }
-}
-
-fn hook_run_metric_tags(run: &HookRunSummary) -> [(&'static str, &'static str); 5] {
-    let hook_name = match run.event_name {
-        HookEventName::PreToolUse => "PreToolUse",
-        HookEventName::PermissionRequest => "PermissionRequest",
-        HookEventName::PostToolUse => "PostToolUse",
-        HookEventName::PreCompact => "PreCompact",
-        HookEventName::PostCompact => "PostCompact",
-        HookEventName::PreModelRequest => "PreModelRequest",
-        HookEventName::PostModelRequest => "PostModelRequest",
-        HookEventName::SessionStart => "SessionStart",
-        HookEventName::SessionEnd => "SessionEnd",
-        HookEventName::UserPromptSubmit => "UserPromptSubmit",
-        HookEventName::SubagentStart => "SubagentStart",
-        HookEventName::SubagentStop => "SubagentStop",
-        HookEventName::Stop => "Stop",
-        HookEventName::Interrupt => "Interrupt",
-    };
-    let hook_source = match run.source {
-        HookSource::System => "system",
-        HookSource::User => "user",
-        HookSource::Project => "project",
-        HookSource::Mdm => "mdm",
-        HookSource::SessionFlags => "session_flags",
-        HookSource::Plugin => "plugin",
-        HookSource::CloudRequirements => "cloud_requirements",
-        HookSource::CloudManagedConfig => "cloud_managed_config",
-        HookSource::LegacyManagedConfigFile => "legacy_managed_config_file",
-        HookSource::LegacyManagedConfigMdm => "legacy_managed_config_mdm",
-        HookSource::Unknown => "unknown",
-    };
-    let status = match run.status {
-        HookRunStatus::Running => "running",
-        HookRunStatus::Completed => "completed",
-        HookRunStatus::Failed => "failed",
-        HookRunStatus::Blocked => "blocked",
-        HookRunStatus::Stopped => "stopped",
-    };
-    [
-        ("hook_name", hook_name),
-        ("source", hook_source),
-        ("status", status),
-        ("handler_type", hook_handler_type_label(run.handler_type)),
-        (
-            "execution_mode",
-            hook_execution_mode_label(run.execution_mode),
-        ),
-    ]
 }
 
 fn hook_permission_mode(approval_policy: AskForApproval) -> String {
@@ -1128,7 +1055,6 @@ mod tests {
     use super::additional_context_messages;
     use super::emit_hook_completed_events;
     use super::emit_hook_started_events;
-    use super::hook_run_metric_tags;
     use crate::session::tests::make_session_and_context;
     use crate::session::tests::make_session_and_context_with_rx;
     use codex_protocol::protocol::HookCompletedEvent;
@@ -1276,54 +1202,6 @@ mod tests {
                 .map(HistogramDataPoint::sum)
                 .sum::<f64>(),
             81.0,
-        );
-    }
-
-    #[test]
-    fn hook_run_metric_tags_match_analytics_shape() {
-        let mut run = sample_hook_run(HookRunStatus::Blocked, HookSource::Project);
-        run.handler_type = HookHandlerType::McpTool;
-
-        assert_eq!(
-            hook_run_metric_tags(&run),
-            [
-                ("hook_name", "Stop"),
-                ("source", "project"),
-                ("status", "blocked"),
-                ("handler_type", "mcp_tool"),
-                ("execution_mode", "sync"),
-            ]
-        );
-
-        let cloud_requirements =
-            sample_hook_run(HookRunStatus::Blocked, HookSource::CloudRequirements);
-
-        assert_eq!(
-            hook_run_metric_tags(&cloud_requirements),
-            [
-                ("hook_name", "Stop"),
-                ("source", "cloud_requirements"),
-                ("status", "blocked"),
-                ("handler_type", "command"),
-                ("execution_mode", "sync"),
-            ]
-        );
-    }
-
-    #[test]
-    fn hook_run_metric_tags_include_expanded_hook_sources() {
-        let mut run = sample_hook_run(HookRunStatus::Completed, HookSource::LegacyManagedConfigMdm);
-        run.execution_mode = HookExecutionMode::Async;
-
-        assert_eq!(
-            hook_run_metric_tags(&run),
-            [
-                ("hook_name", "Stop"),
-                ("source", "legacy_managed_config_mdm"),
-                ("status", "completed"),
-                ("handler_type", "command"),
-                ("execution_mode", "async"),
-            ]
         );
     }
 

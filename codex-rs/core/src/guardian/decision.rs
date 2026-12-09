@@ -228,11 +228,7 @@ pub(crate) fn decide_approval(
             timeout: turn.config.guardian_review_timeout,
             // Keep the existing turn-level reporting policy during this ownership move.
             model: turn.model_info(),
-            telemetry: &turn.session_telemetry,
-            log_assessments: turn.config.otel.guardian_assessment_logging_enabled(),
-            metrics: Some(crate::session::extension_metrics::from_session_telemetry(
-                turn.session_telemetry.clone(),
-            )),
+            metrics: None,
         }
         .decide(&session.services.extensions)
         .await;

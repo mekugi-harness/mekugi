@@ -25,7 +25,6 @@ use crate::render::metadata_line_cost;
 use crate::render::render_available_skills;
 use crate::render::render_prepared_skill_catalogs;
 use crate::render::skill_metadata_budget;
-use crate::render_observability::CatalogSurface;
 use crate::render_observability::record_catalog_render;
 use crate::state::EmittedCatalogBudgetWarnings;
 use crate::state::HostSkillsCatalogInWorldState;
@@ -58,16 +57,6 @@ enum CatalogKind {
     Executor,
     Cloud,
     Host,
-}
-
-impl CatalogKind {
-    fn metrics_surface(self) -> CatalogSurface {
-        match self {
-            Self::Executor => CatalogSurface::ExecutorWorldState,
-            Self::Cloud => CatalogSurface::CloudWorldState,
-            Self::Host => CatalogSurface::HostWorldState,
-        }
-    }
 }
 
 struct CatalogContribution {
@@ -423,19 +412,13 @@ impl<'a> CatalogRenderingContext<'a> {
             .unwrap_or_default();
         let include_instructions = self.step_state.config.include_instructions;
         let catalog_deltas_enabled = self.step_state.config.catalog_deltas_enabled;
-        let metrics = self.input.extension_metrics.clone();
         let warning_emitter = Arc::clone(&self.warning_emitter);
         let on_render = move |render_report: &crate::render::SkillRenderReport| {
             if !include_instructions || status != CatalogStatus::Enabled {
                 return;
             }
 
-            record_catalog_render(
-                metrics.as_deref(),
-                kind.metrics_surface(),
-                budget,
-                render_report,
-            );
+            record_catalog_render(budget, render_report);
             if let Some(message) = render_report.warning_message(catalog_deltas_enabled) {
                 warning_emitter(message);
             }

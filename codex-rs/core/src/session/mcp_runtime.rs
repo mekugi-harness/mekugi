@@ -17,7 +17,6 @@ use codex_mcp::McpServerRegistration;
 use codex_mcp::McpStartupPolicy;
 use codex_mcp::PreparedMcpCall;
 use codex_mcp::ToolInfo;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 
 pub(super) struct McpDesiredState {
@@ -165,18 +164,6 @@ impl Session {
                 let discovery = environment
                     .discover_http_mcp_servers(selected.cwd().clone())
                     .await;
-                let outcome = if discovery.is_ok() {
-                    "success"
-                } else {
-                    "error"
-                };
-                // Count completed discovery attempts, including refreshes, before host policy
-                // or MCP startup determines whether the server's tools become available.
-                self.services.session_telemetry.counter(
-                    "codex.mcp.executor_discovery",
-                    /*inc*/ 1,
-                    &[("outcome", outcome)],
-                );
                 let servers = match discovery {
                     Ok(servers) => servers,
                     Err(error) => {
@@ -189,16 +176,6 @@ impl Session {
                     }
                 };
                 for (name, mut server) in servers {
-                    let outcome = if server.enabled {
-                        "found"
-                    } else {
-                        "unavailable"
-                    };
-                    self.services.session_telemetry.counter(
-                        "codex.mcp.executor_discovery.server",
-                        /*inc*/ 1,
-                        &[("server_name", name.as_str()), ("outcome", outcome)],
-                    );
                     if name == CODEX_APPS_MCP_SERVER_NAME || !server.is_local_environment() {
                         continue;
                     }
@@ -279,9 +256,7 @@ impl Session {
             ready_selected_capability_roots,
             elicitation_reviewer,
         );
-        AuthStorageOriginator::from_client_name(&desired.originator)
-            .scope(self.services.mcp_runtime.replace(input))
-            .await;
+        self.services.mcp_runtime.replace(input).await;
         self.services.thread_extension_data.insert(selected_plugins);
     }
 

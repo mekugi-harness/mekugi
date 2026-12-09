@@ -584,7 +584,6 @@ pub(crate) struct ThreadRequestProcessor {
     pub(super) background_tasks: TaskTracker,
     pub(super) sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
     pub(super) skills_watcher: Arc<SkillsWatcher>,
-    pub(super) turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
     pub(super) initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
 }
 
@@ -624,7 +623,6 @@ impl ThreadRequestProcessor {
         state_db: Option<StateDbHandle>,
         log_db: Option<LogDbLayer>,
         skills_watcher: Arc<SkillsWatcher>,
-        turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
         initial_config_warnings: Vec<ConfigWarningNotification>,
         sample_responses: Arc<crate::thread_sample::SampleResponseRegistry>,
     ) -> Self {
@@ -646,7 +644,6 @@ impl ThreadRequestProcessor {
             background_tasks: TaskTracker::new(),
             sample_responses,
             skills_watcher,
-            turn_cost_worker,
             initial_config_warnings: Arc::new(initial_config_warnings),
         }
     }
@@ -1463,7 +1460,6 @@ impl ThreadRequestProcessor {
             thread_watch_manager: self.thread_watch_manager.clone(),
             codex_home: self.config.codex_home.to_path_buf(),
             skills_watcher: Arc::clone(&self.skills_watcher),
-            turn_cost_worker: self.turn_cost_worker.clone(),
         }
     }
 
@@ -1725,7 +1721,6 @@ impl ThreadRequestProcessor {
         request_trace: Option<W3cTraceContext>,
         initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
     ) -> Result<(), JSONRPCErrorError> {
-        let thread_start_started_at = std::time::Instant::now();
         let requested_cwd = typesafe_overrides.cwd.clone();
         let mut config = config_manager
             .load_with_overrides(config_overrides.clone(), typesafe_overrides.clone())
@@ -1900,7 +1895,6 @@ impl ThreadRequestProcessor {
             .thread_state_manager
             .try_add_connection_to_thread(thread_id, request_id.connection_id)
             .await;
-        let create_thread_started_at = std::time::Instant::now();
         let new_thread = listener_task_context
             .thread_manager
             .start_thread(StartThreadOptions {
@@ -1948,13 +1942,6 @@ impl ThreadRequestProcessor {
                 });
             }
         };
-        let session_telemetry = thread.session_telemetry();
-        session_telemetry.record_startup_phase(
-            "thread_start_create_thread",
-            create_thread_started_at.elapsed(),
-            Some("ready"),
-        );
-
         Self::set_app_server_client_info(
             thread.as_ref(),
             app_server_client_name,
@@ -2056,11 +2043,6 @@ impl ThreadRequestProcessor {
                 otel.name = "app_server.thread_start.notify_started",
             ))
             .await;
-        session_telemetry.record_startup_phase(
-            "thread_start_total",
-            thread_start_started_at.elapsed(),
-            Some("ready"),
-        );
         Ok(())
     }
 

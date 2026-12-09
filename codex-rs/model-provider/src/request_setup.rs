@@ -32,42 +32,33 @@ pub(crate) async fn resolve_request_auth(
     destination: Option<String>,
 ) -> codex_protocol::error::Result<ResolvedProviderAuth> {
     tokio::spawn(async move {
-        crate::auth::observe_auth_selection(
-            runtime.as_ref().map(|(_, mode)| *mode),
-            "model",
-            async move {
-                if let Some((runtime, mode)) = runtime {
-                    crate::validate_runtime_destination(destination.as_deref())?;
-                    crate::validate_runtime_environment(&runtime, destination.as_deref())?;
-                    let runtime =
-                        crate::select_runtime_provider(&info, manager.as_ref(), &runtime)?;
-                    let headers = info.build_header_map()?;
-                    let selected =
-                        crate::runtime_auth::select_runtime_auth(&runtime, &headers).await?;
-                    let resolved = ResolvedProviderAuth::for_runtime(selected, mode);
-                    resolved.validate_headers(&headers)?;
-                    tracing::debug!(runtime_auth_mode = ?mode, "selected runtime authentication");
-                    return Ok(resolved);
-                }
+        if let Some((runtime, mode)) = runtime {
+            crate::validate_runtime_destination(destination.as_deref())?;
+            crate::validate_runtime_environment(&runtime, destination.as_deref())?;
+            let runtime = crate::select_runtime_provider(&info, manager.as_ref(), &runtime)?;
+            let headers = info.build_header_map()?;
+            let selected = crate::runtime_auth::select_runtime_auth(&runtime, &headers).await?;
+            let resolved = ResolvedProviderAuth::for_runtime(selected, mode);
+            resolved.validate_headers(&headers)?;
+            tracing::debug!(runtime_auth_mode = ?mode, "selected runtime authentication");
+            return Ok(resolved);
+        }
 
-                if let Some(bearer) = bearer_auth_for_provider(&info)? {
-                    let credential = bearer.token.as_deref().map(CodexAuth::from_api_key);
-                    let mut resolved = ResolvedProviderAuth::new(Arc::new(bearer));
-                    resolved.credential = credential;
-                    return Ok(resolved);
-                }
+        if let Some(bearer) = bearer_auth_for_provider(&info)? {
+            let credential = bearer.token.as_deref().map(CodexAuth::from_api_key);
+            let mut resolved = ResolvedProviderAuth::new(Arc::new(bearer));
+            resolved.credential = credential;
+            return Ok(resolved);
+        }
 
-                let credential = match &manager {
-                    Some(manager) => manager.auth().await,
-                    None => None,
-                };
-                let mut resolved =
-                    ResolvedProviderAuth::new(resolve_provider_auth(credential.as_ref(), &info)?);
-                resolved.credential = credential;
-                Ok(resolved)
-            },
-        )
-        .await
+        let credential = match &manager {
+            Some(manager) => manager.auth().await,
+            None => None,
+        };
+        let mut resolved =
+            ResolvedProviderAuth::new(resolve_provider_auth(credential.as_ref(), &info)?);
+        resolved.credential = credential;
+        Ok(resolved)
     })
     .await?
 }

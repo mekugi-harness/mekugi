@@ -16,7 +16,6 @@ use codex_exec_server_protocol::JSONRPCNotification;
 use codex_exec_server_protocol::JSONRPCRequest;
 use codex_exec_server_protocol::JSONRPCResponse;
 use codex_exec_server_protocol::RequestId;
-use codex_otel::MetricsClient;
 use codex_protocol::protocol::W3cTraceContext;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -31,16 +30,11 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio::time::timeout;
 
-use crate::client_telemetry::record_client_request;
 use crate::connection::JsonRpcConnection;
 use crate::connection::JsonRpcConnectionEvent;
 use crate::connection::JsonRpcTransport;
 use crate::rpc_server_requests::RpcServerRequestSender;
 use crate::rpc_timing::RpcCompletion;
-
-#[cfg(test)]
-#[path = "rpc_client_metrics_tests.rs"]
-mod client_metrics_tests;
 
 pub(crate) const SESSION_ALREADY_ATTACHED_ERROR_CODE: i64 = -32010;
 const MAX_IN_FLIGHT_REGULAR_CALLS: usize = 1024;
@@ -331,7 +325,6 @@ struct MissingWatch {
 
 pub(crate) struct RpcClient {
     missing_watch: Arc<StdMutex<MissingWatch>>,
-    metrics: Option<MetricsClient>,
     write_tx: mpsc::Sender<JSONRPCMessage>,
     pending: Arc<StdMutex<HashMap<RequestId, PendingRequest>>>,
     inbound_request_ids: Arc<StdMutex<HashSet<RequestId>>>,
@@ -442,7 +435,6 @@ impl RpcClient {
 
         (
             Self {
-                metrics: codex_otel::global(),
                 missing_watch,
                 write_tx,
                 pending,
@@ -638,7 +630,6 @@ impl RpcClient {
         P: Serialize,
         T: DeserializeOwned,
     {
-        record_client_request(self.metrics.as_ref(), method);
         let _call_slot = self.acquire_regular_call_slot()?;
         self.call_inner(method, params, RpcCallTimeout::None, trace_fallback)
             .await
@@ -657,7 +648,6 @@ impl RpcClient {
         P: Serialize,
         T: DeserializeOwned,
     {
-        record_client_request(self.metrics.as_ref(), method);
         let _call_slot = self.acquire_regular_call_slot()?;
         self.call_inner(
             method,
@@ -678,7 +668,6 @@ impl RpcClient {
         P: Serialize,
         T: DeserializeOwned,
     {
-        record_client_request(self.metrics.as_ref(), method);
         let _call_slot = self.acquire_regular_call_slot()?;
         self.call_inner(
             method,
@@ -708,7 +697,6 @@ impl RpcClient {
         P: Serialize,
         T: DeserializeOwned,
     {
-        record_client_request(self.metrics.as_ref(), method);
         let _call_slot = match self.shared_call_slots.try_acquire() {
             Ok(call_slot) => call_slot,
             Err(_) => match self.cleanup_call_slots.try_acquire() {
@@ -792,7 +780,7 @@ impl RpcClient {
                 id: request_id.clone(),
                 method: method.to_string(),
                 params: Some(params),
-                trace: codex_otel::current_span_w3c_trace_context().or(trace_fallback),
+                trace: trace_fallback,
             }))
             .await
             .is_err()

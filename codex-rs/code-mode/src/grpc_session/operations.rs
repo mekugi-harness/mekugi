@@ -15,7 +15,6 @@ use codex_code_mode_protocol::WaitOutcome;
 use codex_code_mode_protocol::WaitRequest;
 use codex_code_mode_protocol::grpc;
 use codex_code_mode_protocol::host::MAX_FRAME_BYTES;
-use codex_protocol::protocol::W3cTraceContext;
 use prost::Message;
 use tokio::sync::OwnedMutexGuard;
 use tokio::sync::oneshot;
@@ -85,7 +84,6 @@ impl SessionInner {
             execution.id = %execution_id,
             call_id = %request.tool_call_id,
         );
-        let trace = codex_otel::span_w3c_trace_context(&execute_span);
         let admission = self.catalog.as_ref().and_then(|cache| {
             crate::tool_catalog::CatalogAdmission::prepare(cache, &request.enabled_tools)
         });
@@ -123,7 +121,7 @@ impl SessionInner {
                 )
             });
             inner
-                .drive_execution(request, ownership, started_tx, trace)
+                .drive_execution(request, ownership, started_tx)
                 .instrument(execute_span)
                 .await;
         });
@@ -141,7 +139,6 @@ impl SessionInner {
         request: grpc::ExecuteRequest,
         ownership: ExecutionOwnership,
         started_tx: oneshot::Sender<Result<StartedCell, String>>,
-        trace: Option<W3cTraceContext>,
     ) {
         let runtime_timeout =
             Duration::from_millis(request.yield_time_ms.unwrap_or(DEFAULT_EXEC_YIELD_TIME_MS))
@@ -149,12 +146,7 @@ impl SessionInner {
         let observation = self.observations.register(ownership.execution_id.clone());
         let opening = async {
             let mut client = self.client()?;
-            let mut request = self.request(request);
-            if let Some(traceparent) = trace.and_then(|trace| trace.traceparent)
-                && let Ok(traceparent) = traceparent.parse()
-            {
-                request.metadata_mut().insert("traceparent", traceparent);
-            }
+            let request = self.request(request);
             let mut stream = deadline::session_request(
                 &self,
                 "execution",

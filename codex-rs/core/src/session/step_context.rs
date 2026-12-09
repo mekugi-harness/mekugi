@@ -17,7 +17,6 @@ use codex_mcp::McpBinding;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::GCP_PROVIDER_ID;
-use codex_otel::SessionTelemetry;
 use codex_plugin::ExecutorPluginHookSource;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::protocol::TurnContextItem;
@@ -43,8 +42,6 @@ pub(crate) struct StepContext {
     pub(crate) settings: Arc<ResolvedStepSettings>,
     /// Frozen turn preferences resolved against this step's captured model.
     pub(crate) token_budget: Option<TokenBudgetConfig>,
-    /// Telemetry context tagged with this sampling request's model.
-    pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) environments: TurnEnvironmentSnapshot,
     /// Child bindings captured with this step; configured-only when opted in.
     pub(crate) inherited_environments: TurnEnvironmentSnapshot,

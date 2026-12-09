@@ -25,8 +25,6 @@ use crate::server::registry::build_router;
 use crate::server::request_dispatcher::RequestDispatcher;
 use crate::server::request_dispatcher::RequestTaskResult;
 use crate::server::session_registry::SessionRegistry;
-use crate::telemetry::ConnectionTransport;
-use crate::telemetry::ExecServerTelemetry;
 use crate::telemetry::ExecutorRegistration;
 use codex_http_client::HttpClientFactory;
 
@@ -36,15 +34,13 @@ pub(crate) struct ConnectionProcessor {
     capability_prewarm: Arc<AbortOnDropHandle<()>>,
     session_registry: Arc<SessionRegistry>,
     runtime_paths: ExecServerRuntimeOptions,
-    telemetry: ExecServerTelemetry,
     http_client_factory: HttpClientFactory,
     request_dispatch_mode: RequestDispatchMode,
 }
 
 impl ConnectionProcessor {
-    pub(crate) fn new_with_telemetry(
+    pub(crate) fn new(
         runtime_paths: ExecServerRuntimeOptions,
-        telemetry: ExecServerTelemetry,
         http_client_factory: HttpClientFactory,
         request_dispatch_mode: RequestDispatchMode,
     ) -> Self {
@@ -61,25 +57,19 @@ impl ConnectionProcessor {
             }
         });
         Self {
-            session_registry: SessionRegistry::new(telemetry.clone()),
+            session_registry: SessionRegistry::new(),
             capability_manager,
             capability_prewarm: Arc::new(AbortOnDropHandle::new(prewarm)),
             runtime_paths,
-            telemetry,
             http_client_factory,
             request_dispatch_mode,
         }
     }
 
-    pub(crate) async fn run_connection(
-        &self,
-        connection: JsonRpcConnection,
-        transport: ConnectionTransport,
-    ) {
+    pub(crate) async fn run_connection(&self, connection: JsonRpcConnection) {
         run_connection(
             connection,
             self.clone(),
-            transport,
             /*executor_registration*/ None,
         )
         .await;
@@ -90,13 +80,7 @@ impl ConnectionProcessor {
         connection: JsonRpcConnection,
         executor_registration: Option<Arc<ExecutorRegistration>>,
     ) {
-        run_connection(
-            connection,
-            self.clone(),
-            ConnectionTransport::Relay,
-            executor_registration,
-        )
-        .await;
+        run_connection(connection, self.clone(), executor_registration).await;
     }
 
     pub(crate) async fn shutdown(&self) {
@@ -108,7 +92,6 @@ impl ConnectionProcessor {
 async fn run_connection(
     connection: JsonRpcConnection,
     processor: ConnectionProcessor,
-    transport: ConnectionTransport,
     executor_registration: Option<Arc<ExecutorRegistration>>,
 ) {
     let ConnectionProcessor {
@@ -116,11 +99,9 @@ async fn run_connection(
         capability_prewarm: _capability_prewarm,
         session_registry,
         runtime_paths,
-        telemetry,
         http_client_factory,
         request_dispatch_mode,
     } = processor;
-    let _connection_metrics = telemetry.connection_started(transport);
     let JsonRpcConnection {
         outgoing_tx: json_outgoing_tx,
         mut incoming_rx,
@@ -163,7 +144,6 @@ async fn run_connection(
         outgoing_tx.clone(),
         disconnected_rx.clone(),
         requests.clone(),
-        telemetry,
         request_dispatch_mode,
     );
 

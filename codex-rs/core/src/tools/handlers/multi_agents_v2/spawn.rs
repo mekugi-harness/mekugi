@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent::role::DEFAULT_ROLE_NAME;
 use crate::agent::types::SpawnAgentForkMode;
 use crate::codex_thread::ThreadConfigSnapshot;
 use crate::thread_spawn::ThreadSpawnError;
@@ -8,7 +7,6 @@ use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
 use codex_protocol::ThreadId;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ReloadSelection;
 use codex_tools::ToolSpec;
 use std::num::NonZeroUsize;
@@ -111,11 +109,6 @@ async fn handle_spawn_agent(
     let args: SpawnAgentArgs = parse_arguments(&arguments)?;
     let fork_mode = args.fork_mode()?;
     let message = message_content(args.message)?;
-    let role_name = args
-        .agent_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|role| !role.is_empty());
 
     let message = agent_message_from_tool(message, &source);
     let assignment = message.plaintext().map(str::to_owned);
@@ -137,18 +130,7 @@ async fn handle_spawn_agent(
     .await
     .map_err(|err| match err {
         ThreadSpawnError::Preparation(message) => FunctionCallError::RespondToModel(message),
-        ThreadSpawnError::Backend(err) => {
-            record_collab_spawn_failure(
-                &turn.session_telemetry,
-                turn.config.apps_mcp_product_sku.as_deref(),
-                &err,
-                &call_id,
-                &turn.sub_id,
-                fork_mode.as_ref(),
-                MultiAgentVersion::V2,
-            );
-            collab_spawn_error(err)
-        }
+        ThreadSpawnError::Backend(err) => collab_spawn_error(err),
     })?;
     let spawned_agent = spawned.agent;
     let agent_snapshot = spawned.config;
@@ -173,12 +155,6 @@ async fn handle_spawn_agent(
         },
     )
     .await;
-    let role_tag = role_name.unwrap_or(DEFAULT_ROLE_NAME);
-    turn.session_telemetry.counter(
-        "codex.multi_agent.spawn",
-        /*inc*/ 1,
-        &[("role", role_tag), ("version", "v2")],
-    );
     let task_name = String::from(new_agent_path);
 
     let hide_agent_metadata = turn.config.multi_agent_v2.hide_spawn_agent_metadata;

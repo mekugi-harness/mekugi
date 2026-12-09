@@ -19,7 +19,6 @@ use codex_extension_api::ModelResponseInterceptor;
 use codex_extension_api::ModelResponseStream;
 use codex_extension_api::ResponseEvent;
 use codex_features::Feature;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
@@ -89,13 +88,12 @@ pub(crate) async fn generate_sample(
         ));
     }
     let (sender, receiver) = oneshot::channel();
-    let originator = AuthStorageOriginator::current();
     tasks.spawn(async move {
         rpc_gate
-            .run(originator.scope(async move {
+            .run(async move {
                 let result = Box::pin(task.run(deadline)).await;
                 let _ = sender.send(result);
-            }))
+            })
             .await;
     });
     tokio::time::timeout_at(deadline, receiver)

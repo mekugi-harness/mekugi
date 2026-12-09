@@ -1,6 +1,5 @@
 use std::sync::Arc;
 use std::time::Duration;
-use std::time::Instant;
 
 use codex_api::AuthProvider;
 use codex_api::SharedAuthProvider;
@@ -38,7 +37,6 @@ use crate::EnvironmentRegistryRegistrationRequest;
 use crate::EnvironmentRegistryRegistrationResponse;
 use crate::ExecServerError;
 use crate::ExecServerRuntimeOptions;
-use crate::ExecServerTelemetry;
 use crate::NoiseChannelIdentity;
 use crate::NoiseChannelPublicKey;
 use crate::NoiseRendezvousConnectBundle;
@@ -93,7 +91,6 @@ struct EnvironmentRegistryClient {
     http: RouteAwareClientPool,
     http_direct: RouteAwareClientPool,
     connect_timeout: Duration,
-    telemetry: ExecServerTelemetry,
 }
 
 impl std::fmt::Debug for EnvironmentRegistryClient {
@@ -108,18 +105,16 @@ impl std::fmt::Debug for EnvironmentRegistryClient {
 impl EnvironmentRegistryClient {
     #[cfg(test)]
     fn new(base_url: String, auth_provider: SharedAuthProvider) -> Result<Self, ExecServerError> {
-        Self::new_with_telemetry(
+        Self::new_with_client_factory(
             base_url,
             auth_provider,
-            ExecServerTelemetry::default(),
             HttpClientFactory::new(codex_http_client::OutboundProxyPolicy::ReqwestDefault),
         )
     }
 
-    fn new_with_telemetry(
+    fn new_with_client_factory(
         base_url: String,
         auth_provider: SharedAuthProvider,
-        telemetry: ExecServerTelemetry,
         http_client_factory: HttpClientFactory,
     ) -> Result<Self, ExecServerError> {
         let base_url = normalize_base_url(base_url)?;
@@ -137,7 +132,6 @@ impl EnvironmentRegistryClient {
             )
             .with_legacy_direct_proxy_and_custom_ca_fallback(),
             connect_timeout: DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT,
-            telemetry,
         })
     }
 
@@ -157,14 +151,11 @@ impl EnvironmentRegistryClient {
         environment_id: &str,
         executor_public_key: &NoiseChannelPublicKey,
     ) -> Result<EnvironmentRegistryRegistrationResponse, ExecServerError> {
-        let started_at = Instant::now();
         let response = self
             .register_environment_inner(environment_id, executor_public_key)
             .await;
         let result = if response.is_ok() { "success" } else { "error" };
         tracing::Span::current().record("result", result);
-        self.telemetry
-            .remote_registration_completed(result, started_at.elapsed());
         response
     }
 
@@ -503,10 +494,9 @@ impl NoiseRendezvousEnvironmentConfig {
         self,
         http_client_factory: HttpClientFactory,
     ) -> Result<Arc<dyn NoiseRendezvousConnectProvider>, ExecServerError> {
-        let client = EnvironmentRegistryClient::new_with_telemetry(
+        let client = EnvironmentRegistryClient::new_with_client_factory(
             self.base_url,
             self.auth_provider,
-            ExecServerTelemetry::default(),
             http_client_factory,
         )?;
         Ok(Arc::new(EnvironmentRegistryNoiseConnectProvider {
@@ -651,7 +641,6 @@ pub struct RemoteEnvironmentConfig {
     transport: RemoteEnvironmentTransport,
     auth_provider: SharedAuthProvider,
     auth_mode: RegistryAuthMode,
-    telemetry: ExecServerTelemetry,
     http_client_factory: HttpClientFactory,
 }
 
@@ -703,7 +692,6 @@ impl RemoteEnvironmentConfig {
             transport,
             auth_provider,
             auth_mode: RegistryAuthMode::Legacy,
-            telemetry: ExecServerTelemetry::default(),
             http_client_factory,
         })
     }
@@ -723,11 +711,6 @@ impl RemoteEnvironmentConfig {
     /// Omit the bearer from registry diagnostics while retaining the account header.
     pub fn with_registry_bearer_redaction(mut self) -> Self {
         self.auth_mode = RegistryAuthMode::ChatgptToken;
-        self
-    }
-
-    pub fn with_telemetry(mut self, telemetry: ExecServerTelemetry) -> Self {
-        self.telemetry = telemetry;
         self
     }
 }
@@ -759,9 +742,8 @@ pub async fn run_remote_environment_until_shutdown<F>(
 where
     F: std::future::Future<Output = ()>,
 {
-    let processor = ConnectionProcessor::new_with_telemetry(
+    let processor = ConnectionProcessor::new(
         runtime_paths,
-        config.telemetry.clone(),
         config.http_client_factory.clone(),
         config.request_dispatch_mode,
     );
@@ -831,11 +813,7 @@ where
             "direct exec-server transport does not support forwarding".to_string(),
         ));
     }
-    let forwarder = Forwarder::new(
-        websocket_url,
-        &config.http_client_factory,
-        config.telemetry.clone(),
-    )?;
+    let forwarder = Forwarder::new(websocket_url, &config.http_client_factory)?;
     run_remote_transport(config, shutdown, |config, client| {
         run_remote_environment_connections(config, client, forwarder)
     })
@@ -889,10 +867,9 @@ where
     T: std::future::Future<Output = Result<(), ExecServerError>>,
 {
     ensure_rustls_crypto_provider();
-    let mut client = EnvironmentRegistryClient::new_with_telemetry(
+    let mut client = EnvironmentRegistryClient::new_with_client_factory(
         config.base_url.clone(),
         config.auth_provider.clone(),
-        config.telemetry.clone(),
         config.http_client_factory.clone(),
     )?;
     client.auth_mode = config.auth_mode;
@@ -921,14 +898,7 @@ async fn run_remote_environment_connections<H: NoiseStreamHandler>(
     loop {
         connection_attempt += 1;
         let request_id = format!("req_{}", uuid::Uuid::new_v4().simple());
-        match connect_rendezvous(
-            &response.url,
-            &request_id,
-            &config.telemetry,
-            &config.http_client_factory,
-        )
-        .await
-        {
+        match connect_rendezvous(&response.url, &request_id, &config.http_client_factory).await {
             Ok(websocket) => {
                 let connected_at = tokio::time::Instant::now();
                 let executor_registration_id = response.executor_registration_id.clone();
@@ -962,9 +932,6 @@ async fn run_remote_environment_connections<H: NoiseStreamHandler>(
                     connection_attempt,
                     "Noise executor disconnected from rendezvous"
                 );
-                config
-                    .telemetry
-                    .remote_reconnect(disconnect_reason.as_str());
             }
             Err(error) => {
                 let registration_rejected = matches!(
@@ -986,15 +953,12 @@ async fn run_remote_environment_connections<H: NoiseStreamHandler>(
                     "Noise executor failed to connect to rendezvous"
                 );
                 if registration_rejected {
-                    config.telemetry.remote_reconnect("registration_rejected");
                     response = client
                         .register_environment_with_retry(
                             &config.environment_id,
                             &identity.public_key(),
                         )
                         .await?;
-                } else {
-                    config.telemetry.remote_reconnect("connect_failed");
                 }
             }
         }
@@ -1016,10 +980,8 @@ async fn run_remote_environment_connections<H: NoiseStreamHandler>(
 async fn connect_rendezvous(
     url: &str,
     request_id: &str,
-    telemetry: &ExecServerTelemetry,
     http_client_factory: &HttpClientFactory,
 ) -> Result<WebSocketConnection, tokio_tungstenite::tungstenite::Error> {
-    let started_at = Instant::now();
     let result = tokio::time::timeout(DEFAULT_REMOTE_EXEC_SERVER_CONNECT_TIMEOUT, async {
         let mut request = url.into_client_request()?;
         request.headers_mut().extend(current_rendezvous_headers());
@@ -1048,7 +1010,6 @@ async fn connect_rendezvous(
     });
     let result_name = if result.is_ok() { "success" } else { "error" };
     tracing::Span::current().record("result", result_name);
-    telemetry.remote_rendezvous_completed(result_name, started_at.elapsed());
     result
 }
 

@@ -15,7 +15,6 @@ use anyhow::Result;
 use anyhow::anyhow;
 use anyhow::bail;
 use codex_exec_server::Environment;
-use codex_otel::SessionTelemetry;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
 use codex_protocol::shell_environment::CODEX_TOOL_CALL_ID_ENV_VAR;
@@ -44,7 +43,6 @@ pub(crate) struct ShellSnapshot {
 struct ShellSnapshotConfig {
     codex_home: AbsolutePathBuf,
     session_id: ThreadId,
-    session_telemetry: SessionTelemetry,
     state_db: Option<StateDbHandle>,
     prefer_executor_snapshots: bool,
 }
@@ -62,7 +60,6 @@ impl ShellSnapshot {
     pub(crate) fn new(
         codex_home: AbsolutePathBuf,
         session_id: ThreadId,
-        session_telemetry: SessionTelemetry,
         state_db: Option<StateDbHandle>,
         prefer_executor_snapshots: bool,
     ) -> Self {
@@ -70,7 +67,6 @@ impl ShellSnapshot {
             config: Some(Arc::new(ShellSnapshotConfig {
                 codex_home,
                 session_id,
-                session_telemetry,
                 state_db,
                 prefer_executor_snapshots,
             })),
@@ -124,9 +120,6 @@ impl ShellSnapshot {
             if config.prefer_executor_snapshots {
                 return None;
             }
-            let timer = config
-                .session_telemetry
-                .start_timer("codex.shell_snapshot.duration_ms", &[("version", "v1")]);
             let snapshot = ShellSnapshot::try_create(
                 &config.codex_home,
                 config.session_id,
@@ -137,15 +130,6 @@ impl ShellSnapshot {
                 sandbox.as_ref(),
             )
             .await;
-            let success_tag = if snapshot.is_ok() { "true" } else { "false" };
-            let _ = timer.map(|timer| timer.record(&[("success", success_tag)]));
-            let mut counter_tags = vec![("version", "v1"), ("success", success_tag)];
-            if let Some(failure_reason) = snapshot.as_ref().err() {
-                counter_tags.push(("failure_reason", *failure_reason));
-            }
-            config
-                .session_telemetry
-                .counter("codex.shell_snapshot", /*inc*/ 1, &counter_tags);
             snapshot.ok().map(Arc::new)
         }
         .instrument(snapshot_span)

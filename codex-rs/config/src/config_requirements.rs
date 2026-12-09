@@ -7,7 +7,6 @@ pub use codex_model_provider_info::ResidencyRequirement;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::ForcedLoginMethod;
 use codex_protocol::config_types::SandboxMode;
-use codex_protocol::config_types::ToolResultLogConfig;
 use codex_protocol::config_types::WebSearchMode;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ReasoningEffort;
@@ -21,7 +20,6 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt;
-use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::str::FromStr;
 use wildmatch::WildMatchPattern;
@@ -44,8 +42,6 @@ use crate::permissions_toml::CredentialPermissionsToml;
 use crate::permissions_toml::PermissionProfileToml;
 use crate::types::AuthCredentialsStoreMode;
 use crate::types::FeedbackConfigToml;
-use crate::types::OtelConfigToml;
-use crate::types::OtelExporterKind;
 use crate::types::WindowsSandboxModeToml;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,8 +192,6 @@ pub struct ConfigRequirements {
     pub mcp_servers: Option<Sourced<BTreeMap<String, McpServerRequirement>>>,
     pub plugins: Option<Sourced<BTreeMap<String, PluginRequirementsToml>>>,
     pub marketplaces: Option<Sourced<MarketplaceRequirementsToml>>,
-    // Keep OTEL boxed in both forms so unset values do not inflate ConfigLayerStack/Config stack frames.
-    pub otel: Option<Box<Sourced<OtelRequirementsToml>>>,
     pub exec_policy: Option<Sourced<RequirementsExecPolicy>>,
     pub enforce_residency: ConstrainedWithSource<Option<ResidencyRequirement>>,
     /// Managed network constraints derived from requirements.
@@ -259,7 +253,6 @@ impl Default for ConfigRequirements {
             mcp_servers: None,
             plugins: None,
             marketplaces: None,
-            otel: None,
             exec_policy: None,
             enforce_residency: ConstrainedWithSource::new(
                 Constrained::allow_any(/*initial_value*/ None),
@@ -1257,7 +1250,6 @@ pub struct ConfigRequirementsToml {
     pub mcp_servers: Option<BTreeMap<String, McpServerRequirement>>,
     pub plugins: Option<BTreeMap<String, PluginRequirementsToml>>,
     pub marketplaces: Option<MarketplaceRequirementsToml>,
-    pub otel: Option<Box<OtelRequirementsToml>>,
     pub apps: Option<AppsRequirementsToml>,
     pub rules: Option<RequirementsExecPolicyToml>,
     pub enforce_residency: Option<ResidencyRequirement>,
@@ -1271,96 +1263,6 @@ pub struct ConfigRequirementsToml {
     pub additional_developer_instructions: Option<String>,
     pub guardian_policy_config: Option<String>,
     pub guardian_extra_policy: Option<String>,
-}
-
-/// OTEL settings that may be managed through `requirements.toml`.
-///
-/// Tool-result limits are optional here because `config.toml` defaults them,
-/// while requirements must distinguish unset from managed-to-default.
-#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct OtelRequirementsToml {
-    pub headers_helper: Option<String>,
-    pub headers_helper_refresh_interval_ms: Option<NonZeroU64>,
-    // Computed during composition. A policy cannot grant a helper access to another layer's collector.
-    #[serde(skip)]
-    managed_helper_targets: OtelHeadersHelperTargets,
-    pub tool_result: Option<ToolResultLogConfig>,
-    pub log_sse_deltas: Option<bool>,
-    pub log_user_prompt: Option<bool>,
-    pub log_agent_responses: Option<bool>,
-    pub log_guardian_assessments: Option<bool>,
-    pub environment: Option<String>,
-    pub exporter: Option<OtelExporterKind>,
-    pub trace_exporter: Option<OtelExporterKind>,
-    pub metrics_exporter: Option<OtelExporterKind>,
-    pub span_attributes: Option<HashMap<String, String>>,
-    pub tracestate: Option<BTreeMap<String, BTreeMap<String, String>>>,
-}
-
-/// Signals whose collector may receive the configured helper's credentials.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct OtelHeadersHelperTargets {
-    pub logs: bool,
-    pub traces: bool,
-    pub metrics: bool,
-}
-
-impl OtelHeadersHelperTargets {
-    fn merge_layer(&mut self, layer: &OtelRequirementsToml) {
-        let has_helper = layer.headers_helper.is_some();
-        let update = |target: &mut bool, exporter: &Option<OtelExporterKind>| {
-            // Replacing either side of the binding revokes the previous grant.
-            // An empty HTTP endpoint falls back to the process environment in the OTLP SDK.
-            if has_helper || exporter.is_some() {
-                *target = has_helper
-                    && matches!(exporter, Some(OtelExporterKind::OtlpHttp { endpoint, .. }) if !endpoint.is_empty());
-            }
-        };
-        update(&mut self.logs, &layer.exporter);
-        update(&mut self.traces, &layer.trace_exporter);
-        update(&mut self.metrics, &layer.metrics_exporter);
-    }
-}
-
-impl OtelRequirementsToml {
-    /// A managed helper serves its own layer's exporters. A user helper serves unmanaged exporters.
-    pub fn headers_helper_targets(&self) -> OtelHeadersHelperTargets {
-        if self.headers_helper.is_some() {
-            self.managed_helper_targets
-        } else {
-            OtelHeadersHelperTargets {
-                logs: self.exporter.is_none(),
-                traces: self.trace_exporter.is_none(),
-                metrics: self.metrics_exporter.is_none(),
-            }
-        }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.headers_helper.is_none()
-            && self.headers_helper_refresh_interval_ms.is_none()
-            && self.tool_result.is_none()
-            && self.log_sse_deltas.is_none()
-            && self.log_user_prompt.is_none()
-            && self.log_agent_responses.is_none()
-            && self.log_guardian_assessments.is_none()
-            && self.environment.is_none()
-            && self.exporter.is_none()
-            && self.trace_exporter.is_none()
-            && self.metrics_exporter.is_none()
-            && !self.has_metadata()
-    }
-
-    fn has_metadata(&self) -> bool {
-        self.span_attributes
-            .as_ref()
-            .is_some_and(|fields| !fields.is_empty())
-            || self
-                .tracestate
-                .as_ref()
-                .is_some_and(|members| members.values().any(|fields| !fields.is_empty()))
-    }
 }
 
 #[derive(Deserialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -1458,7 +1360,6 @@ pub struct ConfigRequirementsWithSources {
     pub mcp_servers: Option<Sourced<BTreeMap<String, McpServerRequirement>>>,
     pub plugins: Option<Sourced<BTreeMap<String, PluginRequirementsToml>>>,
     pub marketplaces: Option<Sourced<MarketplaceRequirementsToml>>,
-    pub otel: Option<Box<Sourced<OtelRequirementsToml>>>,
     pub apps: Option<Sourced<AppsRequirementsToml>>,
     pub rules: Option<Sourced<RequirementsExecPolicyToml>>,
     pub enforce_residency: Option<Sourced<ResidencyRequirement>>,
@@ -1544,7 +1445,6 @@ impl ConfigRequirementsWithSources {
             mcp_servers: _,
             plugins: _,
             marketplaces: _,
-            otel: _,
             apps: _,
             rules: _,
             enforce_residency: _,
@@ -1628,12 +1528,6 @@ impl ConfigRequirementsWithSources {
             }
         );
 
-        if self.otel.is_none()
-            && let Some(value) = other.otel.take()
-        {
-            self.otel = Some(Box::new(Sourced::new(*value, source.clone())));
-        }
-
         if let Some(incoming_auto_review) = other.auto_review.take() {
             if let Some(existing_auto_review) = self.auto_review.as_mut() {
                 let mut source_contributed = false;
@@ -1712,7 +1606,6 @@ impl ConfigRequirementsWithSources {
             mcp_servers,
             plugins,
             marketplaces,
-            otel,
             apps,
             rules,
             enforce_residency,
@@ -1774,7 +1667,6 @@ impl ConfigRequirementsWithSources {
             mcp_servers: mcp_servers.map(|sourced| sourced.value),
             plugins: plugins.map(|sourced| sourced.value),
             marketplaces: marketplaces.map(|sourced| sourced.value),
-            otel: otel.map(|sourced| Box::new(sourced.value)),
             apps: apps.map(|sourced| sourced.value),
             rules: rules.map(|sourced| sourced.value),
             enforce_residency: enforce_residency.map(|sourced| sourced.value),
@@ -1916,10 +1808,6 @@ impl ConfigRequirementsToml {
                 .as_ref()
                 .is_none_or(MarketplaceRequirementsToml::is_empty)
             && self
-                .otel
-                .as_deref()
-                .is_none_or(OtelRequirementsToml::is_empty)
-            && self
                 .apps
                 .as_ref()
                 .is_none_or(AppsRequirementsToml::is_empty)
@@ -1998,11 +1886,6 @@ impl ConfigRequirementsToml {
         if let Some(enabled) = self.feedback.as_ref().and_then(|feedback| feedback.enabled) {
             config.feedback.get_or_insert_default().enabled = Some(enabled);
         }
-        if let Some(requirements) = &self.otel
-            && !requirements.is_empty()
-        {
-            apply_otel_requirements(config.otel.get_or_insert_default(), requirements);
-        }
     }
 
     /// Returns the exact managed field affected by editing `segments`.
@@ -2022,8 +1905,7 @@ impl ConfigRequirementsToml {
         }) {
             return Some("model_providers");
         }
-        let otel = self.otel.as_ref();
-        let managed_fields: [(bool, &[&str], &'static str); 20] = [
+        let managed_fields: &[(bool, &[&str], &'static str)] = &[
             (
                 self.model_provider.is_some(),
                 &["model_provider"],
@@ -2064,199 +1946,15 @@ impl ConfigRequirementsToml {
                 &["chatgpt_base_url"],
                 "chatgpt_base_url",
             ),
-            (
-                otel.is_some_and(|otel| otel.tool_result.is_some()),
-                &["otel", "tool_result"],
-                "otel.tool_result",
-            ),
-            (
-                otel.is_some_and(|otel| otel.headers_helper.is_some()),
-                &["otel", "headers_helper"],
-                "otel.headers_helper",
-            ),
-            (
-                otel.is_some_and(|otel| otel.headers_helper_refresh_interval_ms.is_some()),
-                &["otel", "headers_helper_refresh_interval_ms"],
-                "otel.headers_helper_refresh_interval_ms",
-            ),
-            (
-                otel.is_some_and(|otel| otel.log_user_prompt.is_some()),
-                &["otel", "log_user_prompt"],
-                "otel.log_user_prompt",
-            ),
-            (
-                otel.is_some_and(|otel| otel.log_sse_deltas.is_some()),
-                &["otel", "log_sse_deltas"],
-                "otel.log_sse_deltas",
-            ),
-            (
-                otel.is_some_and(|otel| otel.log_agent_responses.is_some()),
-                &["otel", "log_agent_responses"],
-                "otel.log_agent_responses",
-            ),
-            (
-                otel.is_some_and(|otel| otel.log_guardian_assessments.is_some()),
-                &["otel", "log_guardian_assessments"],
-                "otel.log_guardian_assessments",
-            ),
-            (
-                otel.is_some_and(|otel| otel.environment.is_some()),
-                &["otel", "environment"],
-                "otel.environment",
-            ),
-            (
-                otel.is_some_and(|otel| otel.exporter.is_some()),
-                &["otel", "exporter"],
-                "otel.exporter",
-            ),
-            (
-                otel.is_some_and(|otel| otel.trace_exporter.is_some()),
-                &["otel", "trace_exporter"],
-                "otel.trace_exporter",
-            ),
-            (
-                otel.is_some_and(|otel| otel.metrics_exporter.is_some()),
-                &["otel", "metrics_exporter"],
-                "otel.metrics_exporter",
-            ),
         ];
 
         managed_fields
-            .into_iter()
+            .iter()
+            .copied()
             .find_map(|(is_managed, managed_path, field)| {
                 (is_managed && config_paths_overlap(segments, managed_path)).then_some(field)
             })
-            .or_else(|| {
-                otel.and_then(|otel| {
-                    exact_otel_metadata_requirement_for_config_path(otel, segments)
-                })
-            })
     }
-}
-
-macro_rules! otel_merge_functions {
-    ($($field:ident),+ $(,)?) => {
-        /// Merges the supplied fields and reports whether this layer contributed a requirement.
-        pub(crate) fn merge_otel_requirements(
-            requirements: &mut Option<OtelRequirementsToml>,
-            higher_priority: &OtelRequirementsToml,
-        ) -> bool {
-            let mut contributed = false;
-            $(if let Some(value) = &higher_priority.$field {
-                requirements.get_or_insert_default().$field = Some(value.clone());
-                contributed = true;
-            })+
-            if higher_priority.has_metadata() {
-                let target = requirements.get_or_insert_default();
-                merge_otel_metadata(
-                    &mut target.span_attributes,
-                    &mut target.tracestate,
-                    higher_priority,
-                );
-                contributed = true;
-            }
-            if let Some(merged) = requirements {
-                merged.managed_helper_targets.merge_layer(higher_priority);
-            }
-            contributed
-        }
-
-        /// Applies managed OTEL values and reports whether any configured value was overridden.
-        pub fn apply_otel_requirements(
-            config: &mut OtelConfigToml,
-            requirements: &OtelRequirementsToml,
-        ) -> bool {
-            let mut conflict = false;
-            $(if let Some(value) = &requirements.$field {
-                conflict |= config.$field.as_ref().is_some_and(|current| current != value);
-                config.$field = Some(value.clone());
-            })+
-            conflict |= merge_otel_metadata(
-                &mut config.span_attributes,
-                &mut config.tracestate,
-                requirements,
-            );
-            conflict
-        }
-    };
-}
-
-otel_merge_functions!(
-    headers_helper,
-    headers_helper_refresh_interval_ms,
-    tool_result,
-    log_sse_deltas,
-    log_user_prompt,
-    log_agent_responses,
-    log_guardian_assessments,
-    environment,
-    exporter,
-    trace_exporter,
-    metrics_exporter,
-);
-
-fn merge_otel_metadata(
-    span_attributes: &mut Option<HashMap<String, String>>,
-    tracestate: &mut Option<BTreeMap<String, BTreeMap<String, String>>>,
-    requirements: &OtelRequirementsToml,
-) -> bool {
-    let mut conflict = false;
-    if let Some(attributes) = &requirements.span_attributes
-        && !attributes.is_empty()
-    {
-        let configured = span_attributes.get_or_insert_default();
-        for (key, value) in attributes {
-            conflict |= configured
-                .insert(key.clone(), value.clone())
-                .is_some_and(|configured| configured != *value);
-        }
-    }
-    if let Some(members) = &requirements.tracestate {
-        for (member, fields) in members.iter().filter(|(_, fields)| !fields.is_empty()) {
-            let configured = tracestate
-                .get_or_insert_default()
-                .entry(member.clone())
-                .or_default();
-            for (key, value) in fields {
-                conflict |= configured
-                    .insert(key.clone(), value.clone())
-                    .is_some_and(|configured| configured != *value);
-            }
-        }
-    }
-    conflict
-}
-
-fn exact_otel_metadata_requirement_for_config_path(
-    requirements: &OtelRequirementsToml,
-    segments: &[String],
-) -> Option<&'static str> {
-    if requirements
-        .span_attributes
-        .as_ref()
-        .is_some_and(|attributes| {
-            attributes.keys().any(|key| {
-                config_paths_overlap(segments, &["otel", "span_attributes", key.as_str()])
-            })
-        })
-    {
-        return Some("otel.span_attributes");
-    }
-
-    requirements
-        .tracestate
-        .as_ref()
-        .is_some_and(|members| {
-            members.iter().any(|(member, fields)| {
-                fields.keys().any(|field| {
-                    config_paths_overlap(
-                        segments,
-                        &["otel", "tracestate", member.as_str(), field.as_str()],
-                    )
-                })
-            })
-        })
-        .then_some("otel.tracestate")
 }
 
 fn config_paths_overlap(segments: &[String], managed_path: &[&str]) -> bool {
@@ -2328,7 +2026,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             mcp_servers,
             plugins,
             marketplaces,
-            otel,
             apps: _apps,
             rules,
             enforce_residency,
@@ -2721,7 +2418,6 @@ impl TryFrom<ConfigRequirementsWithSources> for ConfigRequirements {
             mcp_servers,
             plugins,
             marketplaces,
-            otel,
             exec_policy,
             enforce_residency,
             network,

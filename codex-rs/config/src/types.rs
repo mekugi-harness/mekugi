@@ -25,15 +25,12 @@ pub use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::ToolExposureSurface;
 pub use codex_protocol::config_types::WebSearchMode;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use std::collections::BTreeMap;
-use std::collections::HashMap;
-use std::fmt;
-use std::num::NonZeroU64;
-
-use codex_utils_redacted_string::RedactedString;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::fmt;
 
 pub use crate::tui_effects::TuiEffects;
 pub use crate::tui_keymap::KeybindingSpec;
@@ -53,7 +50,6 @@ pub use crate::tui_keymap::TuiVimOperatorKeymap;
 pub use crate::tui_keymap::TuiVimSearchKeymap;
 pub use crate::tui_rendering::TuiRendering;
 
-pub const DEFAULT_OTEL_ENVIRONMENT: &str = "dev";
 pub const DEFAULT_MEMORIES_MAX_ROLLOUTS_PER_STARTUP: usize = 2;
 pub const DEFAULT_MEMORIES_MAX_ROLLOUT_AGE_DAYS: i64 = 10;
 pub const DEFAULT_MEMORIES_MIN_ROLLOUT_IDLE_HOURS: i64 = 6;
@@ -598,153 +594,6 @@ pub struct AppsConfigToml {
     /// Per-app settings keyed by app ID (for example `[apps.google_drive]`).
     #[serde(default, flatten)]
     pub apps: HashMap<String, AppConfig>,
-}
-
-// ===== OTEL configuration =====
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum OtelHttpProtocol {
-    /// Binary payload
-    Binary,
-    /// JSON payload
-    Json,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-#[serde(rename_all = "kebab-case")]
-pub struct OtelTlsConfig {
-    pub ca_certificate: Option<AbsolutePathBuf>,
-    pub client_certificate: Option<AbsolutePathBuf>,
-    pub client_private_key: Option<AbsolutePathBuf>,
-}
-
-/// Which OTEL exporter to use.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-#[serde(rename_all = "kebab-case")]
-pub enum OtelExporterKind {
-    None,
-    Statsig,
-    OtlpHttp {
-        endpoint: String,
-        #[serde(default)]
-        #[schemars(with = "HashMap<String, String>")]
-        headers: HashMap<String, RedactedString>,
-        protocol: OtelHttpProtocol,
-        #[serde(default)]
-        tls: Option<OtelTlsConfig>,
-    },
-    OtlpGrpc {
-        endpoint: String,
-        #[serde(default)]
-        #[schemars(with = "HashMap<String, String>")]
-        headers: HashMap<String, RedactedString>,
-        #[serde(default)]
-        tls: Option<OtelTlsConfig>,
-    },
-}
-
-/// OTEL settings loaded from config.toml. Fields are optional so we can apply defaults.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct OtelConfigToml {
-    /// Command that prints a JSON object of HTTP headers for explicit OTLP HTTP exporters.
-    /// Runs from CODEX_HOME. Repository-local configuration cannot set OTel options.
-    pub headers_helper: Option<String>,
-    /// Interval between helper executions in milliseconds. Defaults to 29 minutes.
-    pub headers_helper_refresh_interval_ms: Option<NonZeroU64>,
-    /// Byte limit for tool-result log output; independent of model-visible output.
-    pub tool_result: Option<codex_protocol::config_types::ToolResultLogConfig>,
-    /// Log successful SSE events whose kind ends in `.delta`. Defaults to true.
-    /// Disabling this preserves errors, completion events, and metrics.
-    pub log_sse_deltas: Option<bool>,
-    /// Log user prompt in traces
-    pub log_user_prompt: Option<bool>,
-    /// Opt in to logging final main-agent and spawned-subagent responses to an OTLP log exporter.
-    /// Defaults to false. Response text can be sensitive and is capped at 64 KiB.
-    pub log_agent_responses: Option<bool>,
-    /// Opt in to logging completed Guardian assessments to an OTLP log exporter.
-    /// Defaults to false. Rationales can be sensitive and are capped at 64 KiB.
-    pub log_guardian_assessments: Option<bool>,
-
-    /// Mark traces with environment (dev, staging, prod, test). Defaults to dev.
-    pub environment: Option<String>,
-
-    /// Optional log exporter
-    pub exporter: Option<OtelExporterKind>,
-
-    /// Optional trace exporter
-    pub trace_exporter: Option<OtelExporterKind>,
-
-    /// Metrics exporter. Defaults to `statsig`, which follows `analytics.enabled`.
-    /// Custom OTLP exporters are independent of `analytics.enabled`; `none` disables metrics export.
-    pub metrics_exporter: Option<OtelExporterKind>,
-
-    /// Attributes to add to every exported trace span.
-    pub span_attributes: Option<HashMap<String, String>>,
-
-    /// Semicolon-separated `key:value` fields to upsert into W3C tracestate members.
-    pub tracestate: Option<BTreeMap<String, BTreeMap<String, String>>>,
-}
-
-/// Effective OTEL settings after defaults are applied.
-#[derive(Debug, Clone, PartialEq)]
-pub struct OtelConfig {
-    pub headers_helper: Option<String>,
-    pub headers_helper_refresh_interval_ms: Option<NonZeroU64>,
-    pub tool_result: codex_protocol::config_types::ToolResultLogConfig,
-    pub log_sse_deltas: bool,
-    pub log_user_prompt: bool,
-    pub log_agent_responses: bool,
-    pub log_guardian_assessments: bool,
-    pub environment: String,
-    pub exporter: OtelExporterKind,
-    pub trace_exporter: OtelExporterKind,
-    pub metrics_exporter: OtelExporterKind,
-    pub span_attributes: HashMap<String, String>,
-    pub tracestate: BTreeMap<String, BTreeMap<String, String>>,
-}
-
-impl Default for OtelConfig {
-    fn default() -> Self {
-        OtelConfig {
-            headers_helper: None,
-            headers_helper_refresh_interval_ms: None,
-            tool_result: Default::default(),
-            log_sse_deltas: true,
-            log_user_prompt: false,
-            log_agent_responses: false,
-            log_guardian_assessments: false,
-            environment: DEFAULT_OTEL_ENVIRONMENT.to_owned(),
-            exporter: OtelExporterKind::None,
-            trace_exporter: OtelExporterKind::None,
-            metrics_exporter: OtelExporterKind::Statsig,
-            span_attributes: HashMap::new(),
-            tracestate: BTreeMap::new(),
-        }
-    }
-}
-
-impl OtelConfig {
-    /// Response text requires a separate opt-in and an explicit OTLP log destination.
-    pub fn agent_response_logging_enabled(&self) -> bool {
-        self.log_agent_responses
-            && matches!(
-                self.exporter,
-                OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
-            )
-    }
-
-    /// Assessment text requires an explicit opt-in and an OTLP log destination.
-    pub fn guardian_assessment_logging_enabled(&self) -> bool {
-        self.log_guardian_assessments
-            && matches!(
-                self.exporter,
-                OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. }
-            )
-    }
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

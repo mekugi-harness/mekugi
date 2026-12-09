@@ -27,7 +27,6 @@ struct State {
 pub struct ReviewBlockingTurn {
     id: String,
     tracker: Weak<ReviewBlocking>,
-    telemetry: Arc<codex_otel::SessionTelemetry>,
 }
 
 impl State {
@@ -86,11 +85,7 @@ impl Interval {
 }
 
 impl ReviewBlocking {
-    pub fn start_turn(
-        self: &Arc<Self>,
-        turn_id: &str,
-        telemetry: Arc<codex_otel::SessionTelemetry>,
-    ) -> ReviewBlockingTurn {
+    pub fn start_turn(self: &Arc<Self>, turn_id: &str) -> ReviewBlockingTurn {
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -98,23 +93,14 @@ impl ReviewBlocking {
         ReviewBlockingTurn {
             id: turn_id.to_owned(),
             tracker: Arc::downgrade(self),
-            telemetry,
         }
     }
 
-    pub fn finish_turn(&self, turn: &ReviewBlockingTurn, outcome: &'static str) {
-        let elapsed = self
-            .state
+    pub fn finish_turn(&self, turn: &ReviewBlockingTurn) {
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .finish_turn(&turn.id, Instant::now());
-        if let Some(elapsed) = elapsed {
-            turn.telemetry.record_duration(
-                "codex.guardian.turn.blocking_ms",
-                elapsed,
-                &[("outcome", outcome)],
-            );
-        }
     }
 
     pub(crate) fn enter(self: &Arc<Self>) -> BlockingGuard {

@@ -48,13 +48,6 @@ use crate::state::TaskKind;
 use crate::state::TurnState;
 use crate::turn_timing::IncompleteReason;
 use codex_context_fragments::RenderedFragment;
-use codex_otel::SessionTelemetry;
-use codex_otel::TURN_E2E_DURATION_METRIC;
-use codex_otel::TURN_MEMORY_METRIC;
-use codex_otel::TURN_NETWORK_PROXY_METRIC;
-use codex_otel::TURN_TOOL_CALL_METRIC;
-use codex_otel::TURN_UNIFIED_EXEC_RUNNING_PROCESSES_METRIC;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::ErrorEvent;
@@ -233,46 +226,6 @@ pub(crate) fn interrupted_turn_history_marker(
 
 fn is_automatic_rollout_stop(cause: &CodexErrorInfo) -> bool {
     matches!(cause, CodexErrorInfo::SessionBudgetExceeded)
-}
-
-fn emit_turn_network_proxy_metric(
-    session_telemetry: &SessionTelemetry,
-    network_proxy_active: bool,
-    tmp_mem: (&str, &str),
-) {
-    let active = if network_proxy_active {
-        "true"
-    } else {
-        "false"
-    };
-    session_telemetry.counter(
-        TURN_NETWORK_PROXY_METRIC,
-        /*inc*/ 1,
-        &[("active", active), tmp_mem],
-    );
-}
-
-fn emit_turn_memory_metric(
-    session_telemetry: &SessionTelemetry,
-    feature_enabled: bool,
-    config_enabled: bool,
-    has_citations: bool,
-) {
-    let read_allowed = feature_enabled && config_enabled;
-    session_telemetry.counter(
-        TURN_MEMORY_METRIC,
-        /*inc*/ 1,
-        &[
-            ("read_allowed", bool_tag(read_allowed)),
-            ("feature_enabled", bool_tag(feature_enabled)),
-            ("config_use_memories", bool_tag(config_enabled)),
-            ("has_citations", bool_tag(has_citations)),
-        ],
-    );
-}
-
-fn bool_tag(value: bool) -> &'static str {
-    if value { "true" } else { "false" }
 }
 
 /// Async task that drives a [`Session`] turn.
@@ -535,7 +488,6 @@ impl Session {
             codex.turn.token_usage.reasoning_output_tokens = field::Empty,
             codex.turn.token_usage.total_tokens = field::Empty,
         );
-        let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
         let task_future = async move {
             let ctx_for_finish = Arc::clone(&ctx);
             let mut task_result = async {
@@ -601,17 +553,7 @@ impl Session {
             done_clone.notify_waiters();
         }
         .instrument(task_span);
-        if task_kind == TaskKind::Regular {
-            crate::agent::turn_metrics::record_start(
-                &self.services.thread_extension_data,
-                &turn_context,
-            );
-        }
-        let handle = tokio::spawn(storage_originator.scope(task_future));
-        let timer = turn_context
-            .session_telemetry
-            .start_timer(TURN_E2E_DURATION_METRIC, &[])
-            .ok();
+        let handle = tokio::spawn(task_future);
         let running_task = RunningTask {
             done,
             handle: AbortOnDropHandle::new(handle),
@@ -628,7 +570,6 @@ impl Session {
             outcome_handoff,
             pending_initial_input,
             _diagnostics_guard: ACTIVE_TURNS.track(),
-            _timer: timer,
         };
         turn.task = Some(running_task);
         TurnInputSubmission::Started {
@@ -947,19 +888,9 @@ impl Session {
             .input_queue
             .take_pending_input_for_turn_state(turn_state.as_ref())
             .await;
-        let (
-            turn_had_memory_citation,
-            turn_tool_calls,
-            token_usage_at_turn_start,
-            token_usage_by_model,
-        ) = {
-            let mut ts = turn_state.lock().await;
-            (
-                ts.has_memory_citation,
-                ts.tool_calls,
-                ts.token_usage_at_turn_start.clone(),
-                std::mem::take(&mut ts.token_usage_by_model),
-            )
+        let token_usage_at_turn_start = {
+            let ts = turn_state.lock().await;
+            ts.token_usage_at_turn_start.clone()
         };
         let record_result = run_hooks_and_record_input_entries(
             self,
@@ -1022,28 +953,8 @@ impl Session {
             )
             .await;
         }
-        let turn_telemetry = &turn_context.session_telemetry;
-        // Emit token usage metrics.
+        // Record token usage on the current span.
         {
-            // TODO(jif): drop this
-            let tmp_mem = (
-                "tmp_mem_enabled",
-                if self.enabled(Feature::MemoryTool) {
-                    "true"
-                } else {
-                    "false"
-                },
-            );
-            emit_turn_network_proxy_metric(
-                turn_telemetry,
-                /*network_proxy_active*/ false,
-                tmp_mem,
-            );
-            turn_telemetry.histogram(
-                TURN_TOOL_CALL_METRIC,
-                i64::try_from(turn_tool_calls).unwrap_or(i64::MAX),
-                &[tmp_mem],
-            );
             let total_token_usage = self.total_token_usage().await.unwrap_or_default();
             let turn_token_usage = TokenUsage {
                 input_tokens: (total_token_usage.input_tokens
@@ -1095,19 +1006,7 @@ impl Session {
                 "codex.turn.token_usage.total_tokens",
                 turn_token_usage.total_tokens,
             );
-            token_usage_by_model.emit(turn_telemetry, tmp_mem);
         }
-        emit_turn_memory_metric(
-            turn_telemetry,
-            turn_context.config.features.enabled(Feature::MemoryTool),
-            turn_context.config.memories.use_memories,
-            turn_had_memory_citation,
-        );
-        turn_telemetry.counter(
-            TURN_UNIFIED_EXEC_RUNNING_PROCESSES_METRIC,
-            i64::try_from(self.list_background_terminals().await.len()).unwrap_or(i64::MAX),
-            &[],
-        );
         let started_at = turn_context.turn_timing_state.started_at_unix_secs().await;
         let (completed_at, duration_ms, profile) = turn_context
             .turn_timing_state
@@ -1379,9 +1278,7 @@ impl Session {
                         additional_context,
                     } if matches!(item.item, ResponseItem::AgentMessage { .. }) => {
                         if let Some(context) = additional_context {
-                            pending_mail.extend(
-                                merge_submitted_context(self, &task.turn_context, &context).await,
-                            );
+                            pending_mail.extend(merge_submitted_context(self, &context).await);
                         }
                         pending_mail.push(item);
                     }

@@ -4,6 +4,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::invocation::InvocationType;
+use crate::telemetry::sanitize_metric_tag_value;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionMetrics;
 use codex_extension_api::FunctionCallError;
@@ -17,10 +18,6 @@ use codex_extension_api::ToolSpec;
 use codex_extension_api::parse_tool_input_schema;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_mcp::McpResourceClient;
-use codex_otel::SessionTelemetry;
-use codex_otel::SkillInvocationEvent;
-use codex_otel::SkillInvocationType;
-use codex_otel::sanitize_metric_tag_value;
 use codex_tools::ResponsesApiNamespace;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::default_namespace_description;
@@ -101,7 +98,6 @@ pub(crate) fn skill_tools(
 
 #[derive(Clone)]
 pub(crate) struct SkillAnalytics {
-    telemetry: Option<Arc<SessionTelemetry>>,
     metrics: Option<Arc<dyn ExtensionMetrics>>,
     turn_metrics: Option<Arc<SkillTurnMetrics>>,
 }
@@ -112,7 +108,6 @@ impl SkillAnalytics {
         thread_store: &ExtensionData,
     ) -> Option<Self> {
         Some(Self {
-            telemetry: session_store.get::<SessionTelemetry>(),
             metrics: session_store
                 .get::<SkillsSessionState>()
                 .and_then(|state| state.extension_metrics.clone()),
@@ -135,22 +130,6 @@ impl SkillAnalytics {
         invocation_type: InvocationType,
     ) {
         let invocation = skill.invocation(source, invocation_type);
-        if let Some(telemetry) = &self.telemetry {
-            telemetry
-                .as_ref()
-                .clone()
-                .with_model(&model, &model)
-                .skill_invocation(SkillInvocationEvent {
-                    turn_id: &turn_id,
-                    skill_name: &skill.name,
-                    scope: skill.analytics_scope,
-                    plugin_id: invocation.plugin_id.as_deref(),
-                    invocation_type: match invocation_type {
-                        InvocationType::Explicit => SkillInvocationType::Explicit,
-                        InvocationType::Implicit => SkillInvocationType::Implicit,
-                    },
-                });
-        }
         let turn_metrics = self
             .turn_metrics
             .as_ref()

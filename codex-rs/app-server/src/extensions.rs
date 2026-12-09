@@ -71,7 +71,7 @@ pub(crate) fn thread_extensions(
         http_client_factory,
     );
     codex_guardian_v2::install(&mut builder, auth_manager.clone(), thread_manager);
-    codex_memories_extension::install(&mut builder, codex_otel::global());
+    codex_memories_extension::install(&mut builder);
     codex_mcp_extension::install(&mut builder);
     codex_mcp_extension::install_plugins(&mut builder, environment_manager);
     codex_web_search_extension::install(&mut builder, auth_manager.clone());
@@ -84,10 +84,9 @@ pub(crate) fn thread_extensions(
     if let Some(provider) = cloud_skill_provider {
         skill_providers = skill_providers.with_cloud_provider(provider);
     }
-    codex_skills_extension::install_with_providers_and_metrics(
+    codex_skills_extension::install_with_providers(
         &mut builder,
         skill_providers,
-        codex_otel::global(),
         |config: &Config| codex_skills_extension::SkillsExtensionConfig {
             include_instructions: config.include_skill_instructions,
             catalog_deltas_enabled: config

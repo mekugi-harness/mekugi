@@ -18,8 +18,6 @@ use codex_protocol::shell_environment::CODEX_THREAD_ID_ENV_VAR;
 use codex_utils_pty::ExecCommandSession;
 use codex_utils_pty::ProcessSignal as PtyProcessSignal;
 use codex_utils_pty::SpawnOptions;
-use opentelemetry::trace::SpanContext;
-use opentelemetry::trace::TraceContextExt;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
@@ -68,9 +66,6 @@ use crate::rpc::invalid_request;
 use crate::rpc_server_requests::RpcServerRequestSender;
 #[cfg(unix)]
 use crate::shell_snapshot::CapturePurpose;
-use crate::telemetry::ExecServerTelemetry;
-use crate::telemetry::ProcessMetricGuard;
-use crate::telemetry::record_recovery_retention_expired;
 
 const RETAINED_OUTPUT_BYTES_PER_PROCESS: usize = 1024 * 1024;
 // Each process/read chunk needs four JSON values. Keep retained replay below the
@@ -99,7 +94,6 @@ struct RunningProcess {
     output_notify: Arc<Notify>,
     open_streams: usize,
     closed: bool,
-    metrics: Option<ProcessMetricGuard>,
     termination_requested: bool,
 }
 
@@ -148,7 +142,6 @@ struct Inner {
     rpc_output_retention: Option<Duration>,
     #[cfg(unix)]
     shell_snapshots: crate::shell_snapshot::ShellSnapshotCache,
-    telemetry: ExecServerTelemetry,
 }
 
 #[derive(Clone)]
@@ -181,7 +174,6 @@ impl LocalProcess {
         tokio::spawn(async move { while outgoing_rx.recv().await.is_some() {} });
         Self::with_runtime_paths(
             RpcNotificationSender::new(outgoing_tx),
-            ExecServerTelemetry::default(),
             runtime_paths,
             /*rpc_output_retention*/ None,
         )
@@ -189,21 +181,14 @@ impl LocalProcess {
 
     pub(crate) fn new(
         notifications: RpcNotificationSender,
-        telemetry: ExecServerTelemetry,
         runtime_paths: ExecServerRuntimeOptions,
         output_retention: Duration,
     ) -> Self {
-        Self::with_runtime_paths(
-            notifications,
-            telemetry,
-            Some(runtime_paths),
-            Some(output_retention),
-        )
+        Self::with_runtime_paths(notifications, Some(runtime_paths), Some(output_retention))
     }
 
     fn with_runtime_paths(
         notifications: RpcNotificationSender,
-        telemetry: ExecServerTelemetry,
         runtime_paths: Option<ExecServerRuntimeOptions>,
         rpc_output_retention: Option<Duration>,
     ) -> Self {
@@ -216,7 +201,6 @@ impl LocalProcess {
                 rpc_output_retention,
                 #[cfg(unix)]
                 shell_snapshots: crate::shell_snapshot::ShellSnapshotCache::default(),
-                telemetry,
             }),
             runtime_paths,
         }
@@ -233,10 +217,7 @@ impl LocalProcess {
                 })
                 .collect::<Vec<_>>()
         };
-        for mut process in remaining {
-            if let Some(metrics) = process.metrics.take() {
-                metrics.finish("terminated");
-            }
+        for process in remaining {
             process.session.terminate();
         }
     }
@@ -269,7 +250,6 @@ impl LocalProcess {
         params: ExecParams,
         mut telemetry: ProcessTelemetry,
     ) -> Result<(ExecResponse, watch::Sender<u64>, ExecProcessEventLog), JSONRPCErrorError> {
-        telemetry.launch_context = telemetry.launch_context.filter(SpanContext::is_valid);
         let metadata = params.metadata.as_ref();
         telemetry.thread_id = metadata
             .and_then(|metadata| metadata.thread_id.as_ref())
@@ -305,12 +285,7 @@ impl LocalProcess {
         let snapshot_file = self
             .inner
             .shell_snapshots
-            .prepare(
-                &params,
-                &mut prepared,
-                &self.inner.telemetry,
-                CapturePurpose::Execution,
-            )
+            .prepare(&params, &mut prepared, CapturePurpose::Execution)
             .await?;
         let sandbox = ProcessSandboxType::None;
         let sandbox_type = Some(ProcessSandboxType::None);
@@ -366,7 +341,6 @@ impl LocalProcess {
                 return Err(kind.attach_to(internal_error(err.to_string())));
             }
         };
-        let metrics = self.inner.telemetry.process_started(&process_id);
 
         let output_notify = Arc::new(Notify::new());
         let (wake_tx, _wake_rx) = watch::channel(0);
@@ -382,7 +356,6 @@ impl LocalProcess {
             ) {
                 drop(process_map);
                 spawned.session.terminate();
-                metrics.finish("terminated");
                 return Err(invalid_request(format!(
                     "process {process_id} start was cancelled"
                 )));
@@ -405,7 +378,6 @@ impl LocalProcess {
                     output_notify: Arc::clone(&output_notify),
                     open_streams: 2,
                     closed: false,
-                    metrics: Some(metrics),
                     termination_requested: false,
                 })),
             );
@@ -759,12 +731,7 @@ impl ExecBackend for LocalProcess {
             .map_err(map_handler_error)?;
             self.inner
                 .shell_snapshots
-                .prepare(
-                    &params,
-                    &mut prepared,
-                    &self.inner.telemetry,
-                    CapturePurpose::Prewarm,
-                )
+                .prepare(&params, &mut prepared, CapturePurpose::Prewarm)
                 .await
                 .map(|_| ())
                 .map_err(map_handler_error)
@@ -967,28 +934,8 @@ fn watch_exit(
 ) -> impl std::future::Future<Output = ()> + Send {
     // Set the copied OTEL parent before entering; never retain the RPC tracing span.
     let process_span = tracing::info_span!(parent: None, "codex.exec_server.process");
-    if let Some(launch_context) = &telemetry.launch_context {
-        codex_otel::set_parent_from_context(
-            &process_span,
-            opentelemetry::Context::new().with_remote_span_context(launch_context.clone()),
-        );
-    }
     async move {
         let exit_code = exit_rx.await.unwrap_or(-1);
-        {
-            let mut processes = inner.processes.lock().await;
-            if let Some(ProcessEntry::Running(process)) = processes.get_mut(&process_id)
-                && let Some(metrics) = process.metrics.take()
-            {
-                metrics.finish(if process.termination_requested {
-                    "terminated"
-                } else if exit_code == 0 {
-                    "success"
-                } else {
-                    "error"
-                });
-            }
-        };
         let notification = {
             let mut processes = inner.processes.lock().await;
             if let Some(ProcessEntry::Running(process)) = processes.get_mut(&process_id) {
@@ -1094,11 +1041,6 @@ async fn maybe_emit_closed(process_id: ProcessId, inner: Arc<Inner>) {
                 return;
             }
             entry.remove();
-        }
-        if cleanup_inner.rpc_output_retention.is_some()
-            && notification_sender(&cleanup_inner).is_none()
-        {
-            record_recovery_retention_expired("closed_output_timer", retention);
         }
     });
 

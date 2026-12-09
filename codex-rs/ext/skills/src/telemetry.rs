@@ -11,8 +11,20 @@ use codex_extension_api::TurnErrorInput;
 use codex_extension_api::TurnLifecycleContributor;
 use codex_extension_api::TurnStartInput;
 use codex_extension_api::TurnStopInput;
-use codex_otel::sanitize_metric_tag_value;
 use codex_protocol::openai_models::ModelInfo;
+
+pub(crate) fn sanitize_metric_tag_value(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
 
 use crate::state::SkillsSessionState;
 

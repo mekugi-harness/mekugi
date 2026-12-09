@@ -96,8 +96,7 @@ fn trace_from_http_headers(headers: &[HttpHeader]) -> Option<W3cTraceContext> {
         traceparent: Some(header("traceparent")?),
         tracestate: header("tracestate"),
     };
-    codex_otel::context_from_w3c_trace_context(&trace)
-        .and_then(|context| codex_otel::w3c_trace_context_from_context(&context))
+    Some(trace)
 }
 
 impl HttpClient for ExecServerClient {

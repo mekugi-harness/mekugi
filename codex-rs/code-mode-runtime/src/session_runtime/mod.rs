@@ -12,7 +12,6 @@ use bytes::BytesMut;
 pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
 use codex_code_mode_protocol::grpc::StoredValuesSnapshot;
 use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
-use opentelemetry::context::FutureExt;
 use serde_json::Value as JsonValue;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -200,7 +199,6 @@ impl SessionRuntime {
             delegate,
             cell_id: cell_id.clone(),
             inner: Arc::clone(&self.inner),
-            execution_context: opentelemetry::Context::current(),
         });
         let mut cells = self.inner.cells.lock().await;
         if self.inner.shutdown_token.is_cancelled() {
@@ -274,9 +272,6 @@ struct RuntimeCellHost<D: SessionRuntimeDelegate> {
     delegate: Arc<D>,
     cell_id: CellId,
     inner: Arc<Inner>,
-    // Callbacks outlive the initial request and run in separate tasks. Preserve
-    // their trace parent without retaining the request's tracing span.
-    execution_context: opentelemetry::Context,
 }
 
 impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
@@ -296,7 +291,6 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
                 },
                 cancellation_token,
             )
-            .with_context(self.execution_context.clone())
             .await
     }
 

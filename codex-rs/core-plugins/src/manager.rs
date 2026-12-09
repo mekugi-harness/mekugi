@@ -26,8 +26,6 @@ use crate::app_mcp_routing::plugin_supports_apps;
 use crate::http_client_selector::HttpClientSelector;
 use crate::installed_marketplaces::installed_marketplace_roots_from_layer_stack;
 use crate::is_openai_curated_marketplace_name;
-use crate::loaded_cache_metrics;
-use crate::loaded_cache_metrics::RequestOutcome;
 use crate::loader::NonCuratedCacheRefreshMode;
 use crate::loader::PluginHookLoadOutcome;
 use crate::loader::TargetCuratedMarketplace;
@@ -1013,7 +1011,6 @@ impl PluginsManager {
         // same-account revisions also cover ordinary token refreshes, where returning no plugins
         // is wrong, so retry those instead.
         let auth_change_receiver = self.auth_manager.auth_change_receiver();
-        let mut cache_outcome = RequestOutcome::Hit;
 
         loop {
             let auth_revision = *auth_change_receiver.borrow();
@@ -1030,7 +1027,6 @@ impl PluginsManager {
             if let Some(plugins) = self.cached_loaded_plugins(&cache_key) {
                 let outcome = self.resolve_loaded_plugins_for_auth(plugins, auth_mode);
                 if *auth_change_receiver.borrow() == auth_revision {
-                    cache_outcome.record();
                     return outcome;
                 }
                 if !self.remote_installed_plugins_auth_is_current(&auth_identity) {
@@ -1039,15 +1035,7 @@ impl PluginsManager {
                 continue;
             }
 
-            if matches!(cache_outcome, RequestOutcome::Hit) {
-                cache_outcome = RequestOutcome::HitAfterWait;
-            }
-            let wait_started = Instant::now();
             let load_permit = self.loaded_plugins_load_semaphore.acquire().await;
-            loaded_cache_metrics::record_duration(
-                loaded_cache_metrics::WAIT_DURATION,
-                wait_started.elapsed(),
-            );
             let Ok(_load_permit) = load_permit else {
                 warn!("plugin load semaphore closed");
                 return PluginLoadOutcome::default();
@@ -1061,7 +1049,6 @@ impl PluginsManager {
             if let Some(plugins) = self.cached_loaded_plugins(&cache_key) {
                 let outcome = self.resolve_loaded_plugins_for_auth(plugins, auth_mode);
                 if *auth_change_receiver.borrow() == auth_revision {
-                    cache_outcome.record();
                     return outcome;
                 }
                 if !self.remote_installed_plugins_auth_is_current(&auth_identity) {
@@ -1071,8 +1058,6 @@ impl PluginsManager {
             }
             let cache_generation = self.loaded_plugins_cache_generation();
             let plugin_skill_snapshots = new_plugin_skill_snapshots();
-            cache_outcome = RequestOutcome::Load;
-            let load_started = Instant::now();
             let plugins = load_plugins_from_layer_stack(
                 &config.config_layer_stack,
                 &config.plugins,
@@ -1084,10 +1069,6 @@ impl PluginsManager {
                 self.skill_root_loader.as_ref(),
             )
             .await;
-            loaded_cache_metrics::record_duration(
-                loaded_cache_metrics::LOAD_DURATION,
-                load_started.elapsed(),
-            );
             if *auth_change_receiver.borrow() != auth_revision {
                 if !self.remote_installed_plugins_auth_is_current(&auth_identity) {
                     return PluginLoadOutcome::default();
@@ -1103,7 +1084,6 @@ impl PluginsManager {
             );
             let outcome = self.resolve_loaded_plugins_for_auth(plugins, auth_mode);
             if *auth_change_receiver.borrow() == auth_revision {
-                cache_outcome.record();
                 return outcome;
             }
             if !self.remote_installed_plugins_auth_is_current(&auth_identity) {
@@ -1182,7 +1162,6 @@ impl PluginsManager {
         cache.generation = cache.generation.wrapping_add(1);
         cache.entries.clear();
         drop(cache);
-        loaded_cache_metrics::record_event("clear");
     }
 
     fn clear_caches_after_marketplace_source_refresh(
@@ -1253,12 +1232,8 @@ impl PluginsManager {
             plugins,
             plugin_skill_snapshots,
         }));
-        let evicted = cache.entries.len() > LOADED_PLUGINS_CACHE_CAPACITY;
         cache.entries.truncate(LOADED_PLUGINS_CACHE_CAPACITY);
         drop(cache);
-        if evicted {
-            loaded_cache_metrics::record_event("capacity_eviction");
-        }
     }
 
     fn remote_installed_plugin_configs(&self) -> HashMap<String, PluginConfig> {

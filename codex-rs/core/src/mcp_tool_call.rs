@@ -87,7 +87,6 @@ use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_rmcp_client::ElicitationAction;
 use codex_rmcp_client::ElicitationResponse;
 use codex_rollout::state_db;
-use codex_tools::ToolName;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::truncate_mcp_tool_result;
@@ -112,8 +111,6 @@ pub(crate) mod conversation_history;
 mod telemetry;
 
 use account::McpToolAccountError;
-use telemetry::McpCallMetricOutcome;
-use telemetry::emit_mcp_call_metrics;
 use telemetry::mcp_call_metric_outcome;
 use telemetry::record_mcp_call_outcome_span_telemetry;
 
@@ -156,7 +153,6 @@ pub(crate) async fn handle_mcp_tool_call(
     advertised_tool: &ToolInfo,
     prepared_call: anyhow::Result<PreparedMcpCall>,
     hook_tool_name: HookToolName,
-    invocation_tool_name: ToolName,
     source: &crate::tools::context::ToolCallSource,
     arguments: String,
     observe_server_result: impl FnOnce(&PreparedMcpCall, &CallToolResult),
@@ -243,17 +239,6 @@ pub(crate) async fn handle_mcp_tool_call(
             /*already_started*/ false,
         )
         .await;
-        let status = if result.is_ok() { "ok" } else { "error" };
-        let outcome = McpCallMetricOutcome::from_status(status);
-        emit_mcp_call_metrics(
-            &step_context.session_telemetry,
-            &outcome,
-            &server,
-            &tool_name,
-            metadata.connector_id.as_deref(),
-            metadata.connector_name.as_deref(),
-            /*duration*/ None,
-        );
         return Ok(CompletedMcpToolCall {
             result: CallToolResult::from_result(result),
             tool_input: arguments_value
@@ -286,7 +271,6 @@ pub(crate) async fn handle_mcp_tool_call(
         cancellation_token,
         &call_id,
         &invocation,
-        &invocation_tool_name,
         &hook_tool_name,
         metadata,
         prepared_call.config(),
@@ -298,8 +282,6 @@ pub(crate) async fn handle_mcp_tool_call(
     )
     .await
     {
-        let cancellation_outcome = matches!(approval.decision, ReviewDecision::Abort)
-            .then(|| McpCallMetricOutcome::approval_cancelled(approval.source));
         let result = match approval.decision {
             decision @ (ReviewDecision::Approved
             | ReviewDecision::ApprovedForSession
@@ -378,20 +360,6 @@ pub(crate) async fn handle_mcp_tool_call(
                 .await
             }
         };
-
-        let status = if result.is_ok() { "ok" } else { "error" };
-        let outcome =
-            cancellation_outcome.unwrap_or_else(|| McpCallMetricOutcome::from_status(status));
-        emit_mcp_call_metrics(
-            &step_context.session_telemetry,
-            &outcome,
-            &server,
-            &tool_name,
-            metadata.connector_id.as_deref(),
-            metadata.connector_name.as_deref(),
-            /*duration*/ None,
-        );
-
         return Ok(CompletedMcpToolCall {
             result: CallToolResult::from_result(result),
             tool_input: arguments_value
@@ -755,18 +723,6 @@ async fn handle_approved_mcp_tool_call(
         truncate_mcp_tool_result_for_event(&result),
     )
     .await;
-
-    let outcome = mcp_call_metric_outcome(&result).with_request_error_code(request_error_code);
-    emit_mcp_call_metrics(
-        &step_context.session_telemetry,
-        &outcome,
-        &server,
-        &tool_name,
-        connector_id,
-        connector_name,
-        Some(duration),
-    );
-
     Ok(CompletedMcpToolCall {
         result: CallToolResult::from_result(result),
         tool_input,
@@ -1407,14 +1363,6 @@ fn build_mcp_tool_call_request_meta(
         // Attribute trusted browser/REPL telemetry from this turn's configuration,
         // without forwarding internal product identity to unrelated MCP servers.
         turn_metadata.remove("product_sku");
-        if is_node_repl_backed_connector(
-            server,
-            metadata.and_then(|metadata| metadata.connector_id.as_deref()),
-        ) && let Some(sku) = codex_otel::bounded_product_sku(
-            step_context.turn.config.apps_mcp_product_sku.as_deref(),
-        ) {
-            turn_metadata.insert("product_sku".to_string(), serde_json::json!(sku));
-        }
         request_meta.insert(
             crate::X_CODEX_TURN_METADATA_HEADER.to_string(),
             serde_json::Value::Object(turn_metadata),
@@ -1685,7 +1633,6 @@ async fn maybe_request_mcp_tool_approval(
     cancellation_token: &CancellationToken,
     call_id: &str,
     invocation: &McpInvocation,
-    invocation_tool_name: &ToolName,
     hook_tool_name: &HookToolName,
     metadata: &McpToolApprovalMetadata,
     config: &codex_mcp::McpConfig,
@@ -1729,7 +1676,6 @@ async fn maybe_request_mcp_tool_approval(
         review_context: GuardianReviewContext::from(step_context),
         cancellation_token: Some(cancellation_token.clone()),
         call_id: call_id.to_string(),
-        tool_name: invocation_tool_name.clone(),
         strict_auto_review,
         approval_reason: None,
         retry_reason: None,

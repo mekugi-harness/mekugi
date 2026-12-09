@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::ReadMetrics;
 use super::read_rollout_lines;
 use super::scan_lines;
 
@@ -54,7 +53,6 @@ async fn cancellation_during_read_does_not_deliver_the_record() -> anyhow::Resul
     let seen = Arc::clone(&calls);
     let task = tokio::spawn(scan_lines(
         io::BufReader::new(reader).lines(),
-        ReadMetrics::default(),
         move |lines| {
             for line in lines {
                 line?;

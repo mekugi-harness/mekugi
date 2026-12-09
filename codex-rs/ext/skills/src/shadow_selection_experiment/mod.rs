@@ -13,12 +13,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::time::Duration;
-use std::time::Instant;
 
 use crate::HostSkillsSnapshot;
 use codex_extension_api::TurnInputContext;
-use codex_otel::MetricsClient;
 use codex_protocol::user_input::UserInput;
 use tokio::sync::Semaphore;
 
@@ -47,20 +44,12 @@ const MAX_SHADOW_RESULTS: usize = 50;
 // only in the background; turn preparation never waits for a ranking slot.
 static RANKING_SLOTS: Semaphore = Semaphore::const_new(2);
 
-const RUN_METRIC: &str = "codex.skills.shadow_selection";
-const DURATION_METRIC: &str = "codex.skills.shadow_selection.duration_ms";
-const CATALOG_ENTRY_COUNT_METRIC: &str = "codex.skills.shadow_selection.catalog_entries";
-const SELECTED_ENTRY_COUNT_METRIC: &str = "codex.skills.shadow_selection.selected_entries";
-const QUERY_TERM_COUNT_METRIC: &str = "codex.skills.shadow_selection.query_terms";
-const REDUCTION_BPS_METRIC: &str = "codex.skills.shadow_selection.reduction_bps";
-
 pub(crate) struct ShadowSelectionExperiment {
     selectors: Vec<Box<dyn CheapSkillSelector>>,
-    metrics_client: Option<MetricsClient>,
 }
 
 impl ShadowSelectionExperiment {
-    pub(crate) fn new(metrics_client: Option<MetricsClient>) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             selectors: vec![
                 Box::new(WeightedLexicalSkillSelector),
@@ -70,7 +59,6 @@ impl ShadowSelectionExperiment {
                 Box::new(RrfLexicalCharSkillSelector),
                 Box::new(RoutingCardLexicalSkillSelector),
             ],
-            metrics_client,
         }
     }
 
@@ -110,14 +98,12 @@ impl ShadowSelectionExperiment {
                 eligible_skill_resources.insert(resource);
             }
         }
-        let (invocations, pending_invocations) = tokio::sync::mpsc::unbounded_channel();
         let state = ShadowSelectionTurnState {
             turn_id: input.turn_id.clone(),
             eligible_skill_resources,
             seen_skill_resources: Mutex::new(HashSet::new()),
             recent_skill_invocations,
             task_context: Arc::clone(&task_context),
-            invocations,
         };
 
         // Explicit intent is a relevance signal even if the subsequent prompt read fails.
@@ -143,28 +129,18 @@ impl ShadowSelectionExperiment {
             recent_skill_resources,
             task_snapshot,
         };
-        tokio::spawn(Arc::clone(self).evaluate(
-            selection_input,
-            pending_invocations,
-            tracing::Span::current(),
-        ));
+        tokio::spawn(Arc::clone(self).evaluate(selection_input, tracing::Span::current()));
         state
     }
 
     /// Own the rankings and drain observations for this turn, including those queued
     /// during ranking. Dropping the turn's observer closes the channel after its last read.
-    async fn evaluate(
-        self: Arc<Self>,
-        input: ShadowSelectionInput,
-        mut invocations: tokio::sync::mpsc::UnboundedReceiver<String>,
-        parent: tracing::Span,
-    ) {
-        let query_script = query_script_tag(&input.query.text);
+    async fn evaluate(self: Arc<Self>, input: ShadowSelectionInput, parent: tracing::Span) {
         let experiment = Arc::clone(&self);
         let Ok(permit) = RANKING_SLOTS.acquire().await else {
             return;
         };
-        let ranked_selections = match tokio::task::spawn_blocking(move || {
+        if let Err(error) = tokio::task::spawn_blocking(move || {
             // A cancelled async task must not release capacity while its blocking
             // worker is still running. Release it before waiting for invocations.
             let _permit = permit;
@@ -172,34 +148,7 @@ impl ShadowSelectionExperiment {
         })
         .await
         {
-            Ok(rankings) => rankings,
-            Err(error) => {
-                tracing::warn!(%error, "shadow skill selection failed");
-                return;
-            }
-        };
-        let Some(metrics_client) = self.metrics_client.as_ref() else {
-            return;
-        };
-        while let Some(skill_resource) = invocations.recv().await {
-            for selection in &ranked_selections {
-                let rank = selection
-                    .skill_resources
-                    .iter()
-                    .position(|candidate| candidate == &skill_resource)
-                    .map(|index| index + 1);
-                let tags = [
-                    ("method", selection.method),
-                    ("hit", bool_tag(rank.is_some())),
-                    ("rank", rank_bucket(rank)),
-                    ("query_script", query_script),
-                ];
-                let _ = metrics_client.counter(
-                    "codex.skills.shadow_selection.invocation",
-                    /*inc*/ 1,
-                    &tags,
-                );
-            }
+            tracing::warn!(%error, "shadow skill selection failed");
         }
     }
 
@@ -210,7 +159,7 @@ impl ShadowSelectionExperiment {
         skip_all,
         fields(catalog_entries = input.eligible_ids.len())
     )]
-    fn rank(&self, input: ShadowSelectionInput, parent: tracing::Span) -> Vec<RankedSelection> {
+    fn rank(&self, input: ShadowSelectionInput, parent: tracing::Span) {
         let ShadowSelectionInput {
             catalog,
             host_snapshot,
@@ -267,8 +216,6 @@ impl ShadowSelectionExperiment {
             ),
             routing_selector.clone(),
         );
-        let mut ranked_selections = Vec::with_capacity(self.selectors.len() + 6);
-
         for (method, selector, query) in self
             .selectors
             .iter()
@@ -288,27 +235,9 @@ impl ShadowSelectionExperiment {
             )])
         {
             let query_script = query_script_tag(&query.text);
-            let start = Instant::now();
             let selection =
                 selector.select(&query.text, &documents, /*limit*/ MAX_SHADOW_RESULTS);
-            let duration = start.elapsed();
             let selected_ids = sanitize_selected_ids(&selection, &eligible_ids);
-            self.record_metrics(ShadowSelectionObservation {
-                method,
-                selection: &selection,
-                query_truncated_before_selection: query.truncated,
-                query_script,
-                catalog_entry_count: documents.len(),
-                selected_entry_count: selected_ids.len(),
-                duration,
-            });
-            ranked_selections.push(RankedSelection {
-                method,
-                skill_resources: selected_ids
-                    .iter()
-                    .map(|id| normalize_skill_resource(catalog.entries[*id].main_prompt.as_str()))
-                    .collect(),
-            });
             tracing::debug!(
                 method,
                 catalog_entries = documents.len(),
@@ -320,56 +249,6 @@ impl ShadowSelectionExperiment {
                 "ran shadow skill selection"
             );
         }
-
-        ranked_selections
-    }
-
-    fn record_metrics(&self, observation: ShadowSelectionObservation<'_>) {
-        let Some(metrics_client) = self.metrics_client.as_ref() else {
-            return;
-        };
-        let ShadowSelectionObservation {
-            method,
-            selection,
-            query_truncated_before_selection,
-            query_script,
-            catalog_entry_count,
-            selected_entry_count,
-            duration,
-        } = observation;
-        let status = selection_status(selection, selected_entry_count);
-        let query_truncated =
-            bool_tag(query_truncated_before_selection || selection.query_truncated);
-        let candidate_set_truncated = bool_tag(selection.candidate_set_truncated);
-        let tags = [
-            ("method", method),
-            ("status", status),
-            ("query_script", query_script),
-            ("query_truncated", query_truncated),
-            ("candidate_set_truncated", candidate_set_truncated),
-        ];
-        let _ = metrics_client.counter(RUN_METRIC, /*inc*/ 1, &tags);
-        let _ = metrics_client.record_duration(DURATION_METRIC, duration, &tags);
-        let _ = metrics_client.histogram(
-            CATALOG_ENTRY_COUNT_METRIC,
-            metric_value(catalog_entry_count),
-            &tags,
-        );
-        let _ = metrics_client.histogram(
-            SELECTED_ENTRY_COUNT_METRIC,
-            metric_value(selected_entry_count),
-            &tags,
-        );
-        let _ = metrics_client.histogram(
-            QUERY_TERM_COUNT_METRIC,
-            metric_value(selection.query_term_count),
-            &tags,
-        );
-        let _ = metrics_client.histogram(
-            REDUCTION_BPS_METRIC,
-            reduction_bps(catalog_entry_count, selected_entry_count),
-            &tags,
-        );
     }
 }
 
@@ -379,7 +258,6 @@ pub(crate) struct ShadowSelectionTurnState {
     seen_skill_resources: Mutex<HashSet<String>>,
     recent_skill_invocations: Arc<RecentSkillInvocations>,
     task_context: Arc<ShadowTaskContext>,
-    invocations: tokio::sync::mpsc::UnboundedSender<String>,
 }
 
 impl ShadowSelectionTurnState {
@@ -396,9 +274,7 @@ impl ShadowSelectionTurnState {
             return;
         }
         self.recent_skill_invocations.record(skill_resource.clone());
-        self.task_context
-            .record(&self.turn_id, skill_resource.clone());
-        let _ = self.invocations.send(skill_resource);
+        self.task_context.record(&self.turn_id, skill_resource);
     }
 }
 
@@ -443,21 +319,6 @@ impl RecentSkillInvocations {
     }
 }
 
-struct RankedSelection {
-    method: &'static str,
-    skill_resources: Vec<String>,
-}
-
-struct ShadowSelectionObservation<'a> {
-    method: &'static str,
-    selection: &'a CheapSkillSelection,
-    query_truncated_before_selection: bool,
-    query_script: &'static str,
-    catalog_entry_count: usize,
-    selected_entry_count: usize,
-    duration: Duration,
-}
-
 fn sanitize_selected_ids(
     selection: &CheapSkillSelection,
     eligible_ids: &HashSet<usize>,
@@ -470,52 +331,6 @@ fn sanitize_selected_ids(
         .filter(|id| eligible_ids.contains(id) && seen.insert(*id))
         .take(MAX_SHADOW_RESULTS)
         .collect()
-}
-
-fn selection_status(selection: &CheapSkillSelection, selected_entry_count: usize) -> &'static str {
-    if selected_entry_count > 0 {
-        "selected"
-    } else if selection.query_term_count == 0 {
-        "no_query_terms"
-    } else {
-        "no_matches"
-    }
-}
-
-fn reduction_bps(catalog_entry_count: usize, selected_entry_count: usize) -> i64 {
-    if catalog_entry_count == 0 {
-        return 0;
-    }
-    10_000i64.saturating_sub(ratio_bps(selected_entry_count, catalog_entry_count))
-}
-
-fn ratio_bps(numerator: usize, denominator: usize) -> i64 {
-    if denominator == 0 {
-        return 0;
-    }
-    let numerator = u128::try_from(numerator).unwrap_or(u128::MAX);
-    let denominator = u128::try_from(denominator).unwrap_or(u128::MAX);
-    let basis_points = numerator.saturating_mul(10_000) / denominator;
-    i64::try_from(basis_points).unwrap_or(i64::MAX)
-}
-
-fn metric_value(value: usize) -> i64 {
-    i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-fn bool_tag(value: bool) -> &'static str {
-    if value { "true" } else { "false" }
-}
-
-fn rank_bucket(rank: Option<usize>) -> &'static str {
-    match rank {
-        Some(1) => "1",
-        Some(2..=5) => "2_5",
-        Some(6..=10) => "6_10",
-        Some(11..=20) => "11_20",
-        Some(21..=MAX_SHADOW_RESULTS) => "21_50",
-        Some(_) | None => "miss",
-    }
 }
 
 fn normalize_skill_resource(skill_resource: &str) -> String {

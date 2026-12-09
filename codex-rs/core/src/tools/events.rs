@@ -1,28 +1,17 @@
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use codex_core_plugins::PluginCommandAttribution;
-use codex_core_plugins::recognize_artifact_operation;
-use codex_otel::ARTIFACT_OPERATION_EXPECTED_OUTPUT_COUNT_METRIC;
-use codex_otel::ARTIFACT_OPERATION_STARTED_METRIC;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::items::CommandExecutionItem;
 use codex_protocol::items::CommandExecutionStatus;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::items::TurnItem;
-use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::parse_command::ParsedCommand;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::ExecCommandStatus;
 use codex_shell_command::parse_command::parse_command;
 use codex_utils_path_uri::PathUri;
-use codex_utils_string::truncate_middle_with_token_budget;
 use std::time::Duration;
-
-const REJECTION_MESSAGE_MAX_TOKENS: usize = 900;
-
-pub(super) fn truncate_rejection_message(message: &str) -> String {
-    truncate_middle_with_token_budget(message, REJECTION_MESSAGE_MAX_TOKENS).0
-}
 
 #[derive(Clone, Copy)]
 pub(crate) struct ToolEventCtx<'a> {
@@ -30,24 +19,16 @@ pub(crate) struct ToolEventCtx<'a> {
     pub model_context: Option<&'a ModelInvocationContext>,
     pub session: &'a Session,
     pub turn: &'a TurnContext,
-    /// Model captured by the step that issued this call, including delayed completion events.
-    pub model_info: &'a ModelInfo,
     pub call_id: &'a str,
 }
 
 impl<'a> ToolEventCtx<'a> {
-    pub fn new(
-        session: &'a Session,
-        turn: &'a TurnContext,
-        model_info: &'a ModelInfo,
-        call_id: &'a str,
-    ) -> Self {
+    pub fn new(session: &'a Session, turn: &'a TurnContext, call_id: &'a str) -> Self {
         Self {
             model_context: None,
             sandbox_type: None,
             session,
             turn,
-            model_info,
             call_id,
         }
     }
@@ -66,33 +47,6 @@ pub(crate) enum ToolEventFailure {
 }
 
 async fn emit_exec_command_begin(ctx: ToolEventCtx<'_>, exec_input: &ExecCommandInput<'_>) {
-    if exec_input.source == ExecCommandSource::UnifiedExecStartup
-        && let Some(attribution) = exec_input.plugin_attribution
-        && let Some(operation) = recognize_artifact_operation(Some(attribution), exec_input.command)
-    {
-        let metric_tags = [
-            ("skill", operation.plugin_name),
-            ("artifact_type", operation.artifact_type),
-            ("operation_kind", operation.operation_kind),
-            ("output_format", operation.output_format),
-            ("execution_backend", "unified_exec"),
-        ];
-        let session_telemetry = ctx
-            .turn
-            .session_telemetry
-            .clone()
-            .with_model(&ctx.model_info.slug, &ctx.model_info.slug);
-        session_telemetry.counter(
-            ARTIFACT_OPERATION_STARTED_METRIC,
-            /*inc*/ 1,
-            &metric_tags,
-        );
-        session_telemetry.histogram(
-            ARTIFACT_OPERATION_EXPECTED_OUTPUT_COUNT_METRIC,
-            i64::from(operation.expected_output_count),
-            &metric_tags,
-        );
-    }
     let (plugin_id, script_path) = plugin_attribution_fields(exec_input.plugin_attribution);
     ctx.session
         .emit_turn_item_started(

@@ -100,13 +100,6 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
         async_approval: Option<ExtensionFuture<'a, ()>>,
     ) -> ExtensionFuture<'a, Option<ReviewDecision>> {
         Box::pin(async move {
-            if async_approval.is_none() {
-                self.telemetry.counter(
-                    "codex.guardian.review.route",
-                    /*inc*/ 1,
-                    &[("route", "required_sync"), ("reason", reason.into())],
-                );
-            }
             let deadline = ReviewDeadline::from_timeout(self.timeout);
             let (prepared, report) = match self
                 .host
@@ -127,7 +120,6 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 let prepared = Arc::clone(&prepared);
                 let cancellation = cancellation.clone();
                 let attempts = Arc::clone(&attempts);
-                let telemetry = self.telemetry.clone();
                 async move {
                     crate::run_with_retry(
                         GuardianReviewSessionLimits {
@@ -135,7 +127,6 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                             deadline,
                         },
                         Some(&cancellation),
-                        Some(&telemetry),
                         |deadline| {
                             attempts.fetch_add(/*val*/ 1, Ordering::Relaxed);
                             host.attempt(&prepared, deadline, &cancellation)
@@ -180,7 +171,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
             };
             let completed_at_ms = crate::now_unix_millis();
             let cached_approval = matches!(outcome, GuardianReviewOutcome::CachedApproval);
-            let (completed, elapsed) = report.complete(
+            let completed = report.complete(
                 outcome,
                 self.model,
                 self.require_guardian,
@@ -207,14 +198,6 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 failure_reason = ?completed.analytics.failure_reason,
                 "Guardian probe comparison"
             );
-            if self.log_assessments
-                && !cached_approval
-                && let Some(event) = &completed.event
-            {
-                self.telemetry
-                    .guardian_assessment(event, completed.assessment_outcome);
-            }
-            report.track(self.telemetry, completed.analytics, elapsed);
             if let Some(message) = completed.warning {
                 self.host
                     .emit(EventMsg::GuardianWarning(WarningEvent { message }))
@@ -237,11 +220,6 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 if completed.assessment_outcome == Some(GuardianAssessmentOutcome::Deny) {
                     if let Some(message) = denials.record_denial(&turn_id, &model).await {
                         // The denial window returns a warning only once per turn.
-                        self.telemetry.counter(
-                            "codex.guardian.denial_limit_reached",
-                            /*inc*/ 1,
-                            &[],
-                        );
                         self.host
                             .interrupt(
                                 &turn_id,

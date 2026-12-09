@@ -70,8 +70,6 @@ impl ApprovalStore {
 /// Reuses a session approval, otherwise prompts and remembers any new session approval.
 pub(crate) async fn with_cached_approval<K, F, Fut>(
     services: &SessionServices,
-    // Name of the tool, used for metrics collection.
-    tool_name: &str,
     key: K,
     fetch: F,
 ) -> ReviewDecision
@@ -88,15 +86,6 @@ where
     }
 
     let decision = fetch().await;
-
-    services.session_telemetry.counter(
-        "codex.approval.requested",
-        /*inc*/ 1,
-        &[
-            ("tool", tool_name),
-            ("approved", decision.to_opaque_string()),
-        ],
-    );
 
     if matches!(decision, ReviewDecision::ApprovedForSession) {
         let mut store = services.tool_approvals.lock().await;

@@ -30,7 +30,6 @@ use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use std::time::Instant;
 
 use crate::McpServerKey;
 use crate::auth::McpAuthProvider;
@@ -51,7 +50,6 @@ use crate::mcp::ToolPluginContext;
 use crate::openai_docs_source_attribution::maybe_with_openai_docs_source_attribution;
 use crate::pagination::collect_paginated_with_limit;
 use crate::runtime::McpRuntimeContext;
-use crate::runtime::emit_duration;
 use crate::server::EffectiveMcpServer;
 use crate::server::McpCredentialPolicy;
 use crate::server::has_explicit_http_authorization;
@@ -70,7 +68,6 @@ use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
 use codex_exec_server::Environment;
 use codex_login::AuthChangeState;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::McpServerInfo;
 use codex_protocol::protocol::Event;
@@ -97,7 +94,6 @@ use rmcp::model::ElicitationCapability;
 use rmcp::model::Implementation;
 use rmcp::model::InitializeRequestParams;
 use rmcp::model::ProtocolVersion;
-use rmcp::model::ServerPeerInfo;
 use rmcp::model::Tool as RmcpTool;
 use tokio::sync::watch;
 use tokio::time::Instant as TokioInstant;
@@ -113,10 +109,6 @@ const MCP_TOOL_CATALOG_CACHE_CAPABILITY: &str = "codex/tool-catalog-cache";
 const MCP_TOOL_CATALOG_CACHEABLE_PROPERTY: &str = "cacheable";
 // Bound only the model-visible attribution note, not plugin membership or tool availability.
 const MAX_PLUGIN_PROVENANCE_BYTES: usize = 1_024;
-pub(crate) const MCP_TOOLS_LIST_DURATION_METRIC: &str = "codex.mcp.tools.list.duration_ms";
-pub(crate) const MCP_TOOLS_FETCH_UNCACHED_DURATION_METRIC: &str =
-    "codex.mcp.tools.fetch_uncached.duration_ms";
-pub(crate) const CODEX_APPS_REFRESH_DURATION_METRIC: &str = "codex.apps.refresh.duration_ms";
 pub(crate) const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -275,7 +267,6 @@ fn codex_apps_reconnect_backoff(consecutive_failures: u32) -> Duration {
 #[derive(Clone)]
 struct ManagedClientStartup {
     ema_auth: Option<Result<crate::ema_auth::EmaConnectionAuth, StartupOutcomeError>>,
-    originator: AuthStorageOriginator,
     server_key: McpServerKey,
     server: EffectiveMcpServer,
     store_mode: OAuthCredentialsStoreMode,
@@ -310,7 +301,6 @@ impl ManagedClientStartup {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let Self {
             ema_auth,
-            originator,
             server_key,
             server,
             store_mode,
@@ -342,7 +332,6 @@ impl ManagedClientStartup {
             let tool_catalog_fetch_ticket = tool_catalog_cache_context
                 .as_ref()
                 .map(McpToolCatalogCacheContext::begin_fetch);
-            let refresh_start = is_codex_apps_mcp_server.then(Instant::now);
             let mut discovery_client = None;
             let outcome = match async {
                 if let Err(error) = validate_mcp_server_name(&server_name) {
@@ -434,21 +423,11 @@ impl ManagedClientStartup {
             if let Err(StartupOutcomeError::Failed { error, .. }) = &outcome {
                 warn!(server_name, %error, "MCP server startup failed");
             }
-            if outcome.is_ok()
-                && let Some(refresh_start) = refresh_start
-            {
-                emit_duration(
-                    CODEX_APPS_REFRESH_DURATION_METRIC,
-                    refresh_start.elapsed(),
-                    &[("path", "legacy"), ("trigger", "initial")],
-                );
-            }
-
             startup_complete.store(true, Ordering::Release);
             outcome
         };
-        originator
-            .scope(codex_rmcp_client::McpRequestTrace::current().scope(Box::pin(startup)))
+        codex_rmcp_client::McpRequestTrace::current()
+            .scope(Box::pin(startup))
             .boxed()
             .shared()
     }
@@ -530,7 +509,6 @@ impl AsyncManagedClient {
         };
         let startup = Arc::new(ManagedClientStartup {
             ema_auth,
-            originator: AuthStorageOriginator::current(),
             server_key,
             server,
             store_mode,
@@ -809,14 +787,12 @@ impl From<anyhow::Error> for StartupOutcomeError {
 pub(crate) async fn list_tools_for_client_uncached(
     server_name: &str,
     is_codex_apps_mcp_server: bool,
-    codex_apps_refresh_trigger: &'static str,
     client: &Arc<RmcpClient>,
     timeout: Option<Duration>,
     catalog_item_limit: usize,
     server_instructions: Option<&str>,
 ) -> Result<(Vec<ToolInfo>, Option<Arc<serde_json::Value>>)> {
     let meta = StdMutex::new(None);
-    let fetch_start = Instant::now();
     let tools = collect_paginated_with_limit("tools/list", timeout, catalog_item_limit, |params| {
         let client = Arc::clone(client);
         let meta = &meta;
@@ -867,19 +843,6 @@ pub(crate) async fn list_tools_for_client_uncached(
         }
     })
     .await?;
-    if is_codex_apps_mcp_server {
-        emit_duration(
-            MCP_TOOLS_FETCH_UNCACHED_DURATION_METRIC,
-            fetch_start.elapsed(),
-            &[("trigger", codex_apps_refresh_trigger)],
-        );
-    } else {
-        emit_duration(
-            MCP_TOOLS_FETCH_UNCACHED_DURATION_METRIC,
-            fetch_start.elapsed(),
-            &[],
-        );
-    }
     let meta = meta
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1161,16 +1124,9 @@ async fn start_server_task(
             );
     }
 
-    let started_at = Instant::now();
     let initialize_result = client
         .initialize(params, Some(startup_timeout), send_elicitation)
         .await;
-    record_protocol_discovery_metrics(
-        client.protocol_mode(),
-        is_codex_apps_mcp_server,
-        started_at,
-        &initialize_result,
-    );
     let initialize_result = initialize_result.map_err(StartupOutcomeError::from)?;
     if client.protocol_mode() == McpProtocolMode::DiscoverLocalStdio
         && !initialize_result.protocol_version.has_initialize()
@@ -1216,7 +1172,6 @@ async fn start_server_task(
             exp.contains_key(crate::MCP_SANDBOX_STATE_CAPABILITY)
                 || exp.contains_key(crate::MCP_SANDBOX_STATE_META_CAPABILITY)
         });
-    let list_start = Instant::now();
     let server_info =
         mcp_server_info_from_implementation(&server_name, initialize_result.server_info);
     if let Some(tx) = &publish_apps {
@@ -1225,7 +1180,6 @@ async fn start_server_task(
     let (client_tools, meta) = list_tools_for_client_uncached(
         &server_name,
         is_codex_apps_mcp_server,
-        /*codex_apps_refresh_trigger*/ "initial",
         &client,
         Some(startup_timeout),
         catalog_item_limit,
@@ -1243,13 +1197,6 @@ async fn start_server_task(
         }
         cache_context.publish_if_newest(fetch_ticket, &client_tools, meta.clone());
     }
-    if is_codex_apps_mcp_server || tool_catalog_cache_context.is_some() {
-        emit_duration(
-            MCP_TOOLS_LIST_DURATION_METRIC,
-            list_start.elapsed(),
-            &[("cache", "miss")],
-        );
-    }
     let managed = ManagedClient {
         connection_sharing,
         shared_elicitation: None,
@@ -1263,37 +1210,6 @@ async fn start_server_task(
     };
 
     Ok(managed)
-}
-
-fn record_protocol_discovery_metrics(
-    mode: McpProtocolMode,
-    is_codex_apps_mcp_server: bool,
-    started_at: Instant,
-    result: &Result<ServerPeerInfo>,
-) {
-    let Some(metrics) = codex_otel::global() else {
-        return;
-    };
-
-    let mode = match mode {
-        McpProtocolMode::Legacy => "legacy",
-        McpProtocolMode::V20260728 | McpProtocolMode::DiscoverLocalStdio => "auto",
-    };
-    let outcome = match result {
-        Ok(result) if result.protocol_version == ProtocolVersion::V_2026_07_28 => "modern",
-        Ok(_) => "legacy",
-        Err(_) => "failure",
-    };
-    let mut tags = vec![("mode", mode), ("outcome", outcome)];
-    if is_codex_apps_mcp_server {
-        tags.push(("server_kind", "openai_codex_apps"));
-    }
-    let _ = metrics.counter("codex.mcp.protocol_discovery", /*inc*/ 1, &tags);
-    let _ = metrics.record_duration(
-        "codex.mcp.protocol_discovery.duration_ms",
-        started_at.elapsed(),
-        &tags,
-    );
 }
 
 pub(crate) fn mcp_initialize_request_params(

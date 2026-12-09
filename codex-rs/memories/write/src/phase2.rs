@@ -1,8 +1,4 @@
 use crate::MemoryWorkspaceLock;
-use crate::metrics::MEMORY_PHASE_TWO_E2E_MS;
-use crate::metrics::MEMORY_PHASE_TWO_INPUT;
-use crate::metrics::MEMORY_PHASE_TWO_JOBS;
-use crate::metrics::MEMORY_PHASE_TWO_TOKEN_USAGE;
 use crate::prompts::build_consolidation_prompt_for_version;
 use crate::prune_old_extension_resources;
 use crate::rebuild_raw_memories_file_from_memories;
@@ -25,7 +21,6 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::TokenUsage;
 use codex_protocol::user_input::UserInput;
 use codex_state::MemoryStore;
 use codex_state::Stage1Output;
@@ -40,11 +35,6 @@ struct Claim {
     watermark: i64,
 }
 
-#[derive(Debug, Clone, Default)]
-struct Counters {
-    input: i64,
-}
-
 /// Runs memory phase 2 (aka consolidation) in strict order. The method represents the linear
 /// flow of the consolidation phase.
 pub async fn run(
@@ -52,8 +42,6 @@ pub async fn run(
     config: Arc<Config>,
     parent_permission_profile: PermissionProfile,
 ) {
-    let phase_two_e2e_timer = context.start_timer(MEMORY_PHASE_TWO_E2E_MS);
-
     let Some(db) = context.memory_store().await else {
         // This should not happen.
         return;
@@ -67,13 +55,9 @@ pub async fn run(
     let workspace_lock = match MemoryWorkspaceLock::try_acquire(&root) {
         Ok(lock) => Arc::new(lock),
         Err(err) => {
-            let status = if err.kind() == std::io::ErrorKind::WouldBlock {
-                "skipped_workspace_busy"
-            } else {
+            if err.kind() != std::io::ErrorKind::WouldBlock {
                 tracing::error!("failed locking memory workspace: {err}");
-                "failed_workspace_lock"
-            };
-            context.counter(MEMORY_PHASE_TWO_JOBS, /*inc*/ 1, &[("status", status)]);
+            }
             return;
         }
     };
@@ -81,8 +65,7 @@ pub async fn run(
     // 1. Claim the global Phase 2 lock before touching the memory workspace.
     let claim = match job::claim(context.as_ref(), &db).await {
         Ok(claim) => claim,
-        Err(e) => {
-            context.counter(MEMORY_PHASE_TWO_JOBS, /*inc*/ 1, &[("status", e)]);
+        Err(_) => {
             return;
         }
     };
@@ -90,7 +73,7 @@ pub async fn run(
     // 2. Ensure the memories root has a git baseline repository.
     if let Err(err) = prepare_memory_workspace(&root).await {
         tracing::error!("failed preparing memory workspace: {err}");
-        job::failed(context.as_ref(), &db, &claim, "failed_prepare_workspace").await;
+        job::failed(&db, &claim, "failed_prepare_workspace").await;
         return;
     }
 
@@ -102,7 +85,7 @@ pub async fn run(
     ) else {
         // If we can't get the config, we can't consolidate.
         tracing::error!("failed to get agent config");
-        job::failed(context.as_ref(), &db, &claim, "failed_sandbox_policy").await;
+        job::failed(&db, &claim, "failed_sandbox_policy").await;
         return;
     };
 
@@ -114,23 +97,16 @@ pub async fn run(
         Ok(raw_memories) => raw_memories,
         Err(err) => {
             tracing::error!("failed to list stage1 outputs from global: {err}");
-            job::failed(context.as_ref(), &db, &claim, "failed_load_stage1_outputs").await;
+            job::failed(&db, &claim, "failed_load_stage1_outputs").await;
             return;
         }
     };
-    let raw_memory_count = raw_memories.len();
     let new_watermark = get_watermark(claim.watermark, &raw_memories);
 
     // 5. Sync the current inputs into the memory workspace.
     if let Err(err) = sync_phase2_workspace_inputs(&root, &raw_memories, &config).await {
         tracing::error!("failed syncing phase2 workspace inputs: {err}");
-        job::failed(
-            context.as_ref(),
-            &db,
-            &claim,
-            "failed_sync_workspace_inputs",
-        )
-        .await;
+        job::failed(&db, &claim, "failed_sync_workspace_inputs").await;
         return;
     }
 
@@ -139,7 +115,7 @@ pub async fn run(
         Ok(diff) => diff,
         Err(err) => {
             tracing::error!("failed checking memory workspace changes: {err}");
-            job::failed(context.as_ref(), &db, &claim, "failed_workspace_status").await;
+            job::failed(&db, &claim, "failed_workspace_status").await;
             return;
         }
     };
@@ -150,17 +126,7 @@ pub async fn run(
     {
         tracing::error!("Phase 2 no changes");
         // We check only after sync of the file system.
-        if job::succeed(
-            context.as_ref(),
-            &db,
-            &claim,
-            new_watermark,
-            &raw_memories,
-            "succeeded_no_workspace_changes",
-        )
-        .await
-        {
-            drop(phase_two_e2e_timer);
+        if job::succeed(&db, &claim, new_watermark, &raw_memories).await {
             context.record_storage_size(&root).await;
         }
         return;
@@ -169,7 +135,7 @@ pub async fn run(
     // 7. Persist the diff for the consolidation agent to inspect.
     if let Err(err) = write_workspace_diff(&root, &workspace_diff).await {
         tracing::error!("failed writing memory workspace diff file: {err}");
-        job::failed(context.as_ref(), &db, &claim, "failed_workspace_diff_file").await;
+        job::failed(&db, &claim, "failed_workspace_diff_file").await;
         return;
     }
 
@@ -182,7 +148,7 @@ pub async fn run(
         Ok(agent) => agent,
         Err(err) => {
             tracing::error!("failed to spawn global memory consolidation agent: {err}");
-            job::failed(context.as_ref(), &db, &claim, "failed_spawn_agent").await;
+            job::failed(&db, &claim, "failed_spawn_agent").await;
             return;
         }
     };
@@ -197,14 +163,7 @@ pub async fn run(
         config.memories.version,
         agent,
         workspace_lock,
-        phase_two_e2e_timer,
     );
-
-    // 10. Emit dispatch metrics.
-    let counters = Counters {
-        input: raw_memory_count as i64,
-    };
-    emit_metrics(context.as_ref(), counters);
 }
 
 async fn sync_phase2_workspace_inputs(
@@ -242,14 +201,7 @@ mod job {
             codex_state::Phase2JobClaimOutcome::Claimed {
                 ownership_token,
                 input_watermark,
-            } => {
-                context.counter(
-                    MEMORY_PHASE_TWO_JOBS,
-                    /*inc*/ 1,
-                    &[("status", "claimed")],
-                );
-                (ownership_token, input_watermark)
-            }
+            } => (ownership_token, input_watermark),
             codex_state::Phase2JobClaimOutcome::SkippedRetryUnavailable => {
                 return Err("skipped_retry_unavailable");
             }
@@ -262,13 +214,7 @@ mod job {
         Ok(Claim { token, watermark })
     }
 
-    pub(super) async fn failed(
-        context: &MemoryStartupContext,
-        db: &MemoryStore,
-        claim: &Claim,
-        reason: &'static str,
-    ) {
-        context.counter(MEMORY_PHASE_TWO_JOBS, /*inc*/ 1, &[("status", reason)]);
+    pub(super) async fn failed(db: &MemoryStore, claim: &Claim, reason: &'static str) {
         if matches!(
             db.mark_global_phase2_job_failed(
                 &claim.token,
@@ -289,14 +235,11 @@ mod job {
     }
 
     pub(super) async fn succeed(
-        context: &MemoryStartupContext,
         db: &MemoryStore,
         claim: &Claim,
         completion_watermark: i64,
         selected_outputs: &[codex_state::Stage1Output],
-        reason: &'static str,
     ) -> bool {
-        context.counter(MEMORY_PHASE_TWO_JOBS, /*inc*/ 1, &[("status", reason)]);
         db.mark_global_phase2_job_succeeded(&claim.token, completion_watermark, selected_outputs)
             .await
             .unwrap_or(false)
@@ -393,7 +336,6 @@ mod agent {
         version: MemoryVersion,
         agent: SpawnedConsolidationAgent,
         workspace_lock: Arc<MemoryWorkspaceLock>,
-        phase_two_e2e_timer: Option<codex_otel::Timer>,
     ) {
         tokio::spawn(async move {
             let _workspace_lock = workspace_lock;
@@ -407,14 +349,6 @@ mod agent {
                 loop_agent(db.clone(), claim.token.clone(), thread_id, &thread).await;
 
             let agent_completed = matches!(final_status, AgentStatus::Completed(_));
-            if agent_completed
-                && let Some(token_usage) = thread
-                    .token_usage_info()
-                    .await
-                    .map(|info| info.total_token_usage)
-            {
-                emit_token_usage_metrics(context.as_ref(), &token_usage);
-            }
 
             if let Err(err) = context
                 .shutdown_consolidation_agent(SpawnedConsolidationAgent { thread_id, thread })
@@ -431,8 +365,7 @@ mod agent {
                     Ok(()) => true,
                     Err(err) => {
                         tracing::error!("memory consolidation artifacts are invalid: {err}");
-                        job::failed(context.as_ref(), &db, &claim, "failed_invalid_artifacts")
-                            .await;
+                        job::failed(&db, &claim, "failed_invalid_artifacts").await;
                         false
                     }
                 }
@@ -461,30 +394,19 @@ mod agent {
                         false
                     }
                     Err(_) => {
-                        job::failed(context.as_ref(), &db, &claim, "failed_confirm_ownership")
-                            .await;
+                        job::failed(&db, &claim, "failed_confirm_ownership").await;
                         false
                     }
                 };
                 if still_owns_lock {
                     if let Err(err) = reset_memory_workspace_baseline(&memory_root).await {
                         tracing::error!("failed resetting memory workspace baseline: {err}");
-                        job::failed(context.as_ref(), &db, &claim, "failed_workspace_commit").await;
-                    } else if !job::succeed(
-                        context.as_ref(),
-                        &db,
-                        &claim,
-                        new_watermark,
-                        &selected_outputs,
-                        "succeeded",
-                    )
-                    .await
-                    {
+                        job::failed(&db, &claim, "failed_workspace_commit").await;
+                    } else if !job::succeed(&db, &claim, new_watermark, &selected_outputs).await {
                         tracing::error!(
                             "failed marking global memory consolidation job succeeded after resetting workspace baseline"
                         );
                     } else {
-                        drop(phase_two_e2e_timer);
                         context.record_storage_size(&memory_root).await;
                     }
                 }
@@ -492,7 +414,7 @@ mod agent {
                 if let Err(err) = remove_memory_symlinks(&memory_root).await {
                     tracing::error!("failed removing memory workspace symbolic links: {err}");
                 }
-                job::failed(context.as_ref(), &db, &claim, "failed_agent").await;
+                job::failed(&db, &claim, "failed_agent").await;
             }
         });
     }
@@ -588,49 +510,4 @@ fn is_final_agent_status(status: &AgentStatus) -> bool {
         status,
         AgentStatus::PendingInit | AgentStatus::Running | AgentStatus::Interrupted
     )
-}
-
-fn emit_metrics(context: &MemoryStartupContext, counters: Counters) {
-    if counters.input > 0 {
-        context.counter(MEMORY_PHASE_TWO_INPUT, counters.input, &[]);
-    }
-
-    context.counter(
-        MEMORY_PHASE_TWO_JOBS,
-        /*inc*/ 1,
-        &[("status", "agent_spawned")],
-    );
-}
-
-fn emit_token_usage_metrics(context: &MemoryStartupContext, token_usage: &TokenUsage) {
-    context.histogram(
-        MEMORY_PHASE_TWO_TOKEN_USAGE,
-        token_usage.total_tokens.max(0),
-        &[("token_type", "total")],
-    );
-    context.histogram(
-        MEMORY_PHASE_TWO_TOKEN_USAGE,
-        token_usage.input_tokens.max(0),
-        &[("token_type", "input")],
-    );
-    context.histogram(
-        MEMORY_PHASE_TWO_TOKEN_USAGE,
-        token_usage.cached_input(),
-        &[("token_type", "cached_input")],
-    );
-    context.histogram(
-        MEMORY_PHASE_TWO_TOKEN_USAGE,
-        token_usage.cache_write_input_tokens.max(0),
-        &[("token_type", "cache_write_input")],
-    );
-    context.histogram(
-        MEMORY_PHASE_TWO_TOKEN_USAGE,
-        token_usage.output_tokens.max(0),
-        &[("token_type", "output")],
-    );
-    context.histogram(
-        MEMORY_PHASE_TWO_TOKEN_USAGE,
-        token_usage.reasoning_output_tokens.max(0),
-        &[("token_type", "reasoning_output")],
-    );
 }

@@ -9,10 +9,6 @@ mod request_dispatcher;
 mod session_registry;
 mod transport;
 
-#[cfg(all(test, unix))]
-#[path = "server/process_otel_tests.rs"]
-mod process_otel_tests;
-
 pub(crate) use handler::ExecServerHandler;
 pub(crate) use processor::ConnectionProcessor;
 pub use request_dispatcher::ConcurrentRequestLimit;
@@ -23,7 +19,6 @@ pub(crate) use transport::NoiseListenerControl;
 pub(crate) use transport::run_noise_websocket_listener;
 
 use crate::ExecServerRuntimeOptions;
-use crate::ExecServerTelemetry;
 use codex_http_client::HttpClientFactory;
 use codex_websocket_auth::WebsocketAuthSettings;
 
@@ -32,38 +27,13 @@ pub async fn run_main(
     runtime_paths: ExecServerRuntimeOptions,
     http_client_factory: HttpClientFactory,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    run_main_with_telemetry(
-        listen_url,
-        runtime_paths,
-        ExecServerTelemetry::default(),
-        http_client_factory,
-        RequestDispatchMode::Inline,
-        WebsocketAuthSettings::default(),
-    )
-    .await
-}
-
-#[tracing::instrument(
-    name = "codex.exec_server",
-    skip_all,
-    fields(otel.kind = "internal")
-)]
-pub async fn run_main_with_telemetry(
-    listen_url: &str,
-    runtime_paths: ExecServerRuntimeOptions,
-    telemetry: ExecServerTelemetry,
-    http_client_factory: HttpClientFactory,
-    request_dispatch_mode: RequestDispatchMode,
-    websocket_auth: WebsocketAuthSettings,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     std::sync::LazyLock::force(&build_identity::PROVIDER_ID);
     transport::run_transport(
         listen_url,
         runtime_paths,
-        telemetry,
         http_client_factory,
-        request_dispatch_mode,
-        websocket_auth,
+        RequestDispatchMode::Inline,
+        WebsocketAuthSettings::default(),
     )
     .await
 }

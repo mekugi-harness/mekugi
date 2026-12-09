@@ -468,7 +468,6 @@ async fn turn_completion_metrics_follow_model_switch(scenario: UsageScenario) {
             session
                 .record_token_usage_info(
                     &turn_context,
-                    &response_context.initial_settings,
                     response_usage.clone().into(),
                     crate::session::TokenUsageContext::Sampling {
                         includes_reasoning: false,

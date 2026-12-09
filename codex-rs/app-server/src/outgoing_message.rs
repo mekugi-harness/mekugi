@@ -28,7 +28,6 @@ use codex_core::CodexThread;
 use codex_core::ThreadManager;
 use codex_diagnostics::Gauge;
 use codex_diagnostics::GaugeGuard;
-use codex_otel::span_w3c_trace_context;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::W3cTraceContext;
 use futures::FutureExt;
@@ -118,7 +117,7 @@ impl RequestContext {
     }
 
     pub(crate) fn request_trace(&self) -> Option<W3cTraceContext> {
-        span_w3c_trace_context(&self.span).or_else(|| self.parent_trace.clone())
+        self.parent_trace.clone()
     }
 
     pub(crate) fn span(&self) -> Span {

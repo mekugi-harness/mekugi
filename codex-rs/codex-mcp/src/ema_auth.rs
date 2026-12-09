@@ -211,18 +211,15 @@ pub(crate) async fn stored_ema_credentials(
 ) -> Result<Option<StoredOAuthCredentialSnapshot>> {
     let name = idp.credential_name(scope);
     let idp = idp.clone();
-    let originator = codex_otel::auth_storage::AuthStorageOriginator::current();
     tokio::task::spawn_blocking(move || {
-        originator.sync_scope(|| {
-            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
-                stored_oauth_credential_snapshot(
-                    &name,
-                    &idp.issuer,
-                    OAuthCredentialsStoreMode::Keyring,
-                    keyring_backend,
-                )
-                .map_err(|_| anyhow!(EmaErrorDetail::new("failed to read enterprise credentials")))
-            })
+        tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+            stored_oauth_credential_snapshot(
+                &name,
+                &idp.issuer,
+                OAuthCredentialsStoreMode::Keyring,
+                keyring_backend,
+            )
+            .map_err(|_| anyhow!(EmaErrorDetail::new("failed to read enterprise credentials")))
         })
     })
     .await

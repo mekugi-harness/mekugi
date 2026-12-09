@@ -8,8 +8,6 @@ use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadMemoryMode;
 use codex_protocol::realtime::RealtimeItem;
 use codex_rollout::RolloutItem;
-use codex_rollout::RolloutPersistenceTelemetry;
-use codex_rollout::measure_and_filter_rollout_items;
 use codex_rollout::persisted_rollout_item;
 use codex_rollout::persisted_rollout_items;
 use tokio::sync::Mutex;
@@ -44,7 +42,6 @@ pub struct LiveThread {
     history_mode: ThreadHistoryMode,
     thread_store: Arc<dyn ThreadStore>,
     metadata_sync: Arc<Mutex<ThreadMetadataSync>>,
-    persistence_telemetry: RolloutPersistenceTelemetry,
 }
 
 /// Owns persistence acquisition and its live thread while initialization is still fallible.
@@ -157,7 +154,6 @@ impl LiveThread {
             history_mode,
             thread_store,
             metadata_sync: Arc::new(Mutex::new(metadata_sync)),
-            persistence_telemetry: RolloutPersistenceTelemetry::new(thread_id),
         })
     }
 
@@ -186,9 +182,15 @@ impl LiveThread {
                 })?,
         );
         let live_thread = guard.acquire(Self::create(thread_store, params)).await?;
-        live_thread
-            .persist_appended_items(inherited_model_context)
-            .await?;
+        if !inherited_model_context.is_empty() {
+            live_thread
+                .thread_store
+                .append_items(AppendThreadItemsParams {
+                    thread_id: live_thread.thread_id,
+                    items: inherited_model_context.to_vec(),
+                })
+                .await?;
+        }
         Ok(live_thread)
     }
 
@@ -229,7 +231,6 @@ impl LiveThread {
                 history_mode,
                 thread_store,
                 metadata_sync: Arc::new(Mutex::new(metadata_sync)),
-                persistence_telemetry: RolloutPersistenceTelemetry::new(thread_id),
             },
             history,
         ))
@@ -241,40 +242,21 @@ impl LiveThread {
         fields(item_count = raw_items.len())
     )]
     pub async fn append_items(&self, raw_items: &[RolloutItem]) -> ThreadStoreResult<()> {
-        let items = self
-            .persist_appended_items(raw_items)
-            .await?
-            .unwrap_or_else(|| persisted_rollout_items(raw_items, self.history_mode));
-        if items.is_empty() {
-            return Ok(());
-        }
-        self.observe_appended_metadata(&items).await
-    }
-
-    /// Returns the filtered items if sampling already needed to collect them.
-    async fn persist_appended_items(
-        &self,
-        raw_items: &[RolloutItem],
-    ) -> ThreadStoreResult<Option<Vec<RolloutItem>>> {
         // Empty appends are intentionally ignored rather than represented as zero-sized batches.
         if raw_items.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
-        let measured = self
-            .persistence_telemetry
-            .is_enabled()
-            .then(|| measure_and_filter_rollout_items(raw_items, self.history_mode));
         self.thread_store
             .append_items(AppendThreadItemsParams {
                 thread_id: self.thread_id,
                 items: raw_items.to_vec(),
             })
             .await?;
-        Ok(measured.map(|(items, measurement)| {
-            self.persistence_telemetry
-                .record_batch(raw_items, &measurement);
-            items
-        }))
+        let items = persisted_rollout_items(raw_items, self.history_mode);
+        if items.is_empty() {
+            return Ok(());
+        }
+        self.observe_appended_metadata(&items).await
     }
 
     pub async fn persist(&self, context: PersistContext) -> ThreadStoreResult<()> {

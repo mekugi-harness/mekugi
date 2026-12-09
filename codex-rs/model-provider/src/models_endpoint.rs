@@ -7,19 +7,15 @@ use std::time::Duration;
 
 use crate::GatewayAuthManager;
 use codex_api::ModelsClient;
-use codex_api::RequestTelemetry;
 use codex_api::ReqwestTransport;
 use codex_api::TransportError;
-use codex_api::auth_header_telemetry;
 use codex_api::map_api_error;
 use codex_features::RuntimeAuthMode;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::is_openai_api_url;
-use codex_login::AuthEnvTelemetry;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::collect_auth_env_telemetry;
 use codex_login::default_client::ClientRedirectPolicy;
 use codex_login::default_client::create_client_for_route_async;
 use codex_model_provider_info::CHATGPT_CODEX_BASE_URL;
@@ -30,14 +26,11 @@ use codex_models_manager::manager::ModelsEndpointClient;
 use codex_models_manager::manager::ModelsEndpointFuture;
 use codex_models_manager::manager::ModelsEndpointResponse;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_otel::TelemetryAuthMode;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CoreResult;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelVisibility;
 use codex_protocol::openai_models::ModelsResponse;
-use codex_response_debug_context::extract_response_debug_context;
-use codex_response_debug_context::telemetry_transport_error_message;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use http::HeaderMap;
 use serde::Deserialize;
@@ -49,7 +42,6 @@ use crate::provider::resolve_api_provider;
 use crate::request_setup::resolve_request_auth;
 
 const MODELS_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
-const MODELS_ENDPOINT: &str = "/models";
 const FEDRAMP_CODEX_BASE_URL: &str = "https://gov.chatgpt.com/backend-api/codex";
 
 // Catalog requests use the model provider's credentials. Before enabling a fetch
@@ -189,21 +181,7 @@ impl OpenAiModelsEndpoint {
         )
         .await?;
         let auth = resolved.credential.clone();
-        let metric_auth_mode = if self.has_provider_api_key()
-            || auth.as_ref().is_some_and(CodexAuth::is_api_key_auth)
-        {
-            "api_key"
-        } else if auth.is_some() {
-            "chatgpt"
-        } else {
-            "none"
-        };
-        let _timer = codex_otel::start_global_timer(
-            "codex.remote_models.fetch_update.duration_ms",
-            &[("auth_mode", metric_auth_mode)],
-        );
         let identity = crate::models_identity::identity(&self.provider_info, auth.as_ref())?;
-        let auth_mode = auth.as_ref().map(CodexAuth::auth_mode);
         let mut api_provider = resolve_api_provider(&self.provider_info, auth.as_ref())?;
         if (auth.as_ref().is_some_and(CodexAuth::is_api_key_auth) || self.has_provider_api_key())
             && self.supports_api_key_models()
@@ -238,24 +216,14 @@ impl OpenAiModelsEndpoint {
             .map_err(map_api_error)?,
             None => ModelsClient::<ReqwestTransport>::request_url(&api_provider, client_version),
         };
-        let auth_telemetry = auth_header_telemetry(api_auth.as_ref())
-            .map_err(|error| map_api_error(error.into()))?;
         let implicit_catalog = uses_implicit_provider_catalog(&self.provider_info);
         let provider_catalog = implicit_catalog || self.provider_info.model_catalog_url.is_some();
-        let request_telemetry: Arc<dyn RequestTelemetry> = Arc::new(ModelsRequestTelemetry {
-            include_response_debug: !provider_catalog,
-            auth_mode: auth_mode.map(|mode| TelemetryAuthMode::from(mode).to_string()),
-            auth_header_attached: auth_telemetry.attached,
-            auth_header_name: auth_telemetry.name,
-            auth_env: self.auth_env(),
-        });
         let (models, etag) = {
             let transport = self
                 .transport_builder
                 .build(http_client_factory, request_url.clone())
                 .await?;
-            let client = ModelsClient::new(transport, api_provider, api_auth)
-                .with_telemetry(Some(request_telemetry));
+            let client = ModelsClient::new(transport, api_provider, api_auth);
             let response = if implicit_catalog
                 || (self.provider_info.model_catalog_url.is_some()
                     && !self.provider_info.is_openai())
@@ -313,14 +281,6 @@ impl OpenAiModelsEndpoint {
             etag,
             identity,
         })
-    }
-
-    fn auth_env(&self) -> AuthEnvTelemetry {
-        let codex_api_key_env_enabled = self
-            .auth_manager
-            .as_ref()
-            .is_some_and(|auth_manager| auth_manager.codex_api_key_env_enabled());
-        collect_auth_env_telemetry(&self.provider_info, codex_api_key_env_enabled)
     }
 }
 
@@ -477,81 +437,6 @@ impl ModelsTransportBuilder for RouteAwareModelsTransportBuilder {
             };
             Ok(ReqwestTransport::from_http_client(client))
         })
-    }
-}
-
-#[derive(Clone)]
-struct ModelsRequestTelemetry {
-    include_response_debug: bool,
-    auth_mode: Option<String>,
-    auth_header_attached: bool,
-    auth_header_name: Option<&'static str>,
-    auth_env: AuthEnvTelemetry,
-}
-
-impl RequestTelemetry for ModelsRequestTelemetry {
-    fn on_request(
-        &self,
-        attempt: u64,
-        status: Option<http::StatusCode>,
-        error: Option<&TransportError>,
-        duration: Duration,
-    ) {
-        let success = status.is_some_and(|code| code.is_success()) && error.is_none();
-        let error_message = error.map(telemetry_transport_error_message);
-        let response_debug = error
-            .filter(|_| self.include_response_debug)
-            .map(extract_response_debug_context)
-            .unwrap_or_default();
-        let status = status.map(|status| status.as_u16());
-        tracing::event!(
-            target: "codex_otel.log_only",
-            tracing::Level::INFO,
-            event.name = "codex.api_request",
-            duration_ms = %duration.as_millis(),
-            http.response.status_code = status,
-            success = success,
-            error.message = error_message.as_deref(),
-            attempt = attempt,
-            endpoint = MODELS_ENDPOINT,
-            auth.header_attached = self.auth_header_attached,
-            auth.header_name = self.auth_header_name,
-            auth.env_openai_api_key_present = self.auth_env.openai_api_key_env_present,
-            auth.env_codex_api_key_present = self.auth_env.codex_api_key_env_present,
-            auth.env_codex_api_key_enabled = self.auth_env.codex_api_key_env_enabled,
-            auth.env_provider_key_name = self.auth_env.provider_env_key_name.as_deref(),
-            auth.env_provider_key_present = self.auth_env.provider_env_key_present,
-            auth.env_refresh_token_url_override_present = self.auth_env.refresh_token_url_override_present,
-            auth.request_id = response_debug.request_id.as_deref(),
-            auth.cf_ray = response_debug.cf_ray.as_deref(),
-            auth.error = response_debug.auth_error.as_deref(),
-            auth.error_code = response_debug.auth_error_code.as_deref(),
-            auth.mode = self.auth_mode.as_deref(),
-        );
-        tracing::event!(
-            target: "codex_otel.trace_safe",
-            tracing::Level::INFO,
-            event.name = "codex.api_request",
-            duration_ms = %duration.as_millis(),
-            http.response.status_code = status,
-            success = success,
-            error.message = error_message.as_deref(),
-            attempt = attempt,
-            endpoint = MODELS_ENDPOINT,
-            auth.header_attached = self.auth_header_attached,
-            auth.header_name = self.auth_header_name,
-            auth.env_openai_api_key_present = self.auth_env.openai_api_key_env_present,
-            auth.env_codex_api_key_present = self.auth_env.codex_api_key_env_present,
-            auth.env_codex_api_key_enabled = self.auth_env.codex_api_key_env_enabled,
-            auth.env_provider_key_name = self.auth_env.provider_env_key_name.as_deref(),
-            auth.env_provider_key_present = self.auth_env.provider_env_key_present,
-            auth.env_refresh_token_url_override_present = self.auth_env.refresh_token_url_override_present,
-            auth.request_id = response_debug.request_id.as_deref(),
-            auth.cf_ray = response_debug.cf_ray.as_deref(),
-            auth.error = response_debug.auth_error.as_deref(),
-            auth.error_code = response_debug.auth_error_code.as_deref(),
-            auth.mode = self.auth_mode.as_deref(),
-        );
     }
 }
 

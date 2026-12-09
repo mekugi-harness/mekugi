@@ -56,12 +56,8 @@ pub(super) async fn with_launch_failure_events(
     // Dropping the join handle on cancellation leaves both lifecycle events running.
     let publish = async move {
         let model_context = step_context.model_context();
-        let mut event_ctx = ToolEventCtx::new(
-            session.as_ref(),
-            step_context.turn.as_ref(),
-            &step_context.settings.model_info,
-            &call_id,
-        );
+        let mut event_ctx =
+            ToolEventCtx::new(session.as_ref(), step_context.turn.as_ref(), &call_id);
         event_ctx.model_context = Some(&model_context);
         emitter.emit(event_ctx, ToolEventStage::Begin).await;
         emitter

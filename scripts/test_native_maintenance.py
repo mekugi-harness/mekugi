@@ -102,13 +102,15 @@ class NativeMaintenanceTests(unittest.TestCase):
             "workspace"
         ]
         self.assertEqual(workspace["default-members"], ["app-server", "code-mode-host"])
-        self.assertEqual(
-            set(workspace["exclude"]),
-            {
-                "otel-trace-websocket",
-            },
-        )
-        for removed in ("cli", "tui", "exec", "voice-host"):
+        self.assertEqual(workspace.get("exclude", []), [])
+        for removed in (
+            "cli",
+            "tui",
+            "exec",
+            "voice-host",
+            "otel",
+            "otel-trace-websocket",
+        ):
             self.assertFalse((ROOT / "codex-rs" / removed).exists())
         self.assertFalse(set(workspace["members"]) & set(workspace["exclude"]))
 

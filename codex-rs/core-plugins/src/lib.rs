@@ -10,7 +10,6 @@ mod executor_provider;
 mod git_policy;
 mod http_client_selector;
 pub mod installed_marketplaces;
-mod loaded_cache_metrics;
 pub mod loader;
 mod manager;
 pub mod manifest;

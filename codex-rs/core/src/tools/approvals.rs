@@ -24,7 +24,6 @@ use crate::tools::sandboxing::with_cached_approval;
 use codex_config::types::AppToolApproval;
 use codex_guardian_reviewer::GuardianApprovalRequestSource;
 use codex_hooks::PermissionRequestDecision;
-use codex_otel::ToolDecisionSource;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::approvals::ExecApprovalKind;
 use codex_protocol::approvals::ExecPolicyAmendment;
@@ -39,7 +38,6 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::NetworkPolicyRuleAction;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::request_permissions::RequestPermissionProfile;
-use codex_tools::ToolName;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
@@ -56,7 +54,6 @@ pub(crate) struct ApprovalContext {
     pub(crate) review_context: GuardianReviewContext,
     pub(crate) cancellation_token: Option<CancellationToken>,
     pub(crate) call_id: String,
-    pub(crate) tool_name: ToolName,
     pub(crate) strict_auto_review: bool,
     pub(crate) approval_reason: Option<String>,
     pub(crate) retry_reason: Option<String>,
@@ -557,10 +554,6 @@ impl Session {
                 resolution.decision = ReviewDecision::Abort;
             }
         }
-        // Network approvals record their final telemetry after validation and persistence.
-        if !is_network_approval {
-            record_resolution(ctx, &resolution);
-        }
         let source = Some(resolution.source);
         let cancellation_reason = resolution.cancellation_reason;
         if is_mcp_tool_call && resolution.decision == ReviewDecision::ApprovedMcpPolicyAmendment {
@@ -781,7 +774,6 @@ impl Session {
                 if human_once {
                     request().await
                 } else {
-                    let tool_name = "unified_exec";
                     let policy_fingerprint = ctx
                         .review_context
                         .environments()
@@ -798,13 +790,7 @@ impl Session {
                         sandbox_permissions: *sandbox_permissions,
                         additional_permissions: additional_permissions.clone(),
                     };
-                    with_cached_approval(
-                        &self.services,
-                        tool_name,
-                        (key, &policy_fingerprint),
-                        request,
-                    )
-                    .await
+                    with_cached_approval(&self.services, (key, &policy_fingerprint), request).await
                 }
             }
             ApprovalAction::WriteStdin {
@@ -884,20 +870,6 @@ impl Session {
         };
         ApprovalResolution::user(decision)
     }
-}
-
-fn record_resolution(ctx: &ApprovalContext, resolution: &ApprovalResolution) {
-    let source = match resolution.source {
-        ApprovalResolutionSource::Hook => ToolDecisionSource::Config,
-        ApprovalResolutionSource::Guardian => ToolDecisionSource::AutomatedReviewer,
-        ApprovalResolutionSource::User => ToolDecisionSource::User,
-    };
-    ctx.review_context.turn().session_telemetry.tool_decision(
-        &ctx.tool_name,
-        &ctx.call_id,
-        &resolution.decision,
-        Some(source),
-    );
 }
 
 #[cfg(all(test, unix))]

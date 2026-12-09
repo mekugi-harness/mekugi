@@ -48,9 +48,9 @@ def make_fixture_repo(root: Path) -> None:
 
     (root / "codex-rs/core/src").mkdir(parents=True)
     (root / "codex-rs/protocol/src").mkdir(parents=True)
-    (root / "codex-rs/otel-trace-websocket/src").mkdir(parents=True)
+    (root / "codex-rs/excluded-crate/src").mkdir(parents=True)
     (root / "codex-rs/Cargo.toml").write_text(
-        '[workspace]\nmembers = ["core", "protocol"]\nexclude = ["otel-trace-websocket"]\n'
+        '[workspace]\nmembers = ["core", "protocol"]\nexclude = ["excluded-crate"]\n'
     )
     (root / "codex-rs/Cargo.lock").write_text("# lock\n")
     (root / "codex-rs/core/Cargo.toml").write_text('[package]\nname = "codex-core"\n')
@@ -59,10 +59,10 @@ def make_fixture_repo(root: Path) -> None:
         '[package]\nname = "codex-protocol"\n'
     )
     (root / "codex-rs/protocol/src/lib.rs").write_text("")
-    (root / "codex-rs/otel-trace-websocket/Cargo.toml").write_text(
-        '[package]\nname = "codex-otel-trace-websocket"\n'
+    (root / "codex-rs/excluded-crate/Cargo.toml").write_text(
+        '[package]\nname = "codex-excluded-crate"\n'
     )
-    (root / "codex-rs/otel-trace-websocket/src/lib.rs").write_text("")
+    (root / "codex-rs/excluded-crate/src/lib.rs").write_text("")
 
 
 class AffectedPlanTests(unittest.TestCase):
@@ -187,7 +187,7 @@ class AffectedPlanTests(unittest.TestCase):
         for changed in (
             ["codex-rs/Cargo.lock"],
             ["codex-rs/.config/nextest.toml"],
-            ["codex-rs/otel-trace-websocket/src/lib.rs"],
+            ["codex-rs/excluded-crate/src/lib.rs"],
             ["codex-rs/scripts/helper.py"],
         ):
             with self.subTest(changed=changed):
@@ -331,7 +331,7 @@ class AffectedPlanTests(unittest.TestCase):
                 ],
             )
             excluded = AFFECTED.plan_affected(
-                ["codex-rs/otel-trace-websocket/src/lib.rs"], self.repo
+                ["codex-rs/excluded-crate/src/lib.rs"], self.repo
             )
             self.assertTrue(excluded.rust_fallback)
             self.assertIsNone(

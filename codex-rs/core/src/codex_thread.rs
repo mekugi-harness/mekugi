@@ -24,8 +24,6 @@ use codex_extension_api::ThreadIdleCause;
 use codex_features::Feature;
 use codex_history::RolloutItem;
 use codex_models_manager::ModelsManagerConfig;
-use codex_otel::SessionTelemetry;
-use codex_otel::current_span_w3c_trace_context;
 use codex_protocol::AgentPath;
 use codex_protocol::RequestCountry;
 use codex_protocol::ThreadId;
@@ -412,11 +410,6 @@ impl CodexThread {
             .time_provider
             .current_time(self.session.thread_id)
             .map_err(|error| CodexErr::Io(std::io::Error::other(error)))
-    }
-
-    /// Returns the session telemetry handle for thread-scoped production instrumentation.
-    pub fn session_telemetry(&self) -> SessionTelemetry {
-        self.session.services.session_telemetry.clone()
     }
 
     /// Schedule the same background model warmup used at startup for an idle thread.
@@ -827,7 +820,7 @@ impl CodexThread {
                 id: new_submission_id(),
                 op: Op::SuspendTurnAndShutdown { reply }.into(),
                 turn_extension_init: None,
-                trace: current_span_w3c_trace_context(),
+                trace: None,
                 parent_turn_id: None,
                 root_turn_id: None,
                 residency_guard: None,

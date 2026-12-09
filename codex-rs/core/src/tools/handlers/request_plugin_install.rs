@@ -249,28 +249,6 @@ impl RequestPluginInstallHandler {
             session.request_mcp_runtime_refresh(crate::McpRefreshReason::PluginInstalled);
         }
 
-        let telemetry_tool_type = match tool_type {
-            DiscoverableToolType::Connector => "connector",
-            DiscoverableToolType::Plugin => "plugin",
-        };
-        let response_action = match response.as_ref().map(|response| &response.action) {
-            Some(ElicitationAction::Accept) => "accept",
-            Some(ElicitationAction::Decline) => "decline",
-            Some(ElicitationAction::Cancel) => "cancel",
-            Some(_) => "unknown",
-            None => "unavailable",
-        };
-        step_context
-            .session_telemetry
-            .record_plugin_install_suggestion(
-                telemetry_tool_type,
-                tool.id(),
-                tool.name(),
-                response_action,
-                user_confirmed,
-                completed,
-            );
-
         let content = serde_json::to_string(&RequestPluginInstallResult {
             completed,
             user_confirmed,

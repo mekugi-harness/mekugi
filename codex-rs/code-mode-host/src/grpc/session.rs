@@ -230,6 +230,7 @@ impl GrpcHostState {
 }
 
 impl GrpcSession {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         id: Uuid,
         events: EventSender,

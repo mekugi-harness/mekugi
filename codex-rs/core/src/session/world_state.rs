@@ -94,9 +94,6 @@ impl Session {
                 .map_or(0, |roots| roots.len()),
             "building step world state"
         );
-        let extension_metrics = super::extension_metrics::from_session_telemetry(
-            step_context.session_telemetry.clone(),
-        );
         let previous_world_state = self.state.lock().await.history.world_state_checkpoint();
         let environments = step_context.environments.to_selections();
         let mut extension_sections = Vec::new();
@@ -107,7 +104,7 @@ impl Session {
                     turn_id: turn_context.sub_id.as_str(),
                     model_info: &step_context.settings.model_info,
                     environments: &environments,
-                    extension_metrics: Some(Arc::clone(&extension_metrics)),
+                    extension_metrics: None,
                     session_store: &self.services.session_extension_data,
                     thread_store: &self.services.thread_extension_data,
                     turn_store: turn_context.extension_data.as_ref(),
@@ -223,11 +220,8 @@ impl Session {
                     .iter()
                     .filter(|tool| !matches!(tool, ToolSpec::WebSearch { .. })),
             )?;
-            let mut top_level = TopLevelToolsState::new(
-                model_messages.incremental_tools(),
-                definitions,
-                Some(Arc::clone(&extension_metrics)),
-            )?;
+            let mut top_level =
+                TopLevelToolsState::new(model_messages.incremental_tools(), definitions)?;
             if let Some(entries) = step_context.tool_router.exec_definitions() {
                 top_level = top_level.with_incremental_exec_tools(Some(entries));
             }
@@ -455,7 +449,6 @@ impl Session {
         {
             world_state.add_section(ToolsState::new(
                 step_context.tool_router.deferred_tool_namespaces(),
-                Arc::clone(&extension_metrics),
             ));
         }
         for section in extension_sections {

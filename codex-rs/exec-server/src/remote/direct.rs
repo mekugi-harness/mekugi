@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use codex_api::AuthError;
 use codex_api::AuthProvider;
 use codex_http_client::NetworkPolicy;
@@ -27,7 +25,6 @@ use crate::client_transport::authenticate_websocket_request;
 use crate::client_transport::connect_websocket_request;
 use crate::connection::JsonRpcConnection;
 use crate::server::ConnectionProcessor;
-use crate::telemetry::ConnectionTransport;
 use crate::trace_context::current_trace_context_headers;
 
 const DIRECT_TRANSPORT: &str = "direct_jsonrpc_v1";
@@ -79,7 +76,6 @@ impl EnvironmentRegistryClient {
         &self,
         environment_id: &str,
     ) -> Result<DirectRegistrationResponse, ExecServerError> {
-        let started_at = Instant::now();
         let response = async {
             if self.auth_mode == RegistryAuthMode::ExecutorCredential {
                 return Err(ExecServerError::EnvironmentRegistryConfig(
@@ -136,8 +132,6 @@ impl EnvironmentRegistryClient {
         .await;
         let result = if response.is_ok() { "success" } else { "error" };
         tracing::Span::current().record("result", result);
-        self.telemetry
-            .remote_registration_completed(result, started_at.elapsed());
         response
     }
 }
@@ -173,18 +167,14 @@ pub(super) async fn run_direct_environment(
                     "direct exec-server connected"
                 );
                 processor
-                    .run_connection(
-                        JsonRpcConnection::from_direct_websocket(
-                            websocket,
-                            format!(
-                                "direct exec-server websocket {}",
-                                websocket_diagnostic_url(&registration.url)
-                            ),
+                    .run_connection(JsonRpcConnection::from_direct_websocket(
+                        websocket,
+                        format!(
+                            "direct exec-server websocket {}",
+                            websocket_diagnostic_url(&registration.url)
                         ),
-                        ConnectionTransport::WebSocket,
-                    )
+                    ))
                     .await;
-                config.telemetry.remote_reconnect("disconnected");
             }
             Err(error)
                 if (is_retryable_recovery_error(&error)
@@ -224,7 +214,6 @@ pub(super) async fn run_direct_environment(
                         .await?;
                 }
                 warn!("direct exec-server connection failed; retrying");
-                config.telemetry.remote_reconnect("connect_failed");
             }
             Err(error) => return Err(error),
         }

@@ -72,28 +72,21 @@ impl ClientAuth {
 
     /// Resolve one request, preserving the source that authenticated the client.
     pub async fn resolve(&self, headers: &HeaderMap) -> Result<ResolvedProviderAuth, AuthError> {
-        let mode = match &self.source {
-            ClientAuthSource::Provider(_) => None,
-            ClientAuthSource::Runtime { mode, .. } => Some(*mode),
-        };
-        crate::auth::observe_auth_selection(mode, "client_request", async {
-            match &self.source {
-                ClientAuthSource::Provider(provider) => {
-                    Ok(ResolvedProviderAuth::new(Arc::clone(provider)))
-                }
-                ClientAuthSource::Runtime {
-                    manager,
-                    mode,
-                    source_generation,
-                } => {
-                    let selected =
-                        crate::select_runtime_auth_for_source(manager, *source_generation, headers)
-                            .await?;
-                    Ok(ResolvedProviderAuth::for_runtime(selected, *mode))
-                }
+        match &self.source {
+            ClientAuthSource::Provider(provider) => {
+                Ok(ResolvedProviderAuth::new(Arc::clone(provider)))
             }
-        })
-        .await
+            ClientAuthSource::Runtime {
+                manager,
+                mode,
+                source_generation,
+            } => {
+                let selected =
+                    crate::select_runtime_auth_for_source(manager, *source_generation, headers)
+                        .await?;
+                Ok(ResolvedProviderAuth::for_runtime(selected, *mode))
+            }
+        }
     }
 
     /// Allow OpenAI requests and the original origin, never an unrelated provider.

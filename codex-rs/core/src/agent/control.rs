@@ -86,7 +86,6 @@ mod service_tier;
 mod side_question;
 mod spawn;
 mod spawn_guard;
-mod spawn_telemetry;
 mod target;
 mod user_authorization;
 mod watch;

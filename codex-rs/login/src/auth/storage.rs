@@ -1,7 +1,5 @@
 use chrono::DateTime;
 use chrono::Utc;
-use codex_otel::auth_storage::Operation;
-use codex_otel::auth_storage::Store;
 use serde::Deserialize;
 use serde::Serialize;
 use sha2::Digest;
@@ -26,9 +24,6 @@ mod storage_file;
 
 #[path = "storage_commit.rs"]
 mod storage_commit;
-
-#[path = "storage_telemetry.rs"]
-mod storage_telemetry;
 
 use super::BedrockAccessKeysAuth;
 use super::BedrockApiKeyAuth;
@@ -291,17 +286,10 @@ impl AuthStorageBackend for DirectKeyringAuthStorage {
         // Simpler error mapping per style: prefer method reference over closure
         let serialized = serde_json::to_string(auth).map_err(std::io::Error::other)?;
         self.save_to_keyring(&key, &serialized)?;
-        let mut telemetry = storage_telemetry::telemetry(
-            self.mode,
-            AuthKeyringBackendKind::Direct,
-            Operation::Cleanup,
-        );
         let result = delete_file_if_exists(&self.codex_home);
-        telemetry.record_delete_attempt(Store::File, &result);
         if let Err(err) = &result {
             warn!("failed to remove CLI auth fallback file: {err}");
         }
-        drop(telemetry);
         Ok(())
     }
 
@@ -397,17 +385,10 @@ impl AuthStorageBackend for SecretsKeyringAuthStorage {
                 }
                 error
             })?;
-        let mut telemetry = storage_telemetry::telemetry(
-            self.mode,
-            AuthKeyringBackendKind::Secrets,
-            Operation::Cleanup,
-        );
         let result = delete_file_if_exists(&self.codex_home);
-        telemetry.record_delete_attempt(Store::File, &result);
         if let Err(err) = &result {
             warn!("failed to remove CLI auth fallback file: {err}");
         }
-        drop(telemetry);
         Ok(())
     }
 
@@ -431,7 +412,6 @@ impl AuthStorageBackend for SecretsKeyringAuthStorage {
 struct AutoAuthStorage {
     keyring_storage: Arc<dyn AuthStorageBackend>,
     file_storage: Arc<FileAuthStorage>,
-    keyring_backend_kind: AuthKeyringBackendKind,
 }
 
 impl AutoAuthStorage {
@@ -448,7 +428,6 @@ impl AutoAuthStorage {
                 AuthCredentialsStoreMode::Auto,
             ),
             file_storage: Arc::new(FileAuthStorage::new(codex_home)),
-            keyring_backend_kind,
         }
     }
 }
@@ -470,22 +449,10 @@ impl AuthStorageBackend for AutoAuthStorage {
         let current = match keyring_auth {
             Ok(Some(current)) => Some(current),
             Ok(None) => self.file_storage.load()?,
-            Err(ref error) => {
+            Err(_) => {
                 // Preserve refreshed fallback tokens without writing to a keyring
                 // whose current generation we could not read, even if it recovers.
-                let mut telemetry = storage_telemetry::telemetry(
-                    AuthCredentialsStoreMode::Auto,
-                    self.keyring_backend_kind,
-                    Operation::Save,
-                );
-                telemetry.record_load_attempt(
-                    storage_telemetry::keyring_store(self.keyring_backend_kind),
-                    &keyring_auth,
-                );
-                telemetry.record_secure_error(error);
-                let result = self.file_storage.compare_and_save(expected, auth);
-                telemetry.record_save_attempt(Store::File, &result);
-                return result;
+                return self.file_storage.compare_and_save(expected, auth);
             }
         };
         if current.as_ref() != Some(expected) {
@@ -497,66 +464,31 @@ impl AuthStorageBackend for AutoAuthStorage {
     }
 
     fn load(&self) -> std::io::Result<Option<AuthDotJson>> {
-        let mut telemetry = storage_telemetry::telemetry(
-            AuthCredentialsStoreMode::Auto,
-            self.keyring_backend_kind,
-            Operation::Load,
-        );
         let result = self.keyring_storage.load();
-        telemetry.record_load_attempt(
-            storage_telemetry::keyring_store(self.keyring_backend_kind),
-            &result,
-        );
         match result {
             Ok(Some(auth)) => Ok(Some(auth)),
-            Ok(None) => {
-                let result = self.file_storage.load();
-                telemetry.record_load_attempt(Store::File, &result);
-                result
-            }
+            Ok(None) => self.file_storage.load(),
             Err(err) => {
                 warn!("failed to load CLI auth from keyring, falling back to file storage: {err}");
-                telemetry.record_secure_error(&err);
-                let result = self.file_storage.load();
-                telemetry.record_load_attempt(Store::File, &result);
-                result
+                self.file_storage.load()
             }
         }
     }
 
     fn save(&self, auth: &AuthDotJson) -> std::io::Result<()> {
-        let mut telemetry = storage_telemetry::telemetry(
-            AuthCredentialsStoreMode::Auto,
-            self.keyring_backend_kind,
-            Operation::Save,
-        );
         let result = self.keyring_storage.save(auth);
-        telemetry.record_save_attempt(
-            storage_telemetry::keyring_store(self.keyring_backend_kind),
-            &result,
-        );
         match result {
             Ok(()) => Ok(()),
             Err(err) => {
                 warn!("failed to save auth to keyring, falling back to file storage: {err}");
-                telemetry.record_secure_error(&err);
-                let result = self.file_storage.save(auth);
-                telemetry.record_save_attempt(Store::File, &result);
-                result
+                self.file_storage.save(auth)
             }
         }
     }
 
     fn delete(&self) -> std::io::Result<bool> {
         // Keyring storage will delete from disk as well
-        let mut telemetry = storage_telemetry::telemetry(
-            AuthCredentialsStoreMode::Auto,
-            self.keyring_backend_kind,
-            Operation::Delete,
-        );
-        let result = self.keyring_storage.delete();
-        telemetry.record_delete_attempt(Store::Multiple, &result);
-        result
+        self.keyring_storage.delete()
     }
 }
 
@@ -631,11 +563,7 @@ fn create_auth_storage_with_store(
         )),
         AuthCredentialsStoreMode::Ephemeral => Arc::new(EphemeralAuthStorage::new(codex_home)),
     };
-    storage_commit::wrap(
-        storage_telemetry::observe(storage, mode, keyring_backend_kind),
-        commit_home,
-        mode,
-    )
+    storage_commit::wrap(storage, commit_home, mode)
 }
 
 fn create_keyring_auth_storage(

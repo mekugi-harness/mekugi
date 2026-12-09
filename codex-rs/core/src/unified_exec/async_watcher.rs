@@ -1,4 +1,3 @@
-use codex_protocol::openai_models::CatalogModel;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -173,7 +172,6 @@ pub(crate) fn spawn_exit_watcher(
 ) {
     let session_ref = Arc::clone(&context.session);
     let turn_ref = Arc::clone(&context.step_context.turn);
-    let model_info = Arc::clone(&context.step_context.settings.model_info);
     let model_context = context.step_context.model_context();
     let call_id = context.call_id.clone();
     let exit_token = process.cancellation_token();
@@ -205,7 +203,6 @@ pub(crate) fn spawn_exit_watcher(
                 process.sandbox_type(),
                 session_ref,
                 turn_ref,
-                model_info,
                 call_id,
                 command,
                 cwd,
@@ -234,7 +231,6 @@ pub(crate) fn spawn_exit_watcher(
                 process.sandbox_type(),
                 session_ref,
                 turn_ref,
-                model_info,
                 call_id,
                 command,
                 cwd,
@@ -341,7 +337,6 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
     sandbox_type: Option<codex_protocol::sandbox::SandboxType>,
     session_ref: Arc<Session>,
     turn_ref: Arc<TurnContext>,
-    model_info: Arc<CatalogModel>,
     call_id: String,
     command: Vec<String>,
     cwd: PathUri,
@@ -362,12 +357,7 @@ pub(crate) async fn emit_exec_end_for_unified_exec(
         duration,
         timed_out,
     };
-    let mut event_ctx = ToolEventCtx::new(
-        session_ref.as_ref(),
-        turn_ref.as_ref(),
-        &model_info,
-        &call_id,
-    );
+    let mut event_ctx = ToolEventCtx::new(session_ref.as_ref(), turn_ref.as_ref(), &call_id);
     event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(
         &command,
@@ -386,7 +376,6 @@ pub(crate) async fn emit_failed_exec_end_for_unified_exec(
     sandbox_type: Option<codex_protocol::sandbox::SandboxType>,
     session_ref: Arc<Session>,
     turn_ref: Arc<TurnContext>,
-    model_info: Arc<CatalogModel>,
     call_id: String,
     command: Vec<String>,
     cwd: PathUri,
@@ -415,12 +404,7 @@ pub(crate) async fn emit_failed_exec_end_for_unified_exec(
         duration,
         timed_out: false,
     };
-    let mut event_ctx = ToolEventCtx::new(
-        session_ref.as_ref(),
-        turn_ref.as_ref(),
-        &model_info,
-        &call_id,
-    );
+    let mut event_ctx = ToolEventCtx::new(session_ref.as_ref(), turn_ref.as_ref(), &call_id);
     event_ctx.sandbox_type = sandbox_type;
     let emitter = ToolEmitter::unified_exec(
         &command,

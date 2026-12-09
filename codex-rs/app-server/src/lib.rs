@@ -132,7 +132,6 @@ mod model_catalog;
 mod models;
 mod models_refresh_worker;
 mod notification_media;
-mod otel_config;
 mod outgoing_message;
 mod plugin_config_reload;
 mod request_processors;
@@ -146,7 +145,6 @@ mod thread_state;
 mod thread_status;
 mod transport;
 mod turn_admission;
-mod turn_cost_worker;
 
 pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;

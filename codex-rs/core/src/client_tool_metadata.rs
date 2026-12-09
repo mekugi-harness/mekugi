@@ -34,7 +34,6 @@ pub(super) fn bounded_input<T: Serialize>(
     if before == after {
         return None;
     }
-    metadata_metrics::record_shedding("message", before, after, codex_otel::global().as_ref());
     // Ordinary content alone can exceed the soft limit. Preserve it and existing error handling.
     Some(bounded)
 }

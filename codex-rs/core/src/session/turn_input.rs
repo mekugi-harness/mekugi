@@ -897,20 +897,19 @@ impl Session {
         let Some(turn) = active.as_ref().filter(|turn| turn.finishing.is_none()) else {
             return;
         };
-        let Some(task) = turn
+        if !turn
             .task
             .as_ref()
-            .filter(|task| task.turn_context.sub_id == turn_id)
-        else {
+            .is_some_and(|task| task.turn_context.sub_id == turn_id)
+        {
             return;
-        };
+        }
         let input = self.state.lock().await.additional_context.extend(
             BTreeMap::from([(
                 key.to_owned(),
                 AdditionalContextEntry::new(value, AdditionalContextKind::Untrusted),
             )]),
             self.additional_context_format(),
-            &task.turn_context.session_telemetry,
             &self.context_ids,
         );
         if !input.is_empty() {

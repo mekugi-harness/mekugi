@@ -16,16 +16,12 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
-use crate::tools::registry::ToolTelemetryTags;
 use crate::unified_exec::ExecCommandRequest;
 use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecError;
 use crate::unified_exec::UnifiedExecProcessManager;
 use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::output::CapturedStream;
-use codex_features::Feature;
-use codex_otel::SessionTelemetry;
-use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
 use codex_tools::JsonSchema;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
@@ -178,7 +174,6 @@ impl ExecCommandHandler {
         let prepared = parsed.prepare(self.lifetime)?;
         let max_output_tokens = prepared.max_output_tokens;
         let fs = prepared.turn_environment.environment().get_filesystem();
-        emit_unified_exec_tty_metric(&step_context.session_telemetry, prepared.tty);
         crate::tools::lifecycle::notify_command_start(
             context.session.as_ref(),
             context.step_context.turn.as_ref(),
@@ -282,19 +277,6 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
 }
 
 impl CoreToolRuntime for ExecCommandHandler {
-    fn telemetry_tags(&self, invocation: &ToolInvocation) -> ToolTelemetryTags {
-        // Record the configured mode so fallback calls remain in their rollout cohort.
-        // This does not indicate whether the command actually used a snapshot.
-        let mode = if invocation.session.enabled(Feature::ShellSnapshotV2) {
-            "v2"
-        } else if invocation.session.enabled(Feature::ShellSnapshot) {
-            "v1"
-        } else {
-            "disabled"
-        };
-        vec![("shell_snapshot_mode", mode.to_string())]
-    }
-
     fn environments_for_input(
         &self,
         invocation: &ToolInvocation,
@@ -365,12 +347,4 @@ impl CoreToolRuntime for ExecCommandHandler {
     ) -> Option<PostToolUsePayload> {
         post_unified_exec_tool_use_payload(invocation, result)
     }
-}
-
-fn emit_unified_exec_tty_metric(session_telemetry: &SessionTelemetry, tty: bool) {
-    session_telemetry.counter(
-        TOOL_CALL_UNIFIED_EXEC_METRIC,
-        /*inc*/ 1,
-        &[("tty", if tty { "true" } else { "false" })],
-    );
 }

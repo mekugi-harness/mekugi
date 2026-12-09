@@ -181,8 +181,6 @@ pub use thread_family::ThreadFamily;
 pub mod edit;
 mod guardian_policy;
 mod managed_features;
-mod metrics;
-mod otel;
 mod permission_path;
 mod permission_profile_catalog;
 mod permission_profile_selection;
@@ -206,8 +204,6 @@ pub use codex_config::ConstraintError;
 pub use codex_config::ConstraintResult;
 pub use codex_config::LoaderOverrides;
 pub use managed_features::ManagedFeatures;
-pub(crate) use metrics::emit_session_start_metrics;
-pub(crate) use metrics::legacy_multi_agent_disabled_sources;
 pub use permission_profile_catalog::PermissionProfileCatalogEntry;
 pub use permission_profile_catalog::permission_profile_catalog;
 use permission_profile_catalog::permission_profile_catalog_from_permissions;
@@ -1189,9 +1185,6 @@ pub struct Config {
 
     /// Configured discoverable tools for tool suggestions.
     pub tool_suggest: ToolSuggestConfig,
-
-    /// OTEL configuration (exporter type, endpoint, headers, etc.).
-    pub otel: codex_config::types::OtelConfig,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -3520,7 +3513,6 @@ impl Config {
             check_for_update_on_startup: _,
             allow_login_shell: _,
             feedback: _,
-            otel: _,
             approval_policy: mut constrained_approval_policy,
             approvals_reviewer: mut constrained_approvals_reviewer,
             auto_review_required_models: _,
@@ -4630,7 +4622,6 @@ impl Config {
             profile_workspace_roots,
         )
         .map_err(std::io::Error::from)?;
-        let otel = otel::resolve_config(cfg.otel.unwrap_or_default(), &mut startup_warnings);
         let config = Self {
             family,
             plugins: cfg.plugins,
@@ -4956,7 +4947,6 @@ impl Config {
                 .as_ref()
                 .map(|t| t.quick_dials.clone())
                 .unwrap_or_default(),
-            otel,
         };
         Ok(config)
         })

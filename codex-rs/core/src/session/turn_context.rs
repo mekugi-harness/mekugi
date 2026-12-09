@@ -17,10 +17,8 @@ use crate::tools::sandboxing::executor_windows_sandbox_selection;
 use crate::turn_metadata::TurnGitEnrichment;
 use arc_swap::ArcSwap;
 use codex_core_plugins::PluginCommandAttribution;
-use codex_core_plugins::ResolvedPluginMetricsOperation;
 use codex_core_plugins::TrustedPluginRoots;
 use codex_exec_server::ExecutorFileSystem;
-use codex_extension_api::SelectedPluginSnapshot;
 use codex_file_system::EnvironmentAccess;
 use codex_file_system::FileSystemEnvironmentAccessor;
 use codex_file_system::FileSystemSandboxContext;
@@ -44,7 +42,6 @@ use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::SkillLoadOutcome;
 use codex_skills_extension::TrustedManagedSkillsWorkspace;
 use codex_utils_path_uri::PathUri;
-use codex_utils_plugins::PluginIdentity;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use futures::future::Shared;
@@ -301,11 +298,8 @@ pub struct TurnContext {
     pub(crate) initial_settings: Arc<ResolvedStepSettings>,
     /// Thread-owned plugin selection captured when this turn was admitted.
     pub(crate) disabled_plugin_ids: Vec<String>,
-    pub(super) active_host_plugin_identities: Option<Vec<PluginIdentity>>,
     /// Settings for the next step; environments are owned by `ThreadEnvironments`.
     pub(super) next_step_settings: ArcSwap<ResolvedStepSettings>,
-    /// Turn-wide telemetry; model-attributed step work should use `StepContext::session_telemetry`.
-    pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) provider: SharedModelProvider,
     pub(crate) session_source: SessionSource,
     pub(crate) root_capabilities_restricted: bool,
@@ -378,7 +372,6 @@ impl TurnContext {
         available_models: Vec<ModelPreset>,
         turn_metadata_state: Arc<TurnMetadataState>,
     ) -> Self {
-        let session_telemetry = step_settings.telemetry(&self.session_telemetry);
         let extension_data = Arc::new(codex_extension_api::ExtensionData::new(sub_id.clone()));
         extension_data.insert_arc(self.skills_snapshot());
         if let Some(discovery) = self.extension_data.get::<HostSkillDiscovery>() {
@@ -387,7 +380,7 @@ impl TurnContext {
 
         Self {
             sub_id,
-            trace_id: current_span_trace_id(),
+            trace_id: None,
             realtime_active: self.realtime_active,
             code_mode_available: self.code_mode_available,
             overridden_direct_only_tool_namespaces: None,
@@ -396,9 +389,7 @@ impl TurnContext {
             auth_manager: self.auth_manager.clone(),
             initial_settings: Arc::clone(&step_settings),
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
-            active_host_plugin_identities: None,
             next_step_settings: ArcSwap::from(step_settings),
-            session_telemetry,
             provider: self.provider.clone(),
             session_source: self.session_source.clone(),
             root_capabilities_restricted: self.root_capabilities_restricted,
@@ -583,62 +574,6 @@ impl TurnContext {
         snapshot
     }
 
-    /// Combines setup-time host identities with the first step's ready selected packages.
-    /// Keeps the complete observation or marks it unknown; never truncates membership.
-    pub(super) fn active_plugin_ids_for_telemetry(
-        &self,
-        selected: Option<&SelectedPluginSnapshot>,
-    ) -> Option<Vec<String>> {
-        const MAX_TELEMETRY_PLUGIN_IDS: usize = 512;
-        const MAX_TELEMETRY_PLUGIN_ID_BYTES: usize = 128;
-
-        let mut identities = self.active_host_plugin_identities.clone()?;
-        // Selected catalogs preserve local package keys or canonical remote identities.
-        if let Some(selected) = selected {
-            identities.extend(
-                selected
-                    .plugins
-                    .iter()
-                    .map(|plugin| match &plugin.plugin_id {
-                        codex_core_plugins::PluginIdentity::Local { plugin_id } => PluginIdentity {
-                            plugin_id: plugin_id.clone(),
-                            remote_plugin_id: None,
-                        },
-                        codex_core_plugins::PluginIdentity::Remote { remote_plugin_id } => {
-                            PluginIdentity {
-                                plugin_id: String::new(),
-                                remote_plugin_id: Some(remote_plugin_id.clone()),
-                            }
-                        }
-                    }),
-            );
-        }
-        let mut ids = Vec::with_capacity(identities.len());
-        for identity in identities {
-            let id = match identity.remote_plugin_id {
-                Some(remote_id) => {
-                    if !codex_core_plugins::remote::is_valid_remote_plugin_id(&remote_id) {
-                        return None;
-                    }
-                    remote_id
-                }
-                None => {
-                    if codex_plugin::PluginId::parse(&identity.plugin_id).is_err() {
-                        return None;
-                    }
-                    identity.plugin_id
-                }
-            };
-            if id.len() > MAX_TELEMETRY_PLUGIN_ID_BYTES {
-                return None;
-            }
-            ids.push(id);
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        (ids.len() <= MAX_TELEMETRY_PLUGIN_IDS).then_some(ids)
-    }
-
     pub(crate) fn plugin_attribution_for_command(
         &self,
         command: &[String],
@@ -684,26 +619,6 @@ impl TurnContext {
             AllowPrefixRules::IgnoreForCyberModel
         } else {
             AllowPrefixRules::Honor
-        }
-    }
-
-    pub(crate) async fn plugin_metrics_operation_for_command(
-        &self,
-        command: &[String],
-        cwd: &PathUri,
-        environment: &Environment,
-    ) -> Option<ResolvedPluginMetricsOperation> {
-        let trusted_roots = self.extension_data.get::<TrustedPluginRoots>()?;
-        if environment.is_remote() {
-            trusted_roots
-                .resolve_metrics_operation_in_filesystem(
-                    command,
-                    cwd,
-                    environment.get_filesystem().as_ref(),
-                )
-                .await
-        } else {
-            trusted_roots.resolve_metrics_operation(command, &cwd.to_abs_path().ok()?)
         }
     }
 
@@ -812,7 +727,6 @@ impl TurnContext {
             &config.features,
         ));
         config.service_tier = step_settings.service_tier.clone();
-        let session_telemetry = step_settings.telemetry(&self.session_telemetry);
 
         Self {
             sub_id: self.sub_id.clone(),
@@ -827,9 +741,7 @@ impl TurnContext {
             auth_manager: self.auth_manager.clone(),
             initial_settings: Arc::clone(&step_settings),
             disabled_plugin_ids: self.disabled_plugin_ids.clone(),
-            active_host_plugin_identities: self.active_host_plugin_identities.clone(),
             next_step_settings: ArcSwap::from(step_settings),
-            session_telemetry,
             provider: self.provider.clone(),
             session_source: self.session_source.clone(),
             root_capabilities_restricted: self.root_capabilities_restricted,
@@ -1004,7 +916,6 @@ impl Session {
         session_id: SessionId,
         session_grants: Arc<StdMutex<HashMap<String, AdditionalPermissionProfile>>>,
         auth_manager: Option<Arc<AuthManager>>,
-        session_telemetry: &SessionTelemetry,
         provider: SharedModelProvider,
         session_configuration: &SessionConfiguration,
         multi_agent_version: MultiAgentVersion,
@@ -1017,7 +928,6 @@ impl Session {
         skills_snapshot: HostSkillsSnapshot,
     ) -> TurnContext {
         let model_info = &step_settings.model_info;
-        let session_telemetry_for_context = step_settings.telemetry(session_telemetry);
         let session_source = session_configuration.session_source.clone();
         let available_models = models_manager.try_list_models().unwrap_or_default();
 
@@ -1077,7 +987,7 @@ impl Session {
         }
         TurnContext {
             sub_id,
-            trace_id: current_span_trace_id(),
+            trace_id: None,
             realtime_active: false,
             code_mode_available: true,
             config: per_turn_config,
@@ -1086,9 +996,7 @@ impl Session {
             auth_manager,
             initial_settings: Arc::clone(&step_settings),
             disabled_plugin_ids: session_configuration.disabled_plugin_ids.clone(),
-            active_host_plugin_identities: None,
             next_step_settings: ArcSwap::from(step_settings),
-            session_telemetry: session_telemetry_for_context,
             provider,
             session_source,
             root_capabilities_restricted: session_configuration.root_capabilities_restricted,
@@ -1355,7 +1263,6 @@ impl Session {
             self.session_id(),
             Arc::clone(&self.services.granted_permissions_by_environment_id),
             Some(Arc::clone(&self.services.auth_manager)),
-            &self.services.session_telemetry,
             session_configuration.provider.clone(),
             &session_configuration,
             multi_agent_version,
@@ -1377,17 +1284,6 @@ impl Session {
             overridden_direct_only_tool_namespaces;
         turn_context.code_mode_available = self.services.code_mode_service.is_available();
         turn_context.extension_data.insert(trusted_plugin_roots);
-        turn_context.active_host_plugin_identities = Some(
-            plugin_outcome
-                .plugins()
-                .iter()
-                .filter(|plugin| plugin.is_active())
-                .map(|plugin| PluginIdentity {
-                    plugin_id: plugin.config_name.clone(),
-                    remote_plugin_id: plugin.remote_plugin_id.clone(),
-                })
-                .collect(),
-        );
         turn_context.realtime_active = self.conversation.running_state().await.is_some();
 
         turn_context.final_output_json_schema = options.final_output_json_schema;
@@ -1509,7 +1405,3 @@ impl Session {
         state.session_configuration.clone()
     }
 }
-
-#[cfg(test)]
-#[path = "active_plugin_inventory_tests.rs"]
-mod tests;

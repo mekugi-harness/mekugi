@@ -1343,7 +1343,6 @@ async fn guardian_subagent_does_not_inherit_parent_exec_policy_rules() {
         originator: "test_originator".to_string(),
         agent_control: LocalAgentControl::default().into(),
         dynamic_tools: Vec::new(),
-        metrics_service_name: None,
         inherited_environments: None,
         inherited_exec_policy: Some(Arc::new(parent_exec_policy)),
         parent_rollout_thread_trace: codex_rollout_trace::ThreadTraceContext::disabled(),

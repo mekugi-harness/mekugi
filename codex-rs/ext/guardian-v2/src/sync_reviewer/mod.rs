@@ -230,13 +230,11 @@ impl ThreadLifecycleContributor<Config> for GuardianExtension {
 impl TurnLifecycleContributor for GuardianExtension {
     fn on_turn_start<'a>(&'a self, input: TurnStartInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
-            if input.thread_store.get::<ReviewerTasks>().is_some()
-                && let Some(telemetry) = input.turn_store.get()
-            {
+            if input.thread_store.get::<ReviewerTasks>().is_some() {
                 let tracker = input.thread_store.get_or_init(ReviewBlocking::default);
                 input
                     .turn_store
-                    .get_or_init(|| tracker.start_turn(input.turn_id, telemetry));
+                    .get_or_init(|| tracker.start_turn(input.turn_id));
             }
             ReviewDenials::clear_turn(input.thread_store, input.turn_id).await;
         })
@@ -247,7 +245,7 @@ impl TurnLifecycleContributor for GuardianExtension {
                 input.thread_store.get::<ReviewBlocking>(),
                 input.turn_store.get::<ReviewBlockingTurn>(),
             ) {
-                tracker.finish_turn(&turn, "completed");
+                tracker.finish_turn(&turn);
             }
             ReviewDenials::clear_turn(input.thread_store, input.turn_store.level_id()).await;
         })
@@ -258,7 +256,7 @@ impl TurnLifecycleContributor for GuardianExtension {
                 input.thread_store.get::<ReviewBlocking>(),
                 input.turn_store.get::<ReviewBlockingTurn>(),
             ) {
-                tracker.finish_turn(&turn, "aborted");
+                tracker.finish_turn(&turn);
             }
             ReviewDenials::clear_turn(input.thread_store, input.turn_store.level_id()).await;
         })

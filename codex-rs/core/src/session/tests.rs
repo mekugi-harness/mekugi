@@ -3024,7 +3024,6 @@ async fn record_token_usage_info_notifies_extension_contributors(
     session
         .record_token_usage_info(
             &turn_context,
-            &turn_context.initial_settings,
             first_usage.clone().into(),
             crate::session::TokenUsageContext::Sampling {
                 includes_reasoning: true,
@@ -3034,12 +3033,7 @@ async fn record_token_usage_info_notifies_extension_contributors(
         .await
         .expect("first usage should be recorded");
     session
-        .record_token_usage_info(
-            &turn_context,
-            &turn_context.initial_settings,
-            second_usage.clone().into(),
-            context,
-        )
+        .record_token_usage_info(&turn_context, second_usage.clone().into(), context)
         .await
         .expect("second usage should be recorded");
 

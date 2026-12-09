@@ -1,7 +1,6 @@
 use crate::ensure_layout;
 use crate::extensions::seed_extension_instructions;
 use crate::guard;
-use crate::metrics::MEMORY_STARTUP;
 use crate::phase1;
 use crate::phase2;
 use crate::runtime::MemoryStartupContext;
@@ -62,7 +61,6 @@ pub fn start_memories_startup_task(
             thread_id,
             Arc::clone(&thread),
             config.as_ref(),
-            source.clone(),
         ));
         tokio::spawn(async move {
             if context.memory_store().await.is_none() {
@@ -85,11 +83,6 @@ pub fn start_memories_startup_task(
             phase1::prune(context.as_ref(), &config).await;
 
             if !guard::rate_limits_ok(&auth, &config).await {
-                context.counter(
-                    MEMORY_STARTUP,
-                    /*inc*/ 1,
-                    &[("status", "skipped_rate_limit")],
-                );
                 return;
             }
 

@@ -815,7 +815,7 @@ impl GuardianReviewSession {
         let resample = store.remove::<codex_guardian_reviewer::DenialResample>();
         result.map(|turn| {
             let turn = match resample {
-                Some(resample) => resample.finish(turn, &context.turn().session_telemetry),
+                Some(resample) => resample.finish(turn),
                 None => turn,
             };
             (turn, admitted)

@@ -37,7 +37,6 @@ pub use catalog::merge_catalogs;
 pub use config::SkillsExtensionConfig;
 pub use extension::install;
 pub use extension::install_with_providers;
-pub use extension::install_with_providers_and_metrics;
 pub use fragments::SELECTED_SKILL_PROMPT_KIND;
 pub use fragments::SelectedSkillContext;
 pub use fragments::selected_skill_identity;

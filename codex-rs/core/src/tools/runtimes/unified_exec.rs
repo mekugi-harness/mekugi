@@ -45,7 +45,6 @@ use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
 mod launch;
-mod snapshot_metrics;
 
 use launch::with_launch_failure_events;
 
@@ -180,8 +179,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         );
         let environment_is_remote = prepared.turn_environment.environment().is_remote();
         let shell = environment_shell;
-        let snapshot_metrics =
-            snapshot_metrics::SnapshotMetrics::start(req, &ctx.step_context.turn.config);
         let shell_snapshot = if environment_is_remote {
             None
         } else {
@@ -205,9 +202,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 )
                 .await
         };
-        let snapshot_wait = snapshot_metrics
-            .as_ref()
-            .map(|metrics| metrics.started_at.elapsed());
         let shell_snapshot_location = shell_snapshot.as_ref().map(|snapshot| snapshot.path());
         let mut env = exec_env_for_sandbox_permissions(&req.env, launch_sandbox_permissions);
         let explicit_env_overrides = req.explicit_env_overrides.clone();
@@ -385,12 +379,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             );
             snapshot_used = wrapped != command;
             command = wrapped;
-        }
-        if let Some(metrics) = snapshot_metrics
-            && let Some(wait) = snapshot_wait
-        {
-            let outcome = if snapshot_used { "used" } else { "fallback" };
-            metrics.record(&ctx.step_context.session_telemetry, wait, outcome);
         }
         if req.shell_snapshot.is_some()
             || (!snapshot_used && prepared.resolved.shell.is_posix_login())
@@ -648,7 +636,6 @@ mod tests {
                 review_context: (&turn).into(),
                 cancellation_token: None,
                 call_id: id.to_string(),
-                tool_name: codex_tools::ToolName::plain("exec_command"),
                 strict_auto_review: false,
                 approval_reason: None,
                 retry_reason: None,

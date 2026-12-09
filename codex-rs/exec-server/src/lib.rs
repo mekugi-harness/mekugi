@@ -12,7 +12,6 @@ mod capability_discovery_v2_cache;
 mod client;
 mod client_api;
 mod client_error;
-mod client_telemetry;
 mod client_transport;
 mod connection;
 #[path = "discoverV2/mod.rs"]
@@ -251,5 +250,3 @@ pub use server::DEFAULT_LISTEN_URL;
 pub use server::ExecServerListenUrlParseError;
 pub use server::RequestDispatchMode;
 pub use server::run_main;
-pub use server::run_main_with_telemetry;
-pub use telemetry::ExecServerTelemetry;

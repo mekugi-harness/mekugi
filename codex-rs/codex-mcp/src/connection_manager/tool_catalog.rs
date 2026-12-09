@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -16,7 +15,6 @@ use tracing::trace_span;
 
 use super::McpConnectionSet;
 use super::catalog_telemetry::emit_binding_catalog;
-use super::catalog_telemetry::record_binding_catalog_size;
 use super::catalog_telemetry::tool_definition_json_bytes;
 use crate::McpServerKey;
 use crate::binding::McpBinding;
@@ -27,11 +25,8 @@ use crate::client_tool_catalog::ClientToolCatalogRevision;
 use crate::client_tool_catalog::CodexAppsToolSnapshot;
 use crate::client_tool_catalog::ToolCatalogSnapshot;
 use crate::mcp::CODEX_APPS_MCP_SERVER_NAME;
-use crate::rmcp_client::CODEX_APPS_REFRESH_DURATION_METRIC;
-use crate::rmcp_client::MCP_TOOLS_LIST_DURATION_METRIC;
 use crate::rmcp_client::ManagedClient;
 use crate::rmcp_client::list_tools_for_client_uncached;
-use crate::runtime::emit_duration;
 use crate::tools::ToolInfo;
 use crate::tools::normalize_tools_for_model_with_prefix;
 
@@ -303,15 +298,8 @@ impl McpConnectionSet {
             target: "codex_otel.trace_safe",
             tracing::Level::INFO
         );
-        let catalog_metrics = codex_otel::global();
-        let catalog_measurement_enabled = catalog_log_enabled || catalog_metrics.is_some();
-        let product_sku = codex_otel::bounded_product_sku(Some(
-            config
-                .apps_mcp_product_sku
-                .as_deref()
-                .unwrap_or(crate::mcp::DEFAULT_CODEX_APPS_MCP_PRODUCT_SKU),
-        ))
-        .unwrap_or("unknown");
+        let catalog_measurement_enabled = catalog_log_enabled;
+        let product_sku = "unknown";
         let optional_mcp_startup_grace = config.optional_mcp_startup_grace;
         let server_snapshots = join_all(self.servers.iter().map(|(server_name, view)| async move {
             if !view
@@ -482,9 +470,6 @@ impl McpConnectionSet {
                 clients.insert(server_name, (client, snapshot));
             }
             listed_tools.extend(server_tools);
-        }
-        if let Some(metrics) = catalog_metrics.as_ref() {
-            record_binding_catalog_size(metrics, product_sku, raw_definition_json_bytes);
         }
         let listed_tools = normalize_tools_for_model_with_prefix(
             listed_tools,
@@ -696,7 +681,6 @@ impl McpConnectionSet {
         config: &crate::McpConfig,
         validate: impl FnOnce() -> Option<G>,
     ) -> Result<Option<CodexAppsToolSnapshot>> {
-        let refresh_start = Instant::now();
         let view = self
             .servers
             .get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
@@ -719,11 +703,6 @@ impl McpConnectionSet {
             })
             .map(|tool| tool.tool.name.to_string())
             .collect();
-        emit_duration(
-            CODEX_APPS_REFRESH_DURATION_METRIC,
-            refresh_start.elapsed(),
-            &[("path", "legacy"), ("trigger", "explicit")],
-        );
         Ok(Some(CodexAppsToolSnapshot {
             tools,
             model_visible_tool_names,
@@ -732,7 +711,6 @@ impl McpConnectionSet {
 
     /// Refreshes Apps tools and returns the prepared shared-cache winner for discovery.
     pub async fn refresh_codex_apps_tools_for_discovery(&self) -> Result<Vec<ToolInfo>> {
-        let refresh_start = Instant::now();
         let view = self
             .servers
             .get(&McpServerKey::unscoped(CODEX_APPS_MCP_SERVER_NAME))
@@ -752,11 +730,6 @@ impl McpConnectionSet {
             self.prefix_mcp_tool_names,
             &self.non_prefixed_mcp_tool_servers,
             exposure,
-        );
-        emit_duration(
-            CODEX_APPS_REFRESH_DURATION_METRIC,
-            refresh_start.elapsed(),
-            &[("path", "legacy"), ("trigger", "explicit")],
         );
         Ok(tools)
     }
@@ -790,15 +763,13 @@ impl McpConnectionSet {
             .instrument(tracing::info_span!("mcp.apps.client_ready_wait"))
             .await
             .context("failed to get client")?;
-        let Some((tools, list_start)) = managed_client
+        let Some(tools) = managed_client
             .tool_catalog
             .refresh(
                 || async {
-                    let list_start = Instant::now();
                     let (client_tools, meta) = list_tools_for_client_uncached(
                         CODEX_APPS_MCP_SERVER_NAME,
                         /*is_codex_apps_mcp_server*/ true,
-                        /*codex_apps_refresh_trigger*/ "explicit",
                         &managed_client.client,
                         view.tool_timeout,
                         view.catalog_item_limit,
@@ -810,10 +781,10 @@ impl McpConnectionSet {
                             "failed to refresh tools for MCP server '{CODEX_APPS_MCP_SERVER_NAME}'"
                         )
                     })?;
-                    Ok((client_tools, meta, list_start))
+                    Ok((client_tools, meta, ()))
                 },
                 validate,
-                |client_tools, _meta, list_start| (client_tools.to_vec(), list_start),
+                |client_tools, _meta, ()| client_tools.to_vec(),
             )
             .await?
         else {
@@ -823,11 +794,6 @@ impl McpConnectionSet {
             .tool_catalog
             .read(|catalog| catalog.tools.to_vec())
             .await;
-        emit_duration(
-            MCP_TOOLS_LIST_DURATION_METRIC,
-            list_start.elapsed(),
-            &[("cache", "miss")],
-        );
         Ok(Some((client_tools, tools)))
     }
 }

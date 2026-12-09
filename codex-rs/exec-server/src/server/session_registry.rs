@@ -12,8 +12,6 @@ use crate::rpc::RpcNotificationSender;
 use crate::rpc::invalid_request;
 use crate::rpc::session_already_attached;
 use crate::server::process_handler::ProcessHandler;
-use crate::telemetry::ExecServerTelemetry;
-use crate::telemetry::record_recovery_retention_expired;
 
 // Allow the 50s client window, up to 25s of disconnect detection skew, and 5s of margin.
 #[cfg(not(test))]
@@ -29,7 +27,6 @@ const RPC_OUTPUT_RETENTION: Duration = RECOVERY_RETENTION;
 
 pub(crate) struct SessionRegistry {
     sessions: Mutex<HashMap<String, Arc<SessionEntry>>>,
-    telemetry: ExecServerTelemetry,
 }
 
 struct SessionEntry {
@@ -65,10 +62,9 @@ pub(crate) struct SessionHandle {
 }
 
 impl SessionRegistry {
-    pub(crate) fn new(telemetry: ExecServerTelemetry) -> Arc<Self> {
+    pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             sessions: Mutex::new(HashMap::new()),
-            telemetry,
         })
     }
 
@@ -112,12 +108,7 @@ impl SessionRegistry {
                 let session_id = Uuid::new_v4().to_string();
                 let entry = Arc::new(SessionEntry::new(
                     session_id.clone(),
-                    ProcessHandler::new(
-                        notifications,
-                        self.telemetry.clone(),
-                        runtime_paths,
-                        RPC_OUTPUT_RETENTION,
-                    ),
+                    ProcessHandler::new(notifications, runtime_paths, RPC_OUTPUT_RETENTION),
                     connection_id,
                 ));
                 sessions.insert(session_id, Arc::clone(&entry));
@@ -127,7 +118,6 @@ impl SessionRegistry {
         let entry = match outcome? {
             AttachOutcome::Attached(entry) => entry,
             AttachOutcome::Expired { session_id, entry } => {
-                record_recovery_retention_expired("detached_session_resume", DETACHED_SESSION_TTL);
                 entry.process.shutdown().await;
                 return Err(invalid_request(format!("unknown session id {session_id}")));
             }
@@ -162,7 +152,6 @@ impl SessionRegistry {
         };
 
         if let Some(entry) = removed {
-            record_recovery_retention_expired("detached_session_timer", DETACHED_SESSION_TTL);
             entry.process.shutdown().await;
         }
     }
@@ -172,7 +161,6 @@ impl Default for SessionRegistry {
     fn default() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
-            telemetry: ExecServerTelemetry::default(),
         }
     }
 }

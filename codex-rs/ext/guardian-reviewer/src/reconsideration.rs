@@ -5,15 +5,12 @@ use crate::GuardianReviewResponse;
 use crate::GuardianReviewSessionOutcome;
 use crate::ReviewTurnResult;
 use crate::SessionDisposition;
-use codex_otel::SessionTelemetry;
 use codex_protocol::protocol::GuardianAssessmentOutcome;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::time::Instant;
 
 struct ProvisionalDenial {
     response: GuardianReviewResponse,
-    started: Instant,
 }
 
 /// Review-scoped selection shared by sampling and the deadline/cancellation owner.
@@ -31,10 +28,7 @@ impl DenialResample {
                 .assessment()
                 .is_ok_and(|assessment| assessment.outcome == GuardianAssessmentOutcome::Deny)
         {
-            *denial = Some(ProvisionalDenial {
-                response,
-                started: Instant::now(),
-            });
+            *denial = Some(ProvisionalDenial { response });
             true
         } else {
             false
@@ -42,11 +36,7 @@ impl DenialResample {
     }
 
     /// Completes accounting and preserves the denial if the retry could not finish.
-    pub fn finish(
-        &self,
-        mut result: ReviewTurnResult,
-        telemetry: &SessionTelemetry,
-    ) -> ReviewTurnResult {
+    pub fn finish(&self, mut result: ReviewTurnResult) -> ReviewTurnResult {
         let Some(first) = self
             .denial
             .lock()
@@ -67,30 +57,6 @@ impl DenialResample {
             | GuardianReviewSessionOutcome::TimedOut
             | GuardianReviewSessionOutcome::Aborted => None,
         };
-        let outcome = match assessment.map(|assessment| assessment.outcome) {
-            Some(GuardianAssessmentOutcome::Allow) => "allow",
-            Some(GuardianAssessmentOutcome::Deny) => "deny",
-            None => match &result.outcome {
-                GuardianReviewSessionOutcome::TimedOut => "timed_out",
-                GuardianReviewSessionOutcome::Aborted => "cancelled",
-                GuardianReviewSessionOutcome::Completed(_)
-                | GuardianReviewSessionOutcome::PromptBuildFailed(_)
-                | GuardianReviewSessionOutcome::InputBudgetExceeded
-                | GuardianReviewSessionOutcome::SessionFailed { .. }
-                | GuardianReviewSessionOutcome::StaleAuthorization => "failed",
-            },
-        };
-        let tags = [("outcome", outcome)];
-        telemetry.counter(
-            "codex.guardian.review.reconsideration",
-            /*inc*/ 1,
-            &tags,
-        );
-        telemetry.record_duration(
-            "codex.guardian.review.reconsideration_duration_ms",
-            first.started.elapsed(),
-            &tags,
-        );
         if assessment.is_none() && !matches!(result.outcome, GuardianReviewSessionOutcome::Aborted)
         {
             result.outcome = GuardianReviewSessionOutcome::Completed(Ok(Some(first.response)));

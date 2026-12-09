@@ -73,7 +73,6 @@ use codex_config::McpServerTransportConfig;
 use codex_config::McpStartupReadiness;
 use codex_diagnostics::Gauge;
 use codex_diagnostics::GaugeGuard;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_protocol::mcp::CallToolResult;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::mcp::ENTERPRISE_MANAGED_AUTHORIZATION_EXTENSION_ID;
@@ -293,7 +292,6 @@ impl McpServerView {
                 let relist = crate::rmcp_client::list_tools_for_client_uncached(
                     server_name,
                     /*is_codex_apps_mcp_server*/ false,
-                    "list_changed",
                     &client.client,
                     Some(timeout),
                     self.catalog_item_limit,
@@ -1130,7 +1128,6 @@ impl McpConnectionSet {
 
                 (server_key, outcome)
             };
-            let startup = AuthStorageOriginator::current().scope(startup);
             if defer_startup {
                 // Dormant servers must not hold the initial startup summary open.
                 deferred_workers.push(startup);
@@ -1301,18 +1298,15 @@ impl McpConnectionSet {
             return Vec::new();
         }
 
-        let originator = AuthStorageOriginator::current();
         match tokio::task::spawn_blocking(move || {
-            originator.sync_scope(|| {
-                candidates
-                    .into_iter()
-                    .filter_map(|(server_key, server_name, identity, config)| {
-                        identity
-                            .oauth_credentials_changed(&server_name, &config)
-                            .then_some(server_key)
-                    })
-                    .collect()
-            })
+            candidates
+                .into_iter()
+                .filter_map(|(server_key, server_name, identity, config)| {
+                    identity
+                        .oauth_credentials_changed(&server_name, &config)
+                        .then_some(server_key)
+                })
+                .collect()
         })
         .await
         {

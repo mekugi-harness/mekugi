@@ -6,13 +6,11 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use std::time::Instant;
 
 use crate::GuardianApprovalRequestSource;
 use crate::GuardianReviewAnalyticsResult;
 use crate::GuardianReviewedAction;
 use codex_extension_api::ExtensionData;
-use codex_otel::SessionTelemetry;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::approvals::GuardianReviewReason;
 use codex_protocol::items::ModelInvocationContext;
@@ -50,29 +48,10 @@ pub struct ReviewMetadata {
 
 pub struct ReviewReport {
     started: Option<GuardianAssessmentEvent>,
-    started_instant: Instant,
-    approval_request_source: GuardianApprovalRequestSource,
-    reviewed_action: GuardianReviewedAction,
-    turn_origin: &'static str,
 }
 
 impl ReviewReport {
     pub fn new(metadata: ReviewMetadata) -> Self {
-        let started_instant = Instant::now();
-        // Keep client-supplied trigger strings out of metric labels. This describes
-        // the turn's origin, not later input steered into an already-running turn.
-        let turn_origin = match metadata.turn_trigger.as_deref() {
-            Some(
-                "automation"
-                | "mcp_event"
-                | "automation_cron_scheduled"
-                | "automation_cron_run_now"
-                | "automation_heartbeat_scheduled"
-                | "automation_heartbeat_run_now",
-            ) => "automation",
-            None | Some("") => "unknown",
-            Some(_) => "other",
-        };
         let started_at_ms = crate::now_unix_millis();
         let started = metadata.action.map(|action| GuardianAssessmentEvent {
             review_reason: Some(metadata.review_reason),
@@ -91,20 +70,14 @@ impl ReviewReport {
             decision_source: None,
             action,
         });
-        Self {
-            started,
-            started_instant,
-            approval_request_source: metadata.approval_request_source,
-            reviewed_action: metadata.reviewed_action,
-            turn_origin,
-        }
+        Self { started }
     }
 
     pub fn started_event(&self) -> Option<GuardianAssessmentEvent> {
         self.started.clone()
     }
 
-    /// Completes the report and captures the elapsed duration to use when tracking it.
+    /// Completes the report.
     pub fn complete(
         &self,
         outcome: GuardianReviewOutcome,
@@ -112,33 +85,13 @@ impl ReviewReport {
         require_guardian: bool,
         analytics: GuardianReviewAnalyticsResult,
         completed_at_ms: i64,
-    ) -> (ReviewCompletion, Duration) {
-        let elapsed = self.started_instant.elapsed();
+    ) -> ReviewCompletion {
         let mut event = self.started.clone();
         if let Some(event) = &mut event {
             event.completed_at_ms = Some(completed_at_ms);
             event.decision_source = Some(GuardianAssessmentDecisionSource::Agent);
         }
-        (
-            crate::complete_review(outcome, model, require_guardian, event, analytics),
-            elapsed,
-        )
-    }
-
-    pub fn track(
-        &self,
-        telemetry: &SessionTelemetry,
-        result: GuardianReviewAnalyticsResult,
-        elapsed: Duration,
-    ) {
-        crate::metrics::emit_guardian_review_metrics(
-            telemetry,
-            &result,
-            self.approval_request_source,
-            &self.reviewed_action,
-            self.turn_origin,
-            elapsed,
-        );
+        crate::complete_review(outcome, model, require_guardian, event, analytics)
     }
 }
 

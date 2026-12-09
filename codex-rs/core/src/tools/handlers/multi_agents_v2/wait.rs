@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::time::Duration;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Default)]
@@ -190,7 +189,6 @@ impl Handler {
                 progress: args.yield_time_ms.is_some(),
             },
         );
-        let wait_started = Instant::now();
         let (result, status, wake_reason) = {
             // The losing collection future is dropped before publishing the native
             // outcome. Its request token cancels private BTW tasks.
@@ -292,25 +290,6 @@ impl Handler {
                 }
             }
         };
-        turn.session_telemetry.record_duration(
-            "codex.multi_agent.wait.duration_ms",
-            wait_started.elapsed(),
-            &[(
-                "outcome",
-                match &status {
-                    CollabAgentToolCallStatus::Failed => "failed",
-                    CollabAgentToolCallStatus::Interrupted => "steered",
-                    _ if result
-                        .as_ref()
-                        .is_ok_and(|result| result.progress_output.is_some()) =>
-                    {
-                        "progress"
-                    }
-                    _ => "mailbox",
-                },
-            )],
-        );
-
         if let Ok(result) = &result
             && let Some(output) = &result.progress_output
             && !output.delivered_intervals.is_empty()

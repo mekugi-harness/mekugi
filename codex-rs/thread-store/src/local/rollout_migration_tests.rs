@@ -2861,11 +2861,11 @@ async fn migration_retries_a_rollout_moved_after_path_discovery() {
     let store = indexed_store(home.path()).await;
     let archived_path = move_to_archived(home.path(), active_path.clone());
 
+    let mut on_progress = |_| {};
     let report = store
-        .migrate_rollouts_with_progress_for_trigger(
+        .migrate_rollouts_with_progress_inner(
             apply_options(),
-            |_| {},
-            RolloutMigrationTrigger::Startup,
+            &mut on_progress,
             RolloutMigrationPaths::Known(vec![active_path]),
         )
         .await

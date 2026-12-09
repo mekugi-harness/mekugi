@@ -2,8 +2,6 @@
 //! Missing state starts a fresh catalog; this section does not migrate legacy history.
 //! One developer notice precedes each incremental namespace batch; catalog hashes are unchanged.
 //! Whole namespace removals subsume their members in the removal notice.
-//! Metrics count rendered tool deltas and measure replacement description bytes.
-
 use super::PreviousSectionState;
 use super::SectionTransition;
 use super::WorldStateHash;
@@ -13,12 +11,6 @@ use crate::context::ContextualUserFragment;
 use crate::context::DeveloperInstructions;
 use codex_code_mode::ExecDefinition;
 use codex_code_mode::PUBLIC_TOOL_NAME;
-use codex_extension_api::ExtensionMetrics;
-use codex_otel::EXEC_TOOL_ENTRY_UPDATES_METRIC;
-use codex_otel::EXEC_TOOL_UPDATE_BYTES_METRIC;
-use codex_otel::TOOL_INCREMENTAL_UPDATES_METRIC;
-use codex_otel::TOOL_SPEC_DESCRIPTION_BYTES_METRIC;
-use codex_otel::TOOL_SPEC_DESCRIPTION_BYTES_METRIC_BUCKETS;
 use codex_prompts::ResolvedIncrementalToolMessages;
 use codex_protocol::DEFAULT_FUNCTION_NAMESPACE;
 use codex_protocol::error::CodexErrorDetails;
@@ -35,16 +27,11 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-const ACTION_ADDED: &str = "added";
-const ACTION_REMOVED: &str = "removed";
-const ACTION_SCHEMA_CHANGED: &str = "schema_changed";
-
 /// The exact serialized Responses Lite declarations visible in one captured step.
 pub(crate) struct TopLevelToolsState {
     messages: ResolvedIncrementalToolMessages,
     definitions: Vec<Value>,
     hashes: BTreeMap<String, WorldStateHash>,
-    metrics: Option<Arc<dyn ExtensionMetrics>>,
     /// Whether this captured step uses granular exec catalog updates.
     incremental_exec_tools: bool,
     /// Diffable entries for the current CodeModeOnly catalog; absent in other tool modes.
@@ -71,7 +58,6 @@ impl TopLevelToolsState {
     pub(crate) fn new(
         messages: ResolvedIncrementalToolMessages,
         definitions: Vec<Value>,
-        metrics: Option<Arc<dyn ExtensionMetrics>>,
     ) -> Result<Self> {
         let mut hashes = BTreeMap::new();
         let mut insert_hash = |name: String, definition: &Value| -> Result<()> {
@@ -99,7 +85,6 @@ impl TopLevelToolsState {
             messages,
             definitions,
             hashes,
-            metrics,
             incremental_exec_tools: false,
             exec_definitions: None,
         })
@@ -126,40 +111,6 @@ fn definition_name(definition: &Value) -> &str {
     definition["name"]
         .as_str()
         .unwrap_or_else(|| definition["type"].as_str().expect("serialized tool type"))
-}
-
-fn record_changed_tool_metrics(
-    name: &str,
-    definition: &Value,
-    previous: Option<&BTreeMap<String, WorldStateHash>>,
-    metrics: Option<&dyn ExtensionMetrics>,
-) {
-    const ACTION_TAG: &str = "action";
-    const TOOL_TAG: &str = "tool";
-
-    let (Some(previous), Some(metrics)) = (previous, metrics) else {
-        return;
-    };
-    let action = if previous.contains_key(name) {
-        ACTION_SCHEMA_CHANGED
-    } else {
-        ACTION_ADDED
-    };
-    metrics.counter(
-        TOOL_INCREMENTAL_UPDATES_METRIC,
-        /*inc*/ 1,
-        &[(ACTION_TAG, action), (TOOL_TAG, name)],
-    );
-    if action == ACTION_SCHEMA_CHANGED
-        && let Some(description) = definition["description"].as_str()
-    {
-        metrics.histogram_with_boundaries(
-            TOOL_SPEC_DESCRIPTION_BYTES_METRIC,
-            i64::try_from(description.len()).unwrap_or(i64::MAX),
-            TOOL_SPEC_DESCRIPTION_BYTES_METRIC_BUCKETS.as_slice(),
-            &[(TOOL_TAG, name)],
-        );
-    }
 }
 
 impl WorldStateSection for TopLevelToolsState {
@@ -228,12 +179,6 @@ impl TopLevelToolsState {
             let name = definition_name(definition);
             let Some(members) = definition["tools"].as_array() else {
                 if changed(name) {
-                    record_changed_tool_metrics(
-                        name,
-                        definition,
-                        previous,
-                        self.metrics.as_deref(),
-                    );
                     tools.push(definition.clone());
                 }
                 continue;
@@ -245,12 +190,6 @@ impl TopLevelToolsState {
                     continue;
                 }
                 if changed(&tool_name) {
-                    record_changed_tool_metrics(
-                        &tool_name,
-                        tool,
-                        previous,
-                        self.metrics.as_deref(),
-                    );
                     changed_members.push(tool.clone());
                 }
             }
@@ -326,16 +265,6 @@ impl TopLevelToolsState {
                 .keys()
                 .filter(|key| !self.hashes.contains_key(*key))
                 .filter(|key| !namespaces.contains(key.as_str()))
-                .inspect(|name| {
-                    // Count members even when the notice collapses their removed namespace.
-                    if let Some(metrics) = self.metrics.as_deref() {
-                        metrics.counter(
-                            TOOL_INCREMENTAL_UPDATES_METRIC,
-                            /*inc*/ 1,
-                            &[("action", ACTION_REMOVED), ("tool", name.as_str())],
-                        );
-                    }
-                })
                 .filter(|key| {
                     !key.split_once('.')
                         .is_some_and(|(namespace, _)| namespaces.contains(namespace))
@@ -390,46 +319,10 @@ impl TopLevelToolsState {
                 if !changed.is_empty() {
                     let update =
                         render_exec_update(&changed, &self.messages.exec_tools_update_hint);
-                    if let Some(metrics) = self.metrics.as_deref() {
-                        let added = changed
-                            .iter()
-                            .filter(|entry| {
-                                !previous_exec
-                                    .is_some_and(|previous| previous.contains_key(&entry.key))
-                            })
-                            .count();
-                        for (action, count) in [
-                            (ACTION_ADDED, added),
-                            (ACTION_SCHEMA_CHANGED, changed.len() - added),
-                        ] {
-                            if count > 0 {
-                                metrics.counter(
-                                    EXEC_TOOL_ENTRY_UPDATES_METRIC,
-                                    i64::try_from(count).unwrap_or(i64::MAX),
-                                    &[("action", action)],
-                                );
-                            }
-                        }
-                        metrics.histogram_with_boundaries(
-                            EXEC_TOOL_UPDATE_BYTES_METRIC,
-                            i64::try_from(update.0.len()).unwrap_or(i64::MAX),
-                            TOOL_SPEC_DESCRIPTION_BYTES_METRIC_BUCKETS.as_slice(),
-                            &[],
-                        );
-                    }
                     updates.push(WorldStateUpdate::fragment(update).standalone());
                 }
             } else if previous.is_some() {
                 // Install the full catalog when enabling granular updates or restoring exec.
-                if previous_exec.is_some()
-                    && let Some(metrics) = self.metrics.as_deref()
-                {
-                    metrics.counter(
-                        TOOL_INCREMENTAL_UPDATES_METRIC,
-                        /*inc*/ 1,
-                        &[("action", ACTION_ADDED), ("tool", "functions.exec")],
-                    );
-                }
                 let mut namespace = namespace.clone();
                 namespace["tools"] = Value::Array(vec![declaration.clone()]);
                 updates.push(WorldStateUpdate::prefix_item(
@@ -448,13 +341,6 @@ impl TopLevelToolsState {
                     .cloned()
                     .collect::<Vec<_>>();
                 if !removed.is_empty() {
-                    if let Some(metrics) = self.metrics.as_deref() {
-                        metrics.counter(
-                            EXEC_TOOL_ENTRY_UPDATES_METRIC,
-                            i64::try_from(removed.len()).unwrap_or(i64::MAX),
-                            &[("action", ACTION_REMOVED)],
-                        );
-                    }
                     updates.push(
                         WorldStateUpdate::fragment(RemovedExecDefinitions {
                             header: self.messages.exec_tools_removed_definitions_header.clone(),

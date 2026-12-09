@@ -316,7 +316,6 @@ async fn emit_failed_initial_exec_end_if_unstored(
         sandbox_type,
         Arc::clone(&context.session),
         Arc::clone(&context.step_context.turn),
-        Arc::clone(&context.step_context.settings.model_info),
         context.call_id.clone(),
         request.prepared.resolved.command.clone(),
         cwd,
@@ -450,7 +449,6 @@ impl UnifiedExecProcessManager {
         let mut event_ctx = ToolEventCtx::new(
             context.session.as_ref(),
             context.step_context.turn.as_ref(),
-            &context.step_context.settings.model_info,
             &context.call_id,
         );
         event_ctx.model_context = Some(&model_context);
@@ -654,7 +652,6 @@ impl UnifiedExecProcessManager {
                 process.sandbox_type(),
                 Arc::clone(&context.session),
                 Arc::clone(&context.step_context.turn),
-                Arc::clone(&context.step_context.settings.model_info),
                 context.call_id.clone(),
                 command.clone(),
                 cwd.clone(),
@@ -785,21 +782,6 @@ impl UnifiedExecProcessManager {
             // JSON escaping. Reject, never execute an unreviewed tail.
             let oversized =
                 reviewed.len().saturating_add(approval_reason.len()) > MAX_STDIN_APPROVAL_BYTES;
-            let size_check_result = if oversized {
-                "over_limit"
-            } else {
-                "within_limit"
-            };
-            let input_kind = if request.input.chars().all(char::is_control) {
-                "control"
-            } else {
-                "text"
-            };
-            context.step_context.session_telemetry.counter(
-                "codex.unified_exec.stdin_review.size_check",
-                /*inc*/ 1,
-                &[("result", size_check_result), ("input_kind", input_kind)],
-            );
             if oversized {
                 return Err(unreviewable_input_error());
             }
@@ -808,7 +790,6 @@ impl UnifiedExecProcessManager {
                 review_context: GuardianReviewContext::from(&context.step_context),
                 cancellation_token: Some(context.cancellation_token.clone()),
                 call_id: context.call_id.clone(),
-                tool_name: ToolName::plain("write_stdin"),
                 strict_auto_review,
                 approval_reason: Some(approval_reason),
                 retry_reason: None,
@@ -1313,7 +1294,6 @@ impl UnifiedExecProcessManager {
             let mut event_ctx = ToolEventCtx::new(
                 context.session.as_ref(),
                 context.step_context.turn.as_ref(),
-                &context.step_context.settings.model_info,
                 &context.call_id,
             );
             let model_context = context.step_context.model_context();

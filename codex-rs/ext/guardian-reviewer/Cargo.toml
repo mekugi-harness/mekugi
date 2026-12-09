@@ -22,7 +22,6 @@ codex-file-system = { workspace = true }
 codex-guardian-context = { workspace = true }
 codex-history = { workspace = true }
 codex-mcp = { workspace = true }
-codex-otel = { workspace = true }
 codex-prompts = { workspace = true }
 codex-protocol = { workspace = true }
 codex-rmcp-client = { workspace = true }
@@ -42,7 +41,5 @@ tracing = { workspace = true }
 codex-models-manager = { workspace = true }
 codex-context-fragments = { workspace = true }
 codex-protocol-test-support = { workspace = true }
-opentelemetry = { workspace = true }
-opentelemetry_sdk = { workspace = true, features = ["experimental_metrics_custom_reader", "metrics"] }
 test-case = "3.3.1"
 pretty_assertions = { workspace = true }

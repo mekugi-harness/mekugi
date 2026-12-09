@@ -104,7 +104,7 @@ impl SessionTask for RegularTask {
                 .await;
                 return Ok(None);
             }
-            SessionStartupPrewarmResolution::Unavailable { .. } => None,
+            SessionStartupPrewarmResolution::Unavailable => None,
             SessionStartupPrewarmResolution::Ready(prewarmed_client_session) => {
                 Some(*prewarmed_client_session)
             }

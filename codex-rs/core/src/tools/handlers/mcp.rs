@@ -26,7 +26,6 @@ use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::PostToolUsePayload;
 use crate::tools::registry::PreToolUsePayload;
 use crate::tools::registry::ToolExecutor;
-use crate::tools::registry::ToolTelemetryTags;
 use codex_extension_api::McpToolContext;
 use codex_mcp::McpServerExposure;
 use codex_mcp::ToolInfo;
@@ -274,7 +273,6 @@ impl McpHandler {
             step_context,
             cancellation_token,
             call_id,
-            tool_name,
             source,
             payload,
             ..
@@ -316,7 +314,6 @@ impl McpHandler {
             &self.definition.tool_info,
             prepared_mcp_call,
             self.hook_tool_name(),
-            tool_name,
             &source,
             payload,
             |call, raw| {
@@ -532,17 +529,6 @@ impl CoreToolRuntime for McpHandler {
                 &invocation.call_id,
                 items,
             );
-    }
-
-    fn telemetry_tags(&self, _invocation: &ToolInvocation) -> ToolTelemetryTags {
-        let mut tags = vec![(
-            "mcp_server",
-            self.definition.tool_info.server_name().to_owned(),
-        )];
-        if let Some(origin) = &self.definition.tool_info.server_origin {
-            tags.push(("mcp_server_origin", origin.clone()));
-        }
-        tags
     }
 
     fn pre_tool_use_payload(&self, invocation: &ToolInvocation) -> Option<PreToolUsePayload> {

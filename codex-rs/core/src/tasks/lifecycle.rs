@@ -19,9 +19,6 @@ impl Session {
         token_usage_at_turn_start: Option<&TokenUsage>,
         phase: TurnStartPhase,
     ) {
-        turn_context
-            .extension_data
-            .insert(turn_context.session_telemetry.clone());
         let model = &turn_context.model_info().slug;
         let reasoning_effort = turn_context.reasoning_effort();
         for contributor in self.services.extensions.turn_lifecycle_contributors() {

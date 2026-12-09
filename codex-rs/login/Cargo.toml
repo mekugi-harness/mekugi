@@ -16,7 +16,6 @@ codex-http-client = { workspace = true }
 codex-config = { workspace = true }
 codex-keyring-store = { workspace = true }
 codex-model-provider-info = { workspace = true }
-codex-otel = { workspace = true }
 codex-protocol = { workspace = true }
 codex-secrets = { workspace = true }
 codex-terminal-detection = { workspace = true }
@@ -50,7 +49,6 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 
 [dev-dependencies]
 codex-utils-cargo-bin = { workspace = true }
-opentelemetry_sdk = { workspace = true, features = ["testing"] }
 core_test_support = { workspace = true }
 jsonwebtoken = { workspace = true }
 keyring = { workspace = true }

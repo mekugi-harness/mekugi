@@ -79,13 +79,13 @@ fn callbacks_use_their_execution_delegate_before_cell_admission() {
     for (index, delegate) in delegates.iter().enumerate() {
         let mut call = tool_call(&index.to_string(), index as u128 + 1);
         call.cell_id = format!("cell-{index}");
-        let CallbackAdmission::Active(_, actual, _) = state.admit_invocation(&call).unwrap() else {
+        let CallbackAdmission::Active(_, actual) = state.admit_invocation(&call).unwrap() else {
             panic!("callback should be admitted before the execute response");
         };
         assert!(Arc::ptr_eq(&actual, delegate));
         let mut notice = notification(&index.to_string(), index as u128 + 1);
         notice.cell_id = call.cell_id;
-        let CallbackAdmission::Active(_, actual, _) = state.admit_notification(&notice).unwrap()
+        let CallbackAdmission::Active(_, actual) = state.admit_notification(&notice).unwrap()
         else {
             panic!("notification should be admitted before the execute response");
         };

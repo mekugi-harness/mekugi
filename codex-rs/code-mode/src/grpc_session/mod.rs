@@ -86,15 +86,6 @@ const ROUTE_HEADER: &str = "x-code-mode-route";
 // exhaust HTTP/2's small-DATA-frame budget and disconnect every shared session.
 const MAX_IN_FLIGHT_COMPLETIONS: usize = 64;
 
-fn inject_span_traceparent<T>(request: &mut tonic::Request<T>, span: &tracing::Span) {
-    if let Some(traceparent) =
-        codex_otel::span_w3c_trace_context(span).and_then(|trace| trace.traceparent)
-        && let Ok(traceparent) = traceparent.parse()
-    {
-        request.metadata_mut().insert("traceparent", traceparent);
-    }
-}
-
 /// Creates code-mode sessions over an HTTP/2 gRPC connection.
 ///
 /// Metrics requests do not open sessions, retry RPCs, or explicitly reset the
@@ -213,7 +204,6 @@ impl GrpcCodeModeSessionProvider {
                         .map(|path| path.to_string_lossy().into_owned()),
                 });
                 request.extensions_mut().insert(SessionAdmission);
-                inject_span_traceparent(&mut request, &open_session_span);
                 let result = async {
                     let response = connection.host().open_session(request).await?;
                     let route = response.metadata().get(ROUTE_HEADER).cloned();
@@ -315,12 +305,11 @@ impl GrpcCodeModeSessionProvider {
             "code_mode.grpc.subscribe_to_tool_calls",
             session.id = %inner.id,
         );
-        let mut request = inner.request(grpc::SubscribeToToolCallsRequest {
+        let request = inner.request(grpc::SubscribeToToolCallsRequest {
             heartbeat_interval_s: options.heartbeat_interval_s,
             session_id: inner.id.clone(),
             tool_names: Vec::new(),
         });
-        inject_span_traceparent(&mut request, &subscribe_span);
         let mut client = inner.client()?;
         let response =
             match deadline::startup("tool subscription", client.subscribe_to_tool_calls(request))

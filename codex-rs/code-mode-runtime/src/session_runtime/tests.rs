@@ -104,7 +104,6 @@ async fn termination_rejects_a_waiting_store_commit_before_the_next_cell_can_loa
         delegate: Arc::new(RecordingDelegate),
         cell_id: CellId::new("terminating-writer"),
         inner: Arc::clone(&runtime.inner),
-        execution_context: opentelemetry::Context::new(),
     };
     let stored_values = runtime.inner.stored_values.lock().await;
     let commit = host.commit_completion(

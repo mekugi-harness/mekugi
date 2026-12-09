@@ -9,7 +9,6 @@ use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionMetrics;
 use codex_extension_api::ExtensionRegistry;
 use codex_extension_api::SynchronousApprovalReviewer;
-use codex_otel::SessionTelemetry;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianReviewReason;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -50,9 +49,6 @@ pub struct ReviewRequest<'a, H> {
     /// Overall review budget; None disables only the review deadline.
     pub timeout: Option<std::time::Duration>,
     pub model: &'a ModelInfo,
-    pub telemetry: &'a SessionTelemetry,
-    /// The host verified the assessment opt-in and an explicit OTLP log destination.
-    pub log_assessments: bool,
     pub metrics: Option<Arc<dyn ExtensionMetrics>>,
 }
 
@@ -71,11 +67,6 @@ impl<H: ReviewHost> ReviewRequest<'_, H> {
         mut self,
         registry: &ExtensionRegistry<C>,
     ) -> Option<ReviewDecision> {
-        // Include fast decisions, preparation and cancellation, not just model review time.
-        let _decision_timer = self
-            .telemetry
-            .start_timer("codex.guardian.decision.duration_ms", &[])
-            .ok();
         let _blocking = self
             .thread_store
             .get::<crate::ReviewBlocking>()

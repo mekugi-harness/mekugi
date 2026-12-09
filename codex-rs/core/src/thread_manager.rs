@@ -3184,7 +3184,6 @@ impl ThreadManagerState {
             originator: startup_context.originator,
             agent_control,
             dynamic_tools,
-            metrics_service_name,
             inherited_environments,
             inherited_exec_policy: startup_context.exec_policy,
             parent_rollout_thread_trace: startup_context.parent_rollout_thread_trace,

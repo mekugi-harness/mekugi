@@ -31,7 +31,6 @@ use super::find_all_rollout_paths;
 use super::migration_error;
 use super::publish::migration_journal_path;
 use super::publish::pending_migration_thread_ids;
-use super::telemetry::RolloutMigrationTrigger;
 use super::thread_id_from_rollout_filename;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
@@ -220,15 +219,15 @@ async fn run_startup_migration(
         // Avoid counting expected compression contention as a failed migration run. The migration
         // path takes the real lock below, so retry if another maintainer wins this small gap.
         drop(maintenance_guard);
+        let mut on_progress = |_| {};
         match store
-            .migrate_rollouts_with_progress_for_trigger(
+            .migrate_rollouts_with_progress_inner(
                 RolloutMigrationOptions {
                     mode: RolloutMigrationMode::Apply,
                     thread_ids: Vec::new(),
                     max_mib_per_second: None,
                 },
-                |_| {},
-                RolloutMigrationTrigger::Startup,
+                &mut on_progress,
                 super::RolloutMigrationPaths::Known(paths.clone()),
             )
             .await

@@ -23,7 +23,6 @@ use crate::types::McpServerConfig;
 use crate::types::MemoriesToml;
 use crate::types::Notice;
 use crate::types::OAuthCredentialsStoreMode;
-use crate::types::OtelConfigToml;
 use crate::types::PluginsConfigToml;
 use crate::types::SandboxWorkspaceWrite;
 use crate::types::ShellEnvironmentPolicyToml;
@@ -568,9 +567,6 @@ pub struct ConfigToml {
     /// Opaque desktop settings stored alongside the rest of config.toml.
     #[serde(default)]
     pub desktop: Option<HashMap<String, JsonValue>>,
-
-    /// OTEL configuration.
-    pub otel: Option<OtelConfigToml>,
 
     /// Windows-specific configuration.
     #[serde(default)]

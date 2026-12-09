@@ -18,7 +18,6 @@ use codex_login::LoginOnboardingEntrypoint;
 use codex_login::login_with_bedrock_access_keys;
 use codex_mcp::ema_auth_scope;
 use codex_model_provider::is_supported_amazon_bedrock_region;
-use codex_otel::auth_storage::AuthStorageOriginator;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 
 mod backend_client;
@@ -775,7 +774,7 @@ impl AccountRequestProcessor {
                 *guard = None;
             }
         };
-        tokio::spawn(AuthStorageOriginator::current().scope(task));
+        tokio::spawn(task);
 
         Ok((login_id.to_string(), auth_url))
     }
@@ -843,7 +842,7 @@ impl AccountRequestProcessor {
                 *guard = None;
             }
         };
-        tokio::spawn(AuthStorageOriginator::current().scope(task));
+        tokio::spawn(task);
 
         Ok(LoginAccountResponse::ChatgptDeviceCode {
             login_id: login_id.to_string(),

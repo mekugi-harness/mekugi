@@ -38,7 +38,6 @@ use crate::protocol::ShellSnapshotRequest;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_params;
 use crate::shell_snapshot_process::SnapshotCapture;
-use crate::telemetry::ExecServerTelemetry;
 
 const MAX_CACHED_SNAPSHOTS: usize = 16;
 const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
@@ -74,7 +73,6 @@ struct CachedShellSnapshot {
 }
 
 struct ShellSnapshot {
-    prewarmed: bool,
     state: String,
     file_source: bool,
     environment: HashMap<String, String>,
@@ -111,7 +109,6 @@ impl ShellSnapshotCache {
         &self,
         params: &ExecParams,
         prepared: &mut PreparedCommand,
-        telemetry: &ExecServerTelemetry,
         purpose: CapturePurpose,
     ) -> Result<Option<File>, JSONRPCErrorError> {
         let Some(request) = params.shell_snapshot.as_ref() else {
@@ -138,8 +135,7 @@ impl ShellSnapshotCache {
             }
         };
 
-        let wait_started_at = std::time::Instant::now();
-        let (snapshot, attempt) = {
+        let snapshot = {
             let mut entries = self.entries.lock().await;
             let position = entries.iter().position(|entry| {
                 &entry.request == request
@@ -160,9 +156,8 @@ impl ShellSnapshotCache {
                     entry.snapshot = Arc::new(OnceCell::new());
                 }
                 let snapshot = Arc::clone(&entry.snapshot);
-                let attempt = entry.attempts;
                 entries.push_back(entry);
-                Some((snapshot, attempt))
+                Some(snapshot)
             });
             if let Some(snapshot) = cached {
                 snapshot
@@ -181,47 +176,14 @@ impl ShellSnapshotCache {
                     entries.pop_front();
                 }
 
-                (snapshot, 1)
+                snapshot
             }
         };
-        let mut availability = match snapshot.get() {
-            Some(Ok(snapshot)) if snapshot.prewarmed => "prewarm_ready",
-            Some(Ok(_)) => "cache_hit",
-            Some(Err(_)) => "unavailable",
-            None => "capture_pending",
-        };
-        let capture = async {
-            let prewarmed = purpose == CapturePurpose::Prewarm;
-            let attempt = attempt.to_string();
-            let purpose = match purpose {
-                CapturePurpose::Execution => "execution",
-                CapturePurpose::Prewarm => "prewarm",
-            };
-            let started_at = std::time::Instant::now();
-            let result =
-                capture_snapshot(params, prepared, shell_type)
-                    .await
-                    .map(|mut snapshot| {
-                        snapshot.prewarmed = prewarmed;
-                        snapshot
-                    });
-            telemetry.shell_snapshot_captured(
-                started_at.elapsed(),
-                result.as_ref().map(|_| ()).map_err(|(reason, _)| *reason),
-                &[
-                    ("purpose", purpose),
-                    ("attempt", &attempt),
-                    ("shell", request.shell.name.as_str()),
-                    ("sandbox", "none"),
-                ],
-            );
-            result
-        };
+        let capture = async { capture_snapshot(params, prepared, shell_type).await };
         let snapshot = match purpose {
             CapturePurpose::Execution => {
                 snapshot
                     .get_or_init(|| async {
-                        availability = "on_demand";
                         capture.await.map_err(|(_, err)| {
                             tracing::warn!("failed to capture shell snapshot: {err:?}");
                             Instant::now() + SNAPSHOT_RETRY_BACKOFF
@@ -237,7 +199,6 @@ impl ShellSnapshotCache {
                     .await?
             }
         };
-        let wait = wait_started_at.elapsed();
         if purpose == CapturePurpose::Prewarm {
             return Ok(None);
         }
@@ -245,12 +206,8 @@ impl ShellSnapshotCache {
             return Ok(None);
         };
         let Ok(snapshot) = snapshot else {
-            telemetry.shell_snapshot_command(wait, availability, "fallback");
             return Ok(None);
         };
-        if availability == "capture_pending" && snapshot.prewarmed {
-            availability = "prewarm_pending";
-        }
 
         // POSIX sh cannot portably close arbitrary descriptors above 9. Keep its
         // existing replay until the launcher supports remapping child descriptors.
@@ -267,7 +224,6 @@ impl ShellSnapshotCache {
                         ?error,
                         "cannot prepare shell snapshot transport; using normal startup"
                     );
-                    telemetry.shell_snapshot_command(wait, availability, "fallback");
                     return Ok(None);
                 }
             }
@@ -326,7 +282,6 @@ impl ShellSnapshotCache {
             "{startup}if ! {restore} >/dev/null; then printf 'failed to restore shell snapshot\\n' >&2; fi\n{script}"
         );
 
-        telemetry.shell_snapshot_command(wait, availability, "used");
         Ok(reader)
     }
 }
@@ -556,7 +511,6 @@ fn parse_snapshot(
     environment.retain(|name, _| !shell_environment::is_non_inheritable_tool_env_var(name));
 
     Ok(ShellSnapshot {
-        prewarmed: false,
         state,
         file_source: matches!(replay, SnapshotReplay::File),
         environment,

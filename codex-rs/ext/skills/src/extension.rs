@@ -29,7 +29,6 @@ use codex_extension_api::TurnInputContributor;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_mcp::McpResourceClient;
-use codex_otel::MetricsClient;
 use codex_protocol::openai_models::ModelInfo;
 
 use crate::SkillsExtensionConfig;
@@ -55,7 +54,6 @@ use crate::render::render_available_skills;
 use crate::render::skill_metadata_budget;
 use crate::render::truncate_main_prompt_contents;
 use crate::render::truncate_utf8_to_bytes;
-use crate::render_observability::CatalogSurface;
 use crate::render_observability::record_catalog_render;
 use crate::selection::collect_explicit_skill_mentions;
 use crate::shadow_selection_experiment::ShadowSelectionExperiment;
@@ -88,16 +86,12 @@ struct RenderedCatalog {
 }
 
 fn render_catalog(
-    extension_metrics: Option<&dyn ExtensionMetrics>,
-    catalog_surface: CatalogSurface,
     catalog: &SkillCatalog,
     include_skills_usage_instructions: bool,
     policy: SkillCatalogRenderPolicy,
     budget: SkillMetadataBudget,
 ) -> RenderedCatalog {
     render_prepared_catalog(
-        extension_metrics,
-        catalog_surface,
         include_skills_usage_instructions,
         budget,
         render_available_skills(
@@ -111,22 +105,15 @@ fn render_catalog(
 }
 
 fn render_prepared_catalog(
-    extension_metrics: Option<&dyn ExtensionMetrics>,
-    catalog_surface: CatalogSurface,
     include_skills_usage_instructions: bool,
     budget: SkillMetadataBudget,
     rendered: Option<AvailableSkillsRender>,
 ) -> RenderedCatalog {
     let Some(rendered) = rendered else {
-        record_catalog_render(
-            extension_metrics,
-            catalog_surface,
-            budget,
-            &SkillRenderReport::default(),
-        );
+        record_catalog_render(budget, &SkillRenderReport::default());
         return RenderedCatalog::default();
     };
-    record_catalog_render(extension_metrics, catalog_surface, budget, &rendered.report);
+    record_catalog_render(budget, &rendered.report);
     let warning_message = rendered
         .report
         .warning_message(/*catalog_deltas_enabled*/ false);
@@ -231,12 +218,7 @@ where
             let include_usage = thread_store
                 .get::<ModelInfo>()
                 .is_some_and(|model_info| model_info.include_skills_usage_instructions);
-            let extension_metrics = session_store
-                .get::<SkillsSessionState>()
-                .and_then(|state| state.extension_metrics.clone());
             let rendered = render_catalog(
-                extension_metrics.as_deref(),
-                CatalogSurface::ThreadContext,
                 &catalog,
                 include_usage,
                 SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
@@ -337,7 +319,7 @@ where
     fn contribute<'a>(
         &'a self,
         input: TurnInputContext<'a>,
-        extension_metrics: Option<Arc<dyn ExtensionMetrics>>,
+        _extension_metrics: Option<Arc<dyn ExtensionMetrics>>,
         session_store: &'a ExtensionData,
         thread_store: &'a ExtensionData,
         turn_store: &'a ExtensionData,
@@ -421,8 +403,6 @@ where
                 let metadata_budget =
                     skill_metadata_budget(context_window, config.max_context_tokens);
                 let rendered = render_catalog(
-                    extension_metrics.as_deref(),
-                    CatalogSurface::TurnInput,
                     &turn_catalog,
                     include_usage,
                     SkillCatalogRenderPolicy::EXTENSION_COMPATIBLE
@@ -623,27 +603,11 @@ pub fn install_with_providers<C>(
 ) where
     C: Send + Sync + 'static,
 {
-    install_with_providers_and_metrics(
-        registry,
-        providers,
-        /*metrics_client*/ None,
-        config_from_host,
-    );
-}
-
-pub fn install_with_providers_and_metrics<C>(
-    registry: &mut ExtensionRegistryBuilder<C>,
-    providers: SkillProviders,
-    metrics_client: Option<MetricsClient>,
-    config_from_host: impl Fn(&C) -> SkillsExtensionConfig + Send + Sync + 'static,
-) where
-    C: Send + Sync + 'static,
-{
     let extension = Arc::new(SkillsExtension {
         providers,
         event_sink: registry.event_sink(),
         config_from_host: Arc::new(config_from_host),
-        shadow_selection: Arc::new(ShadowSelectionExperiment::new(metrics_client)),
+        shadow_selection: Arc::new(ShadowSelectionExperiment::new()),
     });
     registry.thread_lifecycle_contributor(extension.clone());
     registry.turn_lifecycle_contributor(Arc::new(SkillTelemetry));
