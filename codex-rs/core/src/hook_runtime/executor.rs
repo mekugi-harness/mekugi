@@ -1,7 +1,5 @@
 //! Captures admitted executor hooks from this step's discovery and MCP policy.
 
-use codex_connectors::AppToolPolicyEvaluator;
-use codex_connectors::AppToolPolicyInput;
 use codex_core_plugins::executor_plugin_hook_sources;
 use codex_core_plugins::executor_plugin_hook_sources_v2;
 use codex_exec_server::ExecutorCapabilityDiscoverySnapshot;
@@ -18,27 +16,10 @@ pub(crate) fn prepare_executor_hook_sources(
     discovery_v2: Option<&[ExecutorCapabilityDiscoveryV2Snapshot]>,
 ) -> Vec<ExecutorPluginHookSource> {
     let config = mcp.config();
-    let app_tool_policy = AppToolPolicyEvaluator::new(&config.config_layer_stack);
     let lookup_enabled_tool = |server: &str, tool: &str| {
         let key = config.mcp_server_catalog.resolve_server_name(server)?;
-        mcp.tool_info(key, tool).filter(|tool_info| {
-            if server != CODEX_APPS_MCP_SERVER_NAME {
-                return true;
-            }
-            let annotations = tool_info.tool.annotations.as_ref();
-            app_tool_policy
-                .policy(AppToolPolicyInput {
-                    connector_id: tool_info.connector_id.as_deref(),
-                    link_id: None,
-                    tool_name: &tool_info.tool.name,
-                    tool_title: tool_info.tool.title.as_deref(),
-                    destructive_hint: annotations
-                        .and_then(|annotations| annotations.destructive_hint),
-                    open_world_hint: annotations
-                        .and_then(|annotations| annotations.open_world_hint),
-                })
-                .enabled
-        })
+        mcp.tool_info(key, tool)
+            .filter(|_| server != CODEX_APPS_MCP_SERVER_NAME)
     };
     let sources = if let Some(snapshots) = discovery_v2 {
         executor_plugin_hook_sources_v2(snapshots, &config.plugins, lookup_enabled_tool)

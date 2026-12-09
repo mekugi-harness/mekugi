@@ -43,7 +43,6 @@ mod agent_execution;
 mod agent_message_wake;
 mod agent_websocket;
 mod agents_md;
-mod analytics_runtime_auth;
 mod app_tool_exposure;
 #[cfg(not(target_os = "windows"))]
 mod approvals;

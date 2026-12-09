@@ -39,8 +39,7 @@ impl Client {
         let ordinary_usage_allowed = payload
             .rate_limits
             .rate_limit
-            .as_ref()
-            .and_then(|limit| limit.as_deref())
+            .as_deref()
             .map(|limit| limit.allowed);
         let mut rate_limits = Self::rate_limit_snapshots_from_payload(payload.rate_limits);
         let plan_type = rate_limits.first().and_then(|snapshot| snapshot.plan_type);

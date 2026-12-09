@@ -1,6 +1,5 @@
 use codex_app_server_protocol::ModelProviderError;
 use codex_arg0::Arg0DispatchPaths;
-use codex_cloud_config::managed_config_bundle_loader;
 use codex_config::CloudConfigBundleLoader;
 use codex_config::ConfigLayerStack;
 use codex_config::LoaderOverrides;
@@ -327,8 +326,8 @@ impl ConfigManager {
 
     pub(crate) async fn update_managed_config_loader(
         &self,
-        auth_manager: Arc<AuthManager>,
-        config: &Config,
+        _auth_manager: Arc<AuthManager>,
+        _config: &Config,
     ) {
         // Keep config-server settings and their refresh worker when only
         // ChatGPT/API-key credentials change.
@@ -340,19 +339,9 @@ impl ConfigManager {
             self.revoke_mcp_ema();
             return;
         }
-        let loader = managed_config_bundle_loader(
-            auth_manager,
-            config.chatgpt_base_url.clone(),
-            self.codex_home.clone(),
-            config
-                .http_client_factory()
-                .with_network_policy(self.local_network_policy.policy()),
-            config.config_layer_stack.requirements_toml(),
-        )
-        .await;
         if let Ok(mut guard) = self.cloud_config_bundle.write() {
             guard.retire_ema_policy();
-            *guard = loader;
+            *guard = CloudConfigBundleLoader::default();
         } else {
             warn!("failed to update cloud config bundle loader");
         }

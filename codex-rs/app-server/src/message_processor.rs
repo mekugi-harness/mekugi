@@ -351,7 +351,6 @@ impl MessageProcessor {
             let manager = ThreadManager::new(
                 config.as_ref(),
                 startup,
-                codex_core::CodexAppsToolsCache::default(),
                 session_source,
                 environment_manager,
                 thread_extensions(

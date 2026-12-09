@@ -32,8 +32,6 @@ use codex_config::types::McpServerTransportConfig;
 use codex_config::types::PluginConfig;
 use codex_config::types::PluginMcpServerConfig;
 use codex_config::types::PluginsConfigToml;
-use codex_connectors::parse_plugin_app_config;
-use codex_connectors::parse_plugin_app_config_value;
 use codex_mcp::parse_agent_plugin_mcp_config;
 use codex_mcp::parse_plugin_mcp_config;
 use codex_plugin::AppDeclaration;
@@ -1142,14 +1140,8 @@ pub(crate) async fn load_plugin_apps_from_manifest(
     .await
 }
 
-pub fn plugin_app_declarations_from_value(value: &JsonValue) -> Vec<AppDeclaration> {
-    let Ok(mut apps) = parse_plugin_app_config_value(value.clone()) else {
-        return Vec::new();
-    };
-    apps.retain(|app| !app.connector_id.0.trim().is_empty());
-    let mut seen_connector_ids = HashSet::new();
-    apps.retain(|app| seen_connector_ids.insert(app.connector_id.0.clone()));
-    apps
+pub fn plugin_app_declarations_from_value(_value: &JsonValue) -> Vec<AppDeclaration> {
+    Vec::new()
 }
 
 fn plugin_app_config_paths(
@@ -1286,38 +1278,10 @@ fn append_plugin_hook_file(
 }
 
 async fn load_apps_from_paths(
-    plugin_root: &Path,
-    app_config_paths: Vec<AbsolutePathBuf>,
+    _plugin_root: &Path,
+    _app_config_paths: Vec<AbsolutePathBuf>,
 ) -> Vec<AppDeclaration> {
-    let mut app_declarations = Vec::new();
-    for app_config_path in app_config_paths {
-        let Ok(contents) = tokio::fs::read_to_string(app_config_path.as_path()).await else {
-            continue;
-        };
-        let declarations = match parse_plugin_app_config(&contents) {
-            Ok(declarations) => declarations,
-            Err(err) => {
-                warn!(
-                    path = %app_config_path.display(),
-                    "failed to parse plugin app config: {err}"
-                );
-                continue;
-            }
-        };
-
-        app_declarations.extend(declarations.into_iter().filter(|app| {
-            if app.connector_id.0.trim().is_empty() {
-                warn!(
-                    plugin = %plugin_root.display(),
-                    "plugin app config is missing an app id"
-                );
-                false
-            } else {
-                true
-            }
-        }));
-    }
-    app_declarations
+    Vec::new()
 }
 
 pub(crate) async fn plugin_capability_summary_from_root(

@@ -3,8 +3,6 @@
 use std::collections::VecDeque;
 
 use anyhow::Context;
-use codex_connectors::AppToolPolicyEvaluator;
-use codex_connectors::AppToolPolicyInput;
 use codex_protocol::ThreadId;
 use codex_protocol::items::McpToolCallStatus;
 use codex_protocol::items::TurnItem;
@@ -284,21 +282,6 @@ impl ResourceOrigin {
                 == Some(true)
         {
             anyhow::bail!("originating MCP tool requires an explicit account link");
-        }
-
-        let annotations = tool_info.tool.annotations.as_ref();
-        if !AppToolPolicyEvaluator::new(&binding.config().config_layer_stack)
-            .policy(AppToolPolicyInput {
-                connector_id: Some(&self.connector_id),
-                link_id: None,
-                tool_name: tool_info.tool.name.as_ref(),
-                tool_title: tool_info.tool.title.as_deref(),
-                destructive_hint: annotations.and_then(|value| value.destructive_hint),
-                open_world_hint: annotations.and_then(|value| value.open_world_hint),
-            })
-            .enabled
-        {
-            anyhow::bail!("originating MCP tool is disabled by app configuration");
         }
 
         let meta = params.meta.get_or_insert_default();

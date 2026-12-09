@@ -151,9 +151,7 @@ pub(crate) fn key(context: &McpRuntimeContext, config: &McpServerConfig) -> Conn
     ConnectionKey {
         server_name: "test_server".to_string(),
         identity: reusable_server_identity("test_server", config, context),
-        account: ConnectorRuntimeContextKey::personal(
-            /*account_id*/ None, /*chatgpt_user_id*/ None,
-        ),
+        account: crate::McpAccountKey::default(),
         auth_state: None,
         startup_timeout: Duration::from_secs(30),
         catalog_item_limit: 100,
@@ -228,8 +226,7 @@ pub(crate) fn startup(
                     /*server_instructions*/ None,
                 )
                 .await?;
-                client.tool_catalog =
-                    Arc::new(ClientToolCatalog::new(tools, meta, /*updates*/ None));
+                client.tool_catalog = Arc::new(ClientToolCatalog::new(tools, meta));
                 client.connection_sharing = sharing;
                 Ok(client)
             }

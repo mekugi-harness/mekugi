@@ -323,11 +323,6 @@ pub(super) async fn apps_requests_during_peer_discovery(
             pending_apps.chatgpt_base_url
         ))));
         let test = apps_enabled_builder(apps.chatgpt_base_url)
-            .with_apps_tools_cache(if share {
-                Default::default()
-            } else {
-                codex_core::CodexAppsToolsCache::without_shared_snapshot()
-            })
             .with_model_info_override("gpt-5.5", |model| model.supports_search_tool = false)
             .with_extensions(Arc::new(extensions.build()))
             .with_config(move |config| {

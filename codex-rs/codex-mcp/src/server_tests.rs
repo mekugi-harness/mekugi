@@ -78,7 +78,6 @@ fn connection_identity(
         /*runtime_auth_provider*/ None,
         /*runtime_auth_mode*/ None,
         /*auth*/ None,
-        /*codex_apps_cache_identity*/ None,
         ElicitationCapability::default(),
         ClientMcpExtensions::default(),
         /*previous_identity*/ None,

@@ -19,15 +19,12 @@ members = [
     "change-history",
     "features",
     "install-context",
-    "codex-backend-openapi-models",
     "code-mode",
     "code-mode-host",
     "code-mode-protocol",
     "code-mode-runtime",
     "plugin-host",
     "codex-home",
-    "cloud-config",
-    "connectors",
     "config",
     "config-schema",
     "context-fragments",
@@ -168,7 +165,6 @@ codex-async-utils = { path = "async-utils" }
 codex-backend-client = { path = "backend-client" }
 codex-build-info = { path = "build-info" }
 codex-client = { path = "codex-client" }
-codex-cloud-config = { path = "cloud-config" }
 codex-code-mode = { path = "code-mode" }
 codex-code-mode-protocol = { path = "code-mode-protocol" }
 codex-code-mode-runtime = { path = "code-mode-runtime" }
@@ -179,7 +175,6 @@ codex-http-headers-helper = { path = "http-headers-helper" }
 codex-websocket-auth = { path = "websocket-auth" }
 codex-websocket-client = { path = "websocket-client" }
 codex-config = { path = "config" }
-codex-connectors = { path = "connectors" }
 codex-context-fragments = { path = "context-fragments" }
 codex-core = { path = "core" }
 codex-core-plugin-common = { path = "core-plugin-common" }

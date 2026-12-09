@@ -1,10 +1,8 @@
 use std::collections::BTreeSet;
 
-use codex_connectors::metadata::connector_display_label;
 use codex_features::Features;
 use codex_protocol::models::ResponseItem;
 
-use crate::connectors;
 use crate::context::ContextualUserFragment;
 use crate::context::PluginInstructions;
 use crate::plugins::PluginCapabilitySummary;
@@ -15,7 +13,6 @@ use codex_mcp::ToolInfo;
 pub(crate) fn build_plugin_injections(
     mentioned_plugins: &[PluginCapabilitySummary],
     mcp_tools: &[ToolInfo],
-    available_connectors: &[connectors::AppInfo],
     features: &Features,
     model_messages: codex_prompts::ResolvedModelMessages<'_>,
 ) -> Vec<ResponseItem> {
@@ -41,23 +38,10 @@ pub(crate) fn build_plugin_injections(
                 .collect::<BTreeSet<String>>()
                 .into_iter()
                 .collect::<Vec<_>>();
-            let available_apps = available_connectors
-                .iter()
-                .filter(|connector| {
-                    connector.is_enabled
-                        && connector
-                            .plugin_display_names
-                            .iter()
-                            .any(|plugin_name| plugin_name == &plugin.display_name)
-                })
-                .map(connector_display_label)
-                .collect::<BTreeSet<String>>()
-                .into_iter()
-                .collect::<Vec<_>>();
             render_explicit_plugin_instructions(
                 plugin,
                 &available_mcp_servers,
-                &available_apps,
+                &[],
                 features,
                 &messages,
             )

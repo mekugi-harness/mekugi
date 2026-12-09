@@ -4,7 +4,6 @@ use crate::PluginCatalog;
 use crate::PluginCatalogEntry;
 use crate::PluginIdentity;
 use crate::PluginSourceLocation;
-use codex_connectors::parse_plugin_app_config;
 use codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot;
 use codex_exec_server::ExecutorPlugin;
 use codex_mcp::parse_plugin_mcp_declarations;
@@ -55,19 +54,7 @@ fn from_discovered_plugin(
         }
         None => Default::default(),
     };
-    let connector_ids = match plugin
-        .files
-        .apps_config
-        .as_ref()
-        .map(|file| parse_plugin_app_config(&file.contents))
-    {
-        Some(Ok(apps)) => apps.into_iter().map(|app| app.connector_id.0).collect(),
-        Some(Err(error)) => {
-            warnings.push(format!("plugin `{plugin_id}` app configuration: {error}"));
-            Vec::new()
-        }
-        None => Vec::new(),
-    };
+    let connector_ids = Vec::new();
     (
         PluginCatalogEntry {
             enabled: true,

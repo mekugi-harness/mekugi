@@ -547,7 +547,6 @@ impl McpRequestProcessor {
                     Some(&self.auth_manager),
                     runtime_auth,
                     runtime_context,
-                    mcp_manager.codex_apps_tools_cache(),
                     mcp_manager.tool_catalog_cache(),
                     detail,
                     servers,
@@ -726,7 +725,6 @@ impl McpRequestProcessor {
         let mcp_config = mcp_manager
             .runtime_config(McpServerContributionContext::global(&config))
             .await;
-        let codex_apps_tools_cache = mcp_manager.codex_apps_tools_cache();
         let tool_catalog_cache = mcp_manager.tool_catalog_cache();
         self.thread_manager
             .runtime_auth_for_mcp_manager(&config, &mcp_manager)
@@ -747,7 +745,6 @@ impl McpRequestProcessor {
                 auth.as_ref(),
                 runtime_auth,
                 runtime_context,
-                codex_apps_tools_cache,
                 tool_catalog_cache,
                 &server,
                 environment_id.as_deref(),

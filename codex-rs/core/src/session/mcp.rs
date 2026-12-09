@@ -1185,9 +1185,6 @@ async fn review_guardian_mcp_elicitation(
     } else {
         None
     };
-    let tool = verified_invocation.map(|(_, invocation, metadata)| {
-        (invocation.tool.as_str(), metadata.tool_title.as_deref())
-    });
     let mut guardian_request: crate::guardian::ReviewAction = if strict_auto_review {
         let trusted_guardian_request = if review_outer_invocation {
             let Some((call_id, invocation, metadata)) = verified_invocation else {
@@ -1209,15 +1206,10 @@ async fn review_guardian_mcp_elicitation(
                 .approvals_reviewer
                 .can_set(&ApprovalsReviewer::AutoReview)
                 .is_err()
-            || crate::connectors::mcp_approvals_reviewer_from_layers(
-                &mcp_config.config_layer_stack,
+            || crate::mcp::mcp_approvals_reviewer_from_layers(
                 requirements,
                 ApprovalsReviewer::AutoReview,
                 Some(review_context.model_info.slug.as_str()),
-                request.server_name.as_str(),
-                connector_id,
-                /*link_id*/ None,
-                tool,
             ) != ApprovalsReviewer::AutoReview
             || request
                 .elicitation
@@ -1283,15 +1275,10 @@ async fn review_guardian_mcp_elicitation(
             Some(context) => context.requested_reviewer,
             None => session.mcp_requested_reviewer(&step_settings).await,
         };
-        let approvals_reviewer = crate::connectors::mcp_approvals_reviewer_from_layers(
-            &mcp_config.config_layer_stack,
+        let approvals_reviewer = crate::mcp::mcp_approvals_reviewer_from_layers(
             requirements,
             requested_reviewer,
             Some(review_context.model_info.slug.as_str()),
-            request.server_name.as_str(),
-            connector_id,
-            /*link_id*/ None,
-            tool,
         );
         review_context.approval_policy = approval_policy;
         review_context.approvals_reviewer = approvals_reviewer;

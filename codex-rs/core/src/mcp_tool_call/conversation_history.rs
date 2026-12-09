@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 use std::sync::Weak;
-use std::time::Instant;
 
 use anyhow::Context;
 use codex_features::Feature;
@@ -22,17 +21,11 @@ use codex_tools::ToolName;
 use codex_tools::ToolOutput;
 use codex_tools::ToolSpec;
 use codex_tools::mcp_tool_to_responses_api_tool;
-use codex_utils_output_truncation::TruncationPolicy;
-use serde_json::json;
 
 use crate::CodexThread;
 use crate::session::session::Session;
-use crate::tools::context::McpToolOutput;
 
-use super::app_tool_policy;
 use super::mcp_tool_metadata;
-use super::requires_mcp_tool_approval_for_mode;
-use super::with_mcp_tool_call_ids_meta;
 
 /// Exposes only history search/read. The caller owns exposure and the maximum output budget;
 /// each invocation resolves the parent's live client, account, and app/tool policy again.
@@ -134,53 +127,13 @@ impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {
                     "History requires the parent's hosted Apps connection"
                 );
                 let arguments = serde_json::from_str(call.function_arguments()?)?;
-                let metadata = mcp_tool_metadata(
+                let _metadata = mcp_tool_metadata(
                     prepared.tool_info(),
                     prepared.plugin_id(),
                     Some(&arguments),
                 )?;
-                let policy = app_tool_policy(prepared.config(), &metadata, &raw_name);
-                anyhow::ensure!(policy.enabled, "MCP tool call blocked by app configuration");
-                anyhow::ensure!(
-                    !requires_mcp_tool_approval_for_mode(
-                        metadata.annotations.as_ref(),
-                        policy.approval
-                    ),
-                    "History tool requires approval on the parent; unavailable during review"
-                );
-                let mut apps_meta = metadata.codex_apps_meta.unwrap_or_default();
-                apps_meta.insert("call_id".to_owned(), json!(call.call_id));
-                let meta = with_mcp_tool_call_ids_meta(
-                    Some(json!({"callId": call.call_id, "_codex_apps": apps_meta})),
-                    &parent.thread_id.to_string(),
-                    &parent.session_id().to_string(),
-                    /*originating_call*/ None,
-                );
-                let limit = prepared
-                    .output_token_limit()
-                    .unwrap_or(self.max_output_tokens)
-                    .min(self.max_output_tokens);
-                let history_policy = TruncationPolicy::Tokens(limit);
-                let truncation_policy =
-                    if call.truncation_policy.byte_budget() < history_policy.byte_budget() {
-                        call.truncation_policy
-                    } else {
-                        history_policy
-                    };
-                let started = Instant::now();
-                let result = prepared
-                    .call(Some(arguments.clone()), meta, /*timeout*/ None)
-                    .await?;
-                Ok(Box::new(McpToolOutput {
-                    result,
-                    tool_input: arguments,
-                    result_metadata_capture_allowed: false,
-                    result_capture: Default::default(),
-                    wall_time: started.elapsed(),
-                    original_image_detail_supported: false,
-                    truncation_policy,
-                    truncated_output_dir: None,
-                }) as Box<dyn ToolOutput>)
+                let _ = (raw_name, self.max_output_tokens);
+                anyhow::bail!("MCP tool call blocked by app configuration");
             }
             .await;
             result.map_err(|error| FunctionCallError::RespondToModel(error.to_string()))

@@ -1897,10 +1897,8 @@ dependencies = [
  "codex-aws-auth",
  "codex-backend-client",
  "codex-change-history",
- "codex-cloud-config",
  "codex-code-mode",
  "codex-config",
- "codex-connectors",
  "codex-core",
  "codex-core-plugins",
  "codex-diagnostics",
@@ -2188,7 +2186,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "codex-api",
- "codex-backend-openapi-models",
  "codex-features",
  "codex-http-client",
  "codex-login",
@@ -2206,15 +2203,6 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
-]
-
-[[package]]
-name = "codex-backend-openapi-models"
-version = "0.173.0"
-dependencies = [
- "serde",
- "serde_json",
- "serde_with",
 ]
 
 [[package]]
@@ -2268,36 +2256,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "codex-cloud-config"
-version = "0.173.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "codex-agent-identity",
- "codex-async-utils",
- "codex-backend-client",
- "codex-config",
- "codex-core",
- "codex-exec-server",
- "codex-http-client",
- "codex-keyring-store",
- "codex-login",
- "codex-otel",
- "codex-protocol",
- "codex-rmcp-client",
- "hmac 0.12.1",
- "pretty_assertions",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "wiremock",
 ]
 
 [[package]]
@@ -2464,28 +2422,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-connectors"
-version = "0.173.0"
-dependencies = [
- "anyhow",
- "arc-swap",
- "codex-config",
- "codex-login",
- "codex-otel",
- "codex-plugin",
- "codex-protocol",
- "indexmap 2.14.0",
- "pretty_assertions",
- "serde",
- "serde_json",
- "sha1 0.10.6",
- "tempfile",
- "tokio",
- "tracing",
- "urlencoding",
-]
-
-[[package]]
 name = "codex-context-fragments"
 version = "0.173.0"
 dependencies = [
@@ -2520,7 +2456,6 @@ dependencies = [
  "codex-client",
  "codex-code-mode",
  "codex-config",
- "codex-connectors",
  "codex-context-fragments",
  "codex-core-plugins",
  "codex-diagnostics",
@@ -2677,7 +2612,6 @@ dependencies = [
  "codex-api",
  "codex-app-server-protocol",
  "codex-config",
- "codex-connectors",
  "codex-core-plugin-common",
  "codex-exec-server",
  "codex-exec-server-test-support",
@@ -3392,7 +3326,6 @@ dependencies = [
  "codex-api",
  "codex-async-utils",
  "codex-config",
- "codex-connectors",
  "codex-diagnostics",
  "codex-exec-server",
  "codex-exec-server-test-support",
@@ -3438,7 +3371,6 @@ dependencies = [
  "anyhow",
  "axum",
  "codex-config",
- "codex-connectors",
  "codex-core",
  "codex-core-plugins",
  "codex-exec-server",
@@ -4300,7 +4232,6 @@ dependencies = [
  "bitflags 2.13.1",
  "codex-attachment-store",
  "codex-code-mode",
- "codex-connectors",
  "codex-extension-items",
  "codex-features",
  "codex-file-system",

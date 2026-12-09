@@ -16,7 +16,6 @@ use crate::compact::AutoCompactionDisabled;
 use crate::compact::run_inline_auto_compact_task;
 use crate::compact_remote_v2::BackgroundCompactionCandidate;
 use crate::compact_remote_v2::run_inline_remote_auto_compact_task as run_inline_remote_auto_compact_task_v2;
-use crate::connectors;
 use crate::context::ContextualUserFragment;
 use crate::context::UserVerificationNotice;
 use crate::context_manager::rejected_audio;
@@ -33,7 +32,6 @@ use crate::hook_runtime::run_pending_session_start_hooks;
 use crate::hook_runtime::run_turn_stop_hooks;
 use crate::hook_runtime::sampling::SamplingRequest;
 use crate::mcp_skill_dependencies::maybe_prompt_and_install_mcp_dependencies;
-use crate::mentions::build_connector_slug_counts;
 use crate::mentions::collect_explicit_app_ids;
 use crate::mentions::collect_explicit_plugin_mentions;
 use crate::mentions::collect_tool_mentions_from_messages;
@@ -81,7 +79,6 @@ use codex_analytics::InvocationType;
 use codex_analytics::TurnResolvedConfigFact;
 use codex_analytics::build_track_events_context;
 use codex_async_utils::OrCancelExt;
-use codex_connectors::AppToolPolicyEvaluator;
 use codex_core_plugins::RecommendedPluginCandidatesInput;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::TurnInputContext;
@@ -101,7 +98,6 @@ use codex_protocol::error::Result as CodexResult;
 use codex_protocol::items::TurnItem;
 use codex_protocol::items::build_hook_prompt_message;
 use codex_protocol::models::BaseInstructions;
-use codex_protocol::models::ContentItem;
 use codex_protocol::models::MessagePhase;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::InputModality;
@@ -118,11 +114,8 @@ use codex_protocol::protocol::SafetyBufferingEvent;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::WarningEvent;
 use codex_protocol::user_input::UserInput;
-use codex_skills::ToolMentionKind;
-use codex_skills::app_id_from_path;
 use codex_skills::build_skill_name_counts;
 use codex_skills::collect_explicit_skill_mentions;
-use codex_skills::tool_kind_for_path;
 use codex_skills_extension::HostSkillPrompts;
 use codex_skills_extension::HostSkillsSnapshot;
 use codex_skills_extension::InjectedHostSkillPrompts;
@@ -1388,34 +1381,8 @@ async fn required_mcp_servers_for_input(
             .map(str::to_string)
     }));
 
-    let connector_slug_counts = if turn_context.apps_enabled() && !mentions.plain_names.is_empty() {
-        let cached_connectors = connectors::list_cached_accessible_connectors_from_mcp_tools(
-            &turn_context.config,
-            sess.services.auth_manager.auth().await.as_ref(),
-        );
-        let accessible_connectors = match cached_connectors {
-            Some(connectors) => connectors,
-            None => sess
-                .services
-                .mcp_runtime
-                .current_binding()
-                .await
-                .map(|binding| connectors::accessible_connectors_from_mcp_tools(binding.tools()))
-                .unwrap_or_default(),
-        };
-        let connector_ids = current_config
-            .iter()
-            .flat_map(|config| config.connector_snapshot.connector_ids())
-            .map(|connector_id| connector_id.0.clone());
-        build_connector_slug_counts(
-            &codex_connectors::merge::merge_plugin_connectors_with_accessible(
-                connector_ids,
-                accessible_connectors,
-            ),
-        )
-    } else {
-        HashMap::new()
-    };
+    let _ = &current_config;
+    let connector_slug_counts = HashMap::new();
     let environments = sess.services.turn_environments.snapshot().await;
     let skills_snapshot = sess.host_skills_for_step(turn_context, &environments).await;
     let skills_outcome = skills_snapshot.outcome();
@@ -1466,7 +1433,6 @@ async fn build_skills_and_plugins(
         turn_context.originator.clone(),
         Some(turn_context.turn_metadata_state.clone()),
     );
-    let connector_snapshot = step_context.mcp.config().connector_snapshot.clone();
     let mcp_tools = if turn_context.apps_enabled() || !mentioned_plugins.is_empty() {
         // Plugin mentions need raw MCP/app inventory even when app tools
         // are normally hidden so we can describe the plugin's currently
@@ -1475,23 +1441,10 @@ async fn build_skills_and_plugins(
     } else {
         &[]
     };
-    let available_connectors = if turn_context.apps_enabled() {
-        let connectors = codex_connectors::merge::merge_plugin_connectors_with_accessible(
-            connector_snapshot
-                .connector_ids()
-                .iter()
-                .map(|connector_id| connector_id.0.clone()),
-            connectors::accessible_connectors_from_mcp_tools(mcp_tools),
-        );
-        AppToolPolicyEvaluator::new(&turn_context.config.config_layer_stack)
-            .apply_app_enabled_state(connectors)
-    } else {
-        Vec::new()
-    };
     let skills_snapshot =
         HostSkillsSnapshot::for_step(&step_context.extension_data, &turn_context.extension_data)?;
     let skills_outcome = skills_snapshot.outcome();
-    let connector_slug_counts = build_connector_slug_counts(&available_connectors);
+    let connector_slug_counts = HashMap::new();
     let references: HashSet<String> = user_input
         .iter()
         .filter_map(|input| match input {
@@ -1586,35 +1539,19 @@ async fn build_skills_and_plugins(
         sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
             .await;
     }
-    let skill_items = fragments
-        .into_iter()
-        .map(ContextualUserFragment::into_boxed_response_item)
-        .collect::<Vec<_>>();
-    let skill_connector_ids = collect_explicit_app_ids_from_skill_items(
-        &skill_items,
-        &available_connectors,
-        &skill_name_counts_lower,
-    );
+    let _ = &skill_name_counts_lower;
     let plugin_items = build_plugin_injections(
         mentioned_plugins,
         mcp_tools,
-        &available_connectors,
         &turn_context.config.features,
         codex_prompts::ResolvedModelMessages::from_model(&step_context.settings.model_info),
     );
-    let mut explicitly_enabled_connectors = collect_explicit_app_ids(user_input);
-    explicitly_enabled_connectors.extend(skill_connector_ids);
-    let connector_names_by_id = available_connectors
-        .iter()
-        .map(|connector| (connector.id.as_str(), connector.name.as_str()))
-        .collect::<HashMap<&str, &str>>();
+    let explicitly_enabled_connectors = collect_explicit_app_ids(user_input);
     let mentioned_app_invocations = explicitly_enabled_connectors
         .iter()
         .map(|connector_id| AppInvocation {
             connector_id: Some(connector_id.clone()),
-            app_name: connector_names_by_id
-                .get(connector_id.as_str())
-                .map(|name| (*name).to_string()),
+            app_name: None,
             invocation_type: Some(InvocationType::Explicit),
         })
         .collect::<Vec<_>>();
@@ -1633,8 +1570,9 @@ async fn build_skills_and_plugins(
         }
     }
 
-    let mut injection_items = skill_items
+    let mut injection_items = fragments
         .into_iter()
+        .map(ContextualUserFragment::into_boxed_response_item)
         .zip(&injected_host_skills)
         .filter(|(_, skill)| {
             !injected_host_skill_prompts
@@ -2046,57 +1984,6 @@ async fn run_auto_compact(
     }
 }
 
-pub(super) fn collect_explicit_app_ids_from_skill_items(
-    skill_items: &[ResponseItem],
-    connectors: &[connectors::AppInfo],
-    skill_name_counts_lower: &HashMap<String, usize>,
-) -> HashSet<String> {
-    if skill_items.is_empty() || connectors.is_empty() {
-        return HashSet::new();
-    }
-
-    let skill_messages = skill_items
-        .iter()
-        .filter_map(|item| match item {
-            ResponseItem::Message { content, .. } => {
-                content.iter().find_map(|content_item| match content_item {
-                    ContentItem::InputText { text } => Some(text.clone()),
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
-        .collect::<Vec<String>>();
-    if skill_messages.is_empty() {
-        return HashSet::new();
-    }
-
-    let mentions = collect_tool_mentions_from_messages(&skill_messages);
-    let mention_names_lower = mentions
-        .plain_names
-        .iter()
-        .map(|name| name.to_ascii_lowercase())
-        .collect::<HashSet<String>>();
-    let mut connector_ids = mentions
-        .paths
-        .iter()
-        .filter(|path| tool_kind_for_path(path) == ToolMentionKind::App)
-        .filter_map(|path| app_id_from_path(path).map(str::to_string))
-        .collect::<HashSet<String>>();
-
-    let connector_slug_counts = build_connector_slug_counts(connectors);
-    for connector in connectors {
-        let slug = codex_connectors::metadata::connector_mention_slug(connector);
-        let connector_count = connector_slug_counts.get(&slug).copied().unwrap_or(0);
-        let skill_count = skill_name_counts_lower.get(&slug).copied().unwrap_or(0);
-        if connector_count == 1 && skill_count == 0 && mention_names_lower.contains(&slug) {
-            connector_ids.insert(connector.id.clone());
-        }
-    }
-
-    connector_ids
-}
-
 #[instrument(level = "trace", skip_all)]
 pub(crate) fn build_prompt(
     input: Vec<ResponseItem>,
@@ -2400,26 +2287,20 @@ pub(super) async fn built_tools(
             presentation: ToolSuggestPresentation::RecommendationContext,
         }),
         Some(PreparedToolRecommendations::Legacy(auth)) if apps_enabled => {
-            let accessible_connectors =
-                connectors::accessible_connectors_from_mcp_tools(mcp.tools());
-            let loaded_plugin_app_connector_ids = mcp
-                .config()
-                .connector_snapshot
-                .connector_ids()
-                .iter()
-                .map(|connector_id| connector_id.0.clone())
-                .collect::<Vec<_>>();
-            match connectors::list_tool_suggest_discoverable_tools_with_auth(
+            match crate::plugins::list_tool_suggest_discoverable_plugins(
                 &turn_context.config,
                 sess.services.plugins_manager.as_ref(),
                 auth.as_ref(),
-                &accessible_connectors,
-                &loaded_plugin_app_connector_ids,
+                &[],
             )
             .instrument(trace_span!("built_tools.load_discoverable_tools"))
             .await
             {
-                Ok(tools) => {
+                Ok(plugins) => {
+                    let tools = plugins
+                        .into_iter()
+                        .map(codex_tools::DiscoverableTool::from)
+                        .collect();
                     let tools = filter_request_plugin_install_discoverable_tools_for_client(
                         tools,
                         turn_context.app_server_client_name.as_deref(),

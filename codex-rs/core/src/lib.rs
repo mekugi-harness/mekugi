@@ -5,7 +5,6 @@
 // the TUI or the tracing stack).
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-mod apps;
 mod change_evidence;
 mod client;
 mod client_common;
@@ -98,7 +97,6 @@ mod code_mode_host;
 mod codex_delegate;
 mod command_canonicalization;
 pub mod config;
-pub mod connectors;
 pub mod context;
 mod context_manager;
 mod context_sources;
@@ -127,7 +125,6 @@ mod network_policy_decision;
 pub use mcp::McpManager;
 pub use mcp::McpServersDisabled;
 mod original_image_detail;
-pub use codex_mcp::CodexAppsToolsCache;
 pub use codex_mcp::SandboxState;
 mod mcp_openai_file;
 mod mcp_tool_call;
@@ -144,7 +141,6 @@ pub(crate) mod prompt_debug;
 #[doc(hidden)]
 pub use prompt_debug::build_prompt_input;
 pub(crate) mod mentions {
-    pub(crate) use crate::plugins::build_connector_slug_counts;
     pub(crate) use crate::plugins::collect_explicit_app_ids;
     pub(crate) use crate::plugins::collect_explicit_plugin_mentions;
     pub(crate) use crate::plugins::collect_tool_mentions_from_messages;

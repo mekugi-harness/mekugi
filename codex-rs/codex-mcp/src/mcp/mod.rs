@@ -29,9 +29,6 @@ use codex_config::types::AppToolApproval;
 use codex_config::types::ApprovalsReviewer;
 use codex_config::types::AuthKeyringBackendKind;
 use codex_config::types::OAuthCredentialsStoreMode;
-use codex_connectors::ConnectorRuntimeManager;
-use codex_connectors::ConnectorSnapshot;
-use codex_connectors::connector_runtime_context_key;
 use codex_exec_server::ExecutorCapabilityDiscoveryV2Snapshot;
 use codex_exec_server::FileSystemSandboxContext;
 use codex_login::CodexAuth;
@@ -65,7 +62,6 @@ use crate::runtime::McpRuntimeContext;
 use crate::runtime::McpRuntimeInput;
 use crate::runtime::McpStartupPolicy;
 use crate::server::EffectiveMcpServer;
-use crate::tools::ToolInfo;
 
 pub const CODEX_APPS_MCP_SERVER_NAME: &str = "codex_apps";
 pub(crate) const DEFAULT_CODEX_APPS_MCP_PRODUCT_SKU: &str = "codex";
@@ -225,9 +221,6 @@ pub struct McpConfig {
     pub host_owned_apps_protocol_mode: McpProtocolMode,
     /// Resolved MCP registrations keyed by exact server identity.
     pub mcp_server_catalog: ResolvedMcpCatalog,
-    /// Plugin declarations used to attribute connector tools to plugin display names.
-    /// MCP registrations retain their own package attribution in the catalog.
-    pub connector_snapshot: ConnectorSnapshot,
     /// Executor inventory used to project this runtime, retained with its binding.
     pub executor_discovery_v2: Option<Arc<[ExecutorCapabilityDiscoveryV2Snapshot]>>,
 }
@@ -357,21 +350,7 @@ impl ToolPluginContext {
     }
 
     fn from_config(config: &McpConfig) -> Self {
-        let mut tool_plugin_context = Self {
-            disabled_connector_ids: config.connector_snapshot.disabled_connector_ids().clone(),
-            ..Self::default()
-        };
-        for connector_id in config.connector_snapshot.connector_ids() {
-            tool_plugin_context
-                .plugin_display_names_by_connector_id
-                .insert(
-                    connector_id.0.clone(),
-                    config
-                        .connector_snapshot
-                        .plugin_display_names_for_connector_id(&connector_id.0)
-                        .to_vec(),
-                );
-        }
+        let mut tool_plugin_context = Self::default();
 
         for (server_key, attribution) in config.mcp_server_catalog.plugin_attributions_by_server() {
             tool_plugin_context.plugin_display_names_by_server.insert(
@@ -496,7 +475,6 @@ pub async fn read_mcp_resource(
         codex_features::RuntimeAuthMode,
     )>,
     runtime_context: McpRuntimeContext,
-    codex_apps_tools_cache: ConnectorRuntimeManager<ToolInfo>,
     tool_catalog_cache: crate::McpToolCatalogCache,
     server: &str,
     environment_id: Option<&str>,
@@ -526,9 +504,7 @@ pub async fn read_mcp_resource(
             tx_event: None,
             startup_cancellation_token: cancel_token.clone(),
             runtime_context,
-            codex_apps_tools_cache,
             tool_catalog_cache,
-            codex_apps_tools_cache_key: connector_runtime_context_key(auth),
             client_mcp_extensions: ClientMcpExtensions::default(),
             auth: auth.cloned(),
             auth_manager: None,
@@ -582,7 +558,6 @@ pub async fn collect_mcp_server_status_snapshot_with_detail(
         codex_features::RuntimeAuthMode,
     )>,
     runtime_context: McpRuntimeContext,
-    codex_apps_tools_cache: ConnectorRuntimeManager<ToolInfo>,
     tool_catalog_cache: crate::McpToolCatalogCache,
     detail: McpSnapshotDetail,
     mcp_servers: HashMap<McpServerKey, EffectiveMcpServer>,
@@ -623,9 +598,7 @@ pub async fn collect_mcp_server_status_snapshot_with_detail(
             tx_event: None,
             startup_cancellation_token: cancel_token.clone(),
             runtime_context,
-            codex_apps_tools_cache,
             tool_catalog_cache,
-            codex_apps_tools_cache_key: connector_runtime_context_key(auth),
             client_mcp_extensions: ClientMcpExtensions::default(),
             auth: auth.cloned(),
             auth_manager: None,

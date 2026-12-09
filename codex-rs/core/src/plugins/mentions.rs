@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::collections::HashSet;
 
-use codex_connectors::metadata::connector_mention_slug;
 use codex_protocol::user_input::UserInput;
 use codex_skills::ToolMentionKind;
 use codex_skills::app_id_from_path;
@@ -9,14 +7,12 @@ use codex_skills::extract_tool_mentions_with_sigil;
 use codex_skills::plugin_config_name_from_path;
 use codex_skills::tool_kind_for_path;
 
-use crate::connectors;
 use crate::mention_syntax::PLUGIN_TEXT_MENTION_SIGIL;
 use crate::mention_syntax::TOOL_MENTION_SIGIL;
 
 use super::PluginCapabilitySummary;
 
 pub(crate) struct CollectedToolMentions {
-    pub(crate) plain_names: HashSet<String>,
     pub(crate) paths: HashSet<String>,
 }
 
@@ -28,14 +24,12 @@ fn collect_tool_mentions_from_messages_with_sigil(
     messages: &[String],
     sigil: char,
 ) -> CollectedToolMentions {
-    let mut plain_names = HashSet::new();
     let mut paths = HashSet::new();
     for message in messages {
         let mentions = extract_tool_mentions_with_sigil(message, sigil);
-        plain_names.extend(mentions.plain_names().map(str::to_string));
         paths.extend(mentions.paths().map(str::to_string));
     }
-    CollectedToolMentions { plain_names, paths }
+    CollectedToolMentions { paths }
 }
 
 pub(crate) fn collect_explicit_app_ids(input: &[UserInput]) -> HashSet<String> {
@@ -103,17 +97,6 @@ pub(crate) fn collect_explicit_plugin_ids(input: &[UserInput]) -> HashSet<String
         .filter(|path| tool_kind_for_path(path.as_str()) == ToolMentionKind::Plugin)
         .filter_map(|path| plugin_config_name_from_path(path.as_str()).map(str::to_string))
         .collect()
-}
-
-pub(crate) fn build_connector_slug_counts(
-    connectors: &[connectors::AppInfo],
-) -> HashMap<String, usize> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for connector in connectors {
-        let slug = connector_mention_slug(connector);
-        *counts.entry(slug).or_insert(0) += 1;
-    }
-    counts
 }
 
 #[cfg(test)]

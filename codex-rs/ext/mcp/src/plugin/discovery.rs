@@ -1,7 +1,6 @@
 use crate::cloud_plugin::MAX_CONNECTOR_IDS_PER_PLUGIN;
 use crate::cloud_plugin::MAX_PLUGIN_DISPLAY_NAME_CHARS;
 use crate::plugin_contributor_state::SelectedPluginMetadata;
-use codex_connectors::parse_plugin_app_config;
 use codex_core_plugins::PluginCatalogEntry;
 use codex_core_plugins::PluginSourceLocation;
 use codex_core_plugins::manifest::UriPluginManifest;
@@ -101,40 +100,7 @@ pub(super) fn metadata_from_discovery(
             })
             .unwrap_or_default(),
     };
-    let connector_ids = manifest
-        .paths
-        .apps
-        .as_ref()
-        .and_then(|path| {
-            plugin_files
-                .apps_config
-                .as_ref()
-                .filter(|file| file.path == *path)
-                .or_else(|| {
-                    tracing::warn!(
-                        selected_root = selected_root.id,
-                        path = %path,
-                        "exec-server capability bundle omitted declared connector config"
-                    );
-                    None
-                })
-        })
-        .and_then(|file| match parse_plugin_app_config(&file.contents) {
-            Ok(declarations) => Some(declarations),
-            Err(error) => {
-                tracing::warn!(
-                    selected_root = selected_root.id,
-                    path = %file.path,
-                    %error,
-                    "failed to parse exec-server-discovered connector config"
-                );
-                None
-            }
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .map(|declaration| declaration.connector_id.0)
-        .collect();
+    let connector_ids = Vec::new();
 
     SelectedPluginContribution {
         plugin_display_name: manifest.display_name().to_string(),

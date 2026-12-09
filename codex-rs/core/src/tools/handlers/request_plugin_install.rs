@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use codex_analytics::PluginInstallRequestSource;
@@ -22,10 +21,8 @@ use codex_tools::RequestPluginInstallArgs;
 use codex_tools::RequestPluginInstallResult;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use codex_tools::all_requested_connectors_picked_up;
 use codex_tools::build_request_plugin_install_elicitation_request;
 use codex_tools::filter_request_plugin_install_discoverable_tools_for_client;
-use codex_tools::verified_connector_install_completed;
 use rmcp::model::RequestId;
 use serde::Deserialize;
 use serde_json::Value;
@@ -33,8 +30,6 @@ use tracing::warn;
 
 use crate::config::edit::ConfigEdit;
 use crate::config::edit::ConfigEditsBuilder;
-use crate::connectors;
-use crate::connectors::AppInfo;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
@@ -193,7 +188,7 @@ impl RequestPluginInstallHandler {
             DiscoverableTool::Plugin(plugin) if plugin.remote_plugin_id.is_some() => {
                 session.services.auth_manager.auth().await
             }
-            DiscoverableTool::Plugin(_) | DiscoverableTool::Connector(_) => None,
+            DiscoverableTool::Plugin(_) => None,
         };
         let install_auth = install_auth.as_ref();
         let tool = if self.presentation == ToolSuggestPresentation::RecommendationContext {
@@ -226,36 +221,35 @@ impl RequestPluginInstallHandler {
         let tool_type = tool.tool_type();
 
         let suggestion_id = format!("request_plugin_install_{call_id}");
-        if let DiscoverableTool::Plugin(plugin) = &tool {
-            let source = match self.presentation {
-                ToolSuggestPresentation::ListTool => PluginInstallRequestSource::LegacyDiscovery,
-                ToolSuggestPresentation::RecommendationContext => {
-                    PluginInstallRequestSource::EndpointRecommendation
-                }
-            };
-            session
-                .services
-                .analytics_events_client
-                .track_plugin_install_requested(
-                    build_track_events_context(
-                        step_context.settings.model_info.slug.clone(),
-                        session.thread_id.to_string(),
-                        turn.sub_id.clone(),
-                        turn.originator.clone(),
-                        /*turn_metadata*/ None,
-                    ),
-                    PluginInstallRequested {
-                        suggestion_id: suggestion_id.clone(),
-                        plugins: vec![PluginInstallRequestedPlugin {
-                            plugin_id: plugin.id.clone(),
-                            remote_plugin_id: plugin.remote_plugin_id.clone(),
-                            plugin_name: plugin.name.clone(),
-                            connector_ids: plugin.app_connector_ids.clone(),
-                        }],
-                        source,
-                    },
-                );
-        }
+        let DiscoverableTool::Plugin(plugin) = &tool;
+        let source = match self.presentation {
+            ToolSuggestPresentation::ListTool => PluginInstallRequestSource::LegacyDiscovery,
+            ToolSuggestPresentation::RecommendationContext => {
+                PluginInstallRequestSource::EndpointRecommendation
+            }
+        };
+        session
+            .services
+            .analytics_events_client
+            .track_plugin_install_requested(
+                build_track_events_context(
+                    step_context.settings.model_info.slug.clone(),
+                    session.thread_id.to_string(),
+                    turn.sub_id.clone(),
+                    turn.originator.clone(),
+                    /*turn_metadata*/ None,
+                ),
+                PluginInstallRequested {
+                    suggestion_id: suggestion_id.clone(),
+                    plugins: vec![PluginInstallRequestedPlugin {
+                        plugin_id: plugin.id.clone(),
+                        remote_plugin_id: plugin.remote_plugin_id.clone(),
+                        plugin_name: plugin.name.clone(),
+                        connector_ids: plugin.app_connector_ids.clone(),
+                    }],
+                    source,
+                },
+            );
 
         let request =
             build_request_plugin_install_elicitation_request(suggest_reason, &tool, &suggestion_id);
@@ -276,7 +270,8 @@ impl RequestPluginInstallHandler {
             .is_some_and(|response| response.action == ElicitationAction::Accept);
 
         let completed = if user_confirmed {
-            verify_request_plugin_install_completed(&session, &turn, mcp, &tool, install_auth).await
+            let _ = mcp;
+            verify_request_plugin_install_completed(&session, &turn, &tool, install_auth).await
         } else {
             false
         };
@@ -285,12 +280,6 @@ impl RequestPluginInstallHandler {
             // Skills-only installs have no connector tools to refresh. Dirty discovery too,
             // so the next step can see the newly installed plugin and its skills.
             session.request_mcp_runtime_refresh(crate::McpRefreshReason::PluginInstalled);
-        }
-
-        if completed && let DiscoverableTool::Connector(connector) = &tool {
-            session
-                .merge_connector_selection(HashSet::from([connector.id.clone()]))
-                .await;
         }
 
         let telemetry_tool_type = match tool_type {
@@ -403,9 +392,6 @@ async fn persist_disabled_install_request(
 
 fn disabled_install_request(tool: &DiscoverableTool) -> ToolSuggestDisabledTool {
     match tool {
-        DiscoverableTool::Connector(connector) => {
-            ToolSuggestDisabledTool::connector(connector.id.as_str())
-        }
         DiscoverableTool::Plugin(plugin) => ToolSuggestDisabledTool::plugin(plugin.id.as_str()),
     }
 }
@@ -413,25 +399,12 @@ fn disabled_install_request(tool: &DiscoverableTool) -> ToolSuggestDisabledTool 
 async fn verify_request_plugin_install_completed(
     session: &Arc<crate::session::session::Session>,
     turn: &crate::session::turn_context::TurnContext,
-    mcp: &codex_mcp::McpBinding,
     tool: &DiscoverableTool,
     install_auth: Option<&codex_login::CodexAuth>,
 ) -> bool {
     let current_auth = session.services.auth_manager.auth().await;
     let auth = current_auth.as_ref();
     match tool {
-        DiscoverableTool::Connector(connector) => refresh_missing_requested_connectors(
-            session,
-            turn,
-            mcp,
-            auth,
-            std::slice::from_ref(&connector.id),
-            connector.id.as_str(),
-        )
-        .await
-        .is_some_and(|accessible_connectors| {
-            verified_connector_install_completed(connector.id.as_str(), &accessible_connectors)
-        }),
         DiscoverableTool::Plugin(plugin) => {
             if plugin.remote_plugin_id.is_some() {
                 // The client can switch accounts while the install prompt is open.
@@ -442,47 +415,23 @@ async fn verify_request_plugin_install_completed(
                         &turn.config.chatgpt_base_url,
                         install_auth.into_iter().chain(auth),
                     );
-                let (_, accessible_connectors) = tokio::join!(
-                    refresh_remote_installed_plugins_cache_after_install(
-                        session,
-                        turn,
-                        auth,
-                        plugin.id.as_str(),
-                    ),
-                    refresh_missing_requested_connectors(
-                        session,
-                        turn,
-                        mcp,
-                        auth,
-                        &plugin.app_connector_ids,
-                        plugin.id.as_str(),
-                    )
-                );
-                return accessible_connectors.is_some_and(|accessible_connectors| {
-                    all_requested_connectors_picked_up(
-                        &plugin.app_connector_ids,
-                        &accessible_connectors,
-                    )
-                });
+                refresh_remote_installed_plugins_cache_after_install(
+                    session,
+                    turn,
+                    auth,
+                    plugin.id.as_str(),
+                )
+                .await;
+                return plugin.app_connector_ids.is_empty();
             }
 
             session.reload_user_config_layer().await;
             let config = session.get_config().await;
-            let completed = verified_plugin_install_completed(
+            verified_plugin_install_completed(
                 plugin.id.as_str(),
                 config.as_ref(),
                 session.services.plugins_manager.as_ref(),
-            );
-            let _ = refresh_missing_requested_connectors(
-                session,
-                turn,
-                mcp,
-                auth,
-                &plugin.app_connector_ids,
-                plugin.id.as_str(),
             )
-            .await;
-            completed
         }
     }
 }
@@ -507,44 +456,6 @@ async fn refresh_remote_installed_plugins_cache_after_install(
         warn!(
             "failed to refresh remote installed plugins cache after plugin install request for {tool_id}: {err:#}"
         );
-    }
-}
-
-async fn refresh_missing_requested_connectors(
-    session: &Arc<crate::session::session::Session>,
-    turn: &crate::session::turn_context::TurnContext,
-    mcp: &codex_mcp::McpBinding,
-    auth: Option<&codex_login::CodexAuth>,
-    expected_connector_ids: &[String],
-    tool_id: &str,
-) -> Option<Vec<AppInfo>> {
-    if expected_connector_ids.is_empty() {
-        return Some(Vec::new());
-    }
-
-    let mcp_tools = mcp.tools();
-    let accessible_connectors = connectors::accessible_connectors_from_mcp_tools(mcp_tools);
-    if all_requested_connectors_picked_up(expected_connector_ids, &accessible_connectors) {
-        return Some(accessible_connectors);
-    }
-
-    match session.hard_refresh_latest_codex_apps_tools().await {
-        Ok(mcp_tools) => {
-            let accessible_connectors =
-                connectors::accessible_connectors_from_mcp_tools(&mcp_tools);
-            connectors::refresh_accessible_connectors_cache_from_mcp_tools(
-                &turn.config,
-                auth,
-                &mcp_tools,
-            );
-            Some(accessible_connectors)
-        }
-        Err(err) => {
-            warn!(
-                "failed to refresh codex apps tools cache after plugin install request for {tool_id}: {err:#}"
-            );
-            None
-        }
     }
 }
 

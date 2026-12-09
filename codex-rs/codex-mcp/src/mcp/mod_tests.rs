@@ -254,7 +254,6 @@ pub(crate) fn test_mcp_config(codex_home: PathBuf) -> McpConfig {
         non_prefixed_mcp_tool_servers: Vec::new(),
         host_owned_apps_protocol_mode: McpProtocolMode::Legacy,
         mcp_server_catalog: ResolvedMcpCatalog::default(),
-        connector_snapshot: codex_connectors::ConnectorSnapshot::default(),
         executor_discovery_v2: None,
     }
 }
@@ -472,44 +471,13 @@ fn tool_plugin_context_collects_app_and_mcp_sources() {
         ),
     ));
     config.mcp_server_catalog = catalog.build();
-    config.connector_snapshot =
-        codex_connectors::ConnectorSnapshot::from_plugin_capability_summaries(&[
-            PluginCapabilitySummary {
-                config_name: "alpha@test".to_string(),
-                display_name: "alpha-plugin".to_string(),
-                plugin_namespace: None,
-                app_connector_ids: vec![AppConnectorId("connector_example".to_string())],
-                mcp_server_names: vec!["alpha".to_string()],
-                ..PluginCapabilitySummary::default()
-            },
-            PluginCapabilitySummary {
-                config_name: "beta@test".to_string(),
-                display_name: "beta-plugin".to_string(),
-                plugin_namespace: None,
-                app_connector_ids: vec![
-                    AppConnectorId("connector_example".to_string()),
-                    AppConnectorId("connector_gmail".to_string()),
-                ],
-                mcp_server_names: vec!["beta".to_string()],
-                ..PluginCapabilitySummary::default()
-            },
-        ]);
     let provenance = tool_plugin_context(&config);
 
     assert_eq!(
         provenance,
         ToolPluginContext {
             disabled_connector_ids: HashSet::new(),
-            plugin_display_names_by_connector_id: HashMap::from([
-                (
-                    "connector_example".to_string(),
-                    vec!["alpha-plugin".to_string(), "beta-plugin".to_string()],
-                ),
-                (
-                    "connector_gmail".to_string(),
-                    vec!["beta-plugin".to_string()],
-                ),
-            ]),
+            plugin_display_names_by_connector_id: HashMap::new(),
             plugin_display_names_by_server: HashMap::from([(
                 alpha_key.clone(),
                 vec!["alpha-plugin".to_string()],
@@ -548,16 +516,6 @@ fn selected_plugin_attribution_does_not_join_an_unrelated_local_summary() {
         ),
     ));
     config.mcp_server_catalog = catalog.build();
-    config.connector_snapshot =
-        codex_connectors::ConnectorSnapshot::from_plugin_capability_summaries(&[
-            PluginCapabilitySummary {
-                config_name: "shared-plugin-id".to_string(),
-                display_name: "Local GitHub".to_string(),
-                plugin_namespace: None,
-                mcp_server_names: vec!["github".to_string()],
-                ..PluginCapabilitySummary::default()
-            },
-        ]);
 
     let provenance = tool_plugin_context(&config);
 

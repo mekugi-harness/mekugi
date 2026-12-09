@@ -1,13 +1,11 @@
 use crate::types::AccountsCheckResponse;
-use crate::types::CodeTaskDetailsResponse;
+use crate::types::AdditionalRateLimitDetails;
 use crate::types::CodexUserSettingsResponse;
 use crate::types::CodexWorkspaceMessagesResponse;
-use crate::types::ConfigBundleResponse;
-use crate::types::PaginatedListTaskListItem;
 use crate::types::RateLimitReachedKind as BackendRateLimitReachedKind;
 use crate::types::RateLimitStatusPayload;
+use crate::types::SpendControlStatusDetails;
 use crate::types::TokenUsageProfile;
-use crate::types::TurnAttemptsSiblingTurnsResponse;
 use anyhow::Result;
 use codex_api::AuthError;
 use codex_api::SharedAuthProvider;
@@ -43,7 +41,6 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) mod analytics;
 mod chatgpt_turn_cost;
 pub(crate) mod plan_history;
 pub(crate) mod profile;
@@ -600,110 +597,6 @@ impl Client {
         Ok(())
     }
 
-    pub async fn list_tasks(
-        &self,
-        limit: Option<i32>,
-        task_filter: Option<&str>,
-        environment_id: Option<&str>,
-        cursor: Option<&str>,
-    ) -> Result<PaginatedListTaskListItem> {
-        let url = self.list_tasks_url(limit, task_filter, environment_id, cursor)?;
-        let req = self
-            .request(Method::GET, &url)
-            .headers(self.headers().await?);
-        let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        self.decode_json::<PaginatedListTaskListItem>(&url, &ct, &body)
-    }
-
-    fn list_tasks_url(
-        &self,
-        limit: Option<i32>,
-        task_filter: Option<&str>,
-        environment_id: Option<&str>,
-        cursor: Option<&str>,
-    ) -> Result<String> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/tasks/list", self.base_url),
-            PathStyle::ChatGptApi => format!("{}/wham/tasks/list", self.base_url),
-        };
-        if limit.is_none() && task_filter.is_none() && environment_id.is_none() && cursor.is_none()
-        {
-            return Ok(url);
-        }
-        let mut url = url::Url::parse(&url)?;
-        {
-            let mut query = url.query_pairs_mut();
-            if let Some(limit) = limit {
-                query.append_pair("limit", &limit.to_string());
-            }
-            if let Some(task_filter) = task_filter {
-                query.append_pair("task_filter", task_filter);
-            }
-            if let Some(cursor) = cursor {
-                query.append_pair("cursor", cursor);
-            }
-            if let Some(environment_id) = environment_id {
-                query.append_pair("environment_id", environment_id);
-            }
-        }
-        Ok(url.to_string())
-    }
-
-    pub async fn get_task_details(&self, task_id: &str) -> Result<CodeTaskDetailsResponse> {
-        let (parsed, _body, _ct) = self.get_task_details_with_body(task_id).await?;
-        Ok(parsed)
-    }
-
-    pub async fn get_task_details_with_body(
-        &self,
-        task_id: &str,
-    ) -> Result<(CodeTaskDetailsResponse, String, String)> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/tasks/{}", self.base_url, task_id),
-            PathStyle::ChatGptApi => format!("{}/wham/tasks/{}", self.base_url, task_id),
-        };
-        let req = self
-            .request(Method::GET, &url)
-            .headers(self.headers().await?);
-        let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        let parsed: CodeTaskDetailsResponse = self.decode_json(&url, &ct, &body)?;
-        Ok((parsed, body, ct))
-    }
-
-    pub async fn list_sibling_turns(
-        &self,
-        task_id: &str,
-        turn_id: &str,
-    ) -> Result<TurnAttemptsSiblingTurnsResponse> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!(
-                "{}/api/codex/tasks/{}/turns/{}/sibling_turns",
-                self.base_url, task_id, turn_id
-            ),
-            PathStyle::ChatGptApi => format!(
-                "{}/wham/tasks/{}/turns/{}/sibling_turns",
-                self.base_url, task_id, turn_id
-            ),
-        };
-        let req = self
-            .request(Method::GET, &url)
-            .headers(self.headers().await?);
-        let (body, ct) = self.exec_request(req, "GET", &url).await?;
-        self.decode_json::<TurnAttemptsSiblingTurnsResponse>(&url, &ct, &body)
-    }
-
-    /// `GET /api/codex/config/bundle` (Codex API style) or
-    /// `GET /wham/config/bundle` (ChatGPT backend-api style), or
-    /// `GET /codex/config/bundle` beneath a custom config server's base URL.
-    pub async fn get_config_bundle(
-        &self,
-    ) -> std::result::Result<ConfigBundleResponse, RequestError> {
-        let url = self.config_bundle_url();
-        let (body, ct) = self.exec_bootstrap_get(&url).await?;
-        self.decode_json::<ConfigBundleResponse>(&url, &ct, &body)
-            .map_err(RequestError::from)
-    }
-
     /// Returns the normalized discovery endpoint used by this client.
     pub fn config_bundle_url(&self) -> String {
         if let Some(base_url) = &self.config_server_base_url {
@@ -751,38 +644,6 @@ impl Client {
 
     /// Create a new task (user turn) by POSTing to the appropriate backend path
     /// based on `path_style`. Returns the created task id.
-    pub async fn create_task(&self, request_body: serde_json::Value) -> Result<String> {
-        let url = match self.path_style {
-            PathStyle::CodexApi => format!("{}/api/codex/tasks", self.base_url),
-            PathStyle::ChatGptApi => format!("{}/wham/tasks", self.base_url),
-        };
-        let req = self
-            .request(Method::POST, &url)
-            .headers(self.headers().await?)
-            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .json(&request_body);
-        let (body, ct) = self.exec_request(req, "POST", &url).await?;
-        // Extract id from JSON: prefer `task.id`; fallback to top-level `id` when present.
-        match serde_json::from_str::<serde_json::Value>(&body) {
-            Ok(v) => {
-                if let Some(id) = v
-                    .get("task")
-                    .and_then(|t| t.get("id"))
-                    .and_then(|s| s.as_str())
-                {
-                    Ok(id.to_string())
-                } else if let Some(id) = v.get("id").and_then(|s| s.as_str()) {
-                    Ok(id.to_string())
-                } else {
-                    anyhow::bail!(
-                        "POST {url} succeeded but no task id found; content-type={ct}; body={body}"
-                    );
-                }
-            }
-            Err(e) => anyhow::bail!("Decode error for {url}: {e}; content-type={ct}; body={body}"),
-        }
-    }
-
     // rate limit helpers
     fn rate_limit_snapshots_from_payload(
         payload: RateLimitStatusPayload,
@@ -790,18 +651,17 @@ impl Client {
         let plan_type = Some(Self::map_plan_type(payload.plan_type));
         let rate_limit_reached_type = payload
             .rate_limit_reached_type
-            .flatten()
             .and_then(|details| Self::map_rate_limit_reached_type(details.kind));
         let mut snapshots = vec![Self::make_rate_limit_snapshot(
             Some("codex".to_string()),
             /*limit_name*/ None,
-            payload.rate_limit.flatten().map(|details| *details),
-            payload.credits.flatten().map(|details| *details),
-            payload.spend_control.flatten().map(|details| *details),
+            payload.rate_limit.map(|details| *details),
+            payload.credits.map(|details| *details),
+            payload.spend_control.map(|details| *details),
             plan_type,
             rate_limit_reached_type,
         )];
-        if let Some(additional) = payload.additional_rate_limits.flatten() {
+        if let Some(additional) = payload.additional_rate_limits {
             snapshots.extend(
                 additional
                     .into_iter()
@@ -812,13 +672,13 @@ impl Client {
     }
 
     fn make_additional_rate_limit_snapshot(
-        details: codex_backend_openapi_models::models::AdditionalRateLimitDetails,
+        details: AdditionalRateLimitDetails,
         plan_type: Option<AccountPlanType>,
     ) -> RateLimitSnapshot {
         Self::make_rate_limit_snapshot(
             Some(details.metered_feature),
             Some(details.limit_name),
-            details.rate_limit.flatten().map(|rate_limit| *rate_limit),
+            details.rate_limit.map(|rate_limit| *rate_limit),
             /*credits*/ None,
             /*spend_control*/ None,
             plan_type,
@@ -831,7 +691,7 @@ impl Client {
         limit_name: Option<String>,
         rate_limit: Option<crate::types::RateLimitStatusDetails>,
         credits: Option<crate::types::CreditStatusDetails>,
-        spend_control: Option<codex_backend_openapi_models::models::SpendControlStatusDetails>,
+        spend_control: Option<SpendControlStatusDetails>,
         plan_type: Option<AccountPlanType>,
         rate_limit_reached_type: Option<RateLimitReachedType>,
     ) -> RateLimitSnapshot {
@@ -844,7 +704,7 @@ impl Client {
         };
         let spend_control_reached = spend_control.as_ref().map(|details| details.reached);
         let individual_limit = spend_control
-            .and_then(|details| details.individual_limit.flatten())
+            .and_then(|details| details.individual_limit)
             .map(|details| Self::map_individual_limit(*details));
         RateLimitSnapshot {
             limit_id,
@@ -913,9 +773,9 @@ impl Client {
     }
 
     fn map_rate_limit_window(
-        window: Option<Option<Box<crate::types::RateLimitWindowSnapshot>>>,
+        window: Option<Box<crate::types::RateLimitWindowSnapshot>>,
     ) -> Option<RateLimitWindow> {
-        let snapshot = window.flatten().map(|details| *details)?;
+        let snapshot = window.map(|details| *details)?;
 
         let used_percent = f64::from(snapshot.used_percent);
         let window_minutes = Self::window_minutes_from_seconds(snapshot.limit_window_seconds);
@@ -933,7 +793,7 @@ impl Client {
         Some(CreditsSnapshot {
             has_credits: details.has_credits,
             unlimited: details.unlimited,
-            balance: details.balance.flatten(),
+            balance: details.balance,
         })
     }
 
@@ -1002,9 +862,10 @@ mod request_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codex_backend_openapi_models::models::AdditionalRateLimitDetails;
-    use codex_backend_openapi_models::models::RateLimitReachedKind;
-    use codex_backend_openapi_models::models::RateLimitReachedType as BackendRateLimitReachedType;
+    use crate::types::AdditionalRateLimitDetails;
+    use crate::types::RateLimitReachedKind;
+    use crate::types::RateLimitReachedType as BackendRateLimitReachedType;
+    use crate::types::SpendControlStatusDetails;
     use pretty_assertions::assert_eq;
     use wiremock::Mock;
     use wiremock::MockServer;
@@ -1043,61 +904,56 @@ mod tests {
     fn usage_payload_maps_primary_and_additional_rate_limits() {
         let payload = RateLimitStatusPayload {
             plan_type: crate::types::PlanType::Pro,
-            rate_limit: Some(Some(Box::new(crate::types::RateLimitStatusDetails {
-                primary_window: Some(Some(Box::new(crate::types::RateLimitWindowSnapshot {
+            rate_limit: Some(Box::new(crate::types::RateLimitStatusDetails {
+                primary_window: Some(Box::new(crate::types::RateLimitWindowSnapshot {
                     used_percent: 42,
                     limit_window_seconds: 300,
                     reset_after_seconds: 0,
                     reset_at: 123,
-                }))),
-                secondary_window: Some(Some(Box::new(crate::types::RateLimitWindowSnapshot {
+                })),
+                secondary_window: Some(Box::new(crate::types::RateLimitWindowSnapshot {
                     used_percent: 84,
                     limit_window_seconds: 3600,
                     reset_after_seconds: 0,
                     reset_at: 456,
-                }))),
+                })),
                 ..Default::default()
-            }))),
-            additional_rate_limits: Some(Some(vec![AdditionalRateLimitDetails {
+            })),
+            additional_rate_limits: Some(vec![AdditionalRateLimitDetails {
                 limit_name: "codex_other".to_string(),
                 metered_feature: "codex_other".to_string(),
-                rate_limit: Some(Some(Box::new(crate::types::RateLimitStatusDetails {
-                    primary_window: Some(Some(Box::new(crate::types::RateLimitWindowSnapshot {
+                rate_limit: Some(Box::new(crate::types::RateLimitStatusDetails {
+                    primary_window: Some(Box::new(crate::types::RateLimitWindowSnapshot {
                         used_percent: 70,
                         limit_window_seconds: 900,
                         reset_after_seconds: 0,
                         reset_at: 789,
-                    }))),
+                    })),
                     secondary_window: None,
                     ..Default::default()
-                }))),
-            }])),
-            credits: Some(Some(Box::new(crate::types::CreditStatusDetails {
+                })),
+            }]),
+            credits: Some(Box::new(crate::types::CreditStatusDetails {
                 has_credits: true,
                 unlimited: false,
-                balance: Some(Some("9.99".to_string())),
-                ..Default::default()
-            }))),
-            spend_control: Some(Some(Box::new(
-                codex_backend_openapi_models::models::SpendControlStatusDetails {
-                    reached: false,
-                    individual_limit: Some(Some(Box::new(
-                        crate::types::SpendControlLimitDetails {
-                            source: None,
-                            limit: "25000".to_string(),
-                            used: "8000".to_string(),
-                            remaining: "17000".to_string(),
-                            used_percent: 32,
-                            remaining_percent: 68,
-                            reset_after_seconds: 3600,
-                            reset_at: 789,
-                        },
-                    ))),
-                },
-            ))),
-            rate_limit_reached_type: Some(Some(BackendRateLimitReachedType {
-                kind: RateLimitReachedKind::WorkspaceMemberCreditsDepleted,
+                balance: Some("9.99".to_string()),
             })),
+            spend_control: Some(Box::new(SpendControlStatusDetails {
+                reached: false,
+                individual_limit: Some(Box::new(crate::types::SpendControlLimitDetails {
+                    source: None,
+                    limit: "25000".to_string(),
+                    used: "8000".to_string(),
+                    remaining: "17000".to_string(),
+                    used_percent: 32,
+                    remaining_percent: 68,
+                    reset_after_seconds: 3600,
+                    reset_at: 789,
+                })),
+            })),
+            rate_limit_reached_type: Some(BackendRateLimitReachedType {
+                kind: RateLimitReachedKind::WorkspaceMemberCreditsDepleted,
+            }),
         };
 
         let snapshots = Client::rate_limit_snapshots_from_payload(payload);
@@ -1155,11 +1011,11 @@ mod tests {
         let payload = RateLimitStatusPayload {
             plan_type: crate::types::PlanType::Plus,
             rate_limit: None,
-            additional_rate_limits: Some(Some(vec![AdditionalRateLimitDetails {
+            additional_rate_limits: Some(vec![AdditionalRateLimitDetails {
                 limit_name: "codex_other".to_string(),
                 metered_feature: "codex_other".to_string(),
                 rate_limit: None,
-            }])),
+            }]),
             credits: None,
             spend_control: None,
             rate_limit_reached_type: None,
@@ -1181,12 +1037,10 @@ mod tests {
             rate_limit: None,
             additional_rate_limits: None,
             credits: None,
-            spend_control: Some(Some(Box::new(
-                codex_backend_openapi_models::models::SpendControlStatusDetails {
-                    reached: true,
-                    individual_limit: None,
-                },
-            ))),
+            spend_control: Some(Box::new(SpendControlStatusDetails {
+                reached: true,
+                individual_limit: None,
+            })),
             rate_limit_reached_type: None,
         };
 

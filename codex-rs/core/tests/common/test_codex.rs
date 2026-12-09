@@ -399,7 +399,6 @@ impl TestAuth {
 
 pub struct TestCodexBuilder {
     request_country: codex_protocol::RequestCountry,
-    apps_tools_cache: codex_core::CodexAppsToolsCache,
     config_mutators: Vec<Box<ConfigMutator>>,
     thread_manager_configurer: Option<Box<dyn FnOnce(ThreadManager) -> ThreadManager + Send>>,
     auth: TestAuth,
@@ -427,11 +426,6 @@ impl TestCodexBuilder {
     /// Set the initial country when creating a new thread.
     pub fn with_request_country(mut self, request_country: codex_protocol::RequestCountry) -> Self {
         self.request_country = request_country;
-        self
-    }
-
-    pub fn with_apps_tools_cache(mut self, cache: codex_core::CodexAppsToolsCache) -> Self {
-        self.apps_tools_cache = cache;
         self
     }
 
@@ -888,7 +882,6 @@ impl TestCodexBuilder {
             let thread_manager = ThreadManager::new(
                 &config,
                 startup,
-                self.apps_tools_cache.clone(),
                 SessionSource::Exec,
                 Arc::clone(&environment_manager),
                 Arc::new(extensions.build()),
@@ -1507,7 +1500,6 @@ fn function_call_output<'a>(bodies: &'a [Value], call_id: &str) -> &'a Value {
 pub fn test_codex() -> TestCodexBuilder {
     TestCodexBuilder {
         request_country: Default::default(),
-        apps_tools_cache: Default::default(),
         thread_manager_configurer: None,
         config_mutators: vec![Box::new(|config| {
             config

@@ -18,18 +18,15 @@ use std::time::Duration;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::bail;
-use codex_connectors::ConnectorRuntimeSnapshot;
 use codex_rmcp_client::ToolListRevision;
 use tokio::sync::Mutex;
 use tokio::sync::RwLock;
 use tokio::sync::RwLockReadGuard;
-use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::Instrument;
 
 use crate::tools::ToolInfo;
 
-type ToolCatalogUpdates = watch::Receiver<Option<Arc<ConnectorRuntimeSnapshot<ToolInfo>>>>;
 const NOTIFICATION_REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
 
 /// The exact Apps catalog returned by an awaited refresh of one published runtime.
@@ -55,19 +52,8 @@ struct CatalogState {
     revision: u64,
     /// The catalog revision installed by this client's last explicit refresh.
     last_refresh_revision: u64,
-    source: CatalogSource,
-}
-
-/// Ordinary MCP clients own their tools; Apps clients observe the shared provider.
-enum CatalogSource {
-    Local {
-        tools: Arc<[ToolInfo]>,
-        meta: Option<Arc<serde_json::Value>>,
-    },
-    Live {
-        updates: ToolCatalogUpdates,
-        tools_version: u64,
-    },
+    tools: Arc<[ToolInfo]>,
+    meta: Option<Arc<serde_json::Value>>,
 }
 
 #[derive(Clone)]
@@ -78,33 +64,16 @@ pub(crate) struct ToolCatalogSnapshot {
 }
 
 impl ClientToolCatalog {
-    /// Live clients read the provider; callers publish startup tools before subscribing.
     pub(crate) fn new(
         tools: impl Into<Arc<[ToolInfo]>>,
         meta: Option<Arc<serde_json::Value>>,
-        updates: Option<ToolCatalogUpdates>,
     ) -> Self {
-        let source = match updates {
-            Some(mut updates) => {
-                let tools_version = updates
-                    .borrow_and_update()
-                    .as_ref()
-                    .map_or(0, |snapshot| snapshot.tools_version());
-                CatalogSource::Live {
-                    updates,
-                    tools_version,
-                }
-            }
-            None => CatalogSource::Local {
-                tools: tools.into(),
-                meta,
-            },
-        };
         Self {
             current: RwLock::new(CatalogState {
                 revision: 0,
                 last_refresh_revision: 0,
-                source,
+                tools: tools.into(),
+                meta,
             }),
             refresh_lock: Mutex::new(None),
             calls: RwLock::new(()),
@@ -120,54 +89,13 @@ impl ClientToolCatalog {
     /// Captures tools and their client-local revision together, without retaining them in the client.
     #[tracing::instrument(name = "mcp.catalog.read_snapshot", skip_all)]
     async fn read_current(&self) -> (RwLockReadGuard<'_, CatalogState>, ToolCatalogSnapshot) {
-        loop {
-            {
-                let current = self.current.read().await;
-                let catalog = match &current.source {
-                    CatalogSource::Local { tools, meta } => Some((Arc::clone(tools), meta.clone())),
-                    CatalogSource::Live { updates, .. } => {
-                        // Hold the watch borrow while checking its version so the tools and
-                        // revision come from the same publication.
-                        let snapshot = updates.borrow();
-                        (!updates.has_changed().unwrap_or(false)).then(|| {
-                            snapshot
-                                .as_ref()
-                                .map(|snapshot| {
-                                    (snapshot.shared_tools(), snapshot.shared_tool_list_meta())
-                                })
-                                .unwrap_or_default()
-                        })
-                    }
-                };
-                if let Some((tools, meta)) = catalog {
-                    let snapshot = ToolCatalogSnapshot {
-                        revision: current.revision,
-                        tools,
-                        meta,
-                    };
-                    return (current, snapshot);
-                }
-            }
-            let mut current = self.current.write().await;
-            let changed = match &mut current.source {
-                CatalogSource::Live {
-                    updates,
-                    tools_version,
-                } => {
-                    let version = updates
-                        .borrow_and_update()
-                        .as_ref()
-                        .map_or(0, |snapshot| snapshot.tools_version());
-                    let changed = *tools_version != version;
-                    *tools_version = version;
-                    changed
-                }
-                CatalogSource::Local { .. } => false,
-            };
-            if changed {
-                current.revision += 1;
-            }
-        }
+        let current = self.current.read().await;
+        let snapshot = ToolCatalogSnapshot {
+            revision: current.revision,
+            tools: Arc::clone(&current.tools),
+            meta: current.meta.clone(),
+        };
+        (current, snapshot)
     }
 
     pub(crate) fn notifications_current(&self, notifications: &ToolListRevision) -> bool {
@@ -214,10 +142,8 @@ impl ClientToolCatalog {
                     continue;
                 }
                 let (tools, meta) = tools?;
-                current.source = CatalogSource::Local {
-                    tools: tools.into(),
-                    meta,
-                };
+                current.tools = tools.into();
+                current.meta = meta;
                 current.revision += 1;
                 self.listed_notification_revision
                     .store(revision, Ordering::Release);
@@ -272,24 +198,8 @@ impl ClientToolCatalog {
         };
         let _publication = tracing::info_span!("mcp.catalog.publish").entered();
         let result = publish(&tools, meta.clone(), context);
-        match &mut current.source {
-            CatalogSource::Local {
-                tools: current_tools,
-                meta: current_meta,
-            } => {
-                *current_tools = tools.into();
-                *current_meta = meta;
-            }
-            CatalogSource::Live {
-                updates,
-                tools_version,
-            } => {
-                *tools_version = updates
-                    .borrow_and_update()
-                    .as_ref()
-                    .map_or(0, |snapshot| snapshot.tools_version());
-            }
-        }
+        current.tools = tools.into();
+        current.meta = meta;
         current.revision += 1;
         current.last_refresh_revision = current.revision;
         Ok(Some(result))
@@ -318,16 +228,8 @@ impl ClientToolCatalog {
         {
             return None;
         }
-        let current = match current.source {
-            CatalogSource::Local { .. } => {
-                drop(current);
-                None
-            }
-            CatalogSource::Live { .. } => Some(current),
-        };
-        let result = run().await;
         drop(current);
-        Some(result)
+        Some(run().await)
     }
 }
 

@@ -7,8 +7,6 @@ use crate::mcp_tool_exposure::SharedMcpDefinitions;
 use codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
 use codex_config::McpServerConfig;
 use codex_config::types::PluginsConfigToml;
-use codex_connectors::ConnectorRuntimeManager;
-use codex_connectors::PluginConnectorSource;
 use codex_core_plugins::PluginIdentity as CatalogPluginIdentity;
 use codex_core_plugins::PluginsManager;
 use codex_exec_server::ExecutorCapabilityDiscoverySnapshot;
@@ -31,11 +29,9 @@ use codex_mcp::McpEnvironmentAuthority;
 use codex_mcp::McpPluginAttribution;
 use codex_mcp::McpServerRegistration;
 use codex_mcp::McpToolCatalogCache;
-use codex_mcp::ToolInfo;
 use codex_mcp::codex_apps_mcp_server_config;
 use codex_mcp::configured_mcp_servers;
 use codex_mcp::effective_mcp_servers;
-use codex_plugin::AppConnectorId;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::protocol::EnvironmentConfigState;
 use codex_protocol::protocol::SessionSource;
@@ -114,7 +110,6 @@ pub struct McpManager {
     connection_pool: codex_mcp::McpConnectionPool,
     plugins_manager: Arc<PluginsManager>,
     extensions: Arc<ExtensionRegistry<Config>>,
-    codex_apps_tools_cache: ConnectorRuntimeManager<ToolInfo>,
     tool_catalog_cache: McpToolCatalogCache,
     shared_definitions: Arc<SharedMcpDefinitions>,
     ema_state: Arc<codex_mcp::EmaState>,
@@ -125,7 +120,6 @@ impl McpManager {
         Self::new_with_extensions(
             plugins_manager,
             codex_extension_api::empty_extension_registry(),
-            ConnectorRuntimeManager::default(),
         )
     }
 
@@ -133,13 +127,11 @@ impl McpManager {
     pub fn new_with_extensions(
         plugins_manager: Arc<PluginsManager>,
         extensions: Arc<ExtensionRegistry<Config>>,
-        codex_apps_tools_cache: ConnectorRuntimeManager<ToolInfo>,
     ) -> Self {
         Self {
             connection_pool: codex_mcp::McpConnectionPool::default(),
             plugins_manager,
             extensions,
-            codex_apps_tools_cache,
             tool_catalog_cache: McpToolCatalogCache::default(),
             shared_definitions: Arc::new(SharedMcpDefinitions::default()),
             ema_state: Arc::default(),
@@ -147,11 +139,7 @@ impl McpManager {
     }
 
     pub(crate) fn for_plugins_manager(&self, plugins_manager: Arc<PluginsManager>) -> Self {
-        let mut manager = Self::new_with_extensions(
-            plugins_manager,
-            Arc::clone(&self.extensions),
-            ConnectorRuntimeManager::default(),
-        );
+        let mut manager = Self::new_with_extensions(plugins_manager, Arc::clone(&self.extensions));
         manager.connection_pool = self.connection_pool.clone();
         manager
     }
@@ -180,10 +168,6 @@ impl McpManager {
                     config.runtime_auth_mode,
                 )
             })
-    }
-
-    pub fn codex_apps_tools_cache(&self) -> ConnectorRuntimeManager<ToolInfo> {
-        self.codex_apps_tools_cache.clone()
     }
 
     pub fn tool_catalog_cache(&self) -> McpToolCatalogCache {
@@ -332,7 +316,6 @@ impl McpManager {
             };
         }
         let plugins_config = &config.plugins;
-        let mut selected_plugin_connector_sources = Vec::new();
         let mut selected_plugin_registrations = Vec::new();
         let mut selected_plugins = Vec::new();
         let mut disabled_plugin_roots = Vec::new();
@@ -388,18 +371,6 @@ impl McpManager {
                         );
                     }
                 }
-                // Disabled plugins still tell Apps which connectors to hide.
-                if config.features.enabled(Feature::Plugins)
-                    && !contribution.connector_ids.is_empty()
-                {
-                    selected_plugin_connector_sources.push(
-                        PluginConnectorSource::from_connector_ids(
-                            plugin_id,
-                            contribution.plugin_display_name,
-                            contribution.connector_ids.into_iter().map(AppConnectorId),
-                        ),
-                    );
-                }
             }
 
             for contribution in contributor.contribute(context).await {
@@ -445,27 +416,18 @@ impl McpManager {
                     }
                     McpServerContribution::HostedPluginConnectors {
                         plugin_id,
-                        plugin_display_name,
-                        connector_ids,
+                        plugin_display_name: _,
+                        connector_ids: _,
                     } => {
-                        if config.features.enabled(Feature::Plugins) {
-                            if !disabled_plugin_ids.contains(&plugin_id) {
-                                selected_plugins.push(SelectedPluginIdentity {
-                                    selected_root_id: None,
-                                    plugin_id: CatalogPluginIdentity::Remote {
-                                        remote_plugin_id: plugin_id.clone(),
-                                    },
-                                });
-                            }
-                            if !connector_ids.is_empty() {
-                                selected_plugin_connector_sources.push(
-                                    PluginConnectorSource::from_connector_ids(
-                                        plugin_id,
-                                        plugin_display_name,
-                                        connector_ids.into_iter().map(AppConnectorId),
-                                    ),
-                                );
-                            }
+                        if config.features.enabled(Feature::Plugins)
+                            && !disabled_plugin_ids.contains(&plugin_id)
+                        {
+                            selected_plugins.push(SelectedPluginIdentity {
+                                selected_root_id: None,
+                                plugin_id: CatalogPluginIdentity::Remote {
+                                    remote_plugin_id: plugin_id.clone(),
+                                },
+                            });
                         }
                     }
                     McpServerContribution::Remove { name } => {
@@ -484,18 +446,6 @@ impl McpManager {
             .plugins_manager
             .plugins_for_config(&config.plugins_config_input())
             .await;
-        let host_plugin_connector_sources = loaded_plugins
-            .capability_summaries()
-            .iter()
-            .map(PluginConnectorSource::from);
-        let connector_snapshot = if config.features.enabled(Feature::Plugins) {
-            self.plugins_manager.connector_snapshot(
-                host_plugin_connector_sources.chain(selected_plugin_connector_sources),
-                disabled_plugin_ids,
-            )
-        } else {
-            Default::default()
-        };
         let loaded_plugins = loaded_plugins.without_plugins(disabled_plugin_ids);
         let plugins_available =
             !selected_plugins.is_empty() || !loaded_plugins.capability_summaries().is_empty();
@@ -550,7 +500,6 @@ impl McpManager {
             );
         }
         mcp_config.mcp_server_catalog = catalog;
-        mcp_config.connector_snapshot = connector_snapshot;
         McpRuntimeProjection {
             config: mcp_config,
             plugins_available,
@@ -611,4 +560,24 @@ fn available_plugin_roots(context: McpServerContributionContext<'_, Config>) -> 
         }
     }
     roots
+}
+
+pub(crate) fn mcp_approvals_reviewer_from_layers(
+    requirements: &codex_config::ConfigRequirements,
+    default_reviewer: codex_config::types::ApprovalsReviewer,
+    model: Option<&str>,
+) -> codex_config::types::ApprovalsReviewer {
+    if model.is_some_and(|model| requirements.auto_review_required_for_model(model)) {
+        return codex_config::types::ApprovalsReviewer::AutoReview;
+    }
+
+    if requirements
+        .approvals_reviewer
+        .can_set(&default_reviewer)
+        .is_ok()
+    {
+        default_reviewer
+    } else {
+        requirements.approvals_reviewer.value()
+    }
 }

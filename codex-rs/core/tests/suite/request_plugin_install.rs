@@ -5,8 +5,6 @@ use anyhow::Result;
 use codex_config::types::ToolSuggestDisabledTool;
 use codex_config::types::ToolSuggestDiscoverable;
 use codex_config::types::ToolSuggestDiscoverableType;
-use codex_connectors::ConnectorDirectoryCacheContext;
-use codex_connectors::ConnectorDirectoryCacheKey;
 use codex_core::NewThread;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
@@ -895,23 +893,6 @@ async fn unavailable_recommendations_preserve_legacy_workflow(
             );
         });
     let test = builder.build_with_auto_env(&server).await?;
-    let cache_key = ConnectorDirectoryCacheKey::new(
-        server.uri(),
-        auth.get_account_id(),
-        auth.get_chatgpt_user_id(),
-        auth.is_workspace_account(),
-    );
-    let client = codex_login::default_client::create_client();
-    codex_connectors::list_all_connectors_with_options(
-        ConnectorDirectoryCacheContext::new(test.home.path().to_path_buf(), cache_key),
-        auth.is_workspace_account(),
-        /*force_refetch*/ true,
-        |path| {
-            let request = client.get(format!("{}{path}", server.uri()));
-            async move { Ok(request.send().await?.json().await?) }
-        },
-    )
-    .await?;
     test.submit_turn_with_approval_and_permission_profile(
         "list tools",
         AskForApproval::Never,

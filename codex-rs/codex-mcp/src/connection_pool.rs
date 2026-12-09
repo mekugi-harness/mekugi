@@ -11,7 +11,6 @@ use std::sync::Weak;
 use std::time::Duration;
 
 use codex_async_utils::OrCancelExt;
-use codex_connectors::ConnectorRuntimeContextKey;
 use codex_login::AuthChangeState;
 use codex_login::AuthManager;
 use codex_rmcp_client::ElicitationResponse;
@@ -27,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
+use crate::McpAccountKey;
 use crate::client_tool_catalog::ClientToolCatalog;
 use crate::client_tool_catalog::ToolCatalogSnapshot;
 use crate::rmcp_client::ManagedClient;
@@ -81,7 +81,7 @@ pub struct McpConnectionPool {
 pub(crate) struct ConnectionKey {
     pub(crate) server_name: String,
     pub(crate) identity: McpServerConnectionIdentity,
-    pub(crate) account: ConnectorRuntimeContextKey,
+    pub(crate) account: McpAccountKey,
     pub(crate) auth_state: Option<(Arc<AuthManager>, AuthChangeState)>,
     pub(crate) startup_timeout: Duration,
     pub(crate) catalog_item_limit: usize,
@@ -184,7 +184,6 @@ impl Entry {
         Ok(Arc::new(ClientToolCatalog::new(
             Arc::clone(&catalog.tools),
             catalog.meta.clone(),
-            /*updates*/ None,
         )))
     }
 }

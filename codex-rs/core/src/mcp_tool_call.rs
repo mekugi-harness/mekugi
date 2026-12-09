@@ -7,7 +7,6 @@ use std::time::Instant;
 use crate::config::Config;
 use crate::config::edit::ConfigEdit;
 use crate::config::edit::ConfigEditsBuilder;
-use crate::connectors;
 use crate::function_tool::FunctionCallError;
 use crate::guardian::GuardianApprovalRequest;
 use crate::guardian::GuardianMcpAnnotations;
@@ -36,9 +35,6 @@ use codex_api::HostedFileUploadContext;
 use codex_config::ConfigLayerSource;
 use codex_config::types::AppToolApproval;
 use codex_config::types::ApprovalsReviewer;
-use codex_connectors::AppToolPolicy;
-use codex_connectors::AppToolPolicyEvaluator;
-use codex_connectors::AppToolPolicyInput;
 use codex_extension_api::McpToolContext;
 use codex_features::Feature;
 use codex_file_system::FileSystemSandboxContext;
@@ -964,12 +960,7 @@ async fn maybe_request_codex_apps_auth_elicitation(
 
     let connector_id = metadata.and_then(|metadata| metadata.connector_id.as_deref());
     let connector_name = metadata.and_then(|metadata| metadata.connector_name.as_deref());
-    let install_url = connector_id.map(|connector_id| {
-        codex_connectors::metadata::connector_install_url(
-            connector_name.unwrap_or(connector_id),
-            connector_id,
-        )
-    });
+    let install_url = None;
     let Some(plan) =
         build_auth_elicitation_plan(call_id, &result, connector_id, connector_name, install_url)
     else {
@@ -999,18 +990,11 @@ async fn maybe_request_codex_apps_auth_elicitation(
     auth_elicitation_completed_result(&plan.auth_failure, result.meta)
 }
 
-async fn refresh_codex_apps_after_connector_auth(sess: &Arc<Session>, turn_context: &TurnContext) {
+async fn refresh_codex_apps_after_connector_auth(sess: &Arc<Session>, _turn_context: &TurnContext) {
     let mcp_tools_result = sess.hard_refresh_latest_codex_apps_tools().await;
 
     match mcp_tools_result {
-        Ok(mcp_tools) => {
-            let auth = sess.services.auth_manager.auth().await;
-            connectors::refresh_accessible_connectors_cache_from_mcp_tools(
-                &turn_context.config,
-                auth.as_ref(),
-                &mcp_tools,
-            );
-        }
+        Ok(_mcp_tools) => {}
         Err(err) => {
             tracing::warn!("failed to refresh Codex Apps tools after connector auth: {err:#}");
         }
@@ -1733,15 +1717,10 @@ async fn prepare_mcp_tool_approval(
         return McpToolApprovalRequirement::Remembered;
     }
 
-    let approvals_reviewer = connectors::mcp_approvals_reviewer_from_layers(
-        &config.config_layer_stack,
+    let approvals_reviewer = crate::mcp::mcp_approvals_reviewer_from_layers(
         turn_context.config.config_layer_stack.requirements(),
         requested_reviewer,
         Some(step_context.settings.model_info.slug.as_str()),
-        &invocation.server,
-        metadata.connector_id.as_deref(),
-        metadata.link_id.as_deref(),
-        Some((&invocation.tool, metadata.tool_title.as_deref())),
     );
     let action = ApprovalAction::McpToolCall {
         id: call_id.to_string(),
@@ -2130,31 +2109,16 @@ pub(crate) fn build_guardian_mcp_tool_review_request(
 }
 
 /// Connector identity only when this exact App call is enabled and needs no user approval.
-pub(crate) fn bundled_app_hook_connector(call: &PreparedMcpCall) -> Option<&str> {
-    let info = call.tool_info();
-    if !call.is_host_owned_apps() {
-        return None;
-    }
-    let metadata = mcp_tool_metadata(info, call.plugin_id(), /*arguments*/ None).ok()?;
-    let policy = app_tool_policy(call.config(), &metadata, &info.tool.name);
-    if !policy.enabled
-        || requires_mcp_tool_approval_for_mode(metadata.annotations.as_ref(), policy.approval)
-    {
-        return None;
-    }
-    info.connector_id.as_deref()
+pub(crate) fn bundled_app_hook_connector(_call: &PreparedMcpCall) -> Option<&str> {
+    None
 }
 
 fn mcp_tool_approval_policy(
     call: &PreparedMcpCall,
-    metadata: &McpToolApprovalMetadata,
+    _metadata: &McpToolApprovalMetadata,
 ) -> Option<McpToolApprovalPolicy> {
     let mode = if call.server_name() == CODEX_APPS_MCP_SERVER_NAME {
-        let policy = app_tool_policy(call.config(), metadata, call.tool_info().tool.name.as_ref());
-        if !policy.enabled {
-            return None;
-        }
-        policy.approval
+        return None;
     } else {
         call.tool_approval_mode()
     };
@@ -2174,22 +2138,6 @@ fn mcp_tool_approval_policy(
             McpToolApprovalPolicy::for_server(mode)
         },
     )
-}
-
-fn app_tool_policy(
-    config: &codex_mcp::McpConfig,
-    metadata: &McpToolApprovalMetadata,
-    tool_name: &str,
-) -> AppToolPolicy {
-    let annotations = metadata.annotations.as_ref();
-    AppToolPolicyEvaluator::new(&config.config_layer_stack).policy(AppToolPolicyInput {
-        connector_id: metadata.connector_id.as_deref(),
-        link_id: metadata.link_id.as_deref(),
-        tool_name,
-        tool_title: metadata.tool_title.as_deref(),
-        destructive_hint: annotations.and_then(|annotations| annotations.destructive_hint),
-        open_world_hint: annotations.and_then(|annotations| annotations.open_world_hint),
-    })
 }
 
 fn mcp_tool_metadata(
