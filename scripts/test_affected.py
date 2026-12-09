@@ -48,9 +48,9 @@ def make_fixture_repo(root: Path) -> None:
 
     (root / "codex-rs/core/src").mkdir(parents=True)
     (root / "codex-rs/protocol/src").mkdir(parents=True)
-    (root / "codex-rs/tui/src").mkdir(parents=True)
+    (root / "codex-rs/otel-trace-websocket/src").mkdir(parents=True)
     (root / "codex-rs/Cargo.toml").write_text(
-        '[workspace]\nmembers = ["core", "protocol"]\nexclude = ["tui"]\n'
+        '[workspace]\nmembers = ["core", "protocol"]\nexclude = ["otel-trace-websocket"]\n'
     )
     (root / "codex-rs/Cargo.lock").write_text("# lock\n")
     (root / "codex-rs/core/Cargo.toml").write_text('[package]\nname = "codex-core"\n')
@@ -59,8 +59,10 @@ def make_fixture_repo(root: Path) -> None:
         '[package]\nname = "codex-protocol"\n'
     )
     (root / "codex-rs/protocol/src/lib.rs").write_text("")
-    (root / "codex-rs/tui/Cargo.toml").write_text('[package]\nname = "codex-tui"\n')
-    (root / "codex-rs/tui/src/lib.rs").write_text("")
+    (root / "codex-rs/otel-trace-websocket/Cargo.toml").write_text(
+        '[package]\nname = "codex-otel-trace-websocket"\n'
+    )
+    (root / "codex-rs/otel-trace-websocket/src/lib.rs").write_text("")
 
 
 class AffectedPlanTests(unittest.TestCase):
@@ -185,7 +187,7 @@ class AffectedPlanTests(unittest.TestCase):
         for changed in (
             ["codex-rs/Cargo.lock"],
             ["codex-rs/.config/nextest.toml"],
-            ["codex-rs/tui/src/lib.rs"],
+            ["codex-rs/otel-trace-websocket/src/lib.rs"],
             ["codex-rs/scripts/helper.py"],
         ):
             with self.subTest(changed=changed):
@@ -328,7 +330,9 @@ class AffectedPlanTests(unittest.TestCase):
                     ]
                 ],
             )
-            excluded = AFFECTED.plan_affected(["codex-rs/tui/src/lib.rs"], self.repo)
+            excluded = AFFECTED.plan_affected(
+                ["codex-rs/otel-trace-websocket/src/lib.rs"], self.repo
+            )
             self.assertTrue(excluded.rust_fallback)
             self.assertIsNone(
                 AFFECTED._read_package_name(

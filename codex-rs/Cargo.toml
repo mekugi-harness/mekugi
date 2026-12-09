@@ -139,51 +139,9 @@ members = [
 # Mekugi ships these native entry points, not the upstream clients or SDKs.
 default-members = ["app-server", "code-mode-host", "bwrap"]
 exclude = [
-    "collaboration-mode-templates",
-    "agent-message-board-client",
-    "agent-message-board-host",
-    "feedback",
-    "ext/agent-message-board",
-    "ext/connectors",
-    "ext/goal",
-    "ext/guardian-v3",
-    "ext/history-notes",
-    "message-board",
-    "message-board-mcp",
     "otel-trace-websocket",
-    "chatgpt",
-    "ansi-escape",
-    "app-server-client",
-    "app-server-test-client",
-    "cli",
-    "cloud-client",
-    "cloud-tasks",
-    "cloud-tasks-client",
-    "cloud-tasks-mock-client",
-    "core-api",
-    "exec",
-    "exec-server-cli",
-    "ext/agent",
-    "lmstudio",
-    "mermaid",
-    "ollama",
-    "realtime-webrtc",
-    "responses-api-proxy",
-    "stdio-to-uds",
-    "tcp-tunnel",
-    "thread-manager-sample",
-    "tui",
-    "utils/approval-presets",
-    "utils/elapsed",
-    "utils/fuzzy-match",
-    "utils/oss",
-    "utils/readiness",
     "utils/sandbox-summary",
-    "utils/sleep-inhibitor",
-    "v8-poc",
-    "voice-host",
     "windows-sandbox-service",
-    "worktree",
 ]
 resolver = "2"
 
@@ -198,32 +156,26 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 # Internal
-codex-realtime-webrtc = { path = "realtime-webrtc" }
 app_test_support = { path = "app-server/tests/common" }
 codex-analytics = { path = "analytics" }
 codex-agent-graph-store = { path = "agent-graph-store" }
 codex-agent-identity = { path = "agent-identity" }
 codex-agent-roles = { path = "agent-roles" }
-codex-ansi-escape = { path = "ansi-escape" }
 codex-api = { path = "codex-api" }
 codex-attachment-store = { path = "attachment-store" }
 codex-aws-auth = { path = "aws-auth" }
 codex-app-server = { path = "app-server" }
 codex-app-server-transport = { path = "app-server-transport" }
 codex-app-server-daemon = { path = "app-server-daemon" }
-codex-app-server-client = { path = "app-server-client" }
 codex-app-server-remote-client = { path = "app-server-remote-client" }
 codex-app-server-protocol = { path = "app-server-protocol" }
 codex-app-server-protocol-noop-macros = { path = "app-server-protocol-noop-macros" }
-codex-app-server-test-client = { path = "app-server-test-client" }
 codex-arg0 = { path = "arg0" }
 codex-async-utils = { path = "async-utils" }
 codex-backend-client = { path = "backend-client" }
 codex-build-info = { path = "build-info" }
 codex-client = { path = "codex-client" }
 codex-cloud-config = { path = "cloud-config" }
-codex-cloud-tasks-client = { path = "cloud-tasks-client" }
-codex-cloud-tasks-mock-client = { path = "cloud-tasks-mock-client" }
 codex-code-mode = { path = "code-mode" }
 codex-code-mode-protocol = { path = "code-mode-protocol" }
 codex-code-mode-runtime = { path = "code-mode-runtime" }
@@ -237,16 +189,13 @@ codex-config = { path = "config" }
 codex-connectors = { path = "connectors" }
 codex-context-fragments = { path = "context-fragments" }
 codex-core = { path = "core" }
-codex-core-api = { path = "core-api" }
 codex-core-plugin-common = { path = "core-plugin-common" }
 codex-core-plugins = { path = "core-plugins" }
 codex-diagnostics = { path = "diagnostics" }
 codex-direct-tool-timing = { path = "direct-tool-timing" }
-codex-exec = { path = "exec" }
 codex-file-system = { path = "file-system" }
 codex-exec-server-protocol = { path = "exec-server-protocol" }
 codex-exec-server = { path = "exec-server" }
-codex-exec-server-cli = { path = "exec-server-cli" }
 codex-exec-server-test-support = { path = "exec-server/tests/support" }
 codex-execpolicy = { path = "execpolicy" }
 codex-execpolicy-rules = { path = "execpolicy-rules" }
@@ -269,11 +218,9 @@ codex-hooks = { path = "hooks" }
 codex-history = { path = "history" }
 codex-keyring-store = { path = "keyring-store" }
 codex-linux-sandbox = { path = "linux-sandbox" }
-codex-lmstudio = { path = "lmstudio" }
 codex-login = { path = "login" }
 codex-mekugi-tools = { path = "mekugi-tools" }
 codex-change-history = { path = "change-history" }
-codex-mermaid = { path = "mermaid" }
 codex-message-history = { path = "message-history" }
 codex-memories-extension = { path = "ext/memories" }
 codex-web-search-extension = { path = "ext/web-search" }
@@ -285,7 +232,6 @@ codex-model-provider-info = { path = "model-provider-info" }
 codex-models-manager = { path = "models-manager" }
 codex-mxc-sandbox = { path = "mxc-sandbox" }
 codex-network-proxy = { path = "network-proxy" }
-codex-ollama = { path = "ollama" }
 codex-otel = { path = "otel" }
 codex-plugin = { path = "plugin" }
 codex-model-provider = { path = "model-provider" }
@@ -294,7 +240,6 @@ codex-protocol = { path = "protocol" }
 codex-protocol-test-support = { path = "protocol/tests/support" }
 codex-prompts = { path = "prompts" }
 codex-queue-extension = { path = "ext/queue" }
-codex-responses-api-proxy = { path = "responses-api-proxy" }
 codex-response-debug-context = { path = "response-debug-context" }
 codex-rmcp-client = { path = "rmcp-client" }
 codex-rollout = { path = "rollout" }
@@ -313,25 +258,19 @@ codex-thread-context-ids = { path = "thread-context-ids" }
 codex-thread-context-ids-test-support = { path = "thread-context-ids/tests/support" }
 codex-thread-store = { path = "thread-store" }
 codex-tools = { path = "tools" }
-codex-tcp-tunnel = { path = "tcp-tunnel" }
-codex-tui = { path = "tui" }
 codex-uds = { path = "uds" }
 codex-utils-absolute-path = { path = "utils/absolute-path" }
-codex-utils-approval-presets = { path = "utils/approval-presets" }
 codex-utils-audio = { path = "utils/audio" }
 codex-utils-cache = { path = "utils/cache" }
 codex-utils-cargo-bin = { path = "utils/cargo-bin" }
 codex-utils-cli = { path = "utils/cli" }
 codex-utils-critical-path = { path = "utils/critical-path" }
-codex-utils-elapsed = { path = "utils/elapsed" }
-codex-utils-fuzzy-match = { path = "utils/fuzzy-match" }
 codex-utils-git-discovery = { path = "utils/git-discovery" }
 codex-utils-head-tail-buffer = { path = "utils/head-tail-buffer" }
 codex-utils-home-dir = { path = "utils/home-dir" }
 codex-utils-image = { path = "utils/image" }
 codex-utils-json-to-toml = { path = "utils/json-to-toml" }
 codex-utils-model-facing-id = { path = "utils/model-facing-id" }
-codex-utils-oss = { path = "utils/oss" }
 codex-utils-output-truncation = { path = "utils/output-truncation" }
 codex-utils-path = { path = "utils/path-utils" }
 codex-utils-path-uri = { path = "utils/path-uri" }
@@ -341,8 +280,6 @@ codex-utils-pty = { path = "utils/pty" }
 codex-utils-redacted-string = { path = "utils/redacted-string" }
 codex-utils-rustls-provider = { path = "utils/rustls-provider" }
 codex-utils-sandbox-summary = { path = "utils/sandbox-summary" }
-codex-worktree = { path = "worktree" }
-codex-utils-sleep-inhibitor = { path = "utils/sleep-inhibitor" }
 codex-utils-stream-parser = { path = "utils/stream-parser" }
 codex-utils-string = { path = "utils/string" }
 codex-utils-template = { path = "utils/template" }
@@ -356,16 +293,13 @@ core_test_support = { path = "core/tests/common" }
 
 # External
 age = "0.12.1"
-ansi-to-tui = "8.0.1"
 anyhow = "1"
 apollo-parser = "0.8.7"
-arboard = { version = "3", features = ["wayland-data-control"] }
 arc-swap = "1.9.0"
 assert_cmd = "2"
 assert_matches = "1.5.0"
 async-channel = "2.3.1"
 async-io = "2.6.0"
-async-stream = "0.3.6"
 aws-config = "1"
 aws-credential-types = { version = "1", features = ["test-util"] }
 aws-sigv4 = { version = "1", features = ["http0-compat"] }
@@ -382,7 +316,6 @@ caseless = "0.2.2"
 chardetng = "0.1.17"
 chrono = "0.4.43"
 clap = { version = "4", features = ["derive", "wrap_help"] }
-clap_complete = "4"
 clatter = { version = "2.2.0", default-features = false, features = [
     "alloc",
     "getrandom",
@@ -391,11 +324,9 @@ clatter = { version = "2.2.0", default-features = false, features = [
     "use-rust-crypto-ml-kem",
     "use-sha",
 ] }
-color-eyre = "0.6.3"
 constant_time_eq = "0.3.1"
 crossbeam-channel = "0.5.15"
 crypto_box = { version = "0.9.1", features = ["seal"] }
-crossterm = "0.29.0"
 ctor = "0.6.3"
 deno_core_icudata = "0.78.0"
 derive_more = "2"
@@ -431,7 +362,6 @@ include_dir = "0.7.4"
 indexmap = { version = "2.12.0", features = ["serde"] }
 insta = "1.46.3"
 inventory = "0.3.19"
-itertools = "0.14.0"
 jsonptr = { version = "0.7.1", default-features = false }
 jsonwebtoken = "9.3.1"
 keyring = { version = "3.6", default-features = false }
@@ -461,7 +391,6 @@ opentelemetry-semantic-conventions = "0.31.0"
 opentelemetry_sdk = { version = "0.31.0", features = ["experimental_metrics_custom_reader", "logs", "metrics", "trace"] }
 os_info = "3.12.0"
 owo-colors = "4.3.0"
-pathdiff = "0.2"
 portable-pty = "0.9.0"
 predicates = { version = "3", features = ["color", "diff", "float-cmp", "normalize-line-endings", "regex"] }
 pretty_assertions = "1.4.1"
@@ -469,12 +398,6 @@ pulldown-cmark = { version = "0.10", default-features = false }
 quick-xml = "0.41.0"
 rand = "0.9"
 rand_regex = "0.18.1"
-ratatui = { version = "0.30.2", default-features = false, features = [
-    "crossterm",
-    "layout-cache",
-    "underline-color",
-] }
-ratatui-macros = "0.7.2"
 rcgen = { version = "0.14.7", default-features = false, features = [
     "aws_lc_rs",
     "pem",
@@ -563,7 +486,6 @@ system-configuration = "0.7"
 tar = { version = "=0.4.45", default-features = false }
 tempfile = "3.23.0"
 test-log = "0.2.19"
-textwrap = "0.16.2"
 thiserror = "2.0.17"
 tikv-jemallocator = "=0.7.0"
 time = { version = "0.3.47", features = ["formatting", "local-offset", "macros", "parsing"] }
@@ -598,17 +520,11 @@ tree-sitter-typescript = "0.23.2"
 ts-rs = "11"
 tungstenite = { version = "0.27.0", features = ["deflate", "proxy"] }
 uds_windows = "1.1.0"
-unicode-bidi = "0.3.18"
-unicode-linebreak = "0.1.5"
 unicode-normalization = "0.1.25"
-unicode-segmentation = "1.12.0"
-unicode-width = "0.2"
 url = { version = "2", features = ["serde"] }
 urlencoding = "2.1"
 uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
 v8 = "=152.2.0"
-vt100 = "0.16.2"
-vtparse = "0.6.2"
 walkdir = "2.5.0"
 webbrowser = "1.2.2"
 which = "8"
@@ -729,8 +645,6 @@ opt-level = 0
 
 [patch.crates-io]
 # Uncomment to debug local changes.
-# ratatui = { path = "../../ratatui" }
-crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63" }
 # SQLx 0.9.0 excludes libsqlite3-sys 0.39. Keep its driver and Core traits on
 # the same reviewed source until a release includes transact-rs/sqlx#4502.
 sqlx-core = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }

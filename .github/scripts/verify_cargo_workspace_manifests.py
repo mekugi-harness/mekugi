@@ -25,9 +25,7 @@ TOP_LEVEL_NAME_EXCEPTIONS = {
 UTILITY_NAME_EXCEPTIONS = {
     "path-utils": "codex-utils-path",
 }
-MANIFEST_FEATURE_EXCEPTIONS = {
-    "codex-rs/v8-poc/Cargo.toml": {"sandbox": ("v8/v8_enable_sandbox",)},
-}
+MANIFEST_FEATURE_EXCEPTIONS = {}
 OPTIONAL_DEPENDENCY_EXCEPTIONS = set()
 INTERNAL_DEPENDENCY_FEATURE_EXCEPTIONS = {}
 
@@ -76,9 +74,7 @@ def main() -> int:
     print("[lints]")
     print("workspace = true")
     print()
-    print(
-        "Without that opt-in, `cargo clippy` does not apply workspace lints."
-    )
+    print("Without that opt-in, `cargo clippy` does not apply workspace lints.")
     print()
     print(
         "Package-name checks apply to `codex-rs/<crate>/Cargo.toml` and "
