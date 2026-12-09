@@ -25,7 +25,6 @@ doctest = false
 workspace = true
 
 [dependencies]
-codex-app-server-remote-client = { workspace = true }
 codex-utils-process = { workspace = true }
 anyhow = { workspace = true }
 base64 = { workspace = true }
@@ -36,7 +35,6 @@ axum = { workspace = true, default-features = false, features = [
     "ws",
 ] }
 codex-analytics = { workspace = true }
-codex-app-server-daemon = { workspace = true }
 codex-arg0 = { workspace = true }
 codex-aws-auth = { workspace = true }
 codex-change-history = { workspace = true }

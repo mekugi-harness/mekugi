@@ -1891,9 +1891,7 @@ dependencies = [
  "chrono",
  "clap",
  "codex-analytics",
- "codex-app-server-daemon",
  "codex-app-server-protocol",
- "codex-app-server-remote-client",
  "codex-app-server-transport",
  "codex-arg0",
  "codex-aws-auth",
@@ -1997,38 +1995,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-app-server-daemon"
-version = "0.173.0"
-dependencies = [
- "anyhow",
- "blake3",
- "codex-app-server-protocol",
- "codex-app-server-transport",
- "codex-config",
- "codex-exec-server",
- "codex-features",
- "codex-http-client",
- "codex-install-context",
- "codex-uds",
- "codex-utils-cargo-bin",
- "codex-utils-home-dir",
- "codex-utils-process",
- "futures",
- "libc",
- "pretty_assertions",
- "semver",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "codex-app-server-protocol"
 version = "0.173.0"
 dependencies = [
@@ -2068,25 +2034,6 @@ dependencies = [
 [[package]]
 name = "codex-app-server-protocol-noop-macros"
 version = "0.173.0"
-
-[[package]]
-name = "codex-app-server-remote-client"
-version = "0.173.0"
-dependencies = [
- "codex-app-server-protocol",
- "codex-uds",
- "codex-utils-absolute-path",
- "codex-utils-rustls-provider",
- "futures",
- "pretty_assertions",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "url",
- "zstd 0.13.3",
-]
 
 [[package]]
 name = "codex-app-server-subprocess-tests"
@@ -2130,7 +2077,6 @@ dependencies = [
  "chrono",
  "codex-api",
  "codex-app-server-protocol",
- "codex-app-server-remote-client",
  "codex-config",
  "codex-core",
  "codex-features",
@@ -2166,6 +2112,7 @@ dependencies = [
  "url",
  "uuid",
  "wiremock",
+ "zstd 0.13.3",
 ]
 
 [[package]]

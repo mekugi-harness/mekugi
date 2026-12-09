@@ -13,8 +13,6 @@ members = [
     "app-server",
     "app-server-subprocess-tests",
     "app-server-transport",
-    "app-server-daemon",
-    "app-server-remote-client",
     "app-server-protocol",
     "app-server-protocol-noop-macros",
     "arg0",
@@ -165,8 +163,6 @@ codex-attachment-store = { path = "attachment-store" }
 codex-aws-auth = { path = "aws-auth" }
 codex-app-server = { path = "app-server" }
 codex-app-server-transport = { path = "app-server-transport" }
-codex-app-server-daemon = { path = "app-server-daemon" }
-codex-app-server-remote-client = { path = "app-server-remote-client" }
 codex-app-server-protocol = { path = "app-server-protocol" }
 codex-app-server-protocol-noop-macros = { path = "app-server-protocol-noop-macros" }
 codex-arg0 = { path = "arg0" }

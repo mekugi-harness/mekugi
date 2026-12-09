@@ -180,7 +180,19 @@ pub struct InProcessStartArgs {
     pub channel_capacity: usize,
 }
 
-pub use codex_app_server_remote_client::InProcessServerEvent;
+/// Event emitted from the app-server to the in-process client.
+///
+/// [`Lagged`](Self::Lagged) is a transport health marker, not an application
+/// event — it signals that the consumer fell behind and some events were dropped.
+#[derive(Debug, Clone)]
+pub enum InProcessServerEvent {
+    /// Server request that requires client response/rejection.
+    ServerRequest(Box<ServerRequest>),
+    /// App-server notification directed to the embedded client.
+    ServerNotification(Box<ServerNotification>),
+    /// Indicates one or more events were dropped due to backpressure.
+    Lagged { skipped: usize },
+}
 
 /// Internal message sent from [`InProcessClientHandle`] methods to the runtime task.
 ///
