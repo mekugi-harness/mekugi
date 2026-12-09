@@ -51,7 +51,6 @@ members = [
     "execpolicy",
     "execpolicy-rules",
     "ext/extension-api",
-    "ext/multi-env-copy-file",
     "ext/git-attribution",
     "ext/guardian-reviewer",
     "ext/guardian-v2",
@@ -89,7 +88,6 @@ members = [
     "shell-guard",
     "otel",
     "user-input",
-    "user-verification",
     "tools",
     "websocket-auth",
     "websocket-client",
@@ -196,7 +194,6 @@ codex-execpolicy = { path = "execpolicy" }
 codex-execpolicy-rules = { path = "execpolicy-rules" }
 codex-extension-api = { path = "ext/extension-api" }
 codex-extension-items = { path = "ext/items" }
-codex-multi-env-copy-file = { path = "ext/multi-env-copy-file" }
 codex-git-attribution = { path = "ext/git-attribution" }
 codex-guardian-reviewer = { path = "ext/guardian-reviewer" }
 codex-guardian-v2 = { path = "ext/guardian-v2" }
@@ -278,7 +275,6 @@ codex-utils-stream-parser = { path = "utils/stream-parser" }
 codex-utils-string = { path = "utils/string" }
 codex-utils-template = { path = "utils/template" }
 codex-user-input = { path = "user-input" }
-codex-user-verification = { path = "user-verification" }
 codex-workload-identity = { path = "workload-identity" }
 codex-windows-sandbox = { path = "windows-sandbox-rs" }
 codex-windows-sandbox-test-support = { path = "windows-sandbox-rs/tests/support" }
@@ -366,7 +362,6 @@ libc = { version = "0.2.182", features = ["extra_traits"] }
 # https://www.sqlite.org/wal.html#the_wal_reset_bug
 # SQLite 3.54 also fixes RUSTSEC-2026-0459 when opening a database with a WAL.
 libsqlite3-sys = { version = "0.39.1", default-features = false }
-linkify = "0.11"
 log = { version = "0.4", features = ["std"] }
 lru = "0.18.2"
 maplit = "1.0.2"

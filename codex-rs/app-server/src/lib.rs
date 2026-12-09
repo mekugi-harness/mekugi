@@ -150,8 +150,6 @@ mod thread_status;
 mod transport;
 mod turn_admission;
 mod turn_cost_worker;
-mod user_verification;
-mod user_verification_response;
 
 pub use crate::code_mode_host::AppServerCodeModeHostArgs;
 pub use crate::code_mode_host::CodeModeHostTransport;
@@ -1023,9 +1021,6 @@ pub async fn run_main_with_transport_options(
             config_warnings,
             startup_warnings_tx,
             session_source,
-            user_verification: Arc::new(crate::user_verification::Service::new(Arc::clone(
-                &auth_manager,
-            ))),
             auth_manager,
             runtime_auth_slot,
             installation_id,

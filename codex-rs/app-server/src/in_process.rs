@@ -187,7 +187,7 @@ pub struct InProcessStartArgs {
 #[derive(Debug, Clone)]
 pub enum InProcessServerEvent {
     /// Server request that requires client response/rejection.
-    ServerRequest(Box<ServerRequest>),
+    ServerRequest(Box<codex_app_server_protocol::ServerRequest>),
     /// App-server notification directed to the embedded client.
     ServerNotification(Box<ServerNotification>),
     /// Indicates one or more events were dropped due to backpressure.
@@ -616,9 +616,6 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
                 config_warnings: args.config_warnings,
                 startup_warnings_tx,
                 session_source: args.session_source,
-                user_verification: Arc::new(crate::user_verification::Service::new(Arc::clone(
-                    &auth_manager,
-                ))),
                 auth_manager,
                 runtime_auth_slot,
                 installation_id,

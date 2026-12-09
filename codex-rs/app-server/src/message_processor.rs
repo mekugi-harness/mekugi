@@ -77,7 +77,6 @@ use codex_app_server_protocol::ThreadSampleCancelResponse;
 use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSearchCancelResponse;
 use codex_app_server_protocol::ThreadSearchParams;
-use codex_app_server_protocol::UserVerificationCancelResponse;
 use codex_app_server_protocol::experimental_required_message;
 use codex_arg0::Arg0DispatchPaths;
 use codex_code_mode::CodeModeSessionProvider;
@@ -149,7 +148,6 @@ fn reject_removed_permission_profile(request: &JSONRPCRequest) -> Result<(), JSO
 pub(crate) struct MessageProcessor {
     pub(crate) turn_admission: TurnAdmission,
     debug_path: Option<PathBuf>,
-    user_verification: Arc<crate::user_verification::Service>,
     outgoing: Arc<OutgoingMessageSender>,
     startup_warnings: StartupWarnings,
     models_refresh_worker: ModelsRefreshWorker,
@@ -270,7 +268,6 @@ pub(crate) struct MessageProcessorArgs {
     pub(crate) session_source: SessionSource,
     pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) runtime_auth_slot: Option<RuntimeAuthSlot>,
-    pub(crate) user_verification: Arc<crate::user_verification::Service>,
     pub(crate) installation_id: String,
     pub(crate) code_mode_session_provider: Option<Arc<dyn CodeModeSessionProvider>>,
     pub(crate) rpc_transport: AppServerRpcTransport,
@@ -299,7 +296,6 @@ impl MessageProcessor {
             session_source,
             auth_manager,
             runtime_auth_slot,
-            user_verification,
             installation_id,
             code_mode_session_provider,
             rpc_transport,
@@ -311,7 +307,6 @@ impl MessageProcessor {
             codex_login::GatewayLoginControl::for_runtime(&auth_manager.runtime_config());
         gateway_login_control.require_explicit_login();
         let thread_state_manager = ThreadStateManager::new();
-        outgoing.watch_user_verification_auth(Arc::clone(&auth_manager));
         // The thread store is intentionally process-scoped. Config reloads can
         // affect per-thread behavior, but they must not move newly started,
         // resumed, or forked threads to a different persistence backend/root.
@@ -508,7 +503,7 @@ impl MessageProcessor {
             auth_manager,
             Arc::clone(&thread_manager),
             outgoing.clone(),
-            arg0_paths.clone(),
+            arg0_paths,
             Arc::clone(&config),
             config_manager.clone(),
             Arc::clone(&thread_store),
@@ -559,10 +554,9 @@ impl MessageProcessor {
         let initialize_processor = InitializeRequestProcessor::new(
             gateway_login_control,
             outgoing.clone(),
-            analytics_events_client.clone(),
+            analytics_events_client,
             Arc::clone(&config),
             rpc_transport,
-            Arc::clone(&user_verification),
         );
         let debug_path = state_db
             .as_ref()
@@ -583,7 +577,6 @@ impl MessageProcessor {
         Self {
             turn_admission,
             debug_path,
-            user_verification,
             outgoing,
             startup_warnings: StartupWarnings {
                 config: config_warnings,
@@ -907,9 +900,6 @@ impl MessageProcessor {
         self.account_processor
             .gateway_connection_closed(connection_id);
         self.request_serialization_queues.discard_closed().await;
-        self.outgoing
-            .disconnect_user_verification_connection(connection_id)
-            .await;
         session_state.mcp_event_streams.clear().await;
         if timeout(
             CONNECTION_RPC_DRAIN_TIMEOUT,
@@ -1190,53 +1180,13 @@ impl MessageProcessor {
             ClientRequest::Initialize { .. } => {
                 panic!("Initialize should be handled before initialized request dispatch");
             }
-            ClientRequest::UserVerificationCancel { params, .. } => {
-                self.outgoing
-                    .cancel_user_verification_request(&ConnectionRequestId {
-                        connection_id,
-                        request_id: params.request_id,
-                    })
-                    .await;
-                Ok(Some(UserVerificationCancelResponse {}.into()))
-            }
-            request @ (ClientRequest::UserVerificationStatus { .. }
+            ClientRequest::UserVerificationCancel { .. }
+            | ClientRequest::UserVerificationStatus { .. }
             | ClientRequest::UserVerificationEnroll { .. }
             | ClientRequest::UserVerificationDelete { .. }
-            | ClientRequest::UserVerificationVerify { .. }) => {
-                return Box::pin(async {
-                    // Keep verification temporaries out of unrelated RPCs' stack frames.
-                    let operation = match request {
-                        ClientRequest::UserVerificationStatus { .. } => {
-                            crate::user_verification::Operation::Status
-                        }
-                        ClientRequest::UserVerificationEnroll { .. } => {
-                            crate::user_verification::Operation::Enroll
-                        }
-                        ClientRequest::UserVerificationDelete { .. } => {
-                            crate::user_verification::Operation::Delete
-                        }
-                        ClientRequest::UserVerificationVerify { params, .. } => {
-                            crate::user_verification::Operation::Verify(params)
-                        }
-                        _ => unreachable!("matched a user-verification request"),
-                    };
-                    let response = self
-                        .user_verification
-                        .handle(
-                            operation,
-                            Arc::clone(&session.rpc_gate),
-                            request_context.cancellation.clone(),
-                            session.origin,
-                        )
-                        .await?;
-                    let (payload, check) = response.into_parts();
-                    self.outgoing
-                        .send_response_as_checked(request_id.clone(), payload, check)
-                        .await;
-                    Ok(())
-                })
-                .await;
-            }
+            | ClientRequest::UserVerificationVerify { .. } => Err(invalid_request(
+                "User verification is not supported".to_string(),
+            )),
             ClientRequest::ServerDiagnostics { .. } => Ok(Some(
                 read_server_diagnostics(self.debug_path.as_deref()).into(),
             )),
