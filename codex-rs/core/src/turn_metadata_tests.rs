@@ -383,8 +383,6 @@ fn turn_metadata_state_includes_sandbox_metadata() {
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ true,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -429,8 +427,6 @@ fn turn_metadata_state_includes_root_fork_lineage() {
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -470,8 +466,6 @@ fn turn_metadata_state_includes_thread_spawn_subagent_parent_without_fork() {
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -512,8 +506,6 @@ fn turn_metadata_state_omits_fork_lineage_for_context_inheriting_subagent() {
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -564,8 +556,6 @@ fn turn_metadata_state_includes_known_parent_for_non_thread_spawn_subagents_with
             "turn-a".to_string(),
             cwd.clone(),
             &permission_profile,
-            WindowsSandboxLevel::Disabled,
-            /*enforce_managed_network*/ false,
             /*auto_review_enabled*/ false,
             &model_info_from_slug("gpt-5.4"),
         );
@@ -599,8 +589,6 @@ fn turn_metadata_state_includes_turn_started_at_unix_ms_after_start() {
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -631,8 +619,6 @@ fn turn_metadata_state_includes_model_and_reasoning_effort_only_in_request_meta(
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -787,8 +773,6 @@ fn turn_metadata_state_marks_user_input_requested_during_turn_only_for_mcp_reque
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -882,8 +866,6 @@ fn turn_metadata_state_ignores_client_reserved_metadata_before_start() {
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -978,8 +960,6 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -1242,8 +1222,6 @@ fn turn_metadata_state_bounds_trigger_only_for_analytics() {
             "turn-a".to_string(),
             temp_dir.path().abs(),
             &PermissionProfile::read_only(),
-            WindowsSandboxLevel::Disabled,
-            /*enforce_managed_network*/ false,
             /*auto_review_enabled*/ false,
             &model_info_from_slug("gpt-5.4"),
         );
@@ -1277,8 +1255,6 @@ fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
         "turn-a".to_string(),
         cwd,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     );
@@ -1712,8 +1688,6 @@ async fn turn_metadata_state_preserves_subagent_parent_after_git_enrichment() {
         "turn-a".to_string(),
         repo_path,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     ));
@@ -1753,8 +1727,6 @@ async fn turn_metadata_state_coalesces_concurrent_git_enrichment() {
         "turn-a".to_string(),
         repo_path.clone(),
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     ));
@@ -1811,8 +1783,6 @@ async fn dropping_turn_metadata_aborts_unused_git_enrichment() {
         "turn-a".to_string(),
         temp_dir.path().abs(),
         &PermissionProfile::read_only(),
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     ));
@@ -1856,8 +1826,6 @@ async fn git_enrichment_discovers_the_repository_when_it_starts() {
         "turn-a".to_string(),
         repo_path.clone(),
         &PermissionProfile::read_only(),
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     ));
@@ -1889,8 +1857,6 @@ async fn turn_metadata_state_git_enrichment_cancellation_is_retryable_and_errors
         "turn-a".to_string(),
         repo_path,
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     ));
@@ -1934,8 +1900,6 @@ async fn turn_metadata_state_git_enrichment_cancellation_is_retryable_and_errors
         "turn-b".to_string(),
         invalid_repo.path().abs(),
         &permission_profile,
-        WindowsSandboxLevel::Disabled,
-        /*enforce_managed_network*/ false,
         /*auto_review_enabled*/ false,
         &model_info_from_slug("gpt-5.4"),
     ));

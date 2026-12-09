@@ -48,9 +48,7 @@ impl RemotePluginCapabilities {
         .is_empty();
         // Agent Plugins can declare Apps through an OpenAI extension even when the local
         // runtime does not activate them. Refresh hints describe declarations, not activation.
-        self.has_apps |= !load_plugin_apps_from_manifest(root.as_path(), paths)
-            .await
-            .is_empty();
+        self.has_apps |= !load_plugin_apps_from_manifest().await.is_empty();
         if loaded.format == PluginManifestFormat::Legacy {
             let (sources, _) =
                 load_plugin_hooks(&root, plugin_id, &store.plugin_data_root(plugin_id), paths);

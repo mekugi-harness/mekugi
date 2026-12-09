@@ -116,7 +116,6 @@ async fn captured_network_changes_require_review() -> anyhow::Result<()> {
         )?);
     let permissions = TerminalPermissions::for_launch(
         &environment,
-        &turn,
         TerminalSandboxSource::Native,
         SandboxPermissions::UseDefault,
         /*additional_permissions*/ None,
@@ -132,7 +131,6 @@ async fn captured_network_changes_require_review() -> anyhow::Result<()> {
         )?);
     let current = TerminalPolicy::capture(
         &environment,
-        &turn,
         TerminalSandboxSource::Native,
         /*additional_permissions*/ None,
     );
@@ -148,7 +146,6 @@ async fn captured_network_changes_require_review() -> anyhow::Result<()> {
     ));
     let current = TerminalPolicy::capture(
         &environment,
-        &turn,
         TerminalSandboxSource::Native,
         /*additional_permissions*/ None,
     );
@@ -192,7 +189,6 @@ async fn internal_grants_do_not_require_review_or_hide_agent_grants() -> anyhow:
     ] {
         let permissions = TerminalPermissions::for_launch(
             &environment,
-            &turn,
             TerminalSandboxSource::Native,
             SandboxPermissions::UseDefault,
             additional_permissions.as_ref(),
@@ -235,7 +231,6 @@ async fn readable_snapshot_does_not_require_stdin_approval() -> anyhow::Result<(
     assert_eq!(grant, None);
     let permissions = TerminalPermissions::for_launch(
         &environment,
-        &turn,
         TerminalSandboxSource::Native,
         SandboxPermissions::UseDefault,
         /*additional_permissions*/ None,
@@ -278,29 +273,20 @@ async fn enabling_windows_sandbox_respects_the_launch_backend(
     );
     let permissions = TerminalPermissions::for_launch(
         &environment,
-        &turn,
         source,
         SandboxPermissions::UseDefault,
         /*additional_permissions*/ None,
         /*internal_permissions*/ None,
     );
-    let current = TerminalPolicy::capture(
-        &environment,
-        &turn,
-        source,
-        /*additional_permissions*/ None,
-    );
+    let current =
+        TerminalPolicy::capture(&environment, source, /*additional_permissions*/ None);
     assert_eq!(
         permissions.review_requirement(&current, environment.permission_profile()),
         Ok(SandboxPermissions::UseDefault)
     );
     environment.config_mut().windows_sandbox_level = WindowsSandboxLevel::RestrictedToken;
-    let current = TerminalPolicy::capture(
-        &environment,
-        &turn,
-        source,
-        /*additional_permissions*/ None,
-    );
+    let current =
+        TerminalPolicy::capture(&environment, source, /*additional_permissions*/ None);
     assert_eq!(
         permissions.review_requirement(&current, environment.permission_profile()),
         Ok(expected)

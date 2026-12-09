@@ -81,10 +81,7 @@ impl PreparedExecCommand {
                     approval_policy: step.settings.approval_policy(),
                     permission_profile: environment.permission_profile().clone(),
                     environment_policy: environment.config().exec_policy.as_ref(),
-                    windows_sandbox_level: windows_sandbox_level_for_legacy_checks(
-                        environment.config().windows_sandbox_type,
-                        environment.config().windows_sandbox_level,
-                    ),
+                    windows_sandbox_level: windows_sandbox_level_for_legacy_checks(),
                     sandbox_permissions: if self.permissions.permissions_preapproved {
                         SandboxPermissions::UseDefault
                     } else {
@@ -121,7 +118,6 @@ impl PreparedExecCommand {
 
 pub(crate) struct ParsedExecCommand<'a> {
     session: &'a Session,
-    step: &'a StepContext,
     environment: &'a TurnEnvironment,
     pub(super) args: ExecCommandArgs,
     pub(super) cwd: PathUri,
@@ -134,14 +130,10 @@ impl<'a> ParsedExecCommand<'a> {
     pub(crate) fn parse(
         arguments: &str,
         session: &'a Session,
-        step: &'a StepContext,
         turn_environment: &'a TurnEnvironment,
     ) -> Result<Self, FunctionCallError> {
         let workdir: ExecCommandWorkdirArgs = parse_arguments(arguments)?;
         let cwd = workdir.resolve_cwd(turn_environment)?;
-        let environment = turn_environment.environment();
-
-        let _ = (environment, step);
         let requires_host_native_cwd = false;
         // `to_abs_path()` alone cannot identify foreign drive paths: `file:///C:/repo` is
         // representable as `/C:/repo` on POSIX. Require the inferred convention to match too.
@@ -178,7 +170,6 @@ impl<'a> ParsedExecCommand<'a> {
             resolve_sandbox_permissions(args.sandbox_permissions, args.justification.as_deref())?;
         Ok(Self {
             session,
-            step,
             environment: turn_environment,
             args,
             cwd,
@@ -189,11 +180,11 @@ impl<'a> ParsedExecCommand<'a> {
 
     pub(crate) fn prepare(
         self,
+        step: &StepContext,
         lifetime: ExecCommandLifetime,
     ) -> Result<PreparedExecCommand, FunctionCallError> {
         let Self {
             session,
-            step,
             environment: turn_environment,
             mut args,
             cwd,

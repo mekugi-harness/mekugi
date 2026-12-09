@@ -35,7 +35,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
 use codex_protocol::protocol::ExecOutputStream;
 use codex_protocol::sandbox::SandboxOverride;
-use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
@@ -362,19 +361,12 @@ pub(crate) async fn capture_sandbox_request(
     )
     .await;
     let duration = start.elapsed();
-    finalize_exec_result(
-        raw_output_result,
-        SandboxType::None,
-        duration,
-        capture_policy,
-    )
+    finalize_exec_result(raw_output_result, duration)
 }
 
 fn finalize_exec_result(
     raw_output_result: std::result::Result<RawExecToolCallOutput, CodexErr>,
-    _sandbox_type: SandboxType,
     duration: Duration,
-    _capture_policy: ExecCapturePolicy,
 ) -> Result<ExecToolCallOutput> {
     match raw_output_result {
         Ok(raw_output) => {

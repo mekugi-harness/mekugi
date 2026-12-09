@@ -276,7 +276,6 @@ impl MessageProcessor {
         let MessageProcessorArgs {
             cloud_skill_provider,
             outgoing,
-            arg0_paths,
             config,
             startup_cwd,
             config_manager,
@@ -292,6 +291,7 @@ impl MessageProcessor {
             code_mode_session_provider,
             remote_control_handle,
             plugin_startup_tasks,
+            ..
         } = args;
         // Startup credential reads must not open a browser before initialize selects the policy.
         let gateway_login_control =
@@ -344,22 +344,19 @@ impl MessageProcessor {
                 startup,
                 session_source,
                 environment_manager,
-                thread_extensions(
-                    config.as_ref(),
-                    ThreadExtensionDependencies {
-                        sample_responses: Arc::clone(&sample_responses),
-                        event_sink: Arc::clone(&extension_event_sink),
-                        auth_manager: auth_manager.clone(),
-                        thread_manager: thread_manager.clone(),
-                        environment_manager: Arc::clone(&environment_manager_for_extensions),
-                        executor_skill_provider: Arc::clone(&executor_skill_provider),
-                        cloud_skill_provider: cloud_skill_provider.clone(),
-                        git_attribution_base_url: config.chatgpt_base_url.clone(),
-                        http_client_factory: config.http_client_factory(),
-                        queue_service: queue_service.clone(),
-                        turn_start_admission: Some(Arc::clone(&turn_start_admission)),
-                    },
-                ),
+                thread_extensions(ThreadExtensionDependencies {
+                    sample_responses: Arc::clone(&sample_responses),
+                    event_sink: Arc::clone(&extension_event_sink),
+                    auth_manager: auth_manager.clone(),
+                    thread_manager: thread_manager.clone(),
+                    environment_manager: Arc::clone(&environment_manager_for_extensions),
+                    executor_skill_provider: Arc::clone(&executor_skill_provider),
+                    cloud_skill_provider: cloud_skill_provider.clone(),
+                    git_attribution_base_url: config.chatgpt_base_url.clone(),
+                    http_client_factory: config.http_client_factory(),
+                    queue_service: queue_service.clone(),
+                    turn_start_admission: Some(Arc::clone(&turn_start_admission)),
+                }),
                 Arc::new(CodexHomeUserInstructionsProvider::new(
                     config.codex_home.clone(),
                 )),
@@ -436,7 +433,6 @@ impl MessageProcessor {
             model_catalog,
         );
         let command_exec_processor = CommandExecRequestProcessor::new(
-            arg0_paths.clone(),
             Arc::clone(&config),
             outgoing.clone(),
             config_manager.clone(),
@@ -482,7 +478,6 @@ impl MessageProcessor {
             auth_manager,
             Arc::clone(&thread_manager),
             outgoing.clone(),
-            arg0_paths,
             Arc::clone(&config),
             config_manager.clone(),
             Arc::clone(&thread_store),
@@ -510,11 +505,9 @@ impl MessageProcessor {
         if let Some(startup_config) = plugin_startup_tasks {
             let reload_config = match startup_config {
                 PluginStartupConfig::Current => {
-                    plugin_config_reload::for_cwd(config_manager.clone(), config.cwd.clone())
+                    plugin_config_reload::for_cwd(config_manager, config.cwd.clone())
                 }
-                PluginStartupConfig::Defaults => {
-                    plugin_config_reload::defaults(config_manager.clone())
-                }
+                PluginStartupConfig::Defaults => plugin_config_reload::defaults(config_manager),
             };
             let on_effective_plugins_changed =
                 plugin_processor.effective_plugins_changed_callback();
@@ -542,11 +535,7 @@ impl MessageProcessor {
             Arc::clone(&environment_manager_for_requests),
             FsWatchManager::new(outgoing.clone()),
         );
-        let windows_sandbox_processor = WindowsSandboxRequestProcessor::new(
-            outgoing.clone(),
-            Arc::clone(&config),
-            config_manager,
-        );
+        let windows_sandbox_processor = WindowsSandboxRequestProcessor::new();
 
         Self {
             turn_admission,
@@ -1156,7 +1145,7 @@ impl MessageProcessor {
                 .map(|response| Some(response.into())),
             ClientRequest::WindowsSandboxReadiness { .. } => {
                 self.windows_sandbox_processor
-                    .windows_sandbox_readiness(&request_id)
+                    .windows_sandbox_readiness()
                     .await
             }
             ClientRequest::ExternalAgentConfigDetect { .. }
@@ -1868,9 +1857,7 @@ impl MessageProcessor {
                 }
             }
             ClientRequest::ThreadInjectItems { params, .. } => {
-                self.turn_processor
-                    .thread_inject_items(&request_id, params)
-                    .await
+                self.turn_processor.thread_inject_items(params).await
             }
             ClientRequest::TurnSteer { params, .. } => {
                 self.turn_processor.turn_steer(&request_id, params).await
@@ -1967,9 +1954,9 @@ impl MessageProcessor {
                     .mcp_server_tool_call(&request_id, params)
                     .await
             }
-            ClientRequest::WindowsSandboxSetupStart { params, .. } => {
+            ClientRequest::WindowsSandboxSetupStart { .. } => {
                 self.windows_sandbox_processor
-                    .windows_sandbox_setup_start(&request_id, params)
+                    .windows_sandbox_setup_start()
                     .await
             }
             ClientRequest::LoginAccount { params, .. } => {

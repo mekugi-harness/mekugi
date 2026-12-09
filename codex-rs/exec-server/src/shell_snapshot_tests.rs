@@ -96,22 +96,12 @@ async fn snapshot_failure_retries_are_bounded_and_single_flight(
                 "printf x >> \"$HOME/captures\"\nprofile_helper() { printf recovered; }\n",
             )?;
         }
-        let (mut prepared, _) = prepare_exec_request_with_telemetry(
-            &params,
-            params.env.clone(),
-            /*runtime_paths*/ None,
-            &ProcessTelemetry::default(),
-        )
-        .await
-        .expect("prepare capture");
-        let (mut concurrent, _) = prepare_exec_request_with_telemetry(
-            &params,
-            params.env.clone(),
-            /*runtime_paths*/ None,
-            &ProcessTelemetry::default(),
-        )
-        .await
-        .expect("prepare concurrent capture");
+        let (mut prepared, _) = prepare_exec_request_with_telemetry(&params, params.env.clone())
+            .await
+            .expect("prepare capture");
+        let (mut concurrent, _) = prepare_exec_request_with_telemetry(&params, params.env.clone())
+            .await
+            .expect("prepare concurrent capture");
         let prewarming = prewarm_fails_first && attempt == 1;
         let purpose = if prewarming {
             CapturePurpose::Prewarm

@@ -128,7 +128,7 @@ async fn explicit_escalation_prepares_exec_without_managed_network() -> anyhow::
         program: "/bin/echo".into(),
         args: vec!["ok".to_string()],
         cwd: PathUri::from_abs_path(&command_cwd),
-        env: exec_env_for_sandbox_permissions(&env, SandboxPermissions::RequireEscalated),
+        env: env.clone(),
         managed_network: None,
         additional_permissions: None,
     };
@@ -197,7 +197,7 @@ fn explicit_escalation_preserves_user_ca_env() {
         ),
     ]);
 
-    let env = exec_env_for_sandbox_permissions(&env, SandboxPermissions::RequireEscalated);
+    let env = env.clone();
 
     assert_eq!(
         env.get("SSL_CERT_FILE"),
@@ -278,7 +278,7 @@ fn explicit_escalation_keeps_user_proxy_env_without_codex_marker() {
         ("CUSTOM_ENV".to_string(), "kept".to_string()),
     ]);
 
-    let env = exec_env_for_sandbox_permissions(&env, SandboxPermissions::RequireEscalated);
+    let env = env.clone();
 
     assert_eq!(
         env.get("HTTP_PROXY"),

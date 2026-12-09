@@ -160,8 +160,7 @@ impl ExecCommandHandler {
             call_id.clone(),
         );
         let turn_environment = selected_executor(&environments, &step_context.environments)?;
-        let parsed =
-            ParsedExecCommand::parse(&arguments, &session, &step_context, turn_environment)?;
+        let parsed = ParsedExecCommand::parse(&arguments, &session, turn_environment)?;
         maybe_emit_implicit_skill_invocation(
             &session,
             &step_context,
@@ -171,7 +170,7 @@ impl ExecCommandHandler {
             &turn_environment.selection.environment_id,
         )
         .await;
-        let prepared = parsed.prepare(self.lifetime)?;
+        let prepared = parsed.prepare(&step_context, self.lifetime)?;
         let max_output_tokens = prepared.max_output_tokens;
         let fs = prepared.turn_environment.environment().get_filesystem();
         crate::tools::lifecycle::notify_command_start(

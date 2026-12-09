@@ -528,7 +528,6 @@ impl McpConnectionSet {
                 &client_mcp_extensions,
                 &server_name,
                 registration,
-                &config.client.chatgpt_base_url,
             );
             let is_host_owned_codex_apps = registration.is_some_and(|server| {
                 server
@@ -1534,7 +1533,7 @@ impl McpConnectionSet {
             .call_tool(
                 tool.to_string(),
                 arguments,
-                move |_capabilities| Ok(meta.clone()),
+                move |_| Ok(meta.clone()),
                 effective_timeout,
             )
             .await

@@ -504,15 +504,10 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         .initial_environments
         .primary()
         .expect("primary environment");
-    let prepared = ParsedExecCommand::parse(
-        r#"{"cmd":"echo before"}"#,
-        &session,
-        &context.step_context,
-        environment,
-    )
-    .expect("parse command")
-    .prepare(ExecCommandLifetime::Interactive)
-    .expect("prepare command");
+    let prepared = ParsedExecCommand::parse(r#"{"cmd":"echo before"}"#, &session, environment)
+        .expect("parse command")
+        .prepare(ExecCommandLifetime::Interactive)
+        .expect("prepare command");
     let request = ExecCommandRequest {
         prepared,
         process_id: 123,
@@ -638,7 +633,6 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         crate::unified_exec::process_tests::remote_process(
             codex_exec_server::WriteStatus::Accepted,
             /*terminate_error*/ None,
-            codex_protocol::sandbox::SandboxType::None,
         )
         .await,
     );
@@ -650,7 +644,6 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         crate::unified_exec::process_tests::remote_process(
             codex_exec_server::WriteStatus::Accepted,
             /*terminate_error*/ None,
-            codex_protocol::sandbox::SandboxType::None,
         )
         .await,
     );
@@ -671,7 +664,6 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                 } else {
                     Arc::clone(&live_process)
                 },
-                plugin_metrics_sidecar: None,
                 call_id: format!("call-{process_id}"),
                 turn_id: turn.sub_id.clone(),
                 process_id,
@@ -684,7 +676,6 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                     turn.initial_environments
                         .primary()
                         .expect("turn environment"),
-                    &turn,
                     super::super::TerminalSandboxSource::Native,
                     crate::sandboxing::SandboxPermissions::UseDefault,
                     /*additional_permissions*/ None,

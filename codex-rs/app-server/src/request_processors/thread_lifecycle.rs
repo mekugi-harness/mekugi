@@ -1401,7 +1401,6 @@ async fn handle_pending_thread_resume_request(
         active_permission_profile,
         workspace_roots,
         reasoning_effort,
-        originator,
         ..
     } = config_snapshot;
     let instruction_sources = pending.instruction_sources;
@@ -1437,9 +1436,7 @@ async fn handle_pending_thread_resume_request(
     let stopped = thread_state_manager
         .begin_resume_replay(conversation_id, connection_id)
         .await;
-    outgoing
-        .send_response_with_thread_originator(request_id, response, originator)
-        .await;
+    outgoing.send_response(request_id, response).await;
     // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
     // replay usage using attribution captured before the listener was attached.
     if let Some(token_usage_turn_id) = token_usage_turn_id {

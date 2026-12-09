@@ -1676,7 +1676,7 @@ fn effective_remote_plugin_apps_and_mcp_servers(
     let mut app_declarations = release
         .app_manifest
         .as_ref()
-        .map(plugin_app_declarations_from_value)
+        .map(|_| plugin_app_declarations_from_value())
         .unwrap_or_else(|| app_declarations_from_remote_app_ids(&release.app_ids));
     let mut mcp_servers = release
         .mcp_servers
@@ -1804,7 +1804,7 @@ pub async fn resolve_remote_plugin_uninstall_target(
         .release
         .app_manifest
         .as_ref()
-        .map(plugin_app_declarations_from_value)
+        .map(|_| plugin_app_declarations_from_value())
         .unwrap_or_else(|| app_declarations_from_remote_app_ids(&plugin.release.app_ids));
     let mut mcp_server_names = plugin
         .release

@@ -11,7 +11,6 @@ use crate::exec_env::CODEX_TOOL_CALL_ID_ENV_VAR;
 use crate::exec_env::CODEX_VERSION_ENV_VAR;
 use crate::exec_env::MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR;
 use crate::exec_env::SESSION_TMP_ENV_VAR;
-use crate::sandboxing::SandboxPermissions;
 use crate::shell::Shell;
 use crate::shell::ShellType;
 use codex_core_plugins::PLUGIN_METRICS_OUTPUT_ENV_VAR;
@@ -28,13 +27,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 pub(crate) mod unified_exec;
-
-pub(crate) fn exec_env_for_sandbox_permissions(
-    env: &HashMap<String, String>,
-    _sandbox_permissions: SandboxPermissions,
-) -> HashMap<String, String> {
-    env.clone()
-}
 
 /// Prepends `path_entry` to `PATH`, removing duplicate and empty existing
 /// entries.

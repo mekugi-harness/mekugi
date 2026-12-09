@@ -441,11 +441,10 @@ async fn exec_command_reuses_foreign_windows_grant() {
     let prepared = preparation::ParsedExecCommand::parse(
         &arguments,
         &session,
-        &step_context,
         step_context.environments.primary().unwrap(),
     )
     .unwrap()
-    .prepare(preparation::ExecCommandLifetime::Interactive)
+    .prepare(&step_context, preparation::ExecCommandLifetime::Interactive)
     .unwrap();
     assert!(prepared.permissions.permissions_preapproved);
 }

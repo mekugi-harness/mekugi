@@ -39,7 +39,6 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
-use codex_core_plugins::PluginMetricsSidecar;
 
 mod async_watcher;
 mod command_sessions;
@@ -189,7 +188,6 @@ impl Default for UnifiedExecProcessManager {
 
 struct ProcessEntry {
     process: Arc<UnifiedExecProcess>,
-    plugin_metrics_sidecar: Option<SharedPluginMetricsSidecar>,
     call_id: String,
     turn_id: String,
     process_id: i32,
@@ -202,18 +200,6 @@ struct ProcessEntry {
     session: Weak<Session>,
     last_used: tokio::time::Instant,
 }
-
-type SharedPluginMetricsSidecar = Arc<std::sync::Mutex<Option<PluginMetricsSidecar>>>;
-
-fn take_plugin_metrics_sidecar(
-    sidecar: &SharedPluginMetricsSidecar,
-) -> Option<PluginMetricsSidecar> {
-    sidecar
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take()
-}
-
 pub(crate) fn clamp_yield_time(yield_time_ms: u64) -> u64 {
     let yield_time_ms = if cfg!(windows) {
         yield_time_ms.max(WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS)

@@ -82,7 +82,6 @@ impl ShellSnapshot {
         environment: Arc<Environment>,
         cwd: PathUri,
         shell: Option<Shell>,
-        allow_login_shell: bool,
         shell_environment_policy: ShellEnvironmentPolicy,
         sandbox: Option<ShellSnapshotSandbox>,
     ) -> Option<Arc<ShellSnapshotFile>> {
@@ -96,22 +95,13 @@ impl ShellSnapshot {
         // conversion to the spawned shell process.
         let cwd = cwd.to_abs_path().ok()?;
         drop(self);
-        Self::build_for_cwd(
-            config,
-            cwd,
-            shell,
-            allow_login_shell,
-            shell_environment_policy,
-            sandbox,
-        )
-        .await
+        Self::build_for_cwd(config, cwd, shell, shell_environment_policy, sandbox).await
     }
 
     async fn build_for_cwd(
         config: Arc<ShellSnapshotConfig>,
         cwd: AbsolutePathBuf,
         shell: Shell,
-        _allow_login_shell: bool,
         shell_environment_policy: ShellEnvironmentPolicy,
         sandbox: Option<ShellSnapshotSandbox>,
     ) -> Option<Arc<ShellSnapshotFile>> {

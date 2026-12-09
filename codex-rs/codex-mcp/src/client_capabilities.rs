@@ -15,7 +15,6 @@ pub(crate) fn server_mcp_extensions(
     extensions: &ClientMcpExtensions,
     server_name: &str,
     server: Option<&crate::catalog::ResolvedMcpServer>,
-    _chatgpt_base_url: &str,
 ) -> ClientMcpExtensions {
     let plugin_service = server.is_some_and(|server| {
         server

@@ -95,7 +95,6 @@ impl RequestPluginInstallHandler {
             ..
         } = invocation;
         let turn = Arc::clone(&step_context.turn);
-        let mcp = &step_context.mcp;
 
         let arguments = match payload {
             ToolPayload::Function { arguments } => arguments,
@@ -237,7 +236,6 @@ impl RequestPluginInstallHandler {
             .is_some_and(|response| response.action == ElicitationAction::Accept);
 
         let completed = if user_confirmed {
-            let _ = mcp;
             verify_request_plugin_install_completed(&session, &turn, &tool, install_auth).await
         } else {
             false

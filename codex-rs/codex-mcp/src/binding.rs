@@ -515,7 +515,7 @@ impl PreparedMcpCall {
                         .call_tool(
                             tool_name.clone(),
                             arguments,
-                            |_capabilities| {
+                            |_| {
                                 admit()?;
                                 Ok(meta.clone())
                             },

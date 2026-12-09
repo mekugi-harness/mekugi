@@ -952,11 +952,7 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
         }
     }
 
-    impl Sandboxable for DeniedOnceRuntime {
-        fn sandbox_preference(&self) -> crate::tools::sandboxing::SandboxablePreference {
-            crate::tools::sandboxing::SandboxablePreference::Auto
-        }
-    }
+    impl Sandboxable for DeniedOnceRuntime {}
 
     impl ToolRuntime<TurnEnvironment, String> for DeniedOnceRuntime {
         fn turn_environment<'a>(&self, request: &'a TurnEnvironment) -> &'a TurnEnvironment {

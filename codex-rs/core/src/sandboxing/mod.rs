@@ -12,7 +12,6 @@ use crate::exec::StdoutStream;
 use crate::exec::capture_sandbox_request;
 use crate::spawn::CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR;
 use codex_file_system::FileSystemSandboxContext;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::PermissionProfile;
@@ -129,9 +128,6 @@ impl ExecRequest {
         env: HashMap<String, String>,
         expiration: ExecExpiration,
         capture_policy: ExecCapturePolicy,
-        _sandbox: SandboxType,
-        _windows_sandbox_workspace_roots: Vec<AbsolutePathBuf>,
-        _windows_sandbox_level: WindowsSandboxLevel,
         permission_profile: PermissionProfile,
         arg0: Option<String>,
     ) -> Self {

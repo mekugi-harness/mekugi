@@ -175,10 +175,7 @@ impl GuardianReviewSessionReuseKey {
         Self {
             root_review_version: None,
             parent_reset_version: 0,
-            parent_history_version: match ReviewContextPolicy::for_context(
-                context_mode,
-                &spawn_config.features,
-            ) {
+            parent_history_version: match ReviewContextPolicy::for_context(context_mode) {
                 ReviewContextPolicy::Legacy | ReviewContextPolicy::Independent => 0,
                 ReviewContextPolicy::LegacyWithCheckpointReuse
                 | ReviewContextPolicy::ThreadOwned => parent_history_version,
@@ -489,10 +486,9 @@ async fn run_review_on_session(
         params.external_cancel.as_ref(),
         Box::pin(async {
             let parent_history = params.parent_history.conversation_history_snapshot();
-            let policy = ReviewContextPolicy::for_context(
-                GuardianContextMode::from_history(parent_history.as_ref()),
-                &params.spawn_config.features,
-            );
+            let policy = ReviewContextPolicy::for_context(GuardianContextMode::from_history(
+                parent_history.as_ref(),
+            ));
             let loaded_parent_checkpoint = policy
                 .parent_compaction(params.parent_history.annotated_items())?
                 .as_ref()

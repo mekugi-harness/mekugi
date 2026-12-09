@@ -57,7 +57,6 @@ use codex_utils_plugins::migrated_command_skills_root;
 use futures::StreamExt;
 use futures::stream;
 use serde::Deserialize;
-use serde_json::Value as JsonValue;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
@@ -72,7 +71,6 @@ mod agent_plugin_mcp_overlay;
 const DEFAULT_SKILLS_DIR_NAME: &str = "skills";
 const DEFAULT_HOOKS_CONFIG_FILE: &str = "hooks/hooks.json";
 const DEFAULT_MCP_CONFIG_FILE: &str = ".mcp.json";
-const DEFAULT_APP_CONFIG_FILE: &str = ".app.json";
 const CONFIG_TOML_FILE: &str = "config.toml";
 const CURATED_PLUGIN_CACHE_VERSION_SHA_PREFIX_LEN: usize = 8;
 const MAX_CONCURRENT_PLUGIN_LOADS: usize = 8;
@@ -931,8 +929,7 @@ async fn load_plugin(
             )
             .await;
             if plugin_supports_apps(loaded_manifest.format, &loaded_plugin_id) {
-                loaded_plugin.apps =
-                    load_plugin_apps_from_manifest(plugin_root.as_path(), manifest_paths).await;
+                loaded_plugin.apps = load_plugin_apps_from_manifest().await;
             }
         }
         PluginLoadScope::HooksOnly => {}
@@ -1124,47 +1121,17 @@ pub async fn load_plugin_apps(plugin_root: &Path, plugin_id: &PluginId) -> Vec<A
         if !plugin_supports_apps(loaded_manifest.format, plugin_id) {
             return Vec::new();
         }
-        return load_plugin_apps_from_manifest(plugin_root, &loaded_manifest.manifest.paths).await;
+        return load_plugin_apps_from_manifest().await;
     }
-    load_apps_from_paths(plugin_root, default_app_config_paths(plugin_root)).await
-}
-
-pub(crate) async fn load_plugin_apps_from_manifest(
-    plugin_root: &Path,
-    manifest_paths: &PluginManifestPaths,
-) -> Vec<AppDeclaration> {
-    load_apps_from_paths(
-        plugin_root,
-        plugin_app_config_paths(plugin_root, manifest_paths),
-    )
-    .await
-}
-
-pub fn plugin_app_declarations_from_value(_value: &JsonValue) -> Vec<AppDeclaration> {
     Vec::new()
 }
 
-fn plugin_app_config_paths(
-    plugin_root: &Path,
-    manifest_paths: &PluginManifestPaths,
-) -> Vec<AbsolutePathBuf> {
-    if let Some(path) = &manifest_paths.apps {
-        return vec![path.clone()];
-    }
-    default_app_config_paths(plugin_root)
+pub(crate) async fn load_plugin_apps_from_manifest() -> Vec<AppDeclaration> {
+    Vec::new()
 }
 
-fn default_app_config_paths(plugin_root: &Path) -> Vec<AbsolutePathBuf> {
-    let mut paths = Vec::new();
-    let default_path = plugin_root.join(DEFAULT_APP_CONFIG_FILE);
-    if default_path.is_file()
-        && let Ok(default_path) = AbsolutePathBuf::try_from(default_path)
-    {
-        paths.push(default_path);
-    }
-    paths.sort_unstable_by(|left, right| left.as_path().cmp(right.as_path()));
-    paths.dedup_by(|left, right| left.as_path() == right.as_path());
-    paths
+pub fn plugin_app_declarations_from_value() -> Vec<AppDeclaration> {
+    Vec::new()
 }
 
 // Discover plugin-bundled hooks from manifest `hooks` entries when present
@@ -1277,13 +1244,6 @@ fn append_plugin_hook_file(
     });
 }
 
-async fn load_apps_from_paths(
-    _plugin_root: &Path,
-    _app_config_paths: Vec<AbsolutePathBuf>,
-) -> Vec<AppDeclaration> {
-    Vec::new()
-}
-
 pub(crate) async fn plugin_capability_summary_from_root(
     plugin_id: &PluginId,
     plugin_root: &AbsolutePathBuf,
@@ -1332,7 +1292,7 @@ pub(crate) async fn plugin_capability_summary_from_root(
     mcp_server_names.dedup();
 
     let app_declarations = if plugin_supports_apps(manifest_format, plugin_id) {
-        load_plugin_apps_from_manifest(plugin_root.as_path(), manifest_paths).await
+        load_plugin_apps_from_manifest().await
     } else {
         Vec::new()
     };

@@ -2,7 +2,6 @@
 //! Labels never inspect the filesystem and must not be used for authorization.
 
 use crate::responses_metadata::CodexResponsesMetadata;
-use codex_file_system::WindowsSandboxSelection;
 use codex_protocol::models::PermissionProfile;
 use std::path::Path;
 
@@ -15,12 +14,7 @@ pub(crate) struct SandboxTags {
 }
 
 impl SandboxTags {
-    pub(crate) fn new(
-        profile: &PermissionProfile,
-        cwd: &Path,
-        _windows_sandbox_selection: WindowsSandboxSelection,
-        _enforce_managed_network: bool,
-    ) -> Self {
+    pub(crate) fn new(profile: &PermissionProfile, cwd: &Path) -> Self {
         Self {
             sandbox: permission_profile_sandbox_tag(profile),
             policy: permission_profile_policy_tag(profile, cwd),

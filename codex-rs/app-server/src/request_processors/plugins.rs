@@ -1689,7 +1689,6 @@ impl PluginRequestProcessor {
                     self.track_plugin_install_failed_for_remote_plugin(
                         &remote_plugin_id,
                         marketplace,
-                        err.plugin_id.as_ref(),
                         error_type,
                         sub_error_type,
                         err.to_string(),
@@ -1756,7 +1755,6 @@ impl PluginRequestProcessor {
         &self,
         remote_plugin_id: &str,
         marketplace_name: &str,
-        plugin_id: Option<&PluginId>,
         error_type: &'static str,
         sub_error_type: Option<String>,
         error_message: String,
@@ -1769,7 +1767,6 @@ impl PluginRequestProcessor {
             error = %error_message,
             "remote plugin install failed"
         );
-        let _ = plugin_id;
     }
 
     async fn start_plugin_mcp_oauth_logins(

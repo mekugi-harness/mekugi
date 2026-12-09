@@ -78,14 +78,6 @@ fn test_exec_request(
         env,
         ExecExpiration::DefaultTimeout,
         ExecCapturePolicy::ShellTool,
-        SandboxType::None,
-        turn.config
-            .effective_workspace_roots()
-            .iter()
-            .map(PathUri::to_abs_path)
-            .collect::<std::io::Result<Vec<_>>>()
-            .expect("test workspace roots are host-native"),
-        turn.windows_sandbox_level,
         permission_profile,
         arg0,
     )
@@ -137,7 +129,6 @@ async fn exec_command_with_tty(
     if process_started_alive {
         let entry = ProcessEntry {
             process: Arc::clone(&process),
-            plugin_metrics_sidecar: None,
             call_id: context.call_id.clone(),
             turn_id: turn.sub_id.clone(),
             process_id,
@@ -150,7 +141,6 @@ async fn exec_command_with_tty(
                 turn.initial_environments
                     .primary()
                     .expect("turn environment"),
-                turn,
                 TerminalSandboxSource::Native,
                 SandboxPermissions::UseDefault,
                 /*additional_permissions*/ None,
@@ -693,7 +683,6 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
         process_id,
         ProcessEntry {
             process,
-            plugin_metrics_sidecar: None,
             call_id: "call".to_string(),
             turn_id: turn.sub_id.clone(),
             process_id,
@@ -706,7 +695,6 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
                 turn.initial_environments
                     .primary()
                     .expect("turn environment"),
-                &turn,
                 TerminalSandboxSource::Native,
                 SandboxPermissions::UseDefault,
                 /*additional_permissions*/ None,
@@ -788,7 +776,6 @@ async fn terminating_during_stdin_poll_returns_exited_response(
         process_id,
         ProcessEntry {
             process: Arc::clone(&process),
-            plugin_metrics_sidecar: None,
             call_id: "call".to_string(),
             turn_id: turn.sub_id.clone(),
             process_id,
@@ -801,7 +788,6 @@ async fn terminating_during_stdin_poll_returns_exited_response(
                 turn.initial_environments
                     .primary()
                     .expect("turn environment"),
-                &turn,
                 TerminalSandboxSource::Native,
                 SandboxPermissions::UseDefault,
                 /*additional_permissions*/ None,
@@ -845,7 +831,6 @@ async fn terminating_during_stdin_poll_returns_exited_response(
         let replacement = super::process_tests::remote_process(
             WriteStatus::Accepted,
             /*terminate_error*/ None,
-            SandboxType::None,
         )
         .await;
         let mut store = manager.process_store.lock().await;
@@ -1036,7 +1021,6 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
             turn.initial_environments
                 .primary()
                 .expect("turn environment"),
-            &turn,
             TerminalSandboxSource::Native,
             SandboxPermissions::RequireEscalated,
             /*additional_permissions*/ None,
@@ -1113,7 +1097,6 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
                     let replacement = super::process_tests::remote_process(
                         WriteStatus::Accepted,
                         /*terminate_error*/ None,
-                        SandboxType::None,
                     )
                     .await;
                     let mut store = manager.process_store.lock().await;

@@ -221,7 +221,6 @@ pub use token_budget_startup::TokenBudgetStartupConfig;
 pub use windows_sandbox_config::PreparedWindowsSandboxConfig;
 use windows_sandbox_config::config_allows_mxc;
 pub use windows_sandbox_config::prepare_windows_sandbox_config;
-use windows_sandbox_config::resolve_windows_sandbox_type;
 pub use windows_sandbox_config::windows_mxc_allowed_by_config;
 
 const DEFAULT_IGNORE_LARGE_UNTRACKED_DIRS: i64 = 200;
@@ -3658,7 +3657,7 @@ impl Config {
         let PreparedWindowsSandboxConfig {
             mode: windows_sandbox_mode,
             sandbox_type: windows_sandbox_type,
-            level: windows_sandbox_level,
+            ..
         } = prepare_windows_sandbox_config(
             resolve_windows_sandbox_mode(&cfg),
             WindowsSandboxLevel::Disabled,
@@ -3798,12 +3797,7 @@ impl Config {
                 &cfg,
             )?
             && false;
-        let local_windows_sandbox_type =
-            resolve_windows_sandbox_type(windows_sandbox_type, prefer_mxc);
-        let legacy_windows_sandbox_level = windows_sandbox_level_for_legacy_checks(
-            local_windows_sandbox_type,
-            windows_sandbox_level,
-        );
+        let legacy_windows_sandbox_level = windows_sandbox_level_for_legacy_checks();
         let explicit_permission_profile_mode = effective_permission_selection
             .persisted_profile_id_was_provided
             || default_permissions_override.is_some()

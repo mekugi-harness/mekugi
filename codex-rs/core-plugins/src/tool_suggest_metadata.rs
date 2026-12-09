@@ -258,7 +258,7 @@ async fn load_plugin_metadata(
     mcp_server_names.sort_unstable();
     mcp_server_names.dedup();
     let app_declarations = if plugin_supports_apps(loaded_manifest.format, &plugin_id) {
-        load_plugin_apps_from_manifest(plugin_root.as_path(), &manifest.paths).await
+        load_plugin_apps_from_manifest().await
     } else {
         Vec::new()
     };

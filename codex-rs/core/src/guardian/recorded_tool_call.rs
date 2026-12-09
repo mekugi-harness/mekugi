@@ -143,14 +143,14 @@ pub(crate) async fn review_tool_call(
                         args.environment_id.as_deref(),
                     )
                     .map_err(tool_error)?;
-                    let parsed = ParsedExecCommand::parse(arguments, session, step, environment)
+                    let parsed = ParsedExecCommand::parse(arguments, session, environment)
                         .map_err(tool_error)?;
                     let lifetime = if step.turn.config.features.enabled(Feature::UnifiedExec) {
                         ExecCommandLifetime::Interactive
                     } else {
                         ExecCommandLifetime::OneShot
                     };
-                    let prepared = parsed.prepare(lifetime).map_err(tool_error)?;
+                    let prepared = parsed.prepare(step, lifetime).map_err(tool_error)?;
                     let requirement = prepared.approval_requirement(session, step).await;
                     let action = prepared.approval_action(&invocation.call_id, &requirement);
                     (Some(requirement), action)

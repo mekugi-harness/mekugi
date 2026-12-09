@@ -41,7 +41,6 @@ pub(crate) struct ThreadExtensionDependencies {
 }
 
 pub(crate) fn thread_extensions(
-    _config: &Config,
     dependencies: ThreadExtensionDependencies,
 ) -> Arc<ExtensionRegistry<Config>> {
     let ThreadExtensionDependencies {

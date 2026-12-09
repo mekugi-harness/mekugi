@@ -151,13 +151,7 @@ pub(crate) async fn execute_user_shell_command(
         return;
     };
     let shell_snapshot = turn_environment
-        .shell_snapshot(
-            &cwd,
-            &display_command,
-            environment_shell,
-            &turn_context.config,
-            /*sandbox*/ None,
-        )
+        .shell_snapshot(&cwd, &display_command, &turn_context.config)
         .await;
     let shell_snapshot_location = shell_snapshot.as_ref().map(|snapshot| snapshot.path());
     let shell_environment_policy = turn_environment.shell_environment_policy();
@@ -204,9 +198,6 @@ pub(crate) async fn execute_user_shell_command(
         exec_env_map,
         timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
         ExecCapturePolicy::ShellTool,
-        SandboxType::None,
-        Vec::new(),
-        turn_context.windows_sandbox_level,
         permission_profile,
         /*arg0*/ None,
     );

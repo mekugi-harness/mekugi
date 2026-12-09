@@ -491,9 +491,8 @@ async fn guardian_review_session_config_change_invalidates_cached_session() {
 #[tokio::test]
 async fn encrypted_parent_compaction_requires_original_item_id(mode: GuardianContextMode) {
     let (session, _) = crate::session::tests::make_session_and_context().await;
-    let features = session.get_config().await.features.clone();
 
-    let policy = ReviewContextPolicy::for_context(mode, &features);
+    let policy = ReviewContextPolicy::for_context(mode);
     let item = ResponseItem::Compaction {
         id: Some(codex_protocol::ResponseItemId::from_server(
             "cmp_guardian_parent_summary".to_string(),

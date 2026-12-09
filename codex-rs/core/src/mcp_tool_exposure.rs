@@ -18,7 +18,6 @@ use tracing::warn;
 const MAX_AGENT_PLUGIN_MCP_SPEC_BYTES: usize = 8_000;
 const MAX_AGENT_PLUGIN_MCP_TOTAL_BYTES: usize = 64_000;
 
-use crate::config::Config;
 use crate::tools::handlers::McpHandler;
 use crate::tools::handlers::McpHandlerDefinition;
 use crate::tools::registry::ToolRegistry;
@@ -102,8 +101,6 @@ impl McpHandlerCache {
     pub(crate) fn append_mcp_tools(
         &self,
         binding: &Arc<McpBinding>,
-        config: &Config,
-        apps_enabled: bool,
         mcp_server_catalog: &codex_mcp::ResolvedMcpCatalog,
         search_tool_enabled: bool,
         shared_definitions: &SharedMcpDefinitions,
@@ -115,8 +112,6 @@ impl McpHandlerCache {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         append_mcp_tools(
             binding.tools(),
-            config,
-            apps_enabled,
             mcp_server_catalog,
             search_tool_enabled,
             &mut handlers,
@@ -130,8 +125,6 @@ impl McpHandlerCache {
 #[allow(clippy::too_many_arguments)]
 fn append_mcp_tools(
     all_mcp_tools: &[McpToolInfo],
-    config: &Config,
-    apps_enabled: bool,
     mcp_server_catalog: &codex_mcp::ResolvedMcpCatalog,
     search_tool_enabled: bool,
     handlers: &mut HashMap<ToolName, Arc<McpHandler>>,
@@ -146,7 +139,6 @@ fn append_mcp_tools(
 
     // Keep regular MCP tools first; Apps tools also require connector and policy checks.
     let non_app_tools = filter_non_codex_apps_mcp_tools_only(all_mcp_tools);
-    let _ = (config, apps_enabled);
     let exposure = if search_tool_enabled {
         ToolExposure::Deferred
     } else {

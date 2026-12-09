@@ -8,7 +8,6 @@ use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::exec_policy::AllowPrefixRules;
 use crate::shell_snapshot::ShellSnapshot;
 use crate::shell_snapshot::ShellSnapshotFile;
-use crate::shell_snapshot::ShellSnapshotSandbox;
 use crate::skills::HostSkillDiscovery;
 use crate::tools::policy_transforms::effective_permission_profile;
 use crate::tools::policy_transforms::merge_permission_profiles;
@@ -145,9 +144,7 @@ impl TurnEnvironment {
         &self,
         cwd: &AbsolutePathBuf,
         command: &[String],
-        _shell: &shell::Shell,
         config: &Config,
-        _sandbox: Option<ShellSnapshotSandbox>,
     ) -> Option<Arc<ShellSnapshotFile>> {
         let cwd_matches_selection = self.selection.cwd == PathUri::from_abs_path(cwd);
         if !config.features.enabled(Feature::ShellSnapshot)
@@ -947,16 +944,6 @@ impl Session {
             per_turn_config.permissions.approval_policy.value(),
             per_turn_config.approvals_reviewer,
         );
-        let windows_sandbox_selection = environments
-            .primary()
-            .map(TurnEnvironment::windows_sandbox_selection_for_turn_metadata)
-            .unwrap_or_else(|| {
-                configured_windows_sandbox_selection(
-                    session_configuration.windows_sandbox_type,
-                    session_configuration.windows_sandbox_level,
-                    &PathUri::from_abs_path(&cwd),
-                )
-            });
         let per_turn_config = Arc::new(per_turn_config);
         let turn_metadata_state = Arc::new(TurnMetadataState::new(
             session_id.to_string(),
@@ -968,8 +955,6 @@ impl Session {
             sub_id.clone(),
             cwd.clone(),
             &permission_profile,
-            windows_sandbox_selection,
-            false,
             auto_review_enabled,
             model_info,
         ));

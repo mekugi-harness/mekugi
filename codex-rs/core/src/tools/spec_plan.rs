@@ -107,7 +107,6 @@ pub(crate) fn build_tool_router(
     model_info: &ModelInfo,
     environments: &TurnEnvironmentSnapshot,
     mcp: &Arc<codex_mcp::McpBinding>,
-    apps_enabled: bool,
     step_store: &ExtensionData,
     tool_suggest_candidates: Option<&crate::tools::router::ToolSuggestCandidates>,
     dynamic_tools: &[DynamicToolSpec],
@@ -134,8 +133,6 @@ pub(crate) fn build_tool_router(
 
     let registered_mcp_tools = session.services.mcp_handler_cache.append_mcp_tools(
         mcp,
-        &turn_context.config,
-        apps_enabled,
         &mcp.config().mcp_server_catalog,
         model_info.supports_search_tool,
         session.services.mcp_manager.shared_definitions(),

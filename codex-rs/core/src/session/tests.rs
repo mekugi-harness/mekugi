@@ -611,7 +611,7 @@ fn skill_message(text: &str) -> ResponseItem {
 async fn regular_turn_emits_turn_started_with_trace_id_without_waiting_for_startup_prewarm() {
     // Prepare filesystem-backed fixtures before replacing the ambient subscriber.
     let (sess, _initial_turn, rx) = make_session_and_context_with_rx().await;
-    let _trace_test_context = install_test_tracing("codex-core-tests");
+    let _trace_test_context = install_test_tracing();
     let request_parent = W3cTraceContext {
         traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
         tracestate: Some("vendor=value".into()),
@@ -1180,11 +1180,7 @@ async fn danger_full_access_tool_attempts_do_not_enforce_managed_network() -> an
         }
     }
 
-    impl crate::tools::sandboxing::Sandboxable for ProbeToolRuntime {
-        fn sandbox_preference(&self) -> crate::tools::sandboxing::SandboxablePreference {
-            crate::tools::sandboxing::SandboxablePreference::Auto
-        }
-    }
+    impl crate::tools::sandboxing::Sandboxable for ProbeToolRuntime {}
 
     impl crate::tools::sandboxing::ToolRuntime<TurnEnvironment, ()> for ProbeToolRuntime {
         fn turn_environment<'a>(&self, req: &'a TurnEnvironment) -> &'a TurnEnvironment {
@@ -7385,7 +7381,7 @@ async fn submit_with_trace_captures_current_span_trace_context() {
         session_loop_termination: completed_session_loop_termination(),
     };
 
-    let _trace_test_context = install_test_tracing("codex-core-tests");
+    let _trace_test_context = install_test_tracing();
 
     let request_parent = W3cTraceContext {
         traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
@@ -7423,7 +7419,7 @@ async fn submit_with_trace_captures_current_span_trace_context() {
 async fn new_default_turn_captures_current_span_trace_id() {
     let (session, _turn_context) = make_session_and_context().await;
 
-    let _trace_test_context = install_test_tracing("codex-core-tests");
+    let _trace_test_context = install_test_tracing();
 
     let request_parent = W3cTraceContext {
         traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
@@ -7457,7 +7453,7 @@ async fn new_default_turn_captures_current_span_trace_id() {
 
 #[test]
 fn submission_dispatch_span_prefers_submission_trace_context() {
-    let _trace_test_context = install_test_tracing("codex-core-tests");
+    let _trace_test_context = install_test_tracing();
 
     let ambient_parent = W3cTraceContext {
         traceparent: Some("00-00000000000000000000000000000033-0000000000000044-01".into()),
@@ -7495,7 +7491,7 @@ fn submission_dispatch_span_prefers_submission_trace_context() {
 
 #[test]
 fn submission_dispatch_span_uses_debug_for_realtime_audio() {
-    let _trace_test_context = install_test_tracing("codex-core-tests");
+    let _trace_test_context = install_test_tracing();
 
     let dispatch_span = submission_dispatch_span(&Submission {
         turn_extension_init: None,
@@ -7852,7 +7848,7 @@ async fn spawn_task_turn_span_inherits_dispatch_trace_context() {
 
     // Keep fixture creation and cleanup under the ambient subscriber.
     let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let _trace_test_context = install_test_tracing("codex-core-tests");
+    let _trace_test_context = install_test_tracing();
 
     let request_parent = W3cTraceContext {
         traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),

@@ -4030,7 +4030,7 @@ async fn code_mode_complete_calls_preserve_large_arguments() -> Result<()> {
         &server,
         "Record an oversized call",
         r#"await tools.test_sync_tool({ barrier: { id: "x".repeat(8192), participants: 1 } }); text("done");"#,
-        |_config| {},
+        |_| {},
     )
     .await?;
 

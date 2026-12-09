@@ -127,12 +127,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {
                     "History requires the parent's hosted Apps connection"
                 );
                 let arguments = serde_json::from_str(call.function_arguments()?)?;
-                let _metadata = mcp_tool_metadata(
-                    prepared.tool_info(),
-                    prepared.plugin_id(),
-                    Some(&arguments),
-                )?;
-                let _ = (raw_name, self.max_output_tokens);
+                mcp_tool_metadata(prepared.tool_info(), prepared.plugin_id(), Some(&arguments))?;
                 anyhow::bail!("MCP tool call blocked by app configuration");
             }
             .await;

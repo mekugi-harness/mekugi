@@ -272,13 +272,7 @@ impl LocalProcess {
                 "shell snapshots are unsupported on this platform".to_string(),
             ));
         }
-        let prepared = prepare_exec_request_with_telemetry(
-            &params,
-            child_env(&params),
-            self.runtime_paths.as_ref(),
-            &telemetry,
-        )
-        .await?;
+        let prepared = prepare_exec_request_with_telemetry(&params, child_env(&params)).await?;
         #[cfg(unix)]
         let mut prepared = prepared;
         #[cfg(unix)]
@@ -721,14 +715,9 @@ impl ExecBackend for LocalProcess {
                 }
                 return Ok(());
             }
-            let mut prepared = prepare_exec_request_with_telemetry(
-                &params,
-                child_env(&params),
-                self.runtime_paths.as_ref(),
-                &ProcessTelemetry::default(),
-            )
-            .await
-            .map_err(map_handler_error)?;
+            let mut prepared = prepare_exec_request_with_telemetry(&params, child_env(&params))
+                .await
+                .map_err(map_handler_error)?;
             self.inner
                 .shell_snapshots
                 .prepare(&params, &mut prepared, CapturePurpose::Prewarm)

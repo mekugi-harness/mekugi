@@ -7,7 +7,6 @@
 use super::ProcessEntry;
 use super::UnifiedExecContext;
 use super::UnifiedExecError;
-use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::tools::policy_transforms::effective_permission_profile;
 use crate::tools::policy_transforms::merge_permission_profiles;
@@ -46,16 +45,13 @@ struct TerminalPolicy {
 impl TerminalPolicy {
     fn capture(
         environment: &TurnEnvironment,
-        _turn: &TurnContext,
         sandbox_source: TerminalSandboxSource,
         additional_permissions: Option<AdditionalPermissionProfile>,
     ) -> Self {
         let mut sandbox = environment.sandbox_context(additional_permissions);
         if matches!(sandbox_source, TerminalSandboxSource::Native)
-            && windows_sandbox_level_for_legacy_checks(
-                environment.config().windows_sandbox_type,
-                environment.config().windows_sandbox_level,
-            ) == codex_protocol::config_types::WindowsSandboxLevel::Disabled
+            && windows_sandbox_level_for_legacy_checks()
+                == codex_protocol::config_types::WindowsSandboxLevel::Disabled
         {
             // The filesystem helper applies executor defaults, but native process
             // launches honor Disabled. Preserve it so later enablement is detected.
@@ -78,7 +74,6 @@ impl TerminalPolicy {
 impl TerminalPermissions {
     pub(crate) fn for_launch(
         environment: &TurnEnvironment,
-        turn: &TurnContext,
         sandbox_source: TerminalSandboxSource,
         launch_permissions: SandboxPermissions,
         additional_permissions: Option<&AdditionalPermissionProfile>,
@@ -87,7 +82,6 @@ impl TerminalPermissions {
         Self {
             policy: TerminalPolicy::capture(
                 environment,
-                turn,
                 sandbox_source,
                 merge_permission_profiles(additional_permissions, internal_permissions),
             ),
@@ -206,7 +200,6 @@ impl ProcessEntry {
         let permissions = &self.permissions;
         let current = TerminalPolicy::capture(
             environment,
-            &context.step_context.turn,
             permissions.sandbox_source,
             merge_permission_profiles(
                 permissions.additional_permissions.as_ref(),

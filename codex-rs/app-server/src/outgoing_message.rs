@@ -1035,19 +1035,7 @@ impl OutgoingMessageSender {
     where
         T: Into<ClientResponsePayload>,
     {
-        self.send_response_as_inner(request_id, response.into(), /*thread_originator*/ None)
-            .await;
-    }
-
-    pub(crate) async fn send_response_with_thread_originator<T>(
-        &self,
-        request_id: ConnectionRequestId,
-        response: T,
-        thread_originator: String,
-    ) where
-        T: Into<ClientResponsePayload>,
-    {
-        self.send_response_as_inner(request_id, response.into(), Some(thread_originator))
+        self.send_response_as_inner(request_id, response.into())
             .await;
     }
 
@@ -1056,15 +1044,13 @@ impl OutgoingMessageSender {
         request_id: ConnectionRequestId,
         response: ClientResponsePayload,
     ) {
-        self.send_response_as_inner(request_id, response, /*thread_originator*/ None)
-            .await;
+        self.send_response_as_inner(request_id, response).await;
     }
 
     async fn send_response_as_inner(
         &self,
         request_id: ConnectionRequestId,
         response: ClientResponsePayload,
-        _thread_originator: Option<String>,
     ) {
         let connection_id = request_id.connection_id;
         let response = Box::new(response);

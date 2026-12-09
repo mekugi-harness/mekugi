@@ -481,7 +481,7 @@ async fn responses_websocket_streams_with_system_proxy_feature() {
 async fn responses_websocket_reuses_connection_with_per_turn_trace_payloads() {
     skip_if_no_network!();
 
-    let _trace_test_context = install_test_tracing("client-websocket-test");
+    let _trace_test_context = install_test_tracing();
 
     let server = start_websocket_server(vec![vec![
         vec![ev_response_created("resp-1"), ev_completed("resp-1")],
@@ -553,7 +553,7 @@ async fn responses_websocket_reuses_connection_with_per_turn_trace_payloads() {
 async fn responses_websocket_preconnect_reuses_connection_without_replacing_turn_trace() {
     skip_if_no_network!();
 
-    let _trace_test_context = install_test_tracing("client-websocket-test");
+    let _trace_test_context = install_test_tracing();
 
     let server = start_websocket_server(vec![vec![vec![
         ev_response_created("resp-1"),

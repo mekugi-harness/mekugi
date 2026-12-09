@@ -45,7 +45,7 @@ impl PreparedGuardianContext {
         }
         let context_mode =
             GuardianContextMode::from_history(history.conversation_history_snapshot().as_ref());
-        let context_policy = ReviewContextPolicy::for_context(context_mode, &config.features);
+        let context_policy = ReviewContextPolicy::for_context(context_mode);
         let root_review_version =
             context_policy::root_review_version(context_policy, &parent).await;
         let parent_compaction = context_policy.parent_compaction(history.annotated_items())?;

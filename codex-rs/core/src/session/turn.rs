@@ -102,7 +102,6 @@ use codex_protocol::protocol::SafetyBufferingEvent;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::WarningEvent;
 use codex_protocol::user_input::UserInput;
-use codex_skills::build_skill_name_counts;
 use codex_skills::collect_explicit_skill_mentions;
 use codex_skills_extension::HostSkillPrompts;
 use codex_skills_extension::HostSkillsSnapshot;
@@ -1150,7 +1149,6 @@ async fn required_mcp_servers_for_input(
         .plugins_for_config(&turn_context.config.plugins_config_input())
         .await
         .without_plugins(&turn_context.disabled_plugin_ids);
-    let current_config = sess.services.mcp_runtime.current_config();
     let mentioned_plugins =
         collect_explicit_plugin_mentions(user_input, loaded_plugins.capability_summaries());
     let mut required_servers = mentioned_plugins
@@ -1179,7 +1177,6 @@ async fn required_mcp_servers_for_input(
             .map(str::to_string)
     }));
 
-    let _ = &current_config;
     let connector_slug_counts = HashMap::new();
     let environments = sess.services.turn_environments.snapshot().await;
     let skills_snapshot = sess.host_skills_for_step(turn_context, &environments).await;
@@ -1283,8 +1280,6 @@ async fn build_skills_and_plugins(
     let extension_injection_items =
         build_extension_turn_input_items(sess, step_context, user_input, cancellation_token)
             .await?;
-    let skill_name_counts_lower =
-        build_skill_name_counts(&skills_outcome.skills, &skills_outcome.disabled_paths).1;
     let mentioned_skills =
         collect_explicit_skill_mentions(user_input, skills_outcome, &connector_slug_counts);
     maybe_prompt_and_install_mcp_dependencies(
@@ -1324,7 +1319,6 @@ async fn build_skills_and_plugins(
         sess.send_event(turn_context, EventMsg::Warning(WarningEvent { message }))
             .await;
     }
-    let _ = &skill_name_counts_lower;
     let plugin_items = build_plugin_injections(
         mentioned_plugins,
         mcp_tools,
@@ -1925,7 +1919,6 @@ pub(super) async fn built_tools(
         model_info,
         environments,
         mcp,
-        apps_enabled,
         step_store,
         tool_suggest_candidates.as_ref(),
         dynamic_tools,

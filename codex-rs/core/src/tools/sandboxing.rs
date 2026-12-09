@@ -34,14 +34,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SandboxablePreference {
-    Auto,
-    Require,
-    Forbid,
-}
-
 #[derive(Clone, Default, Debug)]
 pub(crate) struct ApprovalStore {
     // Store serialized keys for generic caching across requests.
@@ -311,8 +303,6 @@ pub(crate) trait Approvable<Req> {
 }
 
 pub(crate) trait Sandboxable {
-    #[allow(dead_code)]
-    fn sandbox_preference(&self) -> SandboxablePreference;
     fn escalate_on_failure(&self) -> bool {
         true
     }

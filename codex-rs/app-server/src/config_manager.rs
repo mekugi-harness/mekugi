@@ -14,7 +14,6 @@ use codex_core::config::ConfigOverrides;
 use codex_core::config::McpLaunchCwds;
 use codex_exec_server::LOCAL_FS;
 use codex_features::feature_for_key;
-use codex_login::AuthManager;
 use codex_login::default_client::set_default_client_residency_requirement;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
@@ -324,11 +323,7 @@ impl ConfigManager {
         Ok(())
     }
 
-    pub(crate) async fn update_managed_config_loader(
-        &self,
-        _auth_manager: Arc<AuthManager>,
-        _config: &Config,
-    ) {
+    pub(crate) async fn update_managed_config_loader(&self) {
         // Keep config-server settings and their refresh worker when only
         // ChatGPT/API-key credentials change.
         if self
@@ -554,11 +549,7 @@ impl ConfigManager {
         cwd: Option<PathBuf>,
     ) -> std::io::Result<CloudStartupConfig> {
         let bootstrap = self.load_startup_config(cwd.clone()).await?.config;
-        let auth =
-            AuthManager::shared_from_config(&bootstrap, /*enable_codex_api_key_env*/ false)
-                .await
-                .map_err(std::io::Error::other)?;
-        self.update_managed_config_loader(auth, &bootstrap).await;
+        self.update_managed_config_loader().await;
         let config = self.load_latest_config(cwd).await;
         Ok(CloudStartupConfig { bootstrap, config })
     }

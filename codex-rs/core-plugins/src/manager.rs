@@ -2956,7 +2956,7 @@ impl PluginsManager {
             .collect();
         let auth_mode = self.auth_mode();
         let mut app_declarations = if plugin_supports_apps(manifest_format, &plugin_id) {
-            load_plugin_apps_from_manifest(source_path.as_path(), &manifest.paths).await
+            load_plugin_apps_from_manifest().await
         } else {
             Vec::new()
         };

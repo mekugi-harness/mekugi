@@ -171,10 +171,9 @@ impl<H: ReviewHost> ReviewRequest<'_, H> {
     }
 
     pub(super) async fn cached_approval(&self) -> ReviewDecision {
-        let (_turn_id, _item_id) = match self.host.validate_action() {
-            Ok(target) => target,
-            Err(decision) => return decision,
-        };
+        if let Err(decision) = self.host.validate_action() {
+            return decision;
+        }
         if self.cancellation.is_cancelled() {
             return ReviewDecision::Abort;
         }

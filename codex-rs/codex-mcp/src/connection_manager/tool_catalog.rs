@@ -784,7 +784,7 @@ impl McpConnectionSet {
                     Ok((client_tools, meta, ()))
                 },
                 validate,
-                |client_tools, _meta, ()| client_tools.to_vec(),
+                |client_tools, _, ()| client_tools.to_vec(),
             )
             .await?
         else {

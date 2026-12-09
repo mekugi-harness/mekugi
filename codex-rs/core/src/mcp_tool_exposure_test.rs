@@ -100,8 +100,6 @@ fn runtimes_by_name_with_catalog(
     let mut registry = ToolRegistry::default();
     append_mcp_tools(
         tools,
-        config,
-        apps_enabled,
         mcp_server_catalog,
         search_tool_enabled,
         &mut handlers,
@@ -257,8 +255,6 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let mut allowed_registry = ToolRegistry::default();
     let allowed = append_mcp_tools(
         &tools,
-        &config,
-        /*apps_enabled*/ true,
         &catalog,
         /*search_tool_enabled*/ false,
         &mut handlers,
@@ -274,8 +270,6 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let mut disabled_registry = ToolRegistry::default();
     let disabled = append_mcp_tools(
         &tools,
-        &config,
-        /*apps_enabled*/ false,
         &catalog,
         /*search_tool_enabled*/ false,
         &mut handlers,
@@ -285,8 +279,6 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let mut restricted_registry = ToolRegistry::default();
     let restricted = append_mcp_tools(
         &tools,
-        &restricted_config,
-        /*apps_enabled*/ true,
         &catalog,
         /*search_tool_enabled*/ false,
         &mut handlers,
@@ -296,8 +288,6 @@ async fn cached_app_handlers_still_obey_current_apps_enablement_and_tool_policy(
     let mut restored_registry = ToolRegistry::default();
     let restored = append_mcp_tools(
         &tools,
-        &config,
-        /*apps_enabled*/ true,
         &catalog,
         /*search_tool_enabled*/ true,
         &mut handlers,
@@ -441,8 +431,6 @@ async fn app_tool_registration_uses_trusted_catalog_metadata_and_preserves_sourc
 
     append_mcp_tools(
         &mcp_tools,
-        &config,
-        /*apps_enabled*/ true,
         &ResolvedMcpCatalog::default(),
         /*search_tool_enabled*/ false,
         &mut handlers,

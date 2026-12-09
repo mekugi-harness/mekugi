@@ -6,18 +6,15 @@ the process manager to spawn PTYs once an ExecRequest is prepared.
 */
 use crate::exec::ExecCapturePolicy;
 use crate::exec::ExecExpiration;
-use crate::plugins::metrics::sidecar_for_command;
 use crate::sandboxing::ExecOptions;
 use crate::sandboxing::ExecServerEnvConfig;
 use crate::sandboxing::SandboxCommand;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
-use crate::shell_snapshot::ShellSnapshotSandbox;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
 use crate::tools::policy_transforms::merge_permission_profiles;
 use crate::tools::runtimes::RuntimePathPrepends;
-use crate::tools::runtimes::exec_env_for_sandbox_permissions;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
 use crate::tools::runtimes::prepare_powershell_command_for_windows_sandbox;
 use crate::tools::sandboxing::Approvable;
@@ -25,17 +22,14 @@ use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::Sandboxable;
-use crate::tools::sandboxing::SandboxablePreference;
 use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::executor_windows_sandbox_selection;
-use crate::tools::sandboxing::sandbox_permissions_preserving_denied_reads;
 use crate::unified_exec::TerminalPermissions;
 use crate::unified_exec::TerminalSandboxSource;
 use crate::unified_exec::UnifiedExecProcess;
 use crate::unified_exec::UnifiedExecProcessManager;
-use codex_core_plugins::PluginMetricsSidecar;
 use codex_features::Feature;
 use codex_file_system::WindowsSandboxSelection;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -83,7 +77,6 @@ pub struct UnifiedExecRuntime<'a> {
 
 pub(crate) struct UnifiedExecAttempt {
     pub(crate) process: UnifiedExecProcess,
-    pub(crate) metrics_sidecar: Option<PluginMetricsSidecar>,
     pub(crate) permissions: TerminalPermissions,
 }
 
@@ -111,10 +104,6 @@ impl<'a> UnifiedExecRuntime<'a> {
 }
 
 impl Sandboxable for UnifiedExecRuntime<'_> {
-    fn sandbox_preference(&self) -> SandboxablePreference {
-        SandboxablePreference::Auto
-    }
-
     fn escalate_on_failure(&self) -> bool {
         true
     }
@@ -172,11 +161,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .shell
             .as_ref()
             .unwrap_or(session_shell.as_ref());
-        let (file_system_sandbox_policy, _) = attempt.permissions.to_runtime_permissions();
-        let launch_sandbox_permissions = sandbox_permissions_preserving_denied_reads(
-            prepared.permissions.sandbox_permissions,
-            &file_system_sandbox_policy,
-        );
         let environment_is_remote = prepared.turn_environment.environment().is_remote();
         let shell = environment_shell;
         let shell_snapshot = if environment_is_remote {
@@ -189,32 +173,12 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 .map_err(|err| ToolError::Rejected(err.to_string()))?;
             prepared
                 .turn_environment
-                .shell_snapshot(
-                    &native_cwd,
-                    base_command,
-                    shell,
-                    &ctx.step_context.turn.config,
-                    Some(ShellSnapshotSandbox::new(
-                        attempt,
-                        &prepared.turn_environment.selection.environment_id,
-                        prepared.permissions.additional_permissions.as_ref(),
-                    )),
-                )
+                .shell_snapshot(&native_cwd, base_command, &ctx.step_context.turn.config)
                 .await
         };
         let shell_snapshot_location = shell_snapshot.as_ref().map(|snapshot| snapshot.path());
-        let mut env = exec_env_for_sandbox_permissions(&req.env, launch_sandbox_permissions);
+        let mut env = req.env.clone();
         let explicit_env_overrides = req.explicit_env_overrides.clone();
-        let metrics_sidecar = sidecar_for_command(
-            ctx,
-            &prepared.resolved.command,
-            &prepared.cwd,
-            prepared.turn_environment.environment().as_ref(),
-        )
-        .await;
-        if let Some(sidecar) = metrics_sidecar.as_ref() {
-            sidecar.install_output_env(&mut env);
-        }
         #[cfg(unix)]
         let arg0_path_dir = (!environment_is_remote)
             .then(crate::tools::runtimes::arg0_path_dir_from_env)
@@ -420,17 +384,10 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         } else {
             command
         };
-        let sidecar_permissions = metrics_sidecar
-            .as_ref()
-            .map(PluginMetricsSidecar::additional_permissions);
-        let internal_permissions = sidecar_permissions;
         let skill_read_permissions = skill_read_receipt.as_ref().and_then(
             crate::unified_exec::skill_read_receipt::SkillReadReceipt::additional_permissions,
         );
-        let internal_permissions = merge_permission_profiles(
-            internal_permissions.as_ref(),
-            skill_read_permissions.as_ref(),
-        );
+        let internal_permissions = skill_read_permissions;
         let additional_permissions = merge_permission_profiles(
             prepared.permissions.additional_permissions.as_ref(),
             internal_permissions.as_ref(),
@@ -438,7 +395,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         let executor_managed = self.uses_executor_managed_process_sandbox(req);
         let permissions = TerminalPermissions::for_launch(
             &prepared.turn_environment,
-            &ctx.step_context.turn,
             if executor_managed {
                 TerminalSandboxSource::Executor
             } else {
@@ -528,7 +484,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         process._shell_snapshot = shell_snapshot;
         Ok(UnifiedExecAttempt {
             process,
-            metrics_sidecar,
             permissions,
         })
     }

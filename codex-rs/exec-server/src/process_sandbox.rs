@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 
-use crate::process_telemetry::ProcessTelemetry;
 use codex_exec_server_protocol::JSONRPCErrorError;
 use codex_utils_path_uri::PathUri;
 use codex_utils_pty::SpawnOptions;
 use codex_utils_pty::SpawnRequest;
 use codex_utils_pty::SpawnedProcess;
 
-use crate::ExecServerRuntimeOptions;
 use crate::process_telemetry::trace_process_id;
 use crate::protocol::ExecParams;
 use crate::rpc::invalid_params;
@@ -129,8 +127,6 @@ impl PreparedCommand {
 pub(crate) async fn prepare_exec_request_with_telemetry(
     params: &ExecParams,
     env: HashMap<String, String>,
-    _runtime_paths: Option<&ExecServerRuntimeOptions>,
-    _telemetry: &ProcessTelemetry,
 ) -> Result<PreparedCommand, JSONRPCErrorError> {
     validate_native_cwd(&params.cwd)?;
     let prepared = PreparedCommand::native(
