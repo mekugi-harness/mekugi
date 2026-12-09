@@ -94,7 +94,7 @@ async fn explicit_keys_and_commands_use_their_own_shared_runtime() {
             let mut runtime_id = None;
             for _ in 0..2 {
                 let provider = context.model_provider(info.clone());
-                let selected = provider.request_auth(/*scope*/ None).await.unwrap();
+                let selected = provider.request_auth().await.unwrap();
                 let runtime = selected.runtime.as_ref().unwrap();
                 assert_eq!(runtime.auth().api_key(), Some(key));
                 match &runtime_id {
@@ -135,7 +135,7 @@ async fn explicit_keys_and_commands_use_their_own_shared_runtime() {
             base_url: Some("https://provider.example/v1".into()),
             ..literal
         });
-        let auth = custom.request_auth(/*scope*/ None).await.unwrap();
+        let auth = custom.request_auth().await.unwrap();
         assert!(auth.runtime.is_none());
         let headers = auth
             .auth
@@ -185,7 +185,7 @@ async fn explicit_provider_key_keeps_the_requested_project_scope() {
             requires_openai_auth: false,
             ..ModelProviderInfo::create_openai_provider(/*base_url*/ None)
         });
-        let selected = provider.request_auth(/*scope*/ None).await.unwrap();
+        let selected = provider.request_auth().await.unwrap();
         let runtime = selected.runtime.as_ref().unwrap();
         assert_eq!(runtime.auth().api_key(), Some("selected-key"));
         assert!(matches!(
@@ -365,7 +365,7 @@ async fn permanent_runtime_refresh_failure_preserves_sign_in_error() {
             // A later request must preserve the cached rejection, not retry it as a stream error.
             for _ in 0..2 {
                 let error = provider
-                    .request_auth(/*scope*/ None)
+                    .request_auth()
                     .await
                     .err()
                     .expect("revoked refresh must reject request preparation");

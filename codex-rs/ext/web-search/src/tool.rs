@@ -113,7 +113,6 @@ impl WebSearchTool {
         let command_action = command_action(&commands);
         let setup = codex_model_provider::resolve_request(
             self.provider.as_ref(),
-            /*scope*/ None,
             Some(&self.workspace_routing),
             self.http_client_factory.clone(),
         )

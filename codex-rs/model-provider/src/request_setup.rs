@@ -1,13 +1,10 @@
 //! Resolve credentials, routing, and transport policy as one request context.
 
 use crate::ModelProvider;
-use crate::ProviderAuthScope;
 use crate::ResolvedProviderAuth;
 use crate::WorkspaceRoutingContext;
 use crate::auth::bearer_auth_for_provider;
 use crate::auth::resolve_provider_auth;
-use crate::auth::resolve_provider_auth_for_scope;
-use codex_api::AgentIdentityTelemetry;
 use codex_api::Provider;
 use codex_api::ReqwestTransport;
 use codex_api::SharedAuthProvider;
@@ -32,7 +29,6 @@ pub(crate) async fn resolve_request_auth(
     info: ModelProviderInfo,
     manager: Option<Arc<AuthManager>>,
     runtime: Option<(Arc<RuntimeAuthManager>, RuntimeAuthMode)>,
-    scope: Option<ProviderAuthScope>,
     destination: Option<String>,
 ) -> codex_protocol::error::Result<ResolvedProviderAuth> {
     tokio::spawn(async move {
@@ -65,16 +61,8 @@ pub(crate) async fn resolve_request_auth(
                     Some(manager) => manager.auth().await,
                     None => None,
                 };
-                let mut resolved = match scope {
-                    Some(scope) if crate::provider_uses_first_party_auth_path(&info) => {
-                        resolve_provider_auth_for_scope(manager, credential.as_ref(), &info, scope)
-                            .await?
-                    }
-                    _ => ResolvedProviderAuth::new(resolve_provider_auth(
-                        credential.as_ref(),
-                        &info,
-                    )?),
-                };
+                let mut resolved =
+                    ResolvedProviderAuth::new(resolve_provider_auth(credential.as_ref(), &info)?);
                 resolved.credential = credential;
                 Ok(resolved)
             },
@@ -105,7 +93,6 @@ pub struct ResolvedProviderRequest {
     pub api_provider: Provider,
     pub redirect_policy: ClientRedirectPolicy,
     pub api_auth: SharedAuthProvider,
-    pub agent_identity_telemetry: Option<AgentIdentityTelemetry>,
     pub runtime_id: Option<String>,
     pub http_client_factory: HttpClientFactory,
 }
@@ -138,20 +125,18 @@ impl ResolvedProviderRequest {
 /// application policy to the same selected account used to sign the request.
 pub async fn resolve_request(
     provider: &dyn ModelProvider,
-    scope: Option<ProviderAuthScope>,
     routing: Option<&WorkspaceRoutingContext>,
     http_client_factory: HttpClientFactory,
 ) -> Result<ResolvedProviderRequest> {
     let check_auth = provider.runtime_auth().is_none()
         && crate::provider_uses_first_party_auth_path(provider.info());
     crate::prepare_provider_request(provider, check_auth, |state| {
-        let scope = scope.clone();
         let http_client_factory = http_client_factory.clone();
         let owner = state
             .and_then(|_| provider.auth_manager())
             .map(|manager| manager.auth_owner());
         async move {
-            let (api_provider, resolved_auth) = provider.request_provider_and_auth(scope).await?;
+            let (api_provider, resolved_auth) = provider.request_provider_and_auth().await?;
             let auth = match &resolved_auth.credential {
                 Some(auth) => Some(auth.clone()),
                 None => provider.auth().await,
@@ -199,7 +184,6 @@ pub async fn resolve_request(
                     redirect_policy
                 },
                 api_auth: resolved_auth.auth,
-                agent_identity_telemetry: resolved_auth.agent_identity_telemetry,
                 runtime_id,
                 http_client_factory,
             })

@@ -9,7 +9,6 @@ use crate::RuntimeAuth;
 use crate::RuntimeRegistration;
 use crate::RuntimeRegistrationClient;
 use crate::RuntimeRegistrationMetadata;
-use codex_agent_identity::ChatGptEnvironment;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::NetworkPolicyDenied;
 use codex_login::AuthChangeState;
@@ -61,15 +60,31 @@ impl RegistrationTarget {
         match self {
             Self::Explicit { url, .. } => Ok(url.clone()),
             Self::ChatGpt { base_url, .. } => {
-                let url = match ChatGptEnvironment::from_chatgpt_base_url(base_url)
-                    .map_err(|_| RegistrationError::InvalidEndpoint)?
-                {
-                    ChatGptEnvironment::Production => crate::DEFAULT_REGISTRATION_URL,
-                    ChatGptEnvironment::Staging => "https://auth.api.openai.org/agent/register",
-                };
+                let url = chatgpt_registration_url(base_url)?;
                 url.parse().map_err(|_| RegistrationError::InvalidEndpoint)
             }
         }
+    }
+}
+
+fn chatgpt_registration_url(chatgpt_base_url: &str) -> Result<&'static str, RegistrationError> {
+    let url = codex_http_client::validate_endpoint_url(chatgpt_base_url, "chatgpt_base_url")
+        .map_err(|_| RegistrationError::InvalidEndpoint)?;
+    let host = url.host_str().unwrap_or_default();
+    if !codex_http_client::is_allowed_chatgpt_host(host)
+        || url.port_or_known_default() != Some(443)
+        || url.query().is_some()
+        || !matches!(
+            url.path().trim_end_matches('/'),
+            "" | "/backend-api" | "/codex" | "/backend-api/codex"
+        )
+    {
+        return Err(RegistrationError::InvalidEndpoint);
+    }
+    if host == "chatgpt-staging.com" || host.ends_with(".chatgpt-staging.com") {
+        Ok("https://auth.api.openai.org/agent/register")
+    } else {
+        Ok(crate::DEFAULT_REGISTRATION_URL)
     }
 }
 
@@ -369,10 +384,9 @@ fn actor_authorization(
         CodexAuth::PersonalAccessToken(_) => {
             AuthenticatedActorAuthorization::PersonalAccessToken { credential }
         }
-        CodexAuth::Headers(_)
-        | CodexAuth::AgentIdentity(_)
-        | CodexAuth::BedrockApiKey(_)
-        | CodexAuth::BedrockAccessKeys(_) => return Err(RuntimeAuthError::Unsupported),
+        CodexAuth::Headers(_) | CodexAuth::BedrockApiKey(_) | CodexAuth::BedrockAccessKeys(_) => {
+            return Err(RuntimeAuthError::Unsupported);
+        }
     })
 }
 

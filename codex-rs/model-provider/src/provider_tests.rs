@@ -1,29 +1,20 @@
 //! Unit tests for the provider module.
 
-use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use std::task::Context;
-use std::task::Waker;
 
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
-use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_login::auth::BedrockApiKeyAuth;
-use codex_model_provider_info::AwsAuthRefreshConfig;
-use codex_model_provider_info::AwsCredentialExportConfig;
 use codex_model_provider_info::ModelProviderAwsAuthInfo;
 use codex_model_provider_info::WireApi;
-use codex_model_provider_info::create_oss_provider_with_base_url;
 use codex_models_manager::ModelsManagerConfig;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::account::PlanType;
 use codex_protocol::config_types::ModelProviderAuthInfo;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelsResponse;
-use codex_protocol::protocol::SessionSource;
-use codex_utils_redacted_string::RedactedString;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use wiremock::Mock;
@@ -35,8 +26,6 @@ use wiremock::matchers::path;
 
 use super::*;
 use crate::RemoteCompactionSupport;
-use crate::auth::AgentIdentitySessionFallback;
-use crate::shared_state::process_shared_state;
 
 fn provider_info_with_command_auth() -> ModelProviderInfo {
     ModelProviderInfo {
@@ -118,25 +107,6 @@ fn bedrock_api_key_auth() -> CodexAuth {
         api_key: "bedrock-api-key-test".to_string(),
         region: "us-east-1".to_string(),
     })
-}
-
-#[tokio::test]
-async fn scoped_auth_ignores_scope_for_non_openai_provider() {
-    let provider = create_model_provider(
-        create_oss_provider_with_base_url("http://localhost:11434/v1", WireApi::Responses),
-        /*auth_manager*/ None,
-    );
-
-    let auth = provider
-        .api_auth_for_scope(ProviderAuthScope {
-            agent_identity_policy: AgentIdentityAuthPolicy::JwtOnly,
-            session_source: SessionSource::Cli,
-            agent_identity_session_fallback: AgentIdentitySessionFallback::default(),
-        })
-        .await
-        .expect("auth should resolve");
-
-    assert!(auth.auth.to_auth_headers().unwrap().is_empty());
 }
 
 #[test]
@@ -268,7 +238,7 @@ async fn configured_provider_resolves_default_and_explicit_endpoints() {
     );
     assert_eq!(
         provider
-            .request_provider_and_auth(/*scope*/ None)
+            .request_provider_and_auth()
             .await
             .unwrap()
             .0
@@ -301,10 +271,7 @@ async fn configured_provider_resolves_default_and_explicit_endpoints() {
         )
         .unwrap();
         auth.reload().await;
-        let (api_provider, resolved) = provider
-            .request_provider_and_auth(/*scope*/ None)
-            .await
-            .unwrap();
+        let (api_provider, resolved) = provider.request_provider_and_auth().await.unwrap();
         assert_eq!(api_provider.base_url, expected_base_url);
         let headers = resolved.auth.to_auth_headers().unwrap();
         assert_eq!(
@@ -326,10 +293,7 @@ async fn configured_provider_resolves_default_and_explicit_endpoints() {
         ("commercial-key", "https://api.openai.com/v1", None),
     ] {
         let reads_before = rotating_auth.0.load(Ordering::SeqCst);
-        let (api_provider, resolved) = provider
-            .request_provider_and_auth(/*scope*/ None)
-            .await
-            .unwrap();
+        let (api_provider, resolved) = provider.request_provider_and_auth().await.unwrap();
         assert_eq!(rotating_auth.0.load(Ordering::SeqCst), reads_before + 1);
         let headers = resolved.auth.to_auth_headers().unwrap();
         let expected_authorization = format!("Bearer {api_key}");
@@ -381,240 +345,6 @@ fn create_model_provider_does_not_use_openai_auth_manager_for_amazon_bedrock_pro
     );
 
     assert!(provider.auth_manager().is_none());
-}
-
-#[tokio::test]
-async fn shared_bedrock_auth_refresh_is_reused_only_for_matching_configuration() {
-    const TEST_NAME: &str =
-        "provider::tests::shared_bedrock_auth_refresh_is_reused_only_for_matching_configuration";
-    const HELPER_ARG: &str = "CODEX_BEDROCK_SHARED_AUTH_REFRESH_COMMAND";
-    const SUBPROCESS_ARG: &str = "CODEX_BEDROCK_SHARED_AUTH_REFRESH_SUBPROCESS";
-    let arguments = std::env::args().collect::<Vec<_>>();
-    if let Some(index) = arguments.iter().position(|argument| argument == HELPER_ARG) {
-        let counter = &arguments[index + 2];
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let mut counter = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(counter)
-            .expect("refresh invocation counter should open");
-        std::io::Write::write_all(&mut counter, b"1").expect("write invocation counter");
-        return;
-    }
-
-    let counter = std::env::temp_dir().join(format!("bedrock-refresh-{}", std::process::id()));
-    if !arguments.iter().any(|argument| argument == SUBPROCESS_ARG) {
-        std::fs::create_dir(&counter).expect("AWS command directory should be created");
-        let executable = std::env::current_exe().expect("test executable should be available");
-        let aws = counter.join(format!("aws{}", std::env::consts::EXE_SUFFIX));
-        std::fs::hard_link(&executable, &aws)
-            .or_else(|_| codex_utils_cargo_bin::copy_executable(&executable, &aws))
-            .expect("test executable should be installed as aws");
-        let existing_path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(
-            std::iter::once(counter.clone()).chain(std::env::split_paths(&existing_path)),
-        )
-        .expect("test executable PATH should be valid");
-        let output = tokio::process::Command::new(executable)
-            .args(["--exact", TEST_NAME, "--skip", SUBPROCESS_ARG])
-            .env("PATH", path)
-            .env_remove("AWS_ACCESS_KEY_ID")
-            .env_remove("AWS_SECRET_ACCESS_KEY")
-            .output()
-            .await
-            .expect("isolated AWS refresh test should run");
-        std::fs::remove_dir_all(&counter).expect("AWS command directory should be removed");
-        assert!(output.status.success(), "{output:?}");
-        return;
-    }
-    let _ = std::fs::remove_file(&counter);
-    let aws = ModelProviderAwsAuthInfo {
-        profile: Some("codex-bedrock".to_string()),
-        region: Some("us-west-2".to_string()),
-        credential_export: None,
-        auth_refresh: Some(AwsAuthRefreshConfig {
-            command: "aws".to_string(),
-            args: Vec::from(
-                [
-                    "--exact",
-                    TEST_NAME,
-                    "--skip",
-                    HELPER_ARG,
-                    "--skip",
-                    counter.to_str().expect("counter path should be UTF-8"),
-                ]
-                .map(RedactedString::from),
-            ),
-            timeout_ms: NonZeroU64::new(10_000).expect("timeout should be non-zero"),
-        }),
-    };
-    let provider_info = ModelProviderInfo::create_amazon_bedrock_provider(Some(aws.clone()));
-
-    let first = create_model_provider(
-        provider_info.clone(),
-        Some(AuthManager::from_auth_for_testing(CodexAuth::from_api_key(
-            "openai-api-key",
-        ))),
-    );
-    let second = create_model_provider(provider_info.clone(), /*auth_manager*/ None);
-    let shared_state = process_shared_state();
-    let shared_recovery = shared_state
-        .aws_auth_recovery(&aws)
-        .expect("test provider should have refresh configured");
-    assert_eq!(Arc::strong_count(&shared_recovery), 3);
-    assert!(first.auth_manager().is_none() && second.auth_manager().is_none());
-
-    for provider in [&first, &second] {
-        for (status, body, recoverable) in [
-            (http::StatusCode::UNAUTHORIZED, "ExpiredToken", true),
-            (http::StatusCode::FORBIDDEN, "InvalidClientTokenId", true),
-            (http::StatusCode::FORBIDDEN, "AccessDeniedException", false),
-        ] {
-            let error = TransportError::Http {
-                retry_after: None,
-                status,
-                url: None,
-                headers: None,
-                body: Some(body.to_string()),
-            };
-            assert_eq!(provider.is_recoverable_auth_error(&error), recoverable);
-        }
-    }
-
-    let mut invalid_aws = aws.clone();
-    invalid_aws.auth_refresh.as_mut().expect("refresh").command = "not-aws".into();
-    let invalid_provider = create_model_provider(
-        ModelProviderInfo::create_amazon_bedrock_provider(Some(invalid_aws)),
-        /*auth_manager*/ None,
-    );
-    let error = invalid_provider
-        .recover_from_unauthorized()
-        .await
-        .expect_err("non-aws command should be rejected");
-    assert_eq!(error.retry_delay(/*retry_count*/ 1), None);
-    assert_eq!(error.to_string(), "AWS auth refresh command must be `aws`");
-
-    let (first_result, second_result) = tokio::join!(
-        first.recover_from_unauthorized(),
-        second.recover_from_unauthorized()
-    );
-    assert_eq!(
-        [first_result, second_result].map(|result| result.expect("provider should recover")),
-        [ProviderUnauthorizedRecovery::Recovered; 2]
-    );
-    let read_counter = || std::fs::read_to_string(&counter).expect("read counter");
-    assert_eq!(read_counter(), "1");
-
-    assert_eq!(
-        first
-            .recover_from_unauthorized()
-            .await
-            .expect("later generation should recover"),
-        ProviderUnauthorizedRecovery::Recovered
-    );
-    assert_eq!(read_counter(), "11");
-
-    let fixture = tempfile::tempdir().expect("export fixture should be created");
-    let export_counter = fixture.path().join("exports");
-    let export_gate = fixture.path().join("release");
-    #[cfg(unix)]
-    let (command, mut args) = (
-        "sh".to_string(),
-        vec![
-            "-c".to_string(),
-            r#"printf '1\n' >> "$1"
-while [ ! -e "$2" ]; do :; done
-printf '%s\n' '{"AccessKeyId":"exported","SecretAccessKey":"secret"}'
-"#
-            .to_string(),
-            "export-credentials".to_string(),
-        ],
-    );
-    #[cfg(windows)]
-    let (command, mut args) = {
-        let script = fixture.path().join("export.cmd");
-        std::fs::write(
-            &script,
-            concat!(
-                "@echo off\r\n>> \"%~1\" echo 1\r\n",
-                ":wait\r\nif not exist \"%~2\" goto wait\r\n",
-                "echo {\"AccessKeyId\":\"exported\",\"SecretAccessKey\":\"secret\"}\r\n",
-            ),
-        )
-        .expect("export script should be written");
-        (
-            "cmd.exe".to_string(),
-            vec![
-                "/D".to_string(),
-                "/Q".to_string(),
-                "/C".to_string(),
-                script.to_string_lossy().into_owned(),
-            ],
-        )
-    };
-    args.extend([&export_counter, &export_gate].map(|path| path.to_string_lossy().into_owned()));
-    let provider_info =
-        ModelProviderInfo::create_amazon_bedrock_provider(Some(ModelProviderAwsAuthInfo {
-            profile: None,
-            credential_export: Some(AwsCredentialExportConfig {
-                command,
-                args: args.into_iter().map(RedactedString::from).collect(),
-                timeout_ms: NonZeroU64::new(5_000).expect("timeout should be non-zero"),
-            }),
-            ..aws.clone()
-        }));
-    let first_export = create_model_provider(provider_info.clone(), /*auth_manager*/ None);
-    let second_export = create_model_provider(provider_info, /*auth_manager*/ None);
-    let first_refresh = first_export.recover_from_unauthorized();
-    let second_refresh = second_export.recover_from_unauthorized();
-    tokio::pin!(first_refresh, second_refresh);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        tokio::select! {
-            result = &mut first_refresh => panic!("export should wait for its gate: {result:?}"),
-            () = async {
-                while !export_counter.exists() {
-                    tokio::task::yield_now().await;
-                }
-            } => {}
-        }
-    })
-    .await
-    .expect("export should start after login");
-    assert_eq!(read_counter(), "111");
-    {
-        // Queue another recovery after login finishes, while export still holds the lock.
-        let mut context = Context::from_waker(Waker::noop());
-        assert!(second_refresh.as_mut().poll(&mut context).is_pending());
-    }
-    std::fs::write(&export_gate, []).expect("export gate should open");
-    let (first_result, second_result) = tokio::join!(first_refresh, second_refresh);
-    assert_eq!(
-        [first_result, second_result].map(|result| result.expect("provider should recover")),
-        [ProviderUnauthorizedRecovery::Recovered; 2]
-    );
-    assert_eq!(read_counter(), "111");
-    assert_eq!(
-        std::fs::read_to_string(export_counter)
-            .expect("read export counter")
-            .lines()
-            .collect::<Vec<_>>(),
-        vec!["1"]
-    );
-    std::fs::remove_file(&counter).expect("refresh invocation counter should be removed");
-
-    let different_profile = ModelProviderAwsAuthInfo {
-        profile: Some("another-bedrock-profile".to_string()),
-        ..aws.clone()
-    };
-    let other_recovery = shared_state
-        .aws_auth_recovery(&different_profile)
-        .expect("test provider should have refresh configured");
-    assert!(!Arc::ptr_eq(&shared_recovery, &other_recovery));
-
-    let released_recovery = Arc::downgrade(&shared_recovery);
-    drop((first, second, shared_recovery));
-    assert!(released_recovery.upgrade().is_none());
-    assert!(shared_state.aws_auth_recovery(&aws).is_some());
 }
 
 #[tokio::test]

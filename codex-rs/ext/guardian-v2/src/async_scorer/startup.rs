@@ -9,8 +9,6 @@ use codex_core::config::Config;
 use codex_core::cyber_access_program::ApiKeyCyberAccessPrograms;
 use codex_extension_api::ThreadOriginator;
 use codex_extension_api::ThreadStartInput;
-use codex_features::Feature;
-use codex_login::AgentIdentityAuthPolicy;
 use codex_login::AuthManager;
 use codex_model_provider::ProviderAuthContext;
 
@@ -26,7 +24,6 @@ pub(super) fn decisions_sampler(
     input: &ThreadStartInput<'_, Config>,
     auth_manager: &Arc<AuthManager>,
 ) -> Option<DecisionsSampler> {
-    use codex_agent_identity::ChatGptEnvironment;
     let auth_context = input.thread_store.get::<ProviderAuthContext>();
     let result = decisions_api_key(
         &input.config.model_provider_id,
@@ -35,10 +32,7 @@ pub(super) fn decisions_sampler(
         auth_manager,
     )
     .and_then(|key| {
-        let url = if matches!(
-            ChatGptEnvironment::from_chatgpt_base_url(&input.config.chatgpt_base_url),
-            Ok(ChatGptEnvironment::Staging)
-        ) {
+        let url = if is_chatgpt_staging_base_url(&input.config.chatgpt_base_url) {
             "https://api.openai.org/v1/decisions"
         } else {
             URL
@@ -63,6 +57,22 @@ pub(super) fn decisions_sampler(
             None
         }
     }
+}
+
+fn is_chatgpt_staging_base_url(chatgpt_base_url: &str) -> bool {
+    let Ok(url) = codex_http_client::validate_endpoint_url(chatgpt_base_url, "chatgpt_base_url")
+    else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default();
+    codex_http_client::is_allowed_chatgpt_host(host)
+        && url.port_or_known_default() == Some(443)
+        && url.query().is_none()
+        && matches!(
+            url.path().trim_end_matches('/'),
+            "" | "/backend-api" | "/codex" | "/backend-api/codex"
+        )
+        && (host == "chatgpt-staging.com" || host.ends_with(".chatgpt-staging.com"))
 }
 
 pub(super) fn decisions_api_key(
@@ -169,12 +179,6 @@ pub(super) async fn sampler_config(
             .clone(),
         provider,
         http_client_factory,
-        agent_identity_policy: if input.config.features.enabled(Feature::UseAgentIdentity) {
-            AgentIdentityAuthPolicy::ChatGptAuth
-        } else {
-            AgentIdentityAuthPolicy::JwtOnly
-        },
-        session_source: input.session_source.clone(),
         session_id: input.session_store.level_id().to_string(),
         thread_id: input.thread_store.level_id().to_string(),
         originator: input

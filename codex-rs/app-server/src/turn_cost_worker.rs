@@ -464,7 +464,6 @@ impl WorkerRuntime {
                 }
                 let resolved = codex_model_provider::resolve_request(
                     model_provider.as_ref(),
-                    /*scope*/ None,
                     /*routing*/ None,
                     http_client_factory,
                 )

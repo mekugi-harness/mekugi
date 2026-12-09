@@ -32,11 +32,9 @@ use codex_runtime_agent_instance::RuntimeAuthManager;
 use crate::ProviderCapabilities;
 use crate::ResolvedResponsesProvider;
 use crate::amazon_bedrock::AmazonBedrockModelProvider;
-use crate::auth::ProviderAuthScope;
 use crate::auth::ResolvedProviderAuth;
 use crate::auth::auth_manager_for_provider;
 use crate::auth::resolve_provider_auth;
-use crate::auth::resolve_provider_auth_for_scope;
 use crate::auth::uses_fedramp_api_key;
 use crate::combined_auth::compose_auth;
 use crate::gcp::GcpModelProvider;
@@ -327,39 +325,19 @@ pub trait ModelProvider: fmt::Debug + Send + Sync {
         Box::pin(async move { Ok(resolved) })
     }
 
-    /// Returns request credentials, optionally scoped to a Codex session task.
-    fn api_auth_for_scope(
-        &self,
-        scope: ProviderAuthScope,
-    ) -> ModelProviderFuture<'_, codex_protocol::error::Result<ResolvedProviderAuth>> {
-        Box::pin(async move {
-            if !provider_uses_first_party_auth_path(self.info()) {
-                return self.api_auth().await.map(ResolvedProviderAuth::new);
-            }
-            let auth = self.auth().await;
-            resolve_provider_auth_for_scope(self.auth_manager(), auth.as_ref(), self.info(), scope)
-                .await
-        })
-    }
-
     /// Resolve auth together with metadata needed to route and admit this request.
     fn request_auth(
         &self,
-        scope: Option<ProviderAuthScope>,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<ResolvedProviderAuth>> {
-        match scope {
-            Some(scope) => self.api_auth_for_scope(scope),
-            None => Box::pin(async { self.api_auth().await.map(ResolvedProviderAuth::new) }),
-        }
+        Box::pin(async { self.api_auth().await.map(ResolvedProviderAuth::new) })
     }
 
     /// Resolve the endpoint before headers for providers whose setup may refresh credentials.
     fn request_provider_and_auth(
         &self,
-        scope: Option<ProviderAuthScope>,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<(Provider, ResolvedProviderAuth)>>
     {
-        Box::pin(async move { Ok((self.api_provider().await?, self.request_auth(scope).await?)) })
+        Box::pin(async move { Ok((self.api_provider().await?, self.request_auth().await?)) })
     }
 
     /// Creates the model manager implementation appropriate for this provider.
@@ -529,15 +507,11 @@ impl ConfiguredModelProvider {
         }
     }
 
-    async fn resolve_auth(
-        &self,
-        scope: Option<ProviderAuthScope>,
-    ) -> codex_protocol::error::Result<ResolvedProviderAuth> {
+    async fn resolve_auth(&self) -> codex_protocol::error::Result<ResolvedProviderAuth> {
         let resolved = resolve_request_auth(
             self.info.clone(),
             self.auth_manager.clone(),
             self.runtime_auth.clone(),
-            scope,
             self.info.base_url.clone(),
         )
         .await?;
@@ -626,18 +600,16 @@ impl ModelProvider for ConfiguredModelProvider {
 
     fn request_auth(
         &self,
-        scope: Option<ProviderAuthScope>,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<ResolvedProviderAuth>> {
-        Box::pin(self.resolve_auth(scope))
+        Box::pin(self.resolve_auth())
     }
 
     fn request_provider_and_auth(
         &self,
-        scope: Option<ProviderAuthScope>,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<(Provider, ResolvedProviderAuth)>>
     {
         Box::pin(async move {
-            let resolved = self.resolve_auth(scope).await?;
+            let resolved = self.resolve_auth().await?;
             let provider = self.api_provider_for_auth(resolved.credential.as_ref())?;
             Ok((provider, resolved))
         })
@@ -646,9 +618,7 @@ impl ModelProvider for ConfiguredModelProvider {
     fn api_auth(
         &self,
     ) -> ModelProviderFuture<'_, codex_protocol::error::Result<SharedAuthProvider>> {
-        Box::pin(async move {
-            Ok(self.resolve_auth(/*scope*/ None).await?.auth)
-        })
+        Box::pin(async move { Ok(self.resolve_auth().await?.auth) })
     }
 
     fn compose_auth(
@@ -660,13 +630,6 @@ impl ModelProvider for ConfiguredModelProvider {
             self.gateway_auth_manager.as_ref(),
             resolved,
         ))
-    }
-
-    fn api_auth_for_scope(
-        &self,
-        scope: ProviderAuthScope,
-    ) -> ModelProviderFuture<'_, codex_protocol::error::Result<ResolvedProviderAuth>> {
-        Box::pin(self.resolve_auth(Some(scope)))
     }
 
     fn account_state(&self) -> ProviderAccountResult {
@@ -691,7 +654,6 @@ impl ModelProvider for ConfiguredModelProvider {
                     CodexAuth::Chatgpt(_)
                     | CodexAuth::ChatgptAuthTokens(_)
                     | CodexAuth::Headers(_)
-                    | CodexAuth::AgentIdentity(_)
                     | CodexAuth::PersonalAccessToken(_) => {
                         let email = auth.get_account_email();
                         let plan_type = auth.account_plan_type();

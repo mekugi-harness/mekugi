@@ -1,7 +1,5 @@
 mod auth;
-mod auth_refresh;
 mod catalog;
-mod credential_export;
 mod error;
 mod mantle;
 mod region;
@@ -41,15 +39,11 @@ use crate::provider::ModelProvider;
 use crate::provider::ModelProviderFuture;
 use crate::provider::ProviderAccountResult;
 use crate::provider::ProviderAccountState;
-use crate::provider::ProviderAuthRecoveryMessages;
 use crate::provider::ProviderUnauthorizedRecovery;
-use crate::shared_state::process_shared_state;
 use auth::resolve_provider_auth as resolve_bedrock_provider_auth;
-pub(crate) use auth_refresh::AwsAuthRecovery;
 use catalog::normalize_bedrock_catalog;
 use catalog::static_gov_model_catalog;
 pub(crate) use catalog::static_model_catalog;
-pub(crate) use credential_export::AwsCredentialExport;
 use mantle::bedrock_mantle_runtime_base_url;
 pub use mantle::is_amazon_bedrock_gov_cloud_region;
 pub use mantle::is_supported_amazon_bedrock_region;
@@ -66,13 +60,10 @@ pub(super) enum BedrockEndpoint {
 /// Runtime provider for Amazon Bedrock's OpenAI-compatible endpoints.
 #[derive(Clone, Debug)]
 pub(crate) struct AmazonBedrockModelProvider {
-    http_client_factory: codex_http_client::HttpClientFactory,
     pub(crate) info: ModelProviderInfo,
     aws: ModelProviderAwsAuthInfo,
     endpoint: BedrockEndpoint,
     auth_manager: Option<Arc<AuthManager>>,
-    credential_export: Option<Arc<AwsCredentialExport>>,
-    auth_recovery: Option<Arc<AwsAuthRecovery>>,
 }
 
 impl AmazonBedrockModelProvider {
@@ -94,50 +85,12 @@ impl AmazonBedrockModelProvider {
                 credential_export: None,
                 auth_refresh: None,
             });
-        let caller_environment = provider_info.caller_environment.as_ref();
-        let auth_source = auth::auth_source(&provider_info, auth_manager.as_deref(), |name| {
-            auth::lookup_env_var(caller_environment, name)
-        });
-        let credential_export = if caller_environment.is_none()
-            && auth_source == auth::BedrockAuthSource::CredentialExport
-        {
-            process_shared_state().aws_credential_export(&aws)
-        } else {
-            None
-        };
-        let uses_aws_sdk_auth = matches!(
-            auth_source,
-            auth::BedrockAuthSource::CredentialExport
-                | auth::BedrockAuthSource::ConfiguredAwsProfile
-                | auth::BedrockAuthSource::AwsSdk
-        );
-        let auth_recovery =
-            if caller_environment.is_none() && uses_aws_sdk_auth && aws.auth_refresh.is_some() {
-                process_shared_state().aws_auth_recovery(&aws)
-            } else {
-                None
-            };
-        let http_client_factory = auth_manager
-            .as_ref()
-            .map(|manager| {
-                manager
-                    .http_client_factory()
-                    .with_network_policy(manager.application_network_policy())
-            })
-            .unwrap_or_else(|| {
-                codex_http_client::HttpClientFactory::new(
-                    codex_http_client::OutboundProxyPolicy::ReqwestDefault,
-                )
-            });
         let auth_manager = auth_manager_for_provider(auth_manager, &provider_info);
         Self {
-            http_client_factory,
             info: provider_info,
             aws,
             endpoint,
             auth_manager,
-            credential_export,
-            auth_recovery,
         }
     }
 
@@ -166,19 +119,6 @@ impl AmazonBedrockModelProvider {
             })
     }
 
-    fn uses_aws_auth_recovery(&self) -> bool {
-        if self.info.caller_environment.is_some() {
-            return false;
-        }
-        let source = self.auth_source();
-        source == auth::BedrockAuthSource::CredentialExport
-            || (self.auth_recovery.is_some()
-                && matches!(
-                    source,
-                    auth::BedrockAuthSource::ConfiguredAwsProfile | auth::BedrockAuthSource::AwsSdk
-                ))
-    }
-
     async fn auth(&self) -> Option<CodexAuth> {
         match self.auth_source() {
             auth::BedrockAuthSource::CommandBearerToken => match self.auth_manager.as_ref() {
@@ -205,12 +145,6 @@ impl AmazonBedrockModelProvider {
         if let Some(base_url) = self.info.base_url.clone() {
             return Ok(Some(base_url));
         }
-        let http_client_factory = self.http_client_factory.clone().with_network_policy(
-            self.http_client_factory
-                .network_policy()
-                .clone()
-                .for_current_account(),
-        );
         let auth_source = self.auth_source();
         let managed_auth = self.managed_auth();
         let base_url = match self.endpoint {
@@ -220,7 +154,6 @@ impl AmazonBedrockModelProvider {
                     managed_auth.as_ref(),
                     &self.aws,
                     self.info.caller_environment.as_ref(),
-                    &http_client_factory,
                 )
                 .await?
             }
@@ -230,7 +163,6 @@ impl AmazonBedrockModelProvider {
                     managed_auth.as_ref(),
                     &self.aws,
                     self.info.caller_environment.as_ref(),
-                    &http_client_factory,
                 )
                 .await?
             }
@@ -239,12 +171,6 @@ impl AmazonBedrockModelProvider {
     }
 
     async fn api_auth(&self) -> Result<SharedAuthProvider> {
-        let http_client_factory = self.http_client_factory.clone().with_network_policy(
-            self.http_client_factory
-                .network_policy()
-                .clone()
-                .for_current_account(),
-        );
         let source = self.auth_source();
         if source == auth::BedrockAuthSource::CommandBearerToken {
             let auth = self.auth().await;
@@ -256,9 +182,7 @@ impl AmazonBedrockModelProvider {
             source,
             managed_auth.as_ref(),
             &self.aws,
-            self.endpoint,
             self.info.caller_environment.as_ref(),
-            &http_client_factory,
         )
         .await
     }
@@ -364,71 +288,13 @@ impl ModelProvider for AmazonBedrockModelProvider {
         matches!(
             error,
             TransportError::Http { status, .. } if *status == http::StatusCode::UNAUTHORIZED
-        ) || (self.uses_aws_auth_recovery() && error::is_refreshable_auth_error(error))
-    }
-
-    fn auth_recovery_messages(&self) -> Option<ProviderAuthRecoveryMessages> {
-        self.uses_aws_auth_recovery()
-            .then_some(ProviderAuthRecoveryMessages {
-                started: "AWS session has expired. Reauthenticating...",
-                succeeded: "Signed in with AWS.",
-            })
+        )
     }
 
     fn recover_from_unauthorized(
         &self,
     ) -> ModelProviderFuture<'_, Result<ProviderUnauthorizedRecovery>> {
-        Box::pin(async move {
-            if !self.uses_aws_auth_recovery() {
-                return Ok(ProviderUnauthorizedRecovery::NotConfigured);
-            }
-
-            // Hold the cache guard across both steps so concurrent callers share recovery.
-            let export_refresh = if let Some(exporter) = &self.credential_export {
-                let refresh = exporter.begin_refresh().await;
-                if refresh.is_none() {
-                    // Another caller completed recovery while we were waiting.
-                    return Ok(ProviderUnauthorizedRecovery::Recovered);
-                }
-                refresh
-            } else {
-                None
-            };
-            let network_policy = self
-                .http_client_factory
-                .network_policy()
-                .clone()
-                .for_current_account();
-            let permit = network_policy
-                .acquire_for_unsupported_sdk()
-                .map_err(|error| CodexErr::Fatal(error.to_string()))?;
-            let result: std::io::Result<()> = permit
-                .run(async {
-                    if let Some(recovery) = &self.auth_recovery {
-                        recovery.refresh().await?;
-                    }
-                    if let Some(exporter) = export_refresh {
-                        exporter.refresh().await?;
-                    }
-                    Ok(())
-                })
-                .await
-                .map_err(|error| CodexErr::Fatal(error.to_string()))?;
-            result.map_err(|error| {
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::InvalidData
-                        | std::io::ErrorKind::InvalidInput
-                        | std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::PermissionDenied
-                ) {
-                    CodexErr::InvalidRequest(error.to_string())
-                } else {
-                    CodexErr::Io(error)
-                }
-            })?;
-            Ok(ProviderUnauthorizedRecovery::Recovered)
-        })
+        Box::pin(async move { Ok(ProviderUnauthorizedRecovery::NotConfigured) })
     }
 
     fn auth(&self) -> ModelProviderFuture<'_, Option<CodexAuth>> {
@@ -499,7 +365,6 @@ mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroU64;
 
-    use codex_http_client::Request;
     use codex_login::auth::BedrockAccessKeysAuth;
     use codex_login::auth::BedrockApiKeyAuth;
     use codex_model_provider_info::AwsAuthRefreshConfig;
@@ -507,7 +372,6 @@ mod tests {
     use codex_protocol::config_types::CallerEnvironment;
     use codex_protocol::config_types::ModelProviderAuthInfo;
     use http::HeaderValue;
-    use http::Method;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -660,7 +524,6 @@ mod tests {
                 .get(http::header::AUTHORIZATION),
             Some(&HeaderValue::from_static("Bearer managed-bedrock-api-key"))
         );
-        assert!(!provider.uses_aws_auth_recovery());
 
         let access_keys_auth_manager = AuthManager::from_auth_for_testing(
             CodexAuth::BedrockAccessKeys(BedrockAccessKeysAuth {
@@ -690,24 +553,13 @@ mod tests {
                     requires_openai_auth: false,
                 })
             );
-            assert_eq!(
+            assert!(
                 configured_profile_provider
                     .runtime_base_url()
                     .await
-                    .expect("configured AWS profile region should resolve"),
-                Some("https://bedrock-mantle.us-west-2.api.aws/openai/v1".to_string())
+                    .is_err()
             );
-            assert!(
-                configured_profile_provider
-                    .api_auth()
-                    .await
-                    .expect("configured AWS profile auth should resolve")
-                    .to_auth_headers()
-                    .unwrap()
-                    .get(http::header::AUTHORIZATION)
-                    .is_none()
-            );
-            assert!(configured_profile_provider.uses_aws_auth_recovery());
+            assert!(configured_profile_provider.api_auth().await.is_err());
         }
     }
 
@@ -837,26 +689,8 @@ mod tests {
         provider_info.caller_environment = Some(CallerEnvironment::new(HashMap::new()));
         let provider = AmazonBedrockModelProvider::new(provider_info, /*auth_manager*/ None);
 
-        assert!(!provider.uses_aws_auth_recovery());
-        let auth_err = provider
-            .api_auth()
-            .await
-            .err()
-            .expect("empty caller environment must not inherit daemon AWS credentials");
-        assert!(
-            auth_err
-                .to_string()
-                .contains("cannot inherit daemon AWS credentials")
-        );
-        let url_err = provider
-            .runtime_base_url()
-            .await
-            .expect_err("empty caller environment must not resolve daemon AWS region");
-        assert!(
-            url_err
-                .to_string()
-                .contains("cannot inherit daemon AWS credentials")
-        );
+        assert!(provider.api_auth().await.is_err());
+        assert!(provider.runtime_base_url().await.is_err());
 
         let mut profile_provider_info =
             ModelProviderInfo::create_amazon_bedrock_provider(Some(ModelProviderAwsAuthInfo {
@@ -873,18 +707,8 @@ mod tests {
         let profile_provider =
             AmazonBedrockModelProvider::new(profile_provider_info, /*auth_manager*/ None);
 
-        assert!(!profile_provider.uses_aws_auth_recovery());
-        let profile_auth_err = profile_provider
-            .api_auth()
-            .await
-            .err()
-            .expect("admitted family must not load daemon AWS profile");
-        assert!(profile_auth_err.to_string().contains("aws.profile"));
-        let profile_url_err = profile_provider
-            .runtime_base_url()
-            .await
-            .expect_err("admitted family must not resolve region from daemon AWS profile");
-        assert!(profile_url_err.to_string().contains("aws.profile"));
+        assert!(profile_provider.api_auth().await.is_err());
+        assert!(profile_provider.runtime_base_url().await.is_err());
 
         let mut export_provider_info =
             ModelProviderInfo::create_amazon_bedrock_provider(Some(ModelProviderAwsAuthInfo {
@@ -901,17 +725,7 @@ mod tests {
         let export_provider =
             AmazonBedrockModelProvider::new(export_provider_info, /*auth_manager*/ None);
 
-        assert!(!export_provider.uses_aws_auth_recovery());
-        let export_auth_err = export_provider
-            .api_auth()
-            .await
-            .err()
-            .expect("admitted family must not run daemon credential_export");
-        assert!(
-            export_auth_err
-                .to_string()
-                .contains("aws.credential_export")
-        );
+        assert!(export_provider.api_auth().await.is_err());
     }
 
     #[tokio::test]
@@ -960,34 +774,7 @@ mod tests {
         ])));
         let keys_provider = AmazonBedrockModelProvider::new(keys_info, /*auth_manager*/ None);
 
-        assert_eq!(
-            keys_provider
-                .runtime_base_url()
-                .await
-                .expect("caller access key region should resolve"),
-            Some("https://bedrock-mantle.us-east-1.api.aws/openai/v1".to_string())
-        );
-        let auth_provider = keys_provider
-            .api_auth()
-            .await
-            .expect("caller access key auth should resolve");
-        let signed = auth_provider
-            .apply_auth(Request::new(
-                Method::POST,
-                "https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses".to_string(),
-            ))
-            .await
-            .expect("caller access keys should sign request");
-        assert_eq!(
-            signed.headers.get("x-amz-security-token"),
-            Some(&HeaderValue::from_static("caller-session-token"))
-        );
-        assert!(
-            signed
-                .headers
-                .get(http::header::AUTHORIZATION)
-                .and_then(|value| value.to_str().ok())
-                .is_some_and(|value| value.contains("Credential=AKIACALLER123/"))
-        );
+        assert!(keys_provider.runtime_base_url().await.is_err());
+        assert!(keys_provider.api_auth().await.is_err());
     }
 }

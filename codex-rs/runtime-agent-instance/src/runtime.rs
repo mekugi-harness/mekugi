@@ -5,8 +5,8 @@ use crate::AuthenticatedActor;
 use crate::RuntimeRegistrationRequest;
 use crate::RuntimeRegistrationResponse;
 use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use codex_agent_identity::encode_ssh_ed25519_public_key;
 use codex_utils_redacted_string::RedactedString;
 use ed25519_dalek::Signer;
 use ed25519_dalek::SigningKey;
@@ -20,6 +20,17 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+fn encode_ssh_ed25519_public_key(verifying_key: &ed25519_dalek::VerifyingKey) -> String {
+    let mut blob = Vec::with_capacity(4 + 11 + 4 + 32);
+    let append_ssh_string = |buf: &mut Vec<u8>, bytes: &[u8]| {
+        buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+        buf.extend_from_slice(bytes);
+    };
+    append_ssh_string(&mut blob, b"ssh-ed25519");
+    append_ssh_string(&mut blob, verifying_key.as_bytes());
+    format!("ssh-ed25519 {}", BASE64_STANDARD.encode(blob))
+}
 
 /// One initialization, including retries. Neither this key nor the resulting runtime is persisted.
 pub struct RuntimeRegistration {

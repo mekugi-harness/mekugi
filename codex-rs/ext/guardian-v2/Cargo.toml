@@ -14,7 +14,6 @@ workspace = true
 
 [dependencies]
 codex-thread-context-ids = { workspace = true }
-codex-agent-identity = { workspace = true }
 codex-runtime-agent-instance = { workspace = true }
 anyhow = { workspace = true }
 codex-api = { workspace = true }

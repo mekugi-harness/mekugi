@@ -514,8 +514,6 @@ pub enum Feature {
     RetainClientDeveloperMessages,
     /// Honor client-requested tool-output retention across context windows.
     RetainClientToolOutputs,
-    /// Use Agent Identity for ChatGPT-authenticated sessions.
-    UseAgentIdentity,
     /// Register an ephemeral runtime for OpenAI request authentication.
     RuntimeAgentInstances,
     /// Enable workspace dependency support.
@@ -2443,12 +2441,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::RetainClientToolOutputs,
         key: "retain_client_tool_outputs",
         stage: Stage::Stable,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::UseAgentIdentity,
-        key: "use_agent_identity",
-        stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
     FeatureSpec {

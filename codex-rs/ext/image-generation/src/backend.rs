@@ -80,7 +80,6 @@ impl CodexImagesBackend {
     async fn client(&self) -> Result<ImagesClient<ReqwestTransport>, ImageBackendError> {
         let setup = codex_model_provider::resolve_request(
             self.provider.as_ref(),
-            /*scope*/ None,
             /*routing*/ None,
             self.http_client_factory.clone(),
         )

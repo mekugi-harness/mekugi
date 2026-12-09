@@ -44,7 +44,6 @@ use crate::CodexResponsesHeaders;
 use crate::PromptCacheKey;
 use crate::tools::ExecutedToolCalls;
 use async_channel::Sender;
-use codex_api::AgentIdentityTelemetry;
 use codex_api::ApiError;
 use codex_api::AuthProvider;
 use codex_api::Compression;
@@ -139,9 +138,6 @@ use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::subagent_header_value;
 use crate::session::turn_context::TurnContext;
 use crate::util::emit_feedback_auth_recovery_tags;
-use codex_login::auth::AgentIdentityAuthPolicy;
-use codex_model_provider::AgentIdentitySessionFallback;
-use codex_model_provider::ProviderAuthScope;
 use codex_model_provider::ProviderUnauthorizedRecovery;
 use codex_model_provider::ResolvedProviderRequest as CurrentClientSetup;
 use codex_model_provider::ResponsesConnectionKey;
@@ -220,7 +216,6 @@ struct ModelClientState {
     include_attestation: bool,
     attestation_provider: Option<Arc<dyn AttestationProvider>>,
     disable_websockets: AtomicBool,
-    agent_identity_session_fallback: AgentIdentitySessionFallback,
     cached_websocket_session: StdMutex<WebsocketSession>,
     /// Last full tool list used for sampling, retained across turns and connection resets.
     last_inference_tools: StdMutex<Option<Arc<[ToolSpec]>>>,
@@ -260,10 +255,6 @@ impl std::fmt::Debug for ModelClientState {
             .field("include_attestation", &self.include_attestation)
             .field("attestation_provider", &self.attestation_provider)
             .field("disable_websockets", &self.disable_websockets)
-            .field(
-                "agent_identity_session_fallback",
-                &self.agent_identity_session_fallback,
-            )
             .field("cached_websocket_session", &self.cached_websocket_session)
             .field("last_inference_tools", &self.last_inference_tools)
             .finish()
@@ -349,7 +340,6 @@ impl RequestRouteTelemetry {
 #[derive(Debug, Clone)]
 pub struct ModelClient {
     state: Arc<ModelClientState>,
-    agent_identity_policy: AgentIdentityAuthPolicy,
     prompt_cache_key_policy: PromptCacheKey,
     session_id_override: Option<String>,
     codex_responses_headers: Option<Arc<CodexResponsesHeaders>>,
@@ -753,7 +743,6 @@ impl ModelClient {
     /// observes the resolved outbound proxy policy.
     pub fn new(
         model_provider: SharedModelProvider,
-        agent_identity_policy: AgentIdentityAuthPolicy,
         thread_id: ThreadId,
         context_ids: ThreadContextIds,
         session_source: SessionSource,
@@ -801,11 +790,9 @@ impl ModelClient {
                 include_attestation,
                 attestation_provider,
                 disable_websockets: AtomicBool::new(false),
-                agent_identity_session_fallback: AgentIdentitySessionFallback::default(),
                 cached_websocket_session: StdMutex::new(WebsocketSession::default()),
                 last_inference_tools: StdMutex::new(None),
             }),
-            agent_identity_policy,
             prompt_cache_key_policy: PromptCacheKey::default(),
             session_id_override: None,
             codex_responses_headers: None,
@@ -1091,18 +1078,12 @@ impl ModelClient {
                 api_provider: provider.api_provider_for_auth(call_setup.auth.as_ref())?,
                 redirect_policy: call_setup.redirect_policy,
                 api_auth: Arc::clone(&call_setup.api_auth),
-                agent_identity_telemetry: call_setup.agent_identity_telemetry.clone(),
                 runtime_id: None,
                 http_client_factory,
             });
         }
         let mut setup = codex_model_provider::resolve_request(
             provider.as_ref(),
-            Some(ProviderAuthScope {
-                agent_identity_policy: self.agent_identity_policy,
-                session_source: self.state.session_source.clone(),
-                agent_identity_session_fallback: self.state.agent_identity_session_fallback.clone(),
-            }),
             /*routing*/ None,
             http_client_factory,
         )
@@ -1127,7 +1108,6 @@ impl ModelClient {
                 .compose_auth(codex_model_provider::ResolvedProviderAuth {
                     credential: Some(selected.auth().clone()),
                     auth: selected.clone().into_auth_provider(*mode),
-                    agent_identity_telemetry: setup.agent_identity_telemetry.clone(),
                     runtime: Some(selected.clone()),
                 })
                 .await?
@@ -1248,7 +1228,6 @@ impl ModelClient {
             session_telemetry,
             AuthRequestTelemetryContext::new(
                 client_setup.api_auth.as_ref(),
-                client_setup.agent_identity_telemetry.clone(),
                 PendingUnauthorizedRetry::default(),
             )
             .map_err(|error| self.state.provider.map_api_error(error))?,
@@ -1626,11 +1605,6 @@ impl ModelClient {
         };
         codex_model_provider::resolve_request(
             provider.as_ref(),
-            Some(ProviderAuthScope {
-                agent_identity_policy: self.agent_identity_policy,
-                session_source: self.state.session_source.clone(),
-                agent_identity_session_fallback: self.state.agent_identity_session_fallback.clone(),
-            }),
             routing,
             self.http_client_factory.clone(),
         )
@@ -1835,7 +1809,6 @@ impl ModelClient {
             response_debug.cf_ray.as_deref(),
             response_debug.auth_error.as_deref(),
             response_debug.auth_error_code.as_deref(),
-            auth_context.agent_identity_telemetry(),
         );
         result
     }
@@ -2049,12 +2022,9 @@ impl ModelClientSession {
                 .client
                 .current_client_setup(ClientRouting::Workspace)
                 .await?;
-            let auth_context = AuthRequestTelemetryContext::new(
-                client_setup.api_auth.as_ref(),
-                client_setup.agent_identity_telemetry.clone(),
-                pending_retry,
-            )
-            .map_err(|error| provider.map_api_error(error))?;
+            let auth_context =
+                AuthRequestTelemetryContext::new(client_setup.api_auth.as_ref(), pending_retry)
+                    .map_err(|error| provider.map_api_error(error))?;
             let responses_headers = self
                 .client
                 .responses_headers(client_setup.auth.as_ref(), &model_info.slug);
@@ -2290,12 +2260,9 @@ impl ResponsesHttpExecutor<'_> {
             );
             tracing::Span::current().record("api.path", "/responses");
             let transport = client_setup.http_transport("/responses")?;
-            let request_auth_context = AuthRequestTelemetryContext::new(
-                client_setup.api_auth.as_ref(),
-                client_setup.agent_identity_telemetry.clone(),
-                pending_retry,
-            )
-            .map_err(|error| self.client.state.provider.map_api_error(error))?;
+            let request_auth_context =
+                AuthRequestTelemetryContext::new(client_setup.api_auth.as_ref(), pending_retry)
+                    .map_err(|error| self.client.state.provider.map_api_error(error))?;
             let (request_telemetry, sse_telemetry) = ModelClientSession::build_streaming_telemetry(
                 session_telemetry,
                 request_auth_context,
@@ -2529,12 +2496,9 @@ impl ModelClientSession {
                 &responses_headers,
             );
             tracing::Span::current().record("api.path", "/responses");
-            let request_auth_context = AuthRequestTelemetryContext::new(
-                client_setup.api_auth.as_ref(),
-                client_setup.agent_identity_telemetry.clone(),
-                pending_retry,
-            )
-            .map_err(|error| self.client.state.provider.map_api_error(error))?;
+            let request_auth_context =
+                AuthRequestTelemetryContext::new(client_setup.api_auth.as_ref(), pending_retry)
+                    .map_err(|error| self.client.state.provider.map_api_error(error))?;
             let mut request = self.client.build_responses_request(
                 prompt,
                 model_info,
@@ -3441,7 +3405,6 @@ impl PendingUnauthorizedRetry {
 struct AuthRequestTelemetryContext {
     auth_header_attached: bool,
     auth_header_name: Option<&'static str>,
-    agent_identity_telemetry: Option<AgentIdentityTelemetry>,
     retry_after_unauthorized: bool,
     recovery_mode: Option<&'static str>,
     recovery_phase: Option<&'static str>,
@@ -3450,22 +3413,16 @@ struct AuthRequestTelemetryContext {
 impl AuthRequestTelemetryContext {
     fn new(
         api_auth: &dyn AuthProvider,
-        agent_identity_telemetry: Option<AgentIdentityTelemetry>,
         retry: PendingUnauthorizedRetry,
     ) -> std::result::Result<Self, ApiError> {
         let auth_telemetry = auth_header_telemetry(api_auth)?;
         Ok(Self {
             auth_header_attached: auth_telemetry.attached,
             auth_header_name: auth_telemetry.name,
-            agent_identity_telemetry,
             retry_after_unauthorized: retry.retry_after_unauthorized,
             recovery_mode: retry.recovery_mode,
             recovery_phase: retry.recovery_phase,
         })
-    }
-
-    fn agent_identity_telemetry(&self) -> Option<&AgentIdentityTelemetry> {
-        self.agent_identity_telemetry.as_ref()
     }
 }
 
@@ -3730,7 +3687,6 @@ impl RequestTelemetry for ApiTelemetry {
             debug.cf_ray.as_deref(),
             debug.auth_error.as_deref(),
             debug.auth_error_code.as_deref(),
-            self.auth_context.agent_identity_telemetry(),
         );
     }
 }
@@ -3756,7 +3712,6 @@ impl WebsocketTelemetry for ApiTelemetry {
             duration,
             error_message.as_deref(),
             connection_reused,
-            self.auth_context.agent_identity_telemetry(),
         );
     }
 

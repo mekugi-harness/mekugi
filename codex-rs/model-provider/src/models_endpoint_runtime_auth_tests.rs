@@ -132,7 +132,6 @@ async fn model_requests_keep_the_selected_project_while_reusing_one_runtime() {
             let provider = context.model_provider(info.clone());
             let request = crate::resolve_request(
                 provider.as_ref(),
-                /*scope*/ None,
                 /*routing*/ None,
                 HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
             )
@@ -260,7 +259,7 @@ async fn runtime_registration_environment_matches_inference_and_catalog() {
                 Some(Arc::clone(&credentials)),
                 Some((Arc::clone(&runtime), mode)),
             );
-            let error = provider.request_auth(/*scope*/ None).await.err().unwrap();
+            let error = provider.request_auth().await.err().unwrap();
             assert!(matches!(
                 error.details(),
                 codex_protocol::error::CodexErrorDetails::InvalidRequest(_)
@@ -305,7 +304,7 @@ async fn unsupported_openai_destinations_do_not_fall_back_to_bearer_auth() {
                 Some((Arc::clone(&runtime), mode)),
             );
             let error = provider
-                .request_auth(/*scope*/ None)
+                .request_auth()
                 .await
                 .err()
                 .expect("unsupported inference origin");
@@ -340,7 +339,7 @@ async fn unsupported_openai_destinations_do_not_fall_back_to_bearer_auth() {
             Some(credentials),
             Some((runtime, mode)),
         );
-        let resolved = provider.request_auth(/*scope*/ None).await.unwrap();
+        let resolved = provider.request_auth().await.unwrap();
         let headers = resolved
             .auth
             .apply_auth_headers(http::HeaderMap::new())

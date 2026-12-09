@@ -28,7 +28,6 @@ use codex_attachment_store::AttachmentStore;
 use codex_extension_api::ExtensionDataInit;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::RouteAwareClientPool;
-use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider::SharedModelProvider;
 use codex_prompts::render_model_instructions;
 use codex_protocol::ContextWindowId;
@@ -1710,11 +1709,6 @@ impl Session {
                 config.features.enabled(Feature::ReasoningEffortOverride) && !title_request;
             let model_client = ModelClient::new(
                 Arc::clone(&session_configuration.provider),
-                if config.features.enabled(Feature::UseAgentIdentity) {
-                    AgentIdentityAuthPolicy::ChatGptAuth
-                } else {
-                    AgentIdentityAuthPolicy::JwtOnly
-                },
                 thread_id,
                 context_ids.clone(),
                 session_configuration.session_source.clone(),

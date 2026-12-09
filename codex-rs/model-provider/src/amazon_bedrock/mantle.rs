@@ -1,15 +1,12 @@
-use codex_aws_auth::AwsAuthConfig;
 use codex_login::CodexAuth;
 use codex_model_provider_info::ModelProviderAwsAuthInfo;
 use codex_protocol::config_types::CallerEnvironment;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 
-use super::BedrockEndpoint;
 use super::auth::BedrockAuthSource;
 use super::auth::resolve_region;
 
-const BEDROCK_MANTLE_SERVICE_NAME: &str = "bedrock-mantle";
 const BEDROCK_MANTLE_SUPPORTED_REGIONS: [&str; 12] = [
     "us-east-2",
     "us-east-1",
@@ -25,14 +22,6 @@ const BEDROCK_MANTLE_SUPPORTED_REGIONS: [&str; 12] = [
     "sa-east-1",
 ];
 const BEDROCK_GOV_CLOUD_SUPPORTED_REGIONS: [&str; 2] = ["us-gov-east-1", "us-gov-west-1"];
-
-pub(super) fn aws_auth_config(aws: &ModelProviderAwsAuthInfo) -> AwsAuthConfig {
-    AwsAuthConfig {
-        profile: aws.profile.clone(),
-        region: region_from_config(aws),
-        service: BEDROCK_MANTLE_SERVICE_NAME.to_string(),
-    }
-}
 
 pub(super) fn region_from_config(aws: &ModelProviderAwsAuthInfo) -> Option<String> {
     aws.region
@@ -67,17 +56,8 @@ pub(super) async fn bedrock_mantle_runtime_base_url(
     managed_auth: Option<&CodexAuth>,
     aws: &ModelProviderAwsAuthInfo,
     caller_environment: Option<&CallerEnvironment>,
-    http_client_factory: &codex_http_client::HttpClientFactory,
 ) -> Result<String> {
-    let region = resolve_region(
-        source,
-        managed_auth,
-        aws,
-        BedrockEndpoint::Mantle,
-        caller_environment,
-        http_client_factory,
-    )
-    .await?;
+    let region = resolve_region(source, managed_auth, aws, caller_environment).await?;
     base_url(&region)
 }
 
@@ -114,40 +94,6 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "Fatal error: Amazon Bedrock does not support region `us-west-1`"
-        );
-    }
-
-    #[test]
-    fn aws_auth_config_uses_profile_and_mantle_service() {
-        assert_eq!(
-            aws_auth_config(&ModelProviderAwsAuthInfo {
-                profile: Some("codex-bedrock".to_string()),
-                region: None,
-                credential_export: None,
-                auth_refresh: None,
-            }),
-            AwsAuthConfig {
-                profile: Some("codex-bedrock".to_string()),
-                region: None,
-                service: "bedrock-mantle".to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn aws_auth_config_uses_configured_region() {
-        assert_eq!(
-            aws_auth_config(&ModelProviderAwsAuthInfo {
-                profile: None,
-                region: Some(" us-west-2 ".to_string()),
-                credential_export: None,
-                auth_refresh: None,
-            }),
-            AwsAuthConfig {
-                profile: None,
-                region: Some("us-west-2".to_string()),
-                service: "bedrock-mantle".to_string(),
-            }
         );
     }
 }

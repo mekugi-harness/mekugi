@@ -1365,9 +1365,6 @@
             "untrusted_as_tool_output": {
               "type": "boolean"
             },
-            "use_agent_identity": {
-              "type": "boolean"
-            },
             "use_legacy_landlock": {
               "type": "boolean"
             },
@@ -8262,9 +8259,6 @@
           "type": "boolean"
         },
         "untrusted_as_tool_output": {
-          "type": "boolean"
-        },
-        "use_agent_identity": {
           "type": "boolean"
         },
         "use_legacy_landlock": {

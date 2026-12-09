@@ -698,7 +698,6 @@ c2ln",
     CodexAuth::from_auth_storage(
         codex_home,
         AuthCredentialsStoreMode::File,
-        /*chatgpt_base_url*/ None,
         AuthKeyringBackendKind::default(),
         &codex_login::test_support::transport_default_auth_route_config(),
     )

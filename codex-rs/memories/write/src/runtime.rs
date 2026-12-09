@@ -17,7 +17,6 @@ use codex_core::resolve_installation_id;
 use codex_features::Feature;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_login::auth_env_telemetry::collect_auth_env_telemetry;
 use codex_login::default_client::originator;
 use codex_model_provider::ModelProvider;
@@ -331,7 +330,6 @@ impl MemoryStartupContext {
         let session_id_string = session_id.to_string();
         let model_client = ModelClient::new(
             Arc::clone(&self.provider),
-            AgentIdentityAuthPolicy::JwtOnly,
             self.thread_id,
             self.context_ids().clone(),
             session_source.clone(),

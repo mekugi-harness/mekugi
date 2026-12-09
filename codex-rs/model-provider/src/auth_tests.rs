@@ -1,130 +1,36 @@
 //! Unit tests for the auth module.
 
-use codex_agent_identity::generate_agent_key_material;
 use codex_login::AuthCredentialsStoreMode;
 use codex_login::AuthKeyringBackendKind;
-use codex_login::auth::AgentIdentityAuthRecord;
 use codex_login::auth::BedrockApiKeyAuth;
 use codex_login::auth::login_with_chatgpt_auth_tokens;
 use codex_model_provider_info::WireApi;
 use codex_model_provider_info::create_oss_provider_with_base_url;
-use codex_protocol::account::PlanType;
 use codex_protocol::config_types::ModelProviderAuthInfo;
 use codex_protocol::error::CodexErrorDetails;
+use http::HeaderValue;
 use http::header::AUTHORIZATION;
 use pretty_assertions::assert_eq;
-use serde_json::json;
 use std::num::NonZeroU64;
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use wiremock::Mock;
-use wiremock::MockServer;
-use wiremock::ResponseTemplate;
-use wiremock::matchers::method;
-use wiremock::matchers::path;
 
 use super::*;
 
 static NEXT_CODEX_HOME_ID: AtomicUsize = AtomicUsize::new(0);
-const TEST_CHATGPT_ID_TOKEN: &str = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfdXNlcl9pZCI6InVzZXItMTIzNDUiLCJ1c2VyX2lkIjoidXNlci0xMjM0NSIsImNoYXRncHRfcGxhbl90eXBlIjoicHJvIiwiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjb3VudC0xMjMifX0.c2ln";
-
-async fn agent_identity_auth(chatgpt_account_is_fedramp: bool) -> AgentIdentityAuth {
-    let key_material = generate_agent_key_material().expect("generate key material");
-    AgentIdentityAuth::from_record(
-        AgentIdentityAuthRecord {
-            agent_runtime_id: "agent-runtime-1".to_string(),
-            agent_private_key: key_material.private_key_pkcs8_base64,
-            account_id: "account-1".to_string(),
-            chatgpt_user_id: "user-1".to_string(),
-            email: Some("agent@example.com".to_string()),
-            plan_type: PlanType::Plus,
-            chatgpt_account_is_fedramp,
-            task_id: Some("task-run-1".to_string()),
-        },
-        "https://auth.openai.com/api/accounts",
-        &codex_login::test_support::transport_default_auth_route_config(),
-    )
-    .await
-    .expect("agent identity auth record should include task id")
-}
-
-fn provider_auth_scope(
-    policy: AgentIdentityAuthPolicy,
-    fallback: AgentIdentitySessionFallback,
-) -> ProviderAuthScope {
-    ProviderAuthScope {
-        agent_identity_policy: policy,
-        session_source: SessionSource::Cli,
-        agent_identity_session_fallback: fallback,
-    }
-}
 
 fn test_codex_home() -> PathBuf {
     let id = NEXT_CODEX_HOME_ID.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "codex-model-provider-agent-identity-{pid}-{id}",
+        "codex-model-provider-auth-tests-{pid}-{id}",
         pid = std::process::id()
     ));
-    let _ = std::fs::remove_dir_all(&path);
+    if path.exists() {
+        std::fs::remove_dir_all(&path).expect("remove existing temp codex home");
+    }
     std::fs::create_dir_all(&path).expect("create temp codex home");
     path
-}
-
-fn write_chatgpt_auth_json(codex_home: &Path) {
-    let auth_json = json!({
-        "tokens": {
-            "id_token": TEST_CHATGPT_ID_TOKEN,
-            "access_token": "test-access-token",
-            "refresh_token": "test-refresh-token",
-            "account_id": "account-123"
-        },
-        "last_refresh": "2099-01-01T00:00:00Z"
-    });
-    std::fs::write(
-        codex_home.join("auth.json"),
-        serde_json::to_string_pretty(&auth_json).expect("serialize auth.json"),
-    )
-    .expect("write auth.json");
-}
-
-async fn chatgpt_auth_manager(
-    agent_identity_authapi_base_url: String,
-) -> (PathBuf, Arc<AuthManager>, CodexAuth) {
-    let codex_home = test_codex_home();
-    write_chatgpt_auth_json(&codex_home);
-    let auth_manager = AuthManager::shared(
-        codex_home.clone(),
-        /*enable_codex_api_key_env*/ false,
-        AuthCredentialsStoreMode::File,
-        /*forced_chatgpt_workspace_id*/ None,
-        /*chatgpt_base_url*/ None,
-        AuthKeyringBackendKind::default(),
-        codex_login::test_support::transport_default_auth_route_config(),
-    )
-    .await;
-    let auth = auth_manager.auth().await.expect("auth should load");
-    let auth_manager = AuthManager::from_auth_for_testing_with_agent_identity_authapi_base_url(
-        auth.clone(),
-        agent_identity_authapi_base_url,
-    );
-    (codex_home, auth_manager, auth)
-}
-
-async fn mount_transient_agent_registration(
-    server: &MockServer,
-    status: u16,
-    registration_count: Arc<AtomicUsize>,
-) {
-    Mock::given(method("POST"))
-        .and(path("/v1/agent/register"))
-        .respond_with(move |_request: &wiremock::Request| {
-            registration_count.fetch_add(1, Ordering::SeqCst);
-            ResponseTemplate::new(status)
-        })
-        .mount(server)
-        .await;
 }
 
 #[test]
@@ -495,179 +401,4 @@ async fn failed_refresh_retries_only_with_newer_credentials() {
             }
         }
     }
-}
-
-#[tokio::test]
-async fn first_party_run_scope_uses_agent_assertion_and_exposes_telemetry() {
-    let auth =
-        CodexAuth::AgentIdentity(agent_identity_auth(/*chatgpt_account_is_fedramp*/ false).await);
-    let provider = ModelProviderInfo::create_openai_provider(/*base_url*/ None);
-
-    let auth = resolve_provider_auth_for_scope(
-        /*auth_manager*/ None,
-        Some(&auth),
-        &provider,
-        provider_auth_scope(
-            AgentIdentityAuthPolicy::JwtOnly,
-            AgentIdentitySessionFallback::default(),
-        ),
-    )
-    .await
-    .expect("auth should resolve");
-
-    assert_eq!(
-        auth.agent_identity_telemetry,
-        Some(AgentIdentityTelemetry {
-            agent_id: "agent-runtime-1".to_string(),
-            task_id: "task-run-1".to_string(),
-        })
-    );
-    let headers = auth.auth.to_auth_headers().unwrap();
-    assert!(
-        headers
-            .get(http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("AgentAssertion "))
-    );
-}
-
-#[tokio::test]
-async fn agent_identity_auth_provider_preserves_account_routing_headers() {
-    let auth = agent_identity_auth(/*chatgpt_account_is_fedramp*/ true).await;
-    let provider = auth_provider_from_auth(&CodexAuth::AgentIdentity(auth));
-
-    let headers = provider.to_auth_headers().unwrap();
-
-    assert!(
-        headers
-            .get(http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("AgentAssertion "))
-    );
-    assert_eq!(
-        headers
-            .get("ChatGPT-Account-ID")
-            .and_then(|value| value.to_str().ok()),
-        Some("account-1")
-    );
-    assert_eq!(
-        headers
-            .get("X-OpenAI-Fedramp")
-            .and_then(|value| value.to_str().ok()),
-        Some("true")
-    );
-}
-
-#[tokio::test]
-async fn chatgpt_bootstrap_unavailable_uses_session_bearer_fallback() {
-    let server = MockServer::start().await;
-    let registration_count = Arc::new(AtomicUsize::new(0));
-    mount_transient_agent_registration(
-        &server,
-        /*status*/ 503,
-        Arc::clone(&registration_count),
-    )
-    .await;
-    let (_codex_home, auth_manager, auth) = chatgpt_auth_manager(server.uri()).await;
-    let provider = ModelProviderInfo::create_openai_provider(/*base_url*/ None);
-    let fallback = AgentIdentitySessionFallback::default();
-
-    let provider_auth = resolve_provider_auth_for_scope(
-        Some(auth_manager),
-        Some(&auth),
-        &provider,
-        provider_auth_scope(AgentIdentityAuthPolicy::ChatGptAuth, fallback.clone()),
-    )
-    .await
-    .expect("fallback should resolve bearer auth");
-
-    let headers = provider_auth.auth.to_auth_headers().unwrap();
-    assert_eq!(
-        headers
-            .get(http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok()),
-        Some("Bearer test-access-token")
-    );
-    assert_eq!(
-        headers
-            .get("ChatGPT-Account-ID")
-            .and_then(|value| value.to_str().ok()),
-        Some("account-123")
-    );
-    assert!(fallback.is_engaged());
-    assert_eq!(registration_count.load(Ordering::SeqCst), 3);
-}
-
-#[tokio::test]
-async fn chatgpt_session_fallback_skips_later_agent_identity_bootstrap() {
-    let server = MockServer::start().await;
-    let registration_count = Arc::new(AtomicUsize::new(0));
-    mount_transient_agent_registration(
-        &server,
-        /*status*/ 503,
-        Arc::clone(&registration_count),
-    )
-    .await;
-    let (_codex_home, auth_manager, auth) = chatgpt_auth_manager(server.uri()).await;
-    let provider = ModelProviderInfo::create_openai_provider(/*base_url*/ None);
-    let fallback = AgentIdentitySessionFallback::default();
-
-    resolve_provider_auth_for_scope(
-        Some(Arc::clone(&auth_manager)),
-        Some(&auth),
-        &provider,
-        provider_auth_scope(AgentIdentityAuthPolicy::ChatGptAuth, fallback.clone()),
-    )
-    .await
-    .expect("first fallback should resolve bearer auth");
-    resolve_provider_auth_for_scope(
-        Some(auth_manager),
-        Some(&auth),
-        &provider,
-        provider_auth_scope(AgentIdentityAuthPolicy::ChatGptAuth, fallback),
-    )
-    .await
-    .expect("second fallback should resolve bearer auth");
-
-    assert_eq!(registration_count.load(Ordering::SeqCst), 3);
-}
-
-#[tokio::test]
-async fn chatgpt_sessions_share_bootstrap_failure_cooldown() {
-    let server = MockServer::start().await;
-    let registration_count = Arc::new(AtomicUsize::new(0));
-    mount_transient_agent_registration(
-        &server,
-        /*status*/ 503,
-        Arc::clone(&registration_count),
-    )
-    .await;
-    let (_codex_home, auth_manager, auth) = chatgpt_auth_manager(server.uri()).await;
-    let provider = ModelProviderInfo::create_openai_provider(/*base_url*/ None);
-    let first_fallback = AgentIdentitySessionFallback::default();
-    let second_fallback = AgentIdentitySessionFallback::default();
-
-    resolve_provider_auth_for_scope(
-        Some(Arc::clone(&auth_manager)),
-        Some(&auth),
-        &provider,
-        provider_auth_scope(AgentIdentityAuthPolicy::ChatGptAuth, first_fallback.clone()),
-    )
-    .await
-    .expect("first session fallback should resolve bearer auth");
-    resolve_provider_auth_for_scope(
-        Some(auth_manager),
-        Some(&auth),
-        &provider,
-        provider_auth_scope(
-            AgentIdentityAuthPolicy::ChatGptAuth,
-            second_fallback.clone(),
-        ),
-    )
-    .await
-    .expect("second session fallback should resolve bearer auth");
-
-    assert!(first_fallback.is_engaged());
-    assert!(second_fallback.is_engaged());
-    assert_eq!(registration_count.load(Ordering::SeqCst), 3);
 }

@@ -33,7 +33,7 @@ async fn explicit_provider_token_survives_a_workspace_switch_during_setup() {
         |_| {
             attempts += 1;
             async {
-                let (_, resolved) = provider.request_provider_and_auth(/*scope*/ None).await?;
+                let (_, resolved) = provider.request_provider_and_auth().await?;
                 codex_login::auth::login_with_chatgpt_auth_tokens(
                     home.path(),
                     &token,

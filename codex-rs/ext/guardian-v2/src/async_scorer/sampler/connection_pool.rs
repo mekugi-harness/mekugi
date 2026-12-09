@@ -35,8 +35,6 @@ use codex_login::default_client::add_originator_header;
 use codex_login::default_client::create_client_for_route_async;
 use codex_login::default_client::default_headers;
 use codex_model_provider::ACCOUNT_ROUTING_HEADER;
-use codex_model_provider::AgentIdentitySessionFallback;
-use codex_model_provider::ProviderAuthScope;
 use codex_model_provider::ResponsesConnectionKey;
 use codex_protocol::ThreadId;
 use codex_websocket_client::WebSocketConnector;
@@ -385,11 +383,6 @@ impl ConnectionPool {
     async fn client_setup(&self) -> Result<ClientSetup, LunaSamplerError> {
         let setup = codex_model_provider::resolve_request(
             self.config.provider.as_ref(),
-            Some(ProviderAuthScope {
-                agent_identity_policy: self.config.agent_identity_policy,
-                session_source: self.config.session_source.clone(),
-                agent_identity_session_fallback: AgentIdentitySessionFallback::default(),
-            }),
             Some(&self.config.workspace_routing),
             self.config.http_client_factory.clone(),
         )

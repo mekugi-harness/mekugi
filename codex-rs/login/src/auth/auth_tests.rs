@@ -1198,7 +1198,6 @@ async fn missing_auth_json_returns_none() {
     let auth = CodexAuth::from_auth_storage(
         dir.path(),
         AuthCredentialsStoreMode::File,
-        /*chatgpt_base_url*/ None,
         AuthKeyringBackendKind::default(),
         &crate::test_support::transport_default_auth_route_config(),
     )

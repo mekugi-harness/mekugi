@@ -215,8 +215,6 @@ impl AuthManager {
             .ok_or_else(|| io::Error::other("Authentication is unavailable"))?;
         tokens.access_token = access_token;
         tokens.account_id = Some(workspace_id.to_owned());
-        // The exchange does not renew the session or issue refresh/ID tokens.
-        updated.agent_identity = None;
         replace_if_current(auth.storage().as_ref(), &snapshot, &updated)?;
         self.reload().await;
         Ok(WorkspaceSwitch {
@@ -278,7 +276,7 @@ impl AuthManager {
         let base_url = self
             .chatgpt_base_url
             .as_deref()
-            .unwrap_or(ChatGptEnvironment::default().chatgpt_base_url())
+            .unwrap_or("https://chatgpt.com/backend-api")
             .trim_end_matches('/');
         let endpoint = format!("{base_url}/accounts/switch-workspace-token");
         let client = RouteAwareClientPool::with_chatgpt_cloudflare_cookies_without_redirects_or_request_logging(

@@ -286,7 +286,6 @@ impl DecisionsSampler {
                 ResolvedProviderAuth {
                     credential: Some(selected.auth().clone()),
                     auth: selected.clone().into_auth_provider(*mode),
-                    agent_identity_telemetry: None,
                     runtime: Some(selected),
                 }
             }
