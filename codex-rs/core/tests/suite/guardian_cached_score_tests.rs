@@ -6,15 +6,11 @@ use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
-use codex_config::FeatureRequirementsToml;
-use codex_config::RequirementSource;
-use codex_config::Sourced;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::TurnInputRequest;
 use codex_core::config::Config;
 use codex_core::config::Constrained;
 use codex_core::config::GuardianInferenceProvider;
-use codex_core::config::ManagedFeatures;
 use codex_core::context::NodeReplReviewEvidence;
 use codex_features::Feature;
 use codex_history::CodexHarnessMetadata;
@@ -115,7 +111,6 @@ async fn compacted_cold_resume_respects_guardian_provider_override(
                     .features
                     .enable(Feature::GuardianV2)
                     .expect("enable scoring");
-                pin_guardian_parent_compaction_reuse(config);
                 config.guardian_policy_config = None;
                 config.approvals_reviewer = reviewer;
                 config.permissions.approval_policy = Constrained::allow_any(approval_policy);
@@ -149,15 +144,6 @@ async fn compacted_cold_resume_respects_guardian_provider_override(
         .context("restored opaque checkpoint")?;
     assert!(checkpoint.is_usable());
     assert!(snapshot.uses_independent_review_history());
-    assert!(
-        resumed
-            .codex
-            .config()
-            .await
-            .features
-            .enabled(Feature::GuardianReuseParentCompaction),
-        "the managed feature must remain enabled",
-    );
     resumed.codex.shutdown_and_wait().await?;
     assert!(
         guardian
@@ -351,27 +337,6 @@ async fn explicit_guardian_recovers_without_delaying_tool_dispatch(
     Ok(())
 }
 
-fn pin_guardian_parent_compaction_reuse(config: &mut Config) {
-    config.features = ManagedFeatures::from_configured_with_warnings(
-        config.features.get().clone(),
-        Some(Sourced::new(
-            FeatureRequirementsToml {
-                entries: BTreeMap::from([(
-                    Feature::GuardianReuseParentCompaction.key().to_owned(),
-                    true,
-                )]),
-                ..Default::default()
-            },
-            RequirementSource::EnterpriseManaged {
-                id: "test".to_owned(),
-                name: "test".to_owned(),
-            },
-        )),
-        &mut Vec::new(),
-    )
-    .expect("pin parent compaction reuse");
-}
-
 fn configure_explicit_guardian_provider(config: &mut Config, guardian_url: &str) {
     let mut provider = config.model_provider.clone();
     provider.base_url = Some(guardian_url.to_owned());
@@ -495,7 +460,6 @@ review_threshold = ACTOR_THRESHOLD
             })
             .with_config(move |config| {
                 configure_explicit_guardian_provider(config, &guardian_url);
-                pin_guardian_parent_compaction_reuse(config);
                 config.model_context_window = actor_context_window;
                 // Fixed budgeting needs a trusted context window before admitting screenshots.
                 config.guardian_sync_elastic_budget = None;

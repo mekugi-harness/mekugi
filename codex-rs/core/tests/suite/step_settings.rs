@@ -3087,6 +3087,3 @@ async fn captured_step_controls_mcp_resource_output() -> Result<()> {
     assert!(output.len() < 160, "{output}");
     Ok(())
 }
-
-#[path = "step_settings_compaction.rs"]
-mod compaction;

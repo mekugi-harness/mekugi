@@ -1,7 +1,6 @@
 //! Owns sync reviewer checkpoint policy for each context mode.
 //! Independent review retains thread-owned authorization without parent checkpoints.
 
-use codex_features::Feature;
 use codex_features::Features;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::models::ResponseItem;
@@ -17,15 +16,10 @@ pub enum ReviewContextPolicy {
 }
 
 impl ReviewContextPolicy {
-    pub fn for_context(mode: GuardianContextMode, features: &Features) -> Self {
+    pub fn for_context(mode: GuardianContextMode, _features: &Features) -> Self {
         match mode {
             GuardianContextMode::ThreadOwned => Self::ThreadOwned,
             GuardianContextMode::Independent => Self::Independent,
-            GuardianContextMode::Legacy
-                if features.enabled(Feature::GuardianReuseParentCompaction) =>
-            {
-                Self::LegacyWithCheckpointReuse
-            }
             GuardianContextMode::Legacy => Self::Legacy,
         }
     }

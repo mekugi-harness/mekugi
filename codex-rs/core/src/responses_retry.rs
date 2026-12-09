@@ -57,7 +57,6 @@ impl CapacityRetryBackoff {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ResponsesStreamRequest {
     Sampling,
-    RemoteCompactionV2,
 }
 
 /// A new generation cannot repair a terminal provider response or settle the
@@ -160,7 +159,6 @@ pub(crate) async fn handle_response_stream_error(
     }
     let operation = match request {
         ResponsesStreamRequest::Sampling => RetryOperation::Sampling,
-        ResponsesStreamRequest::RemoteCompactionV2 => RetryOperation::RemoteCompactionV2,
     };
     let retry_count = retry_state.retries.saturating_add(1);
     let capacity_retry_at = retry_state.capacity_backoff.retry_at(&err);
@@ -305,15 +303,6 @@ fn log_retry(
                 max_retries,
                 sampling_error = %err,
                 "stream disconnected - retrying sampling request ({retries}/{max_retries} in {delay:?})...",
-            );
-        }
-        ResponsesStreamRequest::RemoteCompactionV2 => {
-            warn!(
-                turn_id = %turn_context.sub_id,
-                retries,
-                max_retries,
-                compact_error = %err,
-                "remote compaction v2 stream failed; retrying request after delay"
             );
         }
     }

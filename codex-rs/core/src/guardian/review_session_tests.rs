@@ -111,7 +111,7 @@ async fn run_review_preserves_evidence_during_parent_compaction() {
             turn.to_turn_context_item(),
             crate::context::world_state::WorldStateSnapshot::default(),
             /*rejected_audio_file_ids*/ Default::default(),
-            crate::compact::CompactedHistoryMetadata {
+            crate::session::CompactedHistoryMetadata {
                 input_goal_ids: Default::default(),
                 message: String::new(),
                 window_number,
@@ -483,26 +483,6 @@ async fn guardian_review_session_config_change_invalidates_cached_session() {
             ResolvedModelMessages::from_model(&model)
         ),),
         "changing the effective Node REPL policy must invalidate reviewer history"
-    );
-
-    let mut compaction_disabled_config = cached_spawn_config;
-    compaction_disabled_config
-        .features
-        .disable(Feature::GuardianReuseParentCompaction)
-        .expect("Guardian parent-compaction reuse should be configurable");
-    assert_eq!(
-        GuardianReviewSessionReuseKey::from_spawn_config(
-            &compaction_disabled_config,
-            SessionInstructions::default(),
-            /*parent_history_version*/ 0,
-            GuardianContextMode::Legacy,
-        ),
-        GuardianReviewSessionReuseKey::from_spawn_config(
-            &compaction_disabled_config,
-            SessionInstructions::default(),
-            /*parent_history_version*/ 1,
-            GuardianContextMode::Legacy,
-        )
     );
 }
 

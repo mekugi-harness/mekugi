@@ -1,7 +1,7 @@
 use anyhow::Result;
 use codex_core::CodexThread;
 use codex_core::TurnInputRequest;
-use codex_core::compact::SUMMARIZATION_PROMPT;
+use codex_prompts::SUMMARIZATION_PROMPT;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use codex_protocol::user_input::UserInput;

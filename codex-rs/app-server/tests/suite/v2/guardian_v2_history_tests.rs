@@ -266,11 +266,6 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
         .with_extra_config(&format!(
             "[mcp_servers.{TEST_SERVER_NAME}]\nurl = \"{mcp_url}/mcp\"\ndefault_tools_approval_mode = \"prompt\"\n\n[features.guardianv2]\nenabled = true\npersist_scores = true\nreuse_parent_compaction = {reuse_parent_compaction}\n\n[features.guardianv2.review_scope]\ncomputer_use_only = false"
         ));
-    let mock_config = if independent {
-        mock_config.disable_feature(Feature::GuardianReuseParentCompaction)
-    } else {
-        mock_config
-    };
     mock_config.write(codex_home.path())?;
     let config = load_default_config_for_test(&codex_home).await;
     let models = [

@@ -1,5 +1,4 @@
 mod admission;
-mod compact;
 mod lifecycle;
 mod regular;
 mod review;
@@ -7,6 +6,8 @@ mod user_shell;
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -76,7 +77,6 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::protocol::ContextResetStatus;
-pub(crate) use compact::{CompactTask, ManualReset, ResumeAfterCompact};
 pub(crate) use regular::RegularTask;
 pub(crate) use review::ReviewTask;
 pub(crate) use user_shell::UserShellCommandMode;
@@ -84,8 +84,100 @@ pub(crate) use user_shell::UserShellCommandTask;
 pub(crate) use user_shell::execute_user_shell_command;
 
 pub(crate) const GRACEFULL_INTERRUPTION_TIMEOUT_MS: u64 = 100;
-const TASK_COMPACT_METRIC: &str = "codex.task.compact";
 static ACTIVE_TURNS: Gauge = Gauge::new("core.turns.active");
+
+pub(crate) struct ManualReset(pub(crate) String);
+
+/// A manual compact whose successful checkpoint may be followed by a model turn.
+#[derive(Default)]
+pub(crate) struct ResumeAfterCompact(AtomicBool);
+
+impl ResumeAfterCompact {
+    fn mark_succeeded(ctx: &TurnContext) {
+        if let Some(resume) = ctx.extension_data.get::<Self>() {
+            resume.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn succeeded(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl ManualReset {
+    pub(crate) async fn report(
+        &self,
+        session: &Session,
+        turn: &str,
+        status: codex_protocol::protocol::ContextResetStatus,
+        diagnostic: Option<String>,
+    ) {
+        use codex_protocol::protocol::{ContextReset, Event, EventMsg};
+        session
+            .send_event_raw(Event {
+                id: turn.into(),
+                msg: EventMsg::ContextReset(ContextReset {
+                    request_id: self.0.clone(),
+                    thread_id: session.thread_id.to_string(),
+                    turn_id: turn.into(),
+                    status,
+                    diagnostic,
+                }),
+            })
+            .await;
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CompactTask;
+
+impl SessionTask for CompactTask {
+    fn kind(&self) -> TaskKind {
+        TaskKind::Compact
+    }
+
+    fn span_name(&self) -> &'static str {
+        "session_task.compact"
+    }
+
+    async fn run(
+        self: Arc<Self>,
+        session: Arc<Session>,
+        ctx: Arc<TurnContext>,
+        _input: Vec<TurnInput>,
+        cancellation_token: CancellationToken,
+    ) -> SessionTaskResult {
+        let _profile_guard = ctx.turn_timing_state.begin_compaction();
+        let _compaction_span = tracing::trace_span!(
+            "codex.compaction",
+            codex.turn.phase = "compaction",
+            conversation.id = %session.thread_id,
+            turn.id = %ctx.sub_id,
+        );
+        // Preparation errors must reach the task runner, which reports them to the client.
+        session.emit_turn_started(&ctx, TaskKind::Compact).await;
+        session.check_rollout_budget()?;
+        let step_context = session
+            .capture_step_context(Arc::clone(&ctx), &cancellation_token)
+            .await?;
+        let world_state = Arc::new(
+            session
+                .build_world_state_for_step(&step_context, /*new_window*/ true)
+                .await?,
+        );
+        // Preparing the context may wait; this reset never sends a model request.
+        session.check_rollout_budget()?;
+        crate::compact_token_budget::run_manual_compact_task(
+            session,
+            step_context,
+            world_state,
+            &cancellation_token,
+        )
+        .await?;
+        ResumeAfterCompact::mark_succeeded(&ctx);
+        Ok(None)
+    }
+}
 
 pub(crate) type SessionTaskResult = CodexResult<Option<regular::RegularTaskOutput>>;
 
@@ -178,18 +270,6 @@ fn emit_turn_memory_metric(
             ("config_use_memories", bool_tag(config_enabled)),
             ("has_citations", bool_tag(has_citations)),
         ],
-    );
-}
-
-pub(crate) fn emit_compact_metric(
-    session_telemetry: &SessionTelemetry,
-    compact_type: &'static str,
-    manual: bool,
-) {
-    session_telemetry.counter(
-        TASK_COMPACT_METRIC,
-        /*inc*/ 1,
-        &[("type", compact_type), ("manual", bool_tag(manual))],
     );
 }
 

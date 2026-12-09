@@ -444,7 +444,6 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
             }
         }
     }
-    super::async_compaction::shutdown(sess).await;
     let shell_snapshot_prewarm = sess.state.lock().await.shell_snapshot_prewarm.take();
     if let Some(shell_snapshot_prewarm) = shell_snapshot_prewarm {
         shell_snapshot_prewarm.abort();

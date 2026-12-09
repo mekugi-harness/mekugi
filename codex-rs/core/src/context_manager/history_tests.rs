@@ -586,15 +586,12 @@ fn conversation_history_snapshot_excludes_contextual_user_messages() {
 fn guardian_checkpoint_applies_additional_context_policy_after_resume(include: bool) {
     let mut features = ManagedFeatures::from(codex_features::Features::with_defaults());
     features
-        .disable(Feature::GuardianReuseParentCompaction)
-        .unwrap();
-    features
         .set_enabled(Feature::GuardianIncludeAdditionalContext, !include)
         .unwrap();
     let mut history = ContextManager::for_session(
         /*root_capabilities_restricted*/ false,
         &features,
-        features.enabled(Feature::GuardianReuseParentCompaction),
+        /*guardian_reuses_parent_compaction*/ false,
         codex_guardian_context::ContextBudgeting::Fixed,
         thread_context_ids(),
         /*retention*/ None,
@@ -639,7 +636,7 @@ fn guardian_checkpoint_applies_additional_context_policy_after_resume(include: b
     let mut resumed = ContextManager::for_session(
         /*root_capabilities_restricted*/ false,
         &features,
-        features.enabled(Feature::GuardianReuseParentCompaction),
+        /*guardian_reuses_parent_compaction*/ false,
         codex_guardian_context::ContextBudgeting::Fixed,
         thread_context_ids(),
         /*retention*/ None,

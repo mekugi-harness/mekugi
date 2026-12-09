@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use super::LocalAgentControl;
 use crate::codex_thread::GuardianRootMessage;
 use crate::codex_thread::GuardianRootSnapshot;
-use crate::compact::is_summary_message;
+use crate::compact_token_budget::is_summary_message;
 use crate::context::ContextualUserFragment;
 use crate::context::GuardianReviewEvidence;
 use crate::context::UserGoalUpdate;

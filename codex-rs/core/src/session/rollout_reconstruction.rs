@@ -691,7 +691,7 @@ impl ContextManager {
                         // TODO(ccunningham): if we drop support for None replacement_history compaction items,
                         // we can get rid of this second loop entirely and just build `history` directly in the first loop.
                         let rebuilt =
-                            compact::build_compacted_history(&history, &compacted.message);
+                            rebuild_legacy_compacted_history(&history, &compacted.message);
                         let retained_context = history.retained_context().clone();
                         history.replace_annotated(rebuilt);
                         history.restore_retained_context(Some(&retained_context));
@@ -807,4 +807,39 @@ fn reconstructed_window_from_session_context_window(
         previous_id: None,
         id: Some(id),
     })
+}
+
+/// Minimal legacy replay helper for old rollouts recorded before replacement histories existed.
+pub(super) fn rebuild_legacy_compacted_history(
+    history: &ContextManager,
+    summary_text: &str,
+) -> Vec<ResponseItemEnvelope> {
+    let mut selected = crate::compact_token_budget::retained_client_items(
+        history.annotated_items(),
+        &history.file_audio_durations,
+        ResponseItemEnvelope::is_always_retained,
+        /*window_features*/ None,
+    );
+    for (idx, envelope) in history.annotated_items().iter().enumerate() {
+        if !selected.contains_key(&idx)
+            && crate::compact_token_budget::is_real_user_or_agent_message(&envelope.item)
+        {
+            selected.insert(idx, envelope.clone());
+        }
+    }
+    let mut rebuilt: Vec<ResponseItemEnvelope> = selected.into_values().collect();
+    if !summary_text.is_empty() {
+        rebuilt.push(ResponseItemEnvelope::new(ResponseItem::Message {
+            id: None,
+            role: "user".to_string(),
+            content: vec![codex_protocol::models::ContentItem::InputText {
+                text: summary_text.to_string(),
+            }],
+            status: None,
+            encrypted_content: None,
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        }));
+    }
+    rebuilt
 }

@@ -44,10 +44,6 @@ async fn guardian_denial_reconsideration() -> Result<()> {
             model.context_window = Some(200_000);
             model.auto_compact_token_limit = Some(200_000);
         }
-        // The provisional denial crosses the background threshold. It must
-        // never reach post-turn work or start compaction of that answer.
-        config.features.enable(Feature::AsyncCompaction).unwrap();
-        config.async_compaction_threshold_percent = 50;
         config
             .features
             .enable(Feature::GuardianDenialReconsideration)

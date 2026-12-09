@@ -2,7 +2,7 @@
 
 use crate::agent::control::LocalAgentRuntime;
 use crate::agent::types::SpawnAgentOptions;
-use crate::compact_remote_v2::retained_client_items;
+use crate::compact_token_budget::retained_client_items;
 use crate::config::Config;
 use crate::context::BaseInstructionsFragment;
 use crate::context::ContextualUserFragment;

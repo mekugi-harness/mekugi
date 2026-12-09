@@ -74,8 +74,6 @@ impl GuardianInferenceContext {
         config.guardian_model_provider = None;
         config.model_catalog = None;
         config.model_context_window = None;
-        config.async_compaction_threshold_percent =
-            crate::config::DEFAULT_ASYNC_COMPACTION_THRESHOLD_PERCENT;
         config.model_auto_compact_token_limit = None;
         config.model_auto_compact_token_limit_scope = Default::default();
         config.tool_output_token_limit = None;

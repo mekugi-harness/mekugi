@@ -5977,7 +5977,7 @@ impl ThreadRequestProcessor {
             }
             options
                 .thread_extension_init
-                .insert(codex_core::compact::AutoCompactionDisabled);
+                .insert(codex_core::AutoCompactionDisabled);
             if experimental_disable_prediction_mcp
                 && let Some(parent) = loaded_parent.as_ref()
                 && parent

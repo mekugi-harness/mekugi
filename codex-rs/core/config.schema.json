@@ -361,23 +361,6 @@
       ],
       "type": "string"
     },
-    "AsyncCompactionConfigToml": {
-      "additionalProperties": false,
-      "description": "Background compaction settings. A threshold alone does not enable the feature.",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "model_async_compact_threshold_percent": {
-          "description": "Percentage of the model's full context window that starts background compaction. Defaults to 65; valid values are 1–100, including when disabled.",
-          "format": "uint8",
-          "maximum": 100.0,
-          "minimum": 1.0,
-          "type": "integer"
-        }
-      },
-      "type": "object"
-    },
     "AuthCredentialsStoreMode": {
       "description": "Determine where Codex should store CLI auth credentials.",
       "oneOf": [
@@ -868,12 +851,6 @@
                 }
               ]
             },
-            "async_compaction": {
-              "$ref": "#/definitions/FeatureToml_for_AsyncCompactionConfigToml"
-            },
-            "async_compaction_root_only": {
-              "type": "boolean"
-            },
             "auth_elicitation": {
               "type": "boolean"
             },
@@ -956,9 +933,6 @@
               "type": "boolean"
             },
             "command_sessions_world_state": {
-              "type": "boolean"
-            },
-            "compaction_image_budget": {
               "type": "boolean"
             },
             "computer_use": {
@@ -1091,9 +1065,6 @@
               "type": "boolean"
             },
             "guardian_recorded_items": {
-              "type": "boolean"
-            },
-            "guardian_reuse_parent_compaction": {
               "type": "boolean"
             },
             "guardian_root_handoff_context": {
@@ -1292,9 +1263,6 @@
               "type": "boolean"
             },
             "recommended_plugins": {
-              "type": "boolean"
-            },
-            "remote_compaction_v2": {
               "type": "boolean"
             },
             "remote_control": {
@@ -1856,16 +1824,6 @@
         }
       },
       "type": "object"
-    },
-    "FeatureToml_for_AsyncCompactionConfigToml": {
-      "anyOf": [
-        {
-          "type": "boolean"
-        },
-        {
-          "$ref": "#/definitions/AsyncCompactionConfigToml"
-        }
-      ]
     },
     "FeatureToml_for_CodeModeConfigToml": {
       "anyOf": [
@@ -8213,12 +8171,6 @@
             }
           ]
         },
-        "async_compaction": {
-          "$ref": "#/definitions/FeatureToml_for_AsyncCompactionConfigToml"
-        },
-        "async_compaction_root_only": {
-          "type": "boolean"
-        },
         "auth_elicitation": {
           "type": "boolean"
         },
@@ -8301,9 +8253,6 @@
           "type": "boolean"
         },
         "command_sessions_world_state": {
-          "type": "boolean"
-        },
-        "compaction_image_budget": {
           "type": "boolean"
         },
         "computer_use": {
@@ -8436,9 +8385,6 @@
           "type": "boolean"
         },
         "guardian_recorded_items": {
-          "type": "boolean"
-        },
-        "guardian_reuse_parent_compaction": {
           "type": "boolean"
         },
         "guardian_root_handoff_context": {
@@ -8637,9 +8583,6 @@
           "type": "boolean"
         },
         "recommended_plugins": {
-          "type": "boolean"
-        },
-        "remote_compaction_v2": {
           "type": "boolean"
         },
         "remote_control": {

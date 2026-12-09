@@ -1,4 +1,4 @@
-use crate::compact::AutoCompactionDisabled;
+use crate::compact_token_budget::AutoCompactionDisabled;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;

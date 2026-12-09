@@ -8,7 +8,6 @@ pub(crate) mod updates;
 
 pub(crate) use history::ContextManager;
 pub(crate) use history::HistoryReplacement;
-pub(crate) use history::estimate_image_reference_bytes;
 pub(crate) use history::estimate_item_token_count;
 pub(crate) use history::estimate_item_token_count_with_audio;
 pub(crate) use history::is_instruction_turn_boundary;

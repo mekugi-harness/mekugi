@@ -17,7 +17,6 @@ use toml::Table;
 mod feature_configs;
 mod legacy;
 mod runtime_auth;
-pub use feature_configs::AsyncCompactionConfigToml;
 pub use feature_configs::CodeModeConfigToml;
 pub use feature_configs::CodeModeHostConfigToml;
 pub use feature_configs::ContextManagementConfigToml;
@@ -455,9 +454,6 @@ pub enum Feature {
     GuardianRecordedItems,
     /// Removed compatibility flag for always-on thread-owned Guardian context.
     GuardianThreadContext,
-    /// Reuse encrypted parent compaction when restarting Guardian review sessions.
-    /// When disabled, retain an independent review transcript across parent compaction.
-    GuardianReuseParentCompaction,
     /// Limit worker Guardian root evidence to preceding root communication windows.
     GuardianRootHandoffContext,
     /// Review state-changing MAv2 calls and preserve native calls in Guardian history.
@@ -522,14 +518,6 @@ pub enum Feature {
     RealtimeConversation,
     /// Prevent idle system sleep while a turn is actively running.
     PreventIdleSleep,
-    /// Removed compatibility key, still advertised to the Responses API.
-    RemoteCompactionV2,
-    /// Prepare remote compaction in the background before the foreground limit is reached.
-    AsyncCompaction,
-    /// Restrict background compaction to the root session.
-    AsyncCompactionRootOnly,
-    /// Include retained images in the remote compaction context budget.
-    CompactionImageBudget,
     /// Retain client-authored developer messages across compacted context windows.
     RetainClientDeveloperMessages,
     /// Honor client-requested tool-output retention across context windows.
@@ -794,7 +782,12 @@ impl Features {
                 "js_repl_tools_only" => {
                     continue;
                 }
-                "remote_control" | "remote_compaction_v2" => {
+                "remote_control"
+                | "remote_compaction_v2"
+                | "async_compaction"
+                | "async_compaction_root_only"
+                | "compaction_image_budget"
+                | "guardian_reuse_parent_compaction" => {
                     continue;
                 }
                 "apply_patch_freeform"
@@ -1021,8 +1014,6 @@ pub struct FeaturesToml {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<FeatureToml<TokenBudgetConfigToml>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub async_compaction: Option<FeatureToml<AsyncCompactionConfigToml>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_management: Option<FeatureToml<ContextManagementConfigToml>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollout_budget: Option<FeatureToml<RolloutBudgetConfigToml>>,
@@ -1052,13 +1043,6 @@ impl FeaturesToml {
     pub fn entries(&self) -> BTreeMap<String, bool> {
         let mut entries = self.entries.clone();
         entries.remove(Feature::DaemonUpdates.key());
-        if let Some(enabled) = self
-            .async_compaction
-            .as_ref()
-            .and_then(FeatureToml::enabled)
-        {
-            entries.insert(Feature::AsyncCompaction.key().to_string(), enabled);
-        }
         if let Some(enabled) = self.code_mode.as_ref().and_then(FeatureToml::enabled) {
             entries.insert(Feature::CodeMode.key().to_string(), enabled);
         }
@@ -2238,12 +2222,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
-        id: Feature::GuardianReuseParentCompaction,
-        key: "guardian_reuse_parent_compaction",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
         id: Feature::GuardianRootHandoffContext,
         key: "guardian_root_handoff_context",
         stage: Stage::UnderDevelopment,
@@ -2482,30 +2460,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         key: "responses_websockets_v2",
         stage: Stage::Removed,
         default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::RemoteCompactionV2,
-        key: "remote_compaction_v2",
-        stage: Stage::Removed,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::AsyncCompaction,
-        key: "async_compaction",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::AsyncCompactionRootOnly,
-        key: "async_compaction_root_only",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
-    },
-    FeatureSpec {
-        id: Feature::CompactionImageBudget,
-        key: "compaction_image_budget",
-        stage: Stage::Stable,
-        default_enabled: true,
     },
     FeatureSpec {
         id: Feature::RetainClientDeveloperMessages,

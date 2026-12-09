@@ -2115,7 +2115,7 @@ async fn guardian_reuses_prompt_cache_key_and_appends_prior_reviews() -> anyhow:
             turn.to_turn_context_item(),
             crate::context::world_state::WorldStateSnapshot::default(),
             /*rejected_audio_file_ids*/ Default::default(),
-            crate::compact::CompactedHistoryMetadata {
+            crate::session::CompactedHistoryMetadata {
                 input_goal_ids: Default::default(),
                 message: String::new(),
                 window_number,
@@ -3442,8 +3442,6 @@ async fn guardian_review_session_config_preserves_context_overrides_for_same_eff
     config.model = Some("stale-parent-model".to_string());
     config.model_context_window = Some(128_000);
     config.model_auto_compact_token_limit = Some(100_000);
-    config.async_compaction_threshold_percent = 50;
-    config.features.enable(Feature::AsyncCompaction).unwrap();
     Arc::get_mut(&mut turn)
         .expect("turn should be unique")
         .config = Arc::new(config);
@@ -3477,13 +3475,6 @@ async fn guardian_review_session_config_preserves_context_overrides_for_same_eff
             request.thread_settings.personality
         ),
         (Some(context.reasoning_summary), context.personality)
-    );
-    assert_eq!(
-        (
-            guardian_config.features.enabled(Feature::AsyncCompaction),
-            guardian_config.async_compaction_threshold_percent,
-        ),
-        (true, 50)
     );
     assert_eq!(
         (
@@ -3542,12 +3533,6 @@ async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_fo
     config.model = Some(model.to_owned());
     config.model_provider.supports_websockets = false;
     config.model_context_window = Some(11_000);
-    config.async_compaction_threshold_percent = 50;
-    config.features.enable(Feature::AsyncCompaction).unwrap();
-    config
-        .features
-        .enable(Feature::AsyncCompactionRootOnly)
-        .unwrap();
     config.model_auto_compact_token_limit = Some(8_000);
     config.model_auto_compact_token_limit_scope = AutoCompactTokenLimitScope::BodyAfterPrefix;
     config.tool_output_token_limit = Some(17);
@@ -3610,20 +3595,6 @@ async fn guardian_review_session_config_uses_explicit_provider_catalog_limits_fo
             request.thread_settings.personality
         ),
         (Some(ReasoningSummary::default()), None)
-    );
-    assert_eq!(
-        (
-            guardian_config.async_compaction_threshold_percent,
-            guardian_config.features.enabled(Feature::AsyncCompaction),
-            guardian_config
-                .features
-                .enabled(Feature::AsyncCompactionRootOnly),
-        ),
-        (
-            crate::config::DEFAULT_ASYNC_COMPACTION_THRESHOLD_PERCENT,
-            false,
-            false
-        )
     );
     assert_eq!(
         guardian_config.model.as_deref(),

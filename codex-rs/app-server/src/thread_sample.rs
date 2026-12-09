@@ -207,7 +207,7 @@ impl SampleTask {
         }
         options
             .thread_extension_init
-            .insert(codex_core::compact::AutoCompactionDisabled);
+            .insert(codex_core::AutoCompactionDisabled);
         if params.disable_mcp
             && model.use_responses_lite
             && parent_history

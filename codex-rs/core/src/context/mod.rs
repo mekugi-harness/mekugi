@@ -5,7 +5,6 @@ mod approved_command_prefix_saved;
 mod apps_instructions;
 mod available_plugins_instructions;
 mod base_instructions;
-mod compaction_summary;
 mod content_filter_guidance;
 mod contextual_user_message;
 mod current_time_reminder;
@@ -72,7 +71,6 @@ pub(crate) use codex_guardian_context::PermissionContext as GuardianPermissionCo
 pub use codex_guardian_reviewer::GuardianContextMode;
 pub(crate) use codex_prompts::MultiAgentRoleInstructions;
 pub use codex_prompts::PermissionsInstructions;
-pub(crate) use compaction_summary::CompactionSummary;
 pub(crate) use content_filter_guidance::ContentFilterGuidance;
 pub(crate) use contextual_user_message::is_contextual_user_fragment;
 pub(crate) use contextual_user_message::is_guardian_context_message;

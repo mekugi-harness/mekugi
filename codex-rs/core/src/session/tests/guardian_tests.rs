@@ -1150,17 +1150,13 @@ async fn compaction_initial_context_preserves_separate_guardian_developer_messag
             .await
             .expect("world state should build"),
     );
-    let (refreshed, _) = crate::compact::build_compaction_replacement_history(
-        &session,
-        &step_context,
-        &world_state,
-        Vec::new(),
-    )
-    .await;
+    let (refreshed, _) = session
+        .build_initial_context_with_world_state(&step_context, &world_state)
+        .await;
+    let refreshed = crate::context_manager::updates::merge_world_state_updates(refreshed);
 
     let developer_messages = refreshed
         .iter()
-        .map(|item| &item.item)
         .filter_map(|item| match item {
             ResponseItem::Message { role, content, .. } if role == "developer" => {
                 crate::content_items_to_text(content).map(|text| {

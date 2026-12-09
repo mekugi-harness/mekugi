@@ -12,10 +12,7 @@ use crate::client::SamplingOptions;
 use crate::client_common::Prompt;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingStream;
-use crate::compact::AutoCompactionDisabled;
-use crate::compact::run_inline_auto_compact_task;
-use crate::compact_remote_v2::BackgroundCompactionCandidate;
-use crate::compact_remote_v2::run_inline_remote_auto_compact_task as run_inline_remote_auto_compact_task_v2;
+use crate::compact_token_budget::AutoCompactionDisabled;
 use crate::context::ContextualUserFragment;
 use crate::context::UserVerificationNotice;
 use crate::context_manager::rejected_audio;
@@ -62,7 +59,6 @@ use crate::stream_events_utils::handle_output_item_done;
 use crate::stream_events_utils::last_assistant_message_from_item;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::stream_events_utils::raw_assistant_output_text_from_item;
-use crate::tasks::emit_compact_metric;
 use crate::tools::ToolRouter;
 use crate::tools::code_mode::LiveFsPreview;
 use crate::tools::parallel::ToolCallRuntime;
@@ -74,7 +70,6 @@ use crate::tools::spec_plan::build_tool_router;
 use crate::util::error_or_panic;
 use codex_analytics::AppInvocation;
 use codex_analytics::CompactionPhase;
-use codex_analytics::CompactionReason;
 use codex_analytics::InvocationType;
 use codex_analytics::TurnResolvedConfigFact;
 use codex_analytics::build_track_events_context;
@@ -88,7 +83,6 @@ use codex_file_system::EnvironmentAccess;
 use codex_history::ResponseItemEnvelope;
 use codex_hooks::SamplingKind;
 use codex_login::CodexAuth;
-use codex_model_provider::RemoteCompactionSupport;
 use codex_protocol::ResponseItemId;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ServiceTier;
@@ -238,8 +232,6 @@ pub(crate) async fn run_turn(
         .thread_extension_data
         .get::<AutoCompactionDisabled>()
         .is_none();
-    let auto_summarization_enabled =
-        auto_compaction_enabled && !turn_context.config.features.enabled(Feature::TokenBudget);
     if crate::guardian::is_basic_session_source(&turn_context.session_source) {
         crate::guardian::check_pending_guardian_input(&sess, &turn_context).await?;
     }
@@ -257,12 +249,7 @@ pub(crate) async fn run_turn(
             &sess,
             &turn_context,
             &mut input,
-            run_pre_sampling_compact(
-                &sess,
-                &turn_context,
-                &mut client_session,
-                &cancellation_token,
-            ),
+            run_pre_sampling_compact(&sess, &turn_context, &cancellation_token),
         )
         .await?
     {
@@ -287,13 +274,9 @@ pub(crate) async fn run_turn(
             .await;
         // Publish the failure only after prompt hooks finish, so clients cannot react to
         // an error by steering follow-up input into a turn still preserving its prompt.
-        let message_prefix = match turn_context.provider.capabilities().remote_compaction {
-            RemoteCompactionSupport::V2 => Some("Error running remote compact task".to_string()),
-            RemoteCompactionSupport::Unsupported => None,
-        };
         sess.send_event(
             turn_context.as_ref(),
-            EventMsg::Error(err.to_error_event(message_prefix)),
+            EventMsg::Error(err.to_error_event(/*message_prefix*/ None)),
         )
         .await;
         error!("Failed to run pre-sampling compact");
@@ -386,46 +369,12 @@ pub(crate) async fn run_turn(
             .remove::<SubmittedAdditionalContext>();
         return Ok(None);
     }
-    if crate::guardian::is_basic_session_source(&turn_context.session_source)
-        && let Err(error) = crate::guardian::finalize_guardian_input(
-            &sess,
-            &first_step_context,
-            &mut input,
-            codex_guardian_context::HistoryTruncation::Preserve,
-        )
-        .await
-    {
-        // Token-budget compaction resets history, which can discard the evidence
-        // referenced by a pending delta review. Leave budget failures unreusable.
-        if !auto_summarization_enabled
-            || !matches!(error.details(), CodexErrorDetails::ContextWindowExceeded)
-        {
-            return Err(error);
-        }
-        // Incoming evidence can overflow even below the normal history
-        // threshold. Keep it pending while compacting, then select once more.
-        sess.services
-            .thread_extension_data
-            .insert(crate::guardian::ExhaustedReviewBudget::Compacting);
-        run_auto_compact(
-            &sess,
-            Arc::clone(&first_step_context),
-            Arc::clone(&first_step_context),
-            &mut client_session,
-            CompactionReason::ContextLimit,
-            CompactionPhase::PreTurn,
-            /*candidate*/ None,
-            &cancellation_token,
-        )
-        .await?;
-        world_state = sess
-            .record_context_updates_and_set_reference_context_item(first_step_context.as_ref())
-            .await?;
+    if crate::guardian::is_basic_session_source(&turn_context.session_source) {
         crate::guardian::finalize_guardian_input(
             &sess,
             &first_step_context,
             &mut input,
-            codex_guardian_context::HistoryTruncation::Allow,
+            codex_guardian_context::HistoryTruncation::Preserve,
         )
         .await?;
     }
@@ -480,24 +429,6 @@ pub(crate) async fn run_turn(
         )
         .await;
     }
-
-    if super::async_compaction::enabled(&turn_context) {
-        let token_status = super::context_window::context_window_token_status(
-            sess.as_ref(),
-            turn_context.as_ref(),
-        )
-        .await;
-        super::async_compaction::maybe_start(
-            &sess,
-            &first_step_context,
-            &world_state,
-            CompactionPhase::PreTurn,
-            &cancellation_token,
-            &token_status,
-            client_session.turn_state_with_auth_owner(),
-        )
-        .await;
-    }
     track_turn_resolved_config_analytics(&sess, &first_step_context, &input).await;
 
     let mut last_agent_message: Option<String> = None;
@@ -517,7 +448,6 @@ pub(crate) async fn run_turn(
     // 2. After auto-compact, while a model/tool continuation is pending.
 
     let mut next_step_context = Some(first_step_context);
-    let mut guardian_budget_compacted = false;
     loop {
         // Note that pending_input would be something like a message the user
         // submitted through the UI while the model was running. Though the UI
@@ -650,8 +580,6 @@ pub(crate) async fn run_turn(
             });
         match sampling_request_result {
             Ok((sampling_request_output, notify_messages, next)) => {
-                guardian_budget_compacted = false;
-
                 let SamplingRequestResult {
                     needs_follow_up: model_needs_follow_up,
                     mailbox_preempted,
@@ -705,21 +633,6 @@ pub(crate) async fn run_turn(
                 let needs_follow_up = model_needs_follow_up || has_pending_input;
                 let token_limit_reached = token_status.token_limit_reached;
 
-                super::async_compaction::maybe_start(
-                    &sess,
-                    &step_context,
-                    &world_state,
-                    if needs_follow_up {
-                        CompactionPhase::MidTurn
-                    } else {
-                        CompactionPhase::PostTurn
-                    },
-                    &cancellation_token,
-                    &token_status,
-                    client_session.turn_state_with_auth_owner(),
-                )
-                .await;
-
                 trace!(
                     turn_id = %turn_context.sub_id,
                     total_usage_tokens = token_status.active_context_tokens,
@@ -752,17 +665,12 @@ pub(crate) async fn run_turn(
                     );
                 }
 
-                let candidate = if needs_follow_up {
-                    super::async_compaction::take_ready(&sess, &turn_context).await
-                } else {
-                    None
-                };
                 let self_reset_requested = auto_compaction_enabled
                     && needs_follow_up
                     && sess.take_new_context_window_request().await;
                 let should_roll_over = auto_compaction_enabled
                     && needs_follow_up
-                    && (self_reset_requested || token_limit_reached || candidate.is_some());
+                    && (self_reset_requested || token_limit_reached);
                 if auto_compaction_enabled {
                     let allow_auto_compact_fallback = !should_roll_over && !token_limit_reached;
                     super::token_budget::maybe_record(
@@ -789,10 +697,7 @@ pub(crate) async fn run_turn(
                         &sess,
                         Arc::clone(&step_context),
                         Arc::clone(&step_context),
-                        &mut client_session,
-                        CompactionReason::ContextLimit,
                         CompactionPhase::MidTurn,
-                        candidate,
                         &cancellation_token,
                     )
                     .await;
@@ -827,8 +732,7 @@ pub(crate) async fn run_turn(
                         }
                         Ok(false) => {}
                         Err(err) => {
-                            if (turn_context.config.features.enabled(Feature::TokenBudget)
-                                && sess.services.model_client.answer_only())
+                            if sess.services.model_client.answer_only()
                                 || crate::tasks::ends_turn_as_interrupted(&err)
                             {
                                 return Err(err);
@@ -903,95 +807,11 @@ pub(crate) async fn run_turn(
                     if completion_hooks.run_after_agent(&sess, &turn_context).await {
                         return Ok(None);
                     }
-                    // Token-budget resets do not summarize, so preserve their existing rollover
-                    // policy. Keep summarizing compaction in this task to serialize history updates.
-                    let config = &turn_context.config;
-                    if auto_summarization_enabled
-                        && config.model_post_turn_compact_threshold_percent > 0
-                        && !sess.input_queue.has_pending_input(&sess.active_turn).await
-                        && !cancellation_token.is_cancelled()
-                    {
-                        let token_status = super::context_window::context_window_token_status(
-                            sess.as_ref(),
-                            turn_context.as_ref(),
-                        )
-                        .await;
-                        let foreground_due = token_status.turn_end_compaction_threshold_reached;
-                        let candidate =
-                            super::async_compaction::take_ready(&sess, &turn_context).await;
-                        if (foreground_due || candidate.is_some())
-                            && let Err(err) = run_auto_compact(
-                                &sess,
-                                Arc::clone(&step_context),
-                                Arc::clone(&step_context),
-                                &mut client_session,
-                                CompactionReason::ContextLimit,
-                                CompactionPhase::PostTurn,
-                                candidate,
-                                &cancellation_token,
-                            )
-                            .await
-                        {
-                            if matches!(err.details(), CodexErrorDetails::Interrupted)
-                                || crate::tasks::ends_turn_as_interrupted(&err)
-                            {
-                                // The answer preceded this optional compaction. Deliver it while
-                                // the interrupt state keeps follow-ups in the next turn.
-                                if SamplingInterrupt::is_requested_for(&sess, &turn_context).await {
-                                    return Ok(last_agent_message);
-                                }
-                                return Err(err);
-                            }
-                            let error = err.to_codex_protocol_error();
-                            if error.is_usage_limit() {
-                                // Preserve the completed answer while stopping automatic work.
-                                sess.emit_turn_error_lifecycle(
-                                    turn_context.as_ref(),
-                                    error,
-                                    err.details(),
-                                )
-                                .await;
-                            }
-                            warn!(error = %err, "Post-turn compaction failed; preserving the completed turn");
-                        }
-                    }
                     if work.should_finish_after_compaction()? {
                         return Ok(work.take_answer());
                     }
                     break;
                 }
-                continue;
-            }
-            Err(err)
-                if auto_summarization_enabled
-                    && matches!(err.details(), CodexErrorDetails::ContextWindowExceeded)
-                    && !guardian_budget_compacted
-                    && sess
-                        .services
-                        .thread_extension_data
-                        .get::<crate::guardian::ExhaustedReviewBudget>()
-                        .is_some() =>
-            {
-                // Tool continuations can also cross the complete-request limit.
-                // Only summarizing compaction preserves the action and evidence;
-                // token-budget resets must fail closed and retire the reviewer.
-                // Retry once per model step, so ineffective compaction cannot loop.
-                guardian_budget_compacted = true;
-                sess.services
-                    .thread_extension_data
-                    .insert(crate::guardian::ExhaustedReviewBudget::Compacting);
-                run_auto_compact(
-                    &sess,
-                    Arc::clone(&step_context),
-                    Arc::clone(&step_context),
-                    &mut client_session,
-                    CompactionReason::ContextLimit,
-                    CompactionPhase::MidTurn,
-                    /*candidate*/ None,
-                    &cancellation_token,
-                )
-                .await?;
-                can_drain_pending_input = false;
                 continue;
             }
             Err(err) if crate::tasks::ends_turn_as_interrupted(&err) => {
@@ -1728,17 +1548,14 @@ async fn track_turn_resolved_config_analytics(
 async fn run_pre_sampling_compact(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
-    client_session: &mut ModelClientSession,
     cancellation_token: &CancellationToken,
 ) -> CodexResult<()> {
-    maybe_run_previous_model_inline_compact(sess, turn_context, client_session, cancellation_token)
-        .await?;
+    maybe_run_previous_model_inline_compact(sess, turn_context, cancellation_token).await?;
     let token_status =
         super::context_window::context_window_token_status(sess.as_ref(), turn_context.as_ref())
             .await;
-    let candidate = super::async_compaction::take_ready(sess, turn_context).await;
     // Compact if the configured auto-compaction budget or usable context window is exhausted.
-    if token_status.token_limit_reached || candidate.is_some() {
+    if token_status.token_limit_reached {
         // Pre-turn compaction runs before run_turn creates the normal sampling step.
         let step_context = sess
             .capture_step_context(Arc::clone(turn_context), cancellation_token)
@@ -1747,10 +1564,7 @@ async fn run_pre_sampling_compact(
             sess,
             Arc::clone(&step_context),
             step_context,
-            client_session,
-            CompactionReason::ContextLimit,
             CompactionPhase::PreTurn,
-            candidate,
             cancellation_token,
         )
         .await?;
@@ -1773,7 +1587,6 @@ fn comp_hash_changed(previous: Option<&str>, current: Option<&str>) -> bool {
 async fn maybe_run_previous_model_inline_compact(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
-    client_session: &mut ModelClientSession,
     cancellation_token: &CancellationToken,
 ) -> CodexResult<()> {
     let Some(previous_turn_settings) = sess.previous_turn_settings().await else {
@@ -1800,9 +1613,7 @@ async fn maybe_run_previous_model_inline_compact(
     );
     let previous_model_turn_context = Arc::new(previous_model_turn_context);
 
-    let reason = if should_compact_for_comp_hash_change {
-        CompactionReason::CompHashChanged
-    } else {
+    if !should_compact_for_comp_hash_change {
         let Some(old_context_window) = previous_model_turn_context.model_context_window() else {
             return Ok(());
         };
@@ -1830,8 +1641,7 @@ async fn maybe_run_previous_model_inline_compact(
         {
             return Ok(());
         }
-        CompactionReason::ModelDownshift
-    };
+    }
 
     let step_context = sess
         .capture_step_context(previous_model_turn_context, cancellation_token)
@@ -1845,10 +1655,7 @@ async fn maybe_run_previous_model_inline_compact(
         sess,
         step_context,
         replacement_step_context,
-        client_session,
-        reason,
         CompactionPhase::PreTurn,
-        /*candidate*/ None,
         cancellation_token,
     )
     .await?;
@@ -1860,21 +1667,17 @@ async fn maybe_run_previous_model_inline_compact(
 #[instrument(
     level = "trace",
     skip_all,
-    fields(reason = ?reason, phase = ?phase)
+    fields(phase = ?phase)
 )]
 async fn run_auto_compact(
     sess: &Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
-    client_session: &mut ModelClientSession,
-    reason: CompactionReason,
     phase: CompactionPhase,
-    candidate: Option<Box<BackgroundCompactionCandidate>>,
     cancellation_token: &CancellationToken,
 ) -> CodexResult<bool> {
     let turn_context = &step_context.turn;
-    let resets_without_summary = turn_context.config.features.enabled(Feature::TokenBudget);
-    if resets_without_summary && sess.services.model_client.answer_only() {
+    if sess.services.model_client.answer_only() {
         return Err(CodexErr::InvalidRequest(
             "Side question requires compaction. Close this answer, compact Main, then retry."
                 .into(),
@@ -1900,88 +1703,20 @@ async fn run_auto_compact(
         conversation.id = %sess.thread_id,
         turn.id = %turn_context.sub_id,
     );
-    if resets_without_summary {
-        // This reset has no provider send. Recheck after preparing its world state.
-        if !sess.inline_compaction_allowed(turn_context)? {
-            return Ok(false);
-        }
-        // Compaction is the reset request, so force a new context window
-        // instead of consuming a pending `new_context` tool request.
-        crate::compact_token_budget::run_inline_auto_compact_task(
-            Arc::clone(sess),
-            replacement_step_context,
-            world_state,
-            cancellation_token,
-        )
-        .await?;
-        return Ok(true);
+    // This reset has no provider send. Recheck after preparing its world state.
+    if !sess.inline_compaction_allowed(turn_context)? {
+        return Ok(false);
     }
-
-    match turn_context.provider.capabilities().remote_compaction {
-        RemoteCompactionSupport::V2 => {
-            let has_candidate = candidate.is_some();
-            if !has_candidate {
-                emit_compact_metric(
-                    &sess.services.session_telemetry,
-                    "remote_v2",
-                    /*manual*/ false,
-                );
-            }
-            let fallback = if has_candidate && matches!(reason, CompactionReason::ContextLimit) {
-                let status =
-                    super::context_window::context_window_token_status(sess, turn_context).await;
-                let required = match phase {
-                    CompactionPhase::PostTurn => status.turn_end_compaction_threshold_reached,
-                    CompactionPhase::PreTurn
-                    | CompactionPhase::MidTurn
-                    | CompactionPhase::StandaloneTurn => status.token_limit_reached,
-                };
-                if required {
-                    crate::compact_remote_v2::CompactionFallback::Foreground
-                } else {
-                    crate::compact_remote_v2::CompactionFallback::Skip
-                }
-            } else {
-                crate::compact_remote_v2::CompactionFallback::Foreground
-            };
-            let installed = run_inline_remote_auto_compact_task_v2(
-                Arc::clone(sess),
-                step_context,
-                replacement_step_context,
-                client_session,
-                world_state,
-                reason,
-                phase,
-                candidate,
-                fallback,
-            )
-            .await?;
-            if has_candidate && installed {
-                emit_compact_metric(
-                    &sess.services.session_telemetry,
-                    "remote_v2",
-                    /*manual*/ false,
-                );
-            }
-            Ok(installed)
-        }
-        RemoteCompactionSupport::Unsupported => {
-            emit_compact_metric(
-                &sess.services.session_telemetry,
-                "local",
-                /*manual*/ false,
-            );
-            run_inline_auto_compact_task(
-                Arc::clone(sess),
-                step_context,
-                replacement_step_context,
-                world_state,
-                reason,
-                phase,
-            )
-            .await
-        }
-    }
+    // Compaction is the reset request, so force a new context window
+    // instead of consuming a pending `new_context` tool request.
+    crate::compact_token_budget::run_inline_auto_compact_task(
+        Arc::clone(sess),
+        replacement_step_context,
+        world_state,
+        cancellation_token,
+    )
+    .await?;
+    Ok(true)
 }
 
 #[instrument(level = "trace", skip_all)]

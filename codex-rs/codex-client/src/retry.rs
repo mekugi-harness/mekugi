@@ -56,7 +56,6 @@ pub fn backoff(base: Duration, attempt: u64) -> Duration {
 pub enum RetryOperation {
     HttpRequest,
     Sampling,
-    RemoteCompactionV2,
 }
 
 /// Emits retry telemetry at the caller's source location without adding it to normal OTEL logs.
@@ -66,7 +65,6 @@ macro_rules! record_retry {
         let (layer, operation) = match $operation {
             $crate::RetryOperation::HttpRequest => ("http", "request"),
             $crate::RetryOperation::Sampling => ("stream", "sampling"),
-            $crate::RetryOperation::RemoteCompactionV2 => ("stream", "remote_compaction_v2"),
         };
 
         ::tracing::event!(

@@ -1,9 +1,9 @@
 //! Request-history coverage for incremental tools on Responses and Responses Lite.
 
 use anyhow::Result;
+use codex_core::AutoCompactionDisabled;
 use codex_core::ForkSnapshot;
 use codex_core::McpServersDisabled;
-use codex_core::compact::AutoCompactionDisabled;
 use codex_features::Feature;
 use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
 use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;

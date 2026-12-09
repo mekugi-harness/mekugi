@@ -5,7 +5,6 @@ use crate::McpRefreshReason;
 use crate::PromptCacheKey;
 use crate::WithTurnExtensionData;
 use crate::runtime_auth::RuntimeAuthSlot;
-use codex_login::AuthOwner;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -25,8 +24,7 @@ use crate::agent::control::AgentControlInit;
 use crate::agent::status::is_final;
 use crate::agents_md_manager::SessionInstructions;
 use crate::attestation::AttestationProvider;
-use crate::compact;
-use crate::compact::CompactedHistoryMetadata;
+use crate::compact_token_budget;
 use crate::config::ManagedFeatures;
 use crate::context::ContextualUserFragment;
 use crate::context::DeveloperInstructions;
@@ -246,13 +244,11 @@ use codex_protocol::error::Result as CodexResult;
 #[cfg(test)]
 use codex_protocol::exec_output::StreamOutput;
 
-pub(crate) mod async_compaction;
 pub(crate) mod file_audio;
 pub(crate) use file_audio::FileAudioDurations;
 
 pub(crate) mod capture_delivery;
 mod code_mode_warning;
-mod compaction_replacement;
 mod config_refresh;
 pub(crate) mod context_window;
 mod daemon_recovery;
@@ -303,8 +299,6 @@ mod turn_suspension;
 pub(crate) mod usage_metrics;
 mod world_state;
 use self::code_mode_warning::unsupported_code_mode_warning;
-use self::compaction_replacement::CompactedHistoryReplacement;
-pub(crate) use self::compaction_replacement::PrefixCompactionInstallation;
 pub(crate) use self::environment::ThreadEnvironmentDefaults;
 #[cfg(test)]
 use self::handlers::submission_dispatch_span;
@@ -497,10 +491,18 @@ pub(crate) enum ForkPersistence {
 
 /// Normal appends keep this generation; compaction and rollback start a new one.
 #[derive(Clone)]
-pub(crate) struct CompactionPrefix {
-    pub(crate) generation: u64,
-    pub(crate) len: usize,
-    pub(crate) auth_owner: Option<AuthOwner>,
+/// Metadata for a new compaction checkpoint, kept separate from its replacement history.
+///
+/// `Session::replace_compacted_history` assigns missing item IDs before constructing the persisted
+/// `CompactedItem`, ensuring the live and persisted histories remain identical.
+pub(crate) struct CompactedHistoryMetadata {
+    pub(crate) input_goal_ids: HashSet<ResponseItemId>,
+    pub(crate) message: String,
+    pub(crate) window_number: u64,
+    pub(crate) window_ids: AutoCompactWindowIds,
+    pub(crate) compaction_response_id: Option<String>,
+    pub(crate) compaction_model_hash: Option<String>,
+    pub(crate) reviewer_compaction_hash: Option<String>,
 }
 
 pub(crate) enum CompactedHistoryInstallation<'a> {
@@ -508,7 +510,6 @@ pub(crate) enum CompactedHistoryInstallation<'a> {
         CompactedHistoryMetadata,
         Option<(&'a CompactionTraceContext, &'a ContextManager)>,
     ),
-    Prefix(PrefixCompactionInstallation<'a>),
 }
 
 impl From<CompactedHistoryMetadata> for CompactedHistoryInstallation<'_> {
@@ -1497,20 +1498,17 @@ impl Session {
     ///
     /// `ModelClient` is session-scoped and intentionally does not depend on the full `Config`, so
     /// we precompute the comma-separated list of enabled experimental feature keys at session
-    /// creation time and thread it into the client. Remote compaction stays advertised unconditionally.
+    /// creation time and thread it into the client.
     fn build_model_client_beta_features_header(config: &Config) -> Option<String> {
-        Some(
-            FEATURES
-                .iter()
-                .filter(|spec| {
-                    spec.id == Feature::RemoteCompactionV2
-                        || (spec.stage.experimental_menu_description().is_some()
-                            && config.features.enabled(spec.id))
-                })
-                .map(|spec| spec.key)
-                .collect::<Vec<_>>()
-                .join(","),
-        )
+        let features: Vec<&str> = FEATURES
+            .iter()
+            .filter(|spec| {
+                spec.stage.experimental_menu_description().is_some()
+                    && config.features.enabled(spec.id)
+            })
+            .map(|spec| spec.key)
+            .collect();
+        (!features.is_empty()).then(|| features.join(","))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5289,12 +5287,8 @@ impl Session {
         installation: impl Into<CompactedHistoryInstallation<'a>>,
     ) -> bool {
         let installation = installation.into();
-        let (compaction_model_hash, trace) = match &installation {
-            CompactedHistoryInstallation::Complete(metadata, trace) => {
-                (&metadata.compaction_model_hash, *trace)
-            }
-            CompactedHistoryInstallation::Prefix(prefix) => (&prefix.model_info.comp_hash, None),
-        };
+        let CompactedHistoryInstallation::Complete(metadata, trace) = installation;
+        let compaction_model_hash = &metadata.compaction_model_hash;
         if let Some(checkpoint) = items.iter_mut().rev().find(|envelope| {
             matches!(
                 envelope.item,
@@ -5313,45 +5307,17 @@ impl Session {
             Some(history) => history.lock().await.observation_clock.floor_ms(),
             None => None,
         };
-        let (compacted_item, world_state_baseline, started_item) = {
+        let (compacted_item, world_state_baseline) = {
             let mut state = self.state.lock().await;
-            let complete_replacement =
-                matches!(&installation, CompactedHistoryInstallation::Complete(..));
-            let replacement = match installation {
-                CompactedHistoryInstallation::Complete(metadata, _) => {
-                    let context = state
-                        .additional_context
-                        .restore_compacted_items(state.history.annotated_items(), &mut items);
-                    if !context.is_empty() {
-                        items = compact::insert_initial_context_before_last_real_user_or_summary(
-                            items, context,
-                        );
-                    }
-                    CompactedHistoryReplacement {
-                        items,
-                        world_state_baseline,
-                        metadata,
-                        started_item: None,
-                    }
-                }
-                CompactedHistoryInstallation::Prefix(prefix) => {
-                    let Some(replacement) = prefix.assemble_replacement(
-                        &mut state,
-                        items,
-                        world_state_baseline,
-                        self.services.model_client.auth_owner(),
-                    ) else {
-                        return false;
-                    };
-                    replacement
-                }
-            };
-            let CompactedHistoryReplacement {
-                mut items,
-                world_state_baseline,
-                metadata,
-                started_item,
-            } = replacement;
+            let context = state
+                .additional_context
+                .restore_compacted_items(state.history.annotated_items(), &mut items);
+            if !context.is_empty() {
+                items =
+                    compact_token_budget::insert_initial_context_before_last_real_user_or_summary(
+                        items, context,
+                    );
+            }
             // History assigns sequences on append and on legacy replay. Only newly
             // rendered context in this replacement should receive a prefix ID.
             let fresh = items.iter_mut().filter(|entry| {
@@ -5368,25 +5334,23 @@ impl Session {
             }
             // Goal edits are published outside the running task. Keep edits accepted after
             // the compaction input snapshot, in their original order, after its replacement.
-            if complete_replacement {
-                let replacement_goal_ids = crate::context::UserGoalUpdate::message_ids(
-                    items.iter().map(|envelope| &envelope.item),
-                );
-                items.extend(
-                    state
-                        .history
-                        .annotated_items()
-                        .iter()
-                        .filter(|envelope| {
-                            crate::context::UserGoalUpdate::message_text(&envelope.item).is_some()
-                                && envelope.item.id().is_some_and(|id| {
-                                    !metadata.input_goal_ids.contains(id)
-                                        && !replacement_goal_ids.contains(id)
-                                })
-                        })
-                        .cloned(),
-                );
-            }
+            let replacement_goal_ids = crate::context::UserGoalUpdate::message_ids(
+                items.iter().map(|envelope| &envelope.item),
+            );
+            items.extend(
+                state
+                    .history
+                    .annotated_items()
+                    .iter()
+                    .filter(|envelope| {
+                        crate::context::UserGoalUpdate::message_text(&envelope.item).is_some()
+                            && envelope.item.id().is_some_and(|id| {
+                                !metadata.input_goal_ids.contains(id)
+                                    && !replacement_goal_ids.contains(id)
+                            })
+                    })
+                    .cloned(),
+            );
             state.history.checkpoint_sampling(&mut items);
             let replacement_history = items.clone();
             state
@@ -5421,7 +5385,7 @@ impl Session {
                 latest_token_usage_record: state.latest_token_usage_record.clone(),
                 resume_metadata: Some(resume_metadata),
             };
-            (compacted_item, world_state_baseline, started_item)
+            (compacted_item, world_state_baseline)
         };
 
         // Use the replacement captured under the state lock, including goal edits retained
@@ -5435,10 +5399,6 @@ impl Session {
             );
         }
 
-        if let Some((turn_context, item)) = started_item {
-            // The prefix is now known to be valid; announce the install before checkpoint I/O.
-            self.emit_turn_item_started(turn_context, item).await;
-        }
         let world_state_item = WorldStateItem::full(world_state_baseline.into_object());
         let rollout_items = [
             RolloutItem::Compacted(Box::new(compacted_item)),
@@ -5862,7 +5822,7 @@ impl Session {
         let turn_context = step_context.turn.as_ref();
         let history = self.clone_history().await;
         let input_goal_ids = crate::context::UserGoalUpdate::message_ids(history.raw_items());
-        let retained_client_items = crate::compact_remote_v2::retained_client_items(
+        let retained_client_items = crate::compact_token_budget::retained_client_items(
             history.annotated_items(),
             &history.file_audio_durations,
             ResponseItemEnvelope::is_always_retained,

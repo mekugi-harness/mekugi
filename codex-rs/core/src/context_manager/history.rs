@@ -1759,7 +1759,7 @@ pub(crate) fn is_user_turn_boundary(item: &ResponseItem) -> bool {
         // Local compaction persists its synthetic summary as a user-role message.
         // It must not consume a rollback turn or become the transcript boundary.
         && !content.iter().any(|part| matches!(part,
-            ContentItem::InputText { text } if crate::compact::is_summary_message(text))))
+            ContentItem::InputText { text } if crate::compact_token_budget::is_summary_message(text))))
         || (role == "assistant" && is_inter_agent_instruction_content(content))
 }
 

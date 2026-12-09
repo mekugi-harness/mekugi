@@ -58,10 +58,6 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
             model.auto_review_model_override = Some("gpt-5.6-luna".to_owned());
         })
         .with_config(|config| {
-            config
-                .features
-                .disable(Feature::GuardianReuseParentCompaction)
-                .expect("review the legacy transcript rather than the opaque checkpoint");
             config.permissions.approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
             config.model_auto_compact_token_limit = Some(1_000_000);

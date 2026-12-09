@@ -1,4 +1,4 @@
-use crate::compact::content_items_to_text;
+use crate::compact_token_budget::content_items_to_text;
 use crate::event_mapping::is_contextual_user_message;
 use crate::session::session::Session;
 use chrono::Utc;
