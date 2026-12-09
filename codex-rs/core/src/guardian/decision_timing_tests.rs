@@ -1,7 +1,7 @@
 #![cfg(test)]
 //! Verifies review timing binds to its invocation before scheduling and respects the capture gate.
 
-use codex_analytics::IncompleteReason;
+use crate::turn_timing::IncompleteReason;
 use codex_direct_tool_timing::ToolBatchTiming;
 use codex_utils_critical_path::CriticalPath;
 use codex_utils_critical_path::PathDurations;
@@ -87,7 +87,8 @@ async fn decision_binds_before_scheduling_and_does_not_follow_reused_ids(
         crate::guardian::GuardianReviewOptions {
             require_guardian: true,
             plugin_attribution_override: None,
-            approval_request_source: codex_analytics::GuardianApprovalRequestSource::MainTurn,
+            approval_request_source:
+                codex_guardian_reviewer::GuardianApprovalRequestSource::MainTurn,
             external_cancel: Some(cancellation),
             require_synchronous_review: false,
         },
@@ -205,7 +206,8 @@ async fn network_review_timing_uses_trigger_owner(owned: bool) {
         super::GuardianReviewOptions {
             require_guardian: true,
             plugin_attribution_override: None,
-            approval_request_source: codex_analytics::GuardianApprovalRequestSource::MainTurn,
+            approval_request_source:
+                codex_guardian_reviewer::GuardianApprovalRequestSource::MainTurn,
             external_cancel: None,
             require_synchronous_review: false,
         },

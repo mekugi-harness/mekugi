@@ -17,7 +17,6 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::responses_metadata::AGENT_NAME_KEY;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
-use crate::responses_metadata::MAX_EXTRA_METADATA_VALUE_BYTES;
 use crate::responses_metadata::PARENT_TURN_ID_KEY;
 use crate::responses_metadata::ROOT_TURN_ID_KEY;
 use crate::responses_metadata::TurnMetadataWorkspace;
@@ -195,36 +194,6 @@ pub(crate) struct TurnMetadataState {
     responses_api_metadata: RwLock<BTreeMap<String, String>>,
     responsesapi_client_metadata: RwLock<BTreeMap<String, String>>,
     user_input_requested_during_turn: AtomicBool,
-}
-
-impl codex_analytics::TurnAnalyticsMetadata for TurnMetadataState {
-    fn root_turn_id(&self) -> Option<String> {
-        TurnMetadataState::root_turn_id(self)
-    }
-
-    fn turn_trigger(&self) -> Option<String> {
-        self.turn_trigger
-            .get()
-            .filter(|trigger| trigger.len() <= MAX_EXTRA_METADATA_VALUE_BYTES)
-            .cloned()
-    }
-
-    fn codex_turn_source(&self) -> Option<String> {
-        // Match Responses metadata precedence without copying oversized client values to analytics.
-        let configured_metadata = self
-            .responses_api_metadata
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let client_metadata = self
-            .responsesapi_client_metadata
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        configured_metadata
-            .get("source")
-            .or_else(|| client_metadata.get("source"))
-            .filter(|source| source.len() <= MAX_EXTRA_METADATA_VALUE_BYTES)
-            .cloned()
-    }
 }
 
 impl TurnMetadataState {

@@ -6,11 +6,11 @@ mod request;
 pub(super) use request::ReviewAuthorization;
 
 use crate::guardian_review::ReviewRetrieval;
-use codex_analytics::GuardianApprovalRequestSource;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_features::Feature;
+use codex_guardian_reviewer::GuardianApprovalRequestSource;
 use codex_guardian_reviewer::GuardianAssessment;
+use codex_guardian_reviewer::GuardianReviewAnalyticsResult;
 use codex_guardian_reviewer::GuardianReviewError;
 use codex_guardian_reviewer::GuardianReviewOutcome;
 #[cfg(test)]

@@ -55,7 +55,7 @@ impl ThreadBudgetPolicy {
     pub(crate) fn defer_compaction_start(
         &self,
         source: &codex_protocol::protocol::SessionSource,
-        phase: codex_analytics::CompactionPhase,
+        phase: crate::responses_metadata::CompactionPhase,
     ) -> bool {
         work_gate::defer_compaction_start(self, source, phase)
     }

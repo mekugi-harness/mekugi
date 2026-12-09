@@ -744,8 +744,8 @@ impl SessionTask for UncooperativeTimedTask {
 #[test_case::test_case(true; "finished before wait")]
 #[tokio::test(flavor = "current_thread")]
 async fn abort_drops_timing_guards_before_profile_completion(finished_before_wait: bool) {
-    use codex_analytics::IncompleteReason::ForcedTeardown;
-    use codex_analytics::TurnCriticalPath;
+    use crate::turn_timing::IncompleteReason::ForcedTeardown;
+    use crate::turn_timing::TurnCriticalPath;
     use codex_protocol::protocol::TurnAbortReason;
 
     let (session, context, _receiver) = make_session_and_context_with_rx().await;
@@ -801,9 +801,9 @@ async fn abort_drops_timing_guards_before_profile_completion(finished_before_wai
 
 #[tokio::test]
 async fn turn_critical_path_metrics_count_each_capture_once() {
-    use codex_analytics::IncompleteReason::Unclassified;
-    use codex_analytics::TurnCriticalPath;
-    use codex_analytics::TurnCriticalPathDurations;
+    use crate::turn_timing::IncompleteReason::Unclassified;
+    use crate::turn_timing::TurnCriticalPath;
+    use crate::turn_timing::TurnCriticalPathDurations;
 
     let (session, mut context, _rx) = make_session_and_context_with_rx().await;
     let context = Arc::get_mut(&mut context).unwrap();

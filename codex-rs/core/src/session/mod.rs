@@ -57,19 +57,12 @@ use crate::session::turn_context::TurnEnvironment;
 use crate::stream_events_utils::mark_thread_memory_mode_polluted_if_external_context;
 use crate::tools::policy_transforms::intersect_permission_profiles_with_context;
 use crate::turn_metadata::TurnMetadataState;
+use crate::turn_timing::IncompleteReason;
 use crate::turn_timing::now_unix_timestamp_ms;
 use async_channel::Receiver;
 use async_channel::Sender;
-use chrono::DateTime;
 use chrono::Local;
 use chrono::Utc;
-use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::ImagePreparationFact;
-use codex_analytics::ImagePreparationMetadata;
-use codex_analytics::IncompleteReason;
-use codex_analytics::SubAgentThreadStartedInput;
-use codex_analytics::ThreadInitializationMode;
-use codex_analytics::TurnCodexErrorFact;
 use codex_async_utils::OrCancelExt;
 use codex_attachment_store::AttachmentStore;
 use codex_attachment_store::InlineAttachmentStore;
@@ -106,7 +99,6 @@ use codex_otel::set_parent_from_w3c_trace_context;
 use codex_prompts::ResolvedModelMessages;
 use codex_prompts::render_model_instructions;
 use codex_protocol::ResponseUsageMetadata;
-use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::ElicitationRequest;
 use codex_protocol::approvals::ElicitationRequestEvent;
@@ -553,7 +545,6 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) turn_extension_init: ExtensionDataInit,
     pub(crate) client_mcp_extensions: ClientMcpExtensions,
     pub(crate) reserved_thread_id: Option<ThreadId>,
-    pub(crate) analytics_events_client: Option<AnalyticsEventsClient>,
     pub(crate) image_store: Arc<dyn AttachmentStore>,
     pub(crate) thread_store: Arc<dyn ThreadStore>,
     pub(crate) attestation_provider: Option<Arc<dyn AttestationProvider>>,
@@ -764,7 +755,6 @@ impl Session {
             turn_extension_init,
             client_mcp_extensions,
             reserved_thread_id,
-            analytics_events_client,
             image_store,
             thread_store,
             attestation_provider,
@@ -1122,7 +1112,6 @@ impl Session {
             reserved_thread_id,
             environment_manager,
             inherited_environments,
-            analytics_events_client,
             image_store,
             thread_store,
             resume_preparation,
@@ -2616,17 +2605,6 @@ impl Session {
         }
     }
 
-    /// Record a terminal CodexErr before the app-server completion notification is reduced.
-    pub(crate) fn track_turn_codex_error(&self, turn_context: &TurnContext, error: &CodexErr) {
-        self.services
-            .analytics_events_client
-            .track_turn_codex_error(TurnCodexErrorFact::from_codex_err(
-                self.thread_id.to_string(),
-                turn_context.sub_id.clone(),
-                error,
-            ));
-    }
-
     /// Returns the reviewer pool installed by the Guardian extension.
     pub(crate) fn guardian_review_session(&self) -> Option<Arc<GuardianReviewSessionManager>> {
         self.services
@@ -2709,24 +2687,6 @@ impl Session {
             id: turn_context.sub_id.clone(),
             msg,
         };
-        // Private reviewers have no app-server listener; publicly resumed Guardian threads do.
-        if matches!(
-            &turn_context.session_source,
-            SessionSource::SubAgent(SubAgentSource::Other(name))
-                if name == crate::guardian::GUARDIAN_REVIEWER_NAME
-        ) && self.services.analytics_events_client.is_enabled()
-            && turn_context.parent_thread_id.is_some()
-            && self
-                .state
-                .lock()
-                .await
-                .session_configuration
-                .trusted_guardian_reviewer
-        {
-            self.services
-                .analytics_events_client
-                .track_guardian_session_event(self.thread_id, &event);
-        }
         let native_result = turn_context.multi_agent_version == MultiAgentVersion::V2
             && matches!(
                 &event.msg,
@@ -3733,10 +3693,7 @@ impl Session {
         let entry = {
             let mut active = self.active_turn.lock().await;
             match active.as_mut() {
-                Some(at) => {
-                    let sender = at.turn_state.lock().await.remove_pending_user_input(sub_id);
-                    sender
-                }
+                Some(at) => at.turn_state.lock().await.remove_pending_user_input(sub_id),
                 None => None,
             }
         };
@@ -3966,7 +3923,7 @@ impl Session {
         turn_context: &TurnContext,
         model_info: &ModelInfo,
         mut items: Vec<ResponseItemEnvelope>,
-    ) -> (Vec<ResponseItemEnvelope>, Vec<ImagePreparationMetadata>) {
+    ) -> Vec<ResponseItemEnvelope> {
         let image_mode = ImagePreparationMode::for_model(&turn_context.config.features, model_info);
         let resize_notices = if turn_context
             .config
@@ -3978,7 +3935,7 @@ impl Session {
             ImageResizeNoticeMode::Disabled
         };
         // Keep nested image-upload futures out of every caller's future frame.
-        let image_preparations = Box::pin(prepare_image_response_items(
+        Box::pin(prepare_image_response_items(
             &self.thread_id.to_string(),
             turn_context.config.ephemeral,
             &mut items,
@@ -4010,7 +3967,7 @@ impl Session {
             Self::stamp_response_item_for_history(item, &turn_context.sub_id);
             self.assign_missing_response_item_id(item);
         }
-        (items, image_preparations)
+        items
     }
 
     pub(crate) fn assign_missing_response_item_id(&self, item: &mut ResponseItem) {
@@ -4086,17 +4043,10 @@ impl Session {
         turn_context: &TurnContext,
         model_info: &ModelInfo,
         items: Vec<ResponseItemEnvelope>,
-        image_preparations: Vec<ImagePreparationMetadata>,
     ) {
         // Ordinary history persistence retains its existing best-effort behavior.
         let _ = self
-            .record_prepared_items(
-                turn_context,
-                model_info,
-                items,
-                image_preparations,
-                /*realtime*/ None,
-            )
+            .record_prepared_items(turn_context, model_info, items, /*realtime*/ None)
             .await;
     }
 
@@ -4109,7 +4059,6 @@ impl Session {
         turn_context: &TurnContext,
         model_info: &ModelInfo,
         mut items: Vec<ResponseItemEnvelope>,
-        image_preparations: Vec<ImagePreparationMetadata>,
         realtime: Option<RealtimeRecord<'_>>,
     ) -> std::io::Result<()> {
         // Save the originating history budget for replay.
@@ -4267,14 +4216,6 @@ impl Session {
                 operation,
                 codex_protocol::feature_use::FeatureUseEvent::ProgressDelivered,
             );
-        }
-        for image in image_preparations {
-            self.services
-                .analytics_events_client
-                .track_image_preparation(ImagePreparationFact {
-                    turn_id: turn_context.sub_id.clone(),
-                    metadata: image,
-                });
         }
         if let Some(RealtimeRecord::Handoff(prepared)) = &realtime {
             self.finish_realtime_handoff(prepared, &items[0]).await;
@@ -4851,7 +4792,7 @@ impl Session {
                 }
             }
         }
-        let (mut prepared, _) = self
+        let mut prepared = self
             .prepare_conversation_items_for_history(turn_context, model_info, vec![envelope])
             .await;
         let mut response_item = prepared.remove(0);
@@ -6199,7 +6140,7 @@ impl Session {
                 codex_history::HEARTBEAT_CONTENT_KIND.to_owned(),
             )]);
         }
-        let (prepared_items, image_preparations) = self
+        let prepared_items = self
             .prepare_conversation_items_for_history(
                 turn_context,
                 model_info,
@@ -6222,7 +6163,6 @@ impl Session {
                 turn_context,
                 model_info,
                 prepared_items,
-                image_preparations,
                 realtime.as_ref().map(RealtimeRecord::Handoff),
             )
             .await
@@ -6231,11 +6171,6 @@ impl Session {
                 self.reject_realtime_handoff(prepared.id).await;
             }
             return Err(error);
-        }
-        if metadata.origin.is_user() {
-            self.services
-                .analytics_events_client
-                .track_accepted_user_input(&turn_context.sub_id, metadata.used_dictation);
         }
         // Existing clients use this accepted input item to identify delegated turns.
         // The realtime receipt adds provenance without changing that live contract.
@@ -6352,54 +6287,6 @@ fn apply_prepared_image_file_ids(
             }
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_subagent_session_started(
-    analytics_events_client: &AnalyticsEventsClient,
-    client_metadata: AppServerClientMetadata,
-    session_id: SessionId,
-    thread_id: ThreadId,
-    parent_thread_id: Option<ThreadId>,
-    thread_config: ThreadConfigSnapshot,
-    subagent_source: SubAgentSource,
-    resumed_created_at: Option<DateTime<Utc>>,
-) {
-    let initialization_mode = if resumed_created_at.is_some() {
-        ThreadInitializationMode::Resumed
-    } else {
-        ThreadInitializationMode::New
-    };
-    let created_at =
-        u64::try_from(resumed_created_at.unwrap_or_else(Utc::now).timestamp()).unwrap_or_default();
-    let AppServerClientMetadata {
-        client_name,
-        client_version,
-    } = client_metadata;
-    if (client_name.is_none() || client_version.is_none())
-        && subagent_source.kind() != crate::guardian::GUARDIAN_REVIEWER_NAME
-    {
-        tracing::warn!("skipping subagent thread analytics: missing inherited client metadata");
-        return;
-    }
-    let input = SubAgentThreadStartedInput {
-        session_id: session_id.to_string(),
-        thread_id: thread_id.to_string(),
-        parent_thread_id: parent_thread_id.map(|thread_id| thread_id.to_string()),
-        forked_from_thread_id: thread_config
-            .forked_from_thread_id
-            .map(|thread_id| thread_id.to_string()),
-        product_client_id: thread_config.originator.clone(),
-        client_name,
-        client_version,
-        model: thread_config.model,
-        ephemeral: thread_config.ephemeral,
-        thread_source: thread_config.thread_source,
-        subagent_source,
-        initialization_mode,
-        created_at,
-    };
-    analytics_events_client.track_subagent_thread_started(input);
 }
 
 /// Builds hook configuration for one config snapshot, including any enabled plugin hooks.

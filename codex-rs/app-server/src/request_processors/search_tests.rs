@@ -5,10 +5,7 @@ use tokio::sync::mpsc;
 #[tokio::test]
 async fn connection_closed_drops_only_disconnected_fuzzy_search_sessions() {
     let (outgoing_tx, _outgoing_rx) = mpsc::channel(16);
-    let outgoing = Arc::new(OutgoingMessageSender::new(
-        outgoing_tx,
-        codex_analytics::AnalyticsEventsClient::disabled(),
-    ));
+    let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
     let processor = SearchRequestProcessor::new(outgoing);
     let root = TempDir::new().expect("temp dir");
     let roots = vec![root.path().to_string_lossy().into_owned()];

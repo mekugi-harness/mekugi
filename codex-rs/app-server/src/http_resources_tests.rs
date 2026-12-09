@@ -1,7 +1,6 @@
 use super::*;
 use anyhow::Result;
 use axum::body::to_bytes;
-use codex_analytics::AnalyticsEventsClient;
 use codex_arg0::Arg0DispatchPaths;
 use codex_login::AuthManager;
 use codex_protocol::ContextWindowId;
@@ -61,10 +60,7 @@ async fn test_processor_with_state_db(
     let config_manager =
         ConfigManager::without_managed_config_for_tests(config.codex_home.to_path_buf());
     let (outgoing_tx, outgoing_rx) = mpsc::channel(/*buffer*/ 16);
-    let outgoing = Arc::new(OutgoingMessageSender::new(
-        outgoing_tx,
-        AnalyticsEventsClient::disabled(),
-    ));
+    let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
     let thread_state_manager = ThreadStateManager::new();
     let thread_watch_manager = ThreadWatchManager::new_with_outgoing(outgoing.clone());
     let skills_watcher = SkillsWatcher::new(

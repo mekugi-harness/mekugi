@@ -1,7 +1,7 @@
 //! Owns Guardian approval-request data, classification, and assessment/reporting mappings.
 //! Request debug output excludes action arguments, which may contain credentials.
 
-use codex_analytics::GuardianReviewedAction;
+use crate::GuardianReviewedAction;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::approvals::GuardianCommandSource;
 use codex_protocol::approvals::NetworkApprovalProtocol;

@@ -23,13 +23,13 @@ use std::sync::atomic::Ordering;
 #[cfg(test)]
 use std::time::Duration;
 
-use codex_analytics::GuardianReviewAnalyticsResult;
-use codex_analytics::GuardianReviewSessionAnalyticsParams;
-use codex_analytics::GuardianReviewSessionKind;
 use codex_extension_api::Instructions;
 #[cfg(test)]
 use codex_guardian_reviewer::ConversationState;
+use codex_guardian_reviewer::GuardianReviewAnalyticsResult;
 use codex_guardian_reviewer::GuardianReviewForkSnapshot;
+use codex_guardian_reviewer::GuardianReviewSessionAnalyticsParams;
+use codex_guardian_reviewer::GuardianReviewSessionKind;
 pub use codex_guardian_reviewer::GuardianReviewState;
 use codex_guardian_reviewer::GuardianTranscriptSource;
 use codex_guardian_reviewer::PendingNodeReplEvidenceAdmission;
@@ -53,7 +53,6 @@ use codex_protocol::protocol::Event;
 #[cfg(test)]
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
-use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TokenUsage;
 use futures::future::BoxFuture;
 use serde_json::Value;
@@ -85,7 +84,6 @@ use codex_thread_store::PersistContext;
 use codex_utils_path_uri::PathUri;
 
 use super::ApprovalRequestReasons;
-use super::GUARDIAN_REVIEWER_NAME;
 use super::GuardianApprovalRequest;
 use super::GuardianReviewContext;
 use super::input_budget::PendingReviewContext;

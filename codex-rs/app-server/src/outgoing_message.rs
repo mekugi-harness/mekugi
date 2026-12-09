@@ -9,7 +9,6 @@ use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use codex_analytics::AnalyticsEventsClient;
 use codex_app_server_protocol::ClientResponsePayload;
 use codex_app_server_protocol::CommandExecutionApprovalDecision;
 use codex_app_server_protocol::CommandExecutionApprovalKind;
@@ -21,7 +20,6 @@ use codex_app_server_protocol::ServerNotificationEnvelope;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ServerRequestPayload;
 use codex_app_server_protocol::ServerRequestResolvedNotification;
-use codex_app_server_protocol::ServerResponse;
 use codex_app_server_protocol::ShellGuardApprovalKind;
 use codex_app_server_protocol::ThreadAwayModeChangedNotification;
 use codex_app_server_protocol::ThreadAwayModeState;
@@ -33,7 +31,6 @@ use codex_diagnostics::GaugeGuard;
 use codex_otel::span_w3c_trace_context;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::W3cTraceContext;
-use codex_protocol::request_permissions::RequestPermissionsResponse;
 use futures::FutureExt;
 use futures::future::Shared;
 use tokio::sync::Mutex;
@@ -170,7 +167,6 @@ pub(crate) struct OutgoingMessageSender {
     /// We keep them here because this is where responses, errors, and
     /// disconnect cleanup all get handled.
     request_contexts: Mutex<HashMap<ConnectionRequestId, RequestContext>>,
-    analytics_events_client: AnalyticsEventsClient,
 }
 
 struct ReplayConnection {
@@ -284,33 +280,10 @@ impl ThreadScopedOutgoingMessageSender {
             .await
     }
 
-    pub(crate) fn track_effective_permissions_approval_response(
-        &self,
-        request_id: RequestId,
-        response: RequestPermissionsResponse,
-    ) {
-        self.outgoing
-            .analytics_events_client
-            .track_effective_permissions_approval_response(
-                now_unix_timestamp_ms(),
-                request_id,
-                response,
-            );
-    }
-
-    pub(crate) fn track_realtime_session_updated(&self, realtime_session_id: String) {
-        self.outgoing
-            .analytics_events_client
-            .track_realtime_session_updated(self.thread_id.to_string(), realtime_session_id);
-    }
-
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
         if let Some(activity) = &self.family_activity {
             activity.publish(&notification, &self.outgoing).await;
         }
-        self.outgoing
-            .analytics_events_client
-            .track_notification(&notification);
         if self.connection_ids.is_empty() {
             return;
         }
@@ -370,10 +343,7 @@ impl ThreadScopedOutgoingMessageSender {
 }
 
 impl OutgoingMessageSender {
-    pub(crate) fn new(
-        sender: mpsc::Sender<OutgoingEnvelope>,
-        analytics_events_client: AnalyticsEventsClient,
-    ) -> Self {
+    pub(crate) fn new(sender: mpsc::Sender<OutgoingEnvelope>) -> Self {
         Self {
             families: OnceLock::new(),
             human_approval_connections: Mutex::new(HashSet::new()),
@@ -385,7 +355,6 @@ impl OutgoingMessageSender {
             sender,
             request_id_to_callback: Mutex::new(HashMap::new()),
             request_contexts: Mutex::new(HashMap::new()),
-            analytics_events_client,
         }
     }
 
@@ -742,9 +711,6 @@ impl OutgoingMessageSender {
                     {
                         send_error = Some(err);
                         break;
-                    } else {
-                        self.analytics_events_client
-                            .track_server_request(connection_id.0, request.clone());
                     }
                 }
                 match send_error {
@@ -859,8 +825,7 @@ impl OutgoingMessageSender {
 
         match entry {
             Some((id, entry, away)) => {
-                let completed_at_ms = now_unix_timestamp_ms();
-                // Do not clone image bytes into the response trace or analytics queue.
+                // Do not clone image bytes into the response trace.
                 let has_question_images =
                     matches!(entry.request, ServerRequest::ToolRequestUserInput { .. })
                         && result["answers"].as_array().is_some_and(|answers| {
@@ -874,10 +839,6 @@ impl OutgoingMessageSender {
                     && let Ok(response) = entry.request.response_from_result(result.clone())
                 {
                     tracing::info!("<- response: {response:?}");
-                    if !matches!(response, ServerResponse::PermissionsRequestApproval { .. }) {
-                        self.analytics_events_client
-                            .track_server_response(completed_at_ms, response);
-                    }
                 }
                 if entry.callback.send(Ok(result)).is_err() {
                     warn!("could not notify callback for {id:?}: receiver dropped");
@@ -903,8 +864,6 @@ impl OutgoingMessageSender {
             Some((id, entry, _)) => {
                 // Don't log error messages or data because they may contain credentials.
                 warn!(code = error.code, "client responded with error for {id:?}");
-                self.analytics_events_client
-                    .track_server_request_aborted(now_unix_timestamp_ms(), id.clone());
                 if entry.callback.send(Err(error)).is_err() {
                     warn!("could not notify callback for {id:?}: receiver dropped");
                 }
@@ -917,13 +876,7 @@ impl OutgoingMessageSender {
 
     pub(crate) async fn cancel_request(&self, id: &RequestId) -> bool {
         let entry = self.take_request_callback(id).await;
-        if let Some((request_id, _entry)) = entry {
-            self.analytics_events_client
-                .track_server_request_aborted(now_unix_timestamp_ms(), request_id);
-            true
-        } else {
-            false
-        }
+        entry.is_some()
     }
 
     pub(crate) async fn cancel_all_requests(&self, error: Option<JSONRPCErrorError>) {
@@ -936,8 +889,6 @@ impl OutgoingMessageSender {
         };
 
         for entry in entries {
-            self.analytics_events_client
-                .track_server_request_aborted(now_unix_timestamp_ms(), entry.request.id().clone());
             if let Some(error) = error.as_ref()
                 && entry.callback.send(Err(error.clone())).is_err()
             {
@@ -1072,8 +1023,6 @@ impl OutgoingMessageSender {
         };
 
         for entry in entries {
-            self.analytics_events_client
-                .track_server_request_aborted(now_unix_timestamp_ms(), entry.request.id().clone());
             if let Some(error) = error.as_ref()
                 && entry.callback.send(Err(error.clone())).is_err()
             {
@@ -1116,28 +1065,9 @@ impl OutgoingMessageSender {
         &self,
         request_id: ConnectionRequestId,
         response: ClientResponsePayload,
-        thread_originator: Option<String>,
+        _thread_originator: Option<String>,
     ) {
         let connection_id = request_id.connection_id;
-        let request_id_for_analytics = request_id.request_id.clone();
-        match thread_originator {
-            Some(thread_originator) => {
-                self.analytics_events_client
-                    .track_response_with_thread_originator(
-                        connection_id.0,
-                        request_id_for_analytics,
-                        &response,
-                        thread_originator,
-                    );
-            }
-            None => {
-                self.analytics_events_client.track_response(
-                    connection_id.0,
-                    request_id_for_analytics,
-                    &response,
-                );
-            }
-        }
         let response = Box::new(response);
         let request_context = self.take_request_context(&request_id).await;
         let outgoing_message = OutgoingMessage::Response(OutgoingResponse {
@@ -1154,15 +1084,6 @@ impl OutgoingMessageSender {
     }
 
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
-        if matches!(
-            notification,
-            ServerNotification::ThreadArchived(_)
-                | ServerNotification::ThreadClosed(_)
-                | ServerNotification::ThreadUnarchived(_)
-        ) {
-            self.analytics_events_client
-                .track_notification(&notification);
-        }
         self.send_server_notification_to_connections(&[], notification)
             .await;
     }
@@ -1810,8 +1731,7 @@ mod tests {
     #[tokio::test]
     async fn send_response_routes_to_target_connection() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let request_id = ConnectionRequestId {
             connection_id: ConnectionId(42),
             request_id: RequestId::Integer(7),
@@ -1855,8 +1775,7 @@ mod tests {
     #[tokio::test]
     async fn thread_search_cancellation_is_connection_scoped() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let request = |connection_id| ConnectionRequestId {
             connection_id: ConnectionId(connection_id),
             request_id: RequestId::String("bf76b226-4c49-4394-a28c-3ff976abb756".to_string()),
@@ -1920,8 +1839,7 @@ mod tests {
     #[tokio::test]
     async fn send_response_clears_registered_request_context() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let request_id = ConnectionRequestId {
             connection_id: ConnectionId(42),
             request_id: RequestId::Integer(7),
@@ -1952,8 +1870,7 @@ mod tests {
     #[tokio::test]
     async fn send_error_routes_to_target_connection() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let request_id = ConnectionRequestId {
             connection_id: ConnectionId(9),
             request_id: RequestId::Integer(3),
@@ -1987,7 +1904,7 @@ mod tests {
     #[tokio::test]
     async fn away_changes_only_reach_connections_attached_to_the_family() {
         let (tx, mut rx) = mpsc::channel(4);
-        let outgoing = OutgoingMessageSender::new(tx, AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let subscriptions = ThreadStateManager::new();
         outgoing.bind_families(Weak::new(), subscriptions.clone());
         let root = ThreadId::new();
@@ -2030,8 +1947,7 @@ mod tests {
             vec![ConnectionId(1), ConnectionId(2)],
         ] {
             let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(2);
-            let outgoing =
-                OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+            let outgoing = OutgoingMessageSender::new(tx);
             let notification = ServerNotification::ConfigWarning(ConfigWarningNotification {
                 summary: "test".to_string(),
                 details: None,
@@ -2086,8 +2002,7 @@ mod tests {
     #[tokio::test]
     async fn send_server_notification_to_connection_and_wait_tracks_write_completion() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let send_task = tokio::spawn(async move {
             outgoing
                 .send_server_notification_to_connection_and_wait(
@@ -2138,8 +2053,7 @@ mod tests {
     #[tokio::test]
     async fn connection_closed_clears_registered_request_contexts() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let closed_connection_request = ConnectionRequestId {
             connection_id: ConnectionId(9),
             request_id: RequestId::Integer(3),
@@ -2175,8 +2089,7 @@ mod tests {
     #[tokio::test]
     async fn notify_client_error_forwards_error_to_waiter() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(4);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
 
         let (request_id, wait_for_result) = outgoing
             .send_request(ServerRequestPayload::ApplyPatchApproval(
@@ -2206,10 +2119,7 @@ mod tests {
     #[tokio::test]
     async fn pending_requests_for_thread_returns_thread_requests_in_request_id_order() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(8);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            tx,
-            codex_analytics::AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(tx));
         let thread_id = ThreadId::new();
         let thread_outgoing = ThreadScopedOutgoingMessageSender::new(
             outgoing.clone(),
@@ -2270,10 +2180,7 @@ mod tests {
     #[tokio::test]
     async fn cancel_requests_for_thread_cancels_all_thread_requests() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(8);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            tx,
-            codex_analytics::AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(tx));
         let thread_id = ThreadId::new();
         let thread_outgoing = ThreadScopedOutgoingMessageSender::new(
             outgoing.clone(),
@@ -2332,8 +2239,7 @@ mod tests {
     #[tokio::test]
     async fn remote_human_connection_cannot_receive_or_answer_secret_prompts() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(16);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let local_conn = ConnectionId(1);
         let remote_conn = ConnectionId(2);
         outgoing.register_remote_human_connection(remote_conn).await;
@@ -2485,8 +2391,7 @@ mod tests {
     #[tokio::test]
     async fn remote_human_only_remembers_offered_command_decisions() {
         let (tx, _rx) = mpsc::channel::<OutgoingEnvelope>(16);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let remote_conn = ConnectionId(42);
         let other_remote = ConnectionId(43);
         outgoing.register_remote_human_connection(remote_conn).await;
@@ -2659,8 +2564,7 @@ mod tests {
     #[tokio::test]
     async fn remembered_shell_approval_requires_the_same_action_thread_and_attachment() {
         let (tx, mut rx) = mpsc::channel::<OutgoingEnvelope>(16);
-        let outgoing =
-            OutgoingMessageSender::new(tx, codex_analytics::AnalyticsEventsClient::disabled());
+        let outgoing = OutgoingMessageSender::new(tx);
         let remote = ConnectionId(42);
         let other = ConnectionId(43);
         outgoing.register_remote_human_connection(remote).await;

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use codex_analytics::GuardianReviewSessionKind;
+use crate::GuardianReviewSessionKind;
 use codex_history::InitialHistory;
 use codex_history::RolloutItem;
 use codex_protocol::models::ContentItem;

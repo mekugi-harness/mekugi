@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use codex_analytics::GuardianApprovalRequestSource;
+use codex_guardian_reviewer::GuardianApprovalRequestSource;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ReviewDecision;

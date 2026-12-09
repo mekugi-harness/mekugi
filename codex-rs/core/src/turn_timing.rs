@@ -6,8 +6,6 @@ use std::time::Instant;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use codex_analytics::IncompleteReason;
-use codex_analytics::TurnProfile;
 use codex_direct_tool_timing::DirectToolTimings;
 use codex_otel::TURN_TTFM_DURATION_METRIC;
 use codex_protocol::ThreadId;
@@ -21,6 +19,72 @@ use crate::stream_events_utils::raw_assistant_output_text_from_item;
 use codex_direct_tool_timing::ToolBatchTiming;
 use codex_utils_critical_path::CriticalPath;
 use codex_utils_critical_path::WorkKind;
+use serde::Serialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IncompleteReason {
+    CodeModeUnsupported,
+    UnsupportedOperation,
+    MissingTurnStart,
+    UnattributedReview,
+    UnattributedUserWait,
+    ForcedTeardown,
+    Unclassified,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum TurnCriticalPath {
+    #[default]
+    Disabled,
+    Incomplete(Vec<IncompleteReason>),
+    Complete(TurnCriticalPathDurations),
+}
+
+impl TurnCriticalPath {
+    pub fn status(&self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Incomplete(_) => "incomplete",
+            Self::Complete(_) => "complete",
+        }
+    }
+
+    pub fn durations(&self) -> Option<&TurnCriticalPathDurations> {
+        match self {
+            Self::Complete(durations) => Some(durations),
+            Self::Disabled | Self::Incomplete(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TurnCriticalPathDurations {
+    pub duration_ms: u64,
+    pub inference_ms: u64,
+    pub sampling_ms: u64,
+    pub compaction_ms: u64,
+    pub auto_review_ms: u64,
+    pub auto_review_overhead_ms: Option<u64>,
+    pub user_wait_ms: u64,
+    pub tools_ms: u64,
+    pub overhead_ms: u64,
+    pub unknown_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnProfile {
+    pub critical_path: TurnCriticalPath,
+    pub before_first_sampling_ms: u64,
+    pub sampling_ms: u64,
+    pub compaction_ms: u64,
+    pub between_sampling_overhead_ms: u64,
+    pub tool_blocking_ms: u64,
+    pub after_last_sampling_ms: u64,
+    pub sampling_request_count: u32,
+    pub sampling_retry_count: u32,
+    pub tools_change_count: u32,
+}
 
 // Reuse the finalized analytics counters instead of counting sampled child spans.
 // Recovery can complete the same turn ID again, so consumers must retain the
@@ -30,10 +94,7 @@ pub(crate) fn record_terminal_turn_profile(
     turn: &TurnContext,
     profile: &TurnProfile,
 ) {
-    if !matches!(
-        profile.critical_path,
-        codex_analytics::TurnCriticalPath::Disabled
-    ) {
+    if !matches!(profile.critical_path, TurnCriticalPath::Disabled) {
         turn.turn_timing_state
             .critical_path_metrics
             .get_or_init(|| {

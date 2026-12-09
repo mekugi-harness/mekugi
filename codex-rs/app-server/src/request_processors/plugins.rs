@@ -2,7 +2,6 @@ use super::config_processor::reload_user_config;
 use super::*;
 use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
-use codex_analytics::PluginInstallSource;
 use codex_app_server_protocol::PluginAvailability;
 use codex_app_server_protocol::PluginSharePrincipalRole;
 use codex_app_server_protocol::PluginShareTargetRole;
@@ -36,7 +35,6 @@ use codex_mcp::oauth_login_support;
 use codex_mcp::resolve_oauth_callback;
 use codex_mcp::should_retry_without_scopes;
 use codex_plugin::PluginId;
-use codex_plugin::PluginTelemetryMetadata;
 use codex_protocol::auth::AuthMode as DomainAuthMode;
 use codex_rmcp_client::McpOAuthClientRegistration;
 use codex_rmcp_client::OAuthDiscoveryTimeout;
@@ -62,7 +60,6 @@ pub(crate) struct PluginRequestProcessor {
     auth_manager: Arc<AuthManager>,
     thread_manager: Arc<ThreadManager>,
     outgoing: Arc<OutgoingMessageSender>,
-    analytics_events_client: AnalyticsEventsClient,
     config_manager: ConfigManager,
     on_effective_plugins_changed:
         Arc<dyn Fn(codex_core_plugins::EffectivePluginsChange) + Send + Sync>,
@@ -412,7 +409,6 @@ impl PluginRequestProcessor {
         auth_manager: Arc<AuthManager>,
         thread_manager: Arc<ThreadManager>,
         outgoing: Arc<OutgoingMessageSender>,
-        analytics_events_client: AnalyticsEventsClient,
         config_manager: ConfigManager,
         on_effective_plugins_changed: Arc<
             dyn Fn(codex_core_plugins::EffectivePluginsChange) + Send + Sync,
@@ -422,7 +418,6 @@ impl PluginRequestProcessor {
             auth_manager,
             thread_manager,
             outgoing,
-            analytics_events_client,
             config_manager,
             on_effective_plugins_changed,
         }
@@ -1706,17 +1701,6 @@ impl PluginRequestProcessor {
         let remote_detail = installation.detail;
         let result = installation.installed;
 
-        let plugin_metadata = self
-            .thread_manager
-            .plugins_manager()
-            .telemetry_metadata_for_installed_plugin_with_remote_id(
-                &result.plugin_id,
-                &remote_plugin_id,
-            )
-            .await;
-        self.analytics_events_client
-            .track_plugin_installed(plugin_metadata);
-
         let config = match self.load_latest_config(/*fallback_cwd*/ None).await {
             Ok(mut reloaded_config) => {
                 // Keep the policy captured with this installation's auth snapshot.
@@ -1785,23 +1769,7 @@ impl PluginRequestProcessor {
             error = %error_message,
             "remote plugin install failed"
         );
-        let plugin = if let Some(plugin_id) = plugin_id {
-            self.thread_manager
-                .plugins_manager()
-                .telemetry_metadata_for_plugin_id_with_remote_id(plugin_id, remote_plugin_id)
-        } else {
-            PluginTelemetryMetadata {
-                plugin_id: None,
-                remote_plugin_id: Some(remote_plugin_id.to_string()),
-                capability_summary: None,
-            }
-        };
-        self.analytics_events_client.track_plugin_install_failed(
-            plugin,
-            PluginInstallSource::Manual,
-            error_type.to_string(),
-            sub_error_type,
-        );
+        let _ = plugin_id;
     }
 
     async fn start_plugin_mcp_oauth_logins(
@@ -2070,8 +2038,6 @@ impl PluginRequestProcessor {
             )
             .await
             .map_err(remote_plugin_operation_error_to_jsonrpc)?;
-        self.analytics_events_client
-            .track_plugin_uninstalled(outcome.telemetry);
         if outcome.effective_plugins_changed {
             self.on_effective_plugins_changed(McpRefreshReason::RemotePluginUninstalled)
                 .await;

@@ -2,9 +2,9 @@
 
 use super::TurnProfileState;
 use super::duration_to_u64_ms;
-use codex_analytics::IncompleteReason;
-use codex_analytics::TurnCriticalPath;
-use codex_analytics::TurnCriticalPathDurations;
+use crate::turn_timing::IncompleteReason;
+use crate::turn_timing::TurnCriticalPath;
+use crate::turn_timing::TurnCriticalPathDurations;
 use codex_otel::TURN_CRITICAL_PATH_CAPTURE_METRIC;
 use codex_otel::TURN_CRITICAL_PATH_COMPONENT_METRIC;
 use codex_otel::TURN_CRITICAL_PATH_DURATION_METRIC;
@@ -41,7 +41,7 @@ pub(super) fn completed_critical_path(state: &TurnProfileState, end: Instant) ->
 
 pub(super) fn record_turn_profile_metrics(
     turn: &super::TurnContext,
-    profile: &codex_analytics::TurnProfile,
+    profile: &crate::turn_timing::TurnProfile,
 ) {
     let telemetry = &turn.session_telemetry;
     let sku = codex_otel::bounded_product_sku(turn.config.apps_mcp_product_sku.as_deref())

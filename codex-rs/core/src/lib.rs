@@ -30,6 +30,7 @@ pub use codex_protocol::turn_input::TurnInputRequest;
 pub use codex_protocol::turn_input::TurnInputSubmission;
 pub use codex_protocol::turn_input::TurnStartOptions;
 pub use responses_metadata::CodexResponsesMetadata;
+pub use responses_metadata::CompactionTrigger;
 pub use turn_metadata::detached_memory_responses_metadata;
 mod away_mode;
 mod codex_thread;

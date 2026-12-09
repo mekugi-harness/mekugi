@@ -1,7 +1,7 @@
 //! Calls the decision extension for each approval and enforces host constraints.
 //! The synchronous service captures one action; no outcome is stored by tool-call ID.
 
-use codex_analytics::IncompleteReason;
+use crate::turn_timing::IncompleteReason;
 use codex_async_utils::THREAD_STACK_SIZE_BYTES;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::openai_models::GuardianScope;
@@ -230,7 +230,6 @@ pub(crate) fn decide_approval(
             model: turn.model_info(),
             telemetry: &turn.session_telemetry,
             log_assessments: turn.config.otel.guardian_assessment_logging_enabled(),
-            analytics: &session.services.analytics_events_client,
             metrics: Some(crate::session::extension_metrics::from_session_telemetry(
                 turn.session_telemetry.clone(),
             )),

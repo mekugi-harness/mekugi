@@ -6,8 +6,8 @@ use crate::ReviewDeadline;
 use std::future::Future;
 use std::time::Duration;
 
+use crate::GuardianReviewAnalyticsResult;
 use anyhow::anyhow;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_protocol::protocol::ErrorEvent;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;

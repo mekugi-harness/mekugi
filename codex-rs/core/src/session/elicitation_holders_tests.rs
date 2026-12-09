@@ -1,4 +1,4 @@
-use codex_analytics::IncompleteReason;
+use crate::turn_timing::IncompleteReason;
 use codex_direct_tool_timing::ToolBatchTiming;
 use codex_direct_tool_timing::ToolTimingGuard;
 use codex_features::Feature;

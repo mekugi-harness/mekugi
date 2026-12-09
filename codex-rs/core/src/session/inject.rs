@@ -56,7 +56,7 @@ impl Session {
         }
         let turn = self.history_injection_context().await?;
         // The parent already prepared the images and their dimension notices.
-        self.record_prepared_conversation_items(&turn, turn.model_info(), items, Vec::new())
+        self.record_prepared_conversation_items(&turn, turn.model_info(), items)
             .await;
         self.flush_rollout().await?;
         Ok(())
@@ -184,16 +184,11 @@ impl Session {
         model_info: &ModelInfo,
         items: Vec<ResponseItemEnvelope>,
     ) {
-        let (annotated_items, image_preparations) = self
+        let annotated_items = self
             .prepare_conversation_items_for_history(turn_context, model_info, items)
             .await;
-        self.record_prepared_conversation_items(
-            turn_context,
-            model_info,
-            annotated_items,
-            image_preparations,
-        )
-        .await;
+        self.record_prepared_conversation_items(turn_context, model_info, annotated_items)
+            .await;
     }
 
     pub(crate) async fn record_realtime_session_chunk(
@@ -203,17 +198,11 @@ impl Session {
     ) -> std::io::Result<()> {
         self.try_ensure_rollout_materialized(PersistContext::Standard)
             .await?;
-        let (items, images) = self
+        let items = self
             .prepare_conversation_items_for_history(turn, turn.model_info(), vec![item])
             .await;
-        self.record_prepared_items(
-            turn,
-            turn.model_info(),
-            items,
-            images,
-            Some(RealtimeRecord::Chunk),
-        )
-        .await
+        self.record_prepared_items(turn, turn.model_info(), items, Some(RealtimeRecord::Chunk))
+            .await
     }
 
     /// Injects items into active work, or records them without starting a turn.

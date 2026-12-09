@@ -7,7 +7,6 @@ use crate::thread_spawn::ThreadSpawnRequest;
 use crate::tools::handlers::multi_agents_spec::SpawnAgentToolOptions;
 use crate::tools::handlers::multi_agents_spec::create_spawn_agent_tool_v2;
 use crate::tools::handlers::multi_agents_v2::message_tool::message_content;
-use crate::turn_timing::now_unix_timestamp_ms;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::ReloadSelection;
@@ -46,15 +45,11 @@ impl ToolExecutor<ToolInvocation> for Handler {
         ToolInvocation: 'a,
     {
         Box::pin(async move {
-            let analytics = invocation.session.services.analytics_events_client.clone();
             let sender_thread_id = invocation.session.thread_id;
-            let turn_id = invocation.step_context.turn.sub_id.clone();
             let call_id = invocation.call_id.clone();
-            let started_at_ms = now_unix_timestamp_ms();
             let session = invocation.session.clone();
             let turn = invocation.turn.clone();
             let result = handle_spawn_agent(invocation).await;
-            let completed_at_ms = now_unix_timestamp_ms();
             let (status, receiver_thread_ids, agents_states) = match &result {
                 Ok((_, thread_id, agent_status, _)) => (
                     collab_tool_call_status(agent_status, Some(*thread_id)),
@@ -86,7 +81,6 @@ impl ToolExecutor<ToolInvocation> for Handler {
             if result.is_err() {
                 emit_collab_observation(&session, &turn, item.clone()).await;
             }
-            analytics.track_collab_tool_call(turn_id, item, started_at_ms, completed_at_ms);
 
             result.map(|(output, _, _, _)| boxed_tool_output(output))
         })

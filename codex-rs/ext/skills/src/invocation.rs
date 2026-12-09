@@ -1,8 +1,6 @@
-use codex_analytics::InvocationType;
-use codex_analytics::SkillInvocation;
-use codex_analytics::SkillInvocationLocation;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
 use codex_extension_api::ExtensionData;
+use codex_protocol::protocol::SkillScope;
 use codex_skills::ImplicitSkillAccess;
 use codex_skills::detect_implicit_skill_invocation_for_command;
 use codex_skills::implicit_skill_accesses_for_command;
@@ -15,6 +13,34 @@ use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillResourceId;
 use crate::catalog::SkillSourceKind;
 use crate::catalog::SkillSourceLocation;
+
+#[derive(Clone, Debug)]
+pub struct SkillInvocation {
+    pub skill_name: String,
+    pub location: SkillInvocationLocation,
+    pub plugin_id: Option<String>,
+    pub remote_plugin_id: Option<String>,
+    pub invocation_type: InvocationType,
+}
+
+#[derive(Clone, Debug)]
+pub enum SkillInvocationLocation {
+    Host {
+        path: PathUri,
+        scope: SkillScope,
+    },
+    Resource {
+        id: String,
+        skill_id: Option<String>,
+        scope: Option<SkillScope>,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum InvocationType {
+    Explicit,
+    Implicit,
+}
 
 impl SkillCatalogEntry {
     /// Uses merged identity and scope, with plugin attribution from the route actually used.

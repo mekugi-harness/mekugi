@@ -2,6 +2,7 @@
 //! The host binds the original action, captures evidence and enforces authorization.
 //! Async approvals can return while cancelled attempts finish under the parent's task tracker.
 
+use crate::GuardianReviewAnalyticsResult;
 use crate::GuardianReviewError;
 use crate::GuardianReviewOutcome;
 use crate::GuardianReviewSessionLimits;
@@ -9,7 +10,6 @@ use crate::ReviewDeadline;
 use crate::ReviewDenials;
 use crate::ReviewReport;
 use crate::ReviewRequest;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::SynchronousApprovalReviewer;
 use codex_protocol::approvals::GuardianReviewReason;
@@ -178,7 +178,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
             } else {
                 review.await
             };
-            let completed_at_ms = codex_analytics::now_unix_millis();
+            let completed_at_ms = crate::now_unix_millis();
             let cached_approval = matches!(outcome, GuardianReviewOutcome::CachedApproval);
             let (completed, elapsed) = report.complete(
                 outcome,
@@ -214,13 +214,7 @@ impl<H: ReviewHost> SynchronousApprovalReviewer for ReviewRequest<'_, H> {
                 self.telemetry
                     .guardian_assessment(event, completed.assessment_outcome);
             }
-            report.track(
-                self.telemetry,
-                self.analytics,
-                completed.analytics,
-                completed_at_ms,
-                elapsed,
-            );
+            report.track(self.telemetry, completed.analytics, elapsed);
             if let Some(message) = completed.warning {
                 self.host
                     .emit(EventMsg::GuardianWarning(WarningEvent { message }))

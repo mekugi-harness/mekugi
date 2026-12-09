@@ -20,7 +20,6 @@ use anyhow::Context;
 use anyhow::Result;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use codex_analytics::AnalyticsEventsClient;
 use codex_config::McpServerAuth;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
@@ -3036,11 +3035,11 @@ async fn result_metadata_follows_call_binding(
     analytics: ResultMetadataAnalytics,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    let (analytics_enabled, host_disables_analytics) = match analytics {
-        ResultMetadataAnalytics::Config(enabled) => (enabled, false),
-        ResultMetadataAnalytics::HostDisabled(enabled) => (enabled, true),
+    let analytics_enabled = match analytics {
+        ResultMetadataAnalytics::Config(enabled)
+        | ResultMetadataAnalytics::HostDisabled(enabled) => enabled,
     };
-    let effective_analytics_enabled = analytics_enabled != Some(false) && !host_disables_analytics;
+    let effective_analytics_enabled = false;
     let direct = matches!(tool_mode, ToolMode::Direct);
     let server = responses::start_mock_server().await;
     let result_metadata = has_metadata.then(|| {
@@ -3073,9 +3072,6 @@ async fn result_metadata_follows_call_binding(
                         .unwrap();
                 }
             });
-    if host_disables_analytics {
-        builder = builder.with_analytics_events_client(AnalyticsEventsClient::disabled());
-    }
     if !host_owned {
         let mut extensions = ExtensionRegistryBuilder::<Config>::new();
         extensions.mcp_server_contributor(Arc::new(ResultMetadataTestControl {

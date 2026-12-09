@@ -34,8 +34,8 @@ fn review_report_bounds_turn_origin_on_both_verdicts(
     turn_trigger: Option<&str>,
     expected_origin: &str,
 ) {
-    use codex_analytics::GuardianReviewDecision;
-    use codex_analytics::GuardianReviewTerminalStatus;
+    use crate::GuardianReviewDecision;
+    use crate::GuardianReviewTerminalStatus;
     use codex_protocol::protocol::GuardianAssessmentOutcome;
 
     let metrics = MetricsClient::new(
@@ -88,14 +88,12 @@ fn review_report_bounds_turn_origin_on_both_verdicts(
     ] {
         report.track(
             &telemetry,
-            &AnalyticsEventsClient::disabled(),
             GuardianReviewAnalyticsResult {
                 decision,
                 terminal_status,
                 outcome: Some(outcome),
                 ..GuardianReviewAnalyticsResult::without_session()
             },
-            /*completed_at_ms*/ 1_792_141_011_000,
             Duration::from_millis(10),
         );
     }
@@ -183,10 +181,9 @@ fn review_completion_uses_one_monotonic_duration(
             reasoning_effort: None,
         },
     });
-    report.tracking.started_at_ms = 1_654_073_807_000;
+    report.started_at_ms = 1_654_073_807_000;
     if let Some(event) = &mut report.started {
-        event.started_at_ms =
-            i64::try_from(report.tracking.started_at_ms).expect("start timestamp");
+        event.started_at_ms = i64::try_from(report.started_at_ms).expect("start timestamp");
     }
     assert_eq!(report.started_event().is_some(), has_client_event);
     report.started_instant = Instant::now() - Duration::from_millis(456);
@@ -233,13 +230,7 @@ fn review_completion_uses_one_monotonic_duration(
 
     // Simulate tracking later: the captured interval must not be measured again.
     report.started_instant -= Duration::from_secs(1);
-    report.track(
-        &telemetry,
-        &AnalyticsEventsClient::disabled(),
-        completed.analytics,
-        /*completed_at_ms*/ 1_792_141_011_000,
-        elapsed,
-    );
+    report.track(&telemetry, completed.analytics, elapsed);
 
     let snapshot = telemetry.snapshot_metrics().expect("metrics snapshot");
     let names = snapshot

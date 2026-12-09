@@ -1787,34 +1787,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-analytics"
-version = "0.173.0"
-dependencies = [
- "codex-app-server-protocol",
- "codex-features",
- "codex-git-utils",
- "codex-http-client",
- "codex-login",
- "codex-model-provider",
- "codex-model-provider-info",
- "codex-plugin",
- "codex-protocol",
- "codex-runtime-agent-instance",
- "codex-state",
- "codex-utils-absolute-path",
- "codex-utils-path-uri",
- "http 1.4.0",
- "os_info",
- "pretty_assertions",
- "serde",
- "serde_json",
- "sha1 0.10.6",
- "tokio",
- "tracing",
- "wiremock",
-]
-
-[[package]]
 name = "codex-api"
 version = "0.173.0"
 dependencies = [
@@ -1864,7 +1836,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
- "codex-analytics",
  "codex-app-server-protocol",
  "codex-app-server-transport",
  "codex-arg0",
@@ -2403,7 +2374,6 @@ dependencies = [
  "chrono",
  "codex-agent-graph-store",
  "codex-agent-roles",
- "codex-analytics",
  "codex-api",
  "codex-app-server-protocol",
  "codex-async-utils",
@@ -2561,7 +2531,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
- "codex-analytics",
  "codex-api",
  "codex-app-server-protocol",
  "codex-config",
@@ -2930,7 +2899,6 @@ name = "codex-guardian-reviewer"
 version = "0.173.0"
 dependencies = [
  "anyhow",
- "codex-analytics",
  "codex-context-fragments",
  "codex-extension-api",
  "codex-features",
@@ -2969,7 +2937,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "codex-agent-identity",
- "codex-analytics",
  "codex-api",
  "codex-config",
  "codex-context-fragments",
@@ -3898,7 +3865,6 @@ version = "0.173.0"
 dependencies = [
  "assert_matches",
  "blake3",
- "codex-analytics",
  "codex-attachment-store",
  "codex-config",
  "codex-core-plugin-common",
@@ -4649,7 +4615,6 @@ dependencies = [
  "assert_cmd",
  "base64 0.22.1",
  "codex-agent-graph-store",
- "codex-analytics",
  "codex-arg0",
  "codex-attachment-store",
  "codex-config",

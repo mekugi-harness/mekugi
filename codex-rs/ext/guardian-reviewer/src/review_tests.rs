@@ -1,10 +1,9 @@
 //! Exercises async approval and authorization at the host boundary while cleanup is gated.
 
 use super::*;
+use crate::GuardianApprovalRequestSource;
+use crate::GuardianReviewedAction;
 use crate::ReviewMetadata;
-use codex_analytics::AnalyticsEventsClient;
-use codex_analytics::GuardianApprovalRequestSource;
-use codex_analytics::GuardianReviewedAction;
 use codex_extension_api::ExtensionData;
 use codex_otel::SessionTelemetry;
 use codex_protocol::ThreadId;
@@ -161,7 +160,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         "test".into(),
         SessionSource::Exec,
     );
-    let analytics = AnalyticsEventsClient::disabled();
     let action = json!({});
     let request = ReviewRequest {
         sampling_model: "test",
@@ -189,7 +187,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         model: &model,
         telemetry: &telemetry,
         log_assessments: false,
-        analytics: &analytics,
         metrics: None,
     };
     let decision = request.review(

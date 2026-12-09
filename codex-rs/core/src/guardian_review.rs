@@ -80,6 +80,6 @@ pub trait ReviewerPreparation: Send + Sync {
 pub trait PreparedAssessment: Send + Sync {
     fn runtime(&self) -> &GuardianReviewSession;
     /// Whether this reservation opened a reviewer or continued a retained one.
-    fn session_kind(&self) -> codex_analytics::GuardianReviewSessionKind;
+    fn session_kind(&self) -> codex_guardian_reviewer::GuardianReviewSessionKind;
     fn finish(self: Box<Self>, disposition: codex_guardian_reviewer::SessionDisposition);
 }

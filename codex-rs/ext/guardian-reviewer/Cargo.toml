@@ -15,7 +15,6 @@ workspace = true
 [dependencies]
 codex-thread-context-ids = { workspace = true }
 anyhow = { workspace = true }
-codex-analytics = { workspace = true }
 codex-context-fragments = { workspace = true }
 codex-extension-api = { workspace = true }
 codex-features = { workspace = true }

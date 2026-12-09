@@ -250,7 +250,6 @@ impl ExtensionEventSink for AppServerExtensionEventSink {
 
 #[cfg(test)]
 mod tests {
-    use codex_analytics::AnalyticsEventsClient;
     use pretty_assertions::assert_eq;
     use tokio::sync::mpsc;
     use tokio::time::timeout;
@@ -265,10 +264,7 @@ mod tests {
     #[tokio::test]
     async fn app_server_event_sink_truncates_warning_before_listener_enqueue() {
         let (outgoing_tx, _outgoing_rx) = mpsc::channel(4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            outgoing_tx,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
         let thread_state_manager = ThreadStateManager::new();
         let thread_id = ThreadId::default();
         let (listener_command_tx, mut listener_command_rx) = mpsc::unbounded_channel();
@@ -294,10 +290,7 @@ mod tests {
     #[tokio::test]
     async fn app_server_event_sink_targets_subscriber_without_listener() {
         let (outgoing_tx, mut outgoing_rx) = mpsc::channel(4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            outgoing_tx,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
         let thread_id = ThreadId::new();
         let subscribed_connection = ConnectionId(1);
         let unrelated_connection = ConnectionId(2);
@@ -353,10 +346,7 @@ mod tests {
     #[tokio::test]
     async fn app_server_event_sink_waits_for_subscriber_without_listener() {
         let (outgoing_tx, mut outgoing_rx) = mpsc::channel(4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            outgoing_tx,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
         let thread_id = ThreadId::new();
         let subscribed_connection = ConnectionId(1);
         let thread_state_manager = ThreadStateManager::new();
@@ -409,10 +399,7 @@ mod tests {
     #[tokio::test]
     async fn app_server_event_sink_targets_subscriber_after_listener_closes() {
         let (outgoing_tx, mut outgoing_rx) = mpsc::channel(4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            outgoing_tx,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
         let thread_id = ThreadId::new();
         let subscribed_connection = ConnectionId(1);
         let thread_state_manager = ThreadStateManager::new();
@@ -468,10 +455,7 @@ mod tests {
     #[tokio::test]
     async fn app_server_event_sink_drops_warning_with_invalid_thread_id() {
         let (outgoing_tx, mut outgoing_rx) = mpsc::channel(4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            outgoing_tx,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(outgoing_tx));
         let sink = app_server_extension_event_sink(outgoing, ThreadStateManager::new());
 
         sink.emit_warning(ExtensionWarning {

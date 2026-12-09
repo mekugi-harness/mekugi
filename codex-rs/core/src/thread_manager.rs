@@ -53,7 +53,6 @@ use crate::tasks::interrupted_turn_history_marker;
 use crate::thread_startup_metadata::ThreadStartupMetadata;
 use codex_agent_graph_store::AgentGraphStore;
 use codex_agent_graph_store::LocalAgentGraphStore;
-use codex_analytics::AnalyticsEventsClient;
 use codex_app_server_protocol::ThreadHistoryBuilder;
 use codex_app_server_protocol::TurnStatus;
 use codex_attachment_store::AttachmentStore;
@@ -644,7 +643,6 @@ pub(crate) struct ThreadManagerState {
     external_time_provider: Option<Arc<dyn TimeProvider>>,
     session_source: SessionSource,
     installation_id: String,
-    analytics_events_client: Option<AnalyticsEventsClient>,
     // Captures submitted ops for testing purpose when test mode is enabled.
     ops_log: Option<SharedCapturedOps>,
 }
@@ -676,7 +674,6 @@ impl ThreadManager {
         environment_manager: Arc<EnvironmentManager>,
         extensions: Arc<ExtensionRegistry<Config>>,
         user_instructions_provider: Arc<dyn UserInstructionsProvider>,
-        analytics_events_client: Option<AnalyticsEventsClient>,
         image_store: Arc<dyn AttachmentStore>,
         thread_store: Arc<dyn ThreadStore>,
         agent_graph_store: Option<Arc<dyn AgentGraphStore>>,
@@ -747,7 +744,6 @@ impl ThreadManager {
                 runtime_auth,
                 session_source,
                 installation_id,
-                analytics_events_client,
                 ops_log: should_use_test_thread_manager_behavior()
                     .then(|| Arc::new(std::sync::Mutex::new(Vec::new()))),
             }),
@@ -974,7 +970,6 @@ impl ThreadManager {
                 auth_manager,
                 session_source: SessionSource::Exec,
                 installation_id,
-                analytics_events_client: None,
                 ops_log: should_use_test_thread_manager_behavior()
                     .then(|| Arc::new(std::sync::Mutex::new(Vec::new()))),
             }),
@@ -3052,14 +3047,10 @@ impl ThreadManagerState {
             codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile
         };
         // A resumed actor and its descendants share an owner, not the harness default's credentials.
-        let (runtime_auth, plugins_manager, analytics_events_client) = if Arc::ptr_eq(
-            &auth_manager,
-            &self.auth_manager,
-        ) {
+        let (runtime_auth, plugins_manager) = if Arc::ptr_eq(&auth_manager, &self.auth_manager) {
             (
                 inherited_runtime_auth.unwrap_or_else(|| Arc::clone(&self.runtime_auth)),
                 Arc::clone(&self.plugins_manager),
-                self.analytics_events_client.clone(),
             )
         } else {
             let threads = self.threads.read().await;
@@ -3072,7 +3063,6 @@ impl ThreadManagerState {
                     inherited_runtime_auth
                         .unwrap_or_else(|| Arc::clone(&parent.session.services.runtime_auth)),
                     Arc::clone(&parent.session.services.plugins_manager),
-                    Some(parent.session.services.analytics_events_client.clone()),
                 )
             } else {
                 let runtime_auth = inherited_runtime_auth.unwrap_or_default();
@@ -3080,35 +3070,7 @@ impl ThreadManagerState {
                     self.plugins_manager
                         .for_auth_context(Arc::clone(&auth_manager), Arc::clone(&runtime_auth)),
                 );
-                let runtime_provider = config
-                    .features
-                    .enabled(Feature::RuntimeAgentInstances)
-                    .then(|| (Arc::clone(&runtime_auth), config.runtime_auth_mode));
-                let analytics = self.analytics_events_client.as_ref().map(|client| {
-                        let api_key_headers = if codex_model_provider::provider_uses_first_party_auth_path(
-                            &config.model_provider,
-                        ) {
-                            match config.model_provider.build_header_map() {
-                                Ok(headers) => headers,
-                                Err(error) => {
-                                    tracing::warn!(%error, "failed to resolve analytics resource selectors");
-                                    return codex_analytics::AnalyticsEventsClient::disabled();
-                                }
-                            }
-                        } else {
-                            Default::default()
-                        };
-                        client.for_auth_context(
-                            Arc::clone(&auth_manager),
-                            config.chatgpt_base_url.clone(),
-                            runtime_provider,
-                            api_key_headers,
-                        )
-                    });
-                if let Some(client) = &analytics {
-                    plugins.set_analytics_events_client(client.clone());
-                }
-                (runtime_auth, plugins, analytics)
+                (runtime_auth, plugins)
             }
         };
         let mcp_manager = if Arc::ptr_eq(&plugins_manager, &self.plugins_manager) {
@@ -3233,7 +3195,6 @@ impl ThreadManagerState {
             turn_extension_init,
             client_mcp_extensions,
             reserved_thread_id,
-            analytics_events_client,
             image_store: Arc::clone(&self.image_store),
             thread_store: Arc::clone(&self.thread_store),
             attestation_provider: self.attestation_provider.clone(),

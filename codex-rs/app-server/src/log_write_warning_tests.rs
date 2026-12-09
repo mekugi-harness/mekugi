@@ -1,7 +1,6 @@
 use super::*;
 use crate::outgoing_message::OutgoingEnvelope;
 use crate::outgoing_message::OutgoingMessage;
-use codex_analytics::AnalyticsEventsClient;
 use codex_core::config::ConfigBuilder;
 use codex_state::LogWriteFailureReporter;
 use pretty_assertions::assert_eq;
@@ -10,10 +9,7 @@ use tokio::sync::mpsc;
 #[tokio::test]
 async fn log_write_warning_is_broadcast_once() -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::channel(/*buffer*/ 4);
-    let outgoing = Arc::new(OutgoingMessageSender::new(
-        tx,
-        AnalyticsEventsClient::disabled(),
-    ));
+    let outgoing = Arc::new(OutgoingMessageSender::new(tx));
     let reporter = LogWriteWarningReporter::new(&outgoing);
     reporter.report_failure("SQLite flush failed");
     let OutgoingEnvelope::Broadcast {
@@ -55,10 +51,7 @@ async fn log_write_warning_reports_failed_sqlite_flush() -> anyhow::Result<()> {
         )
         .await?;
         let (tx, mut rx) = mpsc::channel(/*buffer*/ 4);
-        let outgoing = Arc::new(OutgoingMessageSender::new(
-            tx,
-            AnalyticsEventsClient::disabled(),
-        ));
+        let outgoing = Arc::new(OutgoingMessageSender::new(tx));
         let reporter = LogWriteWarningReporter::new(&outgoing);
         let initial_reporter: Arc<dyn LogWriteFailureReporter> = if attach_after_failure {
             Arc::new(IgnoreFailure)

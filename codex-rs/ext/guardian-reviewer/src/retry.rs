@@ -2,10 +2,10 @@
 //! Resubmissions are independent; this layer keeps no state between approval requests.
 //! Changed local evidence retries cooperatively without service backoff, under the same limits.
 
+use crate::GuardianReviewAnalyticsResult;
 use crate::GuardianReviewError;
 use crate::GuardianReviewOutcome;
 use crate::ReviewDeadline;
-use codex_analytics::GuardianReviewAnalyticsResult;
 use codex_protocol::protocol::CodexErrorInfo;
 use rand::Rng;
 use std::future::Future;

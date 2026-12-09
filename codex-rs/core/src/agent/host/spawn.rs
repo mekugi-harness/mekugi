@@ -106,7 +106,7 @@ pub(super) async fn create_spawn(
     reservation: HostThreadSpawnReservation,
 ) -> std::result::Result<ThreadSpawnResult, ThreadSpawnError> {
     let preload = request.options.preload.clone();
-    let (mut options, inheritance, client_metadata) =
+    let (mut options, inheritance, _client_metadata) =
         Box::pin(prepare_spawn_inputs(parent, request)).await?;
     let caller = parent.session.thread_id;
     let session_id = parent.session.session_id();
@@ -172,10 +172,6 @@ pub(super) async fn create_spawn(
         crate::context_sources::preload(session, &step, selection, &cancellation).await?;
     }
     child.thread.emit_thread_ready_lifecycle().await;
-    child
-        .thread
-        .emit_subagent_session_started(client_metadata, /*resumed_created_at*/ None)
-        .await;
     if child.session_configured.forked_from_id.is_some() {
         child.thread.ensure_rollout_materialized().await;
     }

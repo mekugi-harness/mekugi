@@ -46,9 +46,7 @@ use crate::state::ActiveTurn;
 use crate::state::RunningTask;
 use crate::state::TaskKind;
 use crate::state::TurnState;
-use codex_analytics::IncompleteReason;
-use codex_analytics::TurnProfileFact;
-use codex_analytics::TurnTokenUsageFact;
+use crate::turn_timing::IncompleteReason;
 use codex_context_fragments::RenderedFragment;
 use codex_otel::SessionTelemetry;
 use codex_otel::TURN_E2E_DURATION_METRIC;
@@ -540,7 +538,6 @@ impl Session {
         let storage_originator = AuthStorageOriginator::from_client_name(&turn_context.originator);
         let task_future = async move {
             let ctx_for_finish = Arc::clone(&ctx);
-            let mut _tool_result_capture = None;
             let mut task_result = async {
                 let input = match host_admission {
                     Some(provider) => admission::admit(
@@ -552,12 +549,6 @@ impl Session {
                     ).await?,
                     None => task_input,
                 };
-                if task_kind == TaskKind::Regular
-                    && session.services.executed_tool_calls.captures_result_bodies()
-                    && session.services.analytics_events_client.is_enabled()
-                {
-                    _tool_result_capture = session.services.executed_tool_calls.begin_turn(&ctx);
-                }
                 ctx.turn_metadata_state.admit_git_enrichment();
                 task_for_run
                     .run(
@@ -1025,7 +1016,6 @@ impl Session {
                 err.details(),
             )
             .await;
-            self.track_turn_codex_error(turn_context.as_ref(), &err);
             self.send_event(
                 turn_context.as_ref(),
                 EventMsg::Error(err.to_error_event(/*message_prefix*/ None)),
@@ -1105,13 +1095,6 @@ impl Session {
                 "codex.turn.token_usage.total_tokens",
                 turn_token_usage.total_tokens,
             );
-            self.services
-                .analytics_events_client
-                .track_turn_token_usage(TurnTokenUsageFact {
-                    turn_id: turn_context.sub_id.clone(),
-                    thread_id: self.thread_id.to_string(),
-                    token_usage: turn_token_usage,
-                });
             token_usage_by_model.emit(turn_telemetry, tmp_mem);
         }
         emit_turn_memory_metric(
@@ -1131,12 +1114,6 @@ impl Session {
             .complete_profile_and_duration_ms()
             .await;
         crate::turn_timing::record_terminal_turn_profile(self.thread_id, &turn_context, &profile);
-        self.services
-            .analytics_events_client
-            .track_turn_profile(TurnProfileFact {
-                turn_id: turn_context.sub_id.clone(),
-                profile,
-            });
         let idle_cause = if matches!(
             abort.as_ref().map(|(reason, _)| reason),
             Some(TurnAbortReason::Interrupted | TurnAbortReason::BudgetLimited)
@@ -1448,12 +1425,6 @@ impl Session {
             &task.turn_context,
             &profile,
         );
-        self.services
-            .analytics_events_client
-            .track_turn_profile(TurnProfileFact {
-                turn_id: task.turn_context.sub_id.clone(),
-                profile,
-            });
         self.emit_turn_abort_lifecycle(reason.clone(), task.turn_context.extension_data.as_ref())
             .await;
         let event = EventMsg::TurnAborted(TurnAbortedEvent {

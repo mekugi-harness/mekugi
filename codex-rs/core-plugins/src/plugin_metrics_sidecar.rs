@@ -1,5 +1,4 @@
 use crate::ResolvedPluginMetricsOperation;
-use codex_analytics::PluginMeasurementRow;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_exec_server::Environment;
 use codex_exec_server::ExecutorFileSystem;
@@ -26,6 +25,13 @@ use uuid::Uuid;
 pub const PLUGIN_METRICS_OUTPUT_ENV_VAR: &str = "CODEX_PLUGIN_METRICS_OUTPUT";
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024;
 const MAX_OUTPUT_ROWS: usize = 100;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginMeasurementRow {
+    pub measurement_name: String,
+    pub number_value: f64,
+    pub dimensions: BTreeMap<String, String>,
+}
 
 #[derive(Debug, PartialEq)]
 pub struct PluginMeasurementBatch {
