@@ -1,3 +1,4 @@
+use crate::agent::AgentStatus;
 use crate::agent::types::SpawnAgentForkMode;
 use crate::config::DEFAULT_MULTI_AGENT_V2_MIN_WAIT_TIMEOUT_MS;
 use crate::config::HARD_MAX_MULTI_AGENT_V2_TIMEOUT_MS;
@@ -6,15 +7,18 @@ use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use codex_otel::SessionTelemetry;
+#[cfg(test)]
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::CodexErrorDetails;
+use codex_protocol::items::CollabAgentToolCallStatus;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::protocol::MultiAgentVersion;
+#[cfg(test)]
 use codex_protocol::protocol::SessionSource;
+#[cfg(test)]
 use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::user_input::UserInput;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 
@@ -113,7 +117,7 @@ pub(crate) fn record_collab_spawn_failure(
         );
 }
 
-pub(crate) fn collab_agent_error(agent_id: ThreadId, err: CodexErr) -> FunctionCallError {
+fn collab_agent_error(agent_id: ThreadId, err: CodexErr) -> FunctionCallError {
     match err.details() {
         CodexErrorDetails::ThreadNotFound(id) => {
             FunctionCallError::RespondToModel(format!("agent with id {id} not found"))
@@ -138,6 +142,18 @@ pub(crate) fn collab_v2_agent_error(agent_id: ThreadId, err: CodexErr) -> Functi
     }
 }
 
+pub(crate) fn collab_tool_call_status(
+    status: &AgentStatus,
+    receiver_thread_id: Option<ThreadId>,
+) -> CollabAgentToolCallStatus {
+    match status {
+        AgentStatus::Errored(_) | AgentStatus::NotFound => CollabAgentToolCallStatus::Failed,
+        _ if receiver_thread_id.is_some() => CollabAgentToolCallStatus::Completed,
+        _ => CollabAgentToolCallStatus::Failed,
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn thread_spawn_source(
     parent_thread_id: ThreadId,
     parent_session_source: &SessionSource,
@@ -162,37 +178,4 @@ pub(crate) fn thread_spawn_source(
         agent_nickname: None,
         agent_role: agent_role.map(str::to_string),
     }))
-}
-
-pub(crate) fn parse_collab_input(
-    message: Option<String>,
-    items: Option<Vec<UserInput>>,
-) -> Result<Vec<UserInput>, FunctionCallError> {
-    match (message, items) {
-        (Some(_), Some(_)) => Err(FunctionCallError::RespondToModel(
-            "Provide either message or items, but not both".to_string(),
-        )),
-        (None, None) => Err(FunctionCallError::RespondToModel(
-            "Provide one of: message or items".to_string(),
-        )),
-        (Some(message), None) => {
-            if message.trim().is_empty() {
-                return Err(FunctionCallError::RespondToModel(
-                    "Empty message can't be sent to an agent".to_string(),
-                ));
-            }
-            Ok(vec![UserInput::Text {
-                text: message,
-                text_elements: Vec::new(),
-            }])
-        }
-        (None, Some(items)) => {
-            if items.is_empty() {
-                return Err(FunctionCallError::RespondToModel(
-                    "Items can't be empty".to_string(),
-                ));
-            }
-            Ok(items)
-        }
-    }
 }

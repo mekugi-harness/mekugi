@@ -94,8 +94,9 @@ fn direct_path_incomplete_reasons(
         PUBLIC_TOOL_NAME | WAIT_TOOL_NAME if tool_name.is_default_namespace() => {
             &[CodeModeUnsupported]
         }
-        "send_input" | "close_agent" | "resume_agent" | "list_agents" | "followup_task"
-        | "interrupt_agent" | "send_message" => &[UnsupportedOperation],
+        "list_agents" | "followup_task" | "interrupt_agent" | "send_message" => {
+            &[UnsupportedOperation]
+        }
         _ => &[],
     };
     let trusted = registered_tool.is_some_and(|tool| tool.is_trusted);

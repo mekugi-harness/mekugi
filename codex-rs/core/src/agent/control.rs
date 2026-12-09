@@ -74,7 +74,6 @@ mod delivery;
 mod execution;
 mod inspection;
 mod interrupt;
-mod legacy;
 mod mailbox;
 mod observation;
 mod residency;
@@ -797,6 +796,83 @@ where
         agent_id,
     );
     Ok(submission_id)
+}
+
+impl LocalAgentControl {
+    /// Submit a shutdown request for a live agent without marking it explicitly closed in
+    /// persisted spawn-edge state.
+    pub(crate) async fn shutdown_live_agent(&self, agent_id: ThreadId) -> CodexResult<String> {
+        let state = self.runtime.upgrade()?;
+        let result = if let Ok(thread) = state.get_thread(agent_id).await {
+            thread
+                .session
+                .ensure_rollout_materialized(codex_thread_store::PersistContext::Standard)
+                .await;
+            thread.session.flush_rollout().await?;
+            let result = if matches!(thread.agent_status().await, AgentStatus::Shutdown) {
+                Ok(String::new())
+            } else {
+                state
+                    .send_op(
+                        agent_id,
+                        Op::Shutdown {},
+                        /*parent_turn_id*/ None,
+                        /*root_turn_id*/ None,
+                        /*message_delivery*/ None,
+                    )
+                    .await
+            };
+            thread.wait_until_terminated().await;
+            result
+        } else {
+            state
+                .send_op(
+                    agent_id,
+                    Op::Shutdown {},
+                    /*parent_turn_id*/ None,
+                    /*root_turn_id*/ None,
+                    /*message_delivery*/ None,
+                )
+                .await
+        };
+        let _ = state.remove_thread(&agent_id).await;
+        self.forget_v2_residency(agent_id);
+        self.runtime.registry.release_spawned_thread(agent_id);
+        self.runtime.mailboxes.remove(agent_id);
+        result
+    }
+
+    /// Shut down `agent_id` and any live descendants reachable from the in-memory spawn tree.
+    #[cfg(test)]
+    pub(crate) async fn shutdown_agent_tree(&self, agent_id: ThreadId) -> CodexResult<String> {
+        self.shutdown_agent_tree_with_ids(agent_id)
+            .await
+            .map(|(submission, _)| submission)
+    }
+
+    pub(crate) async fn shutdown_agent_tree_with_ids(
+        &self,
+        agent_id: ThreadId,
+    ) -> CodexResult<(String, Vec<ThreadId>)> {
+        let descendant_ids = self.runtime.live_thread_spawn_descendants(agent_id).await?;
+        let result = self.shutdown_live_agent(agent_id).await;
+        for &descendant_id in &descendant_ids {
+            match self.shutdown_live_agent(descendant_id).await {
+                Ok(_) => {}
+                Err(err)
+                    if matches!(
+                        err.details(),
+                        CodexErrorDetails::ThreadNotFound(_) | CodexErrorDetails::InternalAgentDied
+                    ) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        result.map(|submission| {
+            let mut ended = descendant_ids;
+            ended.push(agent_id);
+            (submission, ended)
+        })
+    }
 }
 #[cfg(test)]
 #[path = "control_tests.rs"]

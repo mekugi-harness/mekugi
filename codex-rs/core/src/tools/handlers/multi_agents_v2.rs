@@ -84,3 +84,7 @@ fn plaintext_message_source(source: &crate::tools::context::ToolCallSource) -> b
             | crate::tools::context::ToolCallSource::CodeMode { .. }
     )
 }
+
+#[cfg(test)]
+#[path = "multi_agents_tests.rs"]
+mod tests;

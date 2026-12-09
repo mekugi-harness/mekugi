@@ -1815,13 +1815,8 @@ impl Config {
     }
 
     pub(crate) fn multi_agent_version_from_features(&self) -> MultiAgentVersion {
-        self.multi_agent_version_override().unwrap_or_else(|| {
-            if self.features.enabled(Feature::Collab) {
-                MultiAgentVersion::V1
-            } else {
-                MultiAgentVersion::Disabled
-            }
-        })
+        self.multi_agent_version_override()
+            .unwrap_or(MultiAgentVersion::Disabled)
     }
 
     pub(crate) fn multi_agent_version_for_model(
@@ -3684,7 +3679,7 @@ impl Config {
             web_search_request: override_tools_web_search_request,
         };
 
-        let mut configured_features = Features::from_sources(
+        let configured_features = Features::from_sources(
             FeatureConfigSource {
                 features: cfg.features.as_ref(),
                 experimental_use_unified_exec_tool: cfg.experimental_use_unified_exec_tool,
@@ -3694,12 +3689,6 @@ impl Config {
             },
             feature_overrides,
         );
-        if cfg.agents.as_ref().and_then(|agents| agents.enabled) == Some(true)
-            && !configured_features.enabled(Feature::Collab)
-            && managed_features::project_overrides_legacy_subagent_opt_out(&config_layer_stack)
-        {
-            configured_features.enable(Feature::Collab);
-        }
         let runtime_auth_mode = managed_features::resolve_runtime_auth_mode(
             &cfg, feature_requirements.as_ref(),
         )?;
