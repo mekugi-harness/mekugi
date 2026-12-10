@@ -36,8 +36,6 @@ use crate::context_manager::ContextManager;
 use crate::session::session::Session;
 
 use super::ApprovalRequestReasons;
-#[cfg(test)]
-use super::GUARDIAN_REVIEW_TIMEOUT;
 use super::GuardianApprovalRequest;
 use super::GuardianReviewContext;
 use super::GuardianReviewSessionManager;
@@ -333,7 +331,7 @@ pub(super) async fn run_guardian_review_session_with_retry(
         external_cancel,
         GuardianReviewSessionLimits {
             max_attempts,
-            deadline: ReviewDeadline::from_timeout(Some(GUARDIAN_REVIEW_TIMEOUT)),
+            deadline: ReviewDeadline::from_timeout(Some(Duration::from_secs(90))),
         },
     )
     .await
@@ -349,29 +347,24 @@ async fn run_guardian_review_session_with_retry_before_deadline(
     limits: GuardianReviewSessionLimits,
 ) -> (GuardianReviewOutcome, GuardianReviewAnalyticsResult) {
     let context = context.into();
-    let (outcome, analytics, _) = run_with_retry(
-        limits,
-        external_cancel.as_ref(),
-        /*telemetry*/ None,
-        |deadline| {
-            let attempt = run_guardian_review_session_before_deadline(
-                Arc::clone(&session),
-                context.clone(),
-                request.clone(),
-                request.guardian_scope(),
-                reasons.clone(),
-                ReviewAttemptOptions {
-                    authorization: None,
-                    external_cancel: external_cancel.clone(),
-                    deadline,
-                },
-            );
-            async move {
-                let (outcome, analytics) = attempt.await;
-                (outcome, analytics, None::<()>)
-            }
-        },
-    )
+    let (outcome, analytics, _) = run_with_retry(limits, external_cancel.as_ref(), |deadline| {
+        let attempt = run_guardian_review_session_before_deadline(
+            Arc::clone(&session),
+            context.clone(),
+            request.clone(),
+            request.guardian_scope(),
+            reasons.clone(),
+            ReviewAttemptOptions {
+                authorization: None,
+                external_cancel: external_cancel.clone(),
+                deadline,
+            },
+        );
+        async move {
+            let (outcome, analytics) = attempt.await;
+            (outcome, analytics, None::<()>)
+        }
+    })
     .await;
     (outcome, analytics)
 }

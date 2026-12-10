@@ -90,10 +90,7 @@ async fn direct_environment_accepts_large_file_writes() -> Result<()> {
         Arc::new(StaticAuthProvider),
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
     )?;
-    let runtime_paths = ExecServerRuntimeOptions::new(
-        std::env::current_exe()?,
-        /*codex_linux_sandbox_exe*/ None,
-    )?;
+    let runtime_paths = ExecServerRuntimeOptions::new(std::env::current_exe()?)?;
     let task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
         crate::run_remote_environment(config, runtime_paths),
     ));
@@ -398,10 +395,9 @@ async fn direct_registration_uses_proxy_policy_without_logging_secrets() -> Resu
         .expect(1)
         .mount(&proxy)
         .await;
-    let client = EnvironmentRegistryClient::new_with_telemetry(
+    let client = EnvironmentRegistryClient::new_with_client_factory(
         registry_url.to_string(),
         Arc::new(StaticAuthProvider),
-        crate::ExecServerTelemetry::default(),
         HttpClientFactory::new(OutboundProxyPolicy::RespectSystemProxy),
     )?;
     let response = client
@@ -477,10 +473,7 @@ async fn direct_registration_handles_policy_outages_and_permanent_failures() -> 
             HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault)
                 .with_network_policy(policy.clone().for_current_account()),
         )?;
-        let runtime_paths = ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?;
+        let runtime_paths = ExecServerRuntimeOptions::new(std::env::current_exe()?)?;
         let task = tokio::spawn(crate::run_remote_environment(config, runtime_paths));
         if successful_registrations == 1 {
             let (mut socket, _) = timeout(Duration::from_secs(5), listener.accept()).await??;
@@ -567,10 +560,7 @@ async fn direct_websocket_reuses_registration_and_stops_on_permanent_errors() ->
             Arc::new(StaticAuthProvider),
             HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
         )?;
-        let runtime_paths = ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?;
+        let runtime_paths = ExecServerRuntimeOptions::new(std::env::current_exe()?)?;
         let task = tokio::spawn(crate::run_remote_environment(config, runtime_paths));
 
         let (mut socket, _) = timeout(Duration::from_secs(5), listener.accept()).await??;

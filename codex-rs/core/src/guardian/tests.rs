@@ -4,7 +4,6 @@ use crate::config::Config;
 use crate::config::ConfigOverrides;
 use crate::config::Constrained;
 use crate::config::GuardianInferenceProvider;
-use crate::config::NetworkProxySpec;
 use crate::config::PermissionProfileSnapshot;
 use crate::config::test_config;
 use crate::context::ContextualUserFragment;
@@ -3617,7 +3616,6 @@ async fn guardian_review_session_config_isolates_parent_customizations() {
 
     let guardian_config = build_guardian_review_session_config_for_test(
         crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummary::default(),
@@ -3665,7 +3663,6 @@ async fn guardian_review_session_config_keeps_bedrock_provider_for_bedrock_gpt_5
 
     let guardian_config = build_guardian_review_session_config_for_test(
         crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
         AMAZON_BEDROCK_GPT_5_5_MODEL_ID,
         Some(ReasoningEffort::Low),
         ReasoningSummary::default(),
@@ -3743,7 +3740,6 @@ async fn guardian_review_session_config_uses_requirements_guardian_policy_config
     );
     let guardian_config = build_guardian_review_session_config_for_test(
         crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummary::default(),

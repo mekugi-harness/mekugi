@@ -977,7 +977,7 @@ async fn v2_helper_batches_roots_and_bounds_its_response() -> anyhow::Result<()>
         "operation": "capabilities/loadDiscoveries",
         "params": {"locations": locations, "warnings": []},
     });
-    let (helper_binary, _) = common::current_test_binary_helper_paths()?;
+    let helper_binary = common::current_test_binary_helper_paths()?;
     let mut child = tokio::process::Command::new(helper_binary)
         .arg(codex_exec_server::CODEX_FS_HELPER_ARG1)
         .stdin(std::process::Stdio::piped())
@@ -1037,8 +1037,6 @@ async fn v2_helper_batches_roots_and_bounds_its_response() -> anyhow::Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sandboxed_discovery_batches_roots_without_combining_different_permissions()
 -> anyhow::Result<()> {
-    #[cfg(windows)]
-    crate::skip_if_mxc_unavailable!(Ok(()));
     let workspace = tempfile::tempdir()?;
     let first_root = workspace.path().join("first");
     let second_root = workspace.path().join("second");

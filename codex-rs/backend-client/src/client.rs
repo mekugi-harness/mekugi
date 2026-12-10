@@ -1129,7 +1129,7 @@ mod tests {
                 credits: None,
                 spend_control: None,
                 additional_rate_limits: None,
-                rate_limit_reached_type: Some(Some(BackendRateLimitReachedType { kind })),
+                rate_limit_reached_type: Some(BackendRateLimitReachedType { kind }),
             };
 
             let snapshots = Client::rate_limit_snapshots_from_payload(payload);

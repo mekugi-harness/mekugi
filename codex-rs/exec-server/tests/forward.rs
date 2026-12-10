@@ -73,9 +73,6 @@ async fn forwarder_runs_commands_and_transfers_files() -> Result<()> {
                 pipe_stdin: false,
                 arg0: None,
                 sandbox: None,
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             }),
         )
         .await??;

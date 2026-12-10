@@ -1164,76 +1164,7 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert_eq!(extension_meta["model"], "gpt-5.4");
     assert!(extension_meta.get(TOOL_NAMESPACES_INFO_KEY).is_none());
     assert_eq!(state.workspace_kind().as_deref(), Some("projectless"));
-    assert_eq!(
-        (state.turn_trigger(), state.codex_turn_source()),
-        (
-            Some("goal".to_string()),
-            Some(" Configured_Source ".to_string())
-        )
-    );
     assert_eq!(model_request_json["source"], " Configured_Source ");
-
-    for (configured, client, expected) in [
-        (None, None, None),
-        (
-            None,
-            Some(" New_Source ".to_string()),
-            Some(" New_Source ".to_string()),
-        ),
-        (None, Some(String::new()), Some(String::new())),
-        (None, Some("é".repeat(/*n*/ 64)), Some("é".repeat(/*n*/ 64))),
-        (None, Some("é".repeat(/*n*/ 65)), None),
-        (
-            Some("x".repeat(/*n*/ 129)),
-            Some("client-source".to_string()),
-            None,
-        ),
-    ] {
-        state.set_responses_api_metadata(
-            configured
-                .map(|source| ("source".to_string(), source))
-                .into_iter()
-                .collect(),
-        );
-        state.update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
-            replacement: Some(
-                client
-                    .map(|source| ("source".to_string(), source))
-                    .into_iter()
-                    .collect(),
-            ),
-            ..Default::default()
-        });
-        assert_eq!(state.codex_turn_source(), expected);
-    }
-}
-
-#[test]
-fn turn_metadata_state_bounds_trigger_only_for_analytics() {
-    let temp_dir = TempDir::new().expect("temp dir");
-    for (characters, included) in [(64, true), (65, false)] {
-        let state = TurnMetadataState::new(
-            "session-a".to_string(),
-            "thread-a".to_string(),
-            /*forked_from_thread_id*/ None,
-            /*parent_thread_id*/ None,
-            &SessionSource::Exec,
-            /*thread_source*/ None,
-            "turn-a".to_string(),
-            temp_dir.path().abs(),
-            &PermissionProfile::read_only(),
-            /*auto_review_enabled*/ false,
-            &model_info_from_slug("gpt-5.4"),
-        );
-        let trigger = "é".repeat(characters);
-        state.set_turn_trigger(trigger.clone());
-        let metadata: Value =
-            serde_json::from_str(&test_turn_metadata_header(&state)).expect("json");
-        assert_eq!(
-            (state.turn_trigger(), metadata[TURN_TRIGGER_KEY].as_str()),
-            (included.then(|| trigger.clone()), Some(trigger.as_str()))
-        );
-    }
 }
 
 #[test_case::test_case(r#"{"review_target":"RB._~:-opaque"}"#, None; "target")]

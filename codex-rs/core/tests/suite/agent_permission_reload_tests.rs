@@ -211,7 +211,6 @@ extends = "startup"
     submit_thread_settings(worker, overrides).await?;
     let worker_snapshot = worker.config_snapshot().await;
     let worker_permissions = worker_snapshot.permission_profile;
-    let worker_network = worker.config().await.permissions.network.clone();
     assert_eq!(
         worker_permissions
             .file_system_sandbox_policy()
@@ -287,14 +286,12 @@ extends = "startup"
                 sender.config_snapshot().await.permission_profile,
                 current.permission_profile,
                 current.active_permission_profile,
-                worker.config().await.permissions.network.clone(),
             ),
             (
                 parent_permissions.clone(),
                 writable_permissions.clone(),
                 worker_permissions.clone(),
                 worker_snapshot.active_permission_profile.clone(),
-                worker_network.clone(),
             ),
             "{call_id} must preserve the worker's effective permissions and network policy",
         );

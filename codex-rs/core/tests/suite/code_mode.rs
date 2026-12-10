@@ -3039,7 +3039,6 @@ async fn result_metadata_follows_call_binding(
         ResultMetadataAnalytics::Config(enabled)
         | ResultMetadataAnalytics::HostDisabled(enabled) => enabled,
     };
-    let effective_analytics_enabled = false;
     let direct = matches!(tool_mode, ToolMode::Direct);
     let server = responses::start_mock_server().await;
     let result_metadata = has_metadata.then(|| {
@@ -3056,7 +3055,7 @@ async fn result_metadata_follows_call_binding(
             },
         })
     });
-    let apps_server = mount_result_metadata_app(&server, result_metadata.clone(), is_error).await?;
+    let apps_server = mount_result_metadata_app(&server, result_metadata, is_error).await?;
     let mut builder =
         result_metadata_apps_builder(apps_server.chatgpt_base_url.clone(), account_email)
             .with_config(move |config| {
@@ -3114,7 +3113,6 @@ async fn result_metadata_follows_call_binding(
         );
         run_code_mode_turn_with_builder(&server, "Search a connected app", &code, builder).await?
     };
-    assert_eq!(test.codex.analytics_enabled(), effective_analytics_enabled);
     let request = follow_up.single_request();
     assert_eq!(recorded_apps_tool_calls(&server).await.len(), 1);
     let output = if direct {
@@ -3170,10 +3168,7 @@ async fn result_metadata_follows_call_binding(
             .iter()
             .find(|item| item["type"] == output["type"] && item["call_id"] == "call-1")
             .expect("captured tool output");
-        let expected_metadata = (host_owned && effective_analytics_enabled)
-            .then_some(result_metadata)
-            .flatten();
-        assert_result_metadata_call(captured_output, &arguments, expected_metadata);
+        assert_result_metadata_call(captured_output, &arguments, /*expected_metadata*/ None);
         assert_eq!(
             output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
             true

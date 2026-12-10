@@ -167,7 +167,6 @@ pub fn environment_config_for_selection(
         use_legacy_landlock: config.features.use_legacy_landlock(),
         exec_policy: None,
         mcp_policy: None,
-        network_policy: None,
         selected_capability_roots: Vec::new(),
     }
 }

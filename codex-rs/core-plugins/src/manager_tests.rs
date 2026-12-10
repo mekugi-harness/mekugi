@@ -49,7 +49,6 @@ use codex_config::SkillConfigRules;
 use codex_config::compose_requirements;
 use codex_config::types::McpServerTransportConfig;
 use codex_login::CodexAuth;
-use codex_login::test_support::auth_manager_with_agent_identity;
 use codex_model_provider::AMAZON_BEDROCK_PROVIDER_ID;
 use codex_plugin::AppDeclaration;
 use codex_plugin::PluginId;
@@ -714,32 +713,6 @@ async fn agent_plugin_app_routing_respects_marketplace_and_auth() {
         direct_servers.sort();
         assert_eq!(direct_servers, vec!["sample", "unrelated"]);
     }
-}
-
-#[tokio::test]
-async fn plugin_auth_projection_hides_dual_surface_mcp_with_agent_identity_apps_route() {
-    let codex_home = TempDir::new().unwrap();
-    write_auth_projection_plugin(codex_home.path(), "sample", /*include_app*/ true);
-    write_auth_projection_plugin(codex_home.path(), "docs", /*include_app*/ false);
-    let config = auth_projection_config(codex_home.path()).await;
-    let manager = test_plugins_manager_with_auth_manager(
-        codex_home.path().to_path_buf(),
-        Some(Product::Codex),
-        auth_manager_with_agent_identity()
-            .await
-            .expect("create test Agent Identity auth manager"),
-    );
-
-    let outcome = manager.plugins_for_config(&config).await;
-
-    assert_eq!(
-        outcome.effective_apps(),
-        vec![AppConnectorId("connector_sample".to_string())]
-    );
-    assert_eq!(
-        sorted_effective_mcp_server_names(&outcome),
-        vec!["docs".to_string()]
-    );
 }
 
 #[tokio::test]

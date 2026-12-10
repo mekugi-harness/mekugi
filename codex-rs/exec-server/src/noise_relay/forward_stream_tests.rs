@@ -16,7 +16,6 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::ClosedNoiseVirtualStream;
 use super::spawn_noise_virtual_stream;
-use crate::ExecServerTelemetry;
 use crate::forward::Forwarder;
 use crate::noise_channel::InitiatorHandshake;
 use crate::noise_channel::NoiseChannelIdentity;
@@ -47,7 +46,6 @@ async fn forwards_opaque_noise_payloads_and_drains_before_closing() -> Result<()
     let forwarder = Forwarder::new(
         format!("ws://{}", destination.local_addr()?),
         &HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        ExecServerTelemetry::default(),
     )?;
     // A single queued record makes the final response exercise writer draining.
     let (physical_outgoing_tx, mut physical_outgoing_rx) = mpsc::channel(1);

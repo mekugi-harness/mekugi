@@ -547,9 +547,6 @@ async fn command_exec_permission_profile_project_roots_use_command_cwd(
                 pipe_stdin: false,
                 arg0: None,
                 sandbox: Some(sandbox),
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await?;
         let mut events = started.process.subscribe_events();

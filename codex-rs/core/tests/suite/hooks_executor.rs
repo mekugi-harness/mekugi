@@ -1282,10 +1282,7 @@ async fn executor_stop_hook_rejects_mismatched_environment() -> Result<()> {
             let executor_address = listener.local_addr()?;
             let executor_url = format!("ws://{executor_address}");
             drop(listener);
-            let runtime_paths = ExecServerRuntimeOptions::new(
-                std::env::current_exe()?,
-                /*codex_linux_sandbox_exe*/ None,
-            )?;
+            let runtime_paths = ExecServerRuntimeOptions::new(std::env::current_exe()?)?;
             let http_client_factory = fixture.test.config.http_client_factory();
             let executor_url_for_server = executor_url.clone();
             let executor = tokio::spawn(async move {
@@ -1849,7 +1846,6 @@ impl ExecutorHookFixture {
                     use_legacy_landlock: self.test.config.features.use_legacy_landlock(),
                     exec_policy: None,
                     mcp_policy: None,
-                    network_policy: None,
                     selected_capability_roots: self
                         .plugin_roots
                         .iter()

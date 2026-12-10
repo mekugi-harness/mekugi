@@ -880,7 +880,7 @@ mod thread_processor_behavior_tests {
             LoaderOverrides::default(),
             /*strict_config*/ false,
             CloudConfigBundleLoader::default(),
-            Arg0DispatchPaths::default(),
+            codex_arg0::Arg0DispatchPaths::default(),
             Arc::new(StaticThreadConfigLoader::new(vec![
                 ThreadConfigSource::Session(SessionThreadConfig {
                     model_provider: Some("session".to_string()),
@@ -1511,7 +1511,6 @@ mod thread_processor_behavior_tests {
                 thread_watch_manager,
                 codex_home: test.config.codex_home.to_path_buf(),
                 skills_watcher: skills_watcher.clone(),
-                turn_cost_worker: None,
             },
             thread_id,
             connection_id,

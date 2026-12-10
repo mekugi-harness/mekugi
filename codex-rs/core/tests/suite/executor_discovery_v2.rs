@@ -1364,7 +1364,6 @@ pub(super) async fn check_acquisition(enabled: bool, version: &'static str) -> R
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: if acquires_v2 {
                 Vec::new()
             } else {

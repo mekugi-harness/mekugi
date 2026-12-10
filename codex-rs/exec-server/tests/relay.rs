@@ -165,8 +165,8 @@ async fn failed_noise_environment_recovers_and_reconnects_after_ready_report() -
         .mount(&registry)
         .await;
 
-    let (codex_exe, codex_linux_sandbox_exe) = common::current_test_binary_helper_paths()?;
-    let runtime_paths = ExecServerRuntimeOptions::new(codex_exe, codex_linux_sandbox_exe)?;
+    let codex_exe = common::current_test_binary_helper_paths()?;
+    let runtime_paths = ExecServerRuntimeOptions::new(codex_exe)?;
     let http_client_factory = HttpClientFactory::new(OutboundProxyPolicy::RespectSystemProxy);
     let config = RemoteEnvironmentConfig::new(
         registry.uri(),
@@ -364,8 +364,8 @@ async fn next_connection_state(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn remote_environment_routes_encrypted_exec_server_rpc() -> Result<()> {
     let relay = RelayTest::new().await?;
-    let (codex_exe, codex_linux_sandbox_exe) = common::current_test_binary_helper_paths()?;
-    let runtime_paths = ExecServerRuntimeOptions::new(codex_exe, codex_linux_sandbox_exe)?;
+    let codex_exe = common::current_test_binary_helper_paths()?;
+    let runtime_paths = ExecServerRuntimeOptions::new(codex_exe)?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
     let remote_environment = AbortOnDropHandle::new(tokio::spawn(
         codex_exec_server::run_remote_environment_until_shutdown(
@@ -391,9 +391,6 @@ async fn remote_environment_routes_encrypted_exec_server_rpc() -> Result<()> {
         pipe_stdin: false,
         arg0: None,
         sandbox: None,
-        enforce_managed_network: false,
-        managed_network: None,
-        network_proxy: None,
     };
     let response = client.exec(exec_params).await?;
     assert_eq!(
@@ -457,8 +454,8 @@ async fn inbound_noise_executes_only_after_registry_authorization() -> Result<()
         static_registry_auth_provider(),
         HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
     )?;
-    let (codex_exe, sandbox_exe) = common::current_test_binary_helper_paths()?;
-    let runtime = ExecServerRuntimeOptions::new(codex_exe, sandbox_exe)?;
+    let codex_exe = common::current_test_binary_helper_paths()?;
+    let runtime = ExecServerRuntimeOptions::new(codex_exe)?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let server = AbortOnDropHandle::new(tokio::spawn(
         codex_exec_server::run_remote_environment_until_shutdown(config, runtime, async move {

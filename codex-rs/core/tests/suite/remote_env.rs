@@ -15,7 +15,6 @@ use codex_api::AuthProvider;
 use codex_config::types::ApprovalsReviewer;
 use codex_core::CodexThreadSettingsOverrides;
 use codex_core::EnvironmentConfig;
-use codex_core::EnvironmentNetworkPolicy;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
 use codex_core::TurnInputSubmission;
@@ -588,7 +587,6 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
                         mcp_policy: None,
-                        network_policy: None,
                         selected_capability_roots: Vec::new(),
                     }),
                     ..selection.clone().into_request()
@@ -1635,7 +1633,6 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: vec![root("duplicate"), root("duplicate")],
         }),
     ] {
@@ -1678,7 +1675,6 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                     use_legacy_landlock: test.config.features.use_legacy_landlock(),
                     exec_policy: None,
                     mcp_policy: None,
-                    network_policy: None,
                     selected_capability_roots: vec![root("startup-root"), root("second-root")],
                 }),
                 ..selection.clone().into_request()
@@ -1705,7 +1701,6 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
                         mcp_policy: None,
-                        network_policy: None,
                         selected_capability_roots: vec![root("first-root")],
                     }),
                     ..selection.clone().into_request()
@@ -1767,7 +1762,6 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
                             use_legacy_landlock: test.config.features.use_legacy_landlock(),
                             exec_policy: None,
                             mcp_policy: None,
-                            network_policy: None,
                             selected_capability_roots: vec![root("first-updated-root")],
                         }),
                         ..selection.clone().into_request()
@@ -1806,67 +1800,6 @@ async fn shared_executor_keeps_ready_capability_roots_scoped_to_each_attachment(
         ]
     );
 
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn owner_network_policy_rejects_unsupported_environment_authority() -> Result<()> {
-    let server = start_mock_server().await;
-    let test = test_codex().build_with_auto_env(&server).await?;
-    let selections = test.codex.environment_selections().await;
-    let selection = selections
-        .first()
-        .context("thread should select its executor environment")?;
-    let owner_config = EnvironmentConfig {
-        environment_hooks: Default::default(),
-        allow_login_shell: test.config.permissions.allow_login_shell,
-        workspace_roots: selection.workspace_roots.clone(),
-        permission_profile: PermissionProfileSnapshot::legacy(PermissionProfile::Disabled),
-        shell_environment_policy: test.config.permissions.shell_environment_policy.clone(),
-        windows_sandbox_level: WindowsSandboxLevel::from_config(&test.config),
-        windows_sandbox_type: test.config.permissions.windows_sandbox_type,
-        use_legacy_landlock: test.config.features.use_legacy_landlock(),
-        exec_policy: None,
-        mcp_policy: None,
-        network_policy: Some(EnvironmentNetworkPolicy::from_config(
-            &NetworkProxyConfig::default(),
-            /*managed_allowed_domains_only*/ true,
-        )),
-        selected_capability_roots: Vec::new(),
-    };
-    let preview_error = test
-        .codex
-        .preview_thread_settings_overrides(CodexThreadSettingsOverrides {
-            environments: Some(TurnEnvironmentRequests::new(
-                test.config.cwd.clone(),
-                vec![TurnEnvironmentRequest {
-                    config: EnvironmentConfigState::Ready(owner_config.clone()),
-                    ..selection.clone().into_request()
-                }],
-            )),
-            ..Default::default()
-        })
-        .await
-        .err()
-        .context("preview must not accept an unsupported environment policy")?;
-    let ready_error = test
-        .codex
-        .environment_ready(selection, owner_config)
-        .await
-        .expect_err("readiness must not accept an unsupported environment policy");
-
-    let expected = if selection.environment_id == LOCAL_ENVIRONMENT_ID {
-        "attachment-owned network policy requires a remote executor"
-    } else {
-        "environment network policy requires managed network enforcement"
-    };
-    for error in [preview_error.to_string(), ready_error.to_string()] {
-        assert!(
-            error.contains(expected),
-            "unexpected validation error: {error}"
-        );
-    }
-    assert_eq!(test.codex.environment_selections().await, selections);
     Ok(())
 }
 
@@ -1930,7 +1863,6 @@ async fn pending_attachment_installs_configuration_before_waiting_turn_resumes()
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
         mcp_policy: None,
-        network_policy: None,
         selected_capability_roots: vec![root(id)],
     };
     let start_pending_thread = || {
@@ -2381,7 +2313,6 @@ async fn future_pending_environment_can_finish_without_retargeting_the_active_tu
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
         mcp_policy: None,
-        network_policy: None,
         selected_capability_roots: vec![SelectedCapabilityRoot {
             id: id.to_string(),
             location: CapabilityRootLocation::Environment {
@@ -2640,10 +2571,7 @@ async fn ready_before_selection_resolves_resumed_thread_capability_root_after_wa
         .mount(&registry)
         .await;
 
-    let runtime_paths = ExecServerRuntimeOptions::new(
-        std::env::current_exe()?,
-        /*codex_linux_sandbox_exe*/ None,
-    )?;
+    let runtime_paths = ExecServerRuntimeOptions::new(std::env::current_exe()?)?;
     let remote_config = RemoteEnvironmentConfig::new(
         registry.uri(),
         REMOTE_ENVIRONMENT_ID.to_string(),
@@ -3089,7 +3017,6 @@ async fn deferred_executor_spawn_agent_inherits_ready_step_environments(
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         }),
     };

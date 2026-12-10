@@ -140,8 +140,6 @@ mod network_policy_compat_tests;
 mod oauth_refresh_tests;
 #[path = "mcp_sandbox_tests.rs"]
 mod sandbox_tests;
-#[path = "mcp_storage_telemetry_tests.rs"]
-mod storage_telemetry_tests;
 
 static OPENAI_PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAD0AAAA9CAYAAAAeYmHpAAAE6klEQVR4Aeyau44UVxCGx1fZsmRLlm3Zoe0XcGQ5cUiCCIgJeS9CHgAhMkISQnIuGQgJEkBcxLW+nqnZ6uqqc+nuWRC7q/P3qetf9e+MtOwyX25O4Nep6JPyop++0qev9HrfgZ+F6r2DuB/vHOrt/UIkqdDHYvujOW6fO7h/CNEI+a5jc+pBR8uy0jVFsziYu5HtfSUk+Io34q921hLNctFSX0gwww+S8wce8K1LfCU+cYW4888aov8NxqvQILUPPReLOrm6zyLxa4i+6VZuFbJo8d1MOHZm+7VUtB/aIvhPWc/3SWg49JcwFLlHxuXKjtyloo+YNhuW3VS+WPBuUEMvCFKjEDVgFBQHXrnazpqiSxNZCkQ1kYiozsbm9Oz7l4i2Il7vGccGNWAc3XosDrZe/9P3ZnMmzHNEQw4smf8RQ87XEAMsC7Az0Au+dgXerfH4+sHvEc0SYGic8WBBUGqFH2gN7yDrazy7m2pbRTeRmU3+MjZmr1h6LJgPbGy23SI6GlYT0brQ71IY8Us4PNQCm+zepSbaD2BY9xCaAsD9IIj/IzFmKMSdHHonwdZATbTnYREf6/VZGER98N9yCWIvXQwXDoDdhZJoT8jwLnJXDB9w4Sb3e6nK5ndzlkTLnP3JBu4LKkbrYrU69gCVceV0JvpyuW1xlsUVngzhwMetn/XamtTORF9IO5YnWNiyeF9zCAfqR3fUW+vZZKLtgP+ts8BmQRBREAdRDhH3o8QuRh/YucNFz2BEjxbRN6LGzphfKmvP6v6QhqIQyZ8XNJ0W0X83MR1PEcJBNO2KC2Z1TW/v244scp9FwRViZxIOBF0Lctk7ZVSavdLvRlV1hz/ysUi9sr8CIcB3nvWBwA93ykTz18eAYxQ6N/K2DkPA1lv3iXCwmDUT7YkjIby9siXueIJj9H+pzSqJ9oIuJWTUgSSt4WO7o/9GGg0viR4VinNRUDoIj34xoCd6pxD3aK3zfdbnx5v1J3ZNNEJsE0sBG7N27ReDrJc4sFxz7dI/ZAbOmmiKvHBitQXpAdR6+F7v+/ol/tOouUV01EeMZQF2BoQDn6dP4XNr+j9GZEtEK1/L8pFw7bd3a53tsTa7WD+054jOFmPg1XBKPQgnqFfmFcy32ZRvjmiIIQTYFvyDxQ8nH8WIwwGwlyDjDznnilYyFr6njrlZwsKkBpO59A7OwgdzPEWRm+G+oeb7IfyNuzjEEVLrOVxJsxvxwF8kmCM6I2QYmJunz4u4TrADpfl7mlbRTWQ7VmrBzh3+C9f6Grc3YoGN9dg/SXFthpRsT6vobfXRs2VBlgBHXVMLHjDNbIZv1sZ9+X3hB09cXdH1JKViyG0+W9bWZDa/r2f9zAFR71sTzGpMSWz2iI4YssWjWo3REy1MDGjdwe5e0dFSiAC1JakBvu4/CUS8Eh6dqHdU0Or0ioY3W5ClSqDXAy7/6SRfgw8vt4I+tbvvNtFT2kVDhY5+IGb1rCqYaXNF08vSALsXCPmt0kQNqJT1p5eI1mkIV/BxCY1z85lOzeFbPBQHURkkPTlwTYK9gTVE25l84IbFFN+YJDHjdpn0gq6mrHht0dkcjbM4UL9283O5p77GN+SPW/QwVB4IUYg7Or+Kp7naR6qktP98LNF2UxWo9yObPIT9KYg+hK4i56no4rfnM0qeyFf6AwAAAP//trwR3wAAAAZJREFUAwBZ0sR75itw5gAAAABJRU5ErkJggg==";
 
@@ -929,7 +927,6 @@ async fn environment_mcp_policy_filters_runtime_config_and_model_tools(
                 use_legacy_landlock: fixture.config.features.use_legacy_landlock(),
                 exec_policy: None,
                 mcp_policy: Some(mcp_policy),
-                network_policy: None,
                 selected_capability_roots: Vec::new(),
             },
         )
@@ -1054,7 +1051,6 @@ async fn future_environment_mcp_policy_applies_on_the_next_turn() -> anyhow::Res
             )])),
             plugins: None,
         }),
-        network_policy: None,
         selected_capability_roots: Vec::new(),
     };
     let settings = |config| ThreadSettingsOverrides {
@@ -2484,7 +2480,6 @@ async fn local_stdio_server_uses_runtime_fallback_cwd_when_config_omits_cwd() ->
                 Some(&serde_json::to_value(SandboxState {
                     permission_profile: PermissionProfile::workspace_write()
                         .materialize_project_roots_with_workspace_roots(&expected_roots),
-                    codex_linux_sandbox_exe: fixture.config.codex_linux_sandbox_exe.clone(),
                     sandbox_cwd: PathUri::from_abs_path(&fixture.config.cwd),
                     use_legacy_landlock: false,
                     use_mxc: false,
@@ -2688,7 +2683,6 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
                     use_legacy_landlock: fixture.config.features.use_legacy_landlock(),
                     exec_policy: None,
                     mcp_policy: None,
-                    network_policy: None,
                     selected_capability_roots: Vec::new(),
                 },
             )
@@ -2808,7 +2802,6 @@ async fn stdio_mcp_tool_call_includes_sandbox_state_meta(
     let expected_state = serde_json::to_value(SandboxState {
         permission_profile: owner_permission_profile
             .materialize_project_roots_with_path_uris(&owner_workspace_roots),
-        codex_linux_sandbox_exe: fixture.config.codex_linux_sandbox_exe.clone(),
         sandbox_cwd: PathUri::from_abs_path(&fixture.config.cwd),
         use_legacy_landlock: false,
         use_mxc: prefer_mxc && cfg!(windows) && !attachment_owned_permissions,

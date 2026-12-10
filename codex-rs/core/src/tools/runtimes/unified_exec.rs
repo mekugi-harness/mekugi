@@ -606,7 +606,7 @@ mod tests {
                 }
                 request = async {
                     loop {
-                        if let EventMsg::ExecApprovalRequest(request) = events.recv().await.unwrap().msg {
+                        if let codex_protocol::protocol::EventMsg::ExecApprovalRequest(request) = events.recv().await.unwrap().msg {
                             break request;
                         }
                     }
@@ -684,7 +684,6 @@ mod tests {
             exec_server_env_config: None,
             shell_snapshot: None,
             explicit_env_overrides: HashMap::new(),
-            network: None,
             exec_approval_requirement: ExecApprovalRequirement::Skip {
                 bypass_sandbox: false,
                 proposed_execpolicy_amendment: None,

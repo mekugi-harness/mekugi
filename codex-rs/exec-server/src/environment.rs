@@ -1252,11 +1252,8 @@ mod tests {
     }
 
     fn test_runtime_paths() -> ExecServerRuntimeOptions {
-        ExecServerRuntimeOptions::new(
-            std::env::current_exe().expect("current exe"),
-            /*codex_linux_sandbox_exe*/ None,
-        )
-        .expect("runtime paths")
+        ExecServerRuntimeOptions::new(std::env::current_exe().expect("current exe"))
+            .expect("runtime paths")
     }
 
     fn assert_local_environment_unavailable(manager: &EnvironmentManager) {
@@ -1962,9 +1959,6 @@ mod tests {
                 pipe_stdin: false,
                 arg0: None,
                 sandbox: None,
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await
             .expect("start process");
@@ -2005,9 +1999,6 @@ mod tests {
                 pipe_stdin: false,
                 arg0: None,
                 sandbox: Some(sandbox),
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await;
         let Err(err) = result else {

@@ -21,7 +21,3 @@ pub(crate) fn trace_catalog_budget_pressure(
         );
     }
 }
-
-#[cfg(test)]
-#[path = "render_observability_tests.rs"]
-mod tests;

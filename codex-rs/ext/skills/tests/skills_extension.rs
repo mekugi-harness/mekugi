@@ -33,8 +33,6 @@ use codex_extension_api::NoopTurnItemEmitter;
 use codex_extension_api::PreviousWorldStateSection;
 use codex_extension_api::RenderedWorldStateFragment;
 use codex_extension_api::SelectedPluginSnapshot;
-use codex_extension_api::SkillInvocationInput;
-use codex_extension_api::SkillInvocationKind;
 use codex_extension_api::ThreadStartInput;
 use codex_extension_api::ToolCall;
 use codex_extension_api::ToolCallSource;
@@ -43,12 +41,6 @@ use codex_extension_api::TurnInputContext;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
-use codex_otel::THREAD_SKILLS_DESCRIPTION_TRUNCATED_CHARS_METRIC;
-use codex_otel::THREAD_SKILLS_ENABLED_TOTAL_METRIC;
-use codex_otel::THREAD_SKILLS_KEPT_TOTAL_METRIC;
-use codex_otel::THREAD_SKILLS_TRUNCATED_METRIC;
 use codex_protocol::capabilities::CapabilityRootLocation;
 use codex_protocol::capabilities::SelectedCapabilityRoot;
 use codex_protocol::openai_models::ModelInfo;
@@ -63,7 +55,6 @@ use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::user_input::UserInput;
 use codex_skills::SkillMetadata;
 use codex_skills_extension::ExecutorSkillProvider;
-use codex_skills_extension::HostSkillProvider;
 use codex_skills_extension::HostSkillsLoadInput;
 use codex_skills_extension::HostSkillsService;
 use codex_skills_extension::HostSkillsSnapshot;
@@ -82,7 +73,6 @@ use codex_skills_extension::catalog::SkillSearchResult;
 use codex_skills_extension::catalog::SkillSourceKind;
 use codex_skills_extension::install;
 use codex_skills_extension::install_with_providers;
-use codex_skills_extension::install_with_providers_and_metrics;
 use codex_skills_extension::provider::SkillListQuery;
 use codex_skills_extension::provider::SkillProvider;
 use codex_skills_extension::provider::SkillProviderFuture;
@@ -90,15 +80,9 @@ use codex_skills_extension::provider::SkillReadRequest;
 use codex_skills_extension::provider::SkillSearchRequest;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
-use opentelemetry_sdk::metrics::InMemoryMetricExporter;
-use opentelemetry_sdk::metrics::data::AggregatedMetrics;
-use opentelemetry_sdk::metrics::data::MetricData;
 use pretty_assertions::assert_eq;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-#[path = "skills_extension/shadow_task_context_tests.rs"]
-mod shadow_task_context_tests;
 
 #[path = "skills_extension/presentation_dedup_tests.rs"]
 mod presentation_dedup_tests;
@@ -486,12 +470,11 @@ async fn host_world_state_records_catalog_metrics_on_publish_and_change() -> Tes
         host_section.render_diff(PreviousWorldStateSection::Absent);
     let published_snapshot = published_snapshot.unwrap();
     assert!(fragment.is_some());
-    let mut expected = expected_catalog_metric_samples("host_world_state", /*count*/ 1);
     let expected_discovery = vec![expected_catalog_entries(
         "executor", "complete", /*count*/ 0,
     )];
     assert_eq!(startup_metrics.samples(), expected_discovery);
-    assert_eq!(turn_metrics.samples(), expected);
+    assert!(turn_metrics.samples().is_empty());
 
     let sections = prepared_world_state(
         &registry,
@@ -517,7 +500,7 @@ async fn host_world_state_records_catalog_metrics_on_publish_and_change() -> Tes
             .is_none()
     );
     assert_eq!(startup_metrics.samples(), expected_discovery);
-    assert_eq!(turn_metrics.samples(), expected);
+    assert!(turn_metrics.samples().is_empty());
 
     let second_skill_path =
         AbsolutePathBuf::try_from(test_codex_home().join("skills/other/SKILL.md"))?;
@@ -557,12 +540,8 @@ async fn host_world_state_records_catalog_metrics_on_publish_and_change() -> Tes
             .1
             .is_some()
     );
-    expected.extend(expected_catalog_metric_samples(
-        "host_world_state",
-        /*count*/ 2,
-    ));
     assert_eq!(startup_metrics.samples(), expected_discovery);
-    assert_eq!(turn_metrics.samples(), expected);
+    assert!(turn_metrics.samples().is_empty());
 
     Ok(())
 }
@@ -806,104 +785,8 @@ async fn executor_cloud_and_host_share_catalog_world_state_flow() -> TestResult 
         assert!(body.contains(expected_line));
     }
 
-    let expected_metrics = [
-        "executor_world_state",
-        "cloud_world_state",
-        "host_world_state",
-    ]
-    .into_iter()
-    .flat_map(|surface| expected_catalog_metric_samples(surface, /*count*/ 1))
-    .collect::<Vec<_>>();
-    assert_eq!(metrics.samples(), expected_metrics);
+    assert!(metrics.samples().is_empty());
 
-    Ok(())
-}
-
-#[tokio::test]
-async fn nonempty_executor_empty_host_records_catalog_metrics() -> TestResult {
-    let executor_provider = Arc::new(StaticSkillProvider {
-        catalog: SkillCatalog {
-            is_partial: false,
-            entries: vec![test_entry(
-                SkillSourceKind::Executor,
-                "env-1",
-                "executor/lint-fix",
-                "lint-fix/SKILL.md",
-            )],
-            warnings: Vec::new(),
-        },
-        read_requests: Arc::new(Mutex::new(Vec::new())),
-        list_calls: None,
-        fail_first_list: false,
-    });
-    let providers = SkillProviders::new()
-        .with_host_provider(Arc::new(HostSkillProvider::new()))
-        .with_executor_provider(executor_provider);
-    let mut builder = ExtensionRegistryBuilder::new();
-    install_with_providers(&mut builder, providers, skills_extension_config);
-    let registry = builder.build();
-    let metrics = Arc::new(RecordingMetrics::default());
-    let session_store = ExtensionData::new("session");
-    let thread_store = ExtensionData::new("thread");
-    let config = default_config();
-    registry.thread_lifecycle_contributors()[0]
-        .on_thread_start(ThreadStartInput {
-            config: &config,
-            session_source: &SessionSource::Cli,
-            persistent_thread_state_available: true,
-            environments: &[],
-            mcp_resource_client: None,
-            extension_metrics: None,
-            session_store: &session_store,
-            thread_store: &thread_store,
-        })
-        .await;
-
-    let selected_roots = [SelectedCapabilityRoot {
-        id: "lint-fix".to_string(),
-        location: CapabilityRootLocation::Environment {
-            environment_id: "env-1".to_string(),
-            path: PathUri::parse("file:///skills/lint-fix").expect("skill root URI"),
-        },
-    }];
-    let turn_store = ExtensionData::new("turn-1");
-    turn_store.insert(HostSkillsSnapshot::new(Arc::new(
-        SkillLoadOutcome::default(),
-    )));
-
-    let sections = prepared_world_state(
-        &registry,
-        &selected_roots,
-        WorldStateContributionInput {
-            previous_world_state: None,
-            step_store: &ExtensionData::new("step"),
-            model_info: &catalog_model_info(),
-            thread_id: codex_protocol::ThreadId::new(),
-            turn_id: "turn-1",
-            environments: &[],
-            extension_metrics: Some(metrics.clone()),
-            session_store: &session_store,
-            thread_store: &thread_store,
-            turn_store: &turn_store,
-        },
-    )
-    .await;
-
-    assert_eq!(sections.len(), 2);
-    assert!(
-        sections[0]
-            .render_diff(PreviousWorldStateSection::Absent)
-            .1
-            .is_some()
-    );
-    assert!(
-        world_state_section(&sections, "host_skills")
-            .render_diff(PreviousWorldStateSection::Absent)
-            .1
-            .is_none()
-    );
-    let expected = expected_catalog_metric_samples("executor_world_state", /*count*/ 1);
-    assert_eq!(metrics.samples(), expected);
     Ok(())
 }
 
@@ -981,293 +864,6 @@ async fn host_world_state_uses_provider_catalog_with_core_compatible_rendering()
     assert!(body.contains("Fix lint errors."));
     assert!(!body.contains("Short description."));
     assert_eq!(1, list_calls.load(Ordering::Relaxed));
-    Ok(())
-}
-
-#[tokio::test]
-async fn shadow_selection_uses_host_catalog_when_instructions_are_disabled() -> TestResult {
-    let list_calls = Arc::new(AtomicUsize::new(0));
-    let provider = Arc::new(StaticSkillProvider {
-        catalog: SkillCatalog {
-            is_partial: false,
-            entries: vec![test_entry(
-                SkillSourceKind::Host,
-                "host",
-                "host/lint-fix",
-                "lint-fix/SKILL.md",
-            )],
-            warnings: Vec::new(),
-        },
-        read_requests: Arc::new(Mutex::new(Vec::new())),
-        list_calls: Some(Arc::clone(&list_calls)),
-        fail_first_list: false,
-    });
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory(
-            "test",
-            "codex-skills-extension",
-            env!("CARGO_PKG_VERSION"),
-            InMemoryMetricExporter::default(),
-        )
-        .with_runtime_reader(),
-    )?;
-    let mut builder = ExtensionRegistryBuilder::new();
-    install_with_providers_and_metrics(
-        &mut builder,
-        SkillProviders::new().with_host_provider(provider),
-        Some(metrics.clone()),
-        skills_extension_config,
-    );
-    let registry = builder.build();
-    let session_store = ExtensionData::new("session");
-    let thread_store = ExtensionData::new("thread");
-    let mut config = default_config();
-    config.include_instructions = false;
-    config.shadow_selection_enabled = true;
-    registry.thread_lifecycle_contributors()[0]
-        .on_thread_start(ThreadStartInput {
-            config: &config,
-            session_source: &SessionSource::Cli,
-            persistent_thread_state_available: true,
-            environments: &[],
-            mcp_resource_client: None,
-            extension_metrics: None,
-            session_store: &session_store,
-            thread_store: &thread_store,
-        })
-        .await;
-    let turn_store = ExtensionData::new("turn-1");
-    let step_store = ExtensionData::new("step");
-    turn_store.insert(HostSkillsSnapshot::new(Arc::new(
-        SkillLoadOutcome::default(),
-    )));
-
-    let sections = prepared_world_state(
-        &registry,
-        &[],
-        WorldStateContributionInput {
-            previous_world_state: None,
-            step_store: &step_store,
-            model_info: &catalog_model_info(),
-            thread_id: codex_protocol::ThreadId::new(),
-            turn_id: "turn-1",
-            environments: &[],
-            extension_metrics: None,
-            session_store: &session_store,
-            thread_store: &thread_store,
-            turn_store: &turn_store,
-        },
-    )
-    .await;
-    let fragments = prepared_turn_input(
-        &registry,
-        TurnInputContext {
-            step_store: &step_store,
-            turn_id: "turn-1".to_string(),
-            user_input: &[UserInput::Text {
-                text: "Fix lint errors.".to_string(),
-                text_elements: Vec::new(),
-            }],
-            environments: Vec::new(),
-        },
-        /*extension_metrics*/ None,
-        &session_store,
-        &thread_store,
-        &turn_store,
-    )
-    .await;
-
-    assert!(
-        world_state_section(&sections, "host_skills")
-            .render_diff(PreviousWorldStateSection::Absent)
-            .1
-            .is_none()
-    );
-    assert!(fragments.is_empty());
-    let snapshots = shadow_task_context_tests::collect_shadow_observations(
-        &metrics,
-        "codex.skills.shadow_selection.catalog_entries",
-        /*expected*/ 12,
-    )
-    .await?;
-    let catalog_entry_counts = snapshots
-        .iter()
-        .flat_map(opentelemetry_sdk::metrics::data::ResourceMetrics::scope_metrics)
-        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
-        .filter(|metric| metric.name() == "codex.skills.shadow_selection.catalog_entries")
-        .flat_map(|metric| match metric.data() {
-            AggregatedMetrics::F64(MetricData::Histogram(histogram)) => histogram
-                .data_points()
-                .map(opentelemetry_sdk::metrics::data::HistogramDataPoint::sum),
-            data => panic!("unexpected shadow catalog metric data: {data:?}"),
-        })
-        .collect::<Vec<_>>();
-
-    assert!(
-        catalog_entry_counts.iter().all(|count| *count == 1.0),
-        "every shadow selector should see the cached host skill: {catalog_entry_counts:?}"
-    );
-    assert_eq!(1, list_calls.load(Ordering::Relaxed));
-    Ok(())
-}
-
-#[tokio::test]
-async fn shadow_lru_selector_recovers_a_skill_invoked_on_an_earlier_turn() -> TestResult {
-    let provider = Arc::new(StaticSkillProvider {
-        catalog: SkillCatalog {
-            is_partial: false,
-            entries: vec![test_entry(
-                SkillSourceKind::Host,
-                "host",
-                "host/lint-fix",
-                "lint-fix/SKILL.md",
-            )],
-            warnings: Vec::new(),
-        },
-        read_requests: Arc::new(Mutex::new(Vec::new())),
-        list_calls: None,
-        fail_first_list: false,
-    });
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory(
-            "test",
-            "codex-skills-extension",
-            env!("CARGO_PKG_VERSION"),
-            InMemoryMetricExporter::default(),
-        )
-        .with_runtime_reader(),
-    )?;
-    let mut builder = ExtensionRegistryBuilder::new();
-    install_with_providers_and_metrics(
-        &mut builder,
-        SkillProviders::new().with_host_provider(provider),
-        Some(metrics.clone()),
-        skills_extension_config,
-    );
-    let registry = builder.build();
-    let session_store = ExtensionData::new("session");
-    let thread_store = ExtensionData::new("thread");
-    let mut config = default_config();
-    config.include_instructions = false;
-    config.shadow_selection_enabled = true;
-    registry.thread_lifecycle_contributors()[0]
-        .on_thread_start(ThreadStartInput {
-            config: &config,
-            session_source: &SessionSource::Cli,
-            persistent_thread_state_available: true,
-            environments: &[],
-            mcp_resource_client: None,
-            extension_metrics: None,
-            session_store: &session_store,
-            thread_store: &thread_store,
-        })
-        .await;
-
-    for (turn_id, text) in [("turn-1", "Fix lint errors."), ("turn-2", "continue")] {
-        let turn_store = ExtensionData::new(turn_id);
-        let fragments = prepared_turn_input(
-            &registry,
-            TurnInputContext {
-                step_store: &ExtensionData::new("step"),
-                turn_id: turn_id.to_string(),
-                user_input: &[UserInput::Text {
-                    text: text.to_string(),
-                    text_elements: Vec::new(),
-                }],
-                environments: vec![codex_extension_api::TurnInputEnvironment {
-                    environment_id: "test".to_string(),
-                    cwd: PathUri::from_host_native_path(std::env::current_dir().expect("test cwd"))
-                        .expect("absolute cwd"),
-                    is_primary: true,
-                    fs: &FileSystemEnvironmentAccessor::unrestricted(&LOCAL_FS),
-                }],
-            },
-            /*extension_metrics*/ None,
-            &session_store,
-            &thread_store,
-            &turn_store,
-        )
-        .await;
-        assert!(fragments.is_empty());
-        registry.skill_invocation_contributors()[0]
-            .on_skill_invocation(SkillInvocationInput {
-                session_store: &session_store,
-                thread_store: &thread_store,
-                turn_store: &turn_store,
-                turn_id,
-                skill_resource: "lint-fix/SKILL.md",
-                kind: SkillInvocationKind::Implicit,
-            })
-            .await;
-    }
-
-    let snapshots = shadow_task_context_tests::collect_shadow_observations(
-        &metrics,
-        "codex.skills.shadow_selection.invocation",
-        /*expected*/ 24,
-    )
-    .await?;
-    let selector_hits = snapshots
-        .iter()
-        .flat_map(opentelemetry_sdk::metrics::data::ResourceMetrics::scope_metrics)
-        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
-        .filter(|metric| metric.name() == "codex.skills.shadow_selection.invocation")
-        .flat_map(|metric| match metric.data() {
-            AggregatedMetrics::U64(MetricData::Sum(sum)) => sum.data_points(),
-            data => panic!("unexpected shadow invocation metric data: {data:?}"),
-        })
-        .filter_map(|point| {
-            let method = point
-                .attributes()
-                .find(|attribute| attribute.key.as_str() == "method")?
-                .value
-                .as_str();
-            if !matches!(
-                method.as_ref(),
-                "lru_v1"
-                    | "lru_plus_lexical_v1"
-                    | "lru_plus_character_routing_v1"
-                    | "lru_plus_lexical_character_routing_v1"
-            ) {
-                return None;
-            }
-            let hit = point
-                .attributes()
-                .find(|attribute| attribute.key.as_str() == "hit")?
-                .value
-                .as_str()
-                .to_string();
-            Some((method.to_string(), hit, point.value()))
-        })
-        .fold(
-            std::collections::BTreeMap::new(),
-            |mut totals, (method, hit, count)| {
-                *totals.entry((method, hit)).or_insert(0) += count;
-                totals
-            },
-        )
-        .into_iter()
-        .map(|((method, hit), count)| (method, hit, count))
-        .collect::<Vec<_>>();
-
-    assert_eq!(
-        vec![
-            (
-                "lru_plus_character_routing_v1".to_string(),
-                "true".to_string(),
-                2,
-            ),
-            (
-                "lru_plus_lexical_character_routing_v1".to_string(),
-                "true".to_string(),
-                2,
-            ),
-            ("lru_plus_lexical_v1".to_string(), "true".to_string(), 2),
-            ("lru_v1".to_string(), "false".to_string(), 1),
-            ("lru_v1".to_string(), "true".to_string(), 1),
-        ],
-        selector_hits
-    );
     Ok(())
 }
 
@@ -3621,32 +3217,6 @@ fn expected_catalog_entries(stage: &str, status: &str, count: i64) -> RecordedHi
             ("status".to_string(), status.to_string()),
         ],
     }
-}
-
-fn expected_catalog_metric_samples(catalog_surface: &str, count: i64) -> Vec<RecordedHistogram> {
-    let tags = vec![("catalog_surface".to_string(), catalog_surface.to_string())];
-    vec![
-        RecordedHistogram {
-            name: THREAD_SKILLS_ENABLED_TOTAL_METRIC.to_string(),
-            value: count,
-            tags: tags.clone(),
-        },
-        RecordedHistogram {
-            name: THREAD_SKILLS_KEPT_TOTAL_METRIC.to_string(),
-            value: count,
-            tags: tags.clone(),
-        },
-        RecordedHistogram {
-            name: THREAD_SKILLS_TRUNCATED_METRIC.to_string(),
-            value: 0,
-            tags: tags.clone(),
-        },
-        RecordedHistogram {
-            name: THREAD_SKILLS_DESCRIPTION_TRUNCATED_CHARS_METRIC.to_string(),
-            value: 0,
-            tags,
-        },
-    ]
 }
 
 impl SkillProvider for StaticSkillProvider {

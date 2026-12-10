@@ -160,7 +160,7 @@ async fn standalone_web_search_uses_workspace_routing(
         ("SSL_CERT_FILE", cert_path.to_str()),
     ];
     env_overrides.extend(
-        &[
+        [
             "HTTP_PROXY",
             "HTTPS_PROXY",
             "http_proxy",

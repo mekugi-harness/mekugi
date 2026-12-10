@@ -174,8 +174,8 @@ async fn accepted_websocket_interoperates_and_recovers_with_real_direct_executor
         Arc::new(DirectExecutorAuth),
         http_client_factory.clone(),
     )?;
-    let (codex_exe, codex_linux_sandbox_exe) = common::current_test_binary_helper_paths()?;
-    let runtime_paths = ExecServerRuntimeOptions::new(codex_exe, codex_linux_sandbox_exe)?;
+    let codex_exe = common::current_test_binary_helper_paths()?;
+    let runtime_paths = ExecServerRuntimeOptions::new(codex_exe)?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
     let executor_task = AbortOnDropHandle::new(tokio::spawn(
         codex_exec_server::run_remote_environment_until_shutdown(
@@ -269,9 +269,6 @@ async fn accepted_websocket_interoperates_and_recovers_with_real_direct_executor
                 pipe_stdin: true,
                 arg0: None,
                 sandbox: None,
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             }),
         )
         .await??;
@@ -568,9 +565,6 @@ async fn accepted_websocket_reconnect_recovers_running_process_and_output() -> R
                     pipe_stdin: false,
                     arg0: None,
                     sandbox: None,
-                    enforce_managed_network: false,
-                    managed_network: None,
-                    network_proxy: None,
                     shell_snapshot: None,
                 })
                 .await

@@ -29,9 +29,6 @@ use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
-use codex_config::types::OtelExporterKind;
-use codex_config::types::OtelHttpProtocol;
-use codex_core::config::ConfigBuilder;
 use codex_core_plugins::loader::curated_plugin_cache_version;
 use codex_core_plugins::store::PluginStore;
 use codex_features::Feature;
@@ -49,7 +46,6 @@ use core_test_support::startup::expect_startup;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -635,77 +631,6 @@ async fn multi_agent_v2_tools_emit_collaborator_analytics() -> Result<()> {
         }),
         json!({"total": calls.len(), "subagent": calls.len(), "dynamic": 0})
     );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn metrics_exporters_respect_analytics_preferences() -> Result<()> {
-    let codex_home = TempDir::new()?;
-    let mut config = ConfigBuilder::default()
-        .codex_home(codex_home.path().to_path_buf())
-        .build()
-        .await?;
-    for exporter in [
-        OtelExporterKind::None,
-        OtelExporterKind::Statsig,
-        OtelExporterKind::OtlpHttp {
-            endpoint: "http://localhost:4318".to_string(),
-            headers: HashMap::new(),
-            protocol: OtelHttpProtocol::Json,
-            tls: None,
-        },
-        OtelExporterKind::OtlpGrpc {
-            endpoint: "http://localhost:4317".to_string(),
-            headers: HashMap::new(),
-            tls: None,
-        },
-    ] {
-        config.otel.metrics_exporter = exporter;
-        for analytics_enabled in [None, Some(false), Some(true)] {
-            config.analytics_enabled = analytics_enabled;
-            for default_analytics_enabled in [false, true] {
-                let expected_metrics = match config.otel.metrics_exporter {
-                    OtelExporterKind::None => false,
-                    // The built-in exporter is disabled in debug builds even with consent.
-                    OtelExporterKind::Statsig => {
-                        !cfg!(debug_assertions)
-                            && analytics_enabled.unwrap_or(default_analytics_enabled)
-                    }
-                    OtelExporterKind::OtlpHttp { .. } | OtelExporterKind::OtlpGrpc { .. } => true,
-                };
-                let provider = codex_core::otel_init::build_provider(
-                    &config,
-                    SERVICE_VERSION,
-                    Some("codex-app-server"),
-                    default_analytics_enabled,
-                )
-                .map_err(|err| anyhow::anyhow!(err.to_string()))?;
-                let metrics = provider.as_ref().and_then(|otel| otel.metrics());
-                let metrics_enabled = metrics.is_some();
-                // Exercise the nonempty export path that concurrent tests can
-                // trigger through process-global metrics.
-                let record_result = metrics
-                    .map(|metrics| {
-                        metrics.counter("codex.test.analytics_preferences", /*inc*/ 1, &[])
-                    })
-                    .transpose();
-                if let Some(provider) = provider {
-                    // Keep Tokio running while the gRPC exporter flushes; a
-                    // synchronous drop can deadlock this current-thread runtime.
-                    provider
-                        .shutdown_with_timeout(Duration::from_secs(/*secs*/ 5))
-                        .await?;
-                }
-                record_result?;
-                assert_eq!(
-                    metrics_enabled, expected_metrics,
-                    "exporter={:?}, analytics={analytics_enabled:?}, default={default_analytics_enabled}",
-                    config.otel.metrics_exporter,
-                );
-            }
-        }
-    }
 
     Ok(())
 }

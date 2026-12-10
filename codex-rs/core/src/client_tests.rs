@@ -1,12 +1,9 @@
 #[path = "client_runtime_auth_tests.rs"]
 mod runtime_auth_tests;
 
-use super::AuthRequestTelemetryContext;
 use super::ModelClient;
 use super::NonIncrementalReason;
-use super::PendingUnauthorizedRetry;
 use super::Prompt;
-use super::UnauthorizedRecoveryExecution;
 use super::X_CODEX_INSTALLATION_ID_HEADER;
 use super::X_CODEX_PARENT_THREAD_ID_HEADER;
 use super::X_CODEX_TURN_METADATA_HEADER;
@@ -20,7 +17,6 @@ use crate::responses_metadata::CodexResponsesMetadata;
 use crate::test_support::TestCodexResponsesRequestKind;
 use crate::test_support::responses_metadata as test_responses_metadata;
 use base64::Engine;
-use codex_api::AgentIdentityTelemetry;
 use codex_api::ApiError;
 use codex_api::ResponseEvent;
 use codex_api::TransportError;
@@ -30,7 +26,6 @@ use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider::BearerAuthProvider;
 use codex_model_provider::ModelProvider;
 use codex_model_provider::ModelProviderFuture;
@@ -44,7 +39,6 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
 use codex_model_provider_info::create_oss_provider_with_base_url;
 use codex_models_manager::manager::SharedModelsManager;
-use codex_otel::SessionTelemetry;
 use codex_protocol::ThreadId;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::error::CodexErr;
@@ -126,7 +120,6 @@ fn test_model_client_with_ids(
     let provider = create_oss_provider_with_base_url("https://example.com/v1", WireApi::Responses);
     ModelClient::new(
         codex_model_provider::create_model_provider(provider, /*auth_manager*/ None),
-        AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
         context_ids,
         session_source,
@@ -1054,7 +1047,6 @@ async fn responses_http_preserves_raw_tool_metadata_for_openai_custom_endpoint()
         .stream(
             &prompt,
             &test_model_info(),
-            &test_session_telemetry(),
             /*effort*/ None,
             codex_protocol::config_types::ReasoningSummary::None,
             /*service_tier*/ None,
@@ -1157,21 +1149,6 @@ fn prefix_ids_track_thread_and_payload(responses_lite: bool) -> anyhow::Result<(
         assert_ne!(independent.input[0].id(), changed_tools.input[0].id());
     }
     Ok(())
-}
-
-fn test_session_telemetry() -> SessionTelemetry {
-    SessionTelemetry::new(
-        ThreadId::new(),
-        "gpt-test",
-        "gpt-test",
-        /*account_id*/ None,
-        /*account_email*/ None,
-        /*auth_mode*/ None,
-        "test-originator".to_string(),
-        /*log_user_prompts*/ false,
-        "test-terminal".to_string(),
-        SessionSource::Cli,
-    )
 }
 
 #[test]
@@ -1741,15 +1718,9 @@ fn build_ws_client_metadata_includes_window_lineage_and_turn_metadata() {
 async fn summarize_memories_returns_empty_for_empty_input() {
     let client = test_model_client(SessionSource::Cli);
     let model_info = test_model_info();
-    let session_telemetry = test_session_telemetry();
 
     let output = client
-        .summarize_memories(
-            Vec::new(),
-            &model_info,
-            /*effort*/ None,
-            &session_telemetry,
-        )
+        .summarize_memories(Vec::new(), &model_info, /*effort*/ None)
         .await
         .expect("empty summarize request should succeed");
     assert_eq!(output.len(), 0);
@@ -1770,7 +1741,6 @@ async fn untraced_http_stream_releases_completed_output_before_response_ends() {
     let mut stream = super::map_response_events(
         /*upstream_request_id*/ None,
         events,
-        test_session_telemetry(),
         InferenceTraceAttempt::disabled(),
         &test_model_client(SessionSource::Cli).state,
         /*last_response_tx*/ None,
@@ -1814,7 +1784,6 @@ async fn incomplete_response_traces_attempted_call_without_streaming_it() -> any
         let mut stream = super::map_response_events(
             /*upstream_request_id*/ None,
             api_stream,
-            test_session_telemetry(),
             attempt,
             &test_model_client(SessionSource::Cli).state,
             /*last_response_tx*/ None,
@@ -1861,7 +1830,6 @@ async fn dropped_response_stream_traces_cancelled_partial_output() -> anyhow::Re
     let mut stream = super::map_response_events(
         /*upstream_request_id*/ None,
         api_stream,
-        test_session_telemetry(),
         attempt,
         &test_model_client(SessionSource::Cli).state,
         /*last_response_tx*/ None,
@@ -1921,7 +1889,6 @@ async fn response_stream_records_last_model_feedback_ids() {
     let mut stream = super::map_response_events(
         Some("req-123".to_string()),
         api_stream,
-        test_session_telemetry(),
         InferenceTraceAttempt::disabled(),
         &test_model_client(SessionSource::Cli).state,
         /*last_response_tx*/ None,
@@ -1964,7 +1931,6 @@ async fn bedrock_unauthorized_error_uses_provider_mapping() {
         },
         &mut auth_recovery,
         &mut provider_auth_recovery_attempted,
-        &test_session_telemetry(),
         &provider,
         /*event_sender*/ None,
         /*turn_id*/ None,
@@ -2055,13 +2021,11 @@ async fn provider_owned_auth_recovery_is_bounded_and_preserves_unauthorized_fail
         };
         let mut auth_recovery = None;
         let mut provider_auth_recovery_attempted = false;
-        let telemetry = test_session_telemetry();
         let (event_sender, event_receiver) = async_channel::unbounded();
         let result = super::handle_unauthorized(
             unauthorized(),
             &mut auth_recovery,
             &mut provider_auth_recovery_attempted,
-            &telemetry,
             &provider,
             Some(&event_sender),
             Some("turn-1"),
@@ -2071,16 +2035,11 @@ async fn provider_owned_auth_recovery_is_bounded_and_preserves_unauthorized_fail
         let error = if should_fail {
             result.expect_err("failed provider recovery should return the original error")
         } else {
-            let recovered = result.expect("provider recovery should succeed without AuthManager");
-            assert_eq!(
-                (recovered.mode, recovered.phase),
-                ("provider", "provider_refresh")
-            );
+            result.expect("provider recovery should succeed without AuthManager");
             super::handle_unauthorized(
                 unauthorized(),
                 &mut auth_recovery,
                 &mut provider_auth_recovery_attempted,
-                &telemetry,
                 &provider,
                 Some(&event_sender),
                 Some("turn-1"),
@@ -2147,7 +2106,6 @@ async fn dropped_backpressured_response_stream_traces_cancelled_partial_output()
     let stream = super::map_response_events(
         /*upstream_request_id*/ None,
         api_stream,
-        test_session_telemetry(),
         attempt,
         &test_model_client(SessionSource::Cli).state,
         /*last_response_tx*/ None,
@@ -2173,46 +2131,6 @@ async fn dropped_backpressured_response_stream_traces_cancelled_partial_output()
     assert_eq!(inference.response_item_ids.len(), 1);
 
     Ok(())
-}
-
-#[test]
-fn auth_request_telemetry_context_tracks_attached_auth_and_retry_phase() {
-    let auth_context = AuthRequestTelemetryContext::new(
-        &BearerAuthProvider::for_test(Some("access-token"), Some("workspace-123")),
-        /*agent_identity_telemetry*/ None,
-        PendingUnauthorizedRetry::from_recovery(UnauthorizedRecoveryExecution {
-            mode: "managed",
-            phase: "refresh_token",
-        }),
-    )
-    .unwrap();
-
-    assert!(auth_context.auth_header_attached);
-    assert_eq!(auth_context.auth_header_name, Some("authorization"));
-    assert!(auth_context.retry_after_unauthorized);
-    assert_eq!(auth_context.recovery_mode, Some("managed"));
-    assert_eq!(auth_context.recovery_phase, Some("refresh_token"));
-}
-
-#[test]
-fn auth_request_telemetry_context_tracks_agent_identity_ids() {
-    let auth_context = AuthRequestTelemetryContext::new(
-        &BearerAuthProvider::for_test(/*token*/ None, /*account_id*/ None),
-        Some(AgentIdentityTelemetry {
-            agent_id: "agent-runtime-context".to_string(),
-            task_id: "task-run-context".to_string(),
-        }),
-        PendingUnauthorizedRetry::default(),
-    )
-    .unwrap();
-
-    assert_eq!(
-        auth_context.agent_identity_telemetry(),
-        Some(&AgentIdentityTelemetry {
-            agent_id: "agent-runtime-context".to_string(),
-            task_id: "task-run-context".to_string(),
-        })
-    );
 }
 
 fn model_client_with_counting_attestation(
@@ -2252,7 +2170,6 @@ fn model_client_with_counting_attestation(
     };
     let model_client = ModelClient::new(
         codex_model_provider::create_model_provider(provider, auth_manager),
-        AgentIdentityAuthPolicy::JwtOnly,
         ThreadId::new(),
         thread_context_ids(),
         SessionSource::Exec,
@@ -2973,7 +2890,6 @@ async fn intercepted_output_reaches_trace_and_websocket_bookkeeping() -> anyhow:
             upstream_request_id: None,
             interrupt: None,
         },
-        telemetry: test_session_telemetry(),
         trace: attempt,
         client: Arc::clone(&test_model_client(SessionSource::Cli).state),
         interceptors: vec![Box::new(ReplaceOutput)],
@@ -3004,7 +2920,6 @@ async fn intercepted_output_reaches_trace_and_websocket_bookkeeping() -> anyhow:
 #[tokio::test]
 async fn inference_tools_changes_follow_full_specs_across_turns() {
     let client = test_model_client(SessionSource::Cli);
-    let telemetry = test_session_telemetry();
     let model_info = test_model_info();
     let alpha = ResponsesApiTool {
         name: "alpha".into(),
@@ -3037,7 +2952,7 @@ async fn inference_tools_changes_follow_full_specs_across_turns() {
     .enumerate()
     {
         if index == 4 {
-            session.try_switch_fallback_transport(&telemetry, &model_info);
+            session.try_switch_fallback_transport();
             drop(session);
             session = client.new_session();
         }

@@ -1,7 +1,6 @@
 use super::*;
 use anyhow::Result;
 use axum::body::to_bytes;
-use codex_arg0::Arg0DispatchPaths;
 use codex_login::AuthManager;
 use codex_protocol::ContextWindowId;
 use codex_protocol::ThreadId;
@@ -72,7 +71,6 @@ async fn test_processor_with_state_db(
         auth,
         test.thread_manager.clone(),
         outgoing,
-        Arg0DispatchPaths::default(),
         config,
         config_manager,
         thread_store,
@@ -83,7 +81,6 @@ async fn test_processor_with_state_db(
         state_db,
         /*log_db*/ None,
         skills_watcher,
-        /*turn_cost_worker*/ None,
         Vec::new(),
         Arc::new(SampleResponseRegistry::default()),
     );

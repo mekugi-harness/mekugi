@@ -468,7 +468,6 @@ mod tests {
     use super::Arg0PathEntryGuard;
     use super::LOCK_FILENAME;
     use super::janitor_cleanup;
-    use super::linux_sandbox_exe_path;
     use super::run_main_with_arg0_guard;
     use anyhow::ensure;
     use codex_install_context::CodexPackageLayout;

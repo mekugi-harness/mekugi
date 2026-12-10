@@ -25,8 +25,6 @@ use crate::tools::handlers::multi_agents_v2::WaitAgentHandler as WaitAgentHandle
 use codex_features::Feature;
 use codex_login::CodexAuth;
 use codex_model_provider_info::built_in_model_providers;
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
 use codex_protocol::AgentPath;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary;
@@ -54,8 +52,6 @@ use codex_protocol::user_input::UserInput;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_user_input::ResolvedUserInput;
 use core_test_support::TempDirExt;
-use opentelemetry_sdk::metrics::data::AggregatedMetrics;
-use opentelemetry_sdk::metrics::data::MetricData;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
 use serde_json::json;
@@ -1896,19 +1892,7 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         .await
         .expect("root thread should start");
     let session = root.thread.session.clone();
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory("test", "core", "1", Default::default()).with_runtime_reader(),
-    )
-    .unwrap();
-    let attach_metrics = |mut turn: Arc<TurnContext>| {
-        let context = Arc::get_mut(&mut turn).unwrap();
-        context.session_telemetry = context
-            .session_telemetry
-            .clone()
-            .with_metrics(metrics.clone());
-        turn
-    };
-    let turn = attach_metrics(session.new_default_turn().await);
+    let turn = session.new_default_turn().await;
     SpawnAgentHandlerV2::default()
         .handle(invocation(
             session.clone(),
@@ -1933,7 +1917,7 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         .await
         .expect("worker thread should be resident");
     let worker_session = worker_thread.session.clone();
-    let worker_turn = attach_metrics(worker_session.new_default_turn().await);
+    let worker_turn = worker_session.new_default_turn().await;
     SpawnAgentHandlerV2::default()
         .handle(invocation(
             worker_session.clone(),
@@ -2043,52 +2027,6 @@ async fn multi_agent_v2_interrupt_agent_accepts_task_name_target() {
         .shutdown_agent_tree(child_id)
         .await
         .unwrap();
-
-    let snapshot = metrics.snapshot().unwrap();
-    let observations = snapshot
-        .scope_metrics()
-        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics);
-    let mut counts = BTreeMap::new();
-    for metric in observations.filter(|m| {
-        matches!(
-            m.name(),
-            codex_otel::MULTI_AGENT_SPAWNED_METRIC | codex_otel::MULTI_AGENT_STOP_ACCEPTED_METRIC
-        )
-    }) {
-        let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
-            panic!("subagent lifecycle metric should be a counter");
-        };
-        for point in sum.data_points() {
-            let label = |key| {
-                point
-                    .attributes()
-                    .find(|a| a.key.as_str() == key)
-                    .map(|a| a.value.as_str().into_owned())
-                    .unwrap_or_default()
-            };
-            assert_eq!(label("product_sku"), "codex");
-            *counts
-                .entry((metric.name().to_string(), label("caller"), label("action")))
-                .or_insert(0) += point.value();
-        }
-    }
-    let stop = codex_otel::MULTI_AGENT_STOP_ACCEPTED_METRIC;
-    assert_eq!(
-        counts,
-        BTreeMap::from([
-            (
-                (
-                    codex_otel::MULTI_AGENT_SPAWNED_METRIC.into(),
-                    String::new(),
-                    String::new()
-                ),
-                2
-            ),
-            ((stop.into(), "root".into(), "interrupt".into()), 1),
-            ((stop.into(), "root".into(), "close".into()), 1),
-            ((stop.into(), "subagent".into(), "interrupt".into()), 1),
-        ])
-    );
 }
 
 #[tokio::test]

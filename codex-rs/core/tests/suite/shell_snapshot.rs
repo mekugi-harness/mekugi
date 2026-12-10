@@ -3,8 +3,6 @@ use codex_core::TurnInputRequest;
 #[cfg(unix)]
 use codex_core::config::Constrained;
 #[cfg(unix)]
-use codex_core::config::NetworkProxySpec;
-#[cfg(unix)]
 use codex_core::shell::get_shell_by_model_provided_path;
 #[cfg(unix)]
 use codex_core::windows_sandbox::WindowsSandboxLevelExt;
@@ -620,13 +618,6 @@ async fn shell_snapshot_v2_prewarm_stops_on_shutdown() -> Result<()> {
     config.active_project.trust_level = Some(TrustLevel::Untrusted);
     config.permissions.approval_policy = Constrained::allow_any(AskForApproval::UnlessTrusted);
 }; "untrusted")]
-#[test_case::test_case(|config| {
-    config.permissions.network = Some(NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig { enabled: true, allow_local_binding: Some(true), ..Default::default() },
-        /*requirements*/ None,
-        config.permissions.permission_profile(),
-    ).expect("configure managed network"));
-}; "managed network")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shell_snapshot_v2_prewarm_skips_ineligible_sessions(
     configure: fn(&mut codex_core::config::Config),
@@ -760,7 +751,6 @@ async fn shell_snapshot_v2_guardian_uses_its_resolved_permissions_and_tools(
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
         mcp_policy: None,
-        network_policy: None,
         selected_capability_roots: Vec::new(),
     });
     test.codex

@@ -207,15 +207,6 @@ async fn shell_snapshot_v2_filters_profile_exports_and_stays_in_memory(
     automatic_startup: bool,
     shell_name: &str,
 ) -> Result<()> {
-    if use_sandbox
-        && let Some(warning) = codex_sandboxing::system_bwrap_warning(
-            &PermissionProfile::read_only(),
-            &std::env::current_dir()?,
-        )
-    {
-        eprintln!("skipping sandbox test: {warning}");
-        return Ok(());
-    }
     let context = create_process_context(use_remote).await?;
     let home = TempDir::new()?;
     let cwd = PathUri::from_host_native_path(home.path())?;
@@ -349,9 +340,6 @@ async fn shell_snapshot_v2_filters_profile_exports_and_stays_in_memory(
                         cwd.clone(),
                     )
                 }),
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await?;
         let (stdout, stderr, status, closed) =
@@ -383,15 +371,6 @@ async fn exec_metadata_overrides_policy_and_cached_snapshot(
     tty: bool,
     use_sandbox: bool,
 ) -> Result<()> {
-    if use_sandbox
-        && let Some(warning) = codex_sandboxing::system_bwrap_warning(
-            &PermissionProfile::workspace_write(),
-            &std::env::current_dir()?,
-        )
-    {
-        eprintln!("skipping sandbox test: {warning}");
-        return Ok(());
-    }
     let context = create_process_context(use_remote).await?;
     let home = TempDir::new()?;
     let cwd = PathUri::from_host_native_path(home.path())?;
@@ -462,9 +441,6 @@ async fn exec_metadata_overrides_policy_and_cached_snapshot(
                         cwd.clone(),
                     )
                 }),
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await?;
         let (stdout, stderr, status, closed) =
@@ -526,15 +502,6 @@ async fn shell_snapshot_v2_capture_failure_falls_back_and_retries(
     failures_before_repair: usize,
     failure: CaptureFailure,
 ) -> Result<()> {
-    if use_remote
-        && let Some(warning) = codex_sandboxing::system_bwrap_warning(
-            &PermissionProfile::workspace_write(),
-            &std::env::current_dir()?,
-        )
-    {
-        eprintln!("skipping sandbox test: {warning}");
-        return Ok(());
-    }
     let context = create_process_context(use_remote).await?;
     let home = TempDir::new()?;
     let cwd = PathUri::from_host_native_path(home.path())?;
@@ -596,9 +563,6 @@ async fn shell_snapshot_v2_capture_failure_falls_back_and_retries(
                 cwd,
             )
         }),
-        enforce_managed_network: false,
-        managed_network: None,
-        network_proxy: None,
     };
 
     for attempt in 0..failures_before_repair {
@@ -680,14 +644,6 @@ async fn shell_snapshot_v2_capture_failure_falls_back_and_retries(
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_sandboxed_process_preserves_custom_arg0() -> Result<()> {
-    if let Some(warning) = codex_sandboxing::system_bwrap_warning(
-        &PermissionProfile::read_only(),
-        &std::env::current_dir()?,
-    ) {
-        eprintln!("skipping bwrap test: {warning}");
-        return Ok(());
-    }
-
     let context = create_process_context(/*use_remote*/ true).await?;
     let workspace = TempDir::new()?;
     let outside_workspace = TempDir::new()?;
@@ -739,9 +695,6 @@ async fn remote_sandboxed_process_preserves_custom_arg0() -> Result<()> {
             pipe_stdin: false,
             arg0: Some("custom-arg0".to_string()),
             sandbox: Some(sandbox),
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     let output = collect_process_output_from_events(session.process).await?;
@@ -796,9 +749,6 @@ async fn assert_exec_process_starts_and_exits(use_remote: bool) -> Result<()> {
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), "proc-1");
@@ -825,14 +775,6 @@ async fn assert_exec_process_starts_and_exits(use_remote: bool) -> Result<()> {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_tty_process_uses_configured_sandbox_helper_with_hostile_path() -> Result<()> {
-    if let Some(warning) = codex_sandboxing::system_bwrap_warning(
-        &PermissionProfile::read_only(),
-        &std::env::current_dir()?,
-    ) {
-        eprintln!("skipping bwrap test: {warning}");
-        return Ok(());
-    }
-
     let context = create_process_context(/*use_remote*/ true).await?;
     let workspace = TempDir::new()?;
     let file = workspace.path().join("allowed.txt");
@@ -882,9 +824,6 @@ async fn remote_tty_process_uses_configured_sandbox_helper_with_hostile_path() -
             pipe_stdin: false,
             arg0: None,
             sandbox: Some(sandbox),
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     let output = collect_process_output_from_events(session.process).await?;
@@ -899,14 +838,6 @@ async fn remote_tty_process_uses_configured_sandbox_helper_with_hostile_path() -
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_process_preserves_empty_workspace_roots() -> Result<()> {
-    if let Some(warning) = codex_sandboxing::system_bwrap_warning(
-        &PermissionProfile::read_only(),
-        &std::env::current_dir()?,
-    ) {
-        eprintln!("skipping bwrap test: {warning}");
-        return Ok(());
-    }
-
     let context = create_process_context(/*use_remote*/ true).await?;
     let tmp = TempDir::new()?;
     let file = tmp.path().join("excluded.txt");
@@ -939,9 +870,6 @@ async fn remote_process_preserves_empty_workspace_roots() -> Result<()> {
             pipe_stdin: false,
             arg0: None,
             sandbox: Some(sandbox),
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     let (stdout, _stderr, exit_code, closed) =
@@ -1093,9 +1021,6 @@ async fn assert_exec_process_streams_output(use_remote: bool) -> Result<()> {
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1130,9 +1055,6 @@ async fn assert_exec_process_pushes_events(use_remote: bool) -> Result<()> {
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1183,9 +1105,6 @@ async fn assert_exec_process_replays_events_after_close(use_remote: bool) -> Res
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1235,9 +1154,6 @@ async fn assert_exec_process_write_then_read(use_remote: bool) -> Result<()> {
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1278,9 +1194,6 @@ async fn assert_exec_process_write_then_read_without_tty(use_remote: bool) -> Re
             pipe_stdin: true,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1293,87 +1206,6 @@ async fn assert_exec_process_write_then_read_without_tty(use_remote: bool) -> Re
     let actual = collect_process_output_from_reads(process, wake_rx).await?;
 
     assert_eq!(actual, ("from-stdin:hello\n".to_string(), Some(0), true));
-    Ok(())
-}
-
-async fn assert_remote_windows_sandbox_process_write(
-    expected_sandbox_type: codex_sandboxing::SandboxType,
-    tty: bool,
-) -> Result<()> {
-    if expected_sandbox_type == codex_sandboxing::SandboxType::WindowsMxc {
-        crate::skip_if_mxc_unavailable!(Ok(()));
-    }
-    let context = create_process_context(/*use_remote*/ true).await?;
-    let workspace = TempDir::new()?;
-    let blocked_file = workspace.path().join("blocked.txt");
-    let cwd = PathUri::from_host_native_path(workspace.path())?;
-    let mut sandbox = FileSystemSandboxContext::from_permission_profile(
-        codex_protocol::models::PermissionProfile::read_only(),
-        cwd.clone(),
-    );
-    match expected_sandbox_type {
-        codex_sandboxing::SandboxType::WindowsRestrictedToken => {
-            sandbox.windows_sandbox_selection = WindowsSandboxSelection::RestrictedToken;
-        }
-        codex_sandboxing::SandboxType::WindowsMxc => {
-            sandbox.windows_sandbox_selection = WindowsSandboxSelection::Mxc;
-        }
-        codex_sandboxing::SandboxType::None
-        | codex_sandboxing::SandboxType::MacosSeatbelt
-        | codex_sandboxing::SandboxType::LinuxSeccomp => {
-            anyhow::bail!("expected a Windows sandbox type")
-        }
-    }
-
-    let session = match context
-        .backend
-        .start(ExecParams {
-            metadata: Default::default(),
-            process_id: ProcessId::from("proc-windows-sandbox-stdin"),
-            argv: vec![
-                r"C:\Windows\System32\cmd.exe".to_string(),
-                "/D".to_string(),
-                "/V:ON".to_string(),
-                "/S".to_string(),
-                "/C".to_string(),
-                format!(
-                    "set /P line= & echo blocked > \"{}\" & echo from-stdin:!line!",
-                    blocked_file.display()
-                ),
-            ],
-            cwd,
-            shell_snapshot: None,
-            env_policy: /*env_policy*/ None,
-            env: Default::default(),
-            tty,
-            pipe_stdin: !tty,
-            arg0: None,
-            sandbox: Some(sandbox),
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
-        })
-        .await
-    {
-        Ok(session) => session,
-        Err(err) => return Err(err.into()),
-    };
-    assert_eq!(session.sandbox_type, Some(expected_sandbox_type));
-
-    let input = if tty { b"hello\r" } else { b"hello\n" };
-    let write_response = session.process.write(input.to_vec()).await?;
-    assert_eq!(write_response.status, WriteStatus::Accepted);
-    let StartedExecProcess { process, .. } = session;
-    let wake_rx = process.subscribe_wake();
-    let (output, exit_code, closed) = collect_process_output_from_reads(process, wake_rx).await?;
-
-    assert!(
-        output.contains("from-stdin:hello"),
-        "unexpected output: {output:?}"
-    );
-    assert_eq!(exit_code, Some(0));
-    assert!(closed);
-    assert!(!blocked_file.exists());
     Ok(())
 }
 
@@ -1398,9 +1230,6 @@ async fn assert_exec_process_rejects_write_without_pipe_stdin(use_remote: bool) 
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1438,9 +1267,6 @@ async fn assert_exec_process_signal_interrupts_process(use_remote: bool) -> Resu
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
     assert_eq!(session.process.process_id().as_str(), process_id);
@@ -1497,9 +1323,6 @@ async fn assert_exec_process_signal_terminates_on_windows(use_remote: bool) -> R
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
 
@@ -1535,9 +1358,6 @@ async fn assert_exec_process_preserves_queued_events_before_subscribe(
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
 
@@ -1599,9 +1419,6 @@ async fn remote_exec_process_recovers_after_transport_disconnect() -> Result<()>
             pipe_stdin: true,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         })
         .await?;
 
@@ -1763,31 +1580,6 @@ async fn exec_process_write_then_read(use_remote: bool) -> Result<()> {
 #[serial_test::serial(remote_exec_server)]
 async fn exec_process_write_then_read_without_tty(use_remote: bool) -> Result<()> {
     assert_exec_process_write_then_read_without_tty(use_remote).await
-}
-
-#[test_case(
-    codex_sandboxing::SandboxType::WindowsRestrictedToken,
-    false;
-    "restricted_token"
-)]
-#[test_case(
-    codex_sandboxing::SandboxType::WindowsMxc,
-    false;
-    "mxc_pipe"
-)]
-#[test_case(
-    codex_sandboxing::SandboxType::WindowsMxc,
-    true;
-    "mxc_conpty"
-)]
-#[cfg_attr(not(windows), ignore = "Windows-only exec-server sandbox process test")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(remote_exec_server)]
-async fn remote_windows_sandbox_process_accepts_process_write(
-    expected_sandbox_type: codex_sandboxing::SandboxType,
-    tty: bool,
-) -> Result<()> {
-    assert_remote_windows_sandbox_process_write(expected_sandbox_type, tty).await
 }
 
 #[test_case(false ; "local")]

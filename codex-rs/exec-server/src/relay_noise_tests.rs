@@ -12,10 +12,6 @@ use codex_exec_server_protocol::JSONRPCResponse;
 use codex_exec_server_protocol::RequestId;
 use futures::SinkExt;
 use futures::StreamExt;
-use opentelemetry::trace::SpanId;
-use opentelemetry::trace::TracerProvider as _;
-use opentelemetry_sdk::trace::InMemorySpanExporter;
-use opentelemetry_sdk::trace::SdkTracerProvider;
 use pretty_assertions::assert_eq;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
@@ -153,10 +149,7 @@ async fn missing_pong_disconnects_physical_relay() -> Result<()> {
 
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?),
+        ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(std::env::current_exe()?)?),
         ENVIRONMENT_ID.to_string(),
         EXECUTOR_REGISTRATION_ID.to_string(),
         NoiseChannelIdentity::generate()?,
@@ -185,10 +178,7 @@ async fn pong_keeps_physical_relay_connected() -> Result<()> {
 
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?),
+        ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(std::env::current_exe()?)?),
         ENVIRONMENT_ID.to_string(),
         EXECUTOR_REGISTRATION_ID.to_string(),
         NoiseChannelIdentity::generate()?,
@@ -296,9 +286,8 @@ async fn processor_exit_resets_noise_harness_stream() -> Result<()> {
     let environment_task = AbortOnDropHandle::new(tokio::spawn(run_multiplexed_environment(
         environment_websocket,
         ObservedRegistration(
-            ConnectionProcessor::new(ExecServerRuntimeOptions::new(
+            ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(
                 std::env::current_exe()?,
-                /*codex_linux_sandbox_exe*/ None,
             )?),
             registration_tx,
         ),
@@ -367,10 +356,7 @@ async fn pending_harness_key_validation_does_not_block_new_handshakes() -> Resul
     let calls = Arc::new(AtomicUsize::new(0));
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?),
+        ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(std::env::current_exe()?)?),
         ENVIRONMENT_ID.to_string(),
         EXECUTOR_REGISTRATION_ID.to_string(),
         environment_identity.clone(),
@@ -422,10 +408,7 @@ async fn duplicate_handshakes_pause_admission_without_disconnecting() -> Result<
     let release = Arc::new(Notify::new());
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?),
+        ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(std::env::current_exe()?)?),
         ENVIRONMENT_ID.to_string(),
         EXECUTOR_REGISTRATION_ID.to_string(),
         environment_identity.clone(),
@@ -532,10 +515,7 @@ async fn oversized_harness_authorization_is_rejected_before_validation() -> Resu
     let calls = Arc::new(AtomicUsize::new(0));
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?),
+        ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(std::env::current_exe()?)?),
         ENVIRONMENT_ID.to_string(),
         EXECUTOR_REGISTRATION_ID.to_string(),
         environment_identity.clone(),
@@ -591,24 +571,14 @@ async fn malformed_handshakes_preserve_active_streams_and_admission_recovers() -
     let timeout_started = Arc::new(Notify::new());
     let mut logs = tempfile::tempfile()?;
     let writer = logs.try_clone()?;
-    let span_exporter = InMemorySpanExporter::default();
-    let tracer_provider = SdkTracerProvider::builder()
-        .with_simple_exporter(span_exporter.clone())
-        .build();
-    let subscriber = tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_ansi(false)
-                .with_writer(move || writer.try_clone().expect("clone log file"))
-                .with_filter(
-                    tracing_subscriber::filter::Targets::new().with_default(tracing::Level::WARN),
-                ),
-        )
-        .with(
-            tracing_opentelemetry::layer()
-                .with_tracer(tracer_provider.tracer("exec-server-noise-test"))
-                .with_filter(filter_fn(codex_otel::OtelProvider::trace_export_filter)),
-        );
+    let subscriber = tracing_subscriber::registry().with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(move || writer.try_clone().expect("clone log file"))
+            .with_filter(
+                tracing_subscriber::filter::Targets::new().with_default(tracing::Level::WARN),
+            ),
+    );
     let environment_task = AbortOnDropHandle::new(tokio::spawn(
         run_multiplexed_environment(
             environment_websocket,
@@ -805,21 +775,6 @@ async fn malformed_handshakes_preserve_active_streams_and_admission_recovers() -
 
     // Diagnostic spans must export without waiting for the relay to close.
     assert!(!environment_task.is_finished());
-    let spans = span_exporter.get_finished_spans()?;
-    assert!(spans.iter().any(|span| {
-        span.name == "codex.exec_server.noise_handshake_diagnostic"
-            && span.parent_span_id == SpanId::INVALID
-            && [
-                ("noise_outcome", "reset_received"),
-                ("stream_id", reset_stream_id.as_str()),
-            ]
-            .iter()
-            .all(|(key, value)| {
-                span.attributes.iter().any(|attribute| {
-                    attribute.key.as_str() == *key && attribute.value.to_string() == *value
-                })
-            })
-    }));
 
     harness_websocket.close(None).await?;
     assert_eq!(
@@ -866,7 +821,7 @@ async fn malformed_handshakes_preserve_active_streams_and_admission_recovers() -
             |line| line.contains("reset_pending_validation") && line.contains(&reset_stream_id)
         )
     );
-    let exported = format!("{spans:?}\n{output}");
+    let exported = output;
     for secret in [
         "malformed-1",
         "after-cooldown",
@@ -892,10 +847,7 @@ async fn early_data_during_validation_pauses_admission_without_disconnecting() -
     let harness_identity = NoiseChannelIdentity::generate()?;
     let environment_task = tokio::spawn(run_multiplexed_environment(
         environment_websocket,
-        ConnectionProcessor::new(ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            /*codex_linux_sandbox_exe*/ None,
-        )?),
+        ConnectionProcessor::new_for_test(ExecServerRuntimeOptions::new(std::env::current_exe()?)?),
         ENVIRONMENT_ID.to_string(),
         EXECUTOR_REGISTRATION_ID.to_string(),
         environment_identity.clone(),

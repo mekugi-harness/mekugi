@@ -250,7 +250,6 @@ async fn workspace_roots_allow_command_writes_in_secondary_root(
                     use_legacy_landlock: test.config.features.use_legacy_landlock(),
                     exec_policy: None,
                     mcp_policy: None,
-                    network_policy: None,
                     selected_capability_roots: Vec::new(),
                 },
             )

@@ -179,7 +179,6 @@ async fn complete(
         .stream(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -440,7 +439,6 @@ async fn websocket_reconnects_for_replacement_and_account_switch_within_a_turn(
         .preconnect_websocket(
             &harness.model_info,
             /*service_tier*/ None,
-            &harness.session_telemetry,
             &websocket_connection_metadata(&harness),
         )
         .await

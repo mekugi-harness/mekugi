@@ -65,7 +65,6 @@ use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_http_client::RouteAwareClientPool;
 use codex_login::CodexAuth;
-use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider::create_model_provider;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_models_manager::model_info;
@@ -137,7 +136,6 @@ use codex_config::config_toml::ConfigToml;
 use codex_config::config_toml::ProjectConfig;
 use codex_config::permissions_toml::FilesystemPermissionToml;
 use codex_config::permissions_toml::FilesystemPermissionsToml;
-use codex_config::permissions_toml::NetworkToml;
 use codex_config::permissions_toml::PermissionProfileToml;
 use codex_config::permissions_toml::PermissionsToml;
 use codex_execpolicy::Decision;
@@ -150,9 +148,6 @@ use codex_history::ResponseItemEnvelope;
 use codex_history::ResumedHistory;
 use codex_history::RolloutItem;
 #[cfg(windows)]
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
-use codex_otel::TelemetryAuthMode;
 use codex_protocol::items::HookPromptFragment;
 use codex_protocol::items::build_hook_prompt_message;
 use codex_protocol::models::BaseInstructions;
@@ -207,13 +202,6 @@ use core_test_support::test_codex::test_codex;
 use core_test_support::test_path_buf;
 use core_test_support::tracing::install_test_tracing;
 use core_test_support::wait_for_event;
-use opentelemetry::trace::TraceContextExt;
-use opentelemetry::trace::TraceId;
-use opentelemetry_sdk::metrics::InMemoryMetricExporter;
-use opentelemetry_sdk::metrics::data::AggregatedMetrics;
-use opentelemetry_sdk::metrics::data::Metric;
-use opentelemetry_sdk::metrics::data::MetricData;
-use opentelemetry_sdk::metrics::data::ResourceMetrics;
 use std::path::Path;
 use std::time::Duration;
 use std::time::Instant;
@@ -222,7 +210,6 @@ use tokio::sync::Notify;
 use tokio::sync::Semaphore;
 use tokio::time::sleep;
 use tokio::time::timeout;
-use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use uuid::Uuid;
 
@@ -284,7 +271,6 @@ impl StepContext {
                 .then(tokio_util::sync::CancellationToken::new),
             token_budget: turn.configured_token_budget.clone(),
             settings: Arc::new(settings),
-            session_telemetry: turn.session_telemetry.clone(),
             realtime: RealtimeConversationSnapshot {
                 active: turn.realtime_active,
                 mode_instructions: None,
@@ -396,203 +382,6 @@ fn assistant_message(text: &str) -> ResponseItem {
     }
 }
 
-fn find_metric<'a>(resource_metrics: &'a ResourceMetrics, name: &str) -> &'a Metric {
-    for scope_metrics in resource_metrics.scope_metrics() {
-        for metric in scope_metrics.metrics() {
-            if metric.name() == name {
-                return metric;
-            }
-        }
-    }
-    panic!("metric {name} missing");
-}
-
-fn single_histogram_attributes(
-    resource_metrics: &ResourceMetrics,
-    name: &str,
-) -> BTreeMap<String, String> {
-    let metric = find_metric(resource_metrics, name);
-    let AggregatedMetrics::F64(data) = metric.data() else {
-        panic!("expected floating-point histogram");
-    };
-    let MetricData::Histogram(histogram) = data else {
-        panic!("expected histogram");
-    };
-    let points = histogram.data_points().collect::<Vec<_>>();
-    assert_eq!(points.len(), 1);
-    points[0]
-        .attributes()
-        .map(|attribute| {
-            (
-                attribute.key.as_str().to_string(),
-                attribute.value.as_str().to_string(),
-            )
-        })
-        .collect()
-}
-
-fn test_metrics_client() -> MetricsClient {
-    MetricsClient::new(
-        MetricsConfig::in_memory(
-            "test",
-            "codex-core",
-            env!("CARGO_PKG_VERSION"),
-            InMemoryMetricExporter::default(),
-        )
-        .with_runtime_reader(),
-    )
-    .expect("in-memory metrics client")
-}
-
-#[test]
-fn extension_metrics_preserve_session_metadata_tags() {
-    let metrics = test_metrics_client();
-    let session_telemetry = SessionTelemetry::new(
-        ThreadId::new(),
-        "gpt-5.4",
-        "gpt-5.4",
-        /*account_id*/ None,
-        /*account_email*/ None,
-        Some(TelemetryAuthMode::Chatgpt),
-        "test_originator".to_string(),
-        /*log_user_prompts*/ false,
-        "tty".to_string(),
-        SessionSource::Cli,
-    )
-    .with_metrics_service_name("test_service")
-    .with_metrics(metrics.clone());
-    let extension_metrics = super::extension_metrics::from_session_telemetry(session_telemetry);
-
-    extension_metrics.histogram(
-        "codex.test.extension",
-        /*value*/ 7,
-        &[
-            ("component", "skills"),
-            ("app.version", "extension-version"),
-            ("auth_mode", "extension-auth"),
-            ("model", "extension-model"),
-            ("originator", "extension-originator"),
-            ("service_name", "extension-service"),
-            ("session_source", "extension-source"),
-        ],
-    );
-
-    extension_metrics.counter(
-        "codex.test.extension.counter",
-        /*inc*/ 2,
-        &[("component", "skills"), ("model", "extension-model")],
-    );
-
-    let snapshot = metrics.snapshot().expect("metrics snapshot");
-    let attributes = single_histogram_attributes(&snapshot, "codex.test.extension");
-    let counter = find_metric(&snapshot, "codex.test.extension.counter");
-    let AggregatedMetrics::U64(MetricData::Sum(sum)) = counter.data() else {
-        panic!("expected counter");
-    };
-    let points = sum.data_points().collect::<Vec<_>>();
-    assert_eq!(points.len(), 1);
-    assert_eq!(points[0].value(), 2);
-    assert_eq!(
-        points[0]
-            .attributes()
-            .map(|attribute| (
-                attribute.key.as_str().to_string(),
-                attribute.value.as_str().to_string(),
-            ))
-            .collect::<BTreeMap<_, _>>(),
-        attributes,
-    );
-    assert_eq!(
-        attributes,
-        BTreeMap::from([
-            (
-                "app.version".to_string(),
-                env!("CARGO_PKG_VERSION").to_string(),
-            ),
-            (
-                "auth_mode".to_string(),
-                TelemetryAuthMode::Chatgpt.to_string(),
-            ),
-            ("component".to_string(), "skills".to_string()),
-            ("model".to_string(), "gpt-5.4".to_string()),
-            ("originator".to_string(), "test_originator".to_string()),
-            ("service_name".to_string(), "test_service".to_string()),
-            ("session_source".to_string(), "cli".to_string()),
-        ])
-    );
-}
-
-#[tokio::test]
-async fn world_state_extension_metrics_follow_turn_model_switch() {
-    struct WorldStateMetricsRecorder;
-
-    impl codex_extension_api::ContextContributor for WorldStateMetricsRecorder {
-        fn contribute_world_state<'a>(
-            &'a self,
-            input: codex_extension_api::WorldStateContributionInput<'a>,
-        ) -> codex_extension_api::ExtensionFuture<
-            'a,
-            Vec<codex_extension_api::WorldStateSectionContribution>,
-        > {
-            Box::pin(async move {
-                for metrics in [
-                    input.extension_metrics.expect("turn metrics"),
-                    Arc::clone(
-                        input
-                            .step_store
-                            .get::<Arc<dyn codex_extension_api::ExtensionMetrics>>()
-                            .expect("step metrics")
-                            .as_ref(),
-                    ),
-                ] {
-                    metrics.histogram("codex.test.extension.turn", /*value*/ 1, &[]);
-                }
-                Vec::new()
-            })
-        }
-    }
-
-    let metrics = test_metrics_client();
-    let (mut session, mut turn_context) = make_session_and_context().await;
-    turn_context.session_telemetry = turn_context
-        .session_telemetry
-        .clone()
-        .with_metrics(metrics.clone());
-    let next_model = if turn_context.model_info().slug == "gpt-5.4" {
-        "gpt-5.2"
-    } else {
-        "gpt-5.4"
-    };
-    let mut turn_context = turn_context
-        .with_model(next_model.to_string(), &session.services.models_manager)
-        .await;
-    turn_context.session_telemetry = turn_context
-        .session_telemetry
-        .clone()
-        .with_model("startup-model", "startup-model");
-    let turn_context = Arc::new(turn_context);
-    let mut builder = codex_extension_api::ExtensionRegistryBuilder::<crate::config::Config>::new();
-    builder.prompt_contributor(Arc::new(WorldStateMetricsRecorder));
-    session.services.extensions = Arc::new(builder.build());
-
-    let session = Arc::new(session);
-    let step = session
-        .capture_step_context(turn_context, &CancellationToken::new())
-        .await
-        .expect("step capture should succeed after switching to a supported model");
-    session
-        .build_world_state_for_step(&step, /*new_window*/ false)
-        .await
-        .expect("world state preparation should succeed and emit extension metrics");
-
-    let snapshot = metrics.snapshot().expect("metrics snapshot");
-    let attributes = single_histogram_attributes(&snapshot, "codex.test.extension.turn");
-    assert_eq!(
-        attributes.get("model").map(String::as_str),
-        Some(next_model)
-    );
-}
-
 fn skill_message(text: &str) -> ResponseItem {
     ResponseItem::Message {
         status: None,
@@ -605,60 +394,6 @@ fn skill_message(text: &str) -> ResponseItem {
         phase: None,
         internal_chat_message_metadata_passthrough: None,
     }
-}
-
-#[tokio::test]
-async fn regular_turn_emits_turn_started_with_trace_id_without_waiting_for_startup_prewarm() {
-    // Prepare filesystem-backed fixtures before replacing the ambient subscriber.
-    let (sess, _initial_turn, rx) = make_session_and_context_with_rx().await;
-    let _trace_test_context = install_test_tracing();
-    let request_parent = W3cTraceContext {
-        traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
-        tracestate: Some("vendor=value".into()),
-    };
-    let request_span = info_span!("app_server.request");
-    assert!(set_parent_from_w3c_trace_context(
-        &request_span,
-        &request_parent
-    ));
-    let tc = sess.new_default_turn().instrument(request_span).await;
-    assert_eq!(
-        tc.trace_id.as_deref(),
-        Some("00000000000000000000000000000011")
-    );
-    let (_tx, startup_prewarm_rx) = tokio::sync::oneshot::channel::<()>();
-    let handle = tokio::spawn(async move {
-        let _ = startup_prewarm_rx.await;
-        Ok(test_model_client_session())
-    });
-
-    sess.set_session_startup_prewarm(
-        crate::session::startup_prewarm::SessionStartupPrewarmHandle::new(
-            handle,
-            std::time::Instant::now(),
-            crate::client::WEBSOCKET_CONNECT_TIMEOUT,
-        ),
-    )
-    .await;
-    sess.spawn_task(
-        Arc::clone(&tc),
-        Vec::new(),
-        crate::tasks::RegularTask::new(),
-    )
-    .await;
-
-    let first = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
-        .await
-        .expect("expected turn started event without waiting for startup prewarm")
-        .expect("channel open");
-    let EventMsg::TurnStarted(turn_started) = first.msg else {
-        panic!("expected turn started event");
-    };
-    assert_eq!(turn_started.turn_id, tc.sub_id);
-    assert_eq!(turn_started.trace_id, tc.trace_id);
-    assert_eq!(turn_started.root_turn_id, Some(tc.sub_id.clone()));
-
-    sess.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }
 
 #[test_case(SessionSource::Exec, true; "root")]
@@ -835,7 +570,6 @@ fn test_model_client_session() -> crate::client::ModelClientSession {
             ModelProviderInfo::create_openai_provider(/*base_url*/ None),
             /*auth_manager*/ None,
         ),
-        AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
         thread_context_ids(),
         codex_protocol::protocol::SessionSource::Exec,
@@ -1075,231 +809,6 @@ fn assistant_message_stream_parsers_seed_buffered_prefix_stays_out_of_finish_tai
     assert_eq!(parsed.citations, vec!["doc".to_string()]);
     assert_eq!(tail.visible_text, "");
     assert_eq!(tail.citations, Vec::<String>::new());
-}
-
-#[test]
-fn validated_network_policy_amendment_host_allows_normalized_match() {
-    let amendment = NetworkPolicyAmendment {
-        host: "ExAmPlE.Com.:443".to_string(),
-        action: NetworkPolicyRuleAction::Allow,
-    };
-    let context = NetworkApprovalContext {
-        host: "example.com".to_string(),
-        protocol: NetworkApprovalProtocol::Https,
-    };
-
-    let host = Session::validated_network_policy_amendment_host(&amendment, &context)
-        .expect("normalized hosts should match");
-
-    assert_eq!(host, "example.com");
-}
-
-#[test]
-fn validated_network_policy_amendment_host_rejects_mismatch() {
-    let amendment = NetworkPolicyAmendment {
-        host: "evil.example.com".to_string(),
-        action: NetworkPolicyRuleAction::Deny,
-    };
-    let context = NetworkApprovalContext {
-        host: "api.example.com".to_string(),
-        protocol: NetworkApprovalProtocol::Https,
-    };
-
-    let err = Session::validated_network_policy_amendment_host(&amendment, &context)
-        .expect_err("mismatched hosts should be rejected");
-
-    let message = err.to_string();
-    assert!(message.contains("does not match approved host"));
-}
-
-#[tokio::test]
-async fn switching_profiles_updates_live_transparent_tcp() -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    std::fs::write(
-        home.path().join(codex_config::CONFIG_TOML_FILE),
-        r#"
-default_permissions = "explicit"
-features.network_proxy = true
-[permissions.explicit]
-extends = ":workspace"
-network.enabled = true
-[permissions.capture]
-extends = "explicit"
-network.transparent_tcp = true
-"#,
-    )?;
-    let config = build_test_config(home.path()).await;
-    let permissions = config.permissions.permission_profile().clone();
-    let session = make_session_with_config(|current| *current = config).await?;
-    let proxy = session
-        .services
-        .network_proxy
-        .load_full()
-        .expect("live proxy");
-    for (profile, capture) in [("capture", true), ("explicit", false)] {
-        session
-            .update_settings(SessionSettingsUpdate {
-                permission_profile: Some(permissions.clone()),
-                active_permission_profile: Some(ActivePermissionProfile::new(profile)),
-                ..Default::default()
-            })
-            .await?;
-        let prepared = proxy
-            .proxy()
-            .prepare_for_optional_environment(HashMap::new(), /*environment_id*/ None)?;
-        assert_eq!(prepared.sandbox_context.transparent_tcp, capture);
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn danger_full_access_tool_attempts_do_not_enforce_managed_network() -> anyhow::Result<()> {
-    #[derive(Default)]
-    struct ProbeToolRuntime {
-        enforce_managed_network: Vec<bool>,
-    }
-
-    impl crate::tools::sandboxing::Approvable<TurnEnvironment> for ProbeToolRuntime {
-        fn approval_action(
-            &self,
-            _req: &TurnEnvironment,
-            call_id: &str,
-        ) -> std::io::Result<crate::tools::sandboxing::ApprovalAction> {
-            Ok(crate::tools::sandboxing::ApprovalAction::ExecCommand {
-                id: call_id.to_string(),
-                environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-                command: Vec::new(),
-                hook_command: String::new(),
-                cwd: PathUri::from_abs_path(&std::env::temp_dir().abs()),
-                sandbox_permissions: crate::sandboxing::SandboxPermissions::UseDefault,
-                additional_permissions: None,
-                justification: None,
-                tty: false,
-                proposed_execpolicy_amendment: None,
-            })
-        }
-    }
-
-    impl crate::tools::sandboxing::Sandboxable for ProbeToolRuntime {}
-
-    impl crate::tools::sandboxing::ToolRuntime<TurnEnvironment, ()> for ProbeToolRuntime {
-        fn turn_environment<'a>(&self, req: &'a TurnEnvironment) -> &'a TurnEnvironment {
-            req
-        }
-
-        async fn run(
-            &mut self,
-            _req: &TurnEnvironment,
-            attempt: &crate::tools::sandboxing::SandboxAttempt<'_>,
-            _ctx: &crate::tools::sandboxing::ToolCtx,
-        ) -> Result<(), crate::tools::sandboxing::ToolError> {
-            self.enforce_managed_network
-                .push(attempt.enforce_managed_network);
-            Ok(())
-        }
-    }
-
-    let network_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        &PermissionProfile::Disabled,
-    )?;
-
-    let session = make_session_with_config(move |config| {
-        config
-            .permissions
-            .set_permission_profile(PermissionProfile::Disabled)
-            .expect("test setup should allow permission profile");
-        config.permissions.network = Some(network_spec);
-
-        let layers = config
-            .config_layer_stack
-            .all_layers_low_to_high()
-            .cloned()
-            .collect();
-        let mut requirements = config.config_layer_stack.requirements().clone();
-        requirements.network = Some(Sourced::new(
-            NetworkConstraints {
-                enabled: Some(true),
-                ..Default::default()
-            },
-            RequirementSource::LegacyManagedConfigTomlFromMdm,
-        ));
-        let mut requirements_toml = config.config_layer_stack.requirements_toml().clone();
-        requirements_toml.network = Some(codex_config::NetworkRequirementsToml {
-            enabled: Some(true),
-            ..Default::default()
-        });
-        config.config_layer_stack = ConfigLayerStack::new(layers, requirements, requirements_toml)
-            .expect("rebuild config layer stack with network requirements");
-    })
-    .await?;
-
-    let turn = session.new_default_turn().await;
-    assert!(turn.network.is_none());
-
-    let mut orchestrator = crate::tools::orchestrator::ToolOrchestrator::new();
-    let mut tool = ProbeToolRuntime::default();
-    let tool_ctx = crate::tools::sandboxing::ToolCtx {
-        cancellation_token: CancellationToken::new(),
-        session: Arc::clone(&session),
-        step_context: StepContext::for_test(Arc::clone(&turn)),
-        call_id: "probe-call".to_string(),
-        tool_name: codex_tools::ToolName::plain("probe"),
-    };
-
-    orchestrator
-        .run(
-            &mut tool,
-            turn.initial_environments
-                .primary()
-                .expect("turn should have a primary environment"),
-            &tool_ctx,
-        )
-        .await
-        .expect("probe runtime should succeed");
-
-    assert_eq!(tool.enforce_managed_network, vec![false]);
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn disabled_managed_network_does_not_start_or_expose_proxy() -> anyhow::Result<()> {
-    let permission_profile = PermissionProfile::workspace_write();
-    let network_spec = crate::config::NetworkProxySpec::from_config_and_constraints(
-        NetworkProxyConfig::default(),
-        Some(NetworkConstraints {
-            enabled: Some(false),
-            ..Default::default()
-        }),
-        &permission_profile,
-    )?;
-
-    let (session, rx) = make_session_with_config_and_rx(move |config| {
-        config
-            .permissions
-            .set_permission_profile(permission_profile)
-            .expect("test setup should allow permission profile");
-        config.permissions.network = Some(network_spec);
-    })
-    .await?;
-
-    assert!(session.services.network_proxy.load_full().is_none());
-    assert!(session.new_default_turn().await.network.is_none());
-
-    loop {
-        let event = rx.recv().await.expect("channel open");
-        if let EventMsg::SessionConfigured(event) = event.msg {
-            assert!(event.network_proxy.is_none());
-            break;
-        }
-    }
-
-    Ok(())
 }
 
 #[tokio::test]
@@ -2007,11 +1516,14 @@ async fn record_conversation_items_stamps_missing_turn_id_and_preserves_existing
 #[tokio::test]
 async fn record_response_item_and_emit_turn_item_emits_hook_prompt_lifecycle() {
     let (session, turn_context, rx) = make_session_and_context_with_rx().await;
-    let response_item = build_hook_prompt_message(&[HookPromptFragment::from_single_hook(
-        "Retry with tests.",
-        "hook-run-1",
-    )])
-    .expect("hook prompt message");
+    let response_item =
+        build_hook_prompt_message(
+            &[codex_protocol::items::HookPromptFragment::from_single_hook(
+                "Retry with tests.",
+                "hook-run-1",
+            )],
+        )
+        .expect("hook prompt message");
 
     session
         .record_response_item_and_emit_turn_item(
@@ -4492,26 +4004,6 @@ async fn build_test_config(codex_home: &Path) -> Config {
         .expect("load default test config")
 }
 
-fn session_telemetry(
-    conversation_id: ThreadId,
-    config: &Config,
-    model_info: &ModelInfo,
-    session_source: SessionSource,
-) -> SessionTelemetry {
-    SessionTelemetry::new(
-        conversation_id,
-        get_model_offline_for_tests(config.model.as_deref()).as_str(),
-        model_info.slug.as_str(),
-        /*account_id*/ None,
-        Some("test@test.com".to_string()),
-        Some(TelemetryAuthMode::Chatgpt),
-        "test_originator".to_string(),
-        /*log_user_prompts*/ false,
-        "test".to_string(),
-        session_source,
-    )
-}
-
 fn model_with_default_service_tier(default_service_tier: Option<&str>) -> ModelInfo {
     let mut model_info = model_info::model_info_from_slug("gpt-5.4");
     model_info.service_tiers = vec![ModelServiceTier {
@@ -4747,7 +4239,6 @@ pub(crate) async fn make_session_configuration_for_tests() -> SessionConfigurati
         disabled_plugin_ids: Vec::new(),
         guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
         app_server_client_name: None,
         app_server_client_version: None,
         trusted_guardian_reviewer: false,
@@ -5244,121 +4735,6 @@ async fn session_configuration_apply_preserves_absolute_cwd_write_root_on_cwd_up
     );
 }
 
-#[tokio::test]
-async fn settings_checkpoint_waits_for_accepted_settings_persistence() {
-    let (mut session, turn_context, rx) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        |config| {
-            config
-                .permissions
-                .set_permission_profile(PermissionProfile::workspace_write())
-                .expect("set initial permission profile");
-        },
-    )
-    .await;
-    let rollout_path =
-        attach_thread_persistence(Arc::get_mut(&mut session).expect("unique session")).await;
-    let refresh_guard = session
-        .managed_network_proxy_refresh_lock
-        .acquire()
-        .await
-        .expect("network refresh lock");
-    let mut update = Box::pin(tokio::task::unconstrained(thread_settings::apply_update(
-        &session,
-        "settings".to_string(),
-        SessionSettingsUpdate {
-            step_settings: StepSettingsUpdate {
-                service_tier: Some(Some(ServiceTier::Fast.request_value().to_string())),
-                ..Default::default()
-            },
-            permission_profile: Some(PermissionProfile::read_only()),
-            ..Default::default()
-        },
-    )));
-    // Pause after committing settings but before their accepted snapshot is persisted.
-    assert!(futures::poll!(update.as_mut()).is_pending());
-    let committed = session.thread_settings_snapshot().await;
-    let history_before = session.clone_history().await;
-    let (window_number, window_ids) = session.advance_auto_compact_window().await;
-    let mut checkpoint = Box::pin(tokio::task::unconstrained(
-        session.replace_compacted_history(
-            vec![ResponseItemEnvelope::new(user_message("compacted history"))],
-            turn_context.to_turn_context_item(),
-            WorldStateSnapshot::default(),
-            /*rejected_audio_file_ids*/ Default::default(),
-            CompactedHistoryMetadata {
-                input_goal_ids: Default::default(),
-                message: "summary".to_string(),
-                window_number,
-                window_ids,
-                compaction_response_id: None,
-                compaction_model_hash: None,
-                reviewer_compaction_hash: None,
-            },
-        ),
-    ));
-    let mut settings_checkpoint = Box::pin(tokio::task::unconstrained(
-        session.checkpoint_thread_settings(),
-    ));
-    assert!(futures::poll!(checkpoint.as_mut()).is_pending());
-    assert!(futures::poll!(settings_checkpoint.as_mut()).is_pending());
-    assert_eq!(
-        session.clone_history().await.annotated_items(),
-        history_before.annotated_items()
-    );
-
-    // Direct runtime restoration may overlap postcommit work. Both checkpoints must wait
-    // for the accepted event, then capture current settings rather than its older commit.
-    let restored = session
-        .update_settings(SessionSettingsUpdate {
-            step_settings: StepSettingsUpdate {
-                service_tier: Some(None),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .await
-        .expect("restore current settings")
-        .snapshot;
-    assert_ne!(committed, restored);
-    drop(refresh_guard);
-    update.await.expect("accepted settings update");
-    checkpoint.await;
-    settings_checkpoint
-        .await
-        .expect("checkpoint current settings");
-
-    let live_snapshots = std::iter::from_fn(|| rx.try_recv().ok())
-        .filter_map(|event| match event.msg {
-            EventMsg::ThreadSettingsApplied(event) => Some(event.thread_settings),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(live_snapshots, vec![committed.clone()]);
-
-    let (items, _, _) = RolloutRecorder::load_rollout_items(&rollout_path)
-        .await
-        .expect("read persisted settings");
-    let snapshots = items
-        .into_iter()
-        .filter_map(|item| match item {
-            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event)) => {
-                Some((event.thread_id, event.thread_settings))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        snapshots,
-        vec![
-            (Some(session.thread_id), committed),
-            (Some(session.thread_id), restored.clone()),
-            (Some(session.thread_id), restored),
-        ]
-    );
-}
-
 #[test_case(None; "idle")]
 #[test_case(Some(ActiveTurn::default()); "reserved turn")]
 #[test_case(Some(ActiveTurn {
@@ -5670,62 +5046,6 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
             .await;
         assert_eq!(rolled_back.turn_attribution, None);
     }
-}
-
-#[tokio::test]
-async fn session_settings_commit_keeps_snapshot_across_postcommit_wait() {
-    let (session, _turn_context, _rx) = make_session_and_context_with_auth_and_config_and_rx(
-        CodexAuth::from_api_key("Test API Key"),
-        Vec::new(),
-        |config| {
-            config
-                .permissions
-                .set_permission_profile(PermissionProfile::workspace_write())
-                .expect("set initial permission profile");
-        },
-    )
-    .await;
-    let refresh_guard = session
-        .managed_network_proxy_refresh_lock
-        .acquire()
-        .await
-        .expect("network refresh lock");
-    let mut first_update = Box::pin(tokio::task::unconstrained(session.update_settings(
-        SessionSettingsUpdate {
-            step_settings: StepSettingsUpdate {
-                service_tier: Some(Some(ServiceTier::Fast.request_value().to_string())),
-                ..Default::default()
-            },
-            permission_profile: Some(PermissionProfile::read_only()),
-            ..Default::default()
-        },
-    )));
-
-    // Pause after the commit, while its managed-network refresh is blocked.
-    {
-        let mut context = std::task::Context::from_waker(futures::task::noop_waker_ref());
-        assert!(std::future::Future::poll(first_update.as_mut(), &mut context).is_pending());
-    }
-    let expected = session.thread_settings_snapshot().await;
-    let later_commit = session
-        .update_settings(SessionSettingsUpdate {
-            step_settings: StepSettingsUpdate {
-                service_tier: Some(None),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .await
-        .expect("later settings update");
-    drop(refresh_guard);
-
-    let commit = first_update.await.expect("first settings update");
-    let configuration_snapshot = commit
-        .configuration
-        .thread_settings_snapshot(&session.services.turn_environments.selections());
-    assert_eq!(commit.snapshot, expected);
-    assert_eq!(configuration_snapshot, expected);
-    assert_ne!(later_commit.snapshot, expected);
 }
 
 #[tokio::test]
@@ -6052,7 +5372,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         disabled_plugin_ids: Vec::new(),
         guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
         app_server_client_name: None,
         app_server_client_version: None,
         trusted_guardian_reviewer: false,
@@ -6066,12 +5385,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         dynamic_tools: Arc::default(),
         user_shell_override: None,
     };
-    let session_telemetry = session_telemetry(
-        thread_id,
-        config.as_ref(),
-        &model_info,
-        session_configuration.session_source.clone(),
-    );
 
     let mut state = SessionState::new(session_configuration.clone());
     state.history = ContextManager::for_session(
@@ -6114,7 +5427,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         config.codex_home.clone(),
         /*bundled_skills_enabled*/ true,
     ));
-    let network_approval = Arc::new(NetworkApprovalService::default());
     let mcp_runtime = Arc::new(codex_mcp::McpRuntime::empty(config.prefix_mcp_tool_names()));
     let executed_tool_calls =
         crate::state::ExecutedToolCalls::new(&config.features, &InitialHistory::Forked(Vec::new()));
@@ -6151,7 +5463,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             ClientRouteClass::Api,
         )
         .with_legacy_custom_ca_fallback(),
-        session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
         git_root_discovery: Arc::default(),
         tool_approvals: Mutex::new(ApprovalStore::default()),
@@ -6177,10 +5488,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         )
         .expect("test budget policy"),
         agent_control: Arc::new(agent_control),
-        network_proxy: arc_swap::ArcSwapOption::from(None),
-        network_proxy_audit_metadata: crate::config::NetworkProxyAuditMetadata::default(),
-        managed_network_requirements_configured: false,
-        network_approval: Arc::clone(&network_approval),
         shell_guard: Arc::new(crate::shell_guard::ShellGuardService::default()),
         state_db: None,
         live_thread: None,
@@ -6196,7 +5503,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
                 session_configuration.provider.info().clone(),
                 Some(auth_manager.clone()),
             ),
-            AgentIdentityAuthPolicy::JwtOnly,
             thread_id,
             context_ids.clone(),
             session_configuration.session_source.clone(),
@@ -6241,7 +5547,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         initial_context_publication: Semaphore::new(/*permits*/ 1),
         thread_settings_persistence: Semaphore::new(/*permits*/ 1),
         code_mode_message_tasks: Default::default(),
-        managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
         features: config.features.clone(),
 
         isolation: codex_extension_api::SessionIsolation::Inherit,
@@ -6302,7 +5607,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         SessionId::from(thread_id),
         Arc::clone(&session.services.granted_permissions_by_environment_id),
         Some(Arc::clone(&auth_manager)),
-        &session_telemetry,
         session_configuration.provider.clone(),
         &session_configuration,
         config.multi_agent_version_from_features(),
@@ -6313,7 +5617,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
             &config.features,
         )),
         &models_manager,
-        /*network*/ None,
         resolved_turn_environments,
         session_configuration.cwd().clone(),
         "turn_id".to_string(),
@@ -6397,7 +5700,6 @@ async fn make_session_with_config_and_rx(
         disabled_plugin_ids: Vec::new(),
         guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
         app_server_client_name: None,
         app_server_client_version: None,
         trusted_guardian_reviewer: false,
@@ -6533,7 +5835,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         disabled_plugin_ids: Vec::new(),
         guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
         app_server_client_name: None,
         app_server_client_version: None,
         trusted_guardian_reviewer: false,
@@ -7369,126 +6670,6 @@ async fn request_permissions_is_auto_denied_when_granular_policy_blocks_tool_req
     );
 }
 
-#[tokio::test]
-async fn submit_with_trace_captures_current_span_trace_context() {
-    let (_session, _turn_context) = make_session_and_context().await;
-    let (tx_sub, rx_sub) = async_channel::bounded(1);
-    let (_tx_event, rx_event) = async_channel::unbounded();
-    let io = SessionIo {
-        tx_sub,
-        rx_event,
-        agent_status: watch::channel(AgentStatus::PendingInit).1,
-        session_loop_termination: completed_session_loop_termination(),
-    };
-
-    let _trace_test_context = install_test_tracing();
-
-    let request_parent = W3cTraceContext {
-        traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
-        tracestate: Some("vendor=value".into()),
-    };
-    let request_span = info_span!("app_server.request");
-    assert!(set_parent_from_w3c_trace_context(
-        &request_span,
-        &request_parent
-    ));
-
-    let expected_trace = async {
-        let expected_trace =
-            current_span_w3c_trace_context().expect("current span should have trace context");
-        io.submit_with_trace(
-            Op::Interrupt,
-            /*trace*/ None,
-            /*parent_turn_id*/ None,
-            /*root_turn_id*/ None,
-            /*residency_guard*/ None,
-            /*message_delivery*/ None,
-        )
-        .await
-        .expect("submit should succeed");
-        expected_trace
-    }
-    .instrument(request_span)
-    .await;
-
-    let submitted = rx_sub.recv().await.expect("submission");
-    assert_eq!(submitted.trace, Some(expected_trace));
-}
-
-#[tokio::test]
-async fn new_default_turn_captures_current_span_trace_id() {
-    let (session, _turn_context) = make_session_and_context().await;
-
-    let _trace_test_context = install_test_tracing();
-
-    let request_parent = W3cTraceContext {
-        traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
-        tracestate: Some("vendor=value".into()),
-    };
-    let request_span = info_span!("app_server.request");
-    assert!(set_parent_from_w3c_trace_context(
-        &request_span,
-        &request_parent
-    ));
-
-    let turn_trace_id = async {
-        let expected_trace_id = Span::current()
-            .context()
-            .span()
-            .span_context()
-            .trace_id()
-            .to_string();
-        let turn_context = session.new_default_turn().await;
-        assert_eq!(turn_context.trace_id, Some(expected_trace_id));
-        turn_context.trace_id.clone()
-    }
-    .instrument(request_span)
-    .await;
-
-    assert_eq!(
-        turn_trace_id.as_deref(),
-        Some("00000000000000000000000000000011")
-    );
-}
-
-#[test]
-fn submission_dispatch_span_prefers_submission_trace_context() {
-    let _trace_test_context = install_test_tracing();
-
-    let ambient_parent = W3cTraceContext {
-        traceparent: Some("00-00000000000000000000000000000033-0000000000000044-01".into()),
-        tracestate: None,
-    };
-    let ambient_span = info_span!("ambient");
-    assert!(set_parent_from_w3c_trace_context(
-        &ambient_span,
-        &ambient_parent
-    ));
-
-    let submission_trace = W3cTraceContext {
-        traceparent: Some("00-00000000000000000000000000000055-0000000000000066-01".into()),
-        tracestate: Some("vendor=value".into()),
-    };
-    let dispatch_span = ambient_span.in_scope(|| {
-        submission_dispatch_span(&Submission {
-            turn_extension_init: None,
-            id: "sub-1".into(),
-            op: Op::Interrupt.into(),
-            parent_turn_id: None,
-            root_turn_id: None,
-            residency_guard: None,
-            message_delivery: None,
-            trace: Some(submission_trace),
-        })
-    });
-
-    let trace_id = dispatch_span.context().span().span_context().trace_id();
-    assert_eq!(
-        trace_id,
-        TraceId::from_hex("00000000000000000000000000000055").expect("trace id")
-    );
-}
-
 #[test]
 fn submission_dispatch_span_uses_debug_for_realtime_audio() {
     let _trace_test_context = install_test_tracing();
@@ -7813,112 +6994,6 @@ async fn empty_turn_environments_clear_primary_environment() {
     let turn_cwd = turn_context.cwd.clone();
     assert_eq!(turn_cwd, session.get_config().await.cwd);
     assert_eq!(turn_context.config.cwd, session.get_config().await.cwd);
-}
-
-#[tokio::test]
-async fn spawn_task_turn_span_inherits_dispatch_trace_context() {
-    struct TraceCaptureTask {
-        captured_trace: Arc<std::sync::Mutex<Option<W3cTraceContext>>>,
-    }
-
-    impl SessionTask for TraceCaptureTask {
-        fn kind(&self) -> TaskKind {
-            TaskKind::Regular
-        }
-
-        fn span_name(&self) -> &'static str {
-            "session_task.trace_capture"
-        }
-
-        async fn run(
-            self: Arc<Self>,
-            _session: Arc<Session>,
-            _ctx: Arc<TurnContext>,
-            _input: Vec<TurnInput>,
-            _cancellation_token: CancellationToken,
-        ) -> SessionTaskResult {
-            let mut trace = self
-                .captured_trace
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *trace = current_span_w3c_trace_context();
-            Ok(None)
-        }
-    }
-
-    // Keep fixture creation and cleanup under the ambient subscriber.
-    let (sess, tc, rx) = make_session_and_context_with_rx().await;
-    let _trace_test_context = install_test_tracing();
-
-    let request_parent = W3cTraceContext {
-        traceparent: Some("00-00000000000000000000000000000011-0000000000000022-01".into()),
-        tracestate: Some("vendor=value".into()),
-    };
-    let request_span = tracing::info_span!("app_server.request");
-    assert!(set_parent_from_w3c_trace_context(
-        &request_span,
-        &request_parent
-    ));
-
-    let submission_trace =
-        async { current_span_w3c_trace_context().expect("request span should have trace context") }
-            .instrument(request_span)
-            .await;
-
-    let dispatch_span = submission_dispatch_span(&Submission {
-        turn_extension_init: None,
-        id: "sub-1".into(),
-        op: Op::Interrupt.into(),
-        parent_turn_id: None,
-        root_turn_id: None,
-        residency_guard: None,
-        message_delivery: None,
-        trace: Some(submission_trace.clone()),
-    });
-    let dispatch_span_id = dispatch_span.context().span().span_context().span_id();
-
-    let captured_trace = Arc::new(std::sync::Mutex::new(None));
-
-    async {
-        sess.spawn_task(
-            Arc::clone(&tc),
-            vec![TurnInput::UserInput {
-                metadata: Default::default(),
-                content: vec![ResolvedUserInput::text("hello".to_string())],
-                client_id: None,
-            }],
-            TraceCaptureTask {
-                captured_trace: Arc::clone(&captured_trace),
-            },
-        )
-        .await;
-    }
-    .instrument(dispatch_span)
-    .await;
-
-    let evt = tokio::time::timeout(StdDuration::from_secs(2), rx.recv())
-        .await
-        .expect("timeout waiting for turn completion")
-        .expect("event");
-    assert!(matches!(evt.msg, EventMsg::TurnComplete(_)));
-
-    let task_trace = captured_trace
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-        .expect("turn task should capture the current span trace context");
-    let submission_context =
-        codex_otel::context_from_w3c_trace_context(&submission_trace).expect("submission");
-    let task_context = codex_otel::context_from_w3c_trace_context(&task_trace).expect("task trace");
-
-    assert_eq!(
-        task_context.span().span_context().trace_id(),
-        submission_context.span().span_context().trace_id()
-    );
-    assert_ne!(
-        task_context.span().span_context().span_id(),
-        dispatch_span_id
-    );
 }
 
 #[cfg(debug_assertions)]
@@ -8466,7 +7541,6 @@ where
         disabled_plugin_ids: Vec::new(),
         guardian_retention: config.guardian_retention_policy(),
         original_config_do_not_use: Arc::clone(&config),
-        metrics_service_name: None,
         app_server_client_name: None,
         app_server_client_version: None,
         trusted_guardian_reviewer: false,
@@ -8480,12 +7554,6 @@ where
         dynamic_tools: Arc::from(dynamic_tools),
         user_shell_override: None,
     };
-    let session_telemetry = session_telemetry(
-        thread_id,
-        config.as_ref(),
-        &model_info,
-        session_configuration.session_source.clone(),
-    );
 
     let mut state = SessionState::new(session_configuration.clone());
     state.history = ContextManager::for_session(
@@ -8527,7 +7595,6 @@ where
         config.codex_home.clone(),
         /*bundled_skills_enabled*/ true,
     ));
-    let network_approval = Arc::new(NetworkApprovalService::default());
     let mcp_runtime = Arc::new(codex_mcp::McpRuntime::empty(config.prefix_mcp_tool_names()));
     let executed_tool_calls =
         crate::state::ExecutedToolCalls::new(&config.features, &InitialHistory::Forked(Vec::new()));
@@ -8564,7 +7631,6 @@ where
             ClientRouteClass::Api,
         )
         .with_legacy_custom_ca_fallback(),
-        session_telemetry: session_telemetry.clone(),
         models_manager: Arc::clone(&models_manager),
         git_root_discovery: Arc::default(),
         tool_approvals: Mutex::new(ApprovalStore::default()),
@@ -8590,10 +7656,6 @@ where
         )
         .expect("test budget policy"),
         agent_control: Arc::new(agent_control),
-        network_proxy: arc_swap::ArcSwapOption::from(None),
-        network_proxy_audit_metadata: crate::config::NetworkProxyAuditMetadata::default(),
-        managed_network_requirements_configured: false,
-        network_approval: Arc::clone(&network_approval),
         shell_guard: Arc::new(crate::shell_guard::ShellGuardService::default()),
         state_db: state_db.clone(),
         live_thread: None,
@@ -8609,7 +7671,6 @@ where
                 session_configuration.provider.info().clone(),
                 Some(Arc::clone(&auth_manager)),
             ),
-            AgentIdentityAuthPolicy::JwtOnly,
             thread_id,
             context_ids.clone(),
             session_configuration.session_source.clone(),
@@ -8654,7 +7715,6 @@ where
         initial_context_publication: Semaphore::new(/*permits*/ 1),
         thread_settings_persistence: Semaphore::new(/*permits*/ 1),
         code_mode_message_tasks: Default::default(),
-        managed_network_proxy_refresh_lock: Semaphore::new(/*permits*/ 1),
         features: config.features.clone(),
 
         isolation: codex_extension_api::SessionIsolation::Inherit,
@@ -8715,7 +7775,6 @@ where
         SessionId::from(thread_id),
         Arc::clone(&session.services.granted_permissions_by_environment_id),
         Some(Arc::clone(&auth_manager)),
-        &session_telemetry,
         session_configuration.provider.clone(),
         &session_configuration,
         config.multi_agent_version_from_features(),
@@ -8726,7 +7785,6 @@ where
             &config.features,
         )),
         &models_manager,
-        /*network*/ None,
         resolved_turn_environments,
         session_configuration.cwd().clone(),
         "turn_id".to_string(),

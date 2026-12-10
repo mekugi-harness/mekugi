@@ -2810,7 +2810,6 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
         })
         .with_config(|config| {
             trust_discovered_hooks(config);
-            config.otel.log_user_prompt = true;
         });
     let test = builder.build(&server).await?;
 
@@ -2952,7 +2951,6 @@ async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Resu
         })
         .with_config(move |config| {
             trust_discovered_hooks(config);
-            config.otel.log_user_prompt = true;
         });
     // The hook fixture executes a host script from this temporary home.
     let test = builder.build(&server).await?;

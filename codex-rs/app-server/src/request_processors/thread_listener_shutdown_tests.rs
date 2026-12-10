@@ -20,7 +20,6 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadUnsubscribeParams;
 use codex_app_server_protocol::ThreadUnsubscribeResponse;
 use codex_app_server_protocol::ThreadUnsubscribeStatus;
-use codex_arg0::Arg0DispatchPaths;
 use codex_core::context::ContextualUserFragment;
 use codex_core::context::InternalContextSource;
 use codex_core::context::InternalModelContextFragment;
@@ -58,7 +57,6 @@ pub(super) async fn test_processor(
         auth,
         test.thread_manager.clone(),
         outgoing,
-        Arg0DispatchPaths::default(),
         config,
         config_manager,
         test.thread_store.clone(),
@@ -69,7 +67,6 @@ pub(super) async fn test_processor(
         /*state_db*/ None,
         /*log_db*/ None,
         skills_watcher,
-        /*turn_cost_worker*/ None,
         Vec::new(),
         Arc::new(SampleResponseRegistry::default()),
     );
@@ -682,7 +679,6 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         processor.thread_state_manager.clone(),
         processor.thread_watch_manager.clone(),
         processor.skills_watcher.clone(),
-        /*turn_cost_worker*/ None,
     );
     let request_id = |id| ConnectionRequestId {
         connection_id,

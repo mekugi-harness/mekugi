@@ -93,7 +93,3 @@ pub(crate) fn traced_custom_request(method: &str, params: Option<Value>) -> Cust
     }
     request
 }
-
-#[cfg(test)]
-#[path = "trace_context_tests.rs"]
-mod tests;

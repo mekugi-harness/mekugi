@@ -18,14 +18,8 @@ use codex_features::Feature;
 use codex_http_client::OutboundProxyPolicy;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
-use codex_otel::SessionTelemetry;
-use codex_otel::TelemetryAuthMode;
-use codex_otel::current_span_w3c_trace_context;
 use codex_protocol::ResponseItemId;
 use codex_protocol::SessionId;
 use codex_protocol::ThreadId;
@@ -74,8 +68,6 @@ use core_test_support::tracing::install_test_tracing;
 use core_test_support::wait_for_event;
 use futures::FutureExt;
 use futures::StreamExt;
-use opentelemetry_sdk::metrics::InMemoryMetricExporter;
-use opentelemetry_sdk::metrics::data::ResourceMetrics;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::sync::Arc;
@@ -135,7 +127,6 @@ struct WebsocketTestHarness {
     model_info: ModelInfo,
     effort: Option<ReasoningEffortConfig>,
     summary: ReasoningSummary,
-    session_telemetry: SessionTelemetry,
 }
 
 fn responses_metadata(
@@ -191,7 +182,6 @@ async fn responses_websocket_preserves_credit_usage_metadata() {
         .stream(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -478,145 +468,6 @@ async fn responses_websocket_streams_with_system_proxy_feature() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_reuses_connection_with_per_turn_trace_payloads() {
-    skip_if_no_network!();
-
-    let _trace_test_context = install_test_tracing();
-
-    let server = start_websocket_server(vec![vec![
-        vec![ev_response_created("resp-1"), ev_completed("resp-1")],
-        vec![ev_response_created("resp-2"), ev_completed("resp-2")],
-    ]])
-    .await;
-
-    let harness = websocket_harness(&server).await;
-    let prompt_one = prompt_with_input(vec![message_item("hello")]);
-    let prompt_two = prompt_with_input(vec![message_item("again")]);
-
-    let first_trace = {
-        let mut client_session = harness.client.new_session();
-        async {
-            let expected_trace =
-                current_span_w3c_trace_context().expect("current span should have trace context");
-            stream_until_complete(&mut client_session, &harness, &prompt_one).await;
-            expected_trace
-        }
-        .instrument(tracing::info_span!("client.websocket.turn_one"))
-        .await
-    };
-
-    let second_trace = {
-        let mut client_session = harness.client.new_session();
-        async {
-            let expected_trace =
-                current_span_w3c_trace_context().expect("current span should have trace context");
-            stream_until_complete(&mut client_session, &harness, &prompt_two).await;
-            expected_trace
-        }
-        .instrument(tracing::info_span!("client.websocket.turn_two"))
-        .await
-    };
-
-    assert_eq!(server.handshakes().len(), 1);
-    assert_eq!(
-        server.single_handshake().header(USER_AGENT_HEADER),
-        Some(codex_login::default_client::get_codex_user_agent())
-    );
-    let connection = server.single_connection();
-    assert_eq!(connection.len(), 2);
-
-    let first_request = connection
-        .first()
-        .expect("missing first request")
-        .body_json();
-    let second_request = connection
-        .get(1)
-        .expect("missing second request")
-        .body_json();
-    assert_request_trace_matches(&first_request, &first_trace);
-    assert_request_trace_matches(&second_request, &second_trace);
-
-    let first_traceparent = first_request["client_metadata"]
-        [WS_REQUEST_HEADER_TRACEPARENT_CLIENT_METADATA_KEY]
-        .as_str()
-        .expect("missing first traceparent");
-    let second_traceparent = second_request["client_metadata"]
-        [WS_REQUEST_HEADER_TRACEPARENT_CLIENT_METADATA_KEY]
-        .as_str()
-        .expect("missing second traceparent");
-    assert_ne!(first_traceparent, second_traceparent);
-
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_preconnect_reuses_connection_without_replacing_turn_trace() {
-    skip_if_no_network!();
-
-    let _trace_test_context = install_test_tracing();
-
-    let server = start_websocket_server(vec![vec![vec![
-        ev_response_created("resp-1"),
-        ev_completed("resp-1"),
-    ]]])
-    .await;
-
-    let harness = websocket_harness(&server).await;
-    let mut client_session = harness.client.new_session();
-    let responses_metadata = websocket_connection_metadata(&harness);
-    client_session
-        .preconnect_websocket(
-            &harness.model_info,
-            /*service_tier*/ None,
-            &harness.session_telemetry,
-            &responses_metadata,
-        )
-        .await
-        .expect("websocket preconnect failed");
-    assert!(server.single_connection().is_empty());
-    let handshake = server.single_handshake();
-    assert_eq!(
-        handshake.header(USER_AGENT_HEADER),
-        Some(codex_login::default_client::get_codex_user_agent())
-    );
-    assert_eq!(
-        handshake.header("x-codex-window-id"),
-        Some(TEST_WINDOW_ID.to_string())
-    );
-    assert_eq!(handshake.header("x-codex-turn-metadata"), None);
-    assert_eq!(handshake.header(X_CODEX_ROUTING_HINT_HEADER), None);
-    assert_eq!(
-        handshake.header(OPENAI_BETA_HEADER),
-        Some(WS_V2_BETA_HEADER_VALUE.to_string())
-    );
-    let prompt = prompt_with_input(vec![message_item("hello")]);
-
-    let expected_trace = async {
-        let expected_trace =
-            current_span_w3c_trace_context().expect("current span should have trace context");
-        stream_until_complete(&mut client_session, &harness, &prompt).await;
-        expected_trace
-    }
-    .instrument(tracing::info_span!("client.websocket.request"))
-    .await;
-
-    assert_eq!(server.handshakes().len(), 1);
-    let connection = server.single_connection();
-    assert_eq!(connection.len(), 1);
-    let request = connection.first().expect("missing request").body_json();
-    assert_request_trace_matches(&request, &expected_trace);
-    let turn_metadata: serde_json::Value = serde_json::from_str(
-        request["client_metadata"]["x-codex-turn-metadata"]
-            .as_str()
-            .expect("turn metadata"),
-    )
-    .expect("valid turn metadata");
-    assert_eq!(turn_metadata["request_kind"], "turn");
-
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn responses_websocket_resume_prewarm_reuses_and_repairs_connection() -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
 
@@ -771,7 +622,6 @@ async fn responses_websocket_request_prewarm_reuses_connection() {
     let mut generation = Box::pin(client_session.stream(
         &prompt,
         &harness.model_info,
-        &harness.session_telemetry,
         harness.effort.clone(),
         harness.summary,
         /*service_tier*/ None,
@@ -797,7 +647,6 @@ async fn responses_websocket_request_prewarm_reuses_connection() {
         .prewarm_websocket(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -866,14 +715,6 @@ async fn responses_websocket_request_prewarm_reuses_connection() {
         Some("sequential_cutoff")
     );
 
-    assert_continuation_metrics(
-        &harness.session_telemetry,
-        &[
-            (["full", "no_previous_request", "warmup"], 1),
-            (["incremental", "incremental", "generation"], 1),
-        ],
-    );
-
     server.shutdown().await;
 }
 
@@ -895,7 +736,6 @@ async fn responses_websocket_request_prewarm_uses_caller_supplied_metadata() {
         .prewarm_websocket(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -941,7 +781,6 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
         .prewarm_websocket(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -988,7 +827,6 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
         .stream(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -1013,7 +851,6 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
         .stream(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -1178,7 +1015,6 @@ async fn responses_websocket_reconnects_after_account_switch() {
                         .preconnect_websocket(
                             &harness.model_info,
                             /*service_tier*/ None,
-                            &harness.session_telemetry,
                             &websocket_connection_metadata(&harness),
                         )
                         .await
@@ -1244,32 +1080,6 @@ async fn responses_websocket_reconnects_after_account_switch() {
                 ],
             ],
             "new_turn_on_switch={new_turn_on_switch}",
-        );
-        let snapshot = harness
-            .session_telemetry
-            .snapshot_metrics()
-            .expect("metrics snapshot");
-        assert_counter(
-            &snapshot,
-            codex_otel::WEBSOCKET_CONNECT_COUNT_METRIC,
-            ["reauth", "success"],
-            &[(["false", "true"], 1), (["true", "true"], 1)],
-        );
-        assert_counter(
-            &snapshot,
-            codex_otel::WEBSOCKET_CONTINUATION_COUNT_METRIC,
-            CONTINUATION_TAGS,
-            &[
-                (["full", "other", "generation", "none", "none"], 1),
-                (
-                    ["full", "no_previous_request", "generation", "none", "none"],
-                    1,
-                ),
-                (
-                    ["incremental", "incremental", "generation", "none", "none"],
-                    3,
-                ),
-            ],
         );
         server.shutdown().await;
     }
@@ -1384,7 +1194,6 @@ async fn responses_websocket_prewarm_reuses_advisory_model_and_tier_routing_hint
         .preconnect_websocket(
             &model_info,
             preconnect_tier.map(str::to_string),
-            &harness.session_telemetry,
             &responses_metadata,
         )
         .await
@@ -1406,7 +1215,6 @@ async fn responses_websocket_prewarm_reuses_advisory_model_and_tier_routing_hint
         .prewarm_websocket(
             &prompt,
             &model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             warmup_tier.map(str::to_string),
@@ -1631,88 +1439,6 @@ async fn responses_websocket_v2_wins_when_both_features_enabled() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[traced_test]
-async fn responses_websocket_emits_websocket_telemetry_events() {
-    skip_if_no_network!();
-
-    let server = start_websocket_server(vec![vec![vec![
-        ev_response_created("resp-1"),
-        ev_completed("resp-1"),
-    ]]])
-    .await;
-
-    let harness = websocket_harness(&server).await;
-    harness.session_telemetry.reset_runtime_metrics();
-    let mut client_session = harness.client.new_session();
-    let prompt = prompt_with_input(vec![message_item("hello")]);
-
-    stream_until_complete(&mut client_session, &harness, &prompt).await;
-
-    tokio::time::sleep(Duration::from_millis(10)).await;
-
-    let summary = harness
-        .session_telemetry
-        .runtime_metrics_summary()
-        .expect("runtime metrics summary");
-    assert_eq!(summary.api_calls.count, 0);
-    assert_eq!(summary.streaming_events.count, 0);
-    assert_eq!(summary.websocket_calls.count, 1);
-    assert_eq!(summary.websocket_events.count, 2);
-
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_includes_timing_metrics_header_when_runtime_metrics_enabled() {
-    skip_if_no_network!();
-
-    let server = start_websocket_server(vec![vec![vec![
-        ev_response_created("resp-1"),
-        serde_json::json!({
-            "type": "responsesapi.websocket_timing",
-            "timing_metrics": {
-                "responses_duration_excl_engine_and_client_tool_time_ms": 120,
-                "engine_service_total_ms": 450,
-                "engine_iapi_ttft_total_ms": 310,
-                "engine_service_ttft_total_ms": 340,
-                "engine_iapi_tbt_across_engine_calls_ms": 220,
-                "engine_service_tbt_across_engine_calls_ms": 260
-            }
-        }),
-        ev_completed("resp-1"),
-    ]]])
-    .await;
-
-    let harness =
-        websocket_harness_with_runtime_metrics(&server, /*runtime_metrics_enabled*/ true).await;
-    harness.session_telemetry.reset_runtime_metrics();
-    let mut client_session = harness.client.new_session();
-    let prompt = prompt_with_input(vec![message_item("hello")]);
-
-    stream_until_complete(&mut client_session, &harness, &prompt).await;
-    tokio::time::sleep(Duration::from_millis(10)).await;
-
-    let handshake = server.single_handshake();
-    assert_eq!(
-        handshake.header(X_RESPONSESAPI_INCLUDE_TIMING_METRICS_HEADER),
-        Some("true".to_string())
-    );
-
-    let summary = harness
-        .session_telemetry
-        .runtime_metrics_summary()
-        .expect("runtime metrics summary");
-    assert_eq!(summary.responses_api_overhead_ms, 120);
-    assert_eq!(summary.responses_api_inference_time_ms, 450);
-    assert_eq!(summary.responses_api_engine_iapi_ttft_ms, 310);
-    assert_eq!(summary.responses_api_engine_service_ttft_ms, 340);
-    assert_eq!(summary.responses_api_engine_iapi_tbt_ms, 220.0);
-    assert_eq!(summary.responses_api_engine_service_tbt_ms, 260.0);
-
-    server.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn responses_websocket_omits_timing_metrics_header_when_runtime_metrics_disabled() {
     skip_if_no_network!();
 
@@ -1759,7 +1485,6 @@ async fn responses_websocket_emits_reasoning_included_event() {
         .stream(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -1835,7 +1560,6 @@ async fn responses_websocket_emits_rate_limit_events() {
         .stream(
             &prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -2152,14 +1876,6 @@ async fn responses_websocket_uses_incremental_create_on_prefix() {
         second["input"],
         serde_json::to_value(&prompt_two.input[2..]).expect("serialize incremental items")
     );
-
-    assert_continuation_metrics(
-        &harness.session_telemetry,
-        &[
-            (["full", "no_previous_request", "generation"], 1),
-            (["incremental", "incremental", "generation"], 1),
-        ],
-    );
     server.shutdown().await;
 }
 
@@ -2445,20 +2161,6 @@ async fn responses_websocket_creates_on_non_prefix(
         second["input"],
         serde_json::to_value(&prompt_two.input).unwrap()
     );
-
-    assert_continuation_metrics_with_item_types(
-        &harness.session_telemetry,
-        &[
-            (
-                ["full", reason, "generation", "message", current_item_type],
-                1,
-            ),
-            (
-                ["full", "no_previous_request", "generation", "none", "none"],
-                1,
-            ),
-        ],
-    );
     server.shutdown().await;
 }
 
@@ -2501,20 +2203,6 @@ async fn responses_websocket_creates_when_instructions_change() {
             .unwrap()
             .as_array()
             .unwrap()
-    );
-
-    assert_continuation_metrics_with_item_types(
-        &harness.session_telemetry,
-        &[
-            (
-                ["full", "no_previous_request", "generation", "none", "none"],
-                1,
-            ),
-            (
-                ["full", "input_mismatch", "generation", "message", "message"],
-                1,
-            ),
-        ],
     );
     server.shutdown().await;
 }
@@ -2608,14 +2296,6 @@ async fn responses_websocket_v2_creates_without_previous_response_id_when_non_in
         second["input"],
         serde_json::to_value(&prompt_two.input).expect("serialize full input")
     );
-
-    assert_continuation_metrics(
-        &harness.session_telemetry,
-        &[
-            (["full", "no_previous_request", "generation"], 1),
-            (["full", reason, "generation"], 1),
-        ],
-    );
     server.shutdown().await;
 }
 
@@ -2662,7 +2342,6 @@ async fn responses_websocket_v2_after_error_uses_full_create_without_previous_re
         .stream(
             &prompt_two,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -2720,15 +2399,6 @@ async fn responses_websocket_v2_after_error_uses_full_create_without_previous_re
     assert_eq!(
         third["input"],
         serde_json::to_value(&prompt_three.input).unwrap()
-    );
-
-    assert_continuation_metrics(
-        &harness.session_telemetry,
-        &[
-            (["full", "connection_closed", "generation"], 1),
-            (["full", "no_previous_request", "generation"], 1),
-            (["incremental", "incremental", "generation"], 1),
-        ],
     );
 
     server.shutdown().await;
@@ -2796,7 +2466,6 @@ async fn responses_websocket_v2_surfaces_terminal_error_without_close_handshake(
         .stream(
             &prompt_two,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -2979,7 +2648,6 @@ credential_export = {{ {command} }}
         .preconnect_websocket(
             &harness.model_info,
             /*service_tier*/ None,
-            &harness.session_telemetry,
             &websocket_connection_metadata(&harness),
         )
         .await
@@ -3114,25 +2782,6 @@ async fn websocket_harness_with_provider_factory(
     let auth_manager = client_auth_manager.clone().unwrap_or_else(|| {
         codex_core::test_support::auth_manager_from_auth(CodexAuth::from_api_key("Test API Key"))
     });
-    let exporter = InMemoryMetricExporter::default();
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory("test", "codex-core", env!("CARGO_PKG_VERSION"), exporter)
-            .with_runtime_reader(),
-    )
-    .expect("in-memory metrics client");
-    let session_telemetry = SessionTelemetry::new(
-        thread_id,
-        MODEL,
-        model_info.slug.as_str(),
-        /*account_id*/ None,
-        Some("test@test.com".to_string()),
-        auth_manager.auth_mode().map(TelemetryAuthMode::from),
-        "test_originator".to_string(),
-        /*log_user_prompts*/ false,
-        "test".to_string(),
-        SessionSource::Exec,
-    )
-    .with_metrics(metrics);
     let effort = None;
     let summary = ReasoningSummary::Auto;
     let _gateway = provider
@@ -3152,7 +2801,6 @@ async fn websocket_harness_with_provider_factory(
         });
     let client = ModelClient::new(
         provider_factory(provider.clone(), client_auth_manager),
-        AgentIdentityAuthPolicy::JwtOnly,
         thread_id,
         codex_thread_context_ids_test_support::thread_context_ids(),
         SessionSource::Exec,
@@ -3184,138 +2832,7 @@ async fn websocket_harness_with_provider_factory(
         model_info,
         effort,
         summary,
-        session_telemetry,
     }
-}
-
-#[test_case::test_case(false; "resume")]
-#[test_case::test_case(true; "fork")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_restored_history_metric(fork: bool) -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let exporter = InMemoryMetricExporter::default();
-    let config =
-        MetricsConfig::in_memory("test", "codex-core", "test", exporter).with_runtime_reader();
-    let metrics = MetricsClient::new(config)?;
-    let warmup = vec![ev_response_created("warmup"), ev_completed("warmup")];
-    let turn = vec![ev_response_created("turn"), ev_completed("turn")];
-    let server = start_websocket_server(vec![vec![warmup, turn]; 2]).await;
-    let mut initial = test_codex().build_with_websocket_server(&server).await?;
-    initial.submit_text_turn("original history marker").await?;
-    let rollout_path = initial.codex.rollout_path().expect("persisted history");
-    initial.codex.shutdown_and_wait().await?;
-
-    let manager = &initial.thread_manager;
-    let mut options = codex_core::StartThreadOptions::new(initial.config.clone());
-    options.config.apps_mcp_product_sku = Some("codex".to_string());
-    options.thread_extension_init.insert(metrics);
-    let restored = if fork {
-        manager
-            .fork_legacy_thread(codex_core::ForkSnapshot::Interrupted, options, rollout_path)
-            .await?
-    } else {
-        options.initial_history =
-            codex_rollout::RolloutRecorder::get_rollout_history(&rollout_path).await?;
-        manager.start_thread(options).await?
-    };
-    initial.codex = restored.thread;
-    initial.submit_text_turn("continue").await?;
-    let snapshot = initial.codex.session_telemetry().snapshot_metrics()?;
-    assert_counter(
-        &snapshot,
-        codex_otel::WEBSOCKET_CONNECT_COUNT_METRIC,
-        ["product_sku", "reauth", "success"],
-        &[(["codex", "false", "true"], 1)],
-    );
-    assert_counter(
-        &snapshot,
-        codex_otel::WEBSOCKET_CONTINUATION_COUNT_METRIC,
-        CONTINUATION_TAGS,
-        &[
-            (["full", "restored_history", "warmup", "none", "none"], 1),
-            (
-                ["incremental", "incremental", "generation", "none", "none"],
-                1,
-            ),
-        ],
-    );
-    assert!(server.connections()[1].iter().any(|request| {
-        request.body_json()["input"]
-            .to_string()
-            .contains("original history marker")
-    }));
-    initial.codex.shutdown_and_wait().await?;
-    server.shutdown().await;
-    Ok(())
-}
-
-fn assert_continuation_metrics(telemetry: &SessionTelemetry, expected: &[([&str; 3], u64)]) {
-    let expected = expected
-        .iter()
-        .map(|([mode, reason, phase], count)| ([*mode, *reason, *phase, "none", "none"], *count))
-        .collect::<Vec<_>>();
-    assert_continuation_metrics_with_item_types(telemetry, &expected);
-}
-
-const CONTINUATION_TAGS: [&str; 5] = [
-    "mode",
-    "reason",
-    "phase",
-    "previous_item_type",
-    "current_item_type",
-];
-
-fn assert_continuation_metrics_with_item_types(
-    telemetry: &SessionTelemetry,
-    expected: &[([&str; 5], u64)],
-) {
-    assert_counter(
-        &telemetry.snapshot_metrics().expect("metrics snapshot"),
-        codex_otel::WEBSOCKET_CONTINUATION_COUNT_METRIC,
-        CONTINUATION_TAGS,
-        expected,
-    );
-}
-
-fn assert_counter<const N: usize>(
-    snapshot: &ResourceMetrics,
-    name: &str,
-    tag_names: [&str; N],
-    expected: &[([&str; N], u64)],
-) {
-    use opentelemetry_sdk::metrics::data::AggregatedMetrics;
-    use opentelemetry_sdk::metrics::data::MetricData;
-
-    let metric = snapshot
-        .scope_metrics()
-        .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
-        .find(|metric| metric.name() == name)
-        .unwrap_or_else(|| panic!("missing counter {name}"));
-    let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
-        panic!("expected counter");
-    };
-    let mut expected: Vec<_> = expected
-        .iter()
-        .map(|(tags, count)| (tags.map(str::to_owned), *count))
-        .collect();
-    let mut actual: Vec<_> = sum
-        .data_points()
-        .map(|point| {
-            let tags = tag_names.map(|key| {
-                point
-                    .attributes()
-                    .find(|attr| attr.key.as_str() == key)
-                    .unwrap()
-                    .value
-                    .to_string()
-            });
-            (tags, point.value())
-        })
-        .collect();
-    actual.sort();
-    expected.sort();
-    assert_eq!(actual, expected);
 }
 
 async fn stream_until_complete(
@@ -3344,7 +2861,6 @@ async fn stream_until_complete_with_model_info(
         .stream(
             prompt,
             model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             /*service_tier*/ None,
@@ -3393,7 +2909,6 @@ async fn stream_until_complete_with_metadata(
         .stream(
             prompt,
             &harness.model_info,
-            &harness.session_telemetry,
             harness.effort.clone(),
             harness.summary,
             service_tier.map(|service_tier| service_tier.request_value().to_string()),

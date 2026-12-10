@@ -7,9 +7,6 @@ use codex_core::TurnInputRequest;
 use codex_core::config::ConfigBuilder;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::auth::AgentIdentityAuthPolicy;
-use codex_model_provider::AgentIdentitySessionFallback;
-use codex_model_provider::ProviderAuthScope;
 use codex_model_provider::create_model_provider;
 use codex_model_provider::test_support::seed_gateway_auth;
 use codex_model_provider_info::ModelProviderInfo;
@@ -371,19 +368,6 @@ delivery = { kind = "header", name = "x-gateway-auth" }
         AuthManager::shared_from_config(&config, /*enable_codex_api_key_env*/ false).await?;
     let provider = create_model_provider(config.model_provider.clone(), Some(primary));
     let error = provider.api_auth().await.err().unwrap();
-    assert_eq!(
-        error.to_string(),
-        "failed to create provider OAuth HTTP client"
-    );
-    let error = provider
-        .api_auth_for_scope(ProviderAuthScope {
-            agent_identity_policy: AgentIdentityAuthPolicy::JwtOnly,
-            session_source: SessionSource::Cli,
-            agent_identity_session_fallback: AgentIdentitySessionFallback::default(),
-        })
-        .await
-        .err()
-        .unwrap();
     assert_eq!(
         error.to_string(),
         "failed to create provider OAuth HTTP client"

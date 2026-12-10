@@ -31,8 +31,6 @@ use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_sandboxing::policy_transforms::effective_file_system_sandbox_policy;
-use codex_sandboxing::policy_transforms::effective_network_sandbox_policy;
 use codex_utils_path_uri::PathUri;
 use futures::TryStreamExt;
 use pretty_assertions::assert_eq;
@@ -1251,16 +1249,7 @@ async fn sandboxed_file_operations_cannot_read_or_write_helper_siblings() -> Res
     let helper = runtime_dir.join("codex-test-helper");
     std::fs::hard_link(&helper_paths.codex_exe, &helper)
         .or_else(|_| codex_utils_cargo_bin::copy_executable(&helper_paths.codex_exe, &helper))?;
-    let linux_sandbox = if helper_paths.codex_linux_sandbox_exe.is_some() {
-        let alias = runtime_dir.join("codex-linux-sandbox");
-        std::fs::hard_link(&helper, &alias)
-            .or_else(|_| codex_utils_cargo_bin::copy_executable(&helper, &alias))?;
-        Some(alias)
-    } else {
-        None
-    };
-    let file_system =
-        LocalFileSystem::with_runtime_paths(ExecServerRuntimeOptions::new(helper, linux_sandbox)?);
+    let file_system = LocalFileSystem::with_runtime_paths(ExecServerRuntimeOptions::new(helper)?);
 
     let sibling = runtime_dir.join("credentials.json");
     std::fs::write(&sibling, "secret")?;
@@ -1402,64 +1391,6 @@ pub(crate) async fn assert_sandboxed_canonicalize_resolves_directory_alias(
         .await
         .with_context(|| format!("mode={implementation}"))?;
     assert_eq!(canonical_path, expected_path);
-
-    Ok(())
-}
-
-/// Verifies that effective additional permissions extend a read-only sandbox with a writable root.
-#[test_case(FileSystemImplementation::Local ; "local")]
-#[test_case(FileSystemImplementation::Remote ; "remote")]
-#[cfg_attr(
-    windows,
-    ignore = "Windows restricted-token sandbox cannot enforce split writable roots"
-)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn file_system_sandboxed_write_allows_additional_write_root(
-    implementation: FileSystemImplementation,
-) -> Result<()> {
-    let context = create_file_system_context(implementation).await?;
-    let file_system = context.file_system;
-
-    let tmp = TempDir::new()?;
-    let readable_dir = tmp.path().join("readable");
-    let writable_dir = tmp.path().join("writable");
-    let file_path = writable_dir.join("note.txt");
-    std::fs::create_dir_all(&readable_dir)?;
-    std::fs::create_dir_all(&writable_dir)?;
-
-    let mut sandbox = read_only_sandbox(readable_dir);
-    let additional_permissions = AdditionalPermissionProfile {
-        network: None,
-        file_system: Some(FileSystemPermissions::from_read_write_roots(
-            /*read*/ None,
-            Some(vec![absolute_path(writable_dir)]),
-        )),
-    };
-    let permissions = &sandbox.permissions;
-    let file_system_policy = effective_file_system_sandbox_policy(
-        &permissions.file_system_sandbox_policy(),
-        Some(&additional_permissions),
-    );
-    let network_policy = effective_network_sandbox_policy(
-        permissions.network_sandbox_policy(),
-        Some(&additional_permissions),
-    );
-    sandbox.permissions = PermissionProfile::from_runtime_permissions_with_enforcement(
-        permissions.enforcement(),
-        &file_system_policy,
-        network_policy,
-    );
-
-    file_system
-        .write_file(
-            &PathUri::from_host_native_path(&file_path)?,
-            b"created".to_vec(),
-            Default::default(),
-            Some(&sandbox),
-        )
-        .await
-        .with_context(|| format!("write file through additional root mode={implementation}"))?;
-    assert_eq!(std::fs::read(&file_path)?, b"created");
 
     Ok(())
 }

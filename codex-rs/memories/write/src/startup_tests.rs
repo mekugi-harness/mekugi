@@ -699,7 +699,6 @@ async fn memories_startup_phase1_uses_live_thread_service_tier_and_detached_meta
         test.session_configured.thread_id,
         Arc::clone(&test.codex),
         &test.config,
-        config_snapshot.session_source.clone(),
     );
     let request_context = context
         .stage_one_request_context(
@@ -1244,7 +1243,6 @@ async fn memory_startup_context_with_provider(
     test: &TestCodex,
     provider: SharedModelProvider,
 ) -> (Arc<MemoryStartupContext>, Arc<codex_core::config::Config>) {
-    let config_snapshot = test.codex.config_snapshot().await;
     let mut config = test.config.clone();
     config
         .features
@@ -1253,11 +1251,9 @@ async fn memory_startup_context_with_provider(
     let config = Arc::new(config);
     let context = Arc::new(MemoryStartupContext::new_for_testing(
         Arc::clone(&test.thread_manager),
-        test.thread_manager.auth_manager(),
         test.session_configured.thread_id,
         Arc::clone(&test.codex),
         config.as_ref(),
-        config_snapshot.session_source,
         provider,
     ));
 

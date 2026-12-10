@@ -648,7 +648,7 @@ async fn recorder_refreshes_without_changing_execution_features_or_claiming_miss
     }
 
     let (session, turn) = crate::session::tests::make_session_and_context().await;
-    let step = StepContext::for_test(Arc::new(turn));
+    let step = crate::session::step_context::StepContext::for_test(Arc::new(turn));
     // The broker holds a clone before rollout enablement reaches the session.
     let calls = session.services.executed_tool_calls.clone();
     assert!(!calls.lock_state().enabled);

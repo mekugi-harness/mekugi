@@ -159,164 +159,6 @@ fn exec_env_policy_excludes_non_inheritable_and_runtime_variables() {
     );
 }
 
-#[tokio::test]
-async fn exec_server_params_use_path_uri_and_env_policy_overlay_contract() {
-    let policy_cwd = PathUri::parse("file:///workspace").expect("policy cwd");
-    let command_cwd = PathUri::parse("file:///workspace/subdir").expect("command cwd");
-    let permission_profile = codex_protocol::models::PermissionProfile::Disabled;
-    let managed_network = ManagedNetworkSandboxContext {
-        loopback_ports: vec![43123],
-        allow_local_binding: false,
-        transparent_tcp: true,
-        ..Default::default()
-    };
-    let launch = SandboxExecRequest {
-        command: vec!["bash".to_string(), "-lc".to_string(), "true".to_string()],
-        cwd: command_cwd.clone(),
-        sandbox_policy_cwd: policy_cwd.clone(),
-        env: HashMap::from([
-            ("HOME".to_string(), "/client-home".to_string()),
-            ("PATH".to_string(), "/sandbox-path".to_string()),
-            ("CODEX_THREAD_ID".to_string(), "thread-1".to_string()),
-            (
-                "HTTP_PROXY".to_string(),
-                "http://127.0.0.1:43123".to_string(),
-            ),
-            ("CODEX_NETWORK_PROXY_ACTIVE".to_string(), "1".to_string()),
-            (
-                "SSL_CERT_FILE".to_string(),
-                "/client/custom-ca.pem".to_string(),
-            ),
-        ]),
-        network: None,
-        network_environment_id: None,
-        sandbox_override: SandboxOverride::NoOverride,
-        permission_profile: permission_profile.clone(),
-        arg0: None,
-    };
-    let mut request = ExecRequest::from_sandbox_exec_request(
-        launch,
-        ExecOptions {
-            expiration: crate::exec::ExecExpiration::DefaultTimeout,
-            capture_policy: crate::exec::ExecCapturePolicy::ShellTool,
-        },
-    );
-    request.exec_server_env_config = Some(ExecServerEnvConfig {
-        policy: codex_exec_server::ExecEnvPolicy {
-            inherit: codex_protocol::config_types::ShellEnvironmentPolicyInherit::Core,
-            ignore_default_excludes: false,
-            exclude: Vec::new(),
-            r#set: HashMap::new(),
-            include_only: Vec::new(),
-        },
-        local_policy_env: HashMap::from([
-            ("HOME".to_string(), "/client-home".to_string()),
-            ("PATH".to_string(), "/client-path".to_string()),
-            (
-                "HTTP_PROXY".to_string(),
-                "http://127.0.0.1:43123".to_string(),
-            ),
-            ("CODEX_NETWORK_PROXY_ACTIVE".to_string(), "1".to_string()),
-            (
-                "SSL_CERT_FILE".to_string(),
-                "/client/custom-ca.pem".to_string(),
-            ),
-        ]),
-    });
-    request.exec_server_enforce_managed_network = true;
-    request.exec_server_managed_network = Some(managed_network.clone());
-    let proxy_settings_mode =
-        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve;
-    let params_for_request = |request: &ExecRequest| {
-        exec_server_params_for_request(
-            /*process_id*/ 123,
-            request,
-            /*tool_ctx*/ None,
-            proxy_settings_mode,
-            /*tty*/ true,
-        )
-    };
-    let params = params_for_request(&request);
-
-    assert_regex_match(
-        r"^123-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
-        params.process_id.as_str(),
-    );
-    assert_ne!(params.process_id, params_for_request(&request).process_id);
-    assert_eq!(params.metadata, None);
-    assert!(params.enforce_managed_network);
-    assert_eq!(
-        params.managed_network,
-        Some(ManagedNetworkSandboxContext {
-            transparent_tcp: false,
-            ..managed_network
-        })
-    );
-    assert!(params.env_policy.is_some());
-    assert_eq!(
-        params.env,
-        HashMap::from([
-            ("PATH".to_string(), "/sandbox-path".to_string()),
-            ("CODEX_THREAD_ID".to_string(), "thread-1".to_string()),
-            (
-                "HTTP_PROXY".to_string(),
-                "http://127.0.0.1:43123".to_string(),
-            ),
-            ("CODEX_NETWORK_PROXY_ACTIVE".to_string(), "1".to_string(),),
-        ])
-    );
-    request.exec_server_shell_snapshot = Some(codex_exec_server::ShellSnapshotRequest {
-        scope_id: "attachment-1".to_string(),
-        shell: codex_exec_server::ShellInfo {
-            name: "bash".to_string(),
-            path: "/bin/bash".to_string(),
-        },
-    });
-    let mut snapshot_env = params.env;
-    snapshot_env.remove("PATH");
-    assert_eq!(params_for_request(&request).env, snapshot_env);
-    request.exec_server_sandbox = Some(
-        codex_exec_server::FileSystemSandboxContext::from_permission_profile(
-            permission_profile,
-            request.sandbox_policy_cwd().clone(),
-        ),
-    );
-    let first = params_for_request(&request);
-    let second = params_for_request(&request);
-    assert_eq!(first.cwd, command_cwd);
-    assert_eq!(
-        first.sandbox.as_ref().map(|sandbox| &sandbox.cwd),
-        Some(&policy_cwd)
-    );
-    assert_eq!(first.requests_transparent_tcp(), cfg!(target_os = "linux"));
-    assert_eq!(
-        first
-            .sandbox
-            .as_ref()
-            .and_then(|sandbox| sandbox.windows_sandbox_proxy_settings_mode),
-        Some(codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve)
-    );
-    assert!(first.process_id.as_str().starts_with("123-"));
-    assert!(second.process_id.as_str().starts_with("123-"));
-    assert_ne!(first.process_id, second.process_id);
-
-    request.exec_server_shell_snapshot = None;
-    request.exec_server_managed_network = None;
-    request.exec_server_network_proxy = Some(RemoteNetworkProxyLaunchConfig::new(
-        RemoteNetworkProxyConfig::from_effective_config(&NetworkProxyConfig {
-            enabled: true,
-            transparent_tcp: true,
-            ..Default::default()
-        })
-        .unwrap(),
-    ));
-    assert!(params_for_request(&request).requests_transparent_tcp());
-    request.exec_server_sandbox = None;
-    let proxy = params_for_request(&request).network_proxy.unwrap().proxy;
-    assert!(proxy.enabled);
-    assert!(!proxy.transparent_tcp);
-}
-
 #[cfg(windows)]
 #[test]
 fn initial_exec_yield_time_uses_windows_floor() {
@@ -443,16 +285,6 @@ async fn output_collection_preserves_omissions_from_drained_buffer() {
 }
 
 #[tokio::test]
-async fn network_denial_fallback_message_names_sandbox_network_proxy() {
-    let message = network_denial_message_for_session(/*session*/ None, /*deferred*/ None).await;
-
-    assert_eq!(
-        message,
-        "Network access was denied by the Codex sandbox network proxy."
-    );
-}
-
-#[tokio::test]
 async fn output_collection_drains_final_chunk_arriving_before_exit_and_closure() {
     let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::<64>::default()));
     let output_notify = Arc::new(Notify::new());
@@ -506,12 +338,11 @@ async fn failed_initial_end_for_unstored_process_uses_fallback_output() {
         .expect("primary environment");
     let prepared = ParsedExecCommand::parse(r#"{"cmd":"echo before"}"#, &session, environment)
         .expect("parse command")
-        .prepare(ExecCommandLifetime::Interactive)
+        .prepare(&context.step_context, ExecCommandLifetime::Interactive)
         .expect("prepare command");
     let request = ExecCommandRequest {
         prepared,
         process_id: 123,
-        network: None,
     };
 
     let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::default()));
@@ -681,7 +512,6 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
                     /*additional_permissions*/ None,
                     /*internal_permissions*/ None,
                 ),
-                network_approval: None,
                 session: std::sync::Weak::new(),
                 last_used: if is_exited {
                     now - Duration::from_secs(1)

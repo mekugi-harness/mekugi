@@ -439,7 +439,7 @@ fn direct_budget_keeps_an_omission_marker_when_it_fits() {
 #[tokio::test]
 async fn direct_pending_limit_releases_on_completion_or_dropped_future() {
     let (_, turn) = crate::session::tests::make_session_and_context().await;
-    let step = StepContext::for_test(Arc::new(turn));
+    let step = crate::session::step_context::StepContext::for_test(Arc::new(turn));
     let mut features = Features::default();
     features.enable(Feature::ExecutedToolCallMetadata);
     let recorder = ExecutedToolCalls::new(&features, &InitialHistory::New);
@@ -514,7 +514,7 @@ async fn direct_pending_limit_releases_on_completion_or_dropped_future() {
 #[tokio::test]
 async fn direct_recording_preserves_encoded_arguments_in_history() {
     let (_, turn) = crate::session::tests::make_session_and_context().await;
-    let step = StepContext::for_test(Arc::new(turn));
+    let step = crate::session::step_context::StepContext::for_test(Arc::new(turn));
     let mut features = Features::default();
     features.enable(Feature::ExecutedToolCallMetadata);
     let recorder = ExecutedToolCalls::new(&features, &InitialHistory::New);

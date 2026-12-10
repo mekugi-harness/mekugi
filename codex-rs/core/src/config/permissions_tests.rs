@@ -3,7 +3,6 @@ use codex_config::permissions_toml::FilesystemPermissionToml;
 use codex_config::permissions_toml::FilesystemPermissionsToml;
 use codex_config::permissions_toml::NetworkDomainPermissionToml;
 use codex_config::permissions_toml::NetworkDomainPermissionsToml;
-use codex_config::permissions_toml::NetworkToml;
 use codex_config::permissions_toml::NetworkUnixSocketPermissionToml;
 use codex_config::permissions_toml::NetworkUnixSocketPermissionsToml;
 use codex_config::permissions_toml::PermissionProfileToml;
@@ -61,18 +60,6 @@ fn windows_verbatim_path_prefix_does_not_count_as_glob_syntax() {
         r"\\?\D:\c\x\worktrees\2508\**\*.env",
         /*is_windows*/ true,
     ));
-}
-
-#[test]
-fn network_toml_ignores_legacy_network_list_keys() {
-    let parsed = toml::from_str::<NetworkToml>(
-        r#"
-allowed_domains = ["openai.com"]
-"#,
-    )
-    .expect("legacy network list keys should be ignored");
-
-    assert_eq!(parsed, NetworkToml::default());
 }
 
 #[test]
@@ -286,16 +273,6 @@ extends = "alpha"
 }
 
 #[test]
-fn profile_network_proxy_config_keeps_proxy_disabled_for_bare_network_access() {
-    let config = network_proxy_config_from_profile_network(Some(&NetworkToml {
-        enabled: Some(true),
-        ..Default::default()
-    }));
-
-    assert!(!config.enabled);
-}
-
-#[test]
 fn compile_permission_profile_resolves_enabled_workspace_roots() -> std::io::Result<()> {
     let cwd = TempDir::new()?;
     let compiled = compile_permission_profile(
@@ -313,7 +290,6 @@ fn compile_permission_profile_resolves_enabled_workspace_roots() -> std::io::Res
                         ]),
                     }),
                     filesystem: None,
-                    network: None,
                 },
             )]),
         }),
@@ -519,7 +495,6 @@ fn read_write_trailing_glob_suffix_compiles_as_subpath() -> std::io::Result<()> 
                             )])),
                         )]),
                     }),
-                    network: None,
                 },
             )]),
         }),

@@ -683,16 +683,11 @@ mod tests {
 
     use crate::error_code::INVALID_REQUEST_ERROR_CODE;
     use codex_core::exec::ExecCapturePolicy;
+    use codex_core::exec::ExecParams;
+    use codex_core::sandboxing::SandboxPermissions;
     use codex_protocol::config_types::WindowsSandboxLevel;
     use codex_protocol::models::PermissionProfile;
-    use codex_sandboxing::SandboxCommand;
-    use codex_sandboxing::SandboxExecutables;
-    use codex_sandboxing::SandboxManager;
-    use codex_sandboxing::SandboxNetwork;
-    use codex_sandboxing::SandboxSelection;
-    use codex_sandboxing::SandboxTransformRequest;
     use codex_utils_absolute_path::AbsolutePathBuf;
-    use codex_utils_path_uri::PathUri;
     use pretty_assertions::assert_eq;
     #[cfg(not(target_os = "windows"))]
     use tokio::time::Duration;
@@ -708,126 +703,28 @@ mod tests {
     use crate::outgoing_message::OutgoingMessage;
 
     async fn prepared_exec_request(
-        sandbox: SandboxType,
         program: &str,
         args: &[&str],
         expiration: ExecExpiration,
     ) -> PreparedLocalExecRequest {
-        let cwd = PathUri::from(AbsolutePathBuf::current_dir().expect("current dir"));
-        let roots = std::slice::from_ref(&cwd);
-        let wrapped = SandboxManager::new()
-            .transform(SandboxTransformRequest {
-                command: SandboxCommand {
-                    program: program.into(),
-                    args: args.iter().copied().map(str::to_owned).collect(),
-                    cwd: cwd.clone(),
-                    env: HashMap::new(),
-                    additional_permissions: None,
-                },
-                permissions: &PermissionProfile::read_only(),
-                workspace_roots: Some(roots),
-                selection: SandboxSelection::Explicit(sandbox),
-                network: SandboxNetwork::default(),
-                sandbox_policy_cwd: &cwd,
-                executables: SandboxExecutables::Launcher(None),
-                use_legacy_landlock: false,
-                windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
-            })
-            .expect("wrap command");
-        PreparedLocalExecRequest::from_wrapped(
-            wrapped,
+        let cwd = AbsolutePathBuf::current_dir().expect("current dir");
+        let mut command = Vec::with_capacity(args.len() + 1);
+        command.push(program.to_owned());
+        command.extend(args.iter().copied().map(str::to_owned));
+        let exec_params = ExecParams {
+            command,
+            cwd: cwd.clone(),
             expiration,
-            ExecCapturePolicy::ShellTool,
-            roots,
-        )
-        .await
-        .expect("prepare local command")
-    }
-
-    #[tokio::test]
-    async fn windows_sandbox_streaming_exec_is_rejected() {
-        let (tx, _rx) = mpsc::channel(1);
-        let manager = CommandExecManager::default();
-        let err = manager
-            .start(StartCommandExecParams {
-                outgoing: Arc::new(OutgoingMessageSender::new(tx)),
-                request_id: ConnectionRequestId {
-                    connection_id: ConnectionId(1),
-                    request_id: codex_app_server_protocol::RequestId::Integer(42),
-                },
-                process_id: Some("proc-42".to_string()),
-                exec_request: prepared_exec_request(
-                    SandboxType::WindowsRestrictedToken,
-                    "cmd",
-                    &[],
-                    ExecExpiration::DefaultTimeout,
-                )
-                .await,
-                tty: false,
-                stream_stdin: false,
-                stream_stdout_stderr: true,
-                output_bytes_cap: None,
-                size: None,
-            })
-            .await
-            .expect_err("streaming windows sandbox exec should be rejected");
-
-        assert_eq!(err.code, INVALID_REQUEST_ERROR_CODE);
-        assert_eq!(
-            err.message,
-            "streaming command/exec is not supported with windows sandbox"
-        );
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    #[tokio::test]
-    async fn windows_sandbox_non_streaming_exec_uses_execution_path() {
-        let (tx, mut rx) = mpsc::channel(1);
-        let manager = CommandExecManager::default();
-        let request_id = ConnectionRequestId {
-            connection_id: ConnectionId(7),
-            request_id: codex_app_server_protocol::RequestId::Integer(99),
+            capture_policy: ExecCapturePolicy::ShellTool,
+            env: HashMap::new(),
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            windows_sandbox_level: WindowsSandboxLevel::Disabled,
+            justification: None,
+            arg0: None,
         };
-
-        manager
-            .start(StartCommandExecParams {
-                outgoing: Arc::new(OutgoingMessageSender::new(tx)),
-                request_id: request_id.clone(),
-                process_id: Some("proc-99".to_string()),
-                exec_request: prepared_exec_request(
-                    SandboxType::WindowsRestrictedToken,
-                    "cmd",
-                    &[],
-                    ExecExpiration::DefaultTimeout,
-                )
-                .await,
-                tty: false,
-                stream_stdin: false,
-                stream_stdout_stderr: false,
-                output_bytes_cap: Some(DEFAULT_OUTPUT_BYTES_CAP),
-                size: None,
-            })
+        codex_core::exec::build_exec_request(exec_params, &PermissionProfile::read_only(), &cwd)
             .await
-            .expect("non-streaming windows sandbox exec should start");
-
-        let envelope = timeout(Duration::from_secs(1), rx.recv())
-            .await
-            .expect("timed out waiting for outgoing message")
-            .expect("channel closed before outgoing message");
-        let OutgoingEnvelope::ToConnection {
-            connection_id,
-            message,
-            ..
-        } = envelope
-        else {
-            panic!("expected connection-scoped outgoing message");
-        };
-        assert_eq!(connection_id, request_id.connection_id);
-        let OutgoingMessage::Error(error) = message else {
-            panic!("expected execution failure to be reported as an error");
-        };
-        assert_eq!(error.id, request_id.request_id);
-        assert!(error.error.message.starts_with("exec failed:"));
+            .expect("prepare local command")
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -846,7 +743,6 @@ mod tests {
                 request_id: request_id.clone(),
                 process_id: Some("proc-100".to_string()),
                 exec_request: prepared_exec_request(
-                    SandboxType::None,
                     "sh",
                     &["-lc", "sleep 30"],
                     ExecExpiration::Cancellation(CancellationToken::new()),
@@ -924,7 +820,6 @@ mod tests {
                 request_id: request_id.clone(),
                 process_id: Some("proc-101".to_string()),
                 exec_request: prepared_exec_request(
-                    SandboxType::None,
                     "sh",
                     &["-lc", "sleep 30"],
                     ExecExpiration::TimeoutOrCancellation {
@@ -967,76 +862,6 @@ mod tests {
             panic!("expected command/exec response");
         };
         assert_ne!(response.exit_code, EXEC_TIMEOUT_EXIT_CODE);
-    }
-
-    #[tokio::test]
-    async fn windows_sandbox_process_ids_reject_write_requests() {
-        let manager = CommandExecManager::default();
-        let request_id = ConnectionRequestId {
-            connection_id: ConnectionId(11),
-            request_id: codex_app_server_protocol::RequestId::Integer(1),
-        };
-        let process_id = ConnectionProcessId {
-            connection_id: request_id.connection_id,
-            process_id: InternalProcessId::Client("proc-11".to_string()),
-        };
-        manager
-            .sessions
-            .lock()
-            .await
-            .insert(process_id, CommandExecSession::UnsupportedWindowsSandbox);
-
-        let err = manager
-            .write(
-                request_id,
-                CommandExecWriteParams {
-                    process_id: "proc-11".to_string(),
-                    delta_base64: Some(STANDARD.encode("hello")),
-                    close_stdin: false,
-                },
-            )
-            .await
-            .expect_err("windows sandbox process ids should reject command/exec/write");
-
-        assert_eq!(err.code, INVALID_REQUEST_ERROR_CODE);
-        assert_eq!(
-            err.message,
-            "command/exec/write, command/exec/terminate, and command/exec/resize are not supported for windows sandbox processes"
-        );
-    }
-
-    #[tokio::test]
-    async fn windows_sandbox_process_ids_reject_terminate_requests() {
-        let manager = CommandExecManager::default();
-        let request_id = ConnectionRequestId {
-            connection_id: ConnectionId(12),
-            request_id: codex_app_server_protocol::RequestId::Integer(2),
-        };
-        let process_id = ConnectionProcessId {
-            connection_id: request_id.connection_id,
-            process_id: InternalProcessId::Client("proc-12".to_string()),
-        };
-        manager
-            .sessions
-            .lock()
-            .await
-            .insert(process_id, CommandExecSession::UnsupportedWindowsSandbox);
-
-        let err = manager
-            .terminate(
-                request_id,
-                CommandExecTerminateParams {
-                    process_id: "proc-12".to_string(),
-                },
-            )
-            .await
-            .expect_err("windows sandbox process ids should reject command/exec/terminate");
-
-        assert_eq!(err.code, INVALID_REQUEST_ERROR_CODE);
-        assert_eq!(
-            err.message,
-            "command/exec/write, command/exec/terminate, and command/exec/resize are not supported for windows sandbox processes"
-        );
     }
 
     #[tokio::test]

@@ -62,7 +62,6 @@ async fn stdio_listen_transport_serves_initialize() {
         server_reader,
         server_writer,
         test_runtime_paths(),
-        crate::ExecServerTelemetry::default(),
         codex_http_client::HttpClientFactory::new(
             codex_http_client::OutboundProxyPolicy::ReqwestDefault,
         ),
@@ -164,9 +163,6 @@ async fn write_jsonrpc_line(writer: &mut tokio::io::DuplexStream, message: &JSON
 }
 
 fn test_runtime_paths() -> ExecServerRuntimeOptions {
-    ExecServerRuntimeOptions::new(
-        std::env::current_exe().expect("current exe"),
-        /*codex_linux_sandbox_exe*/ None,
-    )
-    .expect("runtime paths")
+    ExecServerRuntimeOptions::new(std::env::current_exe().expect("current exe"))
+        .expect("runtime paths")
 }

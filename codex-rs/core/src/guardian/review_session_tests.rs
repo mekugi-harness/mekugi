@@ -40,7 +40,6 @@ async fn run_review_preserves_evidence_during_parent_compaction() {
     params.spawn_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(turn.config.as_ref())
             .expect("reviewer config"),
-        /*live_network_config*/ None,
         &params.review_model.model,
         params.review_model.reasoning_effort.clone(),
         params.parent_context.reasoning_summary,
@@ -268,7 +267,6 @@ async fn test_review_params() -> GuardianReviewSessionParams {
     let spawn_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(turn.config.as_ref())
             .expect("reviewer config"),
-        /*live_network_config*/ None,
         model.as_str(),
         reasoning_effort.clone(),
         reasoning_summary,
@@ -384,7 +382,6 @@ async fn guardian_review_session_config_change_invalidates_cached_session() {
     let parent_config = crate::config::test_config().await;
     let cached_spawn_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummaryConfig::default(),
@@ -406,7 +403,6 @@ async fn guardian_review_session_config_change_invalidates_cached_session() {
     let next_spawn_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(&changed_parent_config)
             .expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummaryConfig::default(),
@@ -539,7 +535,6 @@ async fn guardian_review_session_compact_scope_change_invalidates_cached_session
     let parent_config = crate::config::test_config().await;
     let cached_spawn_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummaryConfig::default(),
@@ -561,7 +556,6 @@ async fn guardian_review_session_compact_scope_change_invalidates_cached_session
     let next_spawn_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(&changed_parent_config)
             .expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummaryConfig::default(),
@@ -642,7 +636,6 @@ async fn guardian_review_session_config_resolves_policy_and_template(
 
     let guardian_config = build_guardian_review_session_config(
         crate::guardian::test_host::build_reviewer_config(&parent_config).expect("reviewer config"),
-        /*live_network_config*/ None,
         "active-model",
         /*reasoning_effort*/ None,
         ReasoningSummaryConfig::default(),

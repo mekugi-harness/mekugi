@@ -672,7 +672,6 @@ async fn exec_command_uses_installed_environment_shell_policy_with_explicit_over
                 use_legacy_landlock: harness.test().config.features.use_legacy_landlock(),
                 exec_policy: None,
                 mcp_policy: None,
-                network_policy: None,
                 selected_capability_roots: Vec::new(),
             },
         )
@@ -1459,11 +1458,6 @@ allow_local_binding = true
             config.set_windows_sandbox_enabled(/*value*/ true);
         });
     let test = builder.build_with_auto_env(server).await?;
-    assert!(
-        test.config.permissions.network.is_some(),
-        "expected managed network proxy config to be present"
-    );
-
     Ok((test, permission_profile))
 }
 

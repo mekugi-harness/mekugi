@@ -240,12 +240,6 @@ async fn child_turn_start_preserves_root_attribution() -> Result<()> {
     let test = test_codex()
         .with_model("gpt-5.6-sol")
         .with_config(|config| {
-            config.otel.log_agent_responses = true;
-            config.otel.exporter = codex_config::types::OtelExporterKind::OtlpGrpc {
-                endpoint: "http://127.0.0.1:1".into(),
-                headers: Default::default(),
-                tls: None,
-            };
             config.features.enable(Feature::Collab).unwrap();
             config.features.enable(Feature::MultiAgentV2).unwrap();
         })
@@ -480,7 +474,6 @@ async fn v2_residency_reload_preserves_inherited_environment_and_tools(
             use_legacy_landlock: test.config.features.use_legacy_landlock(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         });
     }

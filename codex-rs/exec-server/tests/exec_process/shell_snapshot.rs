@@ -73,9 +73,6 @@ async fn shell_snapshot_preserves_successful_startup_output_and_services(
                 pipe_stdin: false,
                 arg0: Some("codex-linux-sandbox".to_string()),
                 sandbox: None,
-                enforce_managed_network: false,
-                managed_network: None,
-                network_proxy: None,
             })
             .await?;
         assert_eq!(
@@ -107,20 +104,11 @@ async fn shell_snapshot_concurrent_replays_keep_independent_readers(
 ) -> Result<()> {
     let deny_fd_path = sandbox_mode == SnapshotSandbox::DenyFdPath;
     let use_sandbox = sandbox_mode != SnapshotSandbox::None;
-    if use_sandbox
-        && let Some(warning) = codex_sandboxing::system_bwrap_warning(
-            &PermissionProfile::read_only(),
-            &std::env::current_dir()?,
-        )
-    {
-        eprintln!("skipping sandbox test: {warning}");
-        return Ok(());
-    }
     let context = if sandbox_mode == SnapshotSandbox::WorkspaceWrite {
-        let (exe, linux_sandbox) = current_test_binary_helper_paths()?;
+        let exe = current_test_binary_helper_paths()?;
         let environment = Environment::create(
             /*exec_server_url*/ None,
-            codex_exec_server::ExecServerRuntimeOptions::new(exe, linux_sandbox)?,
+            codex_exec_server::ExecServerRuntimeOptions::new(exe)?,
             codex_http_client::HttpClientFactory::new(
                 codex_http_client::OutboundProxyPolicy::ReqwestDefault,
             ),
@@ -239,9 +227,6 @@ async fn shell_snapshot_concurrent_replays_keep_independent_readers(
                     pipe_stdin: true,
                     arg0: None,
                     sandbox,
-                    enforce_managed_network: false,
-                    managed_network: None,
-                    network_proxy: None,
                 })
                 .await?;
             started

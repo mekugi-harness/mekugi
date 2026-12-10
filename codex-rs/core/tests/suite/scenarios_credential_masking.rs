@@ -30,12 +30,6 @@ async fn remote_credential_masking_request_history(
     let expect_masking = !use_login_shell && executor_startup_env.is_none();
     let use_zsh_snapshot = shell.name() == "zsh" && expect_masking;
     let home = Arc::new(TempDir::new()?);
-    if let Some(warning) =
-        codex_sandboxing::system_bwrap_warning(&PermissionProfile::workspace_write(), home.path())
-    {
-        eprintln!("skipping sandbox test: {warning}");
-        return Ok(());
-    }
     let (credential_env, credential, prefix) = if configured_provider {
         ("VENDOR_TOKEN", "vendor_abcdefgh", "vendor_")
     } else {

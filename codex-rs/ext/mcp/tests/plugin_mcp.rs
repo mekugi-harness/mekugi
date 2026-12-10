@@ -837,7 +837,6 @@ async fn run_cloud_plugin_projection_scenarios() -> anyhow::Result<()> {
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: None,
                         mcp_policy: None,
-                        network_policy: None,
                         selected_capability_roots: vec![SelectedCapabilityRoot {
                             id: "notes@marketplace".into(),
                             location: CapabilityRootLocation::Environment {

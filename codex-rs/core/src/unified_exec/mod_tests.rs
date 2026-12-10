@@ -108,7 +108,6 @@ async fn exec_command_with_tty(
                 &request,
                 /*tool_ctx*/ None,
                 codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
-                /*network_policy_decider*/ None,
                 tty,
                 turn.initial_environments
                     .primary()
@@ -146,7 +145,6 @@ async fn exec_command_with_tty(
                 /*additional_permissions*/ None,
                 /*internal_permissions*/ None,
             ),
-            network_approval: None,
             session: Arc::downgrade(session),
             last_used: started_at,
         };
@@ -700,7 +698,6 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
                 /*additional_permissions*/ None,
                 /*internal_permissions*/ None,
             ),
-            network_approval: None,
             session: Arc::downgrade(&session),
             last_used: Instant::now(),
         },
@@ -793,7 +790,6 @@ async fn terminating_during_stdin_poll_returns_exited_response(
                 /*additional_permissions*/ None,
                 /*internal_permissions*/ None,
             ),
-            network_approval: None,
             session: Arc::downgrade(&session),
             last_used,
         },
@@ -896,8 +892,6 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
                 expiration: request.expiration,
                 capture_policy: request.capture_policy,
                 env: shell_env(),
-                network: None,
-                network_environment_id: None,
                 sandbox_permissions: SandboxPermissions::UseDefault,
                 windows_sandbox_level: turn.windows_sandbox_level,
                 justification: None,
@@ -919,7 +913,6 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
             &request,
             /*tool_ctx*/ None,
             codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
-            /*network_policy_decider*/ None,
             tty,
             &environment,
         )
@@ -961,7 +954,6 @@ async fn unified_exec_uses_remote_exec_server_when_configured() -> anyhow::Resul
             &request,
             /*tool_ctx*/ None,
             codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
-            /*network_policy_decider*/ None,
             /*tty*/ true,
             remote_test_env.environment(),
         )

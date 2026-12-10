@@ -2400,14 +2400,6 @@ async fn shell_startup_credentials_are_brokered(
     allow_login_shell: bool,
     login: bool,
 ) -> Result<()> {
-    use codex_otel::MetricsClient;
-    use codex_otel::MetricsConfig;
-    use opentelemetry_sdk::metrics::data::AggregatedMetrics;
-    use opentelemetry_sdk::metrics::data::HistogramDataPoint;
-    use opentelemetry_sdk::metrics::data::MetricData;
-    use opentelemetry_sdk::metrics::data::SumDataPoint;
-    use std::collections::BTreeMap;
-
     skip_if_no_network!(Ok(()));
 
     const GH_HOST: &str = "github.example.com";
@@ -2558,21 +2550,6 @@ ZDOTDIR = "{}"
     });
     let server = start_mock_server().await;
     let mut test = builder.build(&server).await?;
-    let metrics = if login {
-        // Keep the collector local to this thread so parallel tests cannot affect counts.
-        let metrics = MetricsClient::new(
-            MetricsConfig::in_memory("test", "test", "1", Default::default()).with_runtime_reader(),
-        )?;
-        let mut options = test.start_thread_options().await;
-        options.thread_extension_init.insert(metrics.clone());
-        let thread = test.thread_manager.start_thread(options).await?;
-        test.codex.shutdown_and_wait().await?;
-        test.codex = thread.thread;
-        test.session_configured = thread.session_configured;
-        Some(metrics)
-    } else {
-        None
-    };
     let snapshot_dir = test.home.path().join("shell_snapshots");
     let workdir = if allow_login_shell && !login {
         test.cwd.path().to_path_buf()
@@ -2666,44 +2643,6 @@ ZDOTDIR = "{}"
     let output = responses.requests()[1].function_call_output(call_id);
     let result = parse_result(&output);
     assert_eq!(result.exit_code, Some(0), "command failed: {result:?}");
-    if let Some(metrics) = metrics {
-        let snapshot = metrics.snapshot()?;
-        let mut counts = BTreeMap::new();
-        for metric in snapshot
-            .scope_metrics()
-            .flat_map(opentelemetry_sdk::metrics::data::ScopeMetrics::metrics)
-        {
-            let count = match (metric.name(), metric.data()) {
-                ("codex.shell_snapshot.command", AggregatedMetrics::U64(MetricData::Sum(sum))) => {
-                    for point in sum.data_points() {
-                        let tags = point
-                            .attributes()
-                            .map(|tag| (tag.key.as_str(), tag.value.to_string()))
-                            .collect::<BTreeMap<_, _>>();
-                        assert_eq!(
-                            ["version", "state", "outcome"]
-                                .map(|key| tags.get(key).map(String::as_str)),
-                            [Some("v1"), Some("protected"), Some("used")],
-                        );
-                    }
-                    sum.data_points().map(SumDataPoint::value).sum::<u64>()
-                }
-                (
-                    "codex.shell_snapshot.wait_ms",
-                    AggregatedMetrics::F64(MetricData::Histogram(histogram)),
-                ) => histogram.data_points().map(HistogramDataPoint::count).sum(),
-                _ => continue,
-            };
-            counts.insert(metric.name(), count);
-        }
-        assert_eq!(
-            counts,
-            BTreeMap::from([
-                ("codex.shell_snapshot.command", 1),
-                ("codex.shell_snapshot.wait_ms", 1),
-            ]),
-        );
-    }
     assert!(!result.stdout.contains(REAL_GITHUB_TOKEN));
     assert!(!result.stdout.contains(REAL_CUSTOM_TOKEN));
     let values = result.stdout.lines().collect::<Vec<_>>();
@@ -2922,10 +2861,6 @@ GH_TOKEN = "{REAL_GITHUB_TOKEN}"
         });
     let test = builder.build(&server).await?;
     if mode.starts_with("flat_yolo") {
-        assert!(
-            test.config.permissions.network.is_some(),
-            "managed requirements retain the configured proxy in YOLO mode"
-        );
         assert_eq!(
             test.config
                 .startup_warnings
@@ -3776,10 +3711,6 @@ allow_local_binding = true
         test.config.managed_network_requirements_enabled(),
         "expected managed network requirements to be enabled"
     );
-    assert!(
-        test.config.permissions.network.is_some(),
-        "expected managed network proxy config to be present"
-    );
     test.session_configured
         .network_proxy
         .as_ref()
@@ -4059,10 +3990,6 @@ allow_local_binding = true
         test.config.managed_network_requirements_enabled(),
         "expected managed network requirements to be enabled"
     );
-    assert!(
-        test.config.permissions.network.is_some(),
-        "expected managed network proxy config to be present"
-    );
     test.session_configured
         .network_proxy
         .as_ref()
@@ -4258,10 +4185,6 @@ allow_local_binding = true
     assert!(
         !test.config.managed_network_requirements_enabled(),
         "expected managed network requirements to stay inactive in danger-full-access"
-    );
-    assert!(
-        test.config.permissions.network.is_some(),
-        "expected managed network proxy config to be present"
     );
     assert!(
         test.session_configured.network_proxy.is_none(),

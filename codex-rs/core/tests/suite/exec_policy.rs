@@ -887,7 +887,6 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
                 use_legacy_landlock: test.config.features.use_legacy_landlock(),
                 exec_policy: Some(RequirementsExecPolicy::new(invalid_policy)),
                 mcp_policy: None,
-                network_policy: None,
                 selected_capability_roots: Vec::new(),
             },
         )
@@ -915,7 +914,6 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
                 use_legacy_landlock: test.config.features.use_legacy_landlock(),
                 exec_policy: Some(RequirementsExecPolicy::new(environment_policy)),
                 mcp_policy: None,
-                network_policy: None,
                 selected_capability_roots: Vec::new(),
             },
         )
@@ -1024,7 +1022,6 @@ async fn environment_command_policy_changes_invalidate_session_approvals() -> Re
                         use_legacy_landlock: test.config.features.use_legacy_landlock(),
                         exec_policy: Some(RequirementsExecPolicy::new(policy)),
                         mcp_policy: None,
-                        network_policy: None,
                         selected_capability_roots: Vec::new(),
                     },
                 )

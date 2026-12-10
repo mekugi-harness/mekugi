@@ -1,15 +1,11 @@
 #![cfg(not(target_os = "windows"))]
 
-#[path = "guardian_automation_metrics_tests.rs"]
-mod automation_metrics;
-
 use anyhow::Context;
 use anyhow::Result;
 use chrono::DateTime;
 use chrono::Local;
 use chrono::Utc;
 use codex_config::types::McpServerConfig;
-use codex_config::types::OtelExporterKind;
 use codex_core::SleepFuture;
 use codex_core::TimeProvider;
 use codex_core::TurnInputRequest;
@@ -30,8 +26,6 @@ use codex_login::AuthHeaders;
 use codex_login::CodexAuth;
 use codex_models_manager::ModelOrigin;
 use codex_models_manager::manager::RefreshStrategy;
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
 use codex_protocol::ThreadId;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::WindowsSandboxLevel;
@@ -101,7 +95,6 @@ use wiremock::matchers::method;
 use wiremock::matchers::path;
 use wiremock::matchers::path_regex;
 
-use super::guardian_mcp_elicitation::guardian_blocking_samples;
 fn guardian_parent_catalog() -> codex_protocol::openai_models::ModelsResponse {
     let template = codex_models_manager::bundled_models_response()
         .expect("bundled model catalog")
@@ -2164,7 +2157,6 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
         use_legacy_landlock: test.config.features.use_legacy_landlock(),
         exec_policy: None,
         mcp_policy: None,
-        network_policy: None,
         selected_capability_roots: Vec::new(),
     };
     parent_environments
@@ -2569,13 +2561,6 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
             });
         })
         .with_config(move |config| {
-            config.otel.log_user_prompt = true;
-            config.otel.log_guardian_assessments = log_assessments;
-            config.otel.exporter = OtelExporterKind::OtlpGrpc {
-                endpoint: "http://127.0.0.1:1".to_string(),
-                headers: Default::default(),
-                tls: None,
-            };
             config.permissions.approval_policy = Constrained::allow_any(approval_policy);
             config.workspace_roots_explicit = false;
             let permission_profile = PermissionProfile::from_legacy_sandbox_policy_for_cwd(
@@ -3233,12 +3218,8 @@ async fn yielded_code_mode_denials_interrupt_the_servicing_turn() -> Result<()> 
             config.approvals_reviewer = ApprovalsReviewer::AutoReview;
         });
     let mut test = builder.build_with_auto_env(&server).await?;
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory("test", "test", "1", Default::default()).with_runtime_reader(),
-    )?;
     let mut options = test.start_thread_options().await;
     options.history_mode = Some(codex_protocol::protocol::ThreadHistoryMode::Legacy);
-    options.thread_extension_init.insert(metrics.clone());
     let thread = test.thread_manager.start_thread(options).await?;
     test.codex.shutdown_and_wait().await?;
     test.codex = thread.thread;
@@ -3386,10 +3367,6 @@ for (let index = 0; index < 6; index++) {{
         );
     }
     test.codex.shutdown_and_wait().await?;
-    let mut samples = guardian_blocking_samples(&metrics, "outcome")?;
-    assert_eq!(samples.remove("completed"), Some(0.0));
-    assert!(samples.remove("aborted").unwrap() > 0.0);
-    assert!(samples.is_empty());
     Ok(())
 }
 
@@ -3462,12 +3439,8 @@ text(await tools.exec_command({
         .with_model("gpt-5.4")
         .build_with_auto_env(&server)
         .await?;
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory("test", "test", "1", Default::default()).with_runtime_reader(),
-    )?;
     let mut options = test.start_thread_options().await;
     options.history_mode = Some(codex_protocol::protocol::ThreadHistoryMode::Legacy);
-    options.thread_extension_init.insert(metrics.clone());
     let thread = test.thread_manager.start_thread(options).await?;
     test.codex.shutdown_and_wait().await?;
     test.codex = thread.thread;
@@ -3520,10 +3493,6 @@ text(await tools.exec_command({
     })
     .await;
     test.codex.shutdown_and_wait().await?;
-    let samples = guardian_blocking_samples(&metrics, "model")?;
-    assert_eq!(samples.len(), 2);
-    assert!(samples["gpt-5.4"] > 0.0);
-    assert!(samples["gpt-5.2"] > 0.0);
     streaming.shutdown().await;
     Ok(())
 }

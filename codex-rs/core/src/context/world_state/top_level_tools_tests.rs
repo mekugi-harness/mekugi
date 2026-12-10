@@ -3,19 +3,11 @@
 use super::*;
 use crate::context::world_state::test_support::render_section_cases;
 use crate::context_manager::updates::merge_world_state_updates;
-use crate::session::extension_metrics::from_session_telemetry;
 use codex_code_mode::ExecDefinition;
 use codex_models_manager::model_info::model_info_from_slug;
-use codex_otel::MetricsClient;
-use codex_otel::MetricsConfig;
-use codex_otel::SessionTelemetry;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::SessionSource;
-use opentelemetry_sdk::metrics::InMemoryMetricExporter;
-use opentelemetry_sdk::metrics::data::AggregatedMetrics;
-use opentelemetry_sdk::metrics::data::MetricData;
-use opentelemetry_sdk::metrics::data::ScopeMetrics;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -51,32 +43,17 @@ fn snapshots_catalog_transitions() {
         "description": "Search tools.",
         "parameters": {"type": "object", "properties": {}}});
     let web = json!({"type": "web_search", "external_web_access": true});
-    let original = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        vec![search.clone()],
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let original =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![search.clone()]).unwrap();
     let mut changed = search;
     changed["parameters"]["properties"] = json!({"query": {"type": "string"}});
     let updated = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![changed, web.clone()],
-        /*metrics*/ None,
     )
     .unwrap();
-    let only_web = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        vec![web],
-        /*metrics*/ None,
-    )
-    .unwrap();
-    let empty = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        Vec::new(),
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let only_web = TopLevelToolsState::new(/*messages*/ Default::default(), vec![web]).unwrap();
+    let empty = TopLevelToolsState::new(/*messages*/ Default::default(), Vec::new()).unwrap();
 
     insta::assert_snapshot!(render_section_cases(&[
         (Absent, Known(&original)),
@@ -93,31 +70,6 @@ async fn snapshots_namespace_transitions() {
     use PreviousSectionState::Absent;
     use PreviousSectionState::Known;
 
-    let metrics = MetricsClient::new(
-        MetricsConfig::in_memory(
-            "test",
-            "tool-updates",
-            env!("CARGO_PKG_VERSION"),
-            InMemoryMetricExporter::default(),
-        )
-        .with_runtime_reader(),
-    )
-    .unwrap();
-    let telemetry = from_session_telemetry(
-        SessionTelemetry::new(
-            ThreadId::new(),
-            "test-model",
-            "test-model",
-            /*account_id*/ None,
-            /*account_email*/ None,
-            /*auth_mode*/ None,
-            "test".to_string(),
-            /*log_user_prompts*/ false,
-            "test".to_string(),
-            SessionSource::Cli,
-        )
-        .with_metrics_without_metadata_tags(metrics.clone()),
-    );
     let original = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![
@@ -131,7 +83,6 @@ async fn snapshots_namespace_transitions() {
             ),
             namespace("other", vec![declaration("lookup")]),
         ],
-        Some(Arc::clone(&telemetry)),
     )
     .unwrap();
     let mut changed = declaration("changed");
@@ -145,34 +96,25 @@ async fn snapshots_namespace_transitions() {
             ),
             namespace("other", vec![declaration("lookup")]),
         ],
-        Some(Arc::clone(&telemetry)),
     )
     .unwrap();
     let only_other = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![namespace("other", vec![declaration("lookup")])],
-        Some(Arc::clone(&telemetry)),
     )
     .unwrap();
     let only_functions = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![namespace("functions", vec![declaration("unchanged")])],
-        Some(Arc::clone(&telemetry)),
     )
     .unwrap();
-    let empty = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        Vec::new(),
-        Some(Arc::clone(&telemetry)),
-    )
-    .unwrap();
+    let empty = TopLevelToolsState::new(/*messages*/ Default::default(), Vec::new()).unwrap();
     let restored = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![namespace(
             "functions",
             vec![declaration("unchanged"), declaration("restored")],
         )],
-        Some(Arc::clone(&telemetry)),
     )
     .unwrap();
 
@@ -190,173 +132,6 @@ async fn snapshots_namespace_transitions() {
         // Restoration declares both an old member and one that has never been available.
         (Known(&empty), Known(&restored)),
     ]));
-
-    let snapshot = metrics.snapshot().unwrap();
-    let counter = snapshot
-        .scope_metrics()
-        .flat_map(ScopeMetrics::metrics)
-        .find(|metric| metric.name() == TOOL_INCREMENTAL_UPDATES_METRIC)
-        .expect("tool update counter");
-    let AggregatedMetrics::U64(MetricData::Sum(sum)) = counter.data() else {
-        panic!("tool updates must be a counter");
-    };
-    let counts = sum
-        .data_points()
-        .map(|point| {
-            let tags = point
-                .attributes()
-                .map(|attribute| (attribute.key.as_str(), attribute.value.as_str().to_string()))
-                .collect::<BTreeMap<_, _>>();
-            assert_eq!(tags.len(), 2);
-            (
-                (tags["action"].clone(), tags["tool"].clone()),
-                point.value(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    // Initial/full snapshots and unchanged catalogs contribute nothing; namespace
-    // headers do not count, and removing a whole namespace counts each member.
-    assert_eq!(
-        counts,
-        [
-            ("added", "functions.added", 1),
-            ("added", "functions.changed", 1),
-            ("added", "functions.removed", 1),
-            ("added", "functions.restored", 1),
-            ("added", "functions.unchanged", 2),
-            ("removed", "functions.added", 3),
-            ("removed", "functions.changed", 3),
-            ("removed", "functions.removed", 1),
-            ("removed", "functions.unchanged", 2),
-            ("removed", "other.lookup", 2),
-            ("schema_changed", "functions.changed", 1),
-        ]
-        .into_iter()
-        .map(|(action, tool, count)| ((action.to_string(), tool.to_string()), count))
-        .collect()
-    );
-    let histogram = snapshot
-        .scope_metrics()
-        .flat_map(ScopeMetrics::metrics)
-        .find(|metric| metric.name() == TOOL_SPEC_DESCRIPTION_BYTES_METRIC)
-        .expect("tool description byte histogram");
-    let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = histogram.data() else {
-        panic!("tool description bytes must be a histogram");
-    };
-    assert_eq!(
-        histogram
-            .data_points()
-            .map(|point| (
-                point
-                    .attributes()
-                    .map(|tag| (tag.key.as_str(), tag.value.to_string()))
-                    .collect::<Vec<_>>(),
-                point.count(),
-                point.sum(),
-            ))
-            .collect::<Vec<_>>(),
-        vec![(
-            vec![("tool", "functions.changed".to_string())],
-            1,
-            "Look up a value.".len() as f64
-        )],
-    );
-    // Granular exec entries have separate metrics; full catalogs never count as entry deltas.
-    let [exec_original, exec_updated] = [
-        [
-            ("Tool: tools.a", "Original a."),
-            ("Tool: tools.b", "Original b."),
-            ("Namespace instructions: example", "Original guidance."),
-        ],
-        [
-            ("Tool: tools.a", "Updated a: é."),
-            ("Tool: tools.c", "Added c."),
-            ("Namespace instructions: example", "Updated guidance."),
-        ],
-    ]
-    .map(|entries| {
-        TopLevelToolsState::new(
-            /*messages*/ Default::default(),
-            vec![exec_declaration("Full exec catalog.", "grammar")],
-            Some(Arc::clone(&telemetry)),
-        )
-        .unwrap()
-        .with_incremental_exec_tools(Some(Arc::new(
-            entries
-                .into_iter()
-                .map(|(key, description)| ExecDefinition {
-                    key: key.to_string(),
-                    description: description.to_string(),
-                })
-                .collect(),
-        )))
-    });
-    let initial = exec_original.render_diff(Absent).0.unwrap();
-    let (updated, updates) = exec_updated.render_diff(Known(&initial));
-    let rendered = merge_world_state_updates(updates);
-    let ResponseItem::Message { content, .. } = &rendered[0] else {
-        panic!("exec update must be a message");
-    };
-    let ContentItem::InputText { text } = &content[0] else {
-        panic!("exec update must contain text");
-    };
-    let update_bytes = text.len();
-    let hidden = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        Vec::new(),
-        Some(telemetry),
-    )
-    .unwrap()
-    .with_incremental_exec_tools(/*exec_definitions*/ None);
-    let hidden = hidden.render_diff(Known(&updated.unwrap())).0.unwrap();
-    // Returning to the original catalog sends a full declaration and withdraws c.
-    let restored = exec_original.render_diff(Known(&hidden)).0.unwrap();
-    assert!(exec_original.render_diff(Known(&restored)).1.is_empty());
-
-    let snapshot = metrics.snapshot().unwrap();
-    let counter = snapshot
-        .scope_metrics()
-        .flat_map(ScopeMetrics::metrics)
-        .find(|metric| metric.name() == EXEC_TOOL_ENTRY_UPDATES_METRIC)
-        .expect("exec entry update counter");
-    let AggregatedMetrics::U64(MetricData::Sum(sum)) = counter.data() else {
-        panic!("exec entry updates must be a counter");
-    };
-    assert_eq!(
-        sum.data_points()
-            .map(|point| {
-                let tags = point
-                    .attributes()
-                    .map(|tag| (tag.key.as_str(), tag.value.to_string()))
-                    .collect::<BTreeMap<_, _>>();
-                assert_eq!(tags.len(), 1);
-                (tags["action"].clone(), point.value())
-            })
-            .collect::<BTreeMap<_, _>>(),
-        [
-            ("added".to_string(), 1),
-            ("schema_changed".to_string(), 2),
-            ("removed".to_string(), 2),
-        ]
-        .into_iter()
-        .collect(),
-    );
-    let histogram = snapshot
-        .scope_metrics()
-        .flat_map(ScopeMetrics::metrics)
-        .find(|metric| metric.name() == EXEC_TOOL_UPDATE_BYTES_METRIC)
-        .expect("exec update byte histogram");
-    let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = histogram.data() else {
-        panic!("exec update bytes must be a histogram");
-    };
-    assert_eq!(
-        histogram
-            .data_points()
-            .map(|point| (point.attributes().count(), point.count(), point.sum()))
-            .collect::<Vec<_>>(),
-        vec![(0, 1, update_bytes as f64)],
-    );
-    metrics.shutdown().unwrap();
 }
 
 #[test]
@@ -366,12 +141,8 @@ fn initial_catalog_preserves_order_and_unchanged_catalog_emits_nothing() {
         namespace("alpha", vec![declaration("lookup")]),
         namespace("exec", vec![declaration("lookup")]),
     ];
-    let state = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        definitions.clone(),
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let state =
+        TopLevelToolsState::new(/*messages*/ Default::default(), definitions.clone()).unwrap();
     let (snapshot, updates) = state.render_diff(PreviousSectionState::Absent);
     assert_eq!(
         merge_world_state_updates(updates),
@@ -412,7 +183,6 @@ fn initial_catalog_preserves_order_and_unchanged_catalog_emits_nothing() {
             ..Default::default()
         },
         definitions,
-        /*metrics*/ None,
     )
     .unwrap();
     let (reworded_snapshot, updates) = reworded.render_diff(PreviousSectionState::Known(&snapshot));
@@ -423,22 +193,13 @@ fn initial_catalog_preserves_order_and_unchanged_catalog_emits_nothing() {
 #[test]
 fn empty_catalog_is_persisted_and_can_add_tools_again() {
     let definitions = vec![namespace("functions", vec![declaration("lookup")])];
-    let original = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        definitions.clone(),
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let original =
+        TopLevelToolsState::new(/*messages*/ Default::default(), definitions.clone()).unwrap();
     let previous = original
         .render_diff(PreviousSectionState::Absent)
         .0
         .unwrap();
-    let empty = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        Vec::new(),
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let empty = TopLevelToolsState::new(/*messages*/ Default::default(), Vec::new()).unwrap();
     let (snapshot, updates) = empty.render_diff(PreviousSectionState::Known(&previous));
     assert_eq!(
         snapshot,
@@ -479,7 +240,6 @@ fn namespace_diff_contains_only_changed_and_added_tools() {
             ),
             namespace("other", vec![declaration("changed")]),
         ],
-        /*metrics*/ None,
     )
     .unwrap();
     let snapshot = original
@@ -498,7 +258,6 @@ fn namespace_diff_contains_only_changed_and_added_tools() {
             ),
             namespace("other", vec![declaration("changed")]),
         ],
-        /*metrics*/ None,
     )
     .unwrap();
     let (snapshot, updates) = current.render_diff(PreviousSectionState::Known(&snapshot));
@@ -528,12 +287,8 @@ fn namespace_diff_contains_only_changed_and_added_tools() {
 #[test]
 fn new_namespaces_share_one_notice_before_their_declarations() {
     let original = namespace("original", vec![declaration("lookup")]);
-    let state = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        vec![original.clone()],
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let state =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![original.clone()]).unwrap();
     let previous = state.render_diff(PreviousSectionState::Absent).0.unwrap();
     let additions = vec![
         namespace("second", vec![declaration("lookup")]),
@@ -542,7 +297,6 @@ fn new_namespaces_share_one_notice_before_their_declarations() {
     let mut state = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         std::iter::once(original).chain(additions.clone()).collect(),
-        /*metrics*/ None,
     )
     .unwrap();
     let (snapshot, updates) = state.render_diff(PreviousSectionState::Known(&previous));
@@ -599,7 +353,6 @@ fn namespace_description_change_does_not_repeat_unchanged_tools(
     let original = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![namespace("functions", vec![declaration("lookup")])],
-        /*metrics*/ None,
     )
     .unwrap();
     let snapshot = original
@@ -613,7 +366,7 @@ fn namespace_description_change_does_not_repeat_unchanged_tools(
         messages.namespace_instructions_prefix = prefix.to_string();
         messages.namespace_instructions_cleared = cleared_template.to_string();
     }
-    let current = TopLevelToolsState::new(messages, vec![updated], /*metrics*/ None).unwrap();
+    let current = TopLevelToolsState::new(messages, vec![updated]).unwrap();
     let (snapshot, updates) = current.render_diff(PreviousSectionState::Known(&snapshot));
     assert_eq!(
         merge_world_state_updates(updates),
@@ -645,7 +398,6 @@ fn tool_type_change_keeps_the_callable_name_available() {
             "functions",
             vec![declaration("lookup"), declaration("removed")],
         )],
-        /*metrics*/ None,
     )
     .unwrap();
     let snapshot = original
@@ -655,12 +407,8 @@ fn tool_type_change_keeps_the_callable_name_available() {
     let custom = json!({"type": "custom", "name": "lookup", "description": "Look up a value.",
         "format": {"type": "text"}});
     let updated = namespace("functions", vec![custom]);
-    let current = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        vec![updated.clone()],
-        /*metrics*/ None,
-    )
-    .unwrap();
+    let current =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![updated.clone()]).unwrap();
     let (_, updates) = current.render_diff(PreviousSectionState::Known(&snapshot));
     assert_eq!(
         merge_world_state_updates(updates),
@@ -695,7 +443,6 @@ fn namespace_removals_emit_one_notice() {
             namespace("other", vec![declaration("lookup")]),
             json!({"type": "web_search"}),
         ],
-        /*metrics*/ None,
     )
     .unwrap();
     let snapshot = original
@@ -705,7 +452,6 @@ fn namespace_removals_emit_one_notice() {
     let current = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![namespace("functions", vec![declaration("lookup")])],
-        /*metrics*/ None,
     )
     .unwrap();
     let (_, updates) = current.render_diff(PreviousSectionState::Known(&snapshot));
@@ -728,7 +474,6 @@ fn namespace_replaced_by_builtin_keeps_the_replacement_available() {
     let original = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![namespace("web_search", vec![declaration("lookup")])],
-        /*metrics*/ None,
     )
     .unwrap();
     let snapshot = original
@@ -739,7 +484,6 @@ fn namespace_replaced_by_builtin_keeps_the_replacement_available() {
     let current = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![replacement.clone()],
-        /*metrics*/ None,
     )
     .unwrap();
     let (_, updates) = current.render_diff(PreviousSectionState::Known(&snapshot));
@@ -763,13 +507,10 @@ fn hidden_exec_is_not_reintroduced_and_returning_exec_restores_full_catalog() {
         key: "Tool: tools.a".to_string(),
         description: "### a\ndeclare const tools: { a(): Promise<string> };".to_string(),
     }]);
-    let current = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        vec![original.clone()],
-        /*metrics*/ None,
-    )
-    .unwrap()
-    .with_incremental_exec_tools(Some(Arc::clone(&exec_definitions)));
+    let current =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![original.clone()])
+            .unwrap()
+            .with_incremental_exec_tools(Some(Arc::clone(&exec_definitions)));
     let (baseline, full) = current.render_diff(PreviousSectionState::Absent);
     assert_eq!(
         merge_world_state_updates(full),
@@ -779,13 +520,9 @@ fn hidden_exec_is_not_reintroduced_and_returning_exec_restores_full_catalog() {
             tools: Arc::from(vec![original.clone()])
         },]
     );
-    let hidden = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        Vec::new(),
-        /*metrics*/ None,
-    )
-    .unwrap()
-    .with_incremental_exec_tools(Some(exec_definitions));
+    let hidden = TopLevelToolsState::new(/*messages*/ Default::default(), Vec::new())
+        .unwrap()
+        .with_incremental_exec_tools(Some(exec_definitions));
     let (empty, updates) = hidden.render_diff(PreviousSectionState::Known(&baseline.unwrap()));
     assert_eq!(
         merge_world_state_updates(updates),
@@ -822,13 +559,10 @@ fn hidden_exec_is_not_reintroduced_and_returning_exec_restores_full_catalog() {
     );
 
     // A full restore also withdraws definitions removed while exec was hidden.
-    let without_entries = TopLevelToolsState::new(
-        /*messages*/ Default::default(),
-        vec![original.clone()],
-        /*metrics*/ None,
-    )
-    .unwrap()
-    .with_incremental_exec_tools(Some(Arc::new(Vec::new())));
+    let without_entries =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![original.clone()])
+            .unwrap()
+            .with_incremental_exec_tools(Some(Arc::new(Vec::new())));
     assert_eq!(
         merge_world_state_updates(
             without_entries
@@ -865,7 +599,6 @@ fn changed_and_added_entries_share_one_update_and_removed_entries_are_withdrawn(
     let original = TopLevelToolsState::new(
         /*messages*/ Default::default(),
         vec![definition.clone()],
-        /*metrics*/ None,
     )
     .unwrap()
     .with_incremental_exec_tools(Some(Arc::new(vec![
@@ -889,7 +622,6 @@ fn changed_and_added_entries_share_one_update_and_removed_entries_are_withdrawn(
     let current = TopLevelToolsState::new(
         ResolvedModelMessages::from_model(&model).incremental_tools(),
         vec![definition],
-        /*metrics*/ None,
     )
     .unwrap()
     .with_incremental_exec_tools(Some(Arc::new(vec![

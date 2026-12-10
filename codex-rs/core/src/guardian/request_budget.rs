@@ -183,7 +183,3 @@ pub(crate) async fn prepare_prompt(
         .remove::<ExhaustedReviewBudget>();
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "request_budget_tests.rs"]
-mod tests;

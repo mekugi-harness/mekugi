@@ -292,13 +292,10 @@ mod tests {
     use crate::protocol::EnvironmentStatusKind;
     use crate::protocol::ExecParams;
     use crate::protocol::ExecResponse;
-    use crate::protocol::ExecServerNetworkPolicyDecision;
     use crate::protocol::INITIALIZE_METHOD;
     use crate::protocol::INITIALIZED_METHOD;
     use crate::protocol::InitializeParams;
     use crate::protocol::InitializeResponse;
-    use crate::protocol::NETWORK_POLICY_REQUEST_METHOD;
-    use crate::protocol::NetworkPolicyRequestResponse;
     use crate::protocol::ReadParams;
     use crate::protocol::TerminateParams;
     use crate::protocol::TerminateResponse;
@@ -318,8 +315,7 @@ mod tests {
         }
 
         // Connection-only tests do not prewarm or scan the real user home.
-        pub(crate) fn new(runtime_paths: ExecServerRuntimeOptions) -> Self {
-            let telemetry = crate::ExecServerTelemetry::default();
+        pub(crate) fn new_for_test(runtime_paths: ExecServerRuntimeOptions) -> Self {
             Self {
                 capability_manager: crate::discover_v2::capability_manager::CapabilityManager::new(
                     crate::LocalFileSystem::with_runtime_paths(runtime_paths.clone()),
@@ -327,9 +323,8 @@ mod tests {
                 capability_prewarm: Arc::new(tokio_util::task::AbortOnDropHandle::new(
                     tokio::spawn(async {}),
                 )),
-                session_registry: SessionRegistry::new(telemetry.clone()),
+                session_registry: SessionRegistry::new(),
                 runtime_paths,
-                telemetry,
                 http_client_factory: codex_http_client::HttpClientFactory::new(
                     codex_http_client::OutboundProxyPolicy::ReqwestDefault,
                 ),
@@ -340,7 +335,7 @@ mod tests {
 
     #[tokio::test]
     async fn connection_accepts_pipelined_scalar_requests() {
-        let registry = SessionRegistry::new(crate::ExecServerTelemetry::default());
+        let registry = SessionRegistry::new();
         let (mut writer, mut lines, task) = spawn_test_connection(registry, "pipelined-scalar");
 
         send_request(
@@ -377,64 +372,9 @@ mod tests {
             .expect("processor should join");
     }
 
-    /// A callback response received before EOF must survive transport shutdown.
-    #[tokio::test]
-    async fn disconnect_completes_queued_network_policy_response() {
-        let (outgoing_tx, mut outgoing_rx) = mpsc::channel(/*buffer*/ 1);
-        let requests = RpcServerRequestSender::new(outgoing_tx);
-        let pending_request = {
-            let requests = requests.clone();
-            tokio::spawn(async move {
-                requests
-                    .call_with_timeout::<_, NetworkPolicyRequestResponse>(
-                        NETWORK_POLICY_REQUEST_METHOD,
-                        &(),
-                        Duration::from_secs(1),
-                    )
-                    .await
-            })
-        };
-        let RpcServerOutboundMessage::Request(request) = outgoing_rx
-            .recv()
-            .await
-            .expect("network policy request should be queued")
-        else {
-            panic!("expected outbound network policy request");
-        };
-
-        let (incoming_tx, mut incoming_rx) = mpsc::channel(/*buffer*/ 2);
-        incoming_tx
-            .try_send(JsonRpcConnectionEvent::Message(JSONRPCMessage::Response(
-                JSONRPCResponse {
-                    id: request.id,
-                    result: serde_json::to_value(NetworkPolicyRequestResponse {
-                        decision: ExecServerNetworkPolicyDecision::Allow,
-                    })
-                    .expect("serialize network policy response"),
-                },
-            )))
-            .expect("queue network policy response");
-        incoming_tx
-            .try_send(JsonRpcConnectionEvent::Disconnected { reason: None })
-            .expect("queue transport disconnect");
-
-        complete_queued_client_responses(&requests, &mut incoming_rx);
-        requests.close();
-
-        assert_eq!(
-            pending_request
-                .await
-                .expect("network policy request should join")
-                .expect("network policy request should complete"),
-            NetworkPolicyRequestResponse {
-                decision: ExecServerNetworkPolicyDecision::Allow,
-            }
-        );
-    }
-
     #[tokio::test]
     async fn transport_disconnect_detaches_session_during_in_flight_read() {
-        let registry = SessionRegistry::new(crate::ExecServerTelemetry::default());
+        let registry = SessionRegistry::new();
         let (mut first_writer, mut first_lines, first_task) =
             spawn_test_connection(Arc::clone(&registry), "first");
 
@@ -534,20 +474,16 @@ mod tests {
             connection,
             super::ConnectionProcessor {
                 session_registry: registry,
-                ..super::ConnectionProcessor::new(test_runtime_paths())
+                ..super::ConnectionProcessor::new_for_test(test_runtime_paths())
             },
-            crate::telemetry::ConnectionTransport::Stdio,
             /*executor_registration*/ None,
         ));
         (client_writer, BufReader::new(client_reader).lines(), task)
     }
 
     fn test_runtime_paths() -> ExecServerRuntimeOptions {
-        ExecServerRuntimeOptions::new(
-            std::env::current_exe().expect("current exe"),
-            /*codex_linux_sandbox_exe*/ None,
-        )
-        .expect("runtime paths")
+        ExecServerRuntimeOptions::new(std::env::current_exe().expect("current exe"))
+            .expect("runtime paths")
     }
 
     async fn send_request<P: Serialize>(
@@ -622,9 +558,6 @@ mod tests {
             pipe_stdin: false,
             arg0: None,
             sandbox: None,
-            enforce_managed_network: false,
-            managed_network: None,
-            network_proxy: None,
         }
     }
 

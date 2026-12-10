@@ -2533,105 +2533,6 @@ mod tests {
         }
     }
 
-    #[test_case::test_case(&["otel"], Some("otel.tool_result"); "otel_parent")]
-    #[test_case::test_case(&["otel", "tool_result"], Some("otel.tool_result"); "tool_result")]
-    #[test_case::test_case(&["otel", "tool_result", "max_bytes"], Some("otel.tool_result"); "tool_result_max_bytes")]
-    #[test_case::test_case(&["otel", "headers_helper"], Some("otel.headers_helper"); "headers_helper")]
-    #[test_case::test_case(&["otel", "headers_helper_refresh_interval_ms"], Some("otel.headers_helper_refresh_interval_ms"); "headers_helper_refresh_interval_ms")]
-    #[test_case::test_case(&["otel", "log_user_prompt"], Some("otel.log_user_prompt"); "log_user_prompt")]
-    #[test_case::test_case(&["otel", "log_sse_deltas"], Some("otel.log_sse_deltas"); "log_sse_deltas")]
-    #[test_case::test_case(&["otel", "environment"], Some("otel.environment"); "environment")]
-    #[test_case::test_case(&["otel", "exporter", "otlp-http", "endpoint"], Some("otel.exporter"); "exporter_endpoint")]
-    #[test_case::test_case(&["otel", "trace_exporter"], Some("otel.trace_exporter"); "trace_exporter")]
-    #[test_case::test_case(&["otel", "metrics_exporter"], Some("otel.metrics_exporter"); "metrics_exporter")]
-    #[test_case::test_case(&["otel", "span_attributes"], Some("otel.span_attributes"); "span_attributes")]
-    #[test_case::test_case(&["otel", "span_attributes", "service.name"], Some("otel.span_attributes"); "span_attributes_service_name")]
-    #[test_case::test_case(&["otel", "span_attributes", "other"], None; "span_attributes_other")]
-    #[test_case::test_case(&["otel", "tracestate"], Some("otel.tracestate"); "tracestate")]
-    #[test_case::test_case(&["otel", "tracestate", "managed", "tenant"], Some("otel.tracestate"); "tracestate_managed_tenant")]
-    #[test_case::test_case(&["otel", "tracestate", "managed"], Some("otel.tracestate"); "tracestate_managed")]
-    #[test_case::test_case(&["otel", "tracestate", "managed", "region"], None; "tracestate_managed_region")]
-    #[test_case::test_case(&["otel", "tracestate", "other"], None; "tracestate_other")]
-    #[test_case::test_case(&["otel", "tracestate", "empty"], None; "tracestate_empty")]
-    fn otel_requirements_project_exact_values_and_lock_only_managed_map_entries(
-        segments: &[&str],
-        expected: Option<&str>,
-    ) -> Result<()> {
-        let requirements: ConfigRequirementsToml = from_str(
-            r#"
-[otel]
-tool_result = { max_bytes = 1024 }
-headers_helper = "/opt/company/otel-headers"
-headers_helper_refresh_interval_ms = 60000
-log_user_prompt = false
-environment = "managed"
-log_sse_deltas = false
-exporter = "none"
-trace_exporter = "none"
-metrics_exporter = "none"
-span_attributes = { "service.name" = "managed" }
-tracestate = { managed = { tenant = "enterprise" }, empty = {} }
-"#,
-        )?;
-        let mut configured: ConfigToml = from_str(
-            r#"
-[otel]
-tool_result = { max_bytes = 4096 }
-headers_helper = "user-headers"
-headers_helper_refresh_interval_ms = 90000
-log_user_prompt = true
-environment = "user"
-log_sse_deltas = true
-exporter = "statsig"
-trace_exporter = { otlp-grpc = { endpoint = "https://user.example" } }
-metrics_exporter = "statsig"
-span_attributes = { "service.name" = "user", other = "preserved" }
-tracestate = { managed = { tenant = "user", region = "us" }, other = { keep = "yes" } }
-"#,
-        )?;
-
-        requirements.apply_exact_to_config(&mut configured);
-        assert_eq!(
-            configured,
-            from_str::<ConfigToml>(
-                r#"
-[otel]
-tool_result = { max_bytes = 1024 }
-headers_helper = "/opt/company/otel-headers"
-headers_helper_refresh_interval_ms = 60000
-log_user_prompt = false
-environment = "managed"
-log_sse_deltas = false
-exporter = "none"
-trace_exporter = "none"
-metrics_exporter = "none"
-span_attributes = { "service.name" = "managed", other = "preserved" }
-tracestate = { managed = { tenant = "enterprise", region = "us" }, other = { keep = "yes" } }
-"#
-            )?
-        );
-        assert!(!requirements.is_empty());
-
-        let segments = segments.iter().map(ToString::to_string).collect::<Vec<_>>();
-        assert_eq!(
-            requirements.exact_requirement_for_config_path(&segments),
-            expected,
-        );
-
-        for empty in [
-            "[otel]",
-            "[otel.span_attributes]",
-            "[otel.tracestate.empty]",
-        ] {
-            let requirements: ConfigRequirementsToml = from_str(empty)?;
-            assert!(requirements.is_empty(), "{empty}");
-            let mut configured = ConfigToml::default();
-            requirements.apply_exact_to_config(&mut configured);
-            assert_eq!(configured.otel, None, "{empty}");
-        }
-        Ok(())
-    }
-
     #[test]
     fn composite_requirement_source_flattens_and_deduplicates_sources() {
         let mdm_source = RequirementSource::MdmManagedPreferences {
@@ -2687,7 +2588,6 @@ tracestate = { managed = { tenant = "enterprise", region = "us" }, other = { kee
             mcp_servers,
             plugins,
             marketplaces,
-            otel,
             apps,
             rules,
             enforce_residency,
@@ -2760,7 +2660,6 @@ tracestate = { managed = { tenant = "enterprise", region = "us" }, other = { kee
             mcp_servers: mcp_servers.map(|value| Sourced::new(value, RequirementSource::Unknown)),
             plugins: plugins.map(|value| Sourced::new(value, RequirementSource::Unknown)),
             marketplaces: marketplaces.map(|value| Sourced::new(value, RequirementSource::Unknown)),
-            otel: otel.map(|value| Box::new(Sourced::new(*value, RequirementSource::Unknown))),
             apps: apps.map(|value| Sourced::new(value, RequirementSource::Unknown)),
             rules: rules.map(|value| Sourced::new(value, RequirementSource::Unknown)),
             enforce_residency: enforce_residency
@@ -3303,10 +3202,6 @@ tracestate = { managed = { tenant = "enterprise", region = "us" }, other = { kee
             mcp_servers: None,
             plugins: None,
             marketplaces: None,
-            otel: Some(Box::new(OtelRequirementsToml {
-                environment: Some("managed".to_string()),
-                ..Default::default()
-            })),
             apps: None,
             rules: None,
             enforce_residency: Some(enforce_residency),
@@ -3400,13 +3295,6 @@ tracestate = { managed = { tenant = "enterprise", region = "us" }, other = { kee
                 mcp_servers: None,
                 plugins: None,
                 marketplaces: None,
-                otel: Some(Box::new(Sourced::new(
-                    OtelRequirementsToml {
-                        environment: Some("managed".to_string()),
-                        ..Default::default()
-                    },
-                    source.clone(),
-                ))),
                 apps: None,
                 rules: None,
                 enforce_residency: Some(Sourced::new(enforce_residency, enforce_source)),

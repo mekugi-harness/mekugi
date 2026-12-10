@@ -1524,7 +1524,6 @@ mod tests {
             shell_environment_policy: Default::default(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         }
     }
@@ -1708,7 +1707,6 @@ url = "ws://127.0.0.1:8765"
             shell_environment_policy: Default::default(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         };
         let turn_environments = ThreadEnvironments::new(
@@ -1988,7 +1986,6 @@ url = "ws://127.0.0.1:8765"
             shell_environment_policy: Default::default(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         };
         let expected_local_config = EnvironmentConfig {
@@ -2430,7 +2427,6 @@ url = "ws://127.0.0.1:8765"
             shell_environment_policy: Default::default(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         };
         let environments = ThreadEnvironments::new(
@@ -2508,7 +2504,6 @@ url = "ws://127.0.0.1:8765"
             shell_environment_policy: Default::default(),
             exec_policy: None,
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: vec![root("parent-root")],
         };
         let mut owner_selection = selection.clone();

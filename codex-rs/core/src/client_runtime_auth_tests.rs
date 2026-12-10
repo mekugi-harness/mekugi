@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::client::ClientRouting;
-use crate::client::RequestRouteTelemetry;
 use codex_client::HttpTransport;
 use codex_http_client::DestinationPolicy;
 use codex_http_client::NetworkPolicyController;
@@ -96,12 +95,6 @@ async fn selected_runtime_transport_stays_revoked(mode: RuntimeAuthMode) {
         transport.execute(request).await,
         Err(TransportError::Policy(NetworkPolicyDenied::Revoked))
     ));
-    let auth_context = AuthRequestTelemetryContext::new(
-        setup.api_auth.as_ref(),
-        /*agent_identity_telemetry*/ None,
-        PendingUnauthorizedRetry::default(),
-    )
-    .unwrap();
     let metadata = test_responses_metadata_for_client(
         &client,
         /*turn_id*/ None,
@@ -111,16 +104,12 @@ async fn selected_runtime_transport_stays_revoked(mode: RuntimeAuthMode) {
     );
     let result = client
         .connect_websocket(
-            &test_session_telemetry(),
             setup.api_provider,
             setup.api_auth,
             &setup.http_client_factory,
             &metadata,
-            auth_context,
-            RequestRouteTelemetry::for_endpoint("/responses"),
             &http::HeaderMap::new(),
             /*parent_routing_affinity*/ None,
-            /*reauth*/ false,
         )
         .await;
     assert!(matches!(

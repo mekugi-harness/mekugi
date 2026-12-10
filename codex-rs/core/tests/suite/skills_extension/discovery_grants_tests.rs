@@ -58,14 +58,8 @@ async fn executor_discovery_uses_current_environment_grants(
     };
     let mut extensions = ExtensionRegistryBuilder::new();
     if let Some(environment) = &environment {
-        #[cfg(target_os = "linux")]
-        let sandbox_exe = Some(core_test_support::find_codex_linux_sandbox_exe()?);
-        #[cfg(not(target_os = "linux"))]
-        let sandbox_exe = None;
-        let runtime_paths = codex_exec_server::ExecServerRuntimeOptions::new(
-            std::env::current_exe()?,
-            sandbox_exe,
-        )?;
+        let runtime_paths =
+            codex_exec_server::ExecServerRuntimeOptions::new(std::env::current_exe()?)?;
         codex_mcp_extension::install_plugins(
             &mut extensions,
             Arc::new(
@@ -250,9 +244,6 @@ async fn executor_discovery_uses_current_environment_grants(
                     pipe_stdin: false,
                     arg0: None,
                     sandbox: None,
-                    enforce_managed_network: false,
-                    managed_network: None,
-                    network_proxy: None,
                 })
                 .await?
                 .process;

@@ -32,16 +32,16 @@ fn secure_storage_errors_display_the_underlying_cause() -> anyhow::Result<()> {
                     compute_keyring_account(home.path(), LocalSecretsNamespace::CodexAuth)
                 }
             };
-            for operation in [Operation::Load, Operation::Save, Operation::Delete] {
+            for operation in ["load", "save", "delete"] {
                 keyring.set_error(
                     &key,
                     KeyringError::PlatformFailure(Box::new(std::io::Error::new(error_kind, cause))),
                 );
                 let error = match operation {
-                    Operation::Load => storage.load().unwrap_err(),
-                    Operation::Save => storage.save(&auth).unwrap_err(),
-                    Operation::Delete => storage.delete().unwrap_err(),
-                    Operation::Cleanup | Operation::RefreshPersist => unreachable!(),
+                    "load" => storage.load().unwrap_err(),
+                    "save" => storage.save(&auth).unwrap_err(),
+                    "delete" => storage.delete().unwrap_err(),
+                    _ => unreachable!(),
                 };
                 let message = error.to_string();
                 assert!(message.starts_with("failed to "), "{message}");

@@ -13,8 +13,6 @@ use tokio::time::timeout;
 
 use super::respond_to_terminal_queries;
 #[cfg(unix)]
-use crate::SandboxType;
-#[cfg(unix)]
 use crate::SpawnRequest;
 #[cfg(unix)]
 use crate::spawn_process;
@@ -75,11 +73,9 @@ async fn direct_terminal_queries_are_answered() -> anyhow::Result<()> {
         cwd: Path::new("."),
         env: &env,
         arg0: &None,
-        sandbox: SandboxType::None,
-        windows_sandbox: None,
         tty: true,
         stdin_open: true,
-        inherited_fds: codex_utils_pty::ChildFds::Inherited(&[]),
+        inherited_fds: crate::ChildFds::Inherited(&[]),
     })
     .await?;
     let SpawnedProcess {

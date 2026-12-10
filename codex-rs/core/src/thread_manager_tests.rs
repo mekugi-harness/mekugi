@@ -1879,7 +1879,6 @@ async fn spawn_internal_session_preserves_parent_lineage_without_forking_history
                 codex_execpolicy::Policy::empty(),
             )),
             mcp_policy: None,
-            network_policy: None,
             selected_capability_roots: Vec::new(),
         });
     let reviewer = manager

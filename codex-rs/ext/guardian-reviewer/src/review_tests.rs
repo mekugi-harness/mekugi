@@ -5,14 +5,12 @@ use crate::GuardianApprovalRequestSource;
 use crate::GuardianReviewedAction;
 use crate::ReviewMetadata;
 use codex_extension_api::ExtensionData;
-use codex_otel::SessionTelemetry;
 use codex_protocol::ThreadId;
 use codex_protocol::approvals::GuardianAssessmentAction;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::items::ModelInvocationContext;
 use codex_protocol::openai_models::GuardianScope;
 use codex_protocol::protocol::AskForApproval;
-use codex_protocol::protocol::SessionSource;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
@@ -148,18 +146,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         "truncation_policy":{"mode":"bytes","limit":10000}, "experimental_supported_tools":[]
     }))
     .unwrap();
-    let telemetry = SessionTelemetry::new(
-        thread_id,
-        "test",
-        "test",
-        /*account_id*/ None,
-        /*account_email*/ None,
-        /*auth_mode*/ None,
-        "test".into(),
-        /*log_user_prompts*/ false,
-        "test".into(),
-        SessionSource::Exec,
-    );
     let action = json!({});
     let request = ReviewRequest {
         sampling_model: "test",
@@ -185,8 +171,6 @@ async fn async_approval_revalidates_without_waiting_for_tracked_cleanup(state: A
         cancellation: CancellationToken::new(),
         timeout: Some(crate::REVIEW_TIMEOUT),
         model: &model,
-        telemetry: &telemetry,
-        log_assessments: false,
         metrics: None,
     };
     let decision = request.review(
