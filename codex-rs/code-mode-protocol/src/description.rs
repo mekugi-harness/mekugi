@@ -25,6 +25,7 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - Submit raw JavaScript, not JSON, quoted source or Markdown fences. Each call
   runs as an async module in a fresh V8 isolate without Node, network access
   or console. Unawaited promises are discarded on completion.
+- No `process` global; use `String.raw` for scripts and argv/stdin for data.
 - Call nested tools by their normalized names on `tools`, e.g.
   `await tools.exec_command(...)`. Their declarations give argument and result
   types.

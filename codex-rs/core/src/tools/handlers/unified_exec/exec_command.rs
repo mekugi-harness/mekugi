@@ -233,6 +233,9 @@ impl ExecCommandHandler {
                     ),
                 }))
             }
+            Err(UnifiedExecError::Rejected(reason)) => Err(FunctionCallError::RespondToModel(
+                truncate_middle_chars(&reason, EXEC_COMMAND_REJECTION_MAX_BYTES),
+            )),
             Err(err) => {
                 let message = format!("exec_command failed: {err:?}");
                 Err(FunctionCallError::RespondToModel(truncate_middle_chars(

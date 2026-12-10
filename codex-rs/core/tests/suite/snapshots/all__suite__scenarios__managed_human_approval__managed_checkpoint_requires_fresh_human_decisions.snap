@@ -29,7 +29,7 @@ Scenario: Managed command checkpoints override saved allow rules and automatic r
     Run the command.
 -- request 2 (turn) --
 07:function_call/exec_command:{"cmd":"echo checkpoint-ok","login":false,"yield_time_ms":10000}
-08:function_call_output:exec_command failed: CreateProcess { message: "Rejected(\\"Managed command policy requires a one-time human approval.\\")" }
+08:function_call_output:Managed command policy requires a one-time human approval.
 -- request 3 (turn) --
 09:message/assistant:
     Done.

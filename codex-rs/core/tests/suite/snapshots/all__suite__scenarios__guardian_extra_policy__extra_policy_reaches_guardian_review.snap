@@ -303,4 +303,6 @@ Settings: same as window 1
     {"author":"user","text":"I approve"}
 09:function_call/exec_command:{"cmd":"exit 0","justification":"Run a check outside the sandbox.","sandbox_permissions":"require_escalated"}
 10:function_call_output:[call c1]
-    exec_command failed: CreateProcess { message: "Rejected(\\"This action was rejected due to unacceptable r...e risk. Otherwise, stop and request user input.\\")" } [hash=7efc66669dfbbca8]
+    This action was rejected due to unacceptable risk.
+    Reason: The unsandboxed command is not authorized.
+    The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]

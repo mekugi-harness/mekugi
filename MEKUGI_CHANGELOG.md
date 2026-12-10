@@ -144,6 +144,10 @@ git diff rust-v0.173.0 HEAD
   Commentary guidance reflects Mekugi's persistent (non-collapsed) commentary
   display and avoids repeating commentary verbatim in final answers; GPT-6.2
   multi-agent role prompts match Mekugi's `fork_turns="none"` default.
+- Unified exec returns rejection reasons verbatim instead of wrapping them
+  as process-creation failures.
+- Exec guidance notes that V8 has no `process` global and recommends
+  `String.raw` for embedded scripts with data passed via argv or stdin.
 - Exec guidance directs agents to return command output through the shell
   tools instead of redirecting it to scratch logs, and to summarize it
   without copying it into replies unless requested there.

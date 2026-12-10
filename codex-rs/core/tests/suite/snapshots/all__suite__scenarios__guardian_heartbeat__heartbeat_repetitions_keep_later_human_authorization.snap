@@ -251,4 +251,6 @@ Scenario: Three scheduled runs share one instruction body, a human overrides its
     Check the fix in the requested worktree.
 15:function_call/exec_command:{"cmd":"exit 0","justification":"Check the explicitly requested change.","sandbox_permissions":"require_escalated"}
 16:function_call_output:[call c1]
-    exec_command failed: CreateProcess { message: "Rejected(\\"This action was rejected due to unacceptable r...e risk. Otherwise, stop and request user input.\\")" } [hash=1920af4a5ed341ad]
+    This action was rejected due to unacceptable risk.
+    Reason: Mock decision.
+    The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy cir... of the risk. Otherwise, stop and request user input. [hash=316a6640caee3870]

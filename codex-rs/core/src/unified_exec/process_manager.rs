@@ -1266,7 +1266,7 @@ impl UnifiedExecProcessManager {
                 }
                 _ => UnifiedExecError::create_process(format!("{err:?}")),
             },
-            other => UnifiedExecError::create_process(format!("{other:?}")),
+            ToolError::Rejected(reason) => UnifiedExecError::Rejected(reason),
         });
         let outcome = match &result {
             Ok(_) => "completed",

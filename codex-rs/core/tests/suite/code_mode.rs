@@ -5116,6 +5116,43 @@ text("end");
 
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_exec_reports_policy_rejections_as_written() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let (_test, second_mock) = run_code_mode_turn_with_config(
+        &server,
+        "run a command forbidden by policy",
+        r#"
+try {
+  await tools.exec_command({ cmd: "printf forbidden" });
+} catch (error) {
+  text(error?.message ?? String(error));
+}
+"#,
+        |config| {
+            let rules = config.codex_home.join("rules");
+            std::fs::create_dir_all(&rules).expect("create rules directory");
+            std::fs::write(
+                rules.join("policy.rules"),
+                r#"prefix_rule(pattern=["printf"], decision="forbidden", justification="Use \"echo\" instead.\nDo not retry.")"#,
+            )
+            .expect("write policy rule");
+        },
+    )
+    .await?;
+
+    let (output, _) = custom_tool_output_body_and_success(&second_mock.single_request(), "call-1");
+    assert!(output.starts_with("`"), "{output}");
+    assert!(
+        output.ends_with(" rejected: Use \"echo\" instead.\nDo not retry."),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_exec_surfaces_handler_errors_as_exceptions() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
