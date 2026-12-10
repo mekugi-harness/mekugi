@@ -66,8 +66,9 @@ git diff rust-v0.173.0 HEAD
   are skipped without reusing their IDs.
 - Stock JS cells run a
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
-  on the turn executor, subject to its permissions. `utils.updateJson` edits
-  structured JSON through that filesystem. `utils.replaceText` provides
+  on the turn executor. Ordinary calls use host filesystem permissions,
+  not the selected permission profile. `utils.updateJson` edits structured
+  JSON through that filesystem. `utils.replaceText` provides
   literal replacement in both live execution and Live Diff replay, recording
   mismatches or invalid edit arguments without throwing so remaining edits in
   the cell still run.

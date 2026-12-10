@@ -56,10 +56,12 @@ await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=manual"));
 The declaration limits which calls are exposed. For admitted calls, match
 [Node's filesystem promises](https://nodejs.org/api/fs.html#promises-api)
 on the executor platform, including filesystem error codes. Resolve
-relative paths from the executor's turn cwd. Enforce session permissions
-and approval on the actual sources, destinations and created ancestors,
-including targets reached through links. Evidence rules do not redefine
-what a successful call changes.
+relative paths from the executor's turn cwd. Ordinary operations use the
+executor process's filesystem permissions, including on targets reached
+through links. A selected read-only or workspace-write profile does not
+sandbox these calls. Recursive directory removal still follows the
+[authorization rules](#recursive-removal-authorization). Evidence rules do
+not redefine what a successful call changes.
 
 - `readFile(path, "utf8")` decodes with Node's UTF-8 semantics, including
   replacement characters for malformed bytes. Embedded NUL is data.

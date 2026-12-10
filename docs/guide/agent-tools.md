@@ -28,8 +28,10 @@ This uses the same filesystem reads and writes, not a locking transaction.
 For checked literal edits use `utils.replaceText`.
 
 `fs` needs no import. Mekugi does not ship an `apply_patch` tool or CLI.
-Filesystem calls use the session's permissions. A write through a symlink
-changes its target. Recursive removal does not follow links in the tree
+Ordinary filesystem calls use the executor's host permissions. A
+read-only or workspace-write profile does not restrict these calls. A
+write through a symlink changes its target. Recursive removal does not
+follow links in the tree
 and can fail after removing some entries. See the
 [removal rules](../contracts/change-evidence.md#recursive-removal-authorization)
 for protected directories and approval outside local roots.

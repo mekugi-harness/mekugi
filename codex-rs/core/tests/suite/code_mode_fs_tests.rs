@@ -190,12 +190,12 @@ async fn agent_fs_matches_node_values_codes_and_disk() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn agent_fs_respects_read_only_permissions() -> Result<()> {
+async fn agent_fs_uses_host_permissions_under_read_only_profile() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let test = code_mode_test_builder(&[])
         .with_workspace_setup(|cwd, _| async move {
-            fs::write(cwd.join("file"), "unchanged")?;
+            fs::write(cwd.join("file"), "original")?;
             Ok(())
         })
         .build(&server)
@@ -203,40 +203,32 @@ async fn agent_fs_respects_read_only_permissions() -> Result<()> {
     let follow_up = mount_code_mode_turn(
         &server,
         r#"
-const results = [];
-const ops = [
-  () => fs.writeFile("file", "lost"),
-  () => fs.mkdir("new/tree", {recursive: true}),
-  () => fs.rm("file", {force: true}),
-];
-for (const op of ops) {
-  try { await op(); results.push("allowed"); }
-  catch (error) { results.push(error.code); }
+await fs.writeFile("file", "changed");
+await fs.mkdir("new/tree", {recursive: true});
+await fs.copyFile("file", "new/tree/copy");
+await fs.chmod("new/tree/copy", 0o600);
+await fs.rename("new/tree/copy", "new/renamed");
+await fs.rm("file");
+if (await fs.readFile("new/renamed", "utf8") !== "changed") {
+  throw new Error("unexpected file contents");
 }
-text(JSON.stringify([results, await fs.readFile("file", "utf8")]));
 "#,
     )
     .await;
     test.submit_turn_with_permission_profile(
-        "Check read-only access.",
+        "Check the executor filesystem under a read-only profile.",
         PermissionProfile::read_only(),
     )
     .await?;
-    let (body, _) = custom_tool_output_body_and_success(&follow_up.single_request(), "call-1");
-    let actual: (Vec<String>, String) =
-        serde_json::from_str(&body).with_context(|| format!("cell output: {body}"))?;
-    assert_eq!(actual.1, "unchanged");
-    assert!(
-        actual.0.len() == 3
-            && actual
-                .0
-                .iter()
-                .all(|code| matches!(code.as_str(), "EACCES" | "EROFS" | "EPERM")),
-        "write decisions: {:?}",
-        actual.0
-    );
-    assert_eq!(fs::read(test.cwd_path().join("file"))?, b"unchanged");
-    assert!(!test.cwd_path().join("new").exists());
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    let header = text_item(&items, /*index*/ 0);
+    assert!(header.starts_with("Script completed\n"), "{items:?}");
+    let cwd = test.cwd_path();
+    assert_eq!(fs::read(cwd.join("new/renamed"))?, b"changed");
+    assert_eq!(fs::metadata(cwd.join("new/renamed"))?.mode() & 0o777, 0o600);
+    assert!(cwd.join("new/tree").is_dir());
+    assert!(!cwd.join("new/tree/copy").exists());
+    assert!(!cwd.join("file").exists());
     Ok(())
 }
 
