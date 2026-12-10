@@ -18,9 +18,6 @@ use codex_execpolicy::RuleError as ExecPolicyRuleError;
 use codex_execpolicy::RuleMatch;
 use codex_execpolicy::blocking_append_allow_prefix_rule;
 use codex_protocol::approvals::ExecPolicyAmendment;
-use codex_protocol::config_types::WindowsSandboxLevel;
-use codex_protocol::models::PermissionProfile;
-use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::protocol::AskForApproval;
 use codex_shell_command::is_dangerous_command::DangerousCommandMatch;
 use codex_shell_command::is_dangerous_command::DangerousCommandPlatform;
@@ -166,12 +163,8 @@ pub(crate) enum ExecPolicyCommandOrigin {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct UnmatchedCommandContext<'a> {
+pub(crate) struct UnmatchedCommandContext {
     pub(crate) approval_policy: AskForApproval,
-    pub(crate) permission_profile: &'a PermissionProfile,
-    // TODO(anp): Reconcile this decision input with TurnEnvironment::sandbox_context
-    // so approval heuristics match the selected environment's Windows backend.
-    pub(crate) windows_sandbox_level: WindowsSandboxLevel,
     pub(crate) sandbox_permissions: SandboxPermissions,
     pub(crate) command_origin: ExecPolicyCommandOrigin,
 }
@@ -287,11 +280,7 @@ pub(crate) struct ExecPolicyManager {
 pub(crate) struct ExecApprovalRequest<'a> {
     pub(crate) command: &'a [String],
     pub(crate) approval_policy: AskForApproval,
-    pub(crate) permission_profile: PermissionProfile,
     pub(crate) environment_policy: Option<&'a RequirementsExecPolicy>,
-    // TODO(anp): Reconcile this approval snapshot with TurnEnvironment::sandbox_context
-    // rather than taking the Windows backend from the turn-wide default.
-    pub(crate) windows_sandbox_level: WindowsSandboxLevel,
     pub(crate) sandbox_permissions: SandboxPermissions,
     pub(crate) prefix_rule: Option<Vec<String>>,
     pub(crate) allow_prefix_rules: AllowPrefixRules,
@@ -368,9 +357,7 @@ impl ExecPolicyManager {
         let ExecApprovalRequest {
             command,
             approval_policy,
-            permission_profile,
             environment_policy,
-            windows_sandbox_level,
             sandbox_permissions,
             prefix_rule,
             allow_prefix_rules,
@@ -383,8 +370,6 @@ impl ExecPolicyManager {
                 cmd,
                 UnmatchedCommandContext {
                     approval_policy,
-                    permission_profile: &permission_profile,
-                    windows_sandbox_level,
                     sandbox_permissions,
                     command_origin,
                 },
@@ -436,18 +421,13 @@ impl ExecPolicyManager {
                     command_origin,
                     command_platform,
                 );
-                // Reviewing a dangerous command does not grant additional permissions.
-                // Keep explicit rules, escalation requests, and unavailable Windows
-                // sandbox protection on their existing approval-policy paths.
+                // Reviewing a dangerous command does not also approve an escalation.
                 let allow_dangerous_command_prompt = matches!(
                     approval_policy,
                     AskForApproval::Granular(config) if !config.sandbox_approval
                 ) && !prompt_is_rule
                     && dangerous_command.is_some()
-                    && !sandbox_permissions.requests_sandbox_override()
-                    && !(command_platform == DangerousCommandPlatform::Windows
-                        && windows_sandbox_level == WindowsSandboxLevel::Disabled
-                        && profile_has_managed_filesystem_restrictions(&permission_profile));
+                    && !sandbox_permissions.requests_sandbox_override();
                 let rejection = if allow_dangerous_command_prompt {
                     None
                 } else {
@@ -771,7 +751,7 @@ fn dangerous_command_match_for_heuristics(
 #[cfg(test)]
 fn render_decision_for_unmatched_command(
     command: &[String],
-    context: UnmatchedCommandContext<'_>,
+    context: UnmatchedCommandContext,
 ) -> Decision {
     render_decision_for_unmatched_command_for_platform(
         command,
@@ -782,35 +762,17 @@ fn render_decision_for_unmatched_command(
 
 fn render_decision_for_unmatched_command_for_platform(
     command: &[String],
-    context: UnmatchedCommandContext<'_>,
+    context: UnmatchedCommandContext,
     command_platform: DangerousCommandPlatform,
 ) -> Decision {
     let dangerous_command_match =
         dangerous_command_match_for_origin(command, context.command_origin, command_platform);
     let UnmatchedCommandContext {
         approval_policy,
-        permission_profile,
-        windows_sandbox_level,
         sandbox_permissions,
         command_origin: _,
     } = context;
-    let file_system_sandbox_policy = permission_profile.file_system_sandbox_policy();
-    // When the Windows sandbox backend is disabled, managed filesystem
-    // restrictions are only a policy shape; there is no platform sandbox to
-    // enforce the boundary. Keep that legacy case conservative while still
-    // relying on the real Windows sandbox when it is enabled.
-    let windows_managed_fs_restrictions_without_sandbox_backend = cfg!(windows)
-        && windows_sandbox_level == WindowsSandboxLevel::Disabled
-        && profile_has_managed_filesystem_restrictions(permission_profile);
-
-    // If the command is flagged as dangerous or we have no sandbox protection,
-    // we should never allow it to run without approval.
-    //
-    // We prefer to prompt the user rather than outright forbid the command,
-    // but if the user has explicitly disabled prompts, we must
-    // forbid the command.
-    if dangerous_command_match.is_some() || windows_managed_fs_restrictions_without_sandbox_backend
-    {
+    if dangerous_command_match.is_some() {
         return match approval_policy {
             AskForApproval::Never => Decision::Forbidden,
             AskForApproval::OnRequest
@@ -820,61 +782,16 @@ fn render_decision_for_unmatched_command_for_platform(
     }
 
     match approval_policy {
-        AskForApproval::Never => {
-            // We allow the command to run, relying on the sandbox for
-            // protection.
-            Decision::Allow
-        }
-        AskForApproval::UnlessTrusted => {
-            // Projects marked untrusted require approval for every command
-            // that is not explicitly allowed by an exec policy rule.
-            Decision::Prompt
-        }
-        AskForApproval::OnRequest => {
-            match file_system_sandbox_policy.kind {
-                FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
-                    // The user has indicated we should "just run" commands
-                    // in their unrestricted environment, so we do so since the
-                    // command has not been flagged as dangerous.
-                    Decision::Allow
-                }
-                FileSystemSandboxKind::Restricted => {
-                    // In restricted sandboxes, do not prompt for non-escalated,
-                    // non-dangerous commands; let the sandbox enforce
-                    // restrictions without a user prompt.
-                    if sandbox_permissions.requests_sandbox_override() {
-                        Decision::Prompt
-                    } else {
-                        Decision::Allow
-                    }
-                }
-            }
-        }
-        AskForApproval::Granular(_) => match file_system_sandbox_policy.kind {
-            FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
-                // Mirror on-request behavior for unmatched commands; prompt-vs-reject is handled
-                // by `prompt_is_rejected_by_policy`.
+        AskForApproval::Never => Decision::Allow,
+        AskForApproval::UnlessTrusted => Decision::Prompt,
+        AskForApproval::OnRequest | AskForApproval::Granular(_) => {
+            if sandbox_permissions.requests_sandbox_override() {
+                Decision::Prompt
+            } else {
                 Decision::Allow
             }
-            FileSystemSandboxKind::Restricted => {
-                if sandbox_permissions.requests_sandbox_override() {
-                    Decision::Prompt
-                } else {
-                    Decision::Allow
-                }
-            }
-        },
+        }
     }
-}
-
-fn profile_has_managed_filesystem_restrictions(permission_profile: &PermissionProfile) -> bool {
-    let file_system_sandbox_policy = permission_profile.file_system_sandbox_policy();
-    matches!(permission_profile, PermissionProfile::Managed { .. })
-        && matches!(
-            file_system_sandbox_policy.kind,
-            FileSystemSandboxKind::Restricted
-        )
-        && !file_system_sandbox_policy.has_full_disk_write_access()
 }
 
 pub(crate) fn default_policy_path(codex_home: &Path) -> PathBuf {

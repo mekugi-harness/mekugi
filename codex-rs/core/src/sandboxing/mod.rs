@@ -10,7 +10,6 @@ use crate::exec::ExecCapturePolicy;
 use crate::exec::ExecExpiration;
 use crate::exec::StdoutStream;
 use crate::exec::capture_sandbox_request;
-use crate::spawn::CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR;
 use codex_file_system::FileSystemSandboxContext;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::AdditionalPermissionProfile;
@@ -177,16 +176,9 @@ impl ExecRequest {
     }
 
     pub(crate) fn from_sandbox_exec_request(
-        mut request: SandboxExecRequest,
+        request: SandboxExecRequest,
         options: ExecOptions,
     ) -> Self {
-        let network_sandbox_policy = request.permission_profile.network_sandbox_policy();
-        if !network_sandbox_policy.is_enabled() {
-            request.env.insert(
-                CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR.to_string(),
-                "1".to_string(),
-            );
-        }
         Self {
             launch: request,
             expiration: options.expiration,

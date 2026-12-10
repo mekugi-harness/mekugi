@@ -23,7 +23,6 @@ use crate::tools::handlers::parse_arguments_with_base_path;
 use crate::tools::handlers::resolve_sandbox_permissions;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
-use crate::windows_sandbox::windows_sandbox_level_for_legacy_checks;
 use codex_features::Feature;
 use codex_shell_command::is_dangerous_command::DangerousCommandPlatform;
 use codex_shell_command::shell_detect::detect_shell_type;
@@ -79,9 +78,7 @@ impl PreparedExecCommand {
                 ExecApprovalRequest {
                     command: &self.resolved.command,
                     approval_policy: step.settings.approval_policy(),
-                    permission_profile: environment.permission_profile().clone(),
                     environment_policy: environment.config().exec_policy.as_ref(),
-                    windows_sandbox_level: windows_sandbox_level_for_legacy_checks(),
                     sandbox_permissions: if self.permissions.permissions_preapproved {
                         SandboxPermissions::UseDefault
                     } else {

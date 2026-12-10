@@ -5,7 +5,6 @@ use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
 pub(crate) struct CommandExecRequestProcessor {
     config: Arc<Config>,
     outgoing: Arc<OutgoingMessageSender>,
-    config_manager: ConfigManager,
     environment_manager: Arc<EnvironmentManager>,
     command_exec_manager: CommandExecManager,
 }
@@ -14,13 +13,11 @@ impl CommandExecRequestProcessor {
     pub(crate) fn new(
         config: Arc<Config>,
         outgoing: Arc<OutgoingMessageSender>,
-        config_manager: ConfigManager,
         environment_manager: Arc<EnvironmentManager>,
     ) -> Self {
         Self {
             config,
             outgoing,
-            config_manager,
             environment_manager,
             command_exec_manager: CommandExecManager::default(),
         }
@@ -119,14 +116,7 @@ impl CommandExecRequestProcessor {
             cwd,
             env: env_overrides,
             size,
-            sandbox_policy,
-            permission_profile,
         } = params;
-        if sandbox_policy.is_some() && permission_profile.is_some() {
-            return Err(invalid_request(
-                "`permissionProfile` cannot be combined with `sandboxPolicy`",
-            ));
-        }
 
         if size.is_some() && !tty {
             return Err(invalid_params("command/exec size requires tty: true"));
@@ -192,47 +182,6 @@ impl CommandExecRequestProcessor {
         } else {
             ExecCapturePolicy::ShellTool
         };
-        let sandbox_cwd = if permission_profile.is_some() {
-            cwd.clone()
-        } else {
-            self.config.cwd.clone()
-        };
-        let effective_permission_profile = if let Some(permission_profile) = permission_profile {
-            let overrides = ConfigOverrides {
-                cwd: Some(cwd.to_path_buf()),
-                default_permissions: Some(permission_profile),
-                ..Default::default()
-            };
-            let config = self
-                .config_manager
-                .load_for_cwd(
-                    /*request_overrides*/ None,
-                    overrides,
-                    Some(self.config.cwd.to_path_buf()),
-                )
-                .await
-                .map_err(|err| invalid_request(format!("invalid permission profile: {err}")))?;
-            if let Some(warning) = config.startup_warnings.iter().find(|warning| {
-                warning.contains("Configured value for `permission_profile` is disallowed")
-            }) {
-                return Err(invalid_request(format!(
-                    "invalid permission profile: {warning}"
-                )));
-            }
-            config.permissions.effective_permission_profile()
-        } else if let Some(policy) = sandbox_policy
-            .map(|policy| policy.try_to_core())
-            .transpose()
-            .map_err(|err| invalid_request(format!("invalid sandbox policy: {err}")))?
-        {
-            let mut permissions = self.config.permissions.clone();
-            permissions
-                .set_legacy_sandbox_policy(policy, &sandbox_cwd)
-                .map_err(|err| invalid_request(format!("invalid sandbox policy: {err}")))?;
-            permissions.effective_permission_profile()
-        } else {
-            self.config.permissions.effective_permission_profile()
-        };
         let exec_params = ExecParams {
             command,
             cwd: cwd.clone(),
@@ -255,8 +204,8 @@ impl CommandExecRequestProcessor {
 
         let exec_request = codex_core::exec::build_exec_request(
             exec_params,
-            &effective_permission_profile,
-            &sandbox_cwd,
+            &codex_protocol::models::PermissionProfile::Disabled,
+            &cwd,
         )
         .await
         .map_err(|err| internal_error(format!("exec failed: {err}")))?;

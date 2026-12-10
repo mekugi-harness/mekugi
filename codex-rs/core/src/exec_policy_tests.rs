@@ -16,15 +16,7 @@ use codex_config::Sourced;
 use codex_config::config_toml::ConfigToml;
 use codex_config::config_toml::ProjectConfig;
 use codex_protocol::config_types::TrustLevel;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErrKind;
-use codex_protocol::models::PermissionProfile;
-use codex_protocol::permissions::FileSystemAccessMode;
-use codex_protocol::permissions::FileSystemPath;
-use codex_protocol::permissions::FileSystemSandboxEntry;
-use codex_protocol::permissions::FileSystemSandboxPolicy;
-use codex_protocol::permissions::FileSystemSpecialPath;
-use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::GranularApprovalConfig;
 use codex_utils_absolute_path::AbsolutePathBuf;
@@ -687,7 +679,6 @@ async fn evaluates_bash_lc_inner_commands() {
                 "rm -rf /some/important/folder".to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -768,7 +759,7 @@ async fn ignore_user_config_keeps_user_policy_files() -> std::io::Result<()> {
 }
 
 #[tokio::test]
-async fn heredoc_script_stays_in_sandbox_despite_inner_allow_rule() {
+async fn heredoc_script_does_not_inherit_inner_allow_rule() {
     let command = vec![
         "bash".to_string(),
         "-lc".to_string(),
@@ -780,7 +771,6 @@ async fn heredoc_script_stays_in_sandbox_despite_inner_allow_rule() {
             policy_src: Some(r#"prefix_rule(pattern=["python3"], decision="allow")"#.to_string()),
             command,
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -807,7 +797,6 @@ async fn proposes_full_command_amendment_for_heredoc_prompts() {
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -834,7 +823,6 @@ async fn heredoc_prompt_replaces_unrelated_requested_prefix_with_full_command() 
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: Some(vec![
                 "python3".to_string(),
@@ -865,7 +853,6 @@ async fn heredoc_prompt_replaces_inner_requested_prefix_with_full_command() {
                 "python3 <<'PY'\nprint('hello')\nPY".to_string(),
             ],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: Some(vec!["python3".to_string()]),
         },
@@ -893,7 +880,6 @@ async fn heredoc_with_variable_assignment_is_not_reduced_to_allowed_prefix() {
                 "PATH=/tmp/evil:$PATH cat <<'EOF'\nhello\nEOF".to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -910,7 +896,7 @@ async fn heredoc_with_variable_assignment_is_not_reduced_to_allowed_prefix() {
 }
 
 #[tokio::test]
-async fn heredoc_redirect_without_escalation_runs_inside_sandbox() {
+async fn heredoc_redirect_without_escalation_skips_approval() {
     assert_exec_approval_requirement_for_command(
         ExecApprovalRequirementScenario {
             policy_src: None,
@@ -923,7 +909,6 @@ EOF"#
                     .to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::workspace_write(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -956,7 +941,6 @@ EOF"#
                     .to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::workspace_write(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
         },
@@ -995,7 +979,6 @@ prefix_rule(
                 "/some/important/folder".to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1013,7 +996,6 @@ async fn exec_approval_requirement_prefers_execpolicy_match() {
             policy_src: Some(r#"prefix_rule(pattern=["rm"], decision="prompt")"#.to_string()),
             command: vec!["rm".to_string()],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1061,7 +1043,6 @@ async fn git_status_obeys_approval_policy_and_explicit_rules() {
                 policy_src,
                 command: command.clone(),
                 approval_policy,
-                permission_profile: PermissionProfile::workspace_write(),
                 sandbox_permissions: SandboxPermissions::UseDefault,
                 prefix_rule: None,
             },
@@ -1086,7 +1067,6 @@ prefix_rule(pattern=["git"], decision="allow")
             policy_src: Some(policy_src),
             command: vec![git_path, "status".to_string()],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1119,7 +1099,6 @@ prefix_rule(pattern=["git"], decision="prompt")
             policy_src: Some(policy_src),
             command: vec![disallowed_git_path.clone(), "status".to_string()],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1145,7 +1124,6 @@ async fn requested_prefix_rule_can_approve_absolute_path_commands() {
                 "cargo-insta".to_string(),
             ],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: Some(vec!["cargo".to_string(), "install".to_string()]),
         },
@@ -1167,7 +1145,6 @@ async fn exec_approval_requirement_respects_approval_policy() {
             policy_src: Some(r#"prefix_rule(pattern=["rm"], decision="prompt")"#.to_string()),
             command: vec!["rm".to_string()],
             approval_policy: AskForApproval::Never,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1179,7 +1156,7 @@ async fn exec_approval_requirement_respects_approval_policy() {
 }
 
 #[test]
-fn unmatched_granular_policy_still_prompts_for_restricted_sandbox_escalation() {
+fn unmatched_granular_policy_still_prompts_for_escalation() {
     let command = vec!["madeup-cmd".to_string()];
 
     assert_eq!(
@@ -1194,8 +1171,6 @@ fn unmatched_granular_policy_still_prompts_for_restricted_sandbox_escalation() {
                     request_permissions: true,
                     mcp_elicitations: true,
                 }),
-                permission_profile: &PermissionProfile::read_only(),
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: SandboxPermissions::RequireEscalated,
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
@@ -1204,7 +1179,7 @@ fn unmatched_granular_policy_still_prompts_for_restricted_sandbox_escalation() {
 }
 
 #[test]
-fn unmatched_on_request_uses_permission_profile_file_system_policy_for_escalation_prompts() {
+fn unmatched_on_request_prompts_for_escalation() {
     let command = vec!["madeup-cmd".to_string()];
 
     assert_eq!(
@@ -1213,8 +1188,6 @@ fn unmatched_on_request_uses_permission_profile_file_system_policy_for_escalatio
             &command,
             UnmatchedCommandContext {
                 approval_policy: AskForApproval::OnRequest,
-                permission_profile: &PermissionProfile::read_only(),
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: SandboxPermissions::RequireEscalated,
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
@@ -1223,7 +1196,7 @@ fn unmatched_on_request_uses_permission_profile_file_system_policy_for_escalatio
 }
 
 #[test]
-fn known_safe_on_request_still_prompts_for_restricted_sandbox_escalation() {
+fn known_safe_on_request_still_prompts_for_escalation() {
     let command = vec!["echo".to_string(), "hello".to_string()];
 
     assert_eq!(
@@ -1232,92 +1205,11 @@ fn known_safe_on_request_still_prompts_for_restricted_sandbox_escalation() {
             &command,
             UnmatchedCommandContext {
                 approval_policy: AskForApproval::OnRequest,
-                permission_profile: &PermissionProfile::workspace_write(),
-                windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
                 sandbox_permissions: SandboxPermissions::RequireEscalated,
                 command_origin: ExecPolicyCommandOrigin::Generic,
             },
         )
     );
-}
-
-#[test]
-fn managed_cwd_write_profile_has_filesystem_restrictions() {
-    let file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(vec![
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
-            },
-            access: FileSystemAccessMode::Read,
-            missing_path_behavior: None,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-            },
-            access: FileSystemAccessMode::Write,
-            missing_path_behavior: None,
-        },
-    ]);
-    let permission_profile = PermissionProfile::from_runtime_permissions(
-        &file_system_sandbox_policy,
-        NetworkSandboxPolicy::Restricted,
-    );
-
-    assert!(profile_has_managed_filesystem_restrictions(
-        &permission_profile
-    ));
-}
-
-#[test]
-fn managed_unresolvable_write_profile_has_filesystem_restrictions() {
-    let file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(vec![
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
-            },
-            access: FileSystemAccessMode::Read,
-            missing_path_behavior: None,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::unknown(
-                    ":future_special_path",
-                    /*subpath*/ None,
-                ),
-            },
-            access: FileSystemAccessMode::Write,
-            missing_path_behavior: None,
-        },
-    ]);
-    let permission_profile = PermissionProfile::from_runtime_permissions(
-        &file_system_sandbox_policy,
-        NetworkSandboxPolicy::Restricted,
-    );
-
-    assert!(profile_has_managed_filesystem_restrictions(
-        &permission_profile
-    ));
-}
-
-#[test]
-fn managed_full_disk_write_profile_has_no_filesystem_restrictions() {
-    let file_system_sandbox_policy =
-        FileSystemSandboxPolicy::restricted(vec![FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
-            },
-            access: FileSystemAccessMode::Write,
-            missing_path_behavior: None,
-        }]);
-    let permission_profile = PermissionProfile::from_runtime_permissions(
-        &file_system_sandbox_policy,
-        NetworkSandboxPolicy::Restricted,
-    );
-
-    assert!(!profile_has_managed_filesystem_restrictions(
-        &permission_profile
-    ));
 }
 
 #[tokio::test]
@@ -1331,7 +1223,6 @@ async fn exec_approval_requirement_prompts_for_inline_additional_permissions_und
                 "touch requested-dir/requested-but-unused.txt".to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::WithAdditionalPermissions,
             prefix_rule: None,
         },
@@ -1353,7 +1244,6 @@ async fn exec_approval_requirement_prompts_for_known_safe_escalation_under_on_re
             policy_src: None,
             command: vec!["echo".to_string(), "hello".to_string()],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::workspace_write(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
         },
@@ -1382,7 +1272,6 @@ async fn exec_approval_requirement_rejects_known_safe_escalation_when_granular_s
                 request_permissions: true,
                 mcp_elicitations: true,
             }),
-            permission_profile: PermissionProfile::workspace_write(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
         },
@@ -1407,7 +1296,6 @@ async fn exec_approval_requirement_rejects_unmatched_sandbox_escalation_when_gra
                 request_permissions: true,
                 mcp_elicitations: true,
             }),
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
         },
@@ -1418,13 +1306,11 @@ async fn exec_approval_requirement_rejects_unmatched_sandbox_escalation_when_gra
     .await;
 }
 
-#[test_case::test_case(DangerousCommandPlatform::Posix, WindowsSandboxLevel::RestrictedToken; "posix")]
-#[test_case::test_case(DangerousCommandPlatform::Windows, WindowsSandboxLevel::RestrictedToken; "windows")]
-#[test_case::test_case(DangerousCommandPlatform::Windows, WindowsSandboxLevel::Disabled; "windows_without_sandbox")]
+#[test_case::test_case(DangerousCommandPlatform::Posix; "posix")]
+#[test_case::test_case(DangerousCommandPlatform::Windows; "windows")]
 #[tokio::test]
 async fn granular_dangerous_command_approval_does_not_authorize_escalation(
     platform: DangerousCommandPlatform,
-    windows_sandbox_level: WindowsSandboxLevel,
 ) {
     let command = match platform {
         DangerousCommandPlatform::Posix => vec!["rm", "-f", "recording.mp4"],
@@ -1453,9 +1339,7 @@ async fn granular_dangerous_command_approval_does_not_authorize_escalation(
                         request_permissions: true,
                         mcp_elicitations: true,
                     }),
-                    permission_profile: PermissionProfile::workspace_write(),
                     environment_policy: None,
-                    windows_sandbox_level,
                     sandbox_permissions,
                     prefix_rule: None,
                     allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1463,9 +1347,7 @@ async fn granular_dangerous_command_approval_does_not_authorize_escalation(
                 platform,
             )
             .await;
-        let expected = if sandbox_permissions == SandboxPermissions::UseDefault
-            && windows_sandbox_level == WindowsSandboxLevel::RestrictedToken
-        {
+        let expected = if sandbox_permissions == SandboxPermissions::UseDefault {
             ExecApprovalRequirement::NeedsApproval {
                 reason: None,
                 proposed_execpolicy_amendment: None,
@@ -1533,9 +1415,7 @@ async fn mixed_rule_and_sandbox_prompt_prioritizes_rule_for_rejection_decision()
                 request_permissions: true,
                 mcp_elicitations: true,
             }),
-            permission_profile: PermissionProfile::read_only(),
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: None,
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1572,9 +1452,7 @@ async fn forced_rm_preserves_rule_rejection_when_granular_rules_are_disabled() {
                 request_permissions: true,
                 mcp_elicitations: true,
             }),
-            permission_profile: PermissionProfile::read_only(),
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1598,9 +1476,7 @@ async fn exec_approval_requirement_falls_back_to_heuristics() {
         .create_exec_approval_requirement_for_command(ExecApprovalRequest {
             command: &command,
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1625,9 +1501,7 @@ async fn empty_bash_lc_script_falls_back_to_original_command() {
         .create_exec_approval_requirement_for_command(ExecApprovalRequest {
             command: &command,
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1656,9 +1530,7 @@ async fn whitespace_bash_lc_script_falls_back_to_original_command() {
         .create_exec_approval_requirement_for_command(ExecApprovalRequest {
             command: &command,
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1687,9 +1559,7 @@ async fn request_rule_uses_prefix_rule() {
         .create_exec_approval_requirement_for_command(ExecApprovalRequest {
             command: &command,
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: Some(vec!["cargo".to_string(), "install".to_string()]),
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1721,9 +1591,7 @@ async fn request_rule_falls_back_when_prefix_rule_does_not_approve_all_commands(
         .create_exec_approval_requirement_for_command(ExecApprovalRequest {
             command: &command,
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             prefix_rule: Some(vec!["cargo".to_string(), "install".to_string()]),
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1735,9 +1603,9 @@ async fn request_rule_falls_back_when_prefix_rule_does_not_approve_all_commands(
         ExecApprovalRequirement::NeedsApproval {
             reason: None,
             proposed_execpolicy_amendment: Some(ExecPolicyAmendment::new(vec![
-                "rm".to_string(),
-                "-rf".to_string(),
-                "/tmp/codex".to_string(),
+                "cargo".to_string(),
+                "install".to_string(),
+                "cargo-insta".to_string(),
             ])),
         }
     );
@@ -1762,9 +1630,7 @@ async fn heuristics_apply_when_other_commands_match_policy() {
             .create_exec_approval_requirement_for_command(ExecApprovalRequest {
                 command: &command,
                 approval_policy: AskForApproval::UnlessTrusted,
-                permission_profile: PermissionProfile::Disabled,
                 environment_policy: None,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: SandboxPermissions::UseDefault,
                 prefix_rule: None,
                 allow_prefix_rules: AllowPrefixRules::Honor,
@@ -1839,7 +1705,6 @@ async fn proposed_execpolicy_amendment_is_present_for_single_command_without_pol
             policy_src: None,
             command: command.clone(),
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1862,7 +1727,6 @@ async fn proposed_execpolicy_amendment_is_present_for_multi_command_scripts() {
                 "cargo build && echo ok".to_string(),
             ],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1891,7 +1755,6 @@ async fn proposed_execpolicy_amendment_uses_first_no_match_in_multi_command_scri
             policy_src: Some(policy_src.to_string()),
             command,
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1914,7 +1777,6 @@ async fn proposed_execpolicy_amendment_is_present_when_heuristics_allow() {
             policy_src: None,
             command: command.clone(),
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1937,7 +1799,6 @@ async fn proposed_execpolicy_amendment_is_suppressed_when_policy_matches_allow()
                 "print(1)".to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -1967,7 +1828,6 @@ prefix_rule(pattern=["cat"], decision="allow")
                 policy_src: Some(policy_src.to_string()),
                 command: command.clone(),
                 approval_policy,
-                permission_profile: PermissionProfile::workspace_write(),
                 sandbox_permissions: SandboxPermissions::UseDefault,
                 prefix_rule: None,
             },
@@ -1998,7 +1858,6 @@ prefix_rule(pattern=["bash"], decision="allow")
                     .to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -2164,7 +2023,6 @@ async fn dangerous_rm_rf_requires_approval_in_danger_full_access() {
             policy_src: None,
             command: command.clone(),
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -2189,7 +2047,6 @@ async fn dangerous_rm_rf_in_shell_loop_requires_approval_in_danger_full_access()
             policy_src: None,
             command: command.clone(),
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -2223,9 +2080,7 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
             .create_exec_approval_requirement_for_command(ExecApprovalRequest {
                 command: &dangerous_command,
                 approval_policy: AskForApproval::OnRequest,
-                permission_profile: PermissionProfile::read_only(),
                 environment_policy: None,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: permissions,
                 prefix_rule: None,
                 allow_prefix_rules: AllowPrefixRules::Honor,
@@ -2246,9 +2101,7 @@ async fn forced_rm_requires_approval_or_specific_rejection_on_all_platforms() {
             .create_exec_approval_requirement_for_command(ExecApprovalRequest {
                 command: &dangerous_command,
                 approval_policy: AskForApproval::Never,
-                permission_profile: PermissionProfile::read_only(),
                 environment_policy: None,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: permissions,
                 prefix_rule: None,
                 allow_prefix_rules: AllowPrefixRules::Honor,
@@ -2306,9 +2159,7 @@ async fn verify_approval_requirement_for_unsafe_powershell_command() {
             .create_exec_approval_requirement_for_command(ExecApprovalRequest {
                 command: &sneaky_command,
                 approval_policy: AskForApproval::OnRequest,
-                permission_profile: PermissionProfile::read_only(),
                 environment_policy: None,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
                 sandbox_permissions: permissions,
                 prefix_rule: None,
                 allow_prefix_rules: AllowPrefixRules::Honor,
@@ -2326,9 +2177,6 @@ async fn dangerous_command_forbidden_when_sandbox_is_explicitly_disabled() {
             policy_src: None,
             command,
             approval_policy: AskForApproval::Never,
-            permission_profile: PermissionProfile::External {
-                network: NetworkSandboxPolicy::Restricted,
-            },
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -2348,9 +2196,6 @@ async fn dangerous_command_forbidden_in_external_sandbox_when_policy_matches() {
             policy_src: Some("prefix_rule(pattern=['rm'], decision='prompt')".to_string()),
             command,
             approval_policy: AskForApproval::Never,
-            permission_profile: PermissionProfile::External {
-                network: NetworkSandboxPolicy::Restricted,
-            },
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -2366,7 +2211,6 @@ struct ExecApprovalRequirementScenario {
     policy_src: Option<String>,
     command: Vec<String>,
     approval_policy: AskForApproval,
-    permission_profile: PermissionProfile,
     sandbox_permissions: SandboxPermissions,
     prefix_rule: Option<Vec<String>>,
 }
@@ -2389,7 +2233,6 @@ async fn exec_approval_requirement_for_command(
         policy_src,
         command,
         approval_policy,
-        permission_profile,
         sandbox_permissions,
         prefix_rule,
     } = test;
@@ -2400,9 +2243,7 @@ async fn exec_approval_requirement_for_command(
         .create_exec_approval_requirement_for_command(ExecApprovalRequest {
             command: &command,
             approval_policy,
-            permission_profile,
             environment_policy: None,
-            windows_sandbox_level: WindowsSandboxLevel::RestrictedToken,
             sandbox_permissions,
             prefix_rule,
             allow_prefix_rules: AllowPrefixRules::Honor,
@@ -2628,9 +2469,7 @@ async fn windows_powershell_policy_classifies_only_independent_literal_commands(
                         ExecApprovalRequest {
                             command: &command,
                             approval_policy: AskForApproval::Never,
-                            permission_profile: PermissionProfile::Disabled,
                             environment_policy: None,
-                            windows_sandbox_level: WindowsSandboxLevel::Disabled,
                             sandbox_permissions: SandboxPermissions::UseDefault,
                             prefix_rule: None,
                             allow_prefix_rules: AllowPrefixRules::Honor,

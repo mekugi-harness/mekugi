@@ -10,7 +10,6 @@ use codex_app_server_protocol::CommandExecParams;
 use codex_app_server_protocol::FsReadFileParams;
 use codex_app_server_protocol::FsWriteFileParams;
 use codex_app_server_protocol::JSONRPCMessage;
-use codex_app_server_protocol::SandboxPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cargo_bin::cargo_bin;
 use core_test_support::skip_if_remote;
@@ -212,8 +211,6 @@ async fn stdio_shutdown_terminates_commands_and_children(shutdown: Shutdown) -> 
         cwd: Some(workspace.path().to_path_buf()),
         env: None,
         size: None,
-        sandbox_policy: Some(SandboxPolicy::DangerFullAccess),
-        permission_profile: None,
     })
     .await?;
 

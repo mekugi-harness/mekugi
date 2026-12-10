@@ -1196,13 +1196,6 @@ fn permission_profile_selection_uses_id_string() {
     .expect("turn/start params deserialize");
     assert_eq!(turn.permissions, Some("dev".to_string()));
 
-    let command: CommandExecParams = serde_json::from_value(json!({
-        "command": ["echo", "hello"],
-        "permissionProfile": "dev",
-    }))
-    .expect("command/exec params deserialize");
-    assert_eq!(command.permission_profile, Some("dev".to_string()));
-
     let resume: ThreadResumeParams = serde_json::from_value(json!({
         "threadId": "thread-1",
         "permissions": BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
@@ -1527,8 +1520,6 @@ fn command_exec_params_default_optional_streaming_flags() {
             cwd: Some(PathBuf::from("/tmp")),
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         }
     );
 }
@@ -1548,8 +1539,6 @@ fn command_exec_params_round_trips_disable_timeout() {
         cwd: None,
         env: None,
         size: None,
-        sandbox_policy: None,
-        permission_profile: None,
     };
 
     let value = serde_json::to_value(&params).expect("serialize command/exec params");
@@ -1563,8 +1552,6 @@ fn command_exec_params_round_trips_disable_timeout() {
             "cwd": null,
             "env": null,
             "size": null,
-            "sandboxPolicy": null,
-            "permissionProfile": null,
             "outputBytesCap": null,
         })
     );
@@ -1680,8 +1667,6 @@ fn command_exec_params_round_trips_disable_output_cap() {
         cwd: None,
         env: None,
         size: None,
-        sandbox_policy: None,
-        permission_profile: None,
     };
 
     let value = serde_json::to_value(&params).expect("serialize command/exec params");
@@ -1697,8 +1682,6 @@ fn command_exec_params_round_trips_disable_output_cap() {
             "cwd": null,
             "env": null,
             "size": null,
-            "sandboxPolicy": null,
-            "permissionProfile": null,
         })
     );
 
@@ -1726,8 +1709,6 @@ fn command_exec_params_round_trips_env_overrides_and_unsets() {
             ("BAZ".to_string(), None),
         ])),
         size: None,
-        sandbox_policy: None,
-        permission_profile: None,
     };
 
     let value = serde_json::to_value(&params).expect("serialize command/exec params");
@@ -1745,8 +1726,6 @@ fn command_exec_params_round_trips_env_overrides_and_unsets() {
                 "BAZ": null,
             },
             "size": null,
-            "sandboxPolicy": null,
-            "permissionProfile": null,
         })
     );
 
@@ -1815,8 +1794,6 @@ fn command_exec_params_round_trip_with_size() {
             rows: 40,
             cols: 120,
         }),
-        sandbox_policy: None,
-        permission_profile: None,
     };
 
     let value = serde_json::to_value(&params).expect("serialize command/exec params");
@@ -1834,8 +1811,6 @@ fn command_exec_params_round_trip_with_size() {
                 "rows": 40,
                 "cols": 120,
             },
-            "sandboxPolicy": null,
-            "permissionProfile": null,
         })
     );
 

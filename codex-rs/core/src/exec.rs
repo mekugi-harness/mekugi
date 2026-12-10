@@ -29,7 +29,6 @@ use codex_protocol::error::SandboxErr;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::exec_output::StreamOutput;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
@@ -325,7 +324,6 @@ pub(crate) async fn capture_sandbox_request(
         command,
         cwd,
         env,
-        permission_profile,
         arg0,
         ..
     } = request;
@@ -333,7 +331,6 @@ pub(crate) async fn capture_sandbox_request(
         expiration,
         capture_policy,
     } = options;
-    let network_sandbox_policy = permission_profile.network_sandbox_policy();
 
     let cwd = cwd
         .to_abs_path()
@@ -355,7 +352,6 @@ pub(crate) async fn capture_sandbox_request(
     let raw_output_result = exec(
         params,
         /*native_program*/ None,
-        network_sandbox_policy,
         stdout_stream,
         after_spawn,
     )
@@ -483,18 +479,9 @@ fn aggregate_output(
 /// [ExecParams]. Events are reported via `stdout_stream`, if specified, and
 /// `after_spawn` is invoked once the child process has been spawned, before
 /// output consumption begins.
-///
-/// `network_sandbox_policy` is used to determine whether
-/// CODEX_SANDBOX_NETWORK_DISABLED=1 is added to the environment of the spawned
-/// process.
-///
-/// Note this command does not apply any sandboxing logic. The caller is
-/// responsible for constructing [ExecParams::command] to include any sandboxing
-/// wrapper args, as appropriate.
 async fn exec(
     params: ExecParams,
     native_program: Option<OsString>,
-    network_sandbox_policy: NetworkSandboxPolicy,
     stdout_stream: Option<StdoutStream>,
     after_spawn: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<RawExecToolCallOutput> {
@@ -527,7 +514,6 @@ async fn exec(
         args: args.into(),
         arg0: arg0_ref,
         cwd,
-        network_sandbox_policy,
         stdio_policy: StdioPolicy::RedirectForShellTool,
         env,
     })

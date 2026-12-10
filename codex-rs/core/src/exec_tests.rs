@@ -216,7 +216,6 @@ async fn exec_full_buffer_capture_ignores_expiration() -> Result<()> {
             arg0: None,
         },
         /*native_program*/ None,
-        NetworkSandboxPolicy::Enabled,
         /*stdout_stream*/ None,
         /*after_spawn*/ None,
     )
@@ -251,7 +250,6 @@ async fn exec_full_buffer_capture_keeps_io_drain_timeout_when_descendant_holds_p
                 arg0: None,
             },
             /*native_program*/ None,
-            NetworkSandboxPolicy::Enabled,
             /*stdout_stream*/ None,
             /*after_spawn*/ None,
         ),
@@ -483,10 +481,7 @@ async fn kill_child_process_group_kills_grandchildren_on_timeout() -> Result<()>
     };
 
     let output = exec(
-        params,
-        /*native_program*/ None,
-        NetworkSandboxPolicy::Restricted,
-        /*stdout_stream*/ None,
+        params, /*native_program*/ None, /*stdout_stream*/ None,
         /*after_spawn*/ None,
     )
     .await?;

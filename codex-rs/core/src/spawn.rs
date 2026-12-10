@@ -6,17 +6,9 @@ use tokio::process::Child;
 use tokio::process::Command;
 use tracing::trace;
 
-use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
 
-/// Experimental environment variable that will be set to some non-empty value
-/// if both of the following are true:
-///
-/// 1. The process was spawned by Codex as part of a shell tool call.
-/// 2. NetworkSandboxPolicy is restricted for the tool call.
-///
-/// We may try to have just one environment variable for all sandboxing
-/// attributes, so this may change in the future.
+/// Optional marker inherited from an external network-isolation environment.
 pub const CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR: &str = "CODEX_SANDBOX_NETWORK_DISABLED";
 
 /// Should be set when the process is spawned under a sandbox. Currently, the
@@ -30,19 +22,12 @@ pub enum StdioPolicy {
     Inherit,
 }
 
-/// Spawns the appropriate child process for the exec params and sandbox settings,
-/// ensuring the args and environment variables used to create the `Command`
-/// (and `Child`) honor the configuration.
-///
-/// For now, we take `NetworkSandboxPolicy` as a parameter to spawn_child()
-/// because we need to determine whether to set the
-/// `CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR` environment variable.
+/// Process arguments and environment for a direct host launch.
 pub(crate) struct SpawnChildRequest<'a> {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub arg0: Option<&'a str>,
     pub cwd: AbsolutePathBuf,
-    pub network_sandbox_policy: NetworkSandboxPolicy,
     pub stdio_policy: StdioPolicy,
     pub env: HashMap<String, String>,
 }
@@ -53,7 +38,6 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
         args,
         arg0,
         cwd,
-        network_sandbox_policy,
         stdio_policy,
         mut env,
     } = request;
@@ -64,7 +48,6 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
     trace!(
         ?program,
         ?cwd,
-        ?network_sandbox_policy,
         ?stdio_policy,
         arg_count = args.len(),
         has_arg0_override = arg0.is_some(),
@@ -86,10 +69,6 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
     cmd.current_dir(cwd);
     cmd.env_clear();
     cmd.envs(env);
-
-    if !network_sandbox_policy.is_enabled() {
-        cmd.env(CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR, "1");
-    }
 
     // If this Codex process dies (including being killed via SIGKILL), we want
     // any child processes that were spawned as part of a `"shell"` tool call

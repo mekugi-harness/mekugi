@@ -15,14 +15,11 @@ use codex_app_server_protocol::CommandExecWriteParams;
 use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::JSONRPCNotification;
 use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::SandboxPolicy;
 use codex_exec_server::CODEX_EXEC_SERVER_URL_ENV_VAR;
-use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::shell_environment::OPENAI_FEDERATION_RULE_ID_ENV_VAR;
 use codex_utils_path_uri::LegacyAppPathString;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
-use std::path::Path;
 use tempfile::TempDir;
 use tokio::time::Duration;
 use tokio::time::Instant;
@@ -37,6 +34,37 @@ use app_test_support::websocket::read_jsonrpc_message;
 use app_test_support::websocket::send_initialize_request;
 use app_test_support::websocket::send_request;
 use app_test_support::websocket::spawn_websocket_server;
+
+#[tokio::test]
+async fn command_exec_rejects_obsolete_restrictions_before_launch() -> Result<()> {
+    let home = TempDir::new()?;
+    let mut server = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    for (field, value) in [
+        ("sandboxPolicy", serde_json::json!({"type": "readOnly"})),
+        ("permissionProfile", serde_json::json!(":read-only")),
+    ] {
+        let id = server
+            .send_raw_request(
+                "command/exec",
+                Some(serde_json::json!({
+                    "command": ["does-not-exist"], (field): value,
+                })),
+            )
+            .await?;
+        let error = timeout(
+            DEFAULT_READ_TIMEOUT,
+            server.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(error.error.code, -32602);
+        assert!(error.error.message.contains(field));
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn command_exec_without_streams_can_be_terminated() -> Result<()> {
@@ -64,8 +92,6 @@ async fn command_exec_without_streams_can_be_terminated() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
     let terminate_request_id = mcp
@@ -117,8 +143,6 @@ async fn command_exec_without_process_id_keeps_buffered_compatibility() -> Resul
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -185,8 +209,6 @@ async fn command_exec_env_overrides_merge_with_server_environment_and_support_un
                 ),
             ])),
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -199,408 +221,6 @@ async fn command_exec_env_overrides_merge_with_server_environment_and_support_un
             stderr: String::new(),
         }
     );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn command_exec_accepts_permission_profile() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-
-    let command_request_id = mcp
-        .send_command_exec_request(CommandExecParams {
-            command: vec![
-                "sh".to_string(),
-                "-lc".to_string(),
-                "printf 'profile'".to_string(),
-            ],
-            process_id: None,
-            tty: false,
-            stream_stdin: false,
-            stream_stdout_stderr: false,
-            output_bytes_cap: None,
-            disable_output_cap: false,
-            disable_timeout: false,
-            timeout_ms: None,
-            cwd: None,
-            env: None,
-            size: None,
-            sandbox_policy: None,
-            permission_profile: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-        })
-        .await?;
-
-    let response: CommandExecResponse = mcp.read_response(command_request_id).await?;
-    assert_eq!(
-        response,
-        CommandExecResponse {
-            exit_code: 0,
-            stdout: "profile".to_string(),
-            stderr: String::new(),
-        }
-    );
-
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn command_exec_enforces_managed_deny_read_requirements() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    let denied_root = codex_home.path().join("private");
-    let nested_root = denied_root.join("nested");
-    std::fs::create_dir_all(&nested_root)?;
-    let denied_path = nested_root.join("secret.txt");
-    std::fs::write(&denied_path, "managed secret")?;
-    let user_denied_root = codex_home.path().join("user-private");
-    std::fs::create_dir_all(&user_denied_root)?;
-    let user_denied_path = user_denied_root.join("secret.txt");
-    std::fs::write(&user_denied_path, "user secret")?;
-    std::fs::write(
-        codex_home.path().join("requirements.toml"),
-        format!("[permissions.filesystem]\ndeny_read = [{denied_root:?}]\n"),
-    )?;
-    insert_command_exec_config(
-        codex_home.path(),
-        &format!(
-            "default_permissions = \"thread-policy\"\n\n[permissions.thread-policy.filesystem]\n\":root\" = \"read\"\n{user_denied_root:?} = \"deny\"\n\n[permissions.nested.filesystem]\n\":root\" = \"read\"\n{nested_root:?} = \"write\"\n"
-        ),
-    )?;
-    let mut app_server = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-
-    let request = CommandExecParams {
-        command: vec![
-            "sh".to_string(),
-            "-c".to_string(),
-            "cat \"$1\"".to_string(),
-            "sh".to_string(),
-            denied_path.to_string_lossy().into_owned(),
-        ],
-        process_id: None,
-        tty: false,
-        stream_stdin: false,
-        stream_stdout_stderr: false,
-        output_bytes_cap: None,
-        disable_output_cap: false,
-        disable_timeout: false,
-        timeout_ms: None,
-        cwd: Some(codex_home.path().to_path_buf()),
-        env: None,
-        size: None,
-        sandbox_policy: Some(SandboxPolicy::ReadOnly {
-            network_access: false,
-        }),
-        permission_profile: None,
-    };
-    let request_id = app_server
-        .send_command_exec_request(request.clone())
-        .await?;
-    let response: CommandExecResponse = app_server.read_response(request_id).await?;
-    assert_ne!(response.exit_code, 0);
-    assert!(!response.stdout.contains("managed secret"));
-
-    let mut user_request = request.clone();
-    *user_request
-        .command
-        .last_mut()
-        .expect("cat command includes a file path") = user_denied_path.to_string_lossy().into();
-    let request_id = app_server.send_command_exec_request(user_request).await?;
-    let response: CommandExecResponse = app_server.read_response(request_id).await?;
-    assert_eq!(
-        response,
-        CommandExecResponse {
-            exit_code: 0,
-            stdout: "user secret".to_string(),
-            stderr: String::new(),
-        }
-    );
-
-    for sandbox_policy in [
-        SandboxPolicy::DangerFullAccess,
-        SandboxPolicy::WorkspaceWrite {
-            writable_roots: vec![LegacyAppPathString::from_path(&nested_root)],
-            network_access: false,
-            exclude_tmpdir_env_var: false,
-            exclude_slash_tmp: false,
-        },
-    ] {
-        let request_id = app_server
-            .send_command_exec_request(CommandExecParams {
-                sandbox_policy: Some(sandbox_policy),
-                ..request.clone()
-            })
-            .await?;
-        let error = app_server
-            .read_stream_until_error_message(RequestId::Integer(request_id))
-            .await?;
-        assert!(error.error.message.contains("invalid sandbox policy"));
-    }
-
-    let request_id = app_server
-        .send_command_exec_request(CommandExecParams {
-            sandbox_policy: None,
-            permission_profile: Some("nested".to_string()),
-            ..request
-        })
-        .await?;
-    let error = app_server
-        .read_stream_until_error_message(RequestId::Integer(request_id))
-        .await?;
-    assert!(error.error.message.contains("invalid permission profile"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn command_exec_permission_profile_starts_selected_network_proxy() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    insert_networked_permission_profile_config(
-        codex_home.path(),
-        /*default_permissions*/ None,
-    )?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-
-    let command_request_id = mcp
-        .send_command_exec_request(CommandExecParams {
-            command: vec![
-                "sh".to_string(),
-                "-lc".to_string(),
-                "printf '%s' \"${CODEX_NETWORK_PROXY_ACTIVE-unset}\"".to_string(),
-            ],
-            process_id: None,
-            tty: false,
-            stream_stdin: false,
-            stream_stdout_stderr: false,
-            output_bytes_cap: None,
-            disable_output_cap: false,
-            disable_timeout: false,
-            timeout_ms: None,
-            cwd: None,
-            env: None,
-            size: None,
-            sandbox_policy: None,
-            permission_profile: Some("networked".to_string()),
-        })
-        .await?;
-
-    let response: CommandExecResponse = mcp.read_response(command_request_id).await?;
-    assert_eq!(
-        response,
-        CommandExecResponse {
-            exit_code: 0,
-            stdout: "1".to_string(),
-            stderr: String::new(),
-        }
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn command_exec_permission_profile_does_not_reuse_default_network_proxy() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    insert_networked_permission_profile_config(codex_home.path(), Some("networked"))?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-
-    let command_request_id = mcp
-        .send_command_exec_request(CommandExecParams {
-            command: vec![
-                "sh".to_string(),
-                "-lc".to_string(),
-                "printf '%s' \"${CODEX_NETWORK_PROXY_ACTIVE-unset}\"".to_string(),
-            ],
-            process_id: None,
-            tty: false,
-            stream_stdin: false,
-            stream_stdout_stderr: false,
-            output_bytes_cap: None,
-            disable_output_cap: false,
-            disable_timeout: false,
-            timeout_ms: None,
-            cwd: None,
-            env: None,
-            size: None,
-            sandbox_policy: None,
-            permission_profile: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-        })
-        .await?;
-
-    let response: CommandExecResponse = mcp.read_response(command_request_id).await?;
-    assert_eq!(
-        response,
-        CommandExecResponse {
-            exit_code: 0,
-            stdout: "unset".to_string(),
-            stderr: String::new(),
-        }
-    );
-
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test_case::test_case(false; "local core")]
-#[test_case::test_case(true; "exec server")]
-#[tokio::test]
-async fn command_exec_permission_profile_project_roots_use_command_cwd(
-    exec_server: bool,
-) -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    let command_dir = codex_home.path().join("command-cwd");
-    let granted = command_dir.join("granted/child.txt");
-    let sibling = command_dir.join("sibling.txt");
-    let parent = codex_home.path().join("granted/parent.txt");
-    std::fs::create_dir_all(command_dir.join("granted"))?;
-    std::fs::create_dir(codex_home.path().join("granted"))?;
-    std::fs::write(&sibling, b"original")?;
-    std::fs::write(&parent, b"original")?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    insert_command_exec_config(
-        codex_home.path(),
-        r#"
-[permissions.command-cwd.filesystem]
-":root" = "read"
-[permissions.command-cwd.filesystem.":workspace_roots"]
-"granted" = "write"
-"#,
-    )?;
-    let command = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        "printf child > granted/child.txt &&
-         ! (printf sibling > sibling.txt) 2>/dev/null &&
-         ! (printf parent > ../granted/parent.txt) 2>/dev/null"
-            .to_string(),
-    ];
-    let (exit_code, output) = if exec_server {
-        use app_test_support::LocalWebsocketExecServer;
-        use codex_core::config::ConfigBuilder;
-        use codex_core::config::ConfigOverrides;
-        use codex_core::config::LoaderOverrides;
-        use codex_core::exec_env::create_env;
-        use codex_exec_server::Environment;
-        use codex_exec_server::ExecParams;
-        use codex_exec_server::ExecProcessEvent;
-        use codex_exec_server::FileSystemSandboxContext;
-        use codex_utils_path_uri::PathUri;
-
-        let config = ConfigBuilder::default()
-            .codex_home(codex_home.path().to_path_buf())
-            .harness_overrides(ConfigOverrides {
-                cwd: Some(command_dir.clone()),
-                default_permissions: Some("command-cwd".to_string()),
-                ..Default::default()
-            })
-            .loader_overrides(LoaderOverrides::without_managed_config_for_tests())
-            .build()
-            .await?;
-        let server = LocalWebsocketExecServer::start(
-            codex_home.path(),
-            &codex_utils_cargo_bin::cargo_bin("exec-server")?,
-        )
-        .await?;
-        let environment = Environment::create_for_tests(Some(server.websocket_url().to_owned()))?;
-        let cwd = PathUri::from_host_native_path(&command_dir)?;
-        let sandbox = FileSystemSandboxContext::from_permission_profile(
-            config.permissions.permission_profile().clone(),
-            cwd.clone(),
-        );
-        let started = environment
-            .get_exec_backend()
-            .start(ExecParams {
-                process_id: "restricted-write".into(),
-                metadata: None,
-                argv: command,
-                cwd,
-                env_policy: None,
-                shell_snapshot: None,
-                env: create_env(
-                    &config.permissions.shell_environment_policy,
-                    /*thread_id*/ None,
-                ),
-                tty: false,
-                pipe_stdin: false,
-                arg0: None,
-                sandbox: Some(sandbox),
-            })
-            .await?;
-        let mut events = started.process.subscribe_events();
-        let deadline = Instant::now() + DEFAULT_READ_TIMEOUT;
-        let mut status = None;
-        let mut output = String::new();
-        loop {
-            match tokio::time::timeout_at(deadline, events.recv()).await?? {
-                ExecProcessEvent::Output(chunk) => {
-                    output.push_str(&String::from_utf8_lossy(&chunk.chunk.into_inner()));
-                }
-                ExecProcessEvent::Exited { exit_code, .. } => status = Some(exit_code),
-                ExecProcessEvent::Closed { .. } => {
-                    break (
-                        status.context("exec-server closed without an exit code")?,
-                        output,
-                    );
-                }
-                ExecProcessEvent::Failed(message) => {
-                    anyhow::bail!("exec-server failed: {message}\n{output}");
-                }
-            }
-        }
-    } else {
-        let mut mcp = TestAppServer::builder()
-            .with_codex_home(codex_home.path())
-            .without_auto_env()
-            .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-            .await?;
-        let command_request_id = mcp
-            .send_command_exec_request(CommandExecParams {
-                command,
-                process_id: None,
-                tty: false,
-                stream_stdin: false,
-                stream_stdout_stderr: false,
-                output_bytes_cap: None,
-                disable_output_cap: false,
-                disable_timeout: false,
-                timeout_ms: None,
-                cwd: Some("command-cwd".into()),
-                env: None,
-                size: None,
-                sandbox_policy: None,
-                permission_profile: Some("command-cwd".to_string()),
-            })
-            .await?;
-        let response: CommandExecResponse = mcp.read_response(command_request_id).await?;
-        (response.exit_code, response.stderr)
-    };
-    assert_eq!(exit_code, 0, "{output}");
-    assert_eq!(std::fs::read(granted)?, b"child");
-    assert_eq!(std::fs::read(sibling)?, b"original");
-    assert_eq!(std::fs::read(parent)?, b"original");
 
     Ok(())
 }
@@ -631,8 +251,6 @@ async fn command_exec_returns_error_when_local_environment_is_disabled() -> Resu
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -640,47 +258,6 @@ async fn command_exec_returns_error_when_local_environment_is_disabled() -> Resu
         .read_stream_until_error_message(RequestId::Integer(command_request_id))
         .await?;
     assert_eq!(error.error.message, "local environment is not configured");
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn command_exec_rejects_sandbox_policy_with_permission_profile() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;
-    let codex_home = TempDir::new()?;
-    create_config_toml(codex_home.path(), &server.uri(), "never")?;
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-        .await?;
-
-    let command_request_id = mcp
-        .send_command_exec_request(CommandExecParams {
-            command: vec!["sh".to_string(), "-lc".to_string(), "true".to_string()],
-            process_id: None,
-            tty: false,
-            stream_stdin: false,
-            stream_stdout_stderr: false,
-            output_bytes_cap: None,
-            disable_output_cap: false,
-            disable_timeout: false,
-            timeout_ms: None,
-            cwd: None,
-            env: None,
-            size: None,
-            sandbox_policy: Some(SandboxPolicy::DangerFullAccess),
-            permission_profile: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-        })
-        .await?;
-
-    let error = mcp
-        .read_stream_until_error_message(RequestId::Integer(command_request_id))
-        .await?;
-    assert_eq!(
-        error.error.message,
-        "`permissionProfile` cannot be combined with `sandboxPolicy`"
-    );
 
     Ok(())
 }
@@ -710,8 +287,6 @@ async fn command_exec_rejects_disable_timeout_with_timeout_ms() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -751,8 +326,6 @@ async fn command_exec_rejects_disable_output_cap_with_output_bytes_cap() -> Resu
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -792,8 +365,6 @@ async fn command_exec_rejects_negative_timeout_ms() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -833,8 +404,6 @@ async fn command_exec_without_process_id_rejects_streaming() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -878,8 +447,6 @@ async fn command_exec_non_streaming_respects_output_cap() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -926,8 +493,6 @@ async fn command_exec_streaming_does_not_buffer_output() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -990,8 +555,6 @@ async fn command_exec_pipe_streams_output_and_accepts_write() -> Result<()> {
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -1066,8 +629,6 @@ async fn command_exec_tty_implies_streaming_and_reports_pty_output() -> Result<(
             cwd: None,
             env: None,
             size: None,
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -1140,8 +701,6 @@ async fn command_exec_tty_supports_initial_size_and_resize() -> Result<()> {
                 rows: 31,
                 cols: 101,
             }),
-            sandbox_policy: None,
-            permission_profile: None,
         })
         .await?;
 
@@ -1403,43 +962,6 @@ fn decode_delta_notification(
         .params
         .context("command/exec/outputDelta notification should include params")?;
     serde_json::from_value(params).context("deserialize command/exec/outputDelta notification")
-}
-
-fn insert_networked_permission_profile_config(
-    codex_home: &Path,
-    default_permissions: Option<&str>,
-) -> Result<()> {
-    let default_permissions = default_permissions
-        .map(|default_permissions| format!("default_permissions = \"{default_permissions}\"\n\n"))
-        .unwrap_or_default();
-    let inserted_config = format!(
-        r#"{default_permissions}[features]
-network_proxy = true
-
-[permissions.networked.filesystem]
-":root" = "read"
-
-[permissions.networked.network]
-enabled = true
-proxy_url = "http://127.0.0.1:0"
-enable_socks5 = false
-
-"#
-    );
-    insert_command_exec_config(codex_home, &inserted_config)?;
-    Ok(())
-}
-
-fn insert_command_exec_config(codex_home: &Path, inserted_config: &str) -> Result<()> {
-    let config_path = codex_home.join("config.toml");
-    let config = std::fs::read_to_string(&config_path)?;
-    let marker = "\n[model_providers.mock_provider]\n";
-    let (prefix, suffix) = config
-        .split_once(marker)
-        .context("test config should include mock provider table")?;
-    let config = format!("{prefix}\n{inserted_config}{marker}{suffix}");
-    std::fs::write(config_path, config)?;
-    Ok(())
 }
 
 async fn read_initialize_response(

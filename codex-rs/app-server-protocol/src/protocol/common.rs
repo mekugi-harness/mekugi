@@ -1578,10 +1578,9 @@ client_request_definitions! {
         response: v2::FeedbackSaveResponse,
     },
 
-    /// Execute a standalone command (argv vector) under the server's sandbox.
+    /// Execute a standalone command (argv vector) on the server host.
     OneOffCommandExec => "command/exec" {
         params: v2::CommandExecParams,
-        inspect_params: true,
         serialization: optional_command_process_id(params.process_id),
         response: v2::CommandExecResponse,
     },
@@ -2332,7 +2331,6 @@ mod tests {
     use codex_protocol::ThreadId;
     use codex_protocol::account::PlanType;
     use codex_protocol::config_types::MultiAgentMode;
-    use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
     use codex_protocol::parse_command::ParsedCommand;
     use codex_protocol::protocol::CodexResponseHandoffMode;
     use codex_protocol::protocol::ConversationTextRole;
@@ -2582,8 +2580,6 @@ mod tests {
                 cwd: None,
                 env: None,
                 size: None,
-                sandbox_policy: None,
-                permission_profile: None,
             },
         };
         assert_eq!(
@@ -2884,8 +2880,6 @@ mod tests {
                 cwd: None,
                 env: None,
                 size: None,
-                sandbox_policy: None,
-                permission_profile: None,
             },
         };
         assert_eq!(command_exec.serialization_scope(), None);
@@ -4637,32 +4631,6 @@ mod tests {
         };
         let reason = crate::experimental_api::ExperimentalApi::experimental_reason(&request);
         assert_eq!(reason, Some("environment/add"));
-    }
-
-    #[test]
-    fn command_exec_permission_profile_is_marked_experimental() {
-        let request = ClientRequest::OneOffCommandExec {
-            request_id: RequestId::Integer(1),
-            params: v2::CommandExecParams {
-                command: vec!["pwd".to_string()],
-                process_id: None,
-                tty: false,
-                stream_stdin: false,
-                stream_stdout_stderr: false,
-                output_bytes_cap: None,
-                disable_output_cap: false,
-                disable_timeout: false,
-                timeout_ms: None,
-                cwd: None,
-                env: None,
-                size: None,
-                sandbox_policy: None,
-                permission_profile: Some(BUILT_IN_PERMISSION_PROFILE_READ_ONLY.to_string()),
-            },
-        };
-
-        let reason = crate::experimental_api::ExperimentalApi::experimental_reason(&request);
-        assert_eq!(reason, Some("command/exec.permissionProfile"));
     }
 
     #[test]

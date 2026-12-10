@@ -35,10 +35,15 @@ is active), or an unreachable approval channel fails that command with status 1.
 Subsequent commands follow normal shell control flow. Remembered
 approvals are scoped to the thread and expire on detach or disconnect.
 
-OS-level sandboxing is not used; commands execute directly once approved by
-auto-review or a human. The shell guard is an additional interactive check, not
-an OS sandbox: commands that construct executable paths at runtime or invoke
-tools outside the guarded search path may not be recognized.
+Commands run on the host. With on-request approval, an ordinary command
+such as `make build` does not prompt just because a filesystem profile
+was selected. Explicit escalation, dangerous commands, and matching
+approval rules still go through the approval policy. Strict auto-review
+also reviews commands the policy would otherwise allow without a prompt.
+
+The shell guard is an additional interactive check, not an OS sandbox:
+commands that construct executable paths at runtime or invoke tools
+outside the guarded search path may not be recognized.
 
 Interactive sudo commands ask for approval even with cached credentials or
 passwordless sudo. If authentication is needed, a separate secret dialog keeps

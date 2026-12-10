@@ -117,6 +117,19 @@ fn deserialize_client_request(request: JSONRPCRequest) -> Result<ClientRequest, 
 }
 
 fn reject_obsolete_request_fields(request: &JSONRPCRequest) -> Result<(), JSONRPCErrorError> {
+    if request.method == "command/exec"
+        && let Some(params) = request
+            .params
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+        && let Some(field) = ["sandboxPolicy", "permissionProfile"]
+            .into_iter()
+            .find(|key| params.contains_key(*key))
+    {
+        return Err(invalid_params(format!(
+            "`{field}` is not supported: command/exec runs on the host"
+        )));
+    }
     reject_removed_permission_profile(request)?;
     Ok(())
 }
@@ -432,7 +445,6 @@ impl MessageProcessor {
         let command_exec_processor = CommandExecRequestProcessor::new(
             Arc::clone(&config),
             outgoing.clone(),
-            config_manager.clone(),
             Arc::clone(&environment_manager_for_requests),
         );
         let process_exec_processor = ProcessExecRequestProcessor::new(

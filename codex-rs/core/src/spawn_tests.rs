@@ -18,7 +18,6 @@ async fn spawn_trace_omits_sensitive_inputs() -> std::io::Result<()> {
         args: vec!["canary-argument".into()],
         arg0: Some("canary-arg0"),
         cwd: AbsolutePathBuf::from_absolute_path(dir.path())?,
-        network_sandbox_policy: NetworkSandboxPolicy::Enabled,
         stdio_policy: StdioPolicy::RedirectForShellTool,
         env: HashMap::from([("SETTING".into(), "canary-env-value".into())]),
     })

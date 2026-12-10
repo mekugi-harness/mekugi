@@ -13,7 +13,6 @@ async fn evaluates_powershell_inner_commands_against_prompt_rules() {
                 "echo blocked".to_string(),
             ],
             approval_policy: AskForApproval::Never,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -36,7 +35,6 @@ async fn evaluates_powershell_inner_commands_against_allow_rules() {
                 "echo blocked".to_string(),
             ],
             approval_policy: AskForApproval::UnlessTrusted,
-            permission_profile: PermissionProfile::read_only(),
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
@@ -66,108 +64,6 @@ fn commands_for_exec_policy_parses_powershell_shell_wrapper() {
     );
 }
 
-#[test]
-fn unmatched_powershell_read_requires_approval_without_sandbox() {
-    let command = vec!["Get-Content".to_string(), "Cargo.toml".to_string()];
-
-    assert_eq!(
-        Decision::Prompt,
-        render_decision_for_unmatched_command(
-            &command,
-            UnmatchedCommandContext {
-                approval_policy: AskForApproval::UnlessTrusted,
-                permission_profile: &PermissionProfile::read_only(),
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
-                sandbox_permissions: SandboxPermissions::UseDefault,
-                command_origin: ExecPolicyCommandOrigin::PowerShell,
-            },
-        )
-    );
-}
-
-#[test]
-fn read_only_windows_sandbox_runs_unmatched_commands_under_sandbox() {
-    let command = vec!["cmd.exe".to_string(), "/c".to_string(), "dir".to_string()];
-
-    for windows_sandbox_level in [
-        WindowsSandboxLevel::RestrictedToken,
-        WindowsSandboxLevel::Elevated,
-    ] {
-        assert_eq!(
-            Decision::Allow,
-            render_decision_for_unmatched_command(
-                &command,
-                UnmatchedCommandContext {
-                    approval_policy: AskForApproval::Never,
-                    permission_profile: &PermissionProfile::read_only(),
-                    windows_sandbox_level,
-                    sandbox_permissions: SandboxPermissions::UseDefault,
-                    command_origin: ExecPolicyCommandOrigin::Generic,
-                },
-            )
-        );
-    }
-}
-
-#[test]
-fn read_only_windows_policy_without_sandbox_backend_still_requires_approval() {
-    let command = vec!["cmd.exe".to_string(), "/c".to_string(), "dir".to_string()];
-
-    assert_eq!(
-        Decision::Forbidden,
-        render_decision_for_unmatched_command(
-            &command,
-            UnmatchedCommandContext {
-                approval_policy: AskForApproval::Never,
-                permission_profile: &PermissionProfile::read_only(),
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
-                sandbox_permissions: SandboxPermissions::UseDefault,
-                command_origin: ExecPolicyCommandOrigin::Generic,
-            },
-        ),
-        "command is forbidden because approval policy is never and there is no Windows sandbox to rely on"
-    );
-}
-
-#[test]
-fn writable_windows_policy_without_sandbox_backend_still_requires_approval() {
-    let command = vec!["cmd.exe".to_string(), "/c".to_string(), "dir".to_string()];
-    let file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(vec![
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::Root,
-            },
-            access: FileSystemAccessMode::Read,
-            missing_path_behavior: None,
-        },
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special {
-                value: FileSystemSpecialPath::project_roots(/*subpath*/ None),
-            },
-            access: FileSystemAccessMode::Write,
-            missing_path_behavior: None,
-        },
-    ]);
-    let permission_profile = PermissionProfile::from_runtime_permissions(
-        &file_system_sandbox_policy,
-        NetworkSandboxPolicy::Restricted,
-    );
-
-    assert_eq!(
-        Decision::Forbidden,
-        render_decision_for_unmatched_command(
-            &command,
-            UnmatchedCommandContext {
-                approval_policy: AskForApproval::Never,
-                permission_profile: &permission_profile,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
-                sandbox_permissions: SandboxPermissions::UseDefault,
-                command_origin: ExecPolicyCommandOrigin::Generic,
-            },
-        )
-    );
-}
-
 #[tokio::test]
 async fn unmatched_dangerous_powershell_inner_commands_require_approval() {
     let inner_command = vec![
@@ -186,7 +82,6 @@ async fn unmatched_dangerous_powershell_inner_commands_require_approval() {
                 "Remove-Item test -Force".to_string(),
             ],
             approval_policy: AskForApproval::OnRequest,
-            permission_profile: PermissionProfile::Disabled,
             sandbox_permissions: SandboxPermissions::UseDefault,
             prefix_rule: None,
         },
