@@ -2930,7 +2930,6 @@ dependencies = [
  "codex-runtime-agent-instance",
  "codex-secrets",
  "codex-utils-cargo-bin",
- "codex-utils-process",
  "codex-utils-redacted-string",
  "codex-utils-rustls-provider",
  "http",

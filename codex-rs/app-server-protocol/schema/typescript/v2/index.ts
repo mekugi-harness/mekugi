@@ -65,8 +65,6 @@ export type { AuthRecoveryNotification } from "./AuthRecoveryNotification";
 export type { AutoReviewDecisionSource } from "./AutoReviewDecisionSource";
 export type { AutoReviewRequirements } from "./AutoReviewRequirements";
 export type { BackgroundTerminalInvocation } from "./BackgroundTerminalInvocation";
-export type { BedrockProviderId } from "./BedrockProviderId";
-export type { BedrockSettingsParams } from "./BedrockSettingsParams";
 export type { BlockReason } from "./BlockReason";
 export type { BrowserUseAccessApprovalLifetime } from "./BrowserUseAccessApprovalLifetime";
 export type { BrowserUseConfig } from "./BrowserUseConfig";

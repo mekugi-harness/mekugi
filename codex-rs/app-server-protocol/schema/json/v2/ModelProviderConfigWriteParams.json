@@ -2,13 +2,6 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "definitions": {
-    "BedrockProviderId": {
-      "enum": [
-        "amazon-bedrock",
-        "amazon-bedrock-runtime"
-      ],
-      "type": "string"
-    },
     "GcpProviderId": {
       "enum": [
         "gcp"
@@ -55,40 +48,6 @@
             "type"
           ],
           "title": "CustomGatewayProviderSettingsPatch",
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "AWS configuration fields for built-in Bedrock providers.",
-          "properties": {
-            "profile": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "providerId": {
-              "$ref": "#/definitions/BedrockProviderId"
-            },
-            "region": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "bedrock"
-              ],
-              "title": "BedrockProviderSettingsPatchType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "providerId",
-            "type"
-          ],
-          "title": "BedrockProviderSettingsPatch",
           "type": "object"
         },
         {

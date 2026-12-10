@@ -58,26 +58,6 @@
           "type": "object"
         },
         {
-          "properties": {
-            "type": {
-              "enum": [
-                "amazonBedrock"
-              ],
-              "title": "AmazonBedrockAccountType",
-              "type": "string"
-            },
-            "usesCodexManagedCredentials": {
-              "default": false,
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "AmazonBedrockAccount",
-          "type": "object"
-        },
-        {
           "description": "Google Cloud Vertex AI with externally managed credentials.",
           "properties": {
             "type": {
@@ -1867,20 +1847,6 @@
             "personalAccessToken"
           ],
           "type": "string"
-        },
-        {
-          "description": "Amazon Bedrock bearer token managed by Codex.",
-          "enum": [
-            "bedrockApiKey"
-          ],
-          "type": "string"
-        },
-        {
-          "description": "Amazon Bedrock AWS access keys managed by Codex.",
-          "enum": [
-            "bedrockAccessKeys"
-          ],
-          "type": "string"
         }
       ]
     },
@@ -1972,13 +1938,6 @@
         "turnId"
       ],
       "type": "object"
-    },
-    "BedrockProviderId": {
-      "enum": [
-        "amazon-bedrock",
-        "amazon-bedrock-runtime"
-      ],
-      "type": "string"
     },
     "BlockReason": {
       "oneOf": [
@@ -12147,42 +12106,6 @@
           ],
           "title": "ChatgptAuthTokensv2::LoginAccountParams",
           "type": "object"
-        },
-        {
-          "description": "[UNSTABLE] Managed Amazon Bedrock login is experimental.",
-          "properties": {
-            "apiKey": {
-              "type": "string"
-            },
-            "providerId": {
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/BedrockProviderId"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Defaults to Amazon Bedrock Mantle when omitted."
-            },
-            "region": {
-              "type": "string"
-            },
-            "type": {
-              "enum": [
-                "amazonBedrock"
-              ],
-              "title": "AmazonBedrockv2::LoginAccountParamsType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "apiKey",
-            "region",
-            "type"
-          ],
-          "title": "AmazonBedrockv2::LoginAccountParams",
-          "type": "object"
         }
       ],
       "title": "LoginAccountParams"
@@ -12275,22 +12198,6 @@
             "type"
           ],
           "title": "ChatgptAuthTokensv2::LoginAccountResponse",
-          "type": "object"
-        },
-        {
-          "properties": {
-            "type": {
-              "enum": [
-                "amazonBedrock"
-              ],
-              "title": "AmazonBedrockv2::LoginAccountResponseType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "AmazonBedrockv2::LoginAccountResponse",
           "type": "object"
         }
       ],
@@ -16142,34 +16049,6 @@
         },
         {
           "properties": {
-            "profile": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "region": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "bedrock"
-              ],
-              "title": "BedrockProviderSettingsType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "BedrockProviderSettings",
-          "type": "object"
-        },
-        {
-          "properties": {
             "credentialFile": {
               "description": "Path on the app-server host, without credential-file contents.",
               "type": [
@@ -16245,40 +16124,6 @@
             "type"
           ],
           "title": "CustomGatewayProviderSettingsPatch",
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "AWS configuration fields for built-in Bedrock providers.",
-          "properties": {
-            "profile": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "providerId": {
-              "$ref": "#/definitions/BedrockProviderId"
-            },
-            "region": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "bedrock"
-              ],
-              "title": "BedrockProviderSettingsPatchType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "providerId",
-            "type"
-          ],
-          "title": "BedrockProviderSettingsPatch",
           "type": "object"
         },
         {

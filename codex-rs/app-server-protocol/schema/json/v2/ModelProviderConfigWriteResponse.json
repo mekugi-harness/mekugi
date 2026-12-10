@@ -133,34 +133,6 @@
         },
         {
           "properties": {
-            "profile": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "region": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "type": {
-              "enum": [
-                "bedrock"
-              ],
-              "title": "BedrockProviderSettingsType",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "title": "BedrockProviderSettings",
-          "type": "object"
-        },
-        {
-          "properties": {
             "credentialFile": {
               "description": "Path on the app-server host, without credential-file contents.",
               "type": [
