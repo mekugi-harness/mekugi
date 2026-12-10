@@ -14,12 +14,15 @@ use crate::unified_exec::output::CapturedStream;
 use codex_exec_server::ExecProcess;
 use codex_exec_server::ExecProcessEventReceiver;
 use codex_exec_server::ExecProcessFuture;
+use codex_exec_server::ExecServerError;
 use codex_exec_server::ProcessId;
 use codex_exec_server::ProcessSignal;
 use codex_exec_server::ReadResponse;
 use codex_exec_server::StartedExecProcess;
 use codex_exec_server::WriteResponse;
 use codex_exec_server::WriteStatus;
+use codex_protocol::models::ContentItem;
+use codex_protocol::models::ResponseItem;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_output_truncation::TruncationPolicy;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
@@ -209,6 +212,7 @@ struct BlockingTerminateExecProcess {
     process_id: ProcessId,
     terminate_started: watch::Sender<bool>,
     allow_terminate: Arc<Notify>,
+    fail_terminate: bool,
     wake_tx: watch::Sender<u64>,
 }
 
@@ -234,6 +238,9 @@ impl BlockingTerminateExecProcess {
     async fn terminate(&self) -> Result<(), codex_exec_server::ExecServerError> {
         let _ = self.terminate_started.send(true);
         self.allow_terminate.notified().await;
+        if self.fail_terminate {
+            return Err(ExecServerError::Closed);
+        }
         Ok(())
     }
 }
@@ -277,6 +284,7 @@ async fn blocking_terminate_unified_process(
     process_id: i32,
     terminate_started: watch::Sender<bool>,
     allow_terminate: Arc<Notify>,
+    fail_terminate: bool,
 ) -> anyhow::Result<Arc<UnifiedExecProcess>> {
     let (wake_tx, _wake_rx) = watch::channel(0);
     Ok(Arc::new(
@@ -286,6 +294,7 @@ async fn blocking_terminate_unified_process(
                     process_id: process_id.to_string().into(),
                     terminate_started,
                     allow_terminate,
+                    fail_terminate,
                     wake_tx,
                 }),
                 sandbox_type: None,
@@ -661,8 +670,12 @@ async fn reusing_completed_process_returns_unknown_process() -> anyhow::Result<(
     Ok(())
 }
 
+#[test_case::test_case(false; "confirmed")]
+#[test_case::test_case(true; "unconfirmed")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn terminating_initial_exec_command_rechecks_initial_response_state() -> anyhow::Result<()> {
+async fn terminating_initial_exec_command_records_user_intent(
+    fail_terminate: bool,
+) -> anyhow::Result<()> {
     let (session, turn) = test_session_and_turn().await;
     let manager = &session.services.unified_exec_manager;
     let process_id = manager.allocate_process_id().await;
@@ -672,6 +685,7 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
         process_id,
         terminate_started_tx,
         Arc::clone(&allow_terminate),
+        fail_terminate,
     )
     .await?;
     #[allow(deprecated)]
@@ -717,6 +731,26 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
     .await
     .expect("terminate should start")
     .expect("terminate signal sender should stay open");
+    let canceled = format!(
+        "The user canceled exec session {process_id}. Do not restart the canceled operation without a new user request."
+    );
+    let developer_notices = async || {
+        session
+            .clone_history()
+            .await
+            .raw_items()
+            .filter_map(|item| match item {
+                ResponseItem::Message { role, content, .. } if role == "developer" => {
+                    match content.as_slice() {
+                        [ContentItem::InputText { text }] => Some(text.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(developer_notices().await, vec![canceled.clone()]);
 
     {
         let mut store = manager.process_store.lock().await;
@@ -735,15 +769,125 @@ async fn terminating_initial_exec_command_rechecks_initial_response_state() -> a
         .await
         .expect("terminate should finish")
         .expect("terminate task should not panic");
-    assert!(terminated);
-    assert!(
-        !manager
+    assert_eq!(terminated, !fail_terminate);
+    assert_eq!(
+        manager
             .process_store
             .lock()
             .await
             .processes
-            .contains_key(&process_id)
+            .contains_key(&process_id),
+        fail_terminate
     );
+    let mut expected = vec![canceled];
+    if fail_terminate {
+        expected.push(format!(
+            "Termination of canceled exec session {process_id} was not confirmed: the executor termination request failed. Its native process or descendants may still be running."
+        ));
+    }
+    assert_eq!(developer_notices().await, expected);
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_terminate_records_single_cancellation_notice() -> anyhow::Result<()> {
+    let (session, turn) = test_session_and_turn().await;
+    let manager = &session.services.unified_exec_manager;
+    let process_id = manager.allocate_process_id().await;
+    let (terminate_started_tx, mut terminate_started_rx) = watch::channel(false);
+    let allow_terminate = Arc::new(Notify::new());
+    let process = blocking_terminate_unified_process(
+        process_id,
+        terminate_started_tx,
+        Arc::clone(&allow_terminate),
+        /*fail_terminate*/ false,
+    )
+    .await?;
+    #[allow(deprecated)]
+    let cwd = turn.cwd.clone();
+    manager.process_store.lock().await.processes.insert(
+        process_id,
+        ProcessEntry {
+            process,
+            call_id: "call".to_string(),
+            turn_id: turn.sub_id.clone(),
+            process_id,
+            cwd: cwd.into(),
+            initial_exec_command_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            hook_command: "sleep 60".to_string(),
+            tty: true,
+            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
+            permissions: TerminalPermissions::for_launch(
+                turn.initial_environments
+                    .primary()
+                    .expect("turn environment"),
+                TerminalSandboxSource::Native,
+                SandboxPermissions::UseDefault,
+                /*additional_permissions*/ None,
+                /*internal_permissions*/ None,
+            ),
+            session: Arc::downgrade(&session),
+            last_used: Instant::now(),
+        },
+    );
+
+    let first = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move {
+            session
+                .terminate_background_terminal(process_id, /*expected_invocation*/ None)
+                .await
+        }
+    });
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        terminate_started_rx.wait_for(|started| *started),
+    )
+    .await
+    .expect("first terminate should start")
+    .expect("terminate signal sender should stay open");
+
+    let second = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move {
+            session
+                .terminate_background_terminal(process_id, /*expected_invocation*/ None)
+                .await
+        }
+    });
+    tokio::task::yield_now().await;
+
+    allow_terminate.notify_one();
+    let (first_terminated, second_terminated) =
+        tokio::time::timeout(Duration::from_secs(2), async {
+            (
+                first.await.expect("first terminate should not panic"),
+                second.await.expect("second terminate should not panic"),
+            )
+        })
+        .await
+        .expect("both terminates should finish");
+    assert_eq!((first_terminated, second_terminated), (true, false));
+
+    let canceled = format!(
+        "The user canceled exec session {process_id}. Do not restart the canceled operation without a new user request."
+    );
+    let notices = session
+        .clone_history()
+        .await
+        .raw_items()
+        .filter_map(|item| match item {
+            ResponseItem::Message { role, content, .. } if role == "developer" => {
+                match content.as_slice() {
+                    [ContentItem::InputText { text }] => Some(text.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(notices, vec![canceled]);
 
     Ok(())
 }
@@ -763,6 +907,7 @@ async fn terminating_during_stdin_poll_returns_exited_response(
         process_id,
         terminate_started_tx,
         Arc::clone(&allow_terminate),
+        /*fail_terminate*/ false,
     )
     .await?;
     #[allow(deprecated)]

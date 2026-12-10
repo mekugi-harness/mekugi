@@ -125,6 +125,9 @@ mod sleep;
 mod sqlite_recovery;
 mod thread_archive;
 mod thread_attachments;
+#[cfg(not(windows))]
+#[path = "thread_background_terminal_stop_tests.rs"]
+mod thread_background_terminal_stop;
 mod thread_delete;
 mod thread_environments;
 mod thread_fork;

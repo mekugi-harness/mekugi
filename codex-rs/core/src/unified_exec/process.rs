@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use tokio::sync::Mutex;
 use tokio::sync::Notify;
+use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::watch;
@@ -112,6 +113,10 @@ pub(crate) struct UnifiedExecProcess {
     timed_out: AtomicBool,
     /// Explicit termination overrides retention of remote output after exit.
     pub(super) termination_requested: AtomicBool,
+    /// Serializes user-initiated stops per process.
+    pub(super) terminate_gate: Semaphore,
+    /// Tracks whether the user cancellation notice was already recorded for this process.
+    pub(super) terminate_notice_recorded: AtomicBool,
     // The shell may still need to replay this file after process startup returns.
     pub(crate) _shell_snapshot: Option<Arc<ShellSnapshotFile>>,
     pub(crate) skill_read_receipt: StdMutex<Option<SkillReadReceipt>>,
@@ -160,6 +165,8 @@ impl UnifiedExecProcess {
             sandbox_type,
             timed_out: AtomicBool::new(false),
             termination_requested: AtomicBool::new(false),
+            terminate_gate: Semaphore::new(1),
+            terminate_notice_recorded: AtomicBool::new(false),
             _shell_snapshot: None,
             skill_read_receipt: StdMutex::new(None),
         }

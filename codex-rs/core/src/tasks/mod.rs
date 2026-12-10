@@ -47,6 +47,7 @@ use crate::state::RunningTask;
 use crate::state::TaskKind;
 use crate::state::TurnState;
 use crate::turn_timing::IncompleteReason;
+use crate::unified_exec::TerminateProcessOutcome;
 use codex_context_fragments::RenderedFragment;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::CodexErrorInfo;
@@ -1137,15 +1138,41 @@ impl Session {
         self.services.unified_exec_manager.list_processes().await
     }
 
+    #[tracing::instrument(level = "trace", skip_all, fields(process_id))]
     pub(crate) async fn terminate_background_terminal(
         &self,
         process_id: i32,
         expected_invocation: Option<(&str, &str)>,
     ) -> bool {
-        self.services
+        let result = self
+            .services
             .unified_exec_manager
-            .terminate_process(process_id, expected_invocation)
-            .await
+            .terminate_process(process_id, expected_invocation, async || {
+                self.record_background_terminal_notice(format!(
+                    "The user canceled exec session {process_id}. Do not restart the canceled operation without a new user request."
+                ))
+                .await;
+            })
+            .await;
+
+        let terminated = match result {
+            Ok(TerminateProcessOutcome::Stale) => return false,
+            Ok(TerminateProcessOutcome::Exited) => return true,
+            Ok(TerminateProcessOutcome::Terminated) => true,
+            Err(err) => {
+                // Executor errors can contain remote text. Keep it out of model instructions.
+                warn!(%err, "failed to terminate background terminal {process_id}");
+                self.record_background_terminal_notice(format!(
+                    "Termination of canceled exec session {process_id} was not confirmed: the executor termination request failed. Its native process or descendants may still be running."
+                ))
+                .await;
+                false
+            }
+        };
+        if let Err(err) = self.flush_rollout().await {
+            warn!(%err, "failed to flush cancellation notices for background terminal {process_id}");
+        }
+        terminated
     }
 
     async fn record_interrupted_turn_history(

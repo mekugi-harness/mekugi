@@ -106,6 +106,10 @@ pub struct CodexHarnessMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sampled_through_sequence: Option<u64>,
 
+    /// A native stop notice. If unsampled, carry it into a replacement window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_terminal_notice: bool,
+
     /// Host-only evidence, never a separate capture cursor or model API field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capture_deliveries: Vec<CaptureDeliveryReceipt>,

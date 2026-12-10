@@ -809,6 +809,108 @@ async fn steer_preserves_request_origin(
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }
 
+#[tokio::test]
+async fn recorded_input_wake_clears_steer_activity_before_sampling() {
+    let (session, turn_context, _rx) = make_session_and_context_with_rx().await;
+    session
+        .spawn_task(
+            Arc::clone(&turn_context),
+            Vec::new(),
+            NeverEndingTask {
+                kind: TaskKind::Regular,
+                listen_to_cancellation_token: false,
+            },
+        )
+        .await;
+    let turn_state = session
+        .input_queue
+        .turn_state_for_sub_id(&session.active_turn, &turn_context.sub_id)
+        .await
+        .expect("active turn state");
+
+    session
+        .input_queue
+        .notify_recorded_input(turn_state.as_ref())
+        .await;
+    assert!(
+        session
+            .input_queue
+            .has_pending_input(&session.active_turn)
+            .await
+    );
+    assert_eq!(
+        session
+            .input_queue
+            .subscribe_activity(Some(turn_state.as_ref()))
+            .await
+            .1,
+        Some(crate::session::input_queue::InputQueueActivity::Steer)
+    );
+    assert!(
+        session
+            .input_queue
+            .pending_wait_activity(Some(turn_state.as_ref()))
+            .await
+            .steered
+    );
+
+    session
+        .input_queue
+        .clear_recorded_input_before_sampling(&session.active_turn, &turn_context.sub_id)
+        .await;
+    assert!(
+        !session
+            .input_queue
+            .has_pending_input(&session.active_turn)
+            .await
+    );
+    assert_eq!(
+        session
+            .input_queue
+            .subscribe_activity(Some(turn_state.as_ref()))
+            .await
+            .1,
+        None
+    );
+    assert!(
+        !session
+            .input_queue
+            .pending_wait_activity(Some(turn_state.as_ref()))
+            .await
+            .steered
+    );
+
+    // Clearing a recorded-input wake must not drop a real queued steer.
+    session
+        .input_queue
+        .extend_pending_input_and_notify_for_turn_state(
+            turn_state.as_ref(),
+            vec![TurnInput::UserInput {
+                metadata: Default::default(),
+                content: vec![ResolvedUserInput::text("real steer".to_owned())],
+                client_id: None,
+            }],
+        )
+        .await;
+    session
+        .input_queue
+        .notify_recorded_input(turn_state.as_ref())
+        .await;
+    session
+        .input_queue
+        .clear_recorded_input_before_sampling(&session.active_turn, &turn_context.sub_id)
+        .await;
+    assert_eq!(
+        session
+            .input_queue
+            .subscribe_activity(Some(turn_state.as_ref()))
+            .await
+            .1,
+        Some(crate::session::input_queue::InputQueueActivity::Steer)
+    );
+    session.abort_all_tasks(TurnAbortReason::Interrupted).await;
+}
+
 #[test]
 fn dictation_metadata_is_captured_per_input_and_removed_from_responses() {
     use std::collections::HashMap;

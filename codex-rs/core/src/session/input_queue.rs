@@ -157,6 +157,8 @@ pub(crate) struct TurnInputQueue {
     items: Vec<InputQueueEntry>,
     /// Activity from notifying writes. Passive response items do not wake a wait.
     notified_activity: Option<InputQueueActivity>,
+    /// History was recorded before the active turn could sample it.
+    recorded_input_pending: bool,
 }
 
 /// Session-scoped pending input storage and active-turn mailbox delivery coordination.
@@ -472,11 +474,12 @@ impl InputQueue {
         let mut turn_state = turn_state.lock().await;
         // Explicit same-turn work still needs a follow-up. Queue-only agent mail does not: keep
         // it pending so task completion records it for the next turn without sampling again.
-        if turn_state
-            .pending_input
-            .items
-            .iter()
-            .any(|entry| !entry.input.is_queue_only_mail())
+        if turn_state.pending_input.recorded_input_pending
+            || turn_state
+                .pending_input
+                .items
+                .iter()
+                .any(|entry| !entry.input.is_queue_only_mail())
         {
             return;
         }
@@ -526,6 +529,29 @@ impl InputQueue {
         }
         self.activity_tx
             .send_replace(activity.unwrap_or(InputQueueActivity::Steer));
+    }
+
+    /// Wake active work for durable history already available to the next sample.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn notify_recorded_input(&self, turn_state: &Mutex<TurnState>) {
+        {
+            let mut turn_state = turn_state.lock().await;
+            turn_state.pending_input.recorded_input_pending = true;
+            turn_state.accept_mailbox_delivery_for_current_turn();
+        }
+        self.activity_tx.send_replace(InputQueueActivity::Steer);
+    }
+
+    /// A sample reads durable history even when a tool continuation defers queued inputs.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(super) async fn clear_recorded_input_before_sampling(
+        &self,
+        active_turn: &Mutex<Option<ActiveTurn>>,
+        sub_id: &str,
+    ) {
+        if let Some(turn_state) = self.turn_state_for_sub_id(active_turn, sub_id).await {
+            turn_state.lock().await.pending_input.recorded_input_pending = false;
+        }
     }
 
     pub(crate) async fn extend_pending_input_for_turn_state(
@@ -614,12 +640,13 @@ impl TurnInputQueue {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && !self.recorded_input_pending
     }
 
     fn pending_activity(&self) -> Option<InputQueueActivity> {
-        if self.notified_activity == Some(InputQueueActivity::Steer) {
-            return self.notified_activity;
+        if self.recorded_input_pending || self.notified_activity == Some(InputQueueActivity::Steer)
+        {
+            return Some(InputQueueActivity::Steer);
         }
         self.items
             .iter()

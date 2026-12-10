@@ -535,6 +535,12 @@ pub(crate) async fn run_turn(
 
             super::token_budget::maybe_record_context_usage(&sess, step_context.as_ref()).await;
 
+            // The next request includes already-recorded history even when queued inputs
+            // are deferred or a stop landed after draining the queue. Consume that wake
+            // before taking the snapshot.
+            sess.input_queue
+                .clear_recorded_input_before_sampling(&sess.active_turn, &turn_context.sub_id)
+                .await;
             // Construct the input that we will send to the model.
             let sampling_request_input = sess
                 .clone_history()

@@ -4917,6 +4917,28 @@ impl Session {
                     })
                     .cloned(),
             );
+            // Include native stop notices accepted before installation, even if
+            // they arrived after the reset captured its input history.
+            let history = state.history.annotated_items();
+            let sampled_through = crate::context_manager::sampled_through(history);
+            let pending_stops = history
+                .iter()
+                .filter(|entry| {
+                    entry.metadata.as_ref().is_some_and(|entry| {
+                        entry.background_terminal_notice
+                            && entry
+                                .history_sequence
+                                .is_some_and(|seq| seq > sampled_through)
+                    })
+                })
+                .filter(|entry| {
+                    !items
+                        .iter()
+                        .any(|replacement| replacement.item.id() == entry.item.id())
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            items.extend(pending_stops);
             state.history.checkpoint_sampling(&mut items);
             let replacement_history = items.clone();
             state

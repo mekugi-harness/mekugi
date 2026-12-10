@@ -1594,50 +1594,72 @@ impl UnifiedExecProcessManager {
             .collect()
     }
 
+    #[tracing::instrument(level = "trace", skip_all, fields(process_id))]
     pub(crate) async fn terminate_process(
         &self,
         process_id: i32,
         expected_invocation: Option<(&str, &str)>,
-    ) -> bool {
-        let (process, already_exited) = {
+        on_live_stop: impl AsyncFnOnce(),
+    ) -> Result<TerminateProcessOutcome, UnifiedExecError> {
+        let process = {
             let store = self.process_store.lock().await;
             let Some(entry) = store.processes.get(&process_id) else {
-                return false;
+                return Ok(TerminateProcessOutcome::Stale);
             };
             if expected_invocation.is_some_and(|(turn_id, item_id)| {
                 entry.turn_id != turn_id || entry.call_id != item_id
             }) {
-                return false;
+                return Ok(TerminateProcessOutcome::Stale);
             }
-            (Arc::clone(&entry.process), entry.process.has_exited())
+            Arc::clone(&entry.process)
         };
 
-        if already_exited {
-            // Stop the output producer even when only its inherited pipes remain open.
-            process.terminate();
-        } else if process.terminate_confirmed().await.is_err() {
-            return false;
+        let Ok(_terminate_permit) = process.terminate_gate.acquire().await else {
+            return Ok(TerminateProcessOutcome::Stale);
+        };
+        let still_registered = {
+            let store = self.process_store.lock().await;
+            store
+                .processes
+                .get(&process_id)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.process, &process))
+        };
+        if !still_registered || process.termination_requested.load(Ordering::Acquire) {
+            return Ok(TerminateProcessOutcome::Stale);
         }
 
-        let _entry = {
-            let mut store = self.process_store.lock().await;
-            let Some(entry) = store.processes.get(&process_id) else {
-                return true;
-            };
-            if !Arc::ptr_eq(&entry.process, &process) {
-                return true;
+        let outcome = if process.has_exited() {
+            // Stop the output producer even when only its inherited pipes remain open.
+            process.terminate();
+            TerminateProcessOutcome::Exited
+        } else {
+            // Publish the user's intent before termination can unblock the tool call.
+            if !process.terminate_notice_recorded.load(Ordering::Acquire) {
+                on_live_stop().await;
+                process
+                    .terminate_notice_recorded
+                    .store(true, Ordering::Release);
             }
-            if entry.initial_exec_command_active.load(Ordering::Acquire) {
-                return true;
-            }
-            let Some(entry) = store.remove(process_id) else {
-                return false;
-            };
-            entry
+            process.terminate_confirmed().await?;
+            TerminateProcessOutcome::Terminated
         };
+        drop(_terminate_permit);
 
-        true
+        let mut store = self.process_store.lock().await;
+        if store.processes.get(&process_id).is_some_and(|entry| {
+            Arc::ptr_eq(&entry.process, &process)
+                && !entry.initial_exec_command_active.load(Ordering::Acquire)
+        }) {
+            store.remove(process_id);
+        }
+        Ok(outcome)
     }
+}
+
+pub(crate) enum TerminateProcessOutcome {
+    Stale,
+    Exited,
+    Terminated,
 }
 
 #[derive(PartialEq, Eq)]

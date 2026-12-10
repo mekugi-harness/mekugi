@@ -48,6 +48,7 @@ pub(crate) mod output;
 mod process;
 mod process_manager;
 pub(crate) mod skill_read_receipt;
+pub(crate) use process_manager::TerminateProcessOutcome;
 pub(crate) use process_manager::exec_env_policy_from_shell_policy;
 mod process_state;
 pub(crate) mod shell_evidence;

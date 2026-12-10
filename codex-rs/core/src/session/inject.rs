@@ -1,8 +1,12 @@
 use super::RealtimeRecord;
 use super::TurnInput as PendingTurnInput;
 use super::session::Session;
+use super::thread_settings;
 use super::turn_context::TurnContext;
+use crate::context::ContextualUserFragment;
+use crate::context::DeveloperInstructions;
 use codex_features::Feature;
+use codex_history::CodexHarnessMetadata;
 use codex_history::ResponseItemEnvelope;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
@@ -203,6 +207,53 @@ impl Session {
             .await;
         self.record_prepared_items(turn, turn.model_info(), items, Some(RealtimeRecord::Chunk))
             .await
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "checking the active turn and signaling its input queue must be atomic"
+    )]
+    pub(crate) async fn record_background_terminal_notice(&self, notice: String) {
+        let turn_context = self
+            .active_turn
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|turn| turn.task.as_ref())
+            .map(|task| Arc::clone(&task.turn_context));
+        let turn_context = match turn_context {
+            Some(context) => context,
+            None => self.new_inject_items_context().await,
+        };
+        let notice = ResponseItemEnvelope {
+            item: ContextualUserFragment::into(DeveloperInstructions::new(notice)),
+            metadata: Some(CodexHarnessMetadata {
+                background_terminal_notice: true,
+                ..Default::default()
+            }),
+        };
+        {
+            // A notice written after a checkpoint installs must also follow it in the rollout.
+            let _guard = thread_settings::acquire_persistence_lock(self).await;
+            self.record_annotated_conversation_items(
+                &turn_context,
+                turn_context.model_info(),
+                vec![notice],
+            )
+            .await;
+        }
+
+        // Only the wake is turn-local. Interrupting the turn must not discard the notice.
+        let active = self.active_turn.lock().await;
+        if let Some(turn) = active
+            .as_ref()
+            .filter(|turn| turn.task.is_some() && turn.finishing.is_none())
+        {
+            self.input_queue
+                .notify_recorded_input(&turn.turn_state)
+                .await;
+        }
     }
 
     /// Injects items into active work, or records them without starting a turn.

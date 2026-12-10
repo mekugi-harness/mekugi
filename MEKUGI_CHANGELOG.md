@@ -356,7 +356,10 @@ git diff rust-v0.173.0 HEAD
 - Background-terminal listings include the command's turn ID. Callers can
   resolve retained output in that turn and pass the turn and item IDs to stop
   so a stale action cannot terminate a replacement using the same process ID.
-  Older process-ID-only stop requests still work.
+  Older process-ID-only stop requests still work. A live stop records a
+  developer notice without starting a turn and warns the model if the executor
+  cannot confirm termination. Unsampled notices survive a context reset. Stale
+  invocation IDs stay silent. The RPC response shape is unchanged.
   A unified-exec rejection before launch publishes its native result in the
   command item, separately from closure of the approval prompt.
   A thread-ID notification reports registration or exit, including for family
