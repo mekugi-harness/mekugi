@@ -94,6 +94,7 @@ impl RetainedContext {
         let entry = Ordered {
             revision,
             inherited,
+            text_truncated: false,
             order,
             value: message,
         };

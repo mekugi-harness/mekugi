@@ -16,6 +16,7 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::GuardianRetentionPolicy;
 use codex_thread_context_ids::ThreadContextIds;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -108,6 +109,8 @@ struct Ordered<T> {
     revision: Option<codex_protocol::ResponseItemId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     inherited: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    text_truncated: bool,
     #[serde(default)]
     order: u64,
     #[serde(flatten)]
@@ -253,6 +256,9 @@ pub struct RetainedContext {
     assistant_messages_incomplete: bool,
     #[serde(default)]
     next_order: u64,
+    /// Successful completion, scoped to its owning thread. Keys follow retained user records.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    completed_user_turns: BTreeMap<String, ThreadId>,
     /// Delivery snapshots share local input order, so later steers can be undone independently.
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     sender_deliveries: VecDeque<Ordered<SenderUserMessages>>,
@@ -412,12 +418,73 @@ impl RetainedContext {
         } else {
             MAX_FAMILY_RECORDS
         };
+        let count = self.user_messages.len();
         bound_family_with_limit(
             &mut self.user_messages,
             &mut self.user_messages_incomplete,
             max_records,
             MAX_FAMILY_BYTES,
         );
+        if self.user_messages.len() != count {
+            self.prune_completed_user_turns();
+        }
+    }
+
+    /// Records completion only for local user inputs still in the bounded history.
+    pub fn complete_user_turn(&mut self, thread_id: ThreadId, turn_id: &str) {
+        if self
+            .user_messages
+            .iter()
+            .any(|entry| !entry.inherited && entry.value.turn_id == turn_id)
+        {
+            self.completed_user_turns
+                .insert(turn_id.to_owned(), thread_id);
+        }
+    }
+
+    /// Retained local turns whose completion may still need to be recovered on resume.
+    pub fn unconfirmed_user_turns(&self) -> BTreeSet<String> {
+        self.user_messages
+            .iter()
+            .filter(|entry| {
+                !entry.inherited
+                    && entry.value.origin.is_user()
+                    && !self.completed_user_turns.contains_key(&entry.value.turn_id)
+            })
+            .map(|entry| entry.value.turn_id.clone())
+            .collect()
+    }
+
+    /// Retained text from earlier completed user turns owned by this thread, paired with
+    /// whether the stored text itself was truncated.
+    pub fn completed_user_messages(
+        &self,
+        thread_id: ThreadId,
+        active_turn: &str,
+    ) -> impl DoubleEndedIterator<Item = (&RetainedUserMessage, bool)> {
+        self.user_messages
+            .iter()
+            .filter(move |entry| {
+                !entry.inherited
+                    && entry.value.origin.is_user()
+                    && entry.value.turn_id != active_turn
+                    && self.completed_user_turns.get(&entry.value.turn_id) == Some(&thread_id)
+            })
+            .map(|entry| (&entry.value, entry.text_truncated))
+    }
+
+    fn prune_completed_user_turns(&mut self) {
+        if self.completed_user_turns.is_empty() {
+            return;
+        }
+        let local_turns = self
+            .user_messages
+            .iter()
+            .filter(|entry| !entry.inherited)
+            .map(|entry| entry.value.turn_id.as_str())
+            .collect::<BTreeSet<_>>();
+        self.completed_user_turns
+            .retain(|turn, _| local_turns.contains(turn.as_str()));
     }
 
     /// Projects the message families for consumers using the Fixed retention window.
@@ -482,6 +549,7 @@ impl RetainedContext {
         self.sender_deliveries.push_back(Ordered {
             revision: None,
             inherited: false,
+            text_truncated: false,
             order,
             value: messages,
         });
@@ -574,9 +642,29 @@ impl RetainedContext {
     /// Returns the captured source for the original envelope, independently of buffer eviction.
     pub fn record_user_message(
         &mut self,
+        message: RetainedUserMessage,
+        source: RetainedInputSource,
+        context_ids: &ThreadContextIds,
+    ) -> Option<RetainedSource> {
+        self.record_user_message_entry(message, source, context_ids, /*text_truncated*/ false)
+    }
+
+    /// Records a user message whose stored text was already truncated before entering history.
+    pub fn record_truncated_user_message(
+        &mut self,
+        message: RetainedUserMessage,
+        source: RetainedInputSource,
+        context_ids: &ThreadContextIds,
+    ) -> Option<RetainedSource> {
+        self.record_user_message_entry(message, source, context_ids, /*text_truncated*/ true)
+    }
+
+    fn record_user_message_entry(
+        &mut self,
         mut message: RetainedUserMessage,
         source: RetainedInputSource,
         context_ids: &ThreadContextIds,
+        text_truncated: bool,
     ) -> Option<RetainedSource> {
         message.bound(self.user_record_bytes());
         let inherited = source == RetainedInputSource::Inherited;
@@ -613,6 +701,7 @@ impl RetainedContext {
         }) {
             if self.user_messages[index].value == message
                 && self.user_messages[index].inherited == inherited
+                && self.user_messages[index].text_truncated == text_truncated
             {
                 return self.user_messages[index].source(RetainedSourceRole::User);
             }
@@ -632,6 +721,7 @@ impl RetainedContext {
         let entry = Ordered {
             revision,
             inherited,
+            text_truncated,
             order,
             value: message,
         };
@@ -707,6 +797,7 @@ impl RetainedContext {
                 self.verified_answers.push_back(Ordered {
                     revision: None,
                     inherited: false,
+                    text_truncated: false,
                     order,
                     value: answer.clone(),
                 });
@@ -852,6 +943,7 @@ impl RetainedContext {
             self.user_messages.retain(|entry| entry.key() < boundary);
             self.assistant_messages
                 .retain(|entry| entry.key() < boundary);
+            self.prune_completed_user_turns();
             return;
         }
         self.user_messages_incomplete |= first_removed_message_id.is_some()
@@ -875,6 +967,7 @@ impl RetainedContext {
             (source != RetainedInputSource::Inherited || message.inherited)
                 && !turn_ids.contains(&message.value.turn_id.as_str())
         });
+        self.prune_completed_user_turns();
     }
 }
 

@@ -824,8 +824,26 @@ async fn token_budget_context_uses_new_window_after_compaction(
     );
     assert_ne!(post_compaction_window_id, initial_window_id);
     assert!(
-        !requests[1].body_contains_text("before compact"),
-        "token budget compaction should drop prior user messages"
+        !requests[1]
+            .message_input_texts("user")
+            .iter()
+            .any(|text| text == "before compact"),
+        "token budget compaction should drop standalone prior user turns from conversation history"
+    );
+    assert!(
+        requests[1]
+            .message_input_texts("user")
+            .iter()
+            .any(|text| text.contains("<prior_user_turns>")
+                && text.contains("Prior user message:\nbefore compact")),
+        "token budget compaction should retain verbatim prior user turns in a user-role fragment"
+    );
+    assert!(
+        !requests[1]
+            .message_input_texts("developer")
+            .iter()
+            .any(|text| text.contains("before compact")),
+        "prior user turns must not be promoted into developer-role messages"
     );
     assert!(
         !requests[1].body_contains_text("assistant before compact"),
@@ -1352,6 +1370,222 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     Ok(())
 }
 
+#[test_case(false; "current checkpoint")]
+#[test_case(true; "legacy checkpoint")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_context_recovers_completed_user_text_live_and_after_resume(
+    legacy_checkpoint: bool,
+) -> Result<()> {
+    use codex_protocol::models::ImageReference;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let completed = |id| {
+        sse(vec![
+            ev_assistant_message("answer", "Acknowledged."),
+            ev_completed(id),
+        ])
+    };
+    let reset = |id| {
+        sse(vec![
+            ev_function_call(id, "new_context", "{}"),
+            ev_completed(id),
+        ])
+    };
+    let mut script = vec![
+        completed("constraint"),
+        completed("over-budget"),
+        completed("fits-one"),
+        completed("fits-two"),
+        completed("oversized"),
+        completed("mixed-media"),
+        reset("first-reset"),
+        reset("second-reset"),
+        completed("checkpointed"),
+        reset("resumed-reset"),
+        completed("resumed"),
+    ];
+    if legacy_checkpoint {
+        script.extend((0..9).map(|_| completed("short-prompt")));
+        script.extend([reset("check-count"), completed("count-checked")]);
+    }
+    let responses = mount_sse_sequence(&server, script).await;
+    let mut policy = codex_guardian_context::ElasticBudgetConfig::default();
+    let entry_tokens = 900;
+    let skills_minimum = codex_guardian_context::DEFAULT_MAX_INPUT_TOKENS
+        - usize::try_from(policy.total_minimum_tokens())?
+        + entry_tokens;
+    policy.sections.insert(
+        codex_guardian_context::ElasticSection::TrustedSkills,
+        codex_guardian_context::ElasticSectionLimits::new(skills_minimum, entry_tokens)?,
+    );
+    let fixture = || {
+        let policy = policy.clone();
+        test_codex().with_config(move |config| {
+            config.features.enable(Feature::TokenBudget).unwrap();
+            // Elastic retention can preserve more than eight inputs. Exercise the reset's
+            // own message cap independently of the underlying recorder's default cap.
+            config.guardian_sync_elastic_budget = legacy_checkpoint.then_some(policy);
+        })
+    };
+    let initial = fixture().build(&server).await?;
+    let exact = "  instead of maintaining our own subset\ndrop the rest existing flag parsing from go.  \n保留原文 ";
+    let over_budget = format!("Over the combined reload budget. {}", "A".repeat(2970));
+    let fits_one = format!("Fitting message one. {}", "B".repeat(2970));
+    let fits_two = format!("Fitting message two. {}", "C".repeat(2970));
+    let large = format!("Oversized paste. {}", "D".repeat(12_000));
+    for prompt in [exact, &over_budget, &fits_one, &fits_two, &large] {
+        initial.submit_text_turn(prompt).await?;
+    }
+    let media_text = "Mixed-media text survives without its image.";
+    let media_file = "file-previous-image";
+    initial
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![
+            UserInput::Text {
+                text: media_text.into(),
+                text_elements: vec![],
+            },
+            UserInput::Image {
+                image: ImageReference::File {
+                    file_id: media_file.into(),
+                },
+                detail: None,
+            },
+        ]))
+        .await?;
+    wait_for_event(&initial.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let active = "Reset and check the earlier constraint.";
+    initial.submit_text_turn(active).await?;
+    let first = responses.requests();
+    assert_eq!(first.len(), 9);
+    assert!(first[6].body_contains_text(media_text));
+    assert!(first[6].body_contains_text(media_file));
+    for after_reset in [&first[7], &first[8]] {
+        assert_eq!(
+            after_reset
+                .body_json()
+                .to_string()
+                .matches("Prior user message:")
+                .count(),
+            4,
+            "automatic recovery keeps exact text including mixed-media text across resets"
+        );
+        assert_eq!(
+            after_reset
+                .message_input_texts("user")
+                .iter()
+                .filter(|text| text.as_str() == active)
+                .count(),
+            1
+        );
+        assert!(after_reset.body_contains_text(
+            "Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):"
+        ));
+        assert!(after_reset.body_contains_text(&format!("Prior user message:\n{exact}")));
+        assert!(after_reset.body_contains_text(&format!(
+            "Prior user message:\n{fits_one}\n\nPrior user message:\n{fits_two}\n\nPrior user message:\n{media_text}"
+        )));
+        for omitted in [
+            "Over the combined reload budget.",
+            "Oversized paste.",
+            media_file,
+            "Acknowledged.",
+        ] {
+            assert!(
+                !after_reset.body_contains_text(omitted),
+                "unexpected historical content {omitted:?}"
+            );
+        }
+        assert!(!after_reset.body_contains_text(&format!("Prior user message:\n{active}")));
+    }
+
+    let mut builder = fixture();
+    let resumed = if legacy_checkpoint {
+        // Reopen the same history as an older Mekugi build would have written it:
+        // original completion events survive, but the compaction has no completion map.
+        let path = initial.codex.rollout_path().expect("saved rollout");
+        initial.codex.shutdown_and_wait().await?;
+        let rollout = std::fs::read_to_string(&path)?;
+        let mut lines = Vec::new();
+        let mut changed = 0;
+        for line in rollout.lines() {
+            let mut item: Value = serde_json::from_str(line)?;
+            if item["type"] == "compacted"
+                && let Some(retained) = item["payload"]["retained_context"].as_object_mut()
+                && retained.remove("completed_user_turns").is_some()
+            {
+                changed += 1;
+                lines.push(item.to_string());
+            } else {
+                lines.push(line.to_owned());
+            }
+        }
+        assert_eq!(changed, 2);
+        std::fs::write(&path, format!("{}\n", lines.join("\n")))?;
+        builder
+            .resume(&server, Arc::clone(&initial.home), path)
+            .await?
+    } else {
+        builder.restart(&server, &initial).await?
+    };
+    assert_eq!(
+        resumed.session_configured.thread_id,
+        initial.session_configured.thread_id
+    );
+    let after_resume = "Recover the earlier constraint after restarting.";
+    resumed.submit_text_turn(after_resume).await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 11);
+    let first_after_resumed_reset = &requests[10];
+    assert!(first_after_resumed_reset.body_contains_text(&format!("Prior user message:\n{exact}")));
+    assert!(
+        first_after_resumed_reset.body_contains_text(&format!("Prior user message:\n{media_text}"))
+    );
+    assert_eq!(
+        first_after_resumed_reset
+            .message_input_texts("user")
+            .iter()
+            .filter(|text| text.as_str() == after_resume)
+            .count(),
+        1
+    );
+    assert!(
+        !first_after_resumed_reset
+            .body_contains_text(&format!("Prior user message:\n{after_resume}"))
+    );
+    if legacy_checkpoint {
+        let prompts = (0..9)
+            .map(|n| format!("Short prior message {n}."))
+            .collect::<Vec<_>>();
+        for prompt in &prompts {
+            resumed.submit_text_turn(prompt).await?;
+        }
+        resumed
+            .submit_text_turn("Check the message-count limit.")
+            .await?;
+        let requests = responses.requests();
+        assert_eq!(requests.len(), 22);
+        let last = requests.last().expect("first request after the last reset");
+        assert!(!last.body_contains_text(&prompts[0]));
+        assert!(last.body_contains_text(
+            "Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):"
+        ));
+        let expected = prompts[1..]
+            .iter()
+            .map(|text| format!("Prior user message:\n{text}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        assert!(last.body_contains_text(&expected));
+    }
+    resumed.codex.shutdown_and_wait().await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_context_retains_active_prompt_steer_and_answer_twice() -> Result<()> {
     use core_test_support::responses::ev_function_call_with_namespace;
@@ -1493,7 +1727,22 @@ async fn new_context_retains_active_prompt_steer_and_answer_twice() -> Result<()
         assert_eq!(definitions[0]["id"], "q1");
         assert_eq!(definitions[0]["question"], question);
         assert_eq!(definitions[0]["options"][1]["label"], "Archive");
-        assert!(!body.to_string().contains("Prior turn, ask two questions."));
+        assert!(
+            items.iter().any(|item| {
+                item["role"].as_str() == Some("user")
+                    && item["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| p["text"].as_str())
+                        .any(|text| {
+                            text.contains("<prior_user_turns>")
+                                && text
+                                    .contains("Prior user message:\nPrior turn, ask two questions.")
+                        })
+            }),
+            "prior completed user turn should be retained in a user-role prior_user_turns fragment"
+        );
         assert!(!body.to_string().contains("Unanswered second question"));
     }
     streaming.shutdown().await;

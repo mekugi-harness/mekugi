@@ -65,12 +65,24 @@ by a cost estimate. `wait_agent` has no reset or reload fields. Use standalone
 `functions.new_context` for checkpoints; same-cell reset-and-wait ordering is not
 established, so a reset acknowledgement is not proof that reset has finished.
 
+Summary-free resets automatically include bounded verbatim user text from
+recent completed turns in the same thread, including after resume, without
+requiring a reload selector. Retention supplies up to eight retained user
+messages and at most 8 KiB of message text, selecting the newest entries that
+fit and presenting them in order. Mixed-media turns keep their text without
+the media. When at least one message is retained, the header notes if earlier,
+oversized, or non-text content was omitted; if nothing eligible remains, no
+prior-turn block is added. Generated summaries, contextual fragments, and async
+question reply envelopes are excluded. The active turn is retained separately.
+
 Agents can save durable state at a useful checkpoint without waiting for a
 usage notice. Near a hard limit the runtime offers a checkpoint step with the
 old history still available. A jump past the limit resets without waiting.
 A mid-turn reset keeps the original prompt, later user instructions, and
-answered async questions with their choices. It does not pin those inputs in
-future turns. If the retained context still reaches the hard limit, the turn
+answered async questions with their choices. Those active-turn items are not
+pinned in full across future turns; once the turn completes, only bounded
+verbatim user text (excluding question reply envelopes) carries into later
+resets. If the retained context still reaches the hard limit, the turn
 stops with an error instead of repeating tool calls. Live background shells are listed by ID with bounded command
 and working-directory text. The processes themselves are not restarted.
 

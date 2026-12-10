@@ -1636,8 +1636,8 @@ impl Session {
                     mut skills,
                     ..
                 } = usage_metrics::ThreadUsageMetrics::restore(self.thread_id, &rollout_items);
-                // Paginated model context can stop at a compaction checkpoint. Usage
-                // accounts for the thread's own earlier responses, not just that suffix.
+                // The paginated checkpoint can omit earlier usage and completion events.
+                let mut full_history = None;
                 if matches!(turn_context.history_mode, ThreadHistoryMode::Paginated)
                     && rollout_items
                         .iter()
@@ -1659,6 +1659,7 @@ impl Session {
                             );
                             usage = observed.usage;
                             skills = observed.skills;
+                            full_history = Some(history.items);
                         }
                         Err(error) => {
                             warn!(
@@ -1690,6 +1691,14 @@ impl Session {
                 let previous_turn_settings = self
                     .apply_rollout_reconstruction(&turn_context, &rollout_items)
                     .await;
+                self.state
+                    .lock()
+                    .await
+                    .history
+                    .restore_completed_user_turns(
+                        self.thread_id,
+                        full_history.as_deref().unwrap_or(&rollout_items),
+                    );
 
                 // If resuming, warn when the last recorded model differs from the current one.
                 let curr: &str = turn_context.model_info().slug.as_str();
@@ -2570,14 +2579,16 @@ impl Session {
                 .record_item_started(item_id.to_owned(), started_at_ms)
                 .await;
         }
-        if let EventMsg::TurnComplete(completed) = &msg
-            && completed.error.is_some()
-        {
-            self.state
-                .lock()
-                .await
-                .history
-                .record_rejected_file_audio(completed);
+        if let EventMsg::TurnComplete(completed) = &msg {
+            if completed.error.is_none() {
+                self.record_completed_user_turn(&completed.turn_id).await;
+            } else {
+                self.state
+                    .lock()
+                    .await
+                    .history
+                    .record_rejected_file_audio(completed);
+            }
         }
         if let EventMsg::Error(error) = &mut msg
             && error
@@ -5417,6 +5428,12 @@ impl Session {
             ResponseItemEnvelope::is_always_retained,
             Some(&turn_context.config.features),
         );
+        let prior_user_turns = self
+            .prior_user_turns_fragment(&turn_context.sub_id)
+            .await
+            .map(|fragment| {
+                ResponseItemEnvelope::new(crate::context::ContextualUserFragment::into(fragment))
+            });
         let retained_inputs = context_window_inputs::retain_active_turn_inputs(
             self,
             turn_context,
@@ -5453,6 +5470,7 @@ impl Session {
             crate::context_manager::updates::merge_world_state_updates(context_updates)
                 .into_iter()
                 .map(ResponseItemEnvelope::new)
+                .chain(prior_user_turns)
                 .chain(retained_inputs)
                 .chain(reload_items)
                 .collect();

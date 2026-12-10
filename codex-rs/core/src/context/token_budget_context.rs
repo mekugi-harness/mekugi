@@ -323,3 +323,36 @@ impl ContextualUserFragment for AutoCompactFallbackPrompt {
         input_text(self.message.clone())
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PriorUserTurns {
+    body: String,
+}
+
+impl PriorUserTurns {
+    pub(crate) fn new(body: String) -> Self {
+        Self { body }
+    }
+}
+
+impl ContextualUserFragment for PriorUserTurns {
+    fn content_kind(&self) -> ContentItemKind {
+        ContentItemKind("token_budget.prior_user_turns".to_string())
+    }
+
+    fn role(&self) -> &'static str {
+        "user"
+    }
+
+    fn markers(&self) -> (&'static str, &'static str) {
+        Self::type_markers()
+    }
+
+    fn type_markers() -> (&'static str, &'static str) {
+        ("<prior_user_turns>", "</prior_user_turns>")
+    }
+
+    fn body(&self) -> ContentItem {
+        input_text(format!("\n{}\n", self.body))
+    }
+}

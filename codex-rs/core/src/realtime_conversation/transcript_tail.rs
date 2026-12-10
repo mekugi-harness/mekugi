@@ -97,6 +97,7 @@ async fn record_input(
     events.push(completed);
     events.extend(legacy);
     if recording_turn {
+        session.record_completed_user_turn(&turn.sub_id).await;
         events.push(EventMsg::TurnComplete(TurnCompleteEvent {
             turn_id: turn.sub_id.clone(),
             root_turn_id: Some(turn.sub_id.clone()),

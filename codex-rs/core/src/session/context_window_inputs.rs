@@ -107,6 +107,10 @@ pub(super) fn question_reply_body(item: &ResponseItem) -> Option<&str> {
     let ContentItem::InputText { text } = content.first()? else {
         return None;
     };
+    question_reply_text(text)
+}
+
+pub(crate) fn question_reply_text(text: &str) -> Option<&str> {
     let mut text = text.trim();
     if text.starts_with("# Context from my IDE setup:\n") {
         text = text

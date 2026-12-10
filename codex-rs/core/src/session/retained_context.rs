@@ -49,7 +49,78 @@ impl Default for CodeModeMessageTasks {
     }
 }
 
+const MAX_PRIOR_USER_MESSAGES: usize = 8;
+const MAX_PRIOR_USER_BYTES: usize = 8 * 1024;
+
 impl Session {
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn record_completed_user_turn(&self, turn_id: &str) {
+        self.state
+            .lock()
+            .await
+            .history
+            .complete_user_turn(self.thread_id, turn_id);
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn prior_user_turns_fragment(
+        &self,
+        active_turn: &str,
+    ) -> Option<crate::context::PriorUserTurns> {
+        let state = self.state.lock().await;
+        let retained = state.history.retained_context();
+        let mut selected = Vec::new();
+        let mut remaining = MAX_PRIOR_USER_BYTES;
+        let mut omitted = retained.has_missing_user_messages();
+        for (message, text_truncated) in retained
+            .completed_user_messages(self.thread_id, active_turn)
+            .rev()
+        {
+            let text = message.text.as_str();
+            if text_truncated || text.trim().is_empty() {
+                if text_truncated || !message.complete {
+                    omitted = true;
+                }
+                continue;
+            }
+            if crate::compact_token_budget::is_summary_message(text)
+                || crate::session::context_window_inputs::question_reply_text(text).is_some()
+                || crate::context::is_contextual_user_fragment(
+                    &codex_protocol::models::ContentItem::InputText {
+                        text: text.to_owned(),
+                    },
+                )
+            {
+                continue;
+            }
+            if selected.len() == MAX_PRIOR_USER_MESSAGES {
+                omitted = true;
+                break;
+            }
+            if text.len() > remaining {
+                omitted = true;
+                continue;
+            }
+            remaining -= text.len();
+            omitted |= !message.complete;
+            selected.push(text);
+        }
+        if selected.is_empty() {
+            return None;
+        }
+        let header = if omitted {
+            "Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):"
+        } else {
+            "Earlier user messages (verbatim):"
+        };
+        let mut body = String::from(header);
+        for text in selected.into_iter().rev() {
+            body.push_str("\n\nPrior user message:\n");
+            body.push_str(text);
+        }
+        Some(crate::context::PriorUserTurns::new(body))
+    }
+
     /// Reserve before deriving display items, including plans, from the source message.
     /// Completion-only responses use the same path before publishing their text.
     pub(super) async fn reserve_assistant_message_order(

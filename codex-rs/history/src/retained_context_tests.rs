@@ -6,6 +6,70 @@ use codex_thread_context_ids_test_support::thread_context_ids;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn completed_user_messages_follow_thread_ownership_and_rollback() {
+    let owner = ThreadId::new();
+    let fork = ThreadId::new();
+    let ids = thread_context_ids();
+    let mut history = RetainedContext::default();
+    for (order, (turn_id, source, complete)) in [
+        ("inherited", RetainedInputSource::Inherited, true),
+        ("earlier", RetainedInputSource::Local(None), true),
+        ("mixed-media", RetainedInputSource::Local(None), false),
+        ("interrupted", RetainedInputSource::Local(None), true),
+        ("later", RetainedInputSource::Local(None), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        history.record_user_message(
+            RetainedUserMessage {
+                phase: None,
+                origin: crate::UserInputOrigin::User,
+                turn_id: turn_id.into(),
+                message_id: Some(format!("message-{order}")),
+                text: turn_id.into(),
+                complete,
+            },
+            source,
+            &ids,
+        );
+    }
+    for turn in ["inherited", "earlier", "mixed-media", "later"] {
+        history.complete_user_turn(owner, turn);
+    }
+    let checkpoint: RetainedContext =
+        serde_json::from_value(serde_json::to_value(history).unwrap()).unwrap();
+    let mut restored = RetainedContext::default();
+    restored.restore(Some(&checkpoint), &[]);
+    assert_eq!(
+        restored
+            .completed_user_messages(owner, "later")
+            .map(|(message, truncated)| (message.text.as_str(), truncated))
+            .collect::<Vec<_>>(),
+        [("earlier", false), ("mixed-media", false)],
+    );
+    assert!(
+        restored
+            .completed_user_messages(fork, "active")
+            .next()
+            .is_none()
+    );
+
+    restored.rollback(
+        &["later"],
+        Some("message-4"),
+        RetainedInputSource::Local(None),
+    );
+    assert_eq!(
+        restored
+            .completed_user_messages(owner, "active")
+            .map(|(message, truncated)| (message.text.as_str(), truncated))
+            .collect::<Vec<_>>(),
+        [("earlier", false), ("mixed-media", false)],
+    );
+}
+
+#[test]
 fn large_elastic_sender_snapshots_survive_checkpoint_and_rollback() {
     const ELASTIC_SNAPSHOT_BYTES: usize = 35_000;
     let text = "s".repeat(ELASTIC_SNAPSHOT_BYTES);

@@ -222,8 +222,11 @@ git diff rust-v0.173.0 HEAD
   The runtime has no local summarizer, remote compaction endpoint, background
   compaction, or parent-summary reuse. App-server history distinguishes
   resets from older compaction items with saved summaries.
-  `new_context` can reload selected files, skills, and captured changes. Manual
-  resets are cancellable and report settlement; reset receipts retain which
+  `new_context` can reload selected files, skills, and captured changes.
+  Summary-free resets automatically retain bounded verbatim text from recent
+  completed user turns in the same thread, including after resume, without
+  changing reload selections. Manual resets are cancellable and
+  report settlement; reset receipts retain which
   sources were acquired. Accepted user input and agent handoffs can also attach
   sources through the same native acquisition path.
 - Experimental `thread/compact/start.mode` can replace active work or queue

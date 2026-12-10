@@ -17,9 +17,12 @@ use codex_history::ReconciledRetainedContext;
 use codex_history::RetainedContext;
 use codex_history::RetainedInputSource;
 use codex_history::RetainedUserMessage;
+use codex_history::RolloutItem;
+use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::EventMsg;
 use codex_utils_string::serialized_json_bytes;
 
 /// Checkpoint items may have been shortened while preserving their original metadata.
@@ -75,6 +78,54 @@ impl ContextManager {
                     complete: false,
                 })
             })
+    }
+
+    pub(crate) fn complete_user_turn(&mut self, thread_id: ThreadId, turn_id: &str) {
+        Arc::make_mut(&mut self.retained_context).complete_user_turn(thread_id, turn_id);
+    }
+
+    /// Backfill completion from existing rollouts and replay events after the checkpoint.
+    /// A copied prefix can include the parent's completion events, so establish ownership first.
+    pub(crate) fn restore_completed_user_turns(
+        &mut self,
+        thread_id: ThreadId,
+        items: &[RolloutItem],
+    ) {
+        let mut unconfirmed = self.retained_context.unconfirmed_user_turns();
+        if unconfirmed.is_empty() {
+            return;
+        }
+        let Some(local_start) = items.iter().position(|item| match item {
+            RolloutItem::SessionMeta(meta) => {
+                meta.meta.id == thread_id
+                    && meta.meta.forked_from_id.is_none()
+                    && meta.meta.parent_thread_id.is_none()
+            }
+            RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(settings)) => {
+                settings.thread_id == Some(thread_id)
+            }
+            _ => false,
+        }) else {
+            return;
+        };
+        for item in items[local_start..].iter().rev() {
+            match item {
+                RolloutItem::EventMsg(EventMsg::TurnComplete(event))
+                    if unconfirmed.remove(&event.turn_id) && event.error.is_none() =>
+                {
+                    self.complete_user_turn(thread_id, &event.turn_id);
+                }
+                RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+                    if let Some(turn_id) = &event.turn_id {
+                        unconfirmed.remove(turn_id);
+                    }
+                }
+                _ => {}
+            }
+            if unconfirmed.is_empty() {
+                break;
+            }
+        }
     }
 
     pub(crate) fn restore_retained_context(&mut self, checkpoint: Option<&RetainedContext>) {
@@ -218,14 +269,14 @@ impl ContextManager {
             } else {
                 self.retained_context.retains_original_user_messages()
             };
-            let text = if retain_original {
+            let (text, text_truncated) = if retain_original {
                 // The recorder applies the configured byte limit to the source text.
-                text
+                (text, false)
             } else {
                 let (text, truncated) =
                     guardian_truncate_text(&text, GUARDIAN_MAX_ROOT_MESSAGE_TOKENS);
                 complete &= !truncated;
-                text
+                (text, truncated)
             };
             let message = RetainedUserMessage {
                 phase: phase.clone(),
@@ -238,6 +289,8 @@ impl ContextManager {
             let retained = Arc::make_mut(&mut self.retained_context);
             captured = if is_assistant {
                 retained.record_assistant_message(message, metadata.into(), &self.context_ids)
+            } else if text_truncated {
+                retained.record_truncated_user_message(message, metadata.into(), &self.context_ids)
             } else {
                 retained.record_user_message(message, metadata.into(), &self.context_ids)
             };
