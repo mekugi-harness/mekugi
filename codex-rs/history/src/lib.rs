@@ -83,6 +83,9 @@ pub struct CodexHarnessMetadata {
     pub agent_mail: Option<codex_protocol::protocol::AgentMailMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_acquisition: Option<codex_protocol::protocol::SourceAcquisition>,
+    /// Assistant-authored option definitions for compact user replies. Not sent as user text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answered_async_questions: Vec<codex_protocol::items::AsyncUserInputQuestion>,
     /// Realtime provenance for an accepted ordinary turn input. Never model-visible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realtime_handoff: Option<Box<RealtimeHandoffMetadata>>,

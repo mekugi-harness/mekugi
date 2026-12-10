@@ -72,6 +72,51 @@ pub(super) async fn maybe_record(
     .await;
 }
 
+/// Give this window one sampling opportunity before its hard rollover.
+#[tracing::instrument(skip_all)]
+pub(super) async fn offer_checkpoint(
+    sess: &Session,
+    turn: &TurnContext,
+    status: &super::context_window::ContextWindowTokenStatus,
+) -> bool {
+    let Some((percent, used, limit)) = status.checkpoint_usage() else {
+        return false;
+    };
+    if !turn.config.features.enabled(Feature::TokenBudget)
+        || sess.services.model_client.answer_only()
+        || crate::guardian::is_basic_session_source(&turn.session_source)
+    {
+        return false;
+    }
+    let id = {
+        let mut state = sess.state.lock().await;
+        if !state.claim_auto_compact_fallback() {
+            return false;
+        }
+        let window = &state.auto_compact_window_ids().window_id;
+        let id = codex_protocol::ResponseItemId::with_suffix(
+            "context-usage",
+            format!("{}-{window}-checkpoint", sess.thread_id()),
+        );
+        // After resume the in-memory claim is new, but the delivered notice isn't.
+        if state
+            .history
+            .raw_items()
+            .rev()
+            .any(|item| item.id() == Some(&id))
+        {
+            return false;
+        }
+        id
+    };
+    let mut notice =
+        ContextualUserFragment::into(TokenBudgetReminder::context_usage(percent, used, limit));
+    notice.set_id(Some(id));
+    sess.record_conversation_items(turn, turn.model_info(), &[notice])
+        .await;
+    true
+}
+
 // Keep the persisted usage-notice classification stable across resume.
 const KIND_PREFIX: &str = TokenBudgetReminder::USAGE_KIND_PREFIX;
 

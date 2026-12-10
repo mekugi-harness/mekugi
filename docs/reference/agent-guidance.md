@@ -29,8 +29,11 @@
   status, 5 recent commits, unpushed count; excludes account identity/URLs). Reused across
   continuations and refreshed on reset or workspace change. `MEKUGI_ENVIRONMENT_FACTS=1` signals
   availability to app-server hooks (stripped from tool shells).
-- Native `token_budget.rs` emits developer-role usage notices at 50/60/70/80/90% (90% adds
-  `You must compact now.`) plus a user-visible transcript row; milestones reset after compaction.
+- Usage notices appear at 50/60/70/80/90% of the model window. At 90%, the
+  notice asks the agent to checkpoint. Milestones reset after compaction.
+- Before automatic rollover, reaching 95% of either the scoped token limit
+  (including any fallback buffer) or the usable full-window limit offers a
+  checkpoint step. Crossing a hard limit skips that grace step.
 
 ### Compaction context
 

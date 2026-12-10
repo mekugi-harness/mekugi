@@ -227,6 +227,7 @@ pub(crate) mod capture_delivery;
 mod code_mode_warning;
 mod config_refresh;
 pub(crate) mod context_window;
+pub(crate) mod context_window_inputs;
 mod daemon_recovery;
 mod environment;
 mod executor_discovery;
@@ -591,6 +592,11 @@ impl Session {
 
     fn compaction_resume_metadata(&self, state: &SessionState) -> CompactionResumeMetadata {
         CompactionResumeMetadata {
+            pending_async_questions: state
+                .pending_async_questions
+                .values()
+                .map(|(_, q)| q.clone())
+                .collect(),
             question_id_high_water_mark: (state.question_id_high_water_mark > 0)
                 .then_some(state.question_id_high_water_mark),
             next_item_ordinal: None,
@@ -1615,6 +1621,7 @@ impl Session {
         }
         let turn_context = match conversation_history {
             InitialHistory::New | InitialHistory::Cleared => {
+                self.state.lock().await.pending_async_questions.clear();
                 // Defer initial context insertion until the first real turn starts so
                 // turn/start overrides can be merged before we write model-visible context.
                 self.set_previous_turn_settings(/*previous_turn_settings*/ None)
@@ -1869,6 +1876,7 @@ impl Session {
             history.restore_handoffs(rollout_items);
         }
         let rollout_reconstruction::RolloutReconstruction {
+            pending_questions,
             mut history,
             rejected_audio_file_ids,
             retained_context,
@@ -1949,6 +1957,9 @@ impl Session {
                 guardian_history.as_ref(),
                 reviewer_compaction_hash.as_deref(),
             );
+            if !turn_context.root_capabilities_restricted {
+                state.pending_async_questions = pending_questions;
+            }
             state.last_started_turn_id = last_started_turn_id;
             state.turn_attribution = turn_attribution;
             state.restored_turn_routing = restored_turn_routing;
@@ -3977,6 +3988,22 @@ impl Session {
         let mut progress_deliveries = Vec::new();
         {
             let mut state = self.state.lock().await;
+            // Resolve a compact reply at the same boundary as its ordinary user input.
+            // If reset or resume already dropped the ask, restore its options before this
+            // answer in model history, not as a second user-visible assistant event.
+            if realtime.is_none()
+                && !state.pending_async_questions.is_empty()
+                && let Some(first) = items.first_mut()
+                && first
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|m| m.user_input_order.is_some())
+                && let Some(mut question) = state.attach_answered_questions(first)
+            {
+                Self::stamp_response_item_for_history(&mut question, &turn_context.sub_id);
+                self.assign_missing_response_item_id(&mut question);
+                items.insert(0, ResponseItemEnvelope::new(question));
+            }
             let pending_orders = turn_context
                 .extension_data
                 .get::<retained_context::PendingAssistantMessageOrders>();
@@ -5368,11 +5395,26 @@ impl Session {
             ResponseItemEnvelope::is_always_retained,
             Some(&turn_context.config.features),
         );
-        // Resolve the roster before allocating a new context window.
-        let rendered = world_state.render_full_with_host_roster().await;
+        let retained_inputs = context_window_inputs::retain_active_turn_inputs(
+            self,
+            turn_context,
+            history.annotated_items(),
+            retained_client_items,
+        );
+        // Capture live runtime facts before allocating a new context window.
+        let (snapshot, mut updates) = world_state.render_full_with_host_roster().await;
+        if let Some(shells) = self
+            .services
+            .unified_exec_manager
+            .shell_sessions_at_reset()
+            .await
+        {
+            updates.push(WorldStateUpdate::fragment(shells));
+        }
         let (window_number, window_ids) = self.state.lock().await.start_new_context_window();
-        let (context_updates, world_state_snapshot) =
-            self.assemble_initial_context(step_context, rendered).await;
+        let (context_updates, world_state_snapshot) = self
+            .assemble_initial_context(step_context, (snapshot, updates))
+            .await;
         let reload_items = reload.map(|(text, receipt)| {
             let mut envelope = ResponseItemEnvelope::new(ResponseItem::FunctionCallOutput {
                 id: None,
@@ -5389,7 +5431,7 @@ impl Session {
             crate::context_manager::updates::merge_world_state_updates(context_updates)
                 .into_iter()
                 .map(ResponseItemEnvelope::new)
-                .chain(retained_client_items.into_values())
+                .chain(retained_inputs)
                 .chain(reload_items)
                 .collect();
         let turn_context_item = step_context.to_turn_context_item();
@@ -5964,18 +6006,15 @@ impl Session {
                 codex_history::HEARTBEAT_CONTENT_KIND.to_owned(),
             )]);
         }
+        let envelope = ResponseItemEnvelope {
+            item: response_item,
+            metadata: metadata.acceptance_order.map(|order| CodexHarnessMetadata {
+                user_input_order: Some(order),
+                ..Default::default()
+            }),
+        };
         let prepared_items = self
-            .prepare_conversation_items_for_history(
-                turn_context,
-                model_info,
-                vec![ResponseItemEnvelope {
-                    item: response_item,
-                    metadata: metadata.acceptance_order.map(|order| CodexHarnessMetadata {
-                        user_input_order: Some(order),
-                        ..Default::default()
-                    }),
-                }],
-            )
+            .prepare_conversation_items_for_history(turn_context, model_info, vec![envelope])
             .await;
         apply_prepared_image_file_ids(
             &mut user_message_item,

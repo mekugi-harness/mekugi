@@ -1006,8 +1006,8 @@ async fn token_budget_mid_turn_auto_compaction_resets_before_active_follow_up(
         Some(initial_window_id.as_str())
     );
     assert!(
-        !requests[1].body_contains_text("trigger mid-turn auto compaction"),
-        "fresh token-budget windows should drop prior user messages"
+        requests[1].body_contains_text("trigger mid-turn auto compaction"),
+        "a mid-turn rollover retains the active prompt"
     );
     assert_eq!(
         requests[1].body_contains_text("MID_TURN_CLIENT_INSTRUCTIONS"),
@@ -1019,6 +1019,78 @@ async fn token_budget_mid_turn_auto_compaction_resets_before_active_follow_up(
         "mid-turn token-budget auto-compaction should reset the context window"
     );
 
+    Ok(())
+}
+
+#[test_case(AutoCompactTokenLimitScope::Total, 250_000, 96_000; "scoped budget")]
+#[test_case(AutoCompactTokenLimitScope::BodyAfterPrefix, 100_000, 91_500; "full window")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn soft_checkpoint_reloads_written_state(
+    scope: AutoCompactTokenLimitScope,
+    window: i64,
+    soft_usage: i64,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                ev_response_created("soft"),
+                ev_assistant_message("msg", "checkpoint boundary"),
+                ev_completed_with_tokens("soft", soft_usage),
+            ]),
+            sse(vec![
+                ev_response_created("write"),
+                ev_exec_command_call("save", "echo ledger-proof-948 > checkpoint.txt"),
+                ev_completed_with_tokens("write", soft_usage + 1_000),
+            ]),
+            sse(vec![
+                ev_response_created("reset"),
+                ev_function_call(
+                    "reset-call",
+                    "new_context",
+                    r#"{"reload":{"sources":["@checkpoint.txt"]}}"#,
+                ),
+                ev_completed_with_tokens("reset", soft_usage + 2_000),
+            ]),
+            sse(vec![
+                ev_response_created("finish"),
+                ev_assistant_message("done", "done"),
+                ev_completed("finish"),
+            ]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_config(move |config| {
+            config.model_context_window = Some(window);
+            config.model_auto_compact_token_limit = Some(100_000);
+            config.model_auto_compact_token_limit_scope = scope;
+            config.features.enable(Feature::TokenBudget).unwrap();
+        })
+        .build(&server)
+        .await?;
+    test.submit_turn("checkpoint this work").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 4);
+    let window = token_budget_contexts(&requests[0]);
+    let checkpoint = "Update durable state and call new_context with needed reload.sources at a safe checkpoint now.";
+    for request in &requests[1..3] {
+        assert_eq!(token_budget_contexts(request), window);
+        assert!(request.body_contains_text("checkpoint boundary"));
+        assert_eq!(
+            request
+                .message_input_texts("developer")
+                .iter()
+                .filter(|text| text.contains(checkpoint))
+                .count(),
+            1
+        );
+    }
+    assert_ne!(token_budget_contexts(&requests[3]), window);
+    assert!(!requests[3].body_contains_text(checkpoint));
+    assert!(requests[3].body_contains_text("ledger-proof-948"));
     Ok(())
 }
 
@@ -1183,7 +1255,7 @@ async fn token_budget_auto_compact_fallback_rolls_over_after_buffer() -> Result<
             .any(|text| text == AUTO_COMPACT_FALLBACK_PROMPT)
     );
     assert!(!requests[2].body_contains_text(AUTO_COMPACT_FALLBACK_PROMPT));
-    assert!(!requests[2].body_contains_text("exhaust the fallback buffer"));
+    assert!(requests[2].body_contains_text("exhaust the fallback buffer"));
     assert_eq!(requests[2].function_call_output_text("buffer-call"), None);
 
     Ok(())
@@ -1195,8 +1267,6 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
 
     let server = start_mock_server().await;
     let call_id = "new-window-call";
-    let continue_call_id = "continue-call";
-    let continue_args = json!({"cmd": "true"}).to_string();
     let responses = mount_sse_sequence(
         &server,
         vec![
@@ -1204,11 +1274,6 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
                 ev_response_created("resp-1"),
                 ev_function_call(call_id, "new_context", "{}"),
                 ev_completed_with_tokens("resp-1", /*total_tokens*/ 9_500),
-            ]),
-            sse(vec![
-                ev_response_created("resp-2"),
-                ev_function_call(continue_call_id, "exec_command", &continue_args),
-                ev_completed("resp-2"),
             ]),
             sse(vec![
                 ev_response_created("resp-3"),
@@ -1248,7 +1313,7 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     test.submit_turn("request new context window").await?;
 
     let requests = responses.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert!(!requests[1].body_contains_text(AUTO_COMPACT_FALLBACK_PROMPT));
     assert!(
         tool_names(&requests[0])
@@ -1260,7 +1325,7 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     assert_eq!(initial_token_budget.len(), 1);
     let (initial_first_window_id, _, initial_window_id) =
         token_budget_window_ids(&initial_token_budget[0], "/root");
-    let new_window_token_budget = token_budget_contexts(&requests[2]);
+    let new_window_token_budget = token_budget_contexts(&requests[1]);
     assert_eq!(new_window_token_budget.len(), 1);
     let (new_first_window_id, new_previous_window_id, new_window_id) =
         token_budget_window_ids(&new_window_token_budget[0], "/root");
@@ -1271,16 +1336,12 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
     );
     assert_ne!(new_window_id, initial_window_id);
     assert!(
-        !requests[2].body_contains_text("request new context window"),
-        "new_context should drop the prior window history before continuing the turn"
-    );
-    assert_eq!(
-        requests[2].function_call_output_text(continue_call_id),
-        Some("Plan updated".to_string())
+        requests[1].body_contains_text("request new context window"),
+        "new_context retains the active prompt"
     );
     let snapshot = context_snapshot::format_labeled_requests_snapshot(
         "New context window tool installs fresh full context before the next follow-up request.",
-        &[("Final Follow-Up Request", &requests[2])],
+        &[("Final Follow-Up Request", &requests[1])],
         &ContextSnapshotOptions::default().rewrite_known_segments(),
     );
     insta::assert_snapshot!(
@@ -1288,5 +1349,196 @@ async fn new_context_tool_skips_auto_compact_fallback() -> Result<()> {
         snapshot
     );
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_context_retains_active_prompt_steer_and_answer_twice() -> Result<()> {
+    use core_test_support::responses::ev_function_call_with_namespace;
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    use core_test_support::streaming_sse::start_streaming_sse_server;
+    use tokio::sync::oneshot;
+
+    skip_if_no_network!(Ok(()));
+    let question = "Where should the report go?\nChoose one.";
+    let options = json!([{"label":"Review"}, {"label":"Archive","description":"Private storage"}]);
+    let questions = json!({"questions": [
+        {"question": question, "options": options},
+        {"question": "Unanswered second question"}
+    ]});
+    let response = |id, events: Vec<Value>| StreamingSseChunk {
+        gate: None,
+        body: sse([
+            vec![ev_response_created(id)],
+            events,
+            vec![ev_completed(id)],
+        ]
+        .concat()),
+    };
+    let (release, gate) = oneshot::channel();
+    let (streaming, _) = start_streaming_sse_server(vec![
+        vec![response(
+            "ask",
+            vec![ev_function_call_with_namespace(
+                "request",
+                "functions",
+                "request_user_input_async",
+                &questions.to_string(),
+            )],
+        )],
+        vec![response(
+            "waiting",
+            vec![ev_assistant_message("sent", "Questions sent.")],
+        )],
+        vec![StreamingSseChunk {
+            gate: Some(gate),
+            ..response("active", vec![])
+        }],
+        vec![response(
+            "first",
+            vec![ev_function_call("reset-1", "new_context", "{}")],
+        )],
+        vec![response(
+            "second",
+            vec![ev_function_call("reset-2", "new_context", "{}")],
+        )],
+        vec![response(
+            "done",
+            vec![ev_assistant_message("final", "Done.")],
+        )],
+    ])
+    .await;
+    let server = start_mock_server().await;
+    let base_url = format!("{}/v1", streaming.uri());
+    let test = test_codex()
+        .with_model_info_override("gpt-5.2", |model| {
+            model.tool_mode = Some(codex_protocol::openai_models::ToolMode::CodeModeOnly);
+        })
+        .with_config(move |config| {
+            config.model_provider.base_url = Some(base_url);
+            config.experimental_request_user_input_enabled = true;
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("token budget");
+            config
+                .features
+                .disable(Feature::EnableRequestCompression)
+                .expect("uncompressed fixture");
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_turn("Prior turn, ask two questions.").await?;
+    let text_input = |parts: &[&str]| {
+        TurnInputRequest::user_input(
+            parts
+                .iter()
+                .map(|text| UserInput::Text {
+                    text: (*text).to_string(),
+                    text_elements: vec![],
+                })
+                .collect(),
+        )
+    };
+    let prompt = "Current prompt.\nKeep this spacing.";
+    test.codex
+        .start_or_steer_turn(text_input(&[prompt]))
+        .await?;
+    let turn = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::TurnStarted(event) => Some(event.turn_id.clone()),
+        _ => None,
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), streaming.wait_for_request_count(3)).await?;
+    let answer =
+        r#"<question_answers>[{"id":"q1","choice":2,"note":"Only privately."}]</question_answers>"#;
+    let steer = "And use the short format.";
+    test.codex
+        .steer_turn(text_input(&[answer, steer]), turn)
+        .await?;
+    let _ = release.send(());
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    let requests = streaming.requests().await;
+    assert_eq!(requests.len(), 6);
+    for request in &requests[4..] {
+        let body: Value = serde_json::from_slice(request)?;
+        let items = body["input"].as_array().expect("model input");
+        let wanted = items
+            .iter()
+            .filter_map(|item| {
+                let role = item["role"].as_str()?;
+                let parts: Vec<_> = item["content"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|p| p["text"].as_str())
+                    .collect();
+                (role == "assistant" || parts.contains(&prompt) || parts.contains(&answer))
+                    .then_some((role, parts))
+            })
+            .collect::<Vec<_>>();
+        let [("user", first), ("assistant", definition), ("user", reply)] = wanted.as_slice()
+        else {
+            panic!("expected ordered prompt, question and steer: {wanted:?}");
+        };
+        assert_eq!(first.as_slice(), [prompt]);
+        assert_eq!(reply.as_slice(), [answer, steer]);
+        let [definition] = definition.as_slice() else {
+            panic!("one question record")
+        };
+        let definitions: Value = serde_json::from_str(definition)?;
+        assert_eq!(definitions.as_array().unwrap().len(), 1);
+        assert_eq!(definitions[0]["id"], "q1");
+        assert_eq!(definitions[0]["question"], question);
+        assert_eq!(definitions[0]["options"][1]["label"], "Archive");
+        assert!(!body.to_string().contains("Prior turn, ask two questions."));
+        assert!(!body.to_string().contains("Unanswered second question"));
+    }
+    streaming.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_retained_input_stops_turn_before_resampling() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = mount_sse_once(
+        &server,
+        sse(vec![
+            ev_response_created("one"),
+            ev_exec_command_call("step-one", "echo first-proof"),
+            ev_completed_with_tokens("one", 56_000),
+        ]),
+    )
+    .await;
+    let test = test_codex()
+        .with_config(|config| {
+            config.model_context_window = Some(250_000);
+            config.model_auto_compact_token_limit = Some(50_000);
+            config.model_auto_compact_token_limit_scope = AutoCompactTokenLimitScope::Total;
+            config.features.enable(Feature::TokenBudget).unwrap();
+        })
+        .build(&server)
+        .await?;
+    let prompt = "one two three four ".repeat(14_000);
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: prompt.clone(),
+            text_elements: vec![],
+        }]))
+        .await?;
+    let message = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::Error(error) => Some(error.message.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(
+        message.contains("Retained context still reaches the limit"),
+        "{message}"
+    );
+    wait_for_event(&test.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+    assert!(responses.single_request().body_contains_text(&prompt));
     Ok(())
 }

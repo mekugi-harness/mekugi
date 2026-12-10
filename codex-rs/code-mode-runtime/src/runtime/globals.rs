@@ -66,18 +66,18 @@ pub(super) fn install_globals(
     let fs = v8::Function::new(scope, tool_callback)
         .ok_or_else(|| "failed to create fs callback".to_string())?;
     set_global(scope, global, "fs", fs.into())?;
-    // replace_text.js captures and replaces this callback before any cell code runs.
+    // utils.js captures this error callback before publishing the helper namespace.
     let replace_text_error = v8::Function::new(scope, replace_text_error_callback)
         .ok_or_else(|| "failed to create replaceText error callback".to_string())?;
-    set_global(scope, global, "replaceText", replace_text_error.into())?;
+    set_global(scope, global, "utils", replace_text_error.into())?;
     let helpers = concat!(
         include_str!("settled.js"),
         "\n",
         include_str!("content.js"),
         "\n",
-        include_str!("replace_text.js"),
+        include_str!("fs.js"),
         "\n",
-        include_str!("fs.js")
+        include_str!("utils.js")
     );
     run_helpers(scope, helpers, "built-in JavaScript helpers")?;
     for (index, preload) in tool_preloads.iter().enumerate() {

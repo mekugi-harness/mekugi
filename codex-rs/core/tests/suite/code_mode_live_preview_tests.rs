@@ -348,7 +348,7 @@ async fn replace_text_streams_live_diff_and_writes_literally_on_dispatch() -> Re
     const CALL: &str = "replace-text-draft";
     const BASE: &str = "mode=off\nworkers=2\n";
     const PREFIX: &str = r#"const path="settings.ini"; const old=await fs.readFile(path,"utf8");
-await fs.writeFile(path, replaceText(old, "mode=off", "mode=$&ma"#;
+await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#;
     let source = format!("{PREFIX}nual\"));");
     let delta = |text: &str| {
         json!({

@@ -18,6 +18,15 @@ it doesn't exist. Use `copyFile` to copy bytes, including binary files,
 create missing parents with `{ recursive: true }`. `rm` removes a file
 or link, and needs `{ recursive: true }` to remove a directory.
 
+For a structured file such as a task record, return the updated value:
+
+```js
+await utils.updateJson("task.json", task => ({ ...task, note: "Verified" }));
+```
+
+This uses the same filesystem reads and writes, not a locking transaction.
+For checked literal edits use `utils.replaceText`.
+
 `fs` needs no import. Mekugi does not ship an `apply_patch` tool or CLI.
 Filesystem calls use the session's permissions. A write through a symlink
 changes its target. Recursive removal does not follow links in the tree

@@ -21,9 +21,9 @@ active guardrails.
   handover summaries. Agents select the exact files, skills, and captured
   changes needed for unfinished work, and Mekugi reloads them fresh before the
   next turn.
-- **Agent-chosen checkpoints & usage notices.** Measured context-usage notices
-  start at 50% and tell the agent to compact at 90%, so agents reset cleanly at
-  safe checkpoints instead of drifting inside a bloated window.
+- **Agent-chosen checkpoints.** Agents can save state and reset before the
+  window fills. Near a hard limit, Mekugi gives the agent a checkpoint step
+  while it can still read the old history.
 - **Built-in token-saving helpers.** Wrapped sessions put `mcat` (batched UTF-8
   reads), `mrun` (head/tail-bounded commands that discard out-of-window output),
   `msymbol` (Go, TypeScript, Python, and Rust semantic definitions/references),
@@ -50,7 +50,7 @@ active guardrails.
 
 - **Hand off the edits, not the whole worktree.** Agents edit files through a
   built-in JavaScript [`fs` promises subset](docs/guide/agent-tools.md#filesystem-edits)
-  and fail-fast `replaceText` helper (replacing `apply_patch`), with automatic
+  and a checked `utils.replaceText` helper, with automatic
   per-cell edit receipts that avoid extra readback turns. Verified filesystem
   edits and changes observed during agent commands get short IDs; start the
   session at a Git worktree root to include command diffs, and give a reviewer

@@ -176,7 +176,7 @@ fn evaluate(isolate: &mut v8::OwnedIsolate, source: &str) -> Result<(), String> 
     }
     run_helpers(scope, include_str!("fs.js"), "preview fs")?;
     run_helpers(scope, include_str!("settled.js"), "promise helpers")?;
-    run_helpers(scope, include_str!("replace_text.js"), "text helpers")?;
+    run_helpers(scope, include_str!("utils.js"), "edit helpers")?;
     let hooks = install_prefix_hooks(scope)?;
 
     // Never return an invented value or a catchable error for unavailable

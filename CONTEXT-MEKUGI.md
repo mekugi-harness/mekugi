@@ -21,7 +21,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   family Away state (`core/src/away_mode.rs`), live family roster actions
   (`app-server/src/thread_activity.rs`), source receipt framing
   (`protocol/src/source_frame.rs`),
-  context usage milestones (`token_budget.rs`), source acquisition & reload
+  usage milestones and checkpoint admission (`session/{token_budget,context_window}.rs`),
+  active input carryover (`session/context_window_inputs.rs`), shell facts
+  (`unified_exec/command_sessions.rs`), source acquisition & reload
   (`context_sources*.rs`, `compact_token_budget.rs`, `ext/skills`), OS/Git environment facts
   (`environment_facts.rs`), `SESSION_TMP` (`exec_env.rs`), and detached model-input projection
   (`context_manager/{output_deduplication,request_input}.rs`).

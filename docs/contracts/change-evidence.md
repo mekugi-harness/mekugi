@@ -29,8 +29,8 @@ to `fs.writeFile`. Use the other methods directly for filesystem entries.
 There is no `fs.edit` method; `fs` stays aligned with Node's
 `fs/promises` subset.
 
-For literal edits, cells also expose the pure global helper
-`replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)`. It
+For literal edits, cells also expose the pure helper
+`utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)`. It
 performs literal non-overlapping replacement (no regex or `$` replacement
 patterns), optionally scoped to 1-based inclusive `start`/`end` line bounds.
 In live cells, only a non-string `content` throws `TypeError`;
@@ -46,7 +46,7 @@ completed non-matching calls.
 ```js
 const path = "settings.ini";
 const old = await fs.readFile(path, "utf8");
-await fs.writeFile(path, replaceText(old, "mode=off", "mode=manual"));
+await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=manual"));
 ```
 
 [fs]: ../../codex-rs/code-mode-protocol/src/agent-fs.d.ts
@@ -216,12 +216,12 @@ In the example above, let `settings.ini` contain `mode=off` followed by
 `workers=2`. The source ends partway through the replacement string:
 
 ```text
-await fs.writeFile(path, replaceText(old, "mode=off", "mode=ma
+await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=ma
 ```
 
 That is not yet an executable JS call. For a preview, close the string and
 open delimiters with `"));` in a disposable copy of the source. The preview
-`readFile` returns the baseline. V8 evaluates `replaceText` (or any other
+`readFile` returns the baseline. V8 evaluates `utils.replaceText` (or any other
 built-in expression such as `old.replace(/mode=.+/, "mode=ma")`) and returns a
 **new string**. The value of `old` has not changed. The preview
 `writeFile` writes the new string to the in-memory target. Comparing

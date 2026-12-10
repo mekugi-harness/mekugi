@@ -38,6 +38,9 @@ fn replay(source: &str) -> Vec<Value> {
             let reply = match op["path"].as_str() {
                 _ if op.get("partial") == Some(&Value::Bool(true)) => None,
                 Some("unknown") => None,
+                Some("record.json") => {
+                    Some(json!({"value": "{\"n\":1,\"keep\":true}"}).to_string())
+                }
                 Some("baseline") => Some(r#"{"value":"mode=off\nworkers=2\n"}"#.to_owned()),
                 _ => Some("{}".to_owned()),
             };
@@ -66,6 +69,23 @@ fn ordinary_module_reaches_sequential_writes_with_native_string_semantics() {
             json!({"op":"readFile","path":"baseline"}),
             json!({"op":"writeFile","path":"out","flag":"w","data":"mode=manual\nworkers=2\n"}),
             json!({"op":"chmod","path":"out","mode":420}),
+        ]
+    );
+}
+
+#[test]
+fn update_json_replays_only_complete_calls_through_the_overlay() {
+    let calls = replay(
+        r#"
+        await utils.updateJson("record.json", state => ({ ...state, n: state.n + 1 }));
+        import.meta.member(utils, "updateJson")("unreached", JSON.parse);
+        "#,
+    );
+    assert_eq!(
+        calls,
+        vec![
+            json!({"op":"readFile","path":"record.json"}),
+            json!({"op":"writeFile","path":"record.json","flag":"w","data":"{\n  \"n\": 2,\n  \"keep\": true\n}\n"}),
         ]
     );
 }
@@ -313,7 +333,7 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
     let calls = replay(
         r#"
         const old = await fs.readFile("baseline", "utf8");
-        await fs.writeFile("out", replaceText(old, "mode=off", "mode=manual"));
+        await fs.writeFile("out", utils.replaceText(old, "mode=off", "mode=manual"));
     "#,
     );
     assert_eq!(
@@ -324,11 +344,11 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
         ]
     );
 
-    // Partial write with growing newText streams through import.meta.call(replaceText).
+    // Partial write with growing newText streams through import.meta.member(utils, "replaceText").
     let partial = replay(
         r#"
         const old = await fs.readFile("baseline", "utf8");
-        await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "mode=ma"));
+        await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "mode=ma"));
     "#,
     );
     assert_eq!(
@@ -341,11 +361,11 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
 
     // Incomplete or invalid replaceText arguments during provisional replay stop cleanly without writing.
     for bad in [
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=o"));"#,
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "", "x"));"#,
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { all: true }));"#,
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { start: 2, end: 1 }));"#,
-        r#"await import.meta.write(fs)("out", import.meta.call(replaceText)(old, "mode=off", "x", { end: 99 }));"#,
+        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=o"));"#,
+        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "", "x"));"#,
+        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { all: true }));"#,
+        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { start: 2, end: 1 }));"#,
+        r#"await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(old, "mode=off", "x", { end: 99 }));"#,
     ] {
         let calls = replay(&format!(
             r#"
@@ -365,10 +385,10 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
     let continued = replay(
         r#"
         let text = await fs.readFile("baseline", "utf8");
-        text = replaceText(text, "missing", "x");
-        text = replaceText(text, "=", ":");
-        text = replaceText(text, "=", ":", { start: 2, end: 2 });
-        await import.meta.write(fs)("out", import.meta.call(replaceText)(text, "mode=off", "mode=ma"));
+        text = utils.replaceText(text, "missing", "x");
+        text = utils.replaceText(text, "=", ":");
+        text = utils.replaceText(text, "=", ":", { start: 2, end: 2 });
+        await import.meta.write(fs)("out", import.meta.member(utils, "replaceText")(text, "mode=off", "mode=ma"));
     "#,
     );
     assert_eq!(

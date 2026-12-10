@@ -328,6 +328,46 @@ await fs.writeFile(".worktrees/sub/edit.txt", "nested\n");"#,
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_fs_update_json_edits_only_after_a_successful_transform() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[]).with_workspace_setup(|cwd, _| async move {
+        fs::write(cwd.join("record.json"), r#"{"n":1,"keep":[true,null]}"#)?;
+        fs::write(cwd.join("invalid.json"), "bad json")?;
+        Ok(())
+    });
+    let (test, _) = run_code_mode_turn_with_builder(
+        &server,
+        "Update the JSON record.",
+        r#"
+for (const [path, updater, errorClass] of [
+  ["invalid.json", () => 0, SyntaxError],
+  ["missing.json", () => 0, Error],
+  ["record.json", data => { data.n = 2; throw new Error("stop"); }, Error],
+  ["record.json", () => undefined, TypeError],
+  ["record.json", data => { data.self = data; return data; }, TypeError],
+]) {
+  try { await utils.updateJson(path, updater); } catch (error) {
+    if (error instanceof errorClass) continue;
+    throw error;
+  }
+  throw new Error("invalid update succeeded");
+}
+await utils.updateJson("record.json", data => ({...data, n: data.n + 1}));
+"#,
+        builder,
+    )
+    .await?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(test.cwd_path().join("record.json"))?)?,
+        serde_json::json!({"n": 2, "keep": [true, null]})
+    );
+    assert_eq!(fs::read(test.cwd_path().join("invalid.json"))?, b"bad json");
+    assert!(!test.cwd_path().join("missing.json").exists());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_fs_replace_text_errors_continue_remaining_edits() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
@@ -345,15 +385,15 @@ async fn agent_fs_replace_text_errors_continue_remaining_edits() -> Result<()> {
         "Apply batch replaceText edits.",
         r#"
 const a = await fs.readFile("a.txt", "utf8");
-await fs.writeFile("a.txt", replaceText(a, "missing", "updated"));
+await fs.writeFile("a.txt", utils.replaceText(a, "missing", "updated"));
 
 let b = await fs.readFile("b.txt", "utf8");
-b = replaceText(b, "one", "ONE");
-b = replaceText(b, "dup", "DUP");
+b = utils.replaceText(b, "one", "ONE");
+b = utils.replaceText(b, "dup", "DUP");
 await fs.writeFile("b.txt", b);
 
 const c = await fs.readFile("c.txt", "utf8");
-await fs.writeFile("c.txt", replaceText(c, "before", "after"));
+await fs.writeFile("c.txt", utils.replaceText(c, "before", "after"));
 "#,
         builder,
     )
@@ -463,7 +503,7 @@ await Promise.all([
         &format!(
             r#"
 const textA = await fs.readFile("./a.txt", "utf8");
-await fs.writeFile({abs_a}, replaceText(textA, "alpha", "ALPHA"));
+await fs.writeFile({abs_a}, utils.replaceText(textA, "alpha", "ALPHA"));
 const textSame = await fs.readFile("same.txt", "utf8");
 await fs.writeFile("same.txt", textSame);
 "#
@@ -481,7 +521,7 @@ await fs.writeFile("same.txt", textSame);
         r#"
 await fs.readFile("a.txt", "utf8");
 const b = await fs.readFile("sub/b.txt", "utf8");
-await fs.writeFile("sub/b.txt", replaceText(b, "beta", "BETA"));
+await fs.writeFile("sub/b.txt", utils.replaceText(b, "beta", "BETA"));
 "#,
     )
     .await;
@@ -511,7 +551,7 @@ const b = await fs.readFile("sub/b.txt", "utf8");
 text("yielded");
 yield_control();
 {wait_gate}
-await fs.writeFile("sub/b.txt", replaceText(b, "BETA", "GAMMA"));
+await fs.writeFile("sub/b.txt", utils.replaceText(b, "BETA", "GAMMA"));
 "#
         ),
     )

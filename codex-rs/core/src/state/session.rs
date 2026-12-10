@@ -74,6 +74,10 @@ impl ReasoningEffortPin {
 /// Persistent, session-scoped state previously stored directly on `Session`.
 pub(crate) struct SessionState {
     pub(crate) question_id_high_water_mark: u64,
+    /// Unanswered questions, including ones from before the latest context reset.
+    pub(crate) pending_async_questions:
+        crate::session::context_window_inputs::PendingAsyncQuestions,
+
     pub(crate) session_configuration: SessionConfiguration,
     /// Config identities reachable from the current one through Guardian-only publications.
     /// A mismatch with the last entry means another kind of update replaced the config.
@@ -145,6 +149,7 @@ impl SessionState {
     ) -> Self {
         Self {
             question_id_high_water_mark: 0,
+            pending_async_questions: Default::default(),
             active_disabled_plugin_ids: Vec::new(),
             persisted_dynamic_tools: Arc::clone(&session_configuration.dynamic_tools),
             session_configuration,

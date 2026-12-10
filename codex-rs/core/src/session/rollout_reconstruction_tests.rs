@@ -150,6 +150,83 @@ async fn rollout_reconstruction_restores_question_ids_from_persisted_carriers() 
 }
 
 #[tokio::test]
+async fn compacted_pending_question_can_be_answered_after_resume() {
+    let (original, _) = make_session_and_context().await;
+    let question: codex_protocol::items::AsyncUserInputQuestion = serde_json::from_value(json!({
+        "id": "q1", "question": "Choose a channel.", "options": [{"label": "Private"}],
+    }))
+    .unwrap();
+    assert_eq!(original.allocate_question_ids(1).await, ["q1"]);
+    original
+        .remember_async_questions(std::slice::from_ref(&question))
+        .await;
+    let mut checkpoint: CompactedItem = serde_json::from_value(json!({"message": ""})).unwrap();
+    checkpoint.window_number = Some(1);
+    checkpoint.replacement_history = Some(Vec::new());
+    checkpoint.resume_metadata =
+        Some(original.compaction_resume_metadata(&*original.state.lock().await));
+    let (session, turn) = make_session_and_context().await;
+    let turn = Arc::new(turn);
+    session
+        .apply_rollout_reconstruction(&turn, &[RolloutItem::Compacted(Box::new(checkpoint))])
+        .await;
+    for choice in [2, 1] {
+        let text =
+            format!(r#"<question_answers>[{{"id":"q1","choice":{choice}}}]</question_answers>"#);
+        session
+            .record_user_prompt_and_emit_turn_item(
+                &turn,
+                turn.model_info(),
+                &[ResolvedUserInput::Text {
+                    text,
+                    text_elements: Vec::new(),
+                }],
+                None,
+                UserInputMetadata {
+                    acceptance_order: Some(session.reserve_user_input_order().await),
+                    ..Default::default()
+                },
+                PersistContext::SteeredUserInput,
+            )
+            .await
+            .unwrap();
+    }
+    let history = session.clone_history().await;
+    let carried: Vec<_> = history
+        .annotated_items()
+        .iter()
+        .filter_map(|item| item.metadata.as_ref())
+        .flat_map(|m| &m.answered_async_questions)
+        .collect();
+    assert_eq!(carried, [&question]);
+    assert!(
+        session
+            .state
+            .lock()
+            .await
+            .pending_async_questions
+            .is_empty()
+    );
+    let before_answer = history
+        .annotated_items()
+        .iter()
+        .nth_back(1)
+        .map(|e| &e.item)
+        .expect("restored question before the valid answer");
+    let ResponseItem::Message { role, content, .. } = before_answer else {
+        panic!("question context")
+    };
+    assert_eq!(role, "assistant");
+    let [ContentItem::OutputText { text, .. }] = content.as_slice() else {
+        panic!("question text")
+    };
+    assert_eq!(
+        serde_json::from_str::<Value>(text).unwrap(),
+        json!([question])
+    );
+}
+
+#[tokio::test]
 async fn recorded_questions_share_queued_input_order_across_resume() {
     let (session, turn) = make_session_and_context().await;
     let question = |call_id: &str| {
@@ -1743,6 +1820,7 @@ async fn bounded_replay_matches_full_replay_after_empty_turn_compactions(
                     compaction_response_id: None,
                     latest_token_usage_record: None,
                     resume_metadata: current.then(|| codex_history::CompactionResumeMetadata {
+                        pending_async_questions: Vec::new(),
                         question_id_high_water_mark: None,
                         next_item_ordinal: None,
                         rejected_audio_file_ids: Default::default(),

@@ -11,7 +11,7 @@ function replayHooks(stop, overlay, isProxy) {
 
   // Capture the fresh realm, not Function#toString, which also says "native"
   // for bound or proxied authored functions. Don't include the cell helpers.
-  const seen = new WeakSet([fs, as_settled, stream_settled]);
+  const seen = new WeakSet([fs, utils.updateJson, as_settled, stream_settled]);
   const builtins = new WeakSet();
   function visit(value) {
     if (value === null || (typeof value !== "object" && typeof value !== "function")) return;

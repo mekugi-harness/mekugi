@@ -81,7 +81,7 @@ async fn native_history_records_typed_notice_and_emits_only_fresh_raw_item() {
     assert!(
         serde_json::to_string(notices[0])
             .unwrap()
-            .contains("You must compact now.")
+            .contains("Update durable state and call new_context with needed reload.sources at a safe checkpoint now.")
     );
     let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|event| match event.msg {
@@ -157,7 +157,7 @@ fn reminder_renderer_preserves_remaining_token_template_and_usage_notice() {
     assert_eq!(
         notice.render(),
         codex_protocol::models::input_text(
-            "Mekugi context usage: 95% (950/1000 tokens). Your context window is nearly exhausted (only 50 tokens remaining). You must compact now."
+            "Mekugi context usage: 95% (950/1000 tokens). Your context window is nearly exhausted (only 50 tokens remaining). Update durable state and call new_context with needed reload.sources at a safe checkpoint now."
         )
     );
     assert_eq!(notice.content_kind().0, "context_usage.notice.90");

@@ -1708,7 +1708,6 @@ async fn global_scope_contains_only_allowed_items() {
         "notify",
         "parseFloat",
         "parseInt",
-        "replaceText",
         "setTimeout",
         "store",
         "stream_settled",
@@ -1716,6 +1715,7 @@ async fn global_scope_contains_only_allowed_items() {
         "tools",
         "undefined",
         "unescape",
+        "utils",
         "yield_control",
     ];
     for global in &globals {
@@ -1920,6 +1920,7 @@ function assertEq(actual, expected, label) {
   }
 }
 
+const { replaceText } = utils;
 // Single literal replacement, including special '$' replacement sequences and deletion.
 assertEq(replaceText("a\nb\nc", "b", "$&$1$$`$'"), "a\n$&$1$$`$'\nc", "literal dollar");
 assertEq(replaceText("keep drop keep", " drop", ""), "keep keep", "delete");
@@ -1990,6 +1991,7 @@ function assertEq(actual, expected, label) {
   }
 }
 
+const { replaceText } = utils;
 // Failed edits return content unchanged without throwing so later edits still execute.
 let doc = "alpha\nbeta\ngamma";
 doc = replaceText(doc, "missing", "x");
@@ -2003,7 +2005,7 @@ assertEq(replaceText("x\nx\nx\nx\nx\nx", "x", "y"), "x\nx\nx\nx\nx\nx", "more th
 
 // Long oldText preview truncates at 80 code units without splitting a surrogate pair.
 const longOld = "a".repeat(79) + "\u{1F600}";
-assertEq(replaceText("body", longOld, "z"), "body", "long oldText returns content");
+assertEq(utils.replaceText("body", longOld, "z"), "body", "long oldText returns content");
 
 // Invalid oldText/newText/options record errors and return content unchanged.
 assertEq(replaceText("a", null, "b"), "a", "oldText type");
@@ -2119,7 +2121,7 @@ async fn replace_text_errors_are_bounded_and_combine_with_throws_and_exit() {
         ExecuteRequest {
             source: r#"
 for (let i = 0; i < 53; i++) {
-  replaceText("body", `missing-${i}`, "x");
+  utils.replaceText("body", `missing-${i}`, "x");
 }
 text("done");
 "#
@@ -2160,7 +2162,7 @@ text("done");
         &service,
         ExecuteRequest {
             source: r#"
-replaceText("body", "missing", "x");
+utils.replaceText("body", "missing", "x");
 throw new Error("boom");
 "#
             .to_string(),
@@ -2188,7 +2190,7 @@ throw new Error("boom");
         &service,
         ExecuteRequest {
             source: r#"
-replaceText("body", "missing", "x");
+utils.replaceText("body", "missing", "x");
 text("before exit");
 exit();
 text("after exit");

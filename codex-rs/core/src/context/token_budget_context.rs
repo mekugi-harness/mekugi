@@ -240,7 +240,10 @@ impl TokenBudgetReminder {
                 ResolvedModelMessages::bundled().token_budget_reminder_template(),
                 window.saturating_sub(tokens).max(0),
             );
-            format!(" {} You must compact now.", reminder.message)
+            format!(
+                " {} Update durable state and call new_context with needed reload.sources at a safe checkpoint now.",
+                reminder.message
+            )
         } else {
             String::new()
         };

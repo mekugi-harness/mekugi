@@ -715,6 +715,7 @@ fn compacted_replacement_history_stores_metadata_in_an_aligned_sidecar() -> Resu
 #[test]
 fn compacted_resume_metadata_presence_round_trips_empty_values() -> Result<()> {
     let resume_metadata = CompactionResumeMetadata {
+        pending_async_questions: Vec::new(),
         question_id_high_water_mark: None,
         next_item_ordinal: None,
         rejected_audio_file_ids: Default::default(),
@@ -831,6 +832,7 @@ fn compacted_metadata_remains_compatible_with_legacy_response_item_readers() -> 
         compaction_response_id: None,
         latest_token_usage_record: None,
         resume_metadata: Some(CompactionResumeMetadata {
+            pending_async_questions: Vec::new(),
             question_id_high_water_mark: None,
             next_item_ordinal: None,
             rejected_audio_file_ids: Default::default(),

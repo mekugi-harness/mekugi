@@ -663,7 +663,6 @@ pub(crate) async fn run_turn(
                     .await;
                 }
 
-                // as long as compaction works well in getting us way below the token limit, we shouldn't worry about being in an infinite loop.
                 if should_roll_over {
                     let reset_origin = if self_reset_requested {
                         let state = sess.state.lock().await;
@@ -714,6 +713,7 @@ pub(crate) async fn run_turn(
                         Ok(false) => {}
                         Err(err) => {
                             if sess.services.model_client.answer_only()
+                                || matches!(err.details(), CodexErrorDetails::InvalidRequest(_))
                                 || crate::tasks::ends_turn_as_interrupted(&err)
                             {
                                 return Err(err);
@@ -728,6 +728,14 @@ pub(crate) async fn run_turn(
                             return Ok(None);
                         }
                     }
+                }
+
+                if auto_compaction_enabled
+                    && !self_reset_requested
+                    && super::token_budget::offer_checkpoint(&sess, &turn_context, &token_status)
+                        .await
+                {
+                    continue;
                 }
 
                 if !needs_follow_up {
@@ -1433,6 +1441,8 @@ async fn run_pre_sampling_compact(
             cancellation_token,
         )
         .await?;
+    } else {
+        super::token_budget::offer_checkpoint(sess, turn_context, &token_status).await;
     }
     Ok(())
 }
@@ -1576,11 +1586,19 @@ async fn run_auto_compact(
     // instead of consuming a pending `new_context` tool request.
     crate::compact_token_budget::run_inline_auto_compact_task(
         Arc::clone(sess),
-        replacement_step_context,
+        Arc::clone(&replacement_step_context),
         world_state,
         cancellation_token,
     )
     .await?;
+    let retained =
+        super::context_window::context_window_token_status(sess, &replacement_step_context.turn)
+            .await;
+    if retained.token_limit_reached {
+        return Err(CodexErr::InvalidRequest(
+            "Retained context still reaches the limit after reset. Start a turn with shorter input or increase the available context limit.".into(),
+        ));
+    }
     Ok(true)
 }
 

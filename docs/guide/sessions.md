@@ -65,6 +65,15 @@ by a cost estimate. `wait_agent` has no reset or reload fields. Use standalone
 `functions.new_context` for checkpoints; same-cell reset-and-wait ordering is not
 established, so a reset acknowledgement is not proof that reset has finished.
 
+Agents can save durable state at a useful checkpoint without waiting for a
+usage notice. Near a hard limit the runtime offers a checkpoint step with the
+old history still available. A jump past the limit resets without waiting.
+A mid-turn reset keeps the original prompt, later user instructions, and
+answered async questions with their choices. It does not pin those inputs in
+future turns. If the retained context still reaches the hard limit, the turn
+stops with an error instead of repeating tool calls. Live background shells are listed by ID with bounded command
+and working-directory text. The processes themselves are not restarted.
+
 The latest reload selection also applies to later manual and automatic resets.
 Omitting `reload` keeps it; `reload:{sources:[]}` clears it. Temporary task-state
 JSON is optional and read only when selected, with selected ranges and nested

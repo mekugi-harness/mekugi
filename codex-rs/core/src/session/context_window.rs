@@ -16,6 +16,30 @@ pub(crate) struct ContextWindowTokenStatus {
     pub(crate) auto_compact_window_prefill_tokens: Option<i64>,
     pub(crate) full_context_window_limit_reached: bool,
     pub(crate) token_limit_reached: bool,
+    buffered_auto_compact_limit: Option<i64>,
+}
+
+impl ContextWindowTokenStatus {
+    /// Leave the last 5% of the first binding hard budget for checkpoint work.
+    pub(super) fn checkpoint_usage(&self) -> Option<(i64, i64, i64)> {
+        if self.token_limit_reached {
+            return None;
+        }
+        [
+            (
+                self.auto_compact_scope_tokens,
+                self.buffered_auto_compact_limit,
+            ),
+            (self.active_context_tokens, self.full_context_window_limit),
+        ]
+        .into_iter()
+        .filter_map(|(tokens, limit)| {
+            let limit = limit.filter(|limit| *limit > 0)?;
+            let percent = i128::from(tokens) * 100 / i128::from(limit);
+            (percent >= 95).then_some((percent as i64, tokens, limit))
+        })
+        .max_by_key(|&(percent, _, _)| percent)
+    }
 }
 
 fn tokens_remaining(limit: Option<i64>, used: i64) -> Option<i64> {
@@ -108,6 +132,7 @@ async fn context_window_token_status_with_config(
         || full_context_window_limit_reached;
 
     ContextWindowTokenStatus {
+        buffered_auto_compact_limit,
         active_context_tokens,
         auto_compact_scope_tokens,
         auto_compact_scope_limit,

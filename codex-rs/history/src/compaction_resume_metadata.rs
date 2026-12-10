@@ -18,6 +18,9 @@ use std::sync::Arc;
 /// compactions that did not.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CompactionResumeMetadata {
+    /// Outstanding async questions omitted from a checkpoint-only resume's event stream.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_async_questions: Vec<codex_protocol::items::AsyncUserInputQuestion>,
     /// Highest question ordinal when bounded replay omits earlier question events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_id_high_water_mark: Option<u64>,

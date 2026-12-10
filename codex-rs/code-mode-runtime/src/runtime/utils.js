@@ -1,6 +1,6 @@
 (() => {
   const reportError =
-    typeof globalThis.replaceText === "function" ? globalThis.replaceText : null;
+    typeof globalThis.utils === "function" ? globalThis.utils : null;
   const indexOf = String.prototype.indexOf;
   const slice = String.prototype.slice;
   const charCodeAt = String.prototype.charCodeAt;
@@ -244,5 +244,14 @@
     return out + apply(slice, content, [cursor]);
   }
 
-  globalThis.replaceText = replaceText;
+  async function updateJson(path, updater) {
+    if (typeof updater !== "function") throw new TypeError("updater must be a function");
+    const current = JSON.parse(await fs.readFile(path, "utf8"));
+    const next = await updater(current);
+    const serialized = JSON.stringify(next, null, 2);
+    if (serialized === undefined) throw new TypeError("updater must return a JSON value");
+    await fs.writeFile(path, serialized + "\n");
+  }
+
+  globalThis.utils = { replaceText, updateJson };
 })();

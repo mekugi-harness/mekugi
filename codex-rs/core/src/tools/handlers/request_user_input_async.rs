@@ -91,6 +91,7 @@ impl RequestUserInputAsyncHandler {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
+        session.remember_async_questions(&questions).await;
         let item = TurnItem::AgentMessage(AgentMessageItem {
             moderation: None,
             id: call_id,

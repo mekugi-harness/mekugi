@@ -66,8 +66,8 @@ git diff rust-v0.173.0 HEAD
   are skipped without reusing their IDs.
 - Stock JS cells run a
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
-  on the turn executor, subject to its permissions, and expose a pure global
-  `replaceText(content, oldText, newText, { expected?: number }?)` helper for
+  on the turn executor, subject to its permissions. `utils.updateJson` edits
+  structured JSON through that filesystem. `utils.replaceText` provides
   literal replacement in both live execution and Live Diff replay, recording
   mismatches or invalid edit arguments without throwing so remaining edits in
   the cell still run.
@@ -116,7 +116,8 @@ git diff rust-v0.173.0 HEAD
   and support optional headings and free-text-only questions. Runtime-assigned
   qN IDs continue
   across context resets, forks and resume. Answers are compact indexed objects;
-  async replies use `<question_answers>`, without expansion after context reset.
+  async replies use `<question_answers>`. Mid-turn resets retain active user
+  inputs verbatim and restore the assistant questions behind indexed answers.
   The v2 response now carries an ordered answer vector, not a string-answer map;
   clients must migrate. A blocking answer can carry images for its own question;
   native passes them to the model as image input. Catalog parameter overrides
@@ -214,6 +215,10 @@ git diff rust-v0.173.0 HEAD
   a stopped session keeps explicit choices and uses current defaults otherwise.
 
 - Context resets rebuild from current sources without a generated summary.
+  Near the configured hard limit, the agent gets a checkpoint step to save
+  durable state and select reload sources before automatic rollover. Reset
+  context includes live shell IDs, command text, and working directories.
+  If the replacement still reaches the hard limit, the turn stops with an error.
   The runtime has no local summarizer, remote compaction endpoint, background
   compaction, or parent-summary reuse. App-server history distinguishes
   resets from older compaction items with saved summaries.
