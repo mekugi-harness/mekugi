@@ -50,8 +50,6 @@ use super::change_state::same_owner;
 use super::external_bearer::BearerTokenRefresher;
 use super::revoke::revoke_auth_tokens;
 use crate::auth::AuthHeaders;
-pub use crate::auth::bedrock_access_keys::BedrockAccessKeysAuth;
-pub use crate::auth::bedrock_api_key::BedrockApiKeyAuth;
 pub use crate::auth::personal_access_token::PersonalAccessTokenAuth;
 pub use crate::auth::storage::AuthDotJson;
 pub use crate::auth::storage::AuthKeyringBackendKind;
@@ -97,8 +95,6 @@ pub enum CodexAuth {
     ChatgptAuthTokens(ChatgptAuthTokens),
     Headers(AuthHeaders),
     PersonalAccessToken(PersonalAccessTokenAuth),
-    BedrockApiKey(BedrockApiKeyAuth),
-    BedrockAccessKeys(BedrockAccessKeysAuth),
 }
 
 impl PartialEq for CodexAuth {
@@ -106,8 +102,6 @@ impl PartialEq for CodexAuth {
         match (self, other) {
             (Self::Headers(a), Self::Headers(b)) => a == b,
             (Self::PersonalAccessToken(a), Self::PersonalAccessToken(b)) => a == b,
-            (Self::BedrockApiKey(a), Self::BedrockApiKey(b)) => a == b,
-            (Self::BedrockAccessKeys(a), Self::BedrockAccessKeys(b)) => a == b,
             _ => self.api_auth_mode() == other.api_auth_mode(),
         }
     }
@@ -301,22 +295,6 @@ impl CodexAuth {
                 .await?,
             ));
         }
-        if auth_mode == AuthMode::BedrockApiKey {
-            let Some(auth) = auth_dot_json.bedrock_api_key else {
-                return Err(std::io::Error::other(
-                    "Bedrock API key auth is missing a Bedrock API key.",
-                ));
-            };
-            return Ok(Self::BedrockApiKey(auth));
-        }
-        if auth_mode == AuthMode::BedrockAccessKeys {
-            let Some(auth) = auth_dot_json.bedrock_access_keys else {
-                return Err(std::io::Error::other(
-                    "Bedrock access keys auth is missing AWS access keys.",
-                ));
-            };
-            return Ok(Self::BedrockAccessKeys(auth));
-        }
         if auth_mode == AuthMode::Headers {
             return Err(std::io::Error::other(
                 "externally provided auth cannot be loaded from auth storage.",
@@ -366,10 +344,6 @@ impl CodexAuth {
             AuthMode::PersonalAccessToken => {
                 unreachable!("personal access token mode is handled above")
             }
-            AuthMode::BedrockApiKey => unreachable!("bedrock api key mode is handled above"),
-            AuthMode::BedrockAccessKeys => {
-                unreachable!("bedrock access keys mode is handled above")
-            }
         }
     }
 
@@ -412,8 +386,6 @@ impl CodexAuth {
             Self::Chatgpt(_) | Self::ChatgptAuthTokens(_) => AuthMode::Chatgpt,
             Self::Headers(_) => AuthMode::Headers,
             Self::PersonalAccessToken(_) => AuthMode::PersonalAccessToken,
-            Self::BedrockApiKey(_) => AuthMode::BedrockApiKey,
-            Self::BedrockAccessKeys(_) => AuthMode::BedrockAccessKeys,
         }
     }
 
@@ -425,8 +397,6 @@ impl CodexAuth {
             Self::ChatgptAuthTokens(_) => AuthMode::ChatgptAuthTokens,
             Self::Headers(_) => AuthMode::Headers,
             Self::PersonalAccessToken(_) => AuthMode::PersonalAccessToken,
-            Self::BedrockApiKey(_) => AuthMode::BedrockApiKey,
-            Self::BedrockAccessKeys(_) => AuthMode::BedrockAccessKeys,
         }
     }
 
@@ -464,9 +434,7 @@ impl CodexAuth {
             Self::Chatgpt(_)
             | Self::ChatgptAuthTokens(_)
             | Self::Headers(_)
-            | Self::PersonalAccessToken(_)
-            | Self::BedrockApiKey(_)
-            | Self::BedrockAccessKeys(_) => None,
+            | Self::PersonalAccessToken(_) => None,
         }
     }
 
@@ -495,9 +463,6 @@ impl CodexAuth {
                 "header auth does not expose a bearer token",
             )),
             Self::PersonalAccessToken(auth) => Ok(auth.access_token().to_string()),
-            Self::BedrockApiKey(_) | Self::BedrockAccessKeys(_) => Err(std::io::Error::other(
-                "Bedrock API key auth does not expose a Codex bearer token",
-            )),
         }
     }
 
@@ -589,11 +554,7 @@ impl CodexAuth {
         let state = match self {
             Self::Chatgpt(auth) => &auth.state,
             Self::ChatgptAuthTokens(auth) => &auth.state,
-            Self::ApiKey(_)
-            | Self::Headers(_)
-            | Self::PersonalAccessToken(_)
-            | Self::BedrockApiKey(_)
-            | Self::BedrockAccessKeys(_) => return None,
+            Self::ApiKey(_) | Self::Headers(_) | Self::PersonalAccessToken(_) => return None,
         };
         #[expect(clippy::unwrap_used)]
         state.auth_dot_json.lock().unwrap().clone()
@@ -621,8 +582,6 @@ impl CodexAuth {
             }),
             last_refresh: Some(Utc::now()),
             personal_access_token: None,
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         };
 
         let state = ChatgptAuthState {
@@ -773,8 +732,6 @@ pub fn login_with_api_key(
         tokens: None,
         last_refresh: None,
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         codex_home,
@@ -806,8 +763,6 @@ pub async fn login_with_access_token(
                 tokens: None,
                 last_refresh: None,
                 personal_access_token: Some(access_token.to_string()),
-                bedrock_api_key: None,
-                bedrock_access_keys: None,
             }
         }
         CodexAccessToken::Unsupported => {
@@ -1015,10 +970,7 @@ fn validate_auth_restrictions(
     let Some(expected_workspaces) = expected_workspaces else {
         return Ok(());
     };
-    if matches!(
-        auth,
-        CodexAuth::ApiKey(_) | CodexAuth::BedrockApiKey(_) | CodexAuth::BedrockAccessKeys(_)
-    ) {
+    if matches!(auth, CodexAuth::ApiKey(_)) {
         return Ok(());
     }
 
@@ -1067,9 +1019,7 @@ pub async fn enforce_login_restrictions(config: &AuthConfig) -> std::io::Result<
 
     if let Some(required_method) = config.forced_login_method {
         let method_violation = match (required_method, auth.auth_mode()) {
-            (ForcedLoginMethod::Api, AuthMode::ApiKey)
-            | (ForcedLoginMethod::Api, AuthMode::BedrockApiKey)
-            | (ForcedLoginMethod::Api, AuthMode::BedrockAccessKeys) => None,
+            (ForcedLoginMethod::Api, AuthMode::ApiKey) => None,
             (ForcedLoginMethod::Chatgpt, AuthMode::Chatgpt)
             | (ForcedLoginMethod::Chatgpt, AuthMode::ChatgptAuthTokens)
             | (ForcedLoginMethod::Chatgpt, AuthMode::Headers)
@@ -1083,9 +1033,7 @@ pub async fn enforce_login_restrictions(config: &AuthConfig) -> std::io::Result<
                 "API key login is required, but ChatGPT is currently being used. Logging out."
                     .to_string(),
             ),
-            (ForcedLoginMethod::Chatgpt, AuthMode::ApiKey)
-            | (ForcedLoginMethod::Chatgpt, AuthMode::BedrockApiKey)
-            | (ForcedLoginMethod::Chatgpt, AuthMode::BedrockAccessKeys) => Some(
+            (ForcedLoginMethod::Chatgpt, AuthMode::ApiKey) => Some(
                 "ChatGPT login is required, but an API key is currently being used. Logging out."
                     .to_string(),
             ),
@@ -1103,9 +1051,7 @@ pub async fn enforce_login_restrictions(config: &AuthConfig) -> std::io::Result<
 
     if let Some(expected_account_ids) = config.forced_chatgpt_workspace_id.as_deref() {
         let chatgpt_account_id = match &auth {
-            CodexAuth::ApiKey(_)
-            | CodexAuth::BedrockApiKey(_)
-            | CodexAuth::BedrockAccessKeys(_) => {
+            CodexAuth::ApiKey(_) => {
                 return Ok(());
             }
             CodexAuth::Headers(_) | CodexAuth::PersonalAccessToken(_) => auth.get_account_id(),
@@ -1515,8 +1461,6 @@ impl AuthDotJson {
             tokens: Some(tokens),
             last_refresh: Some(Utc::now()),
             personal_access_token: None,
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         })
     }
 
@@ -1526,12 +1470,6 @@ impl AuthDotJson {
         }
         if self.personal_access_token.is_some() {
             return AuthMode::PersonalAccessToken;
-        }
-        if self.bedrock_api_key.is_some() {
-            return AuthMode::BedrockApiKey;
-        }
-        if self.bedrock_access_keys.is_some() {
-            return AuthMode::BedrockAccessKeys;
         }
         if self.openai_api_key.is_some() {
             return AuthMode::ApiKey;
@@ -2516,8 +2454,6 @@ impl AuthManager {
                 }
                 (AuthMode::Headers, AuthMode::Headers) => a == b,
                 (AuthMode::PersonalAccessToken, AuthMode::PersonalAccessToken) => a == b,
-                (AuthMode::BedrockApiKey, AuthMode::BedrockApiKey) => a == b,
-                (AuthMode::BedrockAccessKeys, AuthMode::BedrockAccessKeys) => a == b,
                 _ => false,
             },
             _ => false,
@@ -3060,9 +2996,7 @@ impl AuthManager {
                     CodexAuth::ApiKey(_)
                     | CodexAuth::ChatgptAuthTokens(_)
                     | CodexAuth::Headers(_)
-                    | CodexAuth::PersonalAccessToken(_)
-                    | CodexAuth::BedrockApiKey(_)
-                    | CodexAuth::BedrockAccessKeys(_),
+                    | CodexAuth::PersonalAccessToken(_),
                 )
                 | None => Ok(()),
             }

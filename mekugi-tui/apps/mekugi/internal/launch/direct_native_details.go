@@ -933,8 +933,6 @@ func (c *directNativeConnection) buildStatusFieldsLocked() []sessionpresentation
 			add("Account", "Usage details", "https://chatgpt.com/codex/settings/usage")
 		case "apiKey":
 			add("Account", "Sign-in", "API key")
-		case "amazonBedrock":
-			add("Account", "Sign-in", "Amazon Bedrock")
 		}
 	} else if !c.cachedAccountReady {
 		fields = append(fields, sessionpresentation.StatusField{Group: "Account", Value: "Loading account…"})

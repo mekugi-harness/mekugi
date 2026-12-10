@@ -2119,8 +2119,6 @@ mod tests {
             }),
             last_refresh: Some(Utc::now()),
             personal_access_token: None,
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         }
     }
 

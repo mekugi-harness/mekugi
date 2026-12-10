@@ -4,7 +4,6 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[test]
-#[test]
 fn auto_auth_storage_load_prefers_keyring_value() -> anyhow::Result<()> {
     let codex_home = tempdir()?;
     let mock_keyring = MockKeyringStore::default();
@@ -331,8 +330,6 @@ fn secrets_keyring_auth_storage_save_persists_and_removes_fallback_file() -> any
         }),
         last_refresh: Some(Utc::now()),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
 
     storage.save(&auth)?;

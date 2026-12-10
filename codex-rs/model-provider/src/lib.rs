@@ -1,4 +1,3 @@
-mod amazon_bedrock;
 mod auth;
 mod bearer_auth_provider;
 mod capabilities;
@@ -23,9 +22,6 @@ pub use workspace_routing::ResolvedResponsesProvider;
 pub use workspace_routing::ResponsesConnectionKey;
 pub use workspace_routing::WorkspaceRoutingContext;
 
-pub use amazon_bedrock::is_amazon_bedrock_gov_cloud_region;
-pub use amazon_bedrock::is_supported_amazon_bedrock_region;
-pub use amazon_bedrock::resolve_amazon_bedrock_region;
 pub use auth::ProviderAuthContext;
 pub use auth::ResolvedProviderAuth;
 pub use auth::auth_provider_for_request;
@@ -39,8 +35,6 @@ pub use catalog_factory::ModelCatalogFactory;
 pub use chatgpt_base_url::ChatgptBaseUrl;
 pub use chatgpt_base_url::DEFAULT_CHATGPT_BASE_URL;
 pub use client_auth::ClientAuth;
-pub use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
-pub use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 pub use codex_model_provider_info::CHATGPT_CODEX_BASE_URL;
 pub use codex_model_provider_info::GCP_PROVIDER_ID;
 pub use codex_model_provider_info::RemoteCompactionSupport;

@@ -6,10 +6,7 @@ use std::sync::atomic::Ordering;
 
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
-use codex_login::auth::BedrockApiKeyAuth;
-use codex_model_provider_info::ModelProviderAwsAuthInfo;
 use codex_model_provider_info::WireApi;
-use codex_models_manager::ModelsManagerConfig;
 use codex_models_manager::manager::RefreshStrategy;
 use codex_protocol::account::PlanType;
 use codex_protocol::config_types::ModelProviderAuthInfo;
@@ -59,7 +56,6 @@ fn provider_for(base_url: String) -> ModelProviderInfo {
         experimental_bearer_token: None,
         auth: None,
         gateway_oauth: None,
-        aws: None,
         wire_api: WireApi::Responses,
         query_params: None,
         http_headers: None,
@@ -100,13 +96,6 @@ fn remote_model(slug: &str) -> ModelInfo {
         "experimental_supported_tools": [],
     }))
     .expect("valid model")
-}
-
-fn bedrock_api_key_auth() -> CodexAuth {
-    CodexAuth::BedrockApiKey(BedrockApiKeyAuth {
-        api_key: "bedrock-api-key-test".to_string(),
-        region: "us-east-1".to_string(),
-    })
 }
 
 #[test]
@@ -331,34 +320,6 @@ fn create_model_provider_builds_command_auth_manager_without_base_manager() {
 }
 
 #[test]
-fn create_model_provider_does_not_use_openai_auth_manager_for_amazon_bedrock_provider() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_amazon_bedrock_provider(Some(ModelProviderAwsAuthInfo {
-            profile: Some("codex-bedrock".to_string()),
-            region: None,
-            credential_export: None,
-            auth_refresh: None,
-        })),
-        Some(AuthManager::from_auth_for_testing(CodexAuth::from_api_key(
-            "openai-api-key",
-        ))),
-    );
-
-    assert!(provider.auth_manager().is_none());
-}
-
-#[tokio::test]
-async fn create_model_provider_uses_managed_auth_for_amazon_bedrock_provider() {
-    let auth = bedrock_api_key_auth();
-    let provider = create_model_provider(
-        ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
-        Some(AuthManager::from_auth_for_testing(auth.clone())),
-    );
-
-    assert_eq!(provider.auth().await, Some(auth));
-}
-
-#[test]
 fn openai_provider_returns_unauthenticated_openai_account_state() {
     let provider = create_model_provider(
         ModelProviderInfo::create_openai_provider(/*base_url*/ None),
@@ -414,19 +375,6 @@ fn openai_provider_returns_chatgpt_account_state_without_email() {
 }
 
 #[test]
-fn openai_provider_rejects_bedrock_api_key_account_state() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_openai_provider(/*base_url*/ None),
-        Some(AuthManager::from_auth_for_testing(bedrock_api_key_auth())),
-    );
-
-    assert_eq!(
-        provider.account_state(),
-        Err(ProviderAccountError::UnsupportedBedrockApiKeyAuth)
-    );
-}
-
-#[test]
 fn custom_non_openai_provider_returns_no_account_state() {
     let provider = create_model_provider(
         ModelProviderInfo {
@@ -446,175 +394,6 @@ fn custom_non_openai_provider_returns_no_account_state() {
             requires_openai_auth: false,
         })
     );
-}
-
-#[test]
-fn amazon_bedrock_provider_returns_bedrock_account_state() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
-        /*auth_manager*/ None,
-    );
-
-    assert_eq!(
-        provider.account_state(),
-        Ok(ProviderAccountState {
-            account: Some(ProviderAccount::AmazonBedrock {
-                uses_codex_managed_credentials: false,
-            }),
-            requires_openai_auth: false,
-        })
-    );
-}
-
-#[tokio::test]
-async fn amazon_bedrock_provider_creates_static_models_manager() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
-        /*auth_manager*/ None,
-    );
-    let manager = provider.models_manager(test_codex_home(), /*config_model_catalog*/ None);
-    let uncached_manager =
-        provider.models_manager_without_cache(/*config_model_catalog*/ None);
-
-    let catalog = manager
-        .raw_model_catalog(
-            RefreshStrategy::Online,
-            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        )
-        .await;
-    let uncached_catalog = uncached_manager
-        .raw_model_catalog(
-            RefreshStrategy::Online,
-            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        )
-        .await;
-    assert_eq!(uncached_catalog, catalog);
-    for slug in [
-        "openai.gpt-6.1-sol",
-        "openai.gpt-6.2-astra",
-        "openai.gpt-6.2-sol",
-        "openai.gpt-6.1-terra",
-        "openai.gpt-6-sol",
-        "openai.gpt-6-luna",
-        "openai.gpt-5.6-sol",
-        "openai.gpt-6-astra",
-    ] {
-        let model_info = manager
-            .get_model_info(
-                slug,
-                &ModelsManagerConfig {
-                    model_context_window: Some(1_000_000),
-                    ..Default::default()
-                },
-            )
-            .await;
-        let mut expected_model_info = manager
-            .get_model_info(slug, &ModelsManagerConfig::default())
-            .await;
-        expected_model_info.context_window = Some(872_000);
-        assert_eq!(model_info, expected_model_info);
-    }
-
-    let models = catalog
-        .models
-        .iter()
-        .map(|model| (model.slug.as_str(), model.display_name.as_str()))
-        .collect::<Vec<_>>();
-
-    assert_eq!(
-        models,
-        vec![
-            ("openai.gpt-6.2-sol", "GPT-6.2 Sol"),
-            ("openai.gpt-6.2-astra", "GPT-6.2 Astra"),
-            ("openai.gpt-6.1-terra", "GPT-6.1 Terra"),
-            ("openai.gpt-6.1-sol", "GPT-6.1 Sol"),
-            ("openai.gpt-6-astra", "GPT-6-Astra"),
-            ("openai.gpt-6-sol", "GPT-6 Sol"),
-            ("openai.gpt-6-luna", "GPT-6 Luna"),
-            ("openai.gpt-5.6-sol", "GPT-5.6 Sol"),
-            ("openai.gpt-5.6-terra", "GPT-5.6 Terra"),
-            ("openai.gpt-5.6-luna", "GPT-5.6 Luna"),
-            ("openai.gpt-5.5", "GPT-5.5"),
-        ]
-    );
-
-    let available_models = manager
-        .list_models(
-            RefreshStrategy::Online,
-            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-        )
-        .await;
-    assert_eq!(
-        available_models
-            .iter()
-            .map(|preset| preset.model.as_str())
-            .collect::<Vec<_>>(),
-        vec![
-            "openai.gpt-6.2-sol",
-            "openai.gpt-6.2-astra",
-            "openai.gpt-6.1-terra",
-            "openai.gpt-6.1-sol",
-            "openai.gpt-6-astra",
-            "openai.gpt-6-sol",
-            "openai.gpt-6-luna",
-            "openai.gpt-5.6-sol",
-            "openai.gpt-5.6-terra",
-            "openai.gpt-5.6-luna",
-            "openai.gpt-5.5",
-        ]
-    );
-
-    let default_model = available_models
-        .iter()
-        .find(|preset| preset.is_default)
-        .expect("Bedrock catalog should have a default model");
-
-    assert_eq!(default_model.model, "openai.gpt-6.2-sol");
-}
-
-#[tokio::test]
-async fn configured_bedrock_catalog_preserves_service_tiers() {
-    let mut configured_model = codex_models_manager::bundled_models_response()
-        .expect("bundled models should parse")
-        .models
-        .into_iter()
-        .find(|model| model.slug == "gpt-5.5")
-        .expect("bundled models should include GPT-5.5");
-    configured_model.service_tiers = vec![codex_protocol::openai_models::ModelServiceTier {
-        id: "custom-tier".to_string(),
-        name: "Custom tier".to_string(),
-        description: "User-defined tier description.".to_string(),
-    }];
-    configured_model.default_service_tier = Some("custom-tier".to_string());
-    let configured_catalog = ModelsResponse {
-        models: vec![configured_model],
-    };
-    let mut expected = configured_catalog.clone();
-    expected.models[0].web_search_tool_type =
-        codex_protocol::openai_models::WebSearchToolType::Text;
-
-    let mut gov_provider = ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None);
-    gov_provider.base_url =
-        Some("https://bedrock-mantle.us-gov-west-1.api.aws/openai/v1".to_string());
-    for provider_info in [
-        ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
-        ModelProviderInfo::create_amazon_bedrock_runtime_provider(/*aws*/ None),
-        gov_provider,
-    ] {
-        let provider = create_model_provider(provider_info, /*auth_manager*/ None);
-        for manager in [
-            provider.models_manager(test_codex_home(), Some(configured_catalog.clone())),
-            provider.models_manager_without_cache(Some(configured_catalog.clone())),
-        ] {
-            let catalog = manager
-                .raw_model_catalog(
-                    RefreshStrategy::Online,
-                    HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
-                )
-                .await;
-            assert_eq!(catalog, expected);
-        }
-    }
 }
 
 #[tokio::test]

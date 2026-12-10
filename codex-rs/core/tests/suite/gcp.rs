@@ -148,10 +148,6 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
                 .features
                 .set_enabled(Feature::IncrementalToolsLegacyGcp, incremental_tools)
                 .expect("configure incremental tools on Vertex");
-            config
-                .features
-                .set_enabled(Feature::IncrementalToolsLegacy, !incremental_tools)
-                .expect("configure independent Bedrock flag");
         })
         .build_with_auto_env(&server)
         .await?;

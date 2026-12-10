@@ -310,8 +310,6 @@ pub enum Feature {
     CommandSessionsWorldState,
     /// Track top-level tool definitions in world state and emit incremental context updates.
     IncrementalTools,
-    /// Publish incremental tool declarations on regular Amazon Bedrock Responses.
-    IncrementalToolsLegacy,
     /// Publish incremental tool declarations on regular GCP Responses.
     IncrementalToolsLegacyGcp,
     /// Suppress the model ID announcement in incremental context after a model switch.
@@ -490,8 +488,6 @@ pub enum Feature {
     ToolCallMcpElicitation,
     /// Prompt Codex Apps connector auth failures through MCP URL elicitations.
     AuthElicitation,
-    /// Offer Amazon Bedrock setup during TUI sign-in onboarding.
-    BedrockSetupWizard,
     /// Offer Google Cloud Vertex AI setup during TUI sign-in onboarding.
     GcpSetupWizard,
     /// Offer custom gateway setup during TUI sign-in onboarding.
@@ -1828,12 +1824,6 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: true,
     },
     FeatureSpec {
-        id: Feature::IncrementalToolsLegacy,
-        key: "incremental_tools_legacy",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
         id: Feature::IncrementalToolsLegacyGcp,
         key: "incremental_tools_legacy_gcp",
         stage: Stage::Stable,
@@ -2304,12 +2294,6 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::AuthElicitation,
         key: "auth_elicitation",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::BedrockSetupWizard,
-        key: "bedrock_setup_wizard",
         stage: Stage::Stable,
         default_enabled: true,
     },

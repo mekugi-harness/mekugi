@@ -80,8 +80,6 @@ async fn auth_reload_and_refresh_read_failure_preserves_network_permit() {
         tokens: Some(initial.get_token_data().unwrap()),
         last_refresh: Some(chrono::Utc::now()),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     storage.save(&stored).unwrap();
     let controller = NetworkPolicyController::default();

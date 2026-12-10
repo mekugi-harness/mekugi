@@ -33,10 +33,10 @@ git diff rust-v0.173.0 HEAD
   Apps connectors. Configured MCP servers remain available. External
   agent migration and user verification RPCs report unsupported; the
   cross-environment file-copy extension is absent.
-- AWS SigV4 signing, profile and credential-export authentication, and
-  workload and agent identities are absent. Bedrock still accepts bearer
-  credentials. Discovery and setup do not offer AWS profiles or access
-  keys, and login does not store new AWS access keys.
+- The Amazon Bedrock Mantle and Runtime providers are absent, including
+  model catalogs, sign-in, setup and provider configuration RPC variants.
+  AWS SigV4 signing, credential export for AWS, workload identity and
+  agent identity are also absent. Other configured providers are unchanged.
 - `codex-arg0` dispatches `mcat`, `mchanges`, `mfinspect`, `msymbol`, and
   `mrun`. It exports `CODEX_ARG0_PATH_DIR` so login shells retain the aliases
   on `PATH`.

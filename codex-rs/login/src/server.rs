@@ -869,8 +869,6 @@ pub(crate) async fn persist_tokens_async(
             tokens: Some(tokens),
             last_refresh: Some(Utc::now()),
             personal_access_token: None,
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         };
         if let Some(login) = workspace_login {
             return login.save(auth);

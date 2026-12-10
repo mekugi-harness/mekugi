@@ -1909,43 +1909,6 @@ async fn response_stream_records_last_model_feedback_ids() {
     );
 }
 
-#[tokio::test]
-async fn bedrock_unauthorized_error_uses_provider_mapping() {
-    let provider = create_model_provider(
-        ModelProviderInfo::create_amazon_bedrock_provider(/*aws*/ None),
-        /*auth_manager*/ None,
-    );
-    let mut auth_recovery = None;
-    let mut provider_auth_recovery_attempted = false;
-    let url = "https://bedrock-mantle.us-east-2.api.aws/openai/v1/responses";
-    let error = super::handle_unauthorized(
-        TransportError::Http {
-            retry_after: None,
-            status: http::StatusCode::UNAUTHORIZED,
-            url: Some(url.to_string()),
-            headers: None,
-            body: Some(
-                "Signature expired: 20260609T133205Z is now earlier than 20260614T062525Z"
-                    .to_string(),
-            ),
-        },
-        &mut auth_recovery,
-        &mut provider_auth_recovery_attempted,
-        &provider,
-        /*event_sender*/ None,
-        /*turn_id*/ None,
-    )
-    .await
-    .expect_err("expired Bedrock signature should fail");
-
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "Amazon Bedrock rejected the request because its AWS signature has expired. Refresh your AWS credentials and retry. If `AWS_BEARER_TOKEN_BEDROCK` is set, update or unset it, then restart Codex, url: {url}"
-        )
-    );
-}
-
 #[derive(Debug)]
 struct TestRecoveryProvider {
     inner: SharedModelProvider,
@@ -2643,40 +2606,6 @@ async fn realtime_auth_uses_request_scope_on_reconnect(mode: RuntimeAuthMode, ga
         );
     }
     registration.verify().await;
-}
-
-#[tokio::test]
-async fn realtime_uses_openai_credentials_with_bedrock_inference() {
-    let (mut model_client, _) =
-        model_client_with_counting_attestation(/*include_attestation*/ false);
-    let credentials = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("realtime-key"));
-    let info = ModelProviderInfo::create_amazon_bedrock_provider(Some(
-        codex_model_provider_info::ModelProviderAwsAuthInfo {
-            profile: Some("configured-profile".into()),
-            region: Some("us-east-1".into()),
-            credential_export: None,
-            auth_refresh: None,
-        },
-    ));
-    Arc::get_mut(&mut model_client.state).unwrap().provider =
-        create_model_provider(info, Some(Arc::clone(&credentials)));
-    let context = codex_model_provider::ProviderAuthContext {
-        credentials,
-        runtime_auth: None,
-    };
-
-    let (auth, headers, _) = model_client
-        .realtime_sideband_auth(
-            http::HeaderMap::new(),
-            "https://api.openai.com/v1",
-            &context,
-            model_client.http_client_factory.clone(),
-        )
-        .await
-        .unwrap();
-    let headers = auth.apply_auth_headers(headers).await.unwrap();
-
-    assert_eq!(headers["authorization"], "Bearer realtime-key");
 }
 
 #[test_case::test_case(RuntimeAuthMode::DualHeader; "dual_header")]

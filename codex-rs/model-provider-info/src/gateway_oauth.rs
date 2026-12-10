@@ -156,9 +156,6 @@ impl GatewayOAuthConfig {
     }
 
     pub(crate) fn validate(&self, provider: &ModelProviderInfo) -> Result<(), String> {
-        if provider.aws.is_some() || provider.is_amazon_bedrock() {
-            return Err("provider gateway_oauth cannot be combined with AWS authentication".into());
-        }
         let base_url = provider
             .base_url
             .as_deref()

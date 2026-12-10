@@ -12,11 +12,6 @@ mod attestation;
 #[path = "auth_storage_originator_tests.rs"]
 mod auth_storage_originator;
 mod auto_env;
-#[path = "bedrock_gov_cloud_tests.rs"]
-mod bedrock_gov_cloud;
-#[path = "bedrock_service_tier_tests.rs"]
-mod bedrock_service_tier;
-mod bedrock_setup;
 mod client_metadata;
 mod compaction;
 #[path = "config_model_provider_requirements_tests.rs"]

@@ -185,7 +185,6 @@ fn model_provider_from_proto(
             .map(model_provider_auth_from_proto)
             .transpose()?,
         gateway_oauth: None,
-        aws: None,
         wire_api,
         query_params: provider.query_params.map(redacted_string_map),
         http_headers: provider.http_headers.map(redacted_string_map),
@@ -226,7 +225,6 @@ fn model_provider_to_proto(
         experimental_bearer_token,
         auth,
         gateway_oauth: _,
-        aws: _,
         project_id,
         location,
         wire_api,
@@ -627,7 +625,6 @@ mod tests {
             supports_websockets: true,
             supports_standalone_web_search: true,
             gateway_oauth: None,
-            aws: None,
             capabilities: Some(ModelProviderCapabilities {
                 cyber_access_programs: Some(true),
                 ..Default::default()

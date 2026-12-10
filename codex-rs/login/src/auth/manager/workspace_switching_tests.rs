@@ -46,8 +46,6 @@ async fn session(server: &MockServer) -> anyhow::Result<(TempDir, AuthManager, A
         }),
         last_refresh: Some(Utc::now()),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     create_auth_storage(
         home.path().to_path_buf(),

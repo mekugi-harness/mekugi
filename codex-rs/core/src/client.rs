@@ -983,7 +983,6 @@ impl ModelClient {
         // Realtime uses the OpenAI-compatible API protocol independently of the inference transport.
         let mut info = ModelProviderInfo {
             name: OPENAI_PROVIDER_NAME.to_owned(),
-            aws: None,
             ..self.state.provider.info().clone()
         };
         if let Some(headers) = headers {
@@ -1425,17 +1424,7 @@ impl ModelClient {
             &prompt.output_schema,
             prompt.output_schema_strict,
         );
-        let service_tier = model_info
-            .service_tier_for_request(service_tier)
-            .filter(|tier| {
-                // Bedrock requires an advertised tier, including for flex, which the
-                // generic OpenAI resolver permits without catalog support.
-                !self.state.provider.info().is_amazon_bedrock()
-                    || model_info
-                        .service_tiers
-                        .iter()
-                        .any(|supported| supported.id == *tier)
-            });
+        let service_tier = model_info.service_tier_for_request(service_tier);
         if !include_internal {
             let captures_result_bodies = self.captures_result_bodies();
             for item in &mut input {
@@ -1597,7 +1586,6 @@ impl ModelClient {
             && provider.env_key.is_none()
             && provider.experimental_bearer_token.is_none()
             && provider.auth.is_none()
-            && provider.aws.is_none()
     }
 
     fn set_guardian_metadata(

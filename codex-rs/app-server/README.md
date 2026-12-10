@@ -437,28 +437,6 @@ strip constraints in `[network_proxy]` or `[permissions.network]`; intermediarie
 host-local validation. This reader change does not migrate or
 version-gate published policy bundles.
 
-# Amazon Bedrock authentication
-
-Bedrock accepts bearer credentials. For environment setup, set
-`AWS_BEARER_TOKEN_BEDROCK` and pass the region; for managed login, pass
-the API key and region to `account/login/start` with type `amazonBedrock`.
-Both accept an optional `providerId`: `amazon-bedrock` (Mantle, the
-default) or `amazon-bedrock-runtime`. AWS profiles and access keys are
-not supported. Clear any configured `aws.credential_export` before setup or
-login; otherwise the server rejects the change.
-
-After Bedrock login or setup, clients can call the experimental
-`account/bedrock/checkGovCloudRequirements` with `{}`. The server reloads configuration and
-requirements and returns `{ isGovCloud, shouldWarn }`. An explicitly configured official
-Bedrock endpoint hostname determines the region; with no URL or a custom proxy URL, the check
-resolves the AWS region using the current authentication state. It does not reload saved
-credentials or change login policy.
-For GovCloud, the advisory check requires API-only login and enabled managed application
-network restrictions with an explicit allow entry for the active Bedrock endpoint's domain.
-Non-Bedrock providers and commercial regions return both fields as `false`. Configuration or
-region resolution failures return an RPC error. This check does not block login or certify
-the entire network configuration.
-
 ## Stored thread attachments
 
 - `thread/attachment/add` — add a durable resource reference to a stored thread without loading it. Repeated writes with the same attachment type and identity key return the existing attachment.
@@ -851,11 +829,10 @@ Clients can filter the complete list by `settings.type === "customGateway"`.
 
 Every entry contains `id`, `name`, `canEdit`, `baseUrl`, and `settings`.
 The shared `baseUrl` includes a configured endpoint override, including for
-Bedrock and GCP. It is null if unset or unsuitable for display.
+GCP. It is null if unset or unsuitable for display.
 The `settings.type` field selects the provider-specific fields.
 
 - `openai` has no additional settings.
-- `bedrock` contains `profile` and `region` for either Bedrock provider.
 - `gcp` contains `projectId`, `location`, and `credentialFile`. The last field
   is a path on the server host.
 - `customGateway` contains an `auth` object. Mode `none` has no other fields.
@@ -868,15 +845,13 @@ Settings include inherited values and use null for unset nullable fields.
 Credential values are never resolved.
 
 `canEdit` indicates that at least one supported configuration field can be changed
-in the active user layer. Supported built-in fields are AWS profile/region for
-Bedrock and project/location/credential file for GCP. Custom providers support
+in the active user layer. GCP supports project, location,
+and credential file. Custom providers support
 name, URL, and environment-variable authentication where applicable. Individual
 writes still require validation. Lower-precedence definitions can be overridden;
 required definitions are read-only. Both capabilities are false when user
 configuration is ignored. The flag does not establish credential validity or
 whether a setup flow that also selects a default provider will succeed.
-`account/bedrock/setup` selects Mantle by default; pass `providerId: "amazon-bedrock-runtime"`
-to select Runtime. Direct edits must use the selected provider's configuration paths.
 
 Use `modelProvider/config/write` with a tagged `settings` patch. To create a
 custom gateway, send `type: "customGateway"`, `name`, and `baseUrl`. Omit
@@ -894,19 +869,6 @@ include its ID inside `settings`.
 }
 ```
 
-The Bedrock branch requires `amazon-bedrock` or `amazon-bedrock-runtime` and
-accepts `profile` and `region`. This patch changes only the runtime region.
-
-```json
-{
-  "settings": {
-    "type": "bedrock",
-    "providerId": "amazon-bedrock-runtime",
-    "region": "us-east-1"
-  }
-}
-```
-
 The GCP branch requires `gcp` and accepts `projectId`, `location`, and
 `credentialFile`. This patch clears the credential-file override.
 
@@ -915,11 +877,11 @@ The GCP branch requires `gcp` and accepts `projectId`, `location`, and
 ```
 
 Omitted patch fields preserve their values. Setting a nullable field such as
-`region` to `null` removes its user-level override, so any inherited value takes effect.
+`location` to `null` removes its user-level override, so any inherited value takes effect.
 A supplied name must be a string. A supported built-in can receive its first
 override even when absent from the list. Custom gateways can share a display
 name with a built-in, except for names that select built-in behavior
-(`OpenAI`, `Amazon Bedrock`, `Amazon Bedrock Runtime`, and `Google Cloud Vertex AI`).
+(`OpenAI` and `Google Cloud Vertex AI`).
 Built-in provider IDs remain reserved.
 
 Send only edited configuration fields. A null `baseUrl` in a summary can mean

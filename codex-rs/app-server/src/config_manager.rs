@@ -15,8 +15,6 @@ use codex_core::config::McpLaunchCwds;
 use codex_exec_server::LOCAL_FS;
 use codex_features::feature_for_key;
 use codex_login::default_client::set_default_client_residency_requirement;
-use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
-use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
 use codex_model_provider_info::built_in_model_providers;
@@ -496,10 +494,7 @@ impl ConfigManager {
             Some(provider)
                 if matches!(
                     current.model_provider_id.as_str(),
-                    AMAZON_BEDROCK_PROVIDER_ID
-                        | AMAZON_BEDROCK_RUNTIME_PROVIDER_ID
-                        | GCP_PROVIDER_ID
-                        | OPENAI_PROVIDER_ID
+                    GCP_PROVIDER_ID | OPENAI_PROVIDER_ID
                 ) =>
             {
                 // Managed overrides must receive the same built-in defaults as startup config.

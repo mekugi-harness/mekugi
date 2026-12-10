@@ -76,10 +76,6 @@ async fn gcp_account_tracks_provider_changes_with_saved_chatgpt_credentials() ->
             json!({"account": {"type": "gcp"}, "userId": null, "requiresOpenaiAuth": false, "workspaceRouting": null}),
         ),
         (
-            "amazon-bedrock",
-            json!({"account": {"type": "amazonBedrock", "usesCodexManagedCredentials": false}, "userId": null, "requiresOpenaiAuth": false, "workspaceRouting": null}),
-        ),
-        (
             "openai",
             json!({"account": {"type": "chatgpt", "email": "user@example.com", "planType": "pro", "workspaceName": null}, "userId": "user-saved", "requiresOpenaiAuth": true, "workspaceRouting": null}),
         ),

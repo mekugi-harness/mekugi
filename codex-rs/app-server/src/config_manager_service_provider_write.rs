@@ -13,7 +13,6 @@ use super::model_providers::supported_fields;
 use super::model_providers::uses_builtin_auth;
 use super::model_providers::valid_endpoint;
 use super::model_providers::writable_user_layer;
-use codex_app_server_protocol::BedrockProviderId;
 use codex_app_server_protocol::ConfigBatchWriteParams;
 use codex_app_server_protocol::ConfigWriteErrorCode;
 use codex_app_server_protocol::CustomGatewaySettingsParams;
@@ -23,8 +22,6 @@ use codex_app_server_protocol::ModelProviderConfigWriteResponse;
 use codex_app_server_protocol::ProviderSettingsPatch;
 use codex_config::ConfigLayerStack;
 use codex_config::LoaderOverrides;
-use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
-use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_model_provider_info::LEGACY_OLLAMA_CHAT_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
@@ -126,19 +123,6 @@ fn provider_edits(
             }
             (id, fields)
         }
-        ProviderSettingsPatch::Bedrock(patch) => {
-            let id = match patch.provider_id {
-                BedrockProviderId::AmazonBedrock => AMAZON_BEDROCK_PROVIDER_ID,
-                BedrockProviderId::AmazonBedrockRuntime => AMAZON_BEDROCK_RUNTIME_PROVIDER_ID,
-            };
-            (
-                id.to_owned(),
-                patch_fields([
-                    ("aws.profile", &patch.profile),
-                    ("aws.region", &patch.region),
-                ]),
-            )
-        }
         ProviderSettingsPatch::Gcp(patch) => {
             let GcpProviderId::Gcp = patch.provider_id;
             (
@@ -159,7 +143,7 @@ fn provider_edits(
     let existing = configured.and_then(|providers| providers.get(&provider_id));
     let builtin = builtins.get(&provider_id);
     let user_layer = writable_user_layer(layers, overrides);
-    let supported = supported_fields(&provider_id, existing, builtin);
+    let supported = supported_fields(&provider_id, builtin);
     for (field, _) in &fields {
         if !supported.contains(field) {
             return Err(invalid(

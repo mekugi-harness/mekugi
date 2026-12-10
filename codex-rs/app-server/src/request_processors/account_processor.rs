@@ -1,7 +1,3 @@
-use super::bedrock_auth::BedrockProviderConfig;
-use super::bedrock_auth::clear_user_model_provider_if_bedrock;
-use super::bedrock_auth::prepare_bedrock_provider;
-use super::config_processor::map_error as map_config_error;
 use super::config_processor::refresh_guardian_policy;
 use super::*;
 use crate::auth_mode::auth_mode_to_api;
@@ -10,18 +6,14 @@ use crate::external_auth::ExternalAuthBridge;
 use crate::model_catalog::ModelCatalog;
 use crate::outgoing_message::AccountNotification;
 use chrono::DateTime;
-use codex_app_server_protocol::BedrockProviderId;
 use codex_app_server_protocol::DesktopOnboardingEntrypoint;
 use codex_app_server_protocol::GetAccountRateLimitsParams;
 use codex_core::McpRefreshReason;
 use codex_login::LoginOnboardingEntrypoint;
 use codex_mcp::ema_auth_scope;
-use codex_model_provider::is_supported_amazon_bedrock_region;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
 
 mod backend_client;
-mod bedrock_gov_cloud;
-mod bedrock_setup;
 mod enterprise_login;
 mod gateway_oauth;
 mod gcp_setup;
@@ -85,11 +77,6 @@ enum RefreshTokenRequestOutcome {
     NotAttemptedOrSucceeded,
     FailedTransiently,
     FailedPermanently,
-}
-
-enum CloudLoginProvider {
-    AmazonBedrock,
-    Gcp,
 }
 
 impl Drop for ActiveLogin {
@@ -397,19 +384,6 @@ impl AccountRequestProcessor {
                 )
                 .await;
             }
-            LoginAccountParams::AmazonBedrock {
-                api_key,
-                region,
-                provider_id,
-            } => {
-                self.login_amazon_bedrock_v2(
-                    request_id,
-                    api_key,
-                    region,
-                    provider_id.unwrap_or(BedrockProviderId::AmazonBedrock),
-                )
-                .await;
-            }
         }
         Ok(())
     }
@@ -420,10 +394,7 @@ impl AccountRequestProcessor {
         )
     }
 
-    fn ensure_provider_login_allowed(
-        &self,
-        provider: CloudLoginProvider,
-    ) -> Result<(), JSONRPCErrorError> {
+    fn ensure_gcp_setup_allowed(&self) -> Result<(), JSONRPCErrorError> {
         if self.auth_manager.is_external_chatgpt_auth_active() {
             return Err(self.external_auth_active_error());
         }
@@ -431,13 +402,9 @@ impl AccountRequestProcessor {
             .auth_manager
             .is_login_method_allowed(ForcedLoginMethod::Api)
         {
-            let operation = match provider {
-                CloudLoginProvider::AmazonBedrock => "Amazon Bedrock login",
-                CloudLoginProvider::Gcp => "Google Cloud setup",
-            };
-            return Err(invalid_request(format!(
-                "{operation} is disabled. Use ChatGPT login instead."
-            )));
+            return Err(invalid_request(
+                "Google Cloud setup is disabled. Use ChatGPT login instead.",
+            ));
         }
         Ok(())
     }
@@ -487,65 +454,6 @@ impl AccountRequestProcessor {
             .login_api_key_common(&params)
             .await
             .map(|()| LoginAccountResponse::ApiKey {});
-        let logged_in = result.is_ok();
-        if logged_in {
-            self.model_catalog.invalidate().await;
-        }
-        self.outgoing.send_result(request_id, result).await;
-
-        if logged_in {
-            self.send_login_success_notifications(/*login_id*/ None)
-                .await;
-        }
-    }
-
-    async fn login_amazon_bedrock_v2(
-        &self,
-        request_id: ConnectionRequestId,
-        api_key: String,
-        region: String,
-        provider_id: BedrockProviderId,
-    ) {
-        let result = async {
-            self.ensure_provider_login_allowed(CloudLoginProvider::AmazonBedrock)?;
-
-            if api_key.trim().is_empty() {
-                return Err(invalid_request("Amazon Bedrock API key must not be empty."));
-            }
-            let region = region.trim();
-            if !is_supported_amazon_bedrock_region(region) {
-                return Err(invalid_request(format!(
-                    "Amazon Bedrock does not support region `{region}`"
-                )));
-            }
-
-            self.cancel_active_login().await;
-            let write = prepare_bedrock_provider(
-                &self.config_manager,
-                BedrockProviderConfig {
-                    provider_id,
-                    region: None,
-                },
-            )
-            .await?;
-            self.config_manager
-                .commit_provider_config(write)
-                .await
-                .map_err(map_config_error)?;
-
-            login_with_bedrock_api_key(
-                &self.config.codex_home,
-                api_key.trim(),
-                region,
-                self.config.cli_auth_credentials_store_mode,
-                self.config.auth_keyring_backend_kind(),
-            )
-            .map_err(|err| internal_error(format!("failed to save Amazon Bedrock auth: {err}")))?;
-            self.auth_manager.reload().await;
-            self.config_manager.clear_chatgpt_config_loader();
-            Ok(LoginAccountResponse::AmazonBedrock {})
-        }
-        .await;
         let logged_in = result.is_ok();
         if logged_in {
             self.model_catalog.invalidate().await;
@@ -979,13 +887,11 @@ impl AccountRequestProcessor {
 
     async fn logout_common(&self) -> std::result::Result<Option<AuthMode>, JSONRPCErrorError> {
         self.cancel_active_login().await;
-        let config =
-            logout_configured_account(&self.config_manager, &self.auth_manager, &self.config)
-                .await?;
+        logout_configured_account(&self.config_manager, &self.auth_manager).await?;
         self.thread_manager
             .invalidate_mcp_runtimes_for(McpRefreshReason::AccountLoggedOut)
             .await;
-        clear_account_configuration(&self.config_manager, &config).await?;
+        self.config_manager.clear_chatgpt_config_loader();
 
         self.model_catalog.invalidate().await;
         *self.workspace_routing.lock().await = None;
@@ -1517,8 +1423,7 @@ fn workspace_messages_feature_disabled(err: &BackendRequestError) -> bool {
 pub(crate) async fn logout_configured_account(
     config_manager: &ConfigManager,
     auth_manager: &Arc<AuthManager>,
-    fallback_config: &Config,
-) -> Result<Config, JSONRPCErrorError> {
+) -> Result<(), JSONRPCErrorError> {
     // Another process may have changed the persisted workspace. Reload both
     // account authority and its policy before selecting a grant to remove.
     auth_manager
@@ -1545,7 +1450,6 @@ pub(crate) async fn logout_configured_account(
                 )
             })
     });
-    let config = config.unwrap_or_else(|_| fallback_config.clone());
 
     // Retain the credential lock through primary logout. Otherwise a second
     // process can commit after deletion but before the account is removed.
@@ -1573,18 +1477,6 @@ pub(crate) async fn logout_configured_account(
         }
     }
     drop(enterprise_guard);
-    Ok(config)
-}
-
-/// Discard account-scoped cloud and provider settings after credentials have been removed.
-pub(crate) async fn clear_account_configuration(
-    config_manager: &ConfigManager,
-    config: &Config,
-) -> Result<(), JSONRPCErrorError> {
-    config_manager.clear_chatgpt_config_loader();
-    if config.model_provider.is_amazon_bedrock() {
-        clear_user_model_provider_if_bedrock(config_manager, config).await?;
-    }
     Ok(())
 }
 

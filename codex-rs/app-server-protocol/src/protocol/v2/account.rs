@@ -1,4 +1,3 @@
-use super::BedrockProviderId;
 use super::ThreadUsage;
 use crate::JsonSchema;
 use crate::TS;
@@ -38,13 +37,6 @@ pub enum Account {
         workspace_name: Option<String>,
     },
 
-    #[serde(rename = "amazonBedrock", rename_all = "camelCase")]
-    #[ts(rename = "amazonBedrock", rename_all = "camelCase")]
-    AmazonBedrock {
-        #[serde(default)]
-        uses_codex_managed_credentials: bool,
-    },
-
     /// Google Cloud Vertex AI with externally managed credentials.
     #[serde(rename = "gcp", rename_all = "camelCase")]
     #[ts(rename = "gcp", rename_all = "camelCase")]
@@ -59,11 +51,6 @@ impl From<ProviderAccount> for Account {
                 email,
                 plan_type,
                 workspace_name: None,
-            },
-            ProviderAccount::AmazonBedrock {
-                uses_codex_managed_credentials,
-            } => Self::AmazonBedrock {
-                uses_codex_managed_credentials,
             },
             ProviderAccount::Gcp => Self::Gcp {},
         }
@@ -114,17 +101,6 @@ pub enum LoginAccountParams {
         #[ts(optional = nullable)]
         chatgpt_plan_type: Option<String>,
     },
-    /// [UNSTABLE] Managed Amazon Bedrock login is experimental.
-    #[experimental("account/login/start.amazonBedrock")]
-    #[serde(rename = "amazonBedrock", rename_all = "camelCase")]
-    #[ts(rename = "amazonBedrock", rename_all = "camelCase")]
-    AmazonBedrock {
-        api_key: String,
-        region: String,
-        /// Defaults to Amazon Bedrock Mantle when omitted.
-        #[ts(optional = nullable)]
-        provider_id: Option<BedrockProviderId>,
-    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]
@@ -168,9 +144,6 @@ pub enum LoginAccountResponse {
     #[serde(rename = "chatgptAuthTokens", rename_all = "camelCase")]
     #[ts(rename = "chatgptAuthTokens", rename_all = "camelCase")]
     ChatgptAuthTokens {},
-    #[serde(rename = "amazonBedrock", rename_all = "camelCase")]
-    #[ts(rename = "amazonBedrock", rename_all = "camelCase")]
-    AmazonBedrock {},
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]

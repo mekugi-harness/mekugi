@@ -17,10 +17,7 @@ use codex_history::RolloutLine;
 use codex_login::AuthKeyringBackendKind;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_login::auth::BedrockApiKeyAuth;
 use codex_login::default_client::originator;
-use codex_model_provider_info::AMAZON_BEDROCK_PROVIDER_ID;
-use codex_model_provider_info::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
 use codex_model_provider_info::built_in_model_providers;
@@ -69,7 +66,6 @@ use core_test_support::responses::ev_completed_with_tokens;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_message_item_added;
 use core_test_support::responses::ev_output_text_delta;
-use core_test_support::responses::ev_reasoning_item;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::mount_sse_once_match;
@@ -211,133 +207,6 @@ async fn responses_request_preserves_flex_without_catalog_support_or_fast_mode()
             "configure_at_start={configure_at_start}",
         );
     }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_request_uses_implicit_default_tier_for_bedrock() -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    for provider_id in [
-        AMAZON_BEDROCK_PROVIDER_ID,
-        AMAZON_BEDROCK_RUNTIME_PROVIDER_ID,
-    ] {
-        let server = start_mock_server().await;
-        let response_mock = mount_sse_once(&server, sse(vec![ev_completed("done")])).await;
-        let test = test_codex()
-            .with_auth(CodexAuth::BedrockApiKey(BedrockApiKeyAuth {
-                api_key: "dummy".to_string(),
-                region: "us-east-1".to_string(),
-            }))
-            .with_model("gpt-5.4")
-            .with_model_info_override("gpt-5.4", |model| model.service_tiers.clear())
-            .with_config(move |config| {
-                let base_url = config.model_provider.base_url.clone();
-                config.model_provider_id = provider_id.to_string();
-                config.model_provider = built_in_model_providers(/*openai_base_url*/ None)
-                    .remove(provider_id)
-                    .expect("built-in Bedrock provider");
-                config.model_provider.base_url = base_url;
-                config.service_tier = Some("flex".to_string());
-            })
-            .build_with_auto_env(&server)
-            .await?;
-        test.submit_turn("hello").await?;
-
-        assert_eq!(
-            response_mock
-                .single_request()
-                .body_json()
-                .get("service_tier"),
-            None,
-            "provider={provider_id}",
-        );
-    }
-    Ok(())
-}
-
-#[test_case::test_case(AMAZON_BEDROCK_PROVIDER_ID; "mantle")]
-#[test_case::test_case(AMAZON_BEDROCK_RUNTIME_PROVIDER_ID; "runtime")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bedrock_function_continuation_replays_assistant_commentary(
-    provider_id: &'static str,
-) -> anyhow::Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = start_mock_server().await;
-    let mut commentary = ev_assistant_message("msg_progress", "Checking.");
-    commentary["item"]["phase"] = json!("commentary");
-    commentary["item"]["content"] = json!([
-        {"type": "output_text", "text": "Checking.", "annotations": [], "logprobs": []},
-        {"type": "output_text", "text": "Source", "annotations": [{
-            "type": "url_citation", "url": "https://example.org", "title": "Source",
-            "start_index": 0, "end_index": 6
-        }]}
-    ]);
-    let mut expected_content = commentary["item"]["content"].clone();
-    if provider_id == AMAZON_BEDROCK_PROVIDER_ID {
-        expected_content[0]
-            .as_object_mut()
-            .expect("output text part")
-            .remove("annotations");
-    }
-    let reasoning = ev_reasoning_item("rs_plan", &[], &[]);
-    let mut answer = ev_assistant_message("msg_answer", "Checked.");
-    answer["item"]["phase"] = json!("final_answer");
-    answer["item"]["content"][0]["annotations"] = json!([]);
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                commentary,
-                reasoning.clone(),
-                ev_function_call("check", "exec_command", r#"{"cmd":"true"}"#),
-                ev_completed("tool"),
-            ]),
-            sse(vec![answer.clone(), ev_completed("answer")]),
-            sse(vec![ev_completed("next")]),
-        ],
-    )
-    .await;
-    let test = test_codex()
-        .with_auth(CodexAuth::BedrockApiKey(BedrockApiKeyAuth {
-            api_key: "dummy".to_string(),
-            region: "us-east-1".to_string(),
-        }))
-        .with_config(move |config| {
-            let base_url = config.model_provider.base_url.clone();
-            config.model_provider_id = provider_id.to_string();
-            config.model_provider = built_in_model_providers(/*openai_base_url*/ None)
-                .remove(provider_id)
-                .expect("built-in Bedrock provider");
-            config.model_provider.base_url = base_url;
-            config.model_provider.supports_websockets = false;
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.submit_text_turn("Check the plan.").await?;
-    test.submit_text_turn("Continue.").await?;
-
-    let requests = mock.requests();
-    assert_eq!(requests.len(), 3);
-    for request in &requests[1..] {
-        let input = request.input();
-        let progress = input
-            .iter()
-            .position(|item| item["id"] == "msg_progress")
-            .expect("replayed commentary");
-        assert_eq!(input[progress]["content"], expected_content);
-        assert_eq!(
-            input[progress + 1]["encrypted_content"],
-            reasoning["item"]["encrypted_content"]
-        );
-        assert_eq!(input[progress + 2]["type"], "function_call");
-        assert_eq!(input[progress + 3]["type"], "function_call_output");
-    }
-    let input = requests[2].input();
-    let replayed_answer = input
-        .iter()
-        .find(|item| item["id"] == "msg_answer")
-        .expect("replayed final answer");
-    assert_eq!(replayed_answer["content"], answer["item"]["content"]);
     Ok(())
 }
 
@@ -1855,45 +1724,6 @@ async fn provider_auth_command_recovers_after_initial_resolution_failure() {
     send_provider_auth_request(&server, auth_fixture.auth()).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn amazon_bedrock_proxy_uses_command_auth_and_custom_headers() {
-    skip_if_no_network!();
-
-    let server = MockServer::start().await;
-    let response = mount_sse_once(
-        &server,
-        sse(vec![ev_response_created("resp1"), ev_completed("resp1")]),
-    )
-    .await;
-    let auth_fixture = ProviderAuthCommandFixture::new(&["command-token"]).unwrap();
-    let mut provider = built_in_model_providers(/*openai_base_url*/ None)
-        .remove(AMAZON_BEDROCK_PROVIDER_ID)
-        .expect("Amazon Bedrock provider should be built in");
-    provider.base_url = Some(format!("{}/v1", server.uri()));
-    provider.auth = Some(auth_fixture.auth());
-    provider.aws = None;
-    provider
-        .http_headers
-        .get_or_insert_default()
-        .insert("x-some-header".to_string(), "foo".into());
-
-    send_request_with_provider(provider).await;
-
-    let request = response.single_request();
-    assert_eq!(request.path(), "/v1/responses");
-    assert_eq!(
-        request.header("authorization"),
-        Some("Bearer command-token".to_string())
-    );
-    assert_eq!(request.header("x-amz-date"), None);
-    assert_eq!(request.header("x-some-header"), Some("foo".to_string()));
-    assert_eq!(
-        request.header("x-amzn-mantle-client-agent"),
-        Some("codex".to_string())
-    );
-    assert_eq!(request.body_json()["store"], false);
-}
-
 /// Issues one streamed Responses request through a provider configured with command-backed auth.
 ///
 /// The caller owns the server-side assertions, so this helper only validates that the request
@@ -1909,7 +1739,6 @@ async fn send_provider_auth_request(server: &MockServer, auth: ModelProviderAuth
         experimental_bearer_token: None,
         auth: Some(auth),
         gateway_oauth: None,
-        aws: None,
         wire_api: WireApi::Responses,
         query_params: None,
         http_headers: None,
@@ -3583,7 +3412,6 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
         experimental_bearer_token: None,
         auth: None,
         gateway_oauth: None,
-        aws: None,
         wire_api: WireApi::Responses,
         query_params: None,
         http_headers: None,
@@ -4421,7 +4249,6 @@ async fn azure_overrides_assign_properties_used_for_responses_url() {
         experimental_bearer_token: None,
         auth: None,
         gateway_oauth: None,
-        aws: None,
         query_params: Some(std::collections::HashMap::from([(
             "api-version".to_string(),
             "2025-04-01-preview".into(),
@@ -4519,7 +4346,6 @@ async fn env_var_overrides_loaded_auth() {
         experimental_bearer_token: None,
         auth: None,
         gateway_oauth: None,
-        aws: None,
         wire_api: WireApi::Responses,
         http_headers: Some(std::collections::HashMap::from([(
             "Custom-Header".to_string(),

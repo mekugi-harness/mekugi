@@ -1963,19 +1963,8 @@ impl MessageProcessor {
                     .login_account(request_id.clone(), params)
                     .await
             }
-            ClientRequest::BedrockDiscover { params, .. } => {
-                self.account_processor.bedrock_discover(params).await
-            }
-            ClientRequest::BedrockSetup { params, .. } => {
-                self.account_processor.bedrock_setup(params).await
-            }
             ClientRequest::GcpSetup { params, .. } => {
                 handle_gcp_setup(&self.account_processor, params).await
-            }
-            ClientRequest::BedrockCheckGovCloudRequirements { .. } => {
-                self.account_processor
-                    .bedrock_check_gov_cloud_requirements()
-                    .await
             }
             ClientRequest::GatewayOAuthRead { params, .. } => Box::pin(
                 self.account_processor

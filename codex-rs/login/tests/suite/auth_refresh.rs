@@ -161,8 +161,6 @@ async fn refresh_token_honors_respect_system_proxy() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(Utc::now() - Duration::days(1)),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         codex_home.path(),
@@ -242,8 +240,6 @@ async fn account_grant_tracks_refresh_replacement_and_logout() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -574,8 +570,6 @@ async fn refresh_token_refreshes_when_auth_is_unchanged() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -644,8 +638,6 @@ async fn auth_refreshes_when_access_token_is_near_expiry() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -705,8 +697,6 @@ async fn auth_reports_scheduled_refresh_when_access_token_expiry_is_unavailable(
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(Utc::now() - Duration::days(9)),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     })
     .await?;
 
@@ -743,8 +733,6 @@ async fn auth_skips_access_token_outside_refresh_window() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -781,8 +769,6 @@ async fn refresh_token_skips_refresh_when_auth_changed() -> Result<()> {
         tokens: Some(initial_tokens),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -793,8 +779,6 @@ async fn refresh_token_skips_refresh_when_auth_changed() -> Result<()> {
         tokens: Some(disk_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -851,8 +835,6 @@ async fn refresh_token_errors_on_account_mismatch() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -864,8 +846,6 @@ async fn refresh_token_errors_on_account_mismatch() -> Result<()> {
         tokens: Some(disk_tokens),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -926,8 +906,6 @@ async fn returns_fresh_tokens_as_is() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(stale_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -976,8 +954,6 @@ async fn refreshes_token_when_access_token_is_expired() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(fresh_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1028,8 +1004,6 @@ async fn auth_reloads_disk_auth_when_cached_auth_is_stale() -> Result<()> {
         tokens: Some(initial_tokens),
         last_refresh: Some(stale_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1041,8 +1015,6 @@ async fn auth_reloads_disk_auth_when_cached_auth_is_stale() -> Result<()> {
         tokens: Some(disk_tokens.clone()),
         last_refresh: Some(fresh_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -1096,8 +1068,6 @@ async fn auth_reloads_disk_auth_without_calling_expired_refresh_token() -> Resul
         tokens: Some(initial_tokens),
         last_refresh: Some(stale_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1109,8 +1079,6 @@ async fn auth_reloads_disk_auth_without_calling_expired_refresh_token() -> Resul
         tokens: Some(disk_tokens.clone()),
         last_refresh: Some(fresh_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -1162,8 +1130,6 @@ async fn refresh_token_returns_permanent_error_for_expired_refresh_token() -> Re
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1217,8 +1183,6 @@ async fn refresh_token_does_not_retry_after_permanent_failure() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1286,8 +1250,6 @@ async fn refresh_token_does_not_retry_after_bad_request_reused_failure() -> Resu
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1354,8 +1316,6 @@ async fn refresh_token_does_not_retry_after_standard_invalid_grant_failure() -> 
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1421,8 +1381,6 @@ async fn refresh_token_does_not_cache_other_bad_request_failure() -> Result<()> 
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1486,8 +1444,6 @@ async fn refresh_token_reloads_changed_auth_after_permanent_failure() -> Result<
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1510,8 +1466,6 @@ async fn refresh_token_reloads_changed_auth_after_permanent_failure() -> Result<
         tokens: Some(disk_tokens.clone()),
         last_refresh: Some(fresh_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -1568,8 +1522,6 @@ async fn refresh_token_preserves_credentials_on_refresh_failure() -> Result<()> 
             tokens: Some(initial_tokens.clone()),
             last_refresh: Some(initial_last_refresh),
             personal_access_token: None,
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         };
         ctx.write_auth(&initial_auth).await?;
         let auth_path = ctx.codex_home.path().join("auth.json");
@@ -1649,8 +1601,6 @@ async fn unauthorized_recovery_reloads_then_refreshes_tokens() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1661,8 +1611,6 @@ async fn unauthorized_recovery_reloads_then_refreshes_tokens() -> Result<()> {
         tokens: Some(disk_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -1765,8 +1713,6 @@ async fn unauthorized_recovery_errors_on_account_mismatch() -> Result<()> {
         tokens: Some(initial_tokens.clone()),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&initial_auth).await?;
 
@@ -1778,8 +1724,6 @@ async fn unauthorized_recovery_errors_on_account_mismatch() -> Result<()> {
         tokens: Some(disk_tokens),
         last_refresh: Some(initial_last_refresh),
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     save_auth(
         ctx.codex_home.path(),
@@ -1839,8 +1783,6 @@ async fn unauthorized_recovery_requires_chatgpt_auth() -> Result<()> {
         tokens: None,
         last_refresh: None,
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     ctx.write_auth(&auth).await?;
 

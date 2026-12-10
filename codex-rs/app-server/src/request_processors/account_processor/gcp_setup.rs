@@ -2,7 +2,6 @@
 
 use super::super::config_processor::map_error as map_config_error;
 use super::AccountRequestProcessor;
-use super::CloudLoginProvider;
 use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use codex_app_server_protocol::ClientResponsePayload;
@@ -34,7 +33,7 @@ pub(crate) async fn handle_gcp_setup(
     processor: &AccountRequestProcessor,
     params: GcpSetupParams,
 ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-    processor.ensure_provider_login_allowed(CloudLoginProvider::Gcp)?;
+    processor.ensure_gcp_setup_allowed()?;
     let network_policy = processor
         .auth_manager
         .application_network_policy()

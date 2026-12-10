@@ -49,16 +49,6 @@ pub enum AuthMode {
     #[ts(rename = "personalAccessToken")]
     #[strum(serialize = "personalAccessToken")]
     PersonalAccessToken,
-    /// Amazon Bedrock bearer token managed by Codex.
-    #[serde(rename = "bedrockApiKey")]
-    #[ts(rename = "bedrockApiKey")]
-    #[strum(serialize = "bedrockApiKey")]
-    BedrockApiKey,
-    /// Amazon Bedrock AWS access keys managed by Codex.
-    #[serde(rename = "bedrockAccessKeys")]
-    #[ts(rename = "bedrockAccessKeys")]
-    #[strum(serialize = "bedrockAccessKeys")]
-    BedrockAccessKeys,
 }
 
 impl AuthMode {
@@ -66,11 +56,7 @@ impl AuthMode {
     pub fn has_chatgpt_account(self) -> bool {
         match self {
             Self::Chatgpt | Self::ChatgptAuthTokens | Self::PersonalAccessToken => true,
-            Self::ApiKey
-            | Self::Headers
-            | Self::AgentIdentity
-            | Self::BedrockApiKey
-            | Self::BedrockAccessKeys => false,
+            Self::ApiKey | Self::Headers | Self::AgentIdentity => false,
         }
     }
 
@@ -82,7 +68,7 @@ impl AuthMode {
             | Self::Headers
             | Self::AgentIdentity
             | Self::PersonalAccessToken => true,
-            Self::ApiKey | Self::BedrockApiKey | Self::BedrockAccessKeys => false,
+            Self::ApiKey => false,
         }
     }
 }
@@ -1474,32 +1460,11 @@ client_request_definitions! {
         response: v2::LoginAccountResponse,
     },
 
-    #[experimental("account/bedrock/discover")]
-    BedrockDiscover => "account/bedrock/discover" {
-        params: v2::BedrockDiscoverParams,
-        serialization: global_shared_read("account-auth"),
-        response: v2::BedrockDiscoverResponse,
-    },
-
-    #[experimental("account/bedrock/setup")]
-    BedrockSetup => "account/bedrock/setup" {
-        params: v2::BedrockSetupParams,
-        serialization: global("account-auth"),
-        response: v2::BedrockSetupResponse,
-    },
-
     #[experimental("account/gcp/setup")]
     GcpSetup => "account/gcp/setup" {
         params: v2::GcpSetupParams,
         serialization: global("account-auth"),
         response: v2::GcpSetupResponse,
-    },
-
-    #[experimental("account/bedrock/checkGovCloudRequirements")]
-    BedrockCheckGovCloudRequirements => "account/bedrock/checkGovCloudRequirements" {
-        params: v2::BedrockCheckGovCloudRequirementsParams,
-        serialization: global("account-auth"),
-        response: v2::BedrockCheckGovCloudRequirementsResponse,
     },
 
     CancelLoginAccount => "account/login/cancel" {
@@ -3620,36 +3585,6 @@ mod tests {
     }
 
     #[test]
-    fn serialize_account_login_amazon_bedrock() -> Result<()> {
-        let request = ClientRequest::LoginAccount {
-            request_id: RequestId::Integer(2),
-            params: v2::LoginAccountParams::AmazonBedrock {
-                api_key: "secret".to_string(),
-                region: "us-west-2".to_string(),
-                provider_id: None,
-            },
-        };
-        assert_eq!(
-            json!({
-                "method": "account/login/start",
-                "id": 2,
-                "params": {
-                    "type": "amazonBedrock",
-                    "apiKey": "secret",
-                    "region": "us-west-2",
-                    "providerId": null,
-                }
-            }),
-            serde_json::to_value(request)?,
-        );
-        assert_eq!(
-            json!({"type": "amazonBedrock"}),
-            serde_json::to_value(v2::LoginAccountResponse::AmazonBedrock {})?,
-        );
-        Ok(())
-    }
-
-    #[test]
     fn serialize_account_login_chatgpt() -> Result<()> {
         let request = ClientRequest::LoginAccount {
             request_id: RequestId::Integer(3),
@@ -3860,41 +3795,6 @@ mod tests {
             serde_json::to_value(&chatgpt_without_email)?,
         );
 
-        let codex_managed_bedrock = v2::Account::AmazonBedrock {
-            uses_codex_managed_credentials: true,
-        };
-        assert_eq!(
-            json!({
-                "type": "amazonBedrock",
-                "usesCodexManagedCredentials": true,
-            }),
-            serde_json::to_value(&codex_managed_bedrock)?,
-        );
-
-        let externally_managed_bedrock = v2::Account::AmazonBedrock {
-            uses_codex_managed_credentials: false,
-        };
-        assert_eq!(
-            json!({
-                "type": "amazonBedrock",
-                "usesCodexManagedCredentials": false,
-            }),
-            serde_json::to_value(&externally_managed_bedrock)?,
-        );
-
-        Ok(())
-    }
-
-    #[test]
-    fn account_defaults_legacy_bedrock_managed_credentials_flag() -> Result<()> {
-        assert_eq!(
-            v2::Account::AmazonBedrock {
-                uses_codex_managed_credentials: false,
-            },
-            serde_json::from_value(json!({
-                "type": "amazonBedrock",
-            }))?,
-        );
         Ok(())
     }
 

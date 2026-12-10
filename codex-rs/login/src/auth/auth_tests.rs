@@ -329,8 +329,6 @@ async fn login_with_access_token_writes_only_personal_access_token() {
             tokens: None,
             last_refresh: None,
             personal_access_token: Some("at-login-test".to_string()),
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         }
     );
     assert_eq!(auth.resolved_mode(), AuthMode::PersonalAccessToken);
@@ -509,8 +507,6 @@ async fn pro_account_with_no_api_key_uses_chatgpt_auth() {
             }),
             last_refresh: Some(last_refresh),
             personal_access_token: None,
-            bedrock_api_key: None,
-            bedrock_access_keys: None,
         },
         auth_dot_json
     );
@@ -588,8 +584,6 @@ fn logout_removes_auth_file() -> Result<(), std::io::Error> {
         tokens: None,
         last_refresh: None,
         personal_access_token: None,
-        bedrock_api_key: None,
-        bedrock_access_keys: None,
     };
     super::save_auth(
         dir.path(),
