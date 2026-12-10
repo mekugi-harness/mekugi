@@ -439,18 +439,13 @@ version-gate published policy bundles.
 
 # Amazon Bedrock authentication
 
-Bedrock setup and login accept an optional `providerId`: `amazon-bedrock` (Mantle) or
-`amazon-bedrock-runtime`. Omission or `null` selects Mantle for compatibility. If the selected
-provider has `aws.credential_export` configured, setup and login return an error without changing
-configuration or saved credentials. Remove the exporter configuration before selecting another
-credential source. `aws.credential_export` and
-`aws.profile` cannot be configured together.
-
-Application network restrictions apply to each AWS credential and region HTTP request and to
-the Bedrock destination. Static access keys with an explicit region need no credential discovery.
-AWS profile `credential_process` commands are run by the AWS SDK; their network traffic is outside
-the application's HTTP policy. Configured credential exporters and AWS reauthentication commands
-require unrestricted application policy; policy revocation cancels their active work.
+Bedrock accepts bearer credentials. For environment setup, set
+`AWS_BEARER_TOKEN_BEDROCK` and pass the region; for managed login, pass
+the API key and region to `account/login/start` with type `amazonBedrock`.
+Both accept an optional `providerId`: `amazon-bedrock` (Mantle, the
+default) or `amazon-bedrock-runtime`. AWS profiles and access keys are
+not supported. Clear any configured `aws.credential_export` before setup or
+login; otherwise the server rejects the change.
 
 After Bedrock login or setup, clients can call the experimental
 `account/bedrock/checkGovCloudRequirements` with `{}`. The server reloads configuration and
@@ -657,16 +652,12 @@ bootstrap origin requires a new thread.
 
 ## Windows sandbox implementation selection
 
-`windowsSandbox/setupStart` applies only to the legacy `elevated` and
-`unelevated` backends. `windowsSandbox/readiness` reports `ready` when MXC is
-selected so clients do not offer legacy setup. The
-`allowedWindowsSandboxImplementations` requirement governs only the legacy
-backends and does not restrict MXC. Its `mxc` enum member is retained for wire
-compatibility but is not emitted. Non-Windows hosts report `notConfigured`.
+`windowsSandbox/readiness` returns `notConfigured`.
+`windowsSandbox/setupStart` reports that Windows sandboxing is unsupported.
 
-MXC uses the standard `command/exec` streaming and process-control path, including
-ConPTY when `tty` is enabled. The buffered legacy Windows sandbox restrictions on
-process control and custom output caps do not apply to MXC.
+Standalone `command/exec` runs on the server host. It rejects requests
+containing `sandboxPolicy` or `permissionProfile` before starting a
+process. Clients that need isolation must provide it outside Mekugi.
 
 ### Gateway OAuth sign-in
 
@@ -783,11 +774,10 @@ authentication and requirements-discovery clients use local requirements and
 exact endpoint URLs while workspace policy is loading. API-key-only deployments
 do not discover ChatGPT workspace requirements.
 
-SDK transports without destination enforcement, including OTLP exporters and AWS
-credential discovery/signing, are disabled while restrictions apply. Supported
-HTTP, WebSocket, and code-mode gRPC requests use the shared destination checks.
-User-directed Git, SSH, shell, and other subprocess traffic retain their existing
-execution and sandbox policies.
+Supported HTTP, WebSocket, and code-mode gRPC requests use the shared
+destination checks. They do not isolate user-directed Git, SSH, shell,
+or other subprocess traffic. Mekugi does not ship OTLP exporters or AWS
+credential discovery and signing.
 
 # Item history anchors
 

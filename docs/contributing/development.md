@@ -241,7 +241,7 @@ packaging puts the archive in `bin/mekugi-native.tar.gz`. Native recipes accept
 `--output` and `--archive` to change these paths. `just build-binaries` places
 the complete client and runtime together in `bin/`; `just install` installs both
 in the Go binary directory. Keep the server beside
-`codex-code-mode-host` and Linux `bwrap`. The archive also includes protocol
+`codex-code-mode-host`. The archive also includes protocol
 schemas, the bundled model catalog, licenses and the source revision. Shells and
 `rg` remain host tools.
 Release CI packages native Linux amd64/arm64 and macOS arm64 builds.

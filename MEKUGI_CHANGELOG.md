@@ -15,9 +15,28 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
-- The app-server binary is named `mekugi-app-server`. The shipped runtime also
-  includes `codex-code-mode-host` and Linux `bwrap`, but not upstream clients
-  or SDKs.
+- The native binaries are `mekugi-app-server` and `codex-code-mode-host`.
+  Mekugi does not ship the stock CLI, TUI, standalone exec client, SDKs,
+  or Linux `bwrap`. The stock daemon and remote client are absent; Mekugi
+  owns its app-server lifecycle and private control socket.
+- Shell commands run on the host. There is no Linux, macOS, or Windows OS
+  sandbox, managed network proxy, or proxy-based credential masking.
+  Use external isolation when required. Shell approval rules, Guardian,
+  and interactive shell guards remain active. For unmatched commands,
+  on-request approval does not depend on a filesystem profile.
+  Standalone `command/exec` rejects the former `sandboxPolicy` and
+  `permissionProfile` fields; child commands receive no synthetic
+  network-isolation marker.
+- The stock product analytics and OpenTelemetry export pipelines are absent.
+  Local tracing and Mekugi's per-launch feature-use accounting remain.
+- The runtime does not load stock cloud configuration bundles or expose
+  Apps connectors. Configured MCP servers remain available. External
+  agent migration and user verification RPCs report unsupported; the
+  cross-environment file-copy extension is absent.
+- AWS SigV4 signing, profile and credential-export authentication, and
+  workload and agent identities are absent. Bedrock still accepts bearer
+  credentials. Discovery and setup do not offer AWS profiles or access
+  keys, and login does not store new AWS access keys.
 - `codex-arg0` dispatches `mcat`, `mchanges`, `mfinspect`, `msymbol`, and
   `mrun`. It exports `CODEX_ARG0_PATH_DIR` so login shells retain the aliases
   on `PATH`.
@@ -120,7 +139,8 @@ git diff rust-v0.173.0 HEAD
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
   step model switching, and reasoning-effort overrides. Stock direct tool mode
-  is unsupported. Goals, Apps, agent message boards, Guardian V3, and the stock
+  and the v1 collaboration tools are absent. Goals, Apps, agent message
+  boards, Guardian V3, and the stock
   sleep tool are disabled; `Feature::SendMessageToUserAsync` stays disabled.
   Bundled GPT models use commentary for updates, while non-GPT and fallback
   models advertise `send_message_to_user_async` through catalog capabilities
@@ -194,8 +214,9 @@ git diff rust-v0.173.0 HEAD
   a stopped session keeps explicit choices and uses current defaults otherwise.
 
 - Context resets rebuild from current sources without a generated summary.
-  Retained app-server items distinguish these resets from compaction and include
-  a plaintext summary only when a local compaction generated one.
+  The runtime has no local summarizer, remote compaction endpoint, background
+  compaction, or parent-summary reuse. App-server history distinguishes
+  resets from older compaction items with saved summaries.
   `new_context` can reload selected files, skills, and captured changes. Manual
   resets are cancellable and report settlement; reset receipts retain which
   sources were acquired. Accepted user input and agent handoffs can also attach
