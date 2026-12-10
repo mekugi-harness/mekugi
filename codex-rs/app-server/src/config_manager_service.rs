@@ -42,7 +42,6 @@ use std::path::PathBuf;
 use thiserror::Error;
 use tokio::task;
 use toml::Value as TomlValue;
-#[cfg(test)]
 use toml_edit::Item as TomlItem;
 
 #[path = "config_manager_service_model_providers.rs"]
@@ -391,6 +390,35 @@ impl ConfigManager {
                                 table.len() == 1 && table.contains_key("enabled")
                             })
                 });
+
+            // Switching filter representations can change siblings of the edited key.
+            let persist_path = if matches!(strategy, MergeStrategy::Upsert)
+                && parsed_value.as_ref().is_some_and(|value| {
+                    shell_environment_policy_representation_switch(&user_config, &segments, value)
+                }) {
+                &segments[..1]
+            } else {
+                &segments[..]
+            };
+            let before = value_at_path(&user_config, persist_path).cloned();
+            apply_merge(&mut user_config, &segments, parsed_value.as_ref(), strategy).map_err(
+                |MergeError::Validation(message)| {
+                    ConfigManagerError::write(ConfigWriteErrorCode::ConfigValidationError, message)
+                },
+            )?;
+            let after = value_at_path(&user_config, persist_path);
+            if before.as_ref() != after {
+                let segments = persist_path.to_vec();
+                config_edits.push(match after {
+                    Some(value) => ConfigEdit::SetPath {
+                        segments,
+                        value: toml_value_to_item(value).map_err(|err| {
+                            ConfigManagerError::anyhow("failed to build config edits", err)
+                        })?,
+                    },
+                    None => ConfigEdit::ClearPath { segments },
+                });
+            }
 
             if structured_feature_toggle {
                 segments.push("enabled".to_string());
@@ -770,7 +798,6 @@ fn clear_path(root: &mut TomlValue, segments: &[String]) -> Result<bool, MergeEr
     Ok(parent.remove(last).is_some())
 }
 
-#[cfg(test)]
 fn toml_value_to_item(value: &TomlValue) -> anyhow::Result<TomlItem> {
     match value {
         TomlValue::Table(table) => {
@@ -785,7 +812,6 @@ fn toml_value_to_item(value: &TomlValue) -> anyhow::Result<TomlItem> {
     }
 }
 
-#[cfg(test)]
 fn toml_value_to_value(value: &TomlValue) -> anyhow::Result<toml_edit::Value> {
     match value {
         TomlValue::String(val) => Ok(toml_edit::Value::from(val.clone())),
