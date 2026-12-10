@@ -429,6 +429,69 @@ await fs.writeFile("c.txt", utils.replaceText(c, "before", "after"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_fs_replace_file_preserves_unchanged_bytes_and_receipts() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[]).with_workspace_setup(|cwd, _| async move {
+        fs::write(cwd.join("literal.txt"), "off\noff\noff\n")?;
+        fs::write(cwd.join("transform.txt"), "one\ntwo\n")?;
+        fs::write(cwd.join("same.txt"), b"keep \xff\n")?;
+        fs::write(cwd.join("mismatch.txt"), b"miss \xff\n")?;
+        Ok(())
+    });
+
+    let (test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Edit the three files.",
+        r#"
+await utils.replaceFile("same.txt", content => content);
+await utils.replaceFile("mismatch.txt", "absent", "ignored");
+try {
+  await utils.replaceFile("transform.txt", () => undefined);
+  throw new Error("replaceFile accepted an invalid transform result");
+} catch (error) {
+  if (!(error instanceof TypeError)) throw error;
+}
+await utils.replaceFile("literal.txt", "off", "$&é", { expected: 2, start: 2, end: 3 });
+await utils.replaceFile("transform.txt", async content => {
+  const first = utils.replaceText(content, "one", "ONE");
+  return utils.replaceText(first, "two", await Promise.resolve("TWO"));
+});
+"#,
+        builder,
+    )
+    .await?;
+
+    let cwd = test.cwd_path();
+    // A same-text write would re-encode the invalid UTF-8 byte.
+    assert_eq!(fs::read(cwd.join("same.txt"))?, b"keep \xff\n");
+    assert_eq!(fs::read(cwd.join("mismatch.txt"))?, b"miss \xff\n");
+    assert_eq!(
+        fs::read_to_string(cwd.join("literal.txt"))?,
+        "off\n$&é\n$&é\n"
+    );
+    assert_eq!(fs::read_to_string(cwd.join("transform.txt"))?, "ONE\nTWO\n");
+
+    let req = follow_up.single_request();
+    let items = custom_tool_output_items(&req, "call-1");
+    assert!(text_item(&items, /*index*/ 0).starts_with("Script failed\n"));
+    assert_eq!(
+        text_item(&items, /*index*/ 1),
+        concat!(
+            "M literal.txt (+2/-2 L2-L3)\n",
+            "unchanged mismatch.txt\n",
+            "unchanged same.txt\n",
+            "M transform.txt (+2/-2 L1-L2)",
+        )
+    );
+    assert_eq!(
+        text_item(&items, /*index*/ 2),
+        "Script error:\nreplaceText: oldText not found (expected 1 match): \"absent\""
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_fs_projects_standalone_reads_and_suppresses_transform_writes() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;

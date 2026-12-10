@@ -1,7 +1,9 @@
 // The prefix planner emits these calls only into disposable source.
-function replayHooks(stop, overlay, isProxy) {
+function replayHooks(stop, overlay, isProxy, partialReplaceFile) {
   const fs = globalThis.fs;
   const writeFile = fs.writeFile;
+  const utils = globalThis.utils;
+  const replaceFile = utils.replaceFile;
   const descriptor = Object.getOwnPropertyDescriptor;
   const hasOwn = Object.hasOwn;
   const ownKeys = Reflect.ownKeys;
@@ -11,7 +13,7 @@ function replayHooks(stop, overlay, isProxy) {
 
   // Capture the fresh realm, not Function#toString, which also says "native"
   // for bound or proxied authored functions. Don't include the cell helpers.
-  const seen = new WeakSet([fs, utils.updateJson, as_settled, stream_settled]);
+  const seen = new WeakSet([fs, replaceFile, utils.updateJson, as_settled, stream_settled]);
   const builtins = new WeakSet();
   function visit(value) {
     if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
@@ -75,6 +77,21 @@ function replayHooks(stop, overlay, isProxy) {
     stop,
     call(callee) { return guarded(undefined, callee); },
     member(receiver, key) { return guarded(receiver, receiver[key]); },
+    replaceFile(receiver, transform) {
+      const method = descriptor(utils, "replaceFile");
+      if (receiver !== utils || !method || !hasOwn(method, "value") || method.value !== replaceFile) {
+        stop();
+      }
+      return async (path, oldTextOrTransform, newText) => {
+        // A provisional literal call must not dispatch an authored callback.
+        if (typeof oldTextOrTransform !== (transform ? "function" : "string")) stop();
+        try {
+          await partialReplaceFile(path, oldTextOrTransform, newText);
+        } finally {
+          stop();
+        }
+      };
+    },
     write(receiver) {
       const method = descriptor(fs, "writeFile");
       if (receiver !== fs || !method || !hasOwn(method, "value") || method.value !== writeFile) {

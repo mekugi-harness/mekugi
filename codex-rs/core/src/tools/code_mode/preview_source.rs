@@ -432,8 +432,8 @@ struct PartialWrite {
 }
 
 /// Only a growing string reaching the data argument can synthesize a write.
-/// The isolated host checks the actual fs object and writeFile method before
-/// evaluating the arguments. Its partial write stops at overlay dispatch.
+/// The isolated host authenticates the writer before evaluating arguments.
+/// A replacement may also grow inside a replaceFile expression callback.
 fn partial_write(
     root: Node<'_>,
     source: &str,
@@ -459,9 +459,16 @@ fn partial_write(
         return None;
     };
     let mut guards = Vec::new();
+    let mut transform = false;
     loop {
         let parent = value.parent()?;
+        if transform && !matches!(parent.kind(), "arguments" | "parenthesized_expression") {
+            return None;
+        }
         match parent.kind() {
+            "arrow_function" if parent.child_by_field_name("body")? == value => {
+                transform = true;
+            }
             "parenthesized_expression" | "template_string" | "template_substitution" => {}
             "binary_expression"
                 if parent.child_by_field_name("operator")?.kind() == "+"
@@ -497,12 +504,21 @@ fn partial_write(
                                 return None;
                             }
                             let key = property.utf8_text(source.as_bytes()).ok()?;
-                            if key == "writeFile"
-                                && earlier.len() == 1
-                                && earlier[0].kind() != "spread_element"
+                            let writer = match (key, earlier.len(), transform) {
+                                ("writeFile", 1, false) => Some(("import.meta.write(", ")")),
+                                ("replaceFile", 2, false) => {
+                                    Some(("import.meta.replaceFile(", ",false)"))
+                                }
+                                ("replaceFile", 1, true) => {
+                                    Some(("import.meta.replaceFile(", ",true)"))
+                                }
+                                _ => None,
+                            };
+                            if let Some((hook, close)) = writer
+                                && earlier.iter().all(|arg| arg.kind() != "spread_element")
                             {
-                                guards.push((start, "import.meta.write(".to_owned()));
-                                guards.push((end, ")".to_owned()));
+                                guards.push((start, hook.to_owned()));
+                                guards.push((end, close.to_owned()));
                                 return Some(PartialWrite {
                                     guards,
                                     end: parent.end_byte(),
@@ -534,6 +550,10 @@ fn partial_write(
                         ));
                         guards.push((callee.end_byte()..callee.end_byte(), ")".to_owned()));
                     }
+                }
+                if transform {
+                    // An incomplete callback is only runnable as a replaceFile transform.
+                    return None;
                 }
                 value = call;
                 continue;

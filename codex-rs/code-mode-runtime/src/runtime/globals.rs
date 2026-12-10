@@ -74,10 +74,11 @@ pub(super) fn install_globals(
         include_str!("settled.js"),
         "\n",
         include_str!("content.js"),
-        "\n",
+        "\n{ const recordUnchanged = ",
         include_str!("fs.js"),
         "\n",
-        include_str!("utils.js")
+        include_str!("utils.js"),
+        "\n}"
     );
     run_helpers(scope, helpers, "built-in JavaScript helpers")?;
     for (index, preload) in tool_preloads.iter().enumerate() {

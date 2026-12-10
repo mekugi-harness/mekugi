@@ -157,4 +157,7 @@
       return call("chmod", { path: path(file), mode: fileMode(mode) });
     },
   };
+
+  // Internal receipt for a text transform that skipped writeFile.
+  return (file) => call("recordUnchanged", { path: path(file) });
 })();

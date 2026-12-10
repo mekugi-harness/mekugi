@@ -31,8 +31,45 @@ pub(super) async fn execute(
     input: Option<Value>,
     cancellation: CancellationToken,
 ) -> Result<Value, String> {
-    let op: codex_file_system::AgentFsOp = serde_json::from_value(input.unwrap_or(Value::Null))
-        .map_err(|err| format!("invalid fs call: {err}"))?;
+    let input = input.unwrap_or(Value::Null);
+    let environment =
+        resolve_tool_environment(&step.environments, None).map_err(|err| err.to_string())?;
+    let cwd_uri = environment.cwd().clone();
+    let local_cwd = cwd_uri
+        .to_abs_path()
+        .ok()
+        .map(codex_utils_absolute_path::AbsolutePathBuf::into_path_buf);
+
+    // A skipped transform has a receipt but no filesystem operation or saved evidence.
+    if input["op"] == "recordUnchanged" {
+        let path = input["path"]
+            .as_str()
+            .ok_or("invalid unchanged fs path")?
+            .to_owned();
+        let (paths, keys) = tokio::task::spawn_blocking({
+            let cwd = local_cwd.clone();
+            move || {
+                let paths = [path];
+                let keys =
+                    super::fs_receipt::collect_unchanged_mutated_keys(&paths, cwd.as_deref());
+                (paths, keys)
+            }
+        })
+        .await
+        .map_err(|err| err.to_string())?;
+        if cancellation.is_cancelled() {
+            return Err("fs call cancelled".into());
+        }
+        session.services.code_mode_service.record_fs_unchanged(
+            &cell_id,
+            &paths,
+            local_cwd.as_deref(),
+            keys,
+        );
+        return Ok(json!({ "value": null }));
+    }
+    let op: codex_file_system::AgentFsOp =
+        serde_json::from_value(input).map_err(|err| format!("invalid fs call: {err}"))?;
     let read_path = match &op {
         codex_file_system::AgentFsOp::ReadFile { path } => Some(path.clone()),
         _ => None,
@@ -53,13 +90,6 @@ pub(super) async fn execute(
     let read_started_at_ms = read_path
         .as_ref()
         .map(|_| crate::turn_timing::now_unix_timestamp_ms());
-    let environment =
-        resolve_tool_environment(&step.environments, None).map_err(|err| err.to_string())?;
-    let cwd_uri = environment.cwd().clone();
-    let local_cwd = cwd_uri
-        .to_abs_path()
-        .ok()
-        .map(codex_utils_absolute_path::AbsolutePathBuf::into_path_buf);
     let grants = step
         .turn
         .granted_permissions(&environment.selection.environment_id);

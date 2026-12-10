@@ -43,10 +43,13 @@ streaming provisional writes as `newText` grows inside `fs.writeFile`; replay
 stops cleanly on unfinished invalid arguments and passes through unchanged on
 completed non-matching calls.
 
+`utils.replaceFile(path, transform)` reads a UTF-8 file and awaits a string
+result. Return the input string to skip the write and record an unchanged
+receipt. To make a single literal edit, use the shorthand, which takes the
+same match count and line bounds as `utils.replaceText`.
+
 ```js
-const path = "settings.ini";
-const old = await fs.readFile(path, "utf8");
-await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=manual"));
+await utils.replaceFile("settings.ini", "mode=off", "mode=manual");
 ```
 
 [fs]: ../../codex-rs/code-mode-protocol/src/agent-fs.d.ts
@@ -102,10 +105,12 @@ decoded JS representation. Publish evidence before its ID, including
 verified partial effects when a call fails. The transcript lists each
 completed fs operation with confirmed effects. Read its patch from the
 capture, not from the draft. No-op calls create no change ID or transcript
-edit. When a cell finishes with `fs` mutations or a no-op `writeFile`, the
-`exec` output appends a compact one-line-per-file edit receipt (status,
-relative path, `+ins/-del` and changed line ranges, or `unchanged <path>`)
-without diff hunks or change IDs. Several awaited calls are not a transaction.
+edit. When a cell finishes with `fs` mutations, a no-op `writeFile`,
+or an unchanged `replaceFile`, the `exec` output appends one receipt per
+file. A changed receipt shows status, relative path, `+ins/-del`, and
+changed line ranges. An unchanged receipt shows `unchanged <path>`.
+Receipts contain no diff hunks or change IDs. Several awaited calls are
+not a transaction.
 
 Workspace `.ignore` and `.gitignore` exclusions do not apply to agent
 `fs` operations or Live Diff replay; every admitted `fs` effect is
@@ -215,19 +220,17 @@ list of recognized regexes or string methods, and no interception of
 `String.prototype.replace`.
 
 In the example above, let `settings.ini` contain `mode=off` followed by
-`workers=2`. The source ends partway through the replacement string:
+`workers=2`. The source ends partway through the replacement string.
 
 ```text
-await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=ma
+await utils.replaceFile("settings.ini", "mode=off", "mode=ma
 ```
 
 That is not yet an executable JS call. For a preview, close the string and
-open delimiters with `"));` in a disposable copy of the source. The preview
-`readFile` returns the baseline. V8 evaluates `utils.replaceText` (or any other
-built-in expression such as `old.replace(/mode=.+/, "mode=ma")`) and returns a
-**new string**. The value of `old` has not changed. The preview
-`writeFile` writes the new string to the in-memory target. Comparing
-that target with its baseline gives the first frame:
+open delimiters with `");` in a disposable copy of the source. The preview
+`readFile` returns the baseline. V8 applies the literal replacement and
+writes the resulting string to the in-memory target. Comparing that target
+with its baseline gives the first frame.
 
 ```diff
 -mode=off
@@ -244,7 +247,8 @@ synthetic closing quote does not establish the end of the file.
 
 **Replay boundary.** Use a fresh or reset preview isolate, not another
 evaluation in the live cell. Resolve permitted reads once per target
-into a consistent preview baseline. Direct filesystem mutators to the overlay.
+into a consistent preview baseline. Apply the selected permission profile to
+observation and overlay writes. Direct filesystem mutators to the overlay.
 A draft can also read one bounded, versioned snapshot of committed values from
 its own code-mode session through `load`. Replays keep that snapshot even if
 another cell commits new values. A missing key in an acquired snapshot returns

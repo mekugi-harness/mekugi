@@ -244,6 +244,23 @@
     return out + apply(slice, content, [cursor]);
   }
 
+  const readFile = fs.readFile;
+
+  function createReplaceFile(writeFile) {
+    return async function replaceFile(path, transformOrOldText, newText, options) {
+      const content = await readFile(path, "utf8");
+      const next = typeof transformOrOldText === "function"
+        ? await transformOrOldText(content)
+        : replaceText(content, transformOrOldText, newText, options);
+      if (typeof next !== "string") throwInvalid("transform result", "a string");
+      if (next === content) {
+        if (recordUnchanged !== undefined) await recordUnchanged(path);
+      } else {
+        await writeFile(path, next);
+      }
+    };
+  }
+
   async function updateJson(path, updater) {
     if (typeof updater !== "function") throw new TypeError("updater must be a function");
     const current = JSON.parse(await fs.readFile(path, "utf8"));
@@ -253,5 +270,10 @@
     await fs.writeFile(path, serialized + "\n");
   }
 
-  globalThis.utils = { replaceText, updateJson };
+  globalThis.utils = {
+    replaceText,
+    replaceFile: createReplaceFile(fs.writeFile),
+    updateJson,
+  };
+  return createReplaceFile;
 })();

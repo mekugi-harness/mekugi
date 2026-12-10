@@ -342,14 +342,28 @@ await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma"#;
     Ok(())
 }
 
+#[test_case::test_case(
+    r#"const path="settings.ini"; const old=await fs.readFile(path,"utf8");
+await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#,
+    "\"));"; "replace_text"
+)]
+#[test_case::test_case(
+    r#"await utils.replaceFile("settings.ini", "mode=off", "mode=$&ma"#,
+    "\");"; "replace_file_literal"
+)]
+#[test_case::test_case(
+    r#"await utils.replaceFile("settings.ini", s => utils.replaceText(s, "mode=off", "mode=$&ma"#,
+    "\"));"; "replace_file_transform"
+)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn replace_text_streams_live_diff_and_writes_literally_on_dispatch() -> Result<()> {
+async fn edit_helpers_stream_live_diff_and_write_literally_on_dispatch(
+    prefix: &str,
+    suffix: &str,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
-    const CALL: &str = "replace-text-draft";
+    const CALL: &str = "edit-helper-draft";
     const BASE: &str = "mode=off\nworkers=2\n";
-    const PREFIX: &str = r#"const path="settings.ini"; const old=await fs.readFile(path,"utf8");
-await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#;
-    let source = format!("{PREFIX}nual\"));");
+    let source = format!("{prefix}nual{suffix}");
     let delta = |text: &str| {
         json!({
             "type":"response.custom_tool_call_input.delta", "call_id": CALL, "delta": text
@@ -366,7 +380,7 @@ await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#;
                     json!({"type":"response.output_item.added","item":{
                         "type":"custom_tool_call","id":"ctc","call_id":CALL,"name":"exec","input":""
                     }}),
-                    delta(PREFIX),
+                    delta(prefix),
                 ]),
             },
             StreamingSseChunk {
@@ -376,7 +390,7 @@ await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#;
             StreamingSseChunk {
                 gate: Some(wait_for_second),
                 body: sse(vec![
-                    delta("\"));"),
+                    delta(suffix),
                     ev_custom_tool_call(CALL, "exec", &source),
                     ev_completed("writing"),
                 ]),
@@ -425,7 +439,7 @@ await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#;
     let changes = next_frame().await;
     let Some(FileChange::Update { unified_diff, .. }) = changes.get(Path::new("settings.ini"))
     else {
-        anyhow::bail!("missing first replaceText preview: {changes:?}");
+        anyhow::bail!("missing first edit preview: {changes:?}");
     };
     assert!(unified_diff.contains("+mode=$&ma\n"), "{unified_diff}");
     assert!(!unified_diff.contains("-workers=2"), "{unified_diff}");
@@ -435,7 +449,7 @@ await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#;
     let changes = next_frame().await;
     let Some(FileChange::Update { unified_diff, .. }) = changes.get(Path::new("settings.ini"))
     else {
-        anyhow::bail!("missing second replaceText preview: {changes:?}");
+        anyhow::bail!("missing second edit preview: {changes:?}");
     };
     assert!(unified_diff.contains("+mode=$&manual\n"), "{unified_diff}");
     assert_eq!(fs::read_to_string(&file)?, BASE);

@@ -4,12 +4,15 @@
 
 Agents edit files in JavaScript with the built-in `fs` promises subset.
 Paths are relative to the turn's working directory unless absolute. For
-example, the agent can read a setting, change it, and write it back:
+example, the agent can make a checked literal edit.
 
 ```js
-const old = await fs.readFile("settings.ini", "utf8");
-await fs.writeFile("settings.ini", old.replace("mode=off", "mode=manual"));
+await utils.replaceFile("settings.ini", "mode=off", "mode=manual");
 ```
+
+The literal form accepts the same match count and line bounds as
+`utils.replaceText`. To make several edits in one file, pass a function that
+takes and returns text. It can be async. An unchanged result skips the write.
 
 `readFile` returns the whole file as UTF-8 text. `writeFile` replaces
 the contents by default. Pass `{ flag: "wx" }` to create a file only if
@@ -24,15 +27,14 @@ For a structured file such as a task record, return the updated value:
 await utils.updateJson("task.json", task => ({ ...task, note: "Verified" }));
 ```
 
-This uses the same filesystem reads and writes, not a locking transaction.
-For checked literal edits use `utils.replaceText`.
+These helpers use the same filesystem reads and writes. They do not lock
+the file across the edit.
 
 `fs` needs no import. Mekugi does not ship an `apply_patch` tool or CLI.
 Ordinary filesystem calls use the executor's host permissions. A
 read-only or workspace-write profile does not restrict these calls. A
 write through a symlink changes its target. Recursive removal does not
-follow links in the tree
-and can fail after removing some entries. See the
+follow links in the tree and can fail after removing some entries. See the
 [removal rules](../contracts/change-evidence.md#recursive-removal-authorization)
 for protected directories and approval outside local roots.
 

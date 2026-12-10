@@ -176,7 +176,6 @@ fn evaluate(isolate: &mut v8::OwnedIsolate, source: &str) -> Result<(), String> 
     }
     run_helpers(scope, include_str!("fs.js"), "preview fs")?;
     run_helpers(scope, include_str!("settled.js"), "promise helpers")?;
-    run_helpers(scope, include_str!("utils.js"), "edit helpers")?;
     let hooks = install_prefix_hooks(scope)?;
 
     // Never return an invented value or a catchable error for unavailable
@@ -397,9 +396,11 @@ fn install_prefix_hooks(scope: &mut v8::PinScope<'_, '_>) -> Result<Hooks, Strin
     let source = concat!(
         "((stop, partial, isProxy) => {const overlay = {fs: partial}; {const globalThis = overlay;",
         include_str!("fs.js"),
-        "}\n",
+        "}\nconst recordUnchanged = undefined;\nconst createReplaceFile = ",
+        include_str!("utils.js"),
+        "\n",
         include_str!("replay_hooks.js"),
-        "\nreturn replayHooks(stop, overlay, isProxy); })"
+        "\nreturn replayHooks(stop, overlay, isProxy, createReplaceFile(overlay.fs.writeFile)); })"
     );
     let source = v8::String::new(scope, source).ok_or("failed to allocate prefix hooks")?;
     let factory = v8::Script::compile(scope, source, None)
@@ -444,7 +445,7 @@ extern "C" fn initialize_meta(
         return stop(scope);
     };
     let hooks = v8::Local::new(scope, &hooks.0);
-    for name in ["stop", "write", "member", "call"] {
+    for name in ["stop", "write", "replaceFile", "member", "call"] {
         let Some(key) = v8::String::new(scope, name) else {
             return stop(scope);
         };

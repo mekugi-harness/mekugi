@@ -68,10 +68,9 @@ git diff rust-v0.173.0 HEAD
   [filesystem promises subset](codex-rs/code-mode-protocol/src/agent-fs.d.ts)
   on the turn executor. Ordinary calls use host filesystem permissions,
   not the selected permission profile. `utils.updateJson` edits structured
-  JSON through that filesystem. `utils.replaceText` provides
-  literal replacement in both live execution and Live Diff replay, recording
-  mismatches or invalid edit arguments without throwing so remaining edits in
-  the cell still run.
+  JSON through that filesystem. `utils.replaceText` provides checked literal
+  replacement. `utils.replaceFile` edits UTF-8 files with a transform or the
+  same literal checks, skips unchanged writes, and supports Live Diff replay.
   External recursive directory removals require automatic review even under full
   access.
   A trailing slash on a directory symlink does not authorize deleting its

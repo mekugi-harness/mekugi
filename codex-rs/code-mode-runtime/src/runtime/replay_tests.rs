@@ -401,6 +401,55 @@ fn replace_text_runs_in_replay_and_streams_partial_writes_safely() {
 }
 
 #[test]
+fn replace_file_replays_completed_edits_and_skips_unchanged_writes() {
+    let calls = replay(
+        r#"
+        await utils.replaceFile("baseline", s => s);
+        await utils.replaceFile("baseline", "mode=off", "mode=manual", { start: 1, end: 1 });
+        await utils.replaceFile("baseline", async s => utils.replaceText(s, "workers=2", "workers=3"));
+        "#,
+    );
+    assert_eq!(
+        calls,
+        vec![
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"baseline","flag":"w","data":"mode=manual\nworkers=2\n"}),
+            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"writeFile","path":"baseline","flag":"w","data":"mode=off\nworkers=3\n"}),
+        ]
+    );
+}
+
+#[test]
+fn replace_file_provisional_writes_stop_at_the_overlay() {
+    for call in [
+        r#"import.meta.replaceFile(utils,false)("baseline", "mode=off", "mode=ma")"#,
+        r#"import.meta.replaceFile(utils,true)("baseline", s => import.meta.member(utils,"replaceText")(s,"mode=off","mode=ma"))"#,
+    ] {
+        let calls = replay(&format!(
+            r#"try {{ await {call}; }} catch {{ fs.rm("caught"); }}
+                finally {{ fs.rm("finally"); }} fs.rm("after");"#
+        ));
+        assert_eq!(
+            calls,
+            vec![
+                json!({"op":"readFile","path":"baseline"}),
+                json!({"op":"writeFile","path":"baseline","flag":"w","data":"mode=ma\nworkers=2\n","partial":true}),
+            ]
+        );
+    }
+
+    // Unfinished literal arguments cannot run callbacks or call a shadowed helper.
+    for source in [
+        r#"await import.meta.replaceFile(utils,false)("baseline", () => fs.rm("wrong"), "mode=ma");"#,
+        r#"utils.replaceFile = () => fs.rm("wrong"); await import.meta.replaceFile(utils,false)("baseline", "mode=off", "mode=ma");"#,
+    ] {
+        assert!(replay(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
 fn replay_accepts_utf8_encoding_and_null_options() {
     let calls = replay(
         r#"

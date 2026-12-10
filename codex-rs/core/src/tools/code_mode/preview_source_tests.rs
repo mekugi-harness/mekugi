@@ -40,6 +40,9 @@ fn unfinished_operands_do_not_dispatch_the_enclosing_operation() {
         "await fs.writeFile('par",
         "await fs.writeFile(path, 'ok', { flag: 'w",
         "await fs.writeFile(path, 'prefix' +",
+        "await utils.replaceFile('par",
+        "await utils.replaceFile(path, 'old",
+        "await utils.replaceFile(path, 'old', 'new', { start: '1",
         "await fs.writeFile(path, 'n\\u0",
     ] {
         let program = SourcePlanner::default()
@@ -49,7 +52,10 @@ fn unfinished_operands_do_not_dispatch_the_enclosing_operation() {
             program.starts_with(completed.trim_end()),
             "{tail}: {program}"
         );
-        assert!(!program.contains("import.meta.write"), "{tail}: {program}");
+        assert!(
+            !program.contains("import.meta.write") && !program.contains("import.meta.replaceFile"),
+            "{tail}: {program}"
+        );
     }
     let opaque = SourcePlanner::default()
         .plan("await fs.writeFile(path, helper('n')")
