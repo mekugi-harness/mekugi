@@ -2,7 +2,6 @@
 
 use super::*;
 use anyhow::Context;
-use codex_protocol::models::PermissionProfile;
 use core_test_support::exec_server::ExecServerProcess;
 use core_test_support::managed_network_requirements_loader;
 use core_test_support::responses::ev_function_call;

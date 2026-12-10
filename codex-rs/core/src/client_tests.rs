@@ -26,7 +26,6 @@ use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
-use codex_model_provider::BearerAuthProvider;
 use codex_model_provider::ModelProvider;
 use codex_model_provider::ModelProviderFuture;
 use codex_model_provider::ProviderAccountResult;
@@ -553,7 +552,6 @@ fn output_with_tool_result_metadata(metadata: ToolResultMetadata) -> ResponseIte
 #[tokio::test]
 async fn responses_request_includes_internal_metadata_for_provider_grant_or_first_party_destination()
 -> anyhow::Result<()> {
-    use crate::session::step_context::StepContext;
     use crate::tools::ExecutedToolCalls;
     use crate::tools::context::ToolCallSource;
     use crate::tools::context::ToolPayload;
@@ -561,8 +559,7 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
     use codex_features::Feature;
     use codex_features::Features;
 
-    let (session, turn) = crate::session::tests::make_session_and_context().await;
-    let step = StepContext::for_test(Arc::new(turn));
+    let (session, _) = crate::session::tests::make_session_and_context().await;
     let mut features = Features::default();
     features.enable(Feature::ExecutedToolCallMetadata);
     let recorder = ExecutedToolCalls::new(&features, &codex_history::InitialHistory::New);
@@ -2849,7 +2846,6 @@ async fn intercepted_output_reaches_trace_and_websocket_bookkeeping() -> anyhow:
 #[tokio::test]
 async fn inference_tools_changes_follow_full_specs_across_turns() {
     let client = test_model_client(SessionSource::Cli);
-    let model_info = test_model_info();
     let alpha = ResponsesApiTool {
         name: "alpha".into(),
         description: "Original".into(),

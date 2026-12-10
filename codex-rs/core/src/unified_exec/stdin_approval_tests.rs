@@ -12,7 +12,6 @@ use codex_protocol::sandbox::SandboxType;
 use codex_utils_path_uri::PathUri;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-use std::sync::Arc;
 
 fn terminal_permissions(profile: &PermissionProfile) -> TerminalPermissions {
     TerminalPermissions {

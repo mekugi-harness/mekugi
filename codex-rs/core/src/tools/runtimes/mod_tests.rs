@@ -1,23 +1,13 @@
 use super::*;
-use crate::exec::ExecCapturePolicy;
-use crate::exec::ExecExpiration;
-use crate::sandboxing::ExecOptions;
 use crate::shell::ShellType;
-use crate::tools::sandboxing::SandboxAttempt;
 #[cfg(target_os = "macos")]
 #[cfg(target_os = "macos")]
 use codex_protocol::config_types::WindowsSandboxLevel;
-use codex_protocol::models::PermissionProfile;
-use codex_protocol::sandbox::SandboxOverride;
-use codex_protocol::sandbox::SandboxType;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use codex_utils_path_uri::PathUri;
 use core_test_support::PathBufExt;
 use pretty_assertions::assert_eq;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
 use tempfile::tempdir;
 
 fn shell_with_snapshot(

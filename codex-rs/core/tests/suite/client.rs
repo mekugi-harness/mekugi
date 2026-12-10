@@ -3442,9 +3442,6 @@ async fn azure_responses_request_does_not_store_and_preserves_prefixed_item_ids(
     let model_info =
         codex_core::test_support::construct_model_info_offline(model.as_str(), &config);
     let thread_id = ThreadId::new();
-    let auth_manager =
-        codex_core::test_support::auth_manager_from_auth(CodexAuth::from_api_key("Test API Key"));
-
     let client = ModelClient::new(
         codex_model_provider::create_model_provider(provider.clone(), /*auth_manager*/ None),
         thread_id,

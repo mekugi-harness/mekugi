@@ -11,7 +11,6 @@ use codex_model_provider::create_model_provider;
 use codex_model_provider::test_support::seed_gateway_auth;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::SessionSource;
 use codex_protocol::user_input::UserInput;
 use core_test_support::responses;
 use core_test_support::test_codex::TestCodex;

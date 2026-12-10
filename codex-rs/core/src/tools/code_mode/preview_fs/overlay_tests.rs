@@ -247,7 +247,6 @@ async fn unavailable_targets_do_not_replace_a_completed_draft() -> anyhow::Resul
     symlink("private/secret", cwd.path().join("follow"))?;
     symlink("missing", cwd.path().join("dangling"))?;
     let program = codex_utils_cargo_bin::cargo_bin("mekugi-app-server")?;
-    let linux_sandbox = cfg!(target_os = "linux").then(|| program.clone());
     let local_fs = LocalFileSystem::with_runtime_paths(ExecServerRuntimeOptions::new(program)?);
     let canonical_cwd = cwd.path().canonicalize()?;
     let sandbox = FileSystemSandboxContext::from_permission_profile(

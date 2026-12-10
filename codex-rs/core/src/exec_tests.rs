@@ -1,38 +1,12 @@
 use super::*;
-use crate::sandboxing::ExecRequest;
-use crate::sandboxing::SandboxExecRequest;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::PermissionProfile;
-use codex_protocol::permissions::FileSystemAccessMode;
-use codex_protocol::permissions::FileSystemPath;
-use codex_protocol::permissions::FileSystemSandboxEntry;
-use codex_protocol::permissions::FileSystemSandboxPolicy;
-use codex_protocol::sandbox::SandboxOverride;
-use codex_protocol::sandbox::SandboxType;
-use core_test_support::PathBufExt;
-use core_test_support::PathExt;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 use std::time::Duration;
 use test_case::test_case;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
-
-fn make_exec_output(
-    exit_code: i32,
-    stdout: &str,
-    stderr: &str,
-    aggregated: &str,
-) -> ExecToolCallOutput {
-    ExecToolCallOutput {
-        exit_code,
-        stdout: StreamOutput::new(stdout.to_string()),
-        stderr: StreamOutput::new(stderr.to_string()),
-        aggregated_output: StreamOutput::new(aggregated.to_string()),
-        duration: Duration::from_millis(1),
-        timed_out: false,
-    }
-}
 
 #[tokio::test]
 async fn read_output_limits_retained_bytes_for_shell_capture() {

@@ -6,8 +6,6 @@ use crate::context_manager::updates::merge_world_state_updates;
 use codex_code_mode::ExecDefinition;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_prompts::ResolvedModelMessages;
-use codex_protocol::ThreadId;
-use codex_protocol::protocol::SessionSource;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 

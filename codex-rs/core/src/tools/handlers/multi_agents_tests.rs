@@ -30,7 +30,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::ShellEnvironmentPolicy;
-use codex_protocol::items::TurnItem;
 use codex_protocol::models::BaseInstructions;
 use codex_protocol::models::BaseInstructionsProvenance;
 use codex_protocol::models::FunctionCallOutputBody;
@@ -41,22 +40,18 @@ use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::InterAgentCommunication;
-use codex_protocol::protocol::ItemCompletedEvent;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
-use codex_protocol::user_input::UserInput;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_user_input::ResolvedUserInput;
 use core_test_support::TempDirExt;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -95,31 +90,6 @@ fn function_payload(args: serde_json::Value) -> ToolPayload {
     ToolPayload::Function {
         arguments: args.to_string(),
     }
-}
-
-fn parse_agent_id(id: &str) -> ThreadId {
-    ThreadId::from_string(id).expect("agent id should be valid")
-}
-
-async fn wait_for_recorded_user_input(thread: &crate::CodexThread, expected: &[UserInput]) {
-    timeout(Duration::from_secs(5), async {
-        loop {
-            let event = thread
-                .next_event()
-                .await
-                .expect("event stream should stay open");
-            if let EventMsg::ItemCompleted(ItemCompletedEvent {
-                item: TurnItem::UserMessage(item),
-                ..
-            }) = event.msg
-            {
-                assert_eq!(item.content, expected);
-                return;
-            }
-        }
-    })
-    .await
-    .expect("timed out waiting for recorded user input");
 }
 
 fn thread_manager() -> ThreadManager {
@@ -244,22 +214,6 @@ async fn multi_agent_v2_spawn_fork_turns_all_applies_agent_type_override() {
         ))
         .await
         .expect("fork_turns=all should apply agent_type overrides");
-}
-
-fn service_tier_test_catalog() -> codex_protocol::openai_models::ModelsResponse {
-    let mut catalog = codex_models_manager::bundled_models_response().expect("bundled models");
-    let mut model = catalog
-        .models
-        .iter()
-        .find(|model| model.slug == "gpt-5.5")
-        .expect("current model")
-        .clone();
-    model.slug = "test-model-without-fast".to_string();
-    model.service_tiers.clear();
-    model.additional_speed_tiers.clear();
-    model.default_service_tier = None;
-    catalog.models.push(model);
-    catalog
 }
 
 #[tokio::test]

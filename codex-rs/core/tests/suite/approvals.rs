@@ -2549,7 +2549,7 @@ ZDOTDIR = "{}"
             .expect("test config should allow ShellSnapshot override");
     });
     let server = start_mock_server().await;
-    let mut test = builder.build(&server).await?;
+    let test = builder.build(&server).await?;
     let snapshot_dir = test.home.path().join("shell_snapshots");
     let workdir = if allow_login_shell && !login {
         test.cwd.path().to_path_buf()

@@ -10,7 +10,6 @@ use codex_protocol::protocol::SessionSource;
 use pretty_assertions::assert_eq;
 use std::time::Duration;
 use tokio::sync::Notify;
-use tracing::Instrument;
 
 #[tokio::test]
 async fn interrupt_if_no_pending_input_handles_cancelled_submission() {

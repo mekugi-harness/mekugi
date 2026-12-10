@@ -17,7 +17,6 @@ use crate::state::ActiveTurn;
 use crate::test_support::models_manager_with_provider;
 use crate::tools::hook_names::HookToolName;
 use crate::turn_metadata::ExecutionMetadata;
-use codex_app_server_protocol as app_server_protocol;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::config_toml::ConfigToml;
 use codex_config::types::AppConfig;
@@ -45,7 +44,6 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::turn_input::ResponsesApiClientMetadataUpdate;
-use codex_tools::ToolName;
 use codex_utils_path_uri::PathUri;
 use core_test_support::hooks::trusted_config_layer_stack;
 use core_test_support::responses::ev_assistant_message;
@@ -57,7 +55,6 @@ use core_test_support::responses::start_mock_server;
 use ctor::ctor;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
@@ -65,7 +62,6 @@ use tempfile::tempdir;
 use tracing::Instrument;
 use tracing::Level;
 use tracing_subscriber::fmt::format::FmtSpan;
-use tracing_subscriber::prelude::*;
 use tracing_test::internal::MockWriter;
 
 const MCP_PERMISSION_REQUEST_HOOK_FIXTURE_ARG: &str = "--codex-test-mcp-permission-request-hook";
@@ -563,12 +559,6 @@ async fn mcp_tool_call_span_records_expected_fields() {
             && logs.contains("turn.id="),
         "missing MCP tool span fields\nlogs:\n{logs}"
     );
-}
-
-enum McpCallSpanCompletion {
-    Success,
-    CancelBeforePoll,
-    CancelWhilePending,
 }
 
 async fn mcp_result_telemetry_span_logs(meta: Option<serde_json::Value>) -> String {

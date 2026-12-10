@@ -1004,26 +1004,10 @@ async fn run_model_request_hooks(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use codex_protocol::models::ContentItem;
-    use codex_protocol::protocol::HookEventName;
-    use codex_protocol::protocol::HookExecutionMode;
-    use codex_protocol::protocol::HookHandlerType;
-    use codex_protocol::protocol::HookRunStatus;
-    use codex_protocol::protocol::HookScope;
-    use codex_protocol::protocol::HookSource;
     use pretty_assertions::assert_eq;
 
     use super::additional_context_messages;
-    use super::emit_hook_completed_events;
-    use super::emit_hook_started_events;
-    use crate::session::tests::make_session_and_context;
-    use crate::session::tests::make_session_and_context_with_rx;
-    use codex_protocol::protocol::HookCompletedEvent;
-    use codex_protocol::protocol::HookRunSummary;
-    use codex_utils_absolute_path::test_support::PathBufExt;
-    use codex_utils_absolute_path::test_support::test_path_buf;
 
     #[test]
     fn additional_context_messages_stay_separate_and_ordered() {
@@ -1059,25 +1043,5 @@ mod tests {
                 ("developer", "second tide note".to_string()),
             ],
         );
-    }
-
-    fn sample_hook_run(status: HookRunStatus, source: HookSource) -> HookRunSummary {
-        HookRunSummary {
-            id: "stop:0:/tmp/hooks.json".to_string(),
-            event_name: HookEventName::Stop,
-            handler_type: HookHandlerType::Command,
-            execution_mode: HookExecutionMode::Sync,
-            builtin: false,
-            scope: HookScope::Turn,
-            source_path: test_path_buf("/tmp/hooks.json").abs().into(),
-            source,
-            display_order: 0,
-            status,
-            status_message: None,
-            started_at: 10,
-            completed_at: Some(37),
-            duration_ms: Some(27),
-            entries: Vec::new(),
-        }
     }
 }

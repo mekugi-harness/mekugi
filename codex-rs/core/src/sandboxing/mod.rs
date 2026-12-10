@@ -170,11 +170,6 @@ impl ExecRequest {
         &self.launch.arg0
     }
 
-    #[cfg(test)]
-    pub(crate) fn sandbox_policy_cwd(&self) -> &PathUri {
-        &self.launch.sandbox_policy_cwd
-    }
-
     pub(crate) fn from_sandbox_exec_request(
         request: SandboxExecRequest,
         options: ExecOptions,

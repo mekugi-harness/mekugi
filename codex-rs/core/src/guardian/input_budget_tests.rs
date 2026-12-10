@@ -6,7 +6,6 @@ use codex_guardian_context::ContextPresentation;
 use codex_guardian_context::ContextProfile;
 use codex_guardian_context::PlannedAction;
 use codex_guardian_context::PlannedActionKind;
-use codex_guardian_context::TruncationObservation;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::TurnAbortReason;
 use pretty_assertions::assert_eq;

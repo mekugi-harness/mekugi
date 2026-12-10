@@ -2,13 +2,9 @@
 
 use super::*;
 use codex_exec_server::LOCAL_ENVIRONMENT_ID;
-use codex_protocol::ThreadId;
-use codex_protocol::protocol::SessionSource;
 use codex_protocol::sandbox::SandboxType;
 use pretty_assertions::assert_eq;
 use std::time::Duration;
-use tokio::sync::oneshot;
-use tokio::sync::watch;
 use tokio::time::timeout;
 
 /// Roots stay attached through config changes and retain API ordering across environment states.

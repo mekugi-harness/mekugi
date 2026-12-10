@@ -24,7 +24,6 @@ use core_test_support::wait_for_event;
 use core_test_support::wait_for_mcp_server;
 use pretty_assertions::assert_eq;
 use serde_json::json;
-use std::collections::BTreeMap;
 use test_case::test_case;
 
 use super::super::rmcp_client::remote_aware_environment_id;
@@ -227,7 +226,7 @@ async fn incremental_tools_append_changed_catalog_without_rewriting_history(
         })
         .build_with_auto_env(&server)
         .await?;
-    let mut options = test.start_thread_options().await;
+    let options = test.start_thread_options().await;
     let thread = test.thread_manager.start_thread(options).await?;
     test.codex.shutdown_and_wait().await?;
     test.codex = thread.thread;

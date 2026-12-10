@@ -5,18 +5,13 @@ use crate::session::session::Session;
 use crate::session::tests::make_session_and_context_with_rx;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
-use codex_protocol::ThreadId;
-use codex_protocol::error::CodexErr;
 use codex_protocol::models::AudioReference;
 use codex_protocol::models::ContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::SessionSource;
-use codex_protocol::protocol::TokenUsage;
 use codex_protocol::user_input::UserInput;
 use pretty_assertions::assert_eq;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -125,15 +120,6 @@ async fn task_finish_rejects_uploaded_audio_without_losing_other_pending_input()
             .and_then(|error| error.codex_error_info.clone()),
         Some(CodexErrorInfo::BadRequest)
     );
-}
-
-#[derive(Clone, Copy)]
-enum UsageScenario {
-    ResponseOnly,
-    ResponseAfterStepSwitch,
-    CompactThenResponse,
-    CompactThenStop,
-    NoResponse,
 }
 
 struct UncooperativeTimedTask {

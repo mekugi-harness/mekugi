@@ -1,14 +1,8 @@
 use super::*;
-use crate::sandboxing::ExecOptions;
-use crate::sandboxing::SandboxExecRequest;
 use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
 use crate::unified_exec::clamp_yield_time;
 use codex_exec_server::ExecOutputStream;
-use codex_protocol::config_types::WindowsSandboxLevel;
-use codex_protocol::sandbox::SandboxOverride;
-use codex_protocol::sandbox::SandboxType;
-use core_test_support::assert_regex_match;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
 use tokio::time::Duration;

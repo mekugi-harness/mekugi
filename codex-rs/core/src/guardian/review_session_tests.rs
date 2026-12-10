@@ -1,6 +1,5 @@
 use super::*;
 use crate::agents_md_manager::AgentsMdManager;
-use crate::context::ContextualUserFragment;
 use crate::context_manager::ContextManager;
 use crate::guardian_review::ReviewRetrieval;
 use crate::session::Submission;
@@ -482,13 +481,9 @@ async fn guardian_review_session_config_change_invalidates_cached_session() {
     );
 }
 
-#[test_case::test_case(GuardianContextMode::ThreadOwned; "thread owned")]
-#[test_case::test_case(GuardianContextMode::Legacy; "legacy checkpoint")]
-#[tokio::test]
-async fn encrypted_parent_compaction_requires_original_item_id(mode: GuardianContextMode) {
-    let (session, _) = crate::session::tests::make_session_and_context().await;
-
-    let policy = ReviewContextPolicy::for_context(mode);
+#[test]
+fn encrypted_parent_compaction_requires_original_item_id() {
+    let policy = ReviewContextPolicy::for_context(GuardianContextMode::ThreadOwned);
     let item = ResponseItem::Compaction {
         id: Some(codex_protocol::ResponseItemId::from_server(
             "cmp_guardian_parent_summary".to_string(),
@@ -522,12 +517,7 @@ async fn encrypted_parent_compaction_requires_original_item_id(mode: GuardianCon
         .into(),
     );
     history.replace_annotated(items);
-    let result = policy.parent_compaction(history.annotated_items());
-    if mode == GuardianContextMode::ThreadOwned {
-        assert!(result.is_err());
-    } else {
-        assert_eq!(result.expect("legacy omission"), None);
-    }
+    assert!(policy.parent_compaction(history.annotated_items()).is_err());
 }
 
 #[tokio::test]

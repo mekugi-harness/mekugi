@@ -1,6 +1,5 @@
 //! Exercises async Guardian and observational probe flags through real tool calls and approvals.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -1,7 +1,6 @@
 //! Verify MCP prompts and elicitation analytics through actual turns.
 
 use anyhow::Result;
-use codex_app_server_protocol as app;
 use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInputRequest;
@@ -12,7 +11,6 @@ use codex_extension_api::McpToolResultInput;
 use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
 use codex_features::Feature;
-use codex_login::CodexAuth;
 use codex_mcp::CODEX_APPS_MCP_SERVER_NAME;
 use codex_protocol::SessionId;
 use codex_protocol::approvals::ElicitationRequest;
@@ -52,7 +50,6 @@ use wiremock::Respond;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::body_partial_json;
 use wiremock::matchers::method;
-use wiremock::matchers::path;
 use wiremock::matchers::path_regex;
 
 const CALL_ID: &str = "calendar-elicitation-call";

@@ -1,20 +1,8 @@
 use super::*;
 #[cfg(unix)]
 #[cfg(unix)]
-use crate::session::ThreadEnvironmentDefaults;
-#[cfg(unix)]
-use crate::tools::runtimes::RuntimePathPrepends;
-#[cfg(unix)]
-use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
 #[cfg(unix)]
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-use codex_protocol::config_types::EnvironmentVariablePattern;
-#[cfg(unix)]
-use codex_protocol::models::PermissionProfile;
-#[cfg(unix)]
-use codex_protocol::sandbox::SandboxOverride;
 use core_test_support::PathBufExt;
 use core_test_support::PathExt;
 use pretty_assertions::assert_eq;

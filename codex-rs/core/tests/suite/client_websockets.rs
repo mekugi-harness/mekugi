@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used)]
 use super::model_request::BudgetCache;
-use codex_api::WS_REQUEST_HEADER_TRACEPARENT_CLIENT_METADATA_KEY;
-use codex_api::WS_REQUEST_HEADER_TRACESTATE_CLIENT_METADATA_KEY;
 use codex_core::CodexResponsesMetadata;
 use codex_core::ModelClient;
 use codex_core::ModelClientSession;
@@ -43,7 +41,6 @@ use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
-use codex_protocol::protocol::W3cTraceContext;
 use codex_protocol::user_input::UserInput;
 use codex_rollout_trace::ConversationPart;
 use codex_rollout_trace::InferenceTraceContext;
@@ -64,7 +61,6 @@ use core_test_support::responses_metadata as test_responses_metadata;
 use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::RecordingUserInstructionsProvider;
 use core_test_support::test_codex::test_codex;
-use core_test_support::tracing::install_test_tracing;
 use core_test_support::wait_for_event;
 use futures::FutureExt;
 use futures::StreamExt;
@@ -73,8 +69,6 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
-use tracing::Instrument;
-use tracing_test::traced_test;
 
 #[path = "client_websockets_runtime_auth.rs"]
 mod runtime_auth_tests;
@@ -90,32 +84,6 @@ const TEST_INSTALLATION_ID: &str = "11111111-1111-4111-8111-111111111111";
 const TEST_WINDOW_ID: &str = "test-thread:0";
 const X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY: &str =
     "x-codex-ws-stream-request-start-ms";
-
-fn assert_request_trace_matches(body: &serde_json::Value, expected_trace: &W3cTraceContext) {
-    let client_metadata = body["client_metadata"]
-        .as_object()
-        .expect("missing client_metadata payload");
-    let actual_traceparent = client_metadata
-        .get(WS_REQUEST_HEADER_TRACEPARENT_CLIENT_METADATA_KEY)
-        .and_then(serde_json::Value::as_str)
-        .expect("missing traceparent");
-    let expected_traceparent = expected_trace
-        .traceparent
-        .as_deref()
-        .expect("missing expected traceparent");
-
-    assert_eq!(actual_traceparent, expected_traceparent);
-    assert_eq!(
-        client_metadata
-            .get(WS_REQUEST_HEADER_TRACESTATE_CLIENT_METADATA_KEY)
-            .and_then(serde_json::Value::as_str),
-        expected_trace.tracestate.as_deref()
-    );
-    assert!(
-        body.get("trace").is_none(),
-        "top-level trace should not be sent"
-    );
-}
 
 struct WebsocketTestHarness {
     codex_home: TempDir,
@@ -2107,28 +2075,20 @@ async fn responses_websocket_uses_previous_response_id_when_prefix_after_complet
     server.shutdown().await;
 }
 
-#[test_case::test_case(vec![message_item("different")], "input_mismatch", "message"; "rewritten")]
+#[test_case::test_case(vec![message_item("different")]; "rewritten")]
 #[test_case::test_case(
     vec![ResponseItem::Compaction {
         id: None,
         encrypted_content: "compacted".to_string(),
         internal_chat_message_metadata_passthrough: None,
-    }],
-    "input_mismatch",
-    "compaction"; "replaced"
+    }]; "replaced"
 )]
 #[test_case::test_case(
-    vec![message_item("hello"), assistant_message_item("1", "changed output")],
-    "input_mismatch",
-    "message"; "rewritten server output"
+    vec![message_item("hello"), assistant_message_item("1", "changed output")]; "rewritten server output"
 )]
-#[test_case::test_case(vec![message_item("hello")], "input_shortened", "none"; "missing server output")]
+#[test_case::test_case(vec![message_item("hello")]; "missing server output")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_creates_on_non_prefix(
-    input: Vec<ResponseItem>,
-    reason: &str,
-    current_item_type: &str,
-) {
+async fn responses_websocket_creates_on_non_prefix(input: Vec<ResponseItem>) {
     skip_if_no_network!();
 
     let server = start_websocket_server(vec![vec![
@@ -2249,14 +2209,13 @@ async fn responses_websocket_v2_creates_with_previous_response_id_on_prefix() {
     server.shutdown().await;
 }
 
-#[test_case::test_case(None, Some(json!({"type": "object", "properties": {}})), "text_changed"; "output schema")]
-#[test_case::test_case(Some("changed-model"), None, "model_changed"; "model")]
-#[test_case::test_case(Some("changed-model"), Some(json!({"type": "object"})), "model_changed"; "first changed property")]
+#[test_case::test_case(None, Some(json!({"type": "object", "properties": {}})); "output schema")]
+#[test_case::test_case(Some("changed-model"), None; "model")]
+#[test_case::test_case(Some("changed-model"), Some(json!({"type": "object"})); "first changed property")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn responses_websocket_v2_creates_without_previous_response_id_when_non_input_fields_change(
     model: Option<&str>,
     output_schema: Option<serde_json::Value>,
-    reason: &str,
 ) {
     skip_if_no_network!();
 
