@@ -21,7 +21,11 @@ async fn ignored_config_fields_emit_startup_and_project_warnings() -> Result<()>
     )?;
     std::fs::write(
         home.path().join("requirements.toml"),
-        "allowed_permissions = [':read-only']",
+        r#"
+allowed_permissions = [':read-only']
+[otel]
+headers_helper = './private_helper'
+"#,
     )?;
     let read_timeout = Duration::from_secs(30);
     let mut server = TestAppServer::builder()
@@ -33,6 +37,8 @@ async fn ignored_config_fields_emit_startup_and_project_warnings() -> Result<()>
     let summary = &startup_warning.summary;
     assert!(summary.contains("`network_proxy` is ignored."));
     assert!(summary.contains("`allowed_permissions` is ignored."));
+    assert!(summary.contains("`otel` is ignored."));
+    assert!(!summary.contains("private_helper"));
     assert!(!summary.contains("private_value"));
 
     server.start_thread(ThreadStartParams::default()).await?;
@@ -98,31 +104,6 @@ foo = "bar"
         "expected strict config error in stderr, got: {stderr}"
     );
 
-    Ok(())
-}
-
-#[test_case::test_case("otel-auth"; "bare_name")]
-#[test_case::test_case("./otel-auth"; "relative_path")]
-fn relative_managed_otel_helper_fails_startup(command: &str) -> Result<()> {
-    let home = TempDir::new()?;
-    std::fs::write(
-        home.path().join("requirements.toml"),
-        format!("[otel]\nheaders_helper = '{command}'"),
-    )?;
-    let output = Command::new(codex_utils_cargo_bin::cargo_bin("mekugi-app-server")?)
-        .env("CODEX_HOME", home.path())
-        .env(
-            "CODEX_APP_SERVER_MANAGED_CONFIG_PATH",
-            home.path().join("managed_config.toml"),
-        )
-        .args(["--listen", "off"])
-        .output()?;
-    let stderr = String::from_utf8(output.stderr)?;
-    assert!(!output.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("otel.headers_helper must be an absolute executable path"),
-        "{stderr}"
-    );
     Ok(())
 }
 
