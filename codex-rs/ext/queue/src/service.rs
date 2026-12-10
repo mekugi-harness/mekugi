@@ -618,12 +618,8 @@ async fn submit_queued(
                     }),
             )
             .await?),
-        QueuedInput::ShellCommand(command) => {
-            Ok(thread.start_shell_if_idle(command, trace).await?)
-        }
-        QueuedInput::Compact { request_id } => {
-            Ok(thread.start_compact_if_idle(request_id, trace).await?)
-        }
+        QueuedInput::ShellCommand(command) => Ok(thread.start_shell_if_idle(command).await?),
+        QueuedInput::Compact { request_id } => Ok(thread.start_compact_if_idle(request_id).await?),
         QueuedInput::Message(_) => Err(QueueServiceError::InvalidInput),
     }
 }

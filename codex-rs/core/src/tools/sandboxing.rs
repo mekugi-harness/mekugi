@@ -252,22 +252,6 @@ pub(crate) fn unsandboxed_execution_allowed(
     !file_system_sandbox_policy.has_denied_read_restrictions()
 }
 
-pub(crate) fn sandbox_permissions_preserving_denied_reads(
-    sandbox_permissions: SandboxPermissions,
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-) -> SandboxPermissions {
-    if sandbox_permissions.requires_escalated_permissions()
-        && !unsandboxed_execution_allowed(file_system_sandbox_policy)
-    {
-        // `RequireEscalated` normally asks the executor to bypass the sandbox.
-        // When denied reads are active, that would drop the only mechanism that
-        // enforces them, so fall back to the default sandboxed attempt instead.
-        SandboxPermissions::UseDefault
-    } else {
-        sandbox_permissions
-    }
-}
-
 pub(crate) trait Approvable<Req> {
     /// Return per-request sandbox permissions for first-attempt sandbox
     /// selection. Most tools use the ambient sandbox policy unchanged.
@@ -349,7 +333,6 @@ pub(crate) struct SandboxAttempt<'a> {
     /// Canonical permissions before this host materializes workspace roots.
     pub exec_server_permissions: &'a codex_protocol::models::PermissionProfile,
     pub(crate) sandbox_cwd: &'a PathUri,
-    pub(crate) workspace_roots: &'a [PathUri],
     pub network_denial_cancellation_token: Option<CancellationToken>,
 }
 

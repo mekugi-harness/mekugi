@@ -52,7 +52,6 @@ const MODEL_KEY: &str = "model";
 const CODEX_VERSION_KEY: &str = "codex_version";
 const REASONING_EFFORT_KEY: &str = "reasoning_effort";
 const USER_INPUT_REQUESTED_DURING_TURN_KEY: &str = "user_input_requested_during_turn";
-const WORKSPACE_KIND_KEY: &str = "workspace_kind";
 
 fn is_targeted_continuation(value: &str) -> bool {
     serde_json::from_str::<Value>(value).is_ok_and(|value| value.get("review_target").is_some())
@@ -304,17 +303,7 @@ impl TurnMetadataState {
         window_id: String,
         request_kind: CodexResponsesRequestKind,
     ) -> CodexResponsesMetadata {
-        let mut metadata = self.responses_metadata_template();
-        if matches!(request_kind, CodexResponsesRequestKind::Compaction(_))
-            && metadata
-                .extra
-                .get("misalignment_override")
-                .is_some_and(|value| is_targeted_continuation(value))
-        {
-            // Target-based intent belongs to the pending turn, not compaction. Preserve the
-            // legacy timestamp path until servers can admit pre-turn compaction separately.
-            metadata.extra.remove("misalignment_override");
-        }
+        let metadata = self.responses_metadata_template();
         CodexResponsesMetadata {
             installation_id,
             window_id,
@@ -430,14 +419,6 @@ impl TurnMetadataState {
             .responses_api_metadata
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = metadata;
-    }
-
-    pub(crate) fn workspace_kind(&self) -> Option<String> {
-        self.responsesapi_client_metadata
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(WORKSPACE_KIND_KEY)
-            .cloned()
     }
 
     fn responses_metadata_template(&self) -> CodexResponsesMetadata {

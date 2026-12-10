@@ -1,5 +1,6 @@
 pub(crate) use codex_guardian_reviewer::GuardianApprovalRequest;
 pub(crate) use codex_guardian_reviewer::GuardianMcpAnnotations;
+#[cfg(test)]
 pub(crate) use codex_guardian_reviewer::GuardianNetworkAccessTrigger;
 pub(crate) use codex_guardian_reviewer::format_guardian_action_pretty;
 #[cfg(test)]

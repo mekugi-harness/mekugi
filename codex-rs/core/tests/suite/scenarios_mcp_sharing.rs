@@ -119,7 +119,6 @@ async fn exercise_mcp_sharing(resume_with_replacement_auth: bool) -> Result<Stri
                     CodexAuth::from_api_key("resumed-key"),
                     test.codex_home_path().to_path_buf(),
                 ),
-                /*parent_trace*/ None,
                 ClientMcpExtensions::default(),
             )
             .await?;

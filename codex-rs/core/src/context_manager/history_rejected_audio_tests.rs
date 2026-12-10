@@ -42,8 +42,10 @@ fn audio_error() -> CodexErrorDetails {
 }
 
 fn rejected_file_audio_id(error: &CodexErrorDetails, items: &[ResponseItem]) -> Option<String> {
-    SubmittedFileAudio::from_request(items, /*accepted*/ None, std::iter::empty())?
-        .rejected_file_id(error)
+    let mut submitted =
+        SubmittedFileAudio::from_request(items, /*accepted*/ None, std::iter::empty())?;
+    let index = submitted.rejected_index(error)?;
+    Some(submitted.file_ids.swap_remove(index))
 }
 
 #[test]
@@ -78,17 +80,19 @@ fn previously_accepted_file_only_disambiguates_clip_specific_errors() {
     let items = [good, message(vec![file_audio("file_b")])];
     let candidate = SubmittedFileAudio::from_request(&items, accepted, std::iter::empty())
         .expect("one new recording");
-    assert!(candidate.matches_rejection(&audio_error()));
+    assert!(candidate.rejected_index(&audio_error()).is_some());
     assert!(
-        !candidate.matches_rejection(&CodexErrorDetails::InvalidAudioInput {
-            message: "The combined audio input is too large.".into(),
-            per_recording: false,
-        })
+        candidate
+            .rejected_index(&CodexErrorDetails::InvalidAudioInput {
+                message: "The combined audio input is too large.".into(),
+                per_recording: false,
+            })
+            .is_none()
     );
-    assert_eq!(
-        candidate.rejected_file_id(&audio_error()).as_deref(),
-        Some("file_b")
-    );
+    let index = candidate
+        .rejected_index(&audio_error())
+        .expect("rejected index");
+    assert_eq!(candidate.file_ids[index], "file_b");
 }
 
 #[test]

@@ -61,7 +61,6 @@ use codex_protocol::protocol::TokenUsageInfo;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnEnvironmentSelections;
-use codex_protocol::protocol::W3cTraceContext;
 use codex_protocol::turn_input::InjectedResponseItem;
 use codex_protocol::turn_input::ItemRetention;
 use codex_protocol::turn_input::RecoverTurnRequest;
@@ -366,7 +365,25 @@ impl CodexThread {
     }
 
     pub async fn submit(&self, op: Op) -> CodexResult<String> {
-        self.submit_with_trace(op, /*trace*/ None).await
+        // Use the same admission guard as MAv2 sends, retaining it through dispatch.
+        let residency_guard = if matches!(op, Op::InterAgentCommunication { .. }) {
+            self.session
+                .services
+                .local_agent_runtime
+                .pin_v2_residency(self)
+                .await?
+        } else {
+            None
+        };
+        self.io
+            .submit_with_metadata(
+                op,
+                /*parent_turn_id*/ None,
+                /*root_turn_id*/ None,
+                residency_guard,
+                /*message_delivery*/ None,
+            )
+            .await
     }
 
     /// Returns the source used for registration and agent-reference resolution.
@@ -582,43 +599,12 @@ impl CodexThread {
         self.session.flush_rollout().await
     }
 
-    pub async fn submit_with_trace(
-        &self,
-        op: Op,
-        trace: Option<W3cTraceContext>,
-    ) -> CodexResult<String> {
-        // Use the same admission guard as MAv2 sends, retaining it through dispatch.
-        let residency_guard = if matches!(op, Op::InterAgentCommunication { .. }) {
-            self.session
-                .services
-                .local_agent_runtime
-                .pin_v2_residency(self)
-                .await?
-        } else {
-            None
-        };
-        self.io
-            .submit_with_trace(
-                op,
-                trace,
-                /*parent_turn_id*/ None,
-                /*root_turn_id*/ None,
-                residency_guard,
-                /*message_delivery*/ None,
-            )
-            .await
-    }
-
     /// Queues an interrupt that can affect only the named turn.
     ///
     /// Success acknowledges submission. A turn that finishes before dispatch
     /// keeps its natural outcome, even if new work has since started.
-    pub async fn submit_turn_interrupt(
-        &self,
-        turn_id: String,
-        trace: Option<W3cTraceContext>,
-    ) -> CodexResult<()> {
-        self.io.submit_turn_interrupt(turn_id, trace).await
+    pub async fn submit_turn_interrupt(&self, turn_id: String) -> CodexResult<()> {
+        self.io.submit_turn_interrupt(turn_id).await
     }
 
     /// Waits for input activity without consuming input, following native `wait_agent` behavior.
@@ -684,24 +670,18 @@ impl CodexThread {
     }
 
     /// Starts a standalone user shell command without replacing or steering a turn.
-    pub async fn start_shell_if_idle(
-        &self,
-        command: String,
-        trace: Option<W3cTraceContext>,
-    ) -> CodexResult<StartIfIdleSubmission> {
-        self.io.submit_shell_if_idle(command, trace).await
+    pub async fn start_shell_if_idle(&self, command: String) -> CodexResult<StartIfIdleSubmission> {
+        self.io.submit_shell_if_idle(command).await
     }
 
     /// Replaces active work with compaction and permits a successful compact to continue.
     pub async fn compact_and_continue(
         &self,
         request_id: Option<String>,
-        trace: Option<W3cTraceContext>,
     ) -> CodexResult<StartIfIdleSubmission> {
         self.io
             .submit_compact(
                 crate::session::submission::CompactAdmission::ReplaceAndContinue { request_id },
-                trace,
             )
             .await
     }
@@ -710,13 +690,9 @@ impl CodexThread {
     pub async fn start_compact_if_idle(
         &self,
         request_id: Option<String>,
-        trace: Option<W3cTraceContext>,
     ) -> CodexResult<StartIfIdleSubmission> {
         self.io
-            .submit_compact(
-                crate::session::submission::CompactAdmission::IfIdle { request_id },
-                trace,
-            )
+            .submit_compact(crate::session::submission::CompactAdmission::IfIdle { request_id })
             .await
     }
 
@@ -753,25 +729,20 @@ impl CodexThread {
             request,
             turn_extension_init,
         } = request.into();
-        let RecoverTurnRequest {
-            turn_id,
-            thread_settings,
-            trace,
-            prompt_cache_ttl,
-            cyber_access_program,
-        } = request;
         let start_options = TurnStartOptions {
-            prompt_cache_ttl,
-            cyber_access_program,
-            ..self.session.recovered_turn_start_options(&turn_id).await
+            prompt_cache_ttl: request.prompt_cache_ttl,
+            cyber_access_program: request.cyber_access_program,
+            ..self
+                .session
+                .recovered_turn_start_options(&request.turn_id)
+                .await
         };
         match self
             .io
             .submit_recover_turn(
-                thread_settings,
+                request.thread_settings,
                 start_options,
-                trace,
-                turn_id,
+                request.turn_id,
                 turn_extension_init,
             )
             .await?
@@ -820,7 +791,6 @@ impl CodexThread {
                 id: new_submission_id(),
                 op: Op::SuspendTurnAndShutdown { reply }.into(),
                 turn_extension_init: None,
-                trace: None,
                 parent_turn_id: None,
                 root_turn_id: None,
                 residency_guard: None,

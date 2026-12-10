@@ -244,7 +244,6 @@ struct PreparedProcessHandles {
     process: Arc<UnifiedExecProcess>,
     output: OutputHandles,
     pause_state: Option<watch::Receiver<bool>>,
-    session: Option<Arc<crate::session::session::Session>>,
     call_id: String,
     hook_command: String,
     tool_cwd: Option<PathUri>,
@@ -264,16 +263,6 @@ impl Drop for InitialExecCommandGuard {
         }
         self.collection_finished.cancel();
     }
-}
-
-fn fail_process_with_message(process: &UnifiedExecProcess, message: String) -> UnifiedExecError {
-    if let Some(message) = process.failure_message() {
-        process.terminate();
-        return UnifiedExecError::process_failed(message);
-    }
-
-    process.fail_and_terminate(message.clone());
-    UnifiedExecError::process_failed(process.failure_message().unwrap_or(message))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -770,13 +759,11 @@ impl UnifiedExecProcessManager {
             process,
             output,
             pause_state,
-            session: _,
             call_id,
             hook_command,
             tool_cwd,
             process_id,
             tty,
-            ..
         } = self
             .prepare_process_handles(process_id, locked_process)
             .await?;
@@ -993,13 +980,10 @@ impl UnifiedExecProcessManager {
             .session
             .upgrade()
             .map(|session| session.subscribe_elicitation_pause_state());
-        let session = entry.session.upgrade();
-
         Ok(PreparedProcessHandles {
             process: Arc::clone(&entry.process),
             output,
             pause_state,
-            session,
             call_id: entry.call_id.clone(),
             hook_command: entry.hook_command.clone(),
             // Capture the original process's locality before it can be removed

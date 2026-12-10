@@ -247,7 +247,6 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
                 rollout_path: Some(rollout.clone()),
             }),
             restarted.thread_manager.auth_manager(),
-            /*parent_trace*/ None,
             Default::default(),
         )
         .await?;

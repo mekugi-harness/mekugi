@@ -569,7 +569,6 @@ async fn tool_result_history_keeps_originating_model_across_switch_and_replay() 
                 replay_config.clone(),
                 rollout_path.clone(),
                 codex_core::test_support::auth_manager_from_auth(CodexAuth::from_api_key("dummy")),
-                /*parent_trace*/ None,
                 ClientMcpExtensions::default(),
             )
             .await?
@@ -703,7 +702,6 @@ async fn custom_tool_output_replay_preserves_originating_budget() -> Result<()> 
             replay_config.clone(),
             rollout_path.clone(),
             codex_core::test_support::auth_manager_from_auth(CodexAuth::from_api_key("dummy")),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?

@@ -51,14 +51,6 @@ impl ThreadBudgetPolicy {
     pub(crate) fn check_start(&self) -> CodexResult<()> {
         self.rollout.gate.check_start()
     }
-
-    pub(crate) fn defer_compaction_start(
-        &self,
-        source: &codex_protocol::protocol::SessionSource,
-        phase: crate::responses_metadata::CompactionPhase,
-    ) -> bool {
-        work_gate::defer_compaction_start(self, source, phase)
-    }
 }
 
 impl std::fmt::Debug for RolloutBudget {

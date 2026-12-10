@@ -24,7 +24,6 @@ use codex_features::Features;
 use codex_history::InitialHistory;
 use codex_history::ResponseItemEnvelope;
 use codex_login::AuthOwner;
-use codex_model_provider::provider_uses_first_party_auth_path;
 use codex_protocol::ResponseItemId;
 use codex_protocol::auth::AuthMode;
 use codex_protocol::mcp::CallToolResult;
@@ -544,76 +543,6 @@ impl ExecutedToolCalls {
 
     pub(crate) fn captures_result_bodies(&self) -> bool {
         self.captures_result_bodies
-    }
-
-    pub(crate) fn begin_turn(&self, turn: &TurnContext) -> Option<Arc<ResultBodyTurn>> {
-        if !self.captures_result_bodies
-            || !turn
-                .config
-                .features
-                .enabled(Feature::ConnectorToolResultPassthrough)
-        {
-            return None;
-        }
-        let manager = turn.auth_manager.as_ref()?;
-        let info = turn.provider.info();
-        // The built-in provider declares optional organization/project selectors. The
-        // transport checks the resolved headers again and declines either active selector.
-        if !info.include_internal_metadata
-            || info.is_amazon_bedrock()
-            || info.is_gcp()
-            || !provider_uses_first_party_auth_path(info)
-            || info.gateway_oauth.is_some()
-            || !turn
-                .provider
-                .auth_manager()
-                .is_some_and(|provider| Arc::ptr_eq(manager, &provider))
-            || info
-                .query_params
-                .as_ref()
-                .is_some_and(|params| !params.is_empty())
-            || info
-                .http_headers
-                .iter()
-                .flatten()
-                .map(|(name, value)| (name, Some(value.as_str())))
-                .chain(
-                    info.env_http_headers
-                        .iter()
-                        .flatten()
-                        .map(|(name, _)| (name, None)),
-                )
-                .any(|(name, _static_value)| {
-                    !Self::is_result_body_provider_header(name)
-                        && !name.eq_ignore_ascii_case(codex_client::OPENAI_ORGANIZATION_HEADER)
-                        && !name.eq_ignore_ascii_case(codex_client::OPENAI_PROJECT_HEADER)
-                })
-        {
-            return None;
-        }
-        let owner = manager.auth_owner();
-        let auth_mode = manager.auth_mode().filter(|_| owner.is_current())?;
-        match auth_mode {
-            AuthMode::Chatgpt | AuthMode::ChatgptAuthTokens
-                if info
-                    .base_url
-                    .as_deref()
-                    .is_none_or(crate::client::is_local_connector_result_gateway) => {}
-            _ => return None,
-        }
-        let capture = Arc::new(ResultBodyTurn {
-            owner,
-            auth_mode,
-            turn_id: turn.sub_id.clone(),
-            origin: Arc::downgrade(&turn.turn_metadata_state),
-            retained: Mutex::default(),
-        });
-        let mut state = self.lock_state();
-        if !state.enabled {
-            return None;
-        }
-        state.body_turn = Arc::downgrade(&capture);
-        Some(capture)
     }
 
     pub(crate) fn result_body_turn(&self, turn_id: &str) -> Option<Arc<ResultBodyTurn>> {

@@ -116,7 +116,6 @@ async fn emits_warning_when_resumed_model_differs() {
             config.clone(),
             initial_history,
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await

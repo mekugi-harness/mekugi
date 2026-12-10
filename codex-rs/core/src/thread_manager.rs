@@ -108,7 +108,6 @@ use codex_protocol::protocol::TurnAbortReason;
 use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentSelection;
-use codex_protocol::protocol::W3cTraceContext;
 use codex_rollout::state_db::StateDbHandle;
 use codex_runtime_agent_instance::RuntimeAuthManager;
 use codex_skills_extension::HostSkillsService;
@@ -393,7 +392,6 @@ pub struct StartThreadOptions {
     pub attached_thread: bool,
     pub dynamic_tools: Vec<codex_protocol::dynamic_tools::DynamicToolSpec>,
     pub metrics_service_name: Option<String>,
-    pub parent_trace: Option<W3cTraceContext>,
     pub environments: Option<Vec<TurnEnvironmentRequest>>,
     /// Existing environment bindings captured by an internal caller.
     pub inherited_environments: Option<TurnEnvironmentSnapshot>,
@@ -486,7 +484,6 @@ impl StartThreadOptions {
             attached_thread: false,
             dynamic_tools: Vec::new(),
             metrics_service_name: None,
-            parent_trace: None,
             environments: None,
             inherited_environments: None,
             user_instructions: None,
@@ -1623,7 +1620,6 @@ impl ThreadManager {
         config: Config,
         rollout_path: PathBuf,
         auth_manager: Arc<AuthManager>,
-        parent_trace: Option<W3cTraceContext>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> CodexResult<NewThread> {
         let initial_history = self
@@ -1633,7 +1629,6 @@ impl ThreadManager {
             config,
             initial_history,
             auth_manager,
-            parent_trace,
             client_mcp_extensions,
         ))
         .await
@@ -1679,7 +1674,6 @@ impl ThreadManager {
         config: Config,
         initial_history: InitialHistory,
         auth_manager: Arc<AuthManager>,
-        parent_trace: Option<W3cTraceContext>,
         client_mcp_extensions: ClientMcpExtensions,
     ) -> CodexResult<NewThread> {
         let agent_control = self.agent_control_for_config(&config);
@@ -1690,7 +1684,6 @@ impl ThreadManager {
             initial_history,
             session_source: Some(session_source),
             thread_source,
-            parent_trace,
             client_mcp_extensions,
             ..StartThreadOptions::new(config)
         };
@@ -2363,9 +2356,8 @@ impl ThreadManagerState {
         }
         thread
             .io
-            .submit_with_trace(
+            .submit_with_metadata(
                 op,
-                /*trace*/ None,
                 parent_turn_id,
                 root_turn_id,
                 residency_guard,
@@ -2771,7 +2763,6 @@ impl ThreadManagerState {
             attached_thread,
             dynamic_tools,
             metrics_service_name,
-            parent_trace,
             environments: environment_requests,
             inherited_environments: captured_environments,
             user_instructions: supplied_user_instructions,
@@ -3188,7 +3179,6 @@ impl ThreadManagerState {
             inherited_exec_policy: startup_context.exec_policy,
             parent_rollout_thread_trace: startup_context.parent_rollout_thread_trace,
             user_shell_override,
-            parent_trace,
             environment_requests,
             thread_extension_init,
             turn_extension_init,

@@ -3833,7 +3833,6 @@ async fn conversation_startup_context_current_thread_selects_many_turns_by_budge
             test.config.clone(),
             InitialHistory::Forked(history),
             auth_manager_from_auth(CodexAuth::from_api_key("dummy")),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?;
@@ -5501,7 +5500,6 @@ async fn explicit_recovery_dispatches_the_committed_handoff_on_its_receiving_tur
                 rollout_path: path,
             }),
             auth_manager_from_auth(CodexAuth::from_api_key("dummy")),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?

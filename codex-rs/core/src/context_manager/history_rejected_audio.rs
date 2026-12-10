@@ -107,18 +107,6 @@ fn visit_sources<'a>(item: &'a ResponseItem, mut visit: impl FnMut(FileErrorSour
     }
 }
 
-/// Older opaque checkpoints carry no provenance and continue to compete for attribution.
-pub(crate) fn checkpoint_input_has_no_file_error_sources(items: &[ResponseItemEnvelope]) -> bool {
-    items.iter().all(|envelope| {
-        let mut clear = true;
-        visit_sources(&envelope.item, |source| {
-            clear &= matches!(source, FileErrorSource::Opaque)
-                && clear_checkpoint(&envelope.item, envelope.metadata.as_ref()).is_some();
-        });
-        clear
-    })
-}
-
 /// Only the host marker on this ciphertext proves that the checkpoint had no competing files.
 pub(crate) fn clear_checkpoint<'a>(
     item: &'a ResponseItem,
@@ -210,15 +198,6 @@ impl SubmittedFileAudio {
         attributable.then_some(index)
     }
 
-    pub(crate) fn matches_rejection(&self, error: &CodexErrorDetails) -> bool {
-        self.rejected_index(error).is_some()
-    }
-
-    pub(crate) fn rejected_file_id(mut self, error: &CodexErrorDetails) -> Option<String> {
-        let index = self.rejected_index(error)?;
-        Some(self.file_ids.swap_remove(index))
-    }
-
     pub(crate) async fn rejected_file_ids(
         mut self,
         error: &CodexErrorDetails,
@@ -249,28 +228,6 @@ fn is_unknown_file_error(error: &CodexErrorDetails) -> bool {
                 || response.extract_error_message().as_deref() == Some(UNKNOWN_FILE)))
 }
 
-/// A long-lived thread can reach compaction after an earlier upload has expired.
-/// Only an authoritative negative availability check permits omitting the file.
-pub(crate) async fn unavailable_file_audio(
-    items: &[ResponseItem],
-    store: &dyn AttachmentStore,
-) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
-    for item in items {
-        if let ResponseItem::Message { content, .. } = item {
-            for part in content {
-                if let ContentItem::InputAudio {
-                    audio: AudioReference::File { file_id },
-                } = part
-                {
-                    ids.insert(file_id.clone());
-                }
-            }
-        }
-    }
-    unavailable_file_audio_ids(ids, store).await
-}
-
 async fn unavailable_file_audio_ids(
     ids: impl IntoIterator<Item = String>,
     store: &dyn AttachmentStore,
@@ -287,29 +244,6 @@ async fn unavailable_file_audio_ids(
     })
     .await;
     missing
-}
-
-/// Keep per-item metadata paired with the submitted input when an audio-only
-/// message disappears. The resulting projection also becomes the checkpoint.
-pub(crate) fn project_compaction_audio(
-    input: &mut Vec<ResponseItem>,
-    metadata: &mut Vec<Option<CodexHarnessMetadata>>,
-    unavailable: &BTreeSet<String>,
-) {
-    if unavailable.is_empty() {
-        return;
-    }
-    debug_assert_eq!(input.len(), metadata.len());
-    let mut envelopes = input
-        .drain(..)
-        .zip(metadata.drain(..))
-        .map(|(item, metadata)| ResponseItemEnvelope { item, metadata })
-        .collect();
-    project_file_audio(&mut envelopes, unavailable);
-    for envelope in envelopes {
-        input.push(envelope.item);
-        metadata.push(envelope.metadata);
-    }
 }
 
 pub(super) fn project_file_audio(

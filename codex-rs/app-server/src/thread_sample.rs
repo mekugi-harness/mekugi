@@ -227,7 +227,6 @@ impl SampleTask {
                 .map(Into::into)
                 .unwrap_or_else(|| ThreadSource::Feature("thread_sample".to_string())),
         );
-        options.parent_trace = trace.clone();
         if cancellation.is_cancelled() {
             return Err(internal_error("sample canceled"));
         }

@@ -994,7 +994,6 @@ async fn model_change_projects_media_without_changing_live_or_replayed_history(
                     test.config.clone(),
                     rollout_path,
                     test.thread_manager.auth_manager(),
-                    /*parent_trace*/ None,
                     ClientMcpExtensions::default(),
                 )
                 .await?

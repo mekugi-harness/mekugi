@@ -195,10 +195,7 @@ async fn interrupt_reply_waits_for_the_requested_turn(queued: bool) -> anyhow::R
         target: ApiReviewTarget::UncommittedChanges,
         delivery: None,
     };
-    let review = processor
-        .review_start(&request_id(3), params)
-        .await
-        .expect("start review");
+    let review = processor.review_start(params).await.expect("start review");
     let Some(ClientResponsePayload::ReviewStart(review)) = review else {
         panic!("expected review response")
     };

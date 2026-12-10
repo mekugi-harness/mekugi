@@ -32,7 +32,6 @@ use crate::ExecProcessEvent;
 use crate::ExecProcessEventReceiver;
 use crate::ExecProcessFuture;
 use crate::ExecServerError;
-use crate::ExecServerRuntimeOptions;
 use crate::ProcessId;
 use crate::StartedExecProcess;
 use crate::process::ExecProcessEventLog;
@@ -63,7 +62,6 @@ use crate::rpc::RpcServerOutboundMessage;
 use crate::rpc::internal_error;
 use crate::rpc::invalid_params;
 use crate::rpc::invalid_request;
-use crate::rpc_server_requests::RpcServerRequestSender;
 #[cfg(unix)]
 use crate::shell_snapshot::CapturePurpose;
 
@@ -137,7 +135,6 @@ enum ProcessEntry {
 
 struct Inner {
     notifications: std::sync::RwLock<Option<RpcNotificationSender>>,
-    requests: Arc<std::sync::RwLock<Option<RpcServerRequestSender>>>,
     processes: Mutex<HashMap<ProcessId, ProcessEntry>>,
     rpc_output_retention: Option<Duration>,
     #[cfg(unix)]
@@ -147,7 +144,6 @@ struct Inner {
 #[derive(Clone)]
 pub(crate) struct LocalProcess {
     inner: Arc<Inner>,
-    runtime_paths: Option<ExecServerRuntimeOptions>,
 }
 
 struct LocalExecProcess {
@@ -159,50 +155,37 @@ struct LocalExecProcess {
 
 impl Default for LocalProcess {
     fn default() -> Self {
-        Self::with_discarded_notifications(/*runtime_paths*/ None)
+        Self::with_discarded_notifications()
     }
 }
 
 impl LocalProcess {
-    pub(crate) fn with_local_runtime_paths(runtime_paths: ExecServerRuntimeOptions) -> Self {
-        Self::with_discarded_notifications(Some(runtime_paths))
-    }
-
-    fn with_discarded_notifications(runtime_paths: Option<ExecServerRuntimeOptions>) -> Self {
+    fn with_discarded_notifications() -> Self {
         let (outgoing_tx, mut outgoing_rx) =
             mpsc::channel::<RpcServerOutboundMessage>(NOTIFICATION_CHANNEL_CAPACITY);
         tokio::spawn(async move { while outgoing_rx.recv().await.is_some() {} });
-        Self::with_runtime_paths(
+        Self::with_output_retention(
             RpcNotificationSender::new(outgoing_tx),
-            runtime_paths,
             /*rpc_output_retention*/ None,
         )
     }
 
-    pub(crate) fn new(
-        notifications: RpcNotificationSender,
-        runtime_paths: ExecServerRuntimeOptions,
-        output_retention: Duration,
-    ) -> Self {
-        Self::with_runtime_paths(notifications, Some(runtime_paths), Some(output_retention))
+    pub(crate) fn new(notifications: RpcNotificationSender, output_retention: Duration) -> Self {
+        Self::with_output_retention(notifications, Some(output_retention))
     }
 
-    fn with_runtime_paths(
+    fn with_output_retention(
         notifications: RpcNotificationSender,
-        runtime_paths: Option<ExecServerRuntimeOptions>,
         rpc_output_retention: Option<Duration>,
     ) -> Self {
-        let requests = notifications.request_sender();
         Self {
             inner: Arc::new(Inner {
                 notifications: std::sync::RwLock::new(Some(notifications)),
-                requests: Arc::new(std::sync::RwLock::new(Some(requests))),
                 processes: Mutex::new(HashMap::new()),
                 rpc_output_retention,
                 #[cfg(unix)]
                 shell_snapshots: crate::shell_snapshot::ShellSnapshotCache::default(),
             }),
-            runtime_paths,
         }
     }
 
@@ -223,26 +206,12 @@ impl LocalProcess {
     }
 
     pub(crate) fn set_notification_sender(&self, notifications: Option<RpcNotificationSender>) {
-        let requests = notifications
-            .as_ref()
-            .map(RpcNotificationSender::request_sender);
         let mut notification_sender = self
             .inner
             .notifications
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *notification_sender = notifications;
-        let previous_requests = std::mem::replace(
-            &mut *self
-                .inner
-                .requests
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            requests,
-        );
-        if let Some(previous_requests) = previous_requests {
-            previous_requests.close();
-        }
     }
 
     async fn start_process(

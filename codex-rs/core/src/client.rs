@@ -1811,16 +1811,6 @@ impl<'a> ResponsesHttpExecutor<'a> {
 }
 
 impl ModelClientSession {
-    pub(crate) fn turn_state_with_auth_owner(&self) -> (Option<String>, Option<AuthOwner>) {
-        let owner = self.websocket_session.auth_owner.clone();
-        let turn_state = owner
-            .as_ref()
-            .is_none_or(AuthOwner::is_current)
-            .then(|| self.turn_state.get().cloned())
-            .flatten();
-        (turn_state, owner)
-    }
-
     /// Checks whether the current request is an incremental extension of the previous request.
     /// We only reuse an incremental input delta when non-input request fields are unchanged and
     /// `input` extends or equals the previous known input. Server-returned output items

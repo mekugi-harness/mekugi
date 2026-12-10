@@ -45,11 +45,9 @@ use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::protocol::ThreadSource;
-use codex_protocol::user_input::UserInput;
 use codex_thread_store::ReadThreadParams;
 use codex_user_input::ResolvedUserInput;
 use futures::StreamExt;
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Weak;
 use tracing::warn;
@@ -726,36 +724,6 @@ fn agent_matches_prefix(agent_path: Option<&AgentPath>, prefix: &AgentPath) -> b
                 .strip_prefix(prefix.as_str())
                 .is_some_and(|suffix| suffix.starts_with('/'))
     })
-}
-
-pub(crate) fn render_input_preview(input: &[UserInput]) -> String {
-    input
-        .iter()
-        .map(|item| match item {
-            UserInput::Text { text, .. } => text.clone(),
-            UserInput::Image { .. } => "[image]".to_string(),
-            UserInput::LocalImage { path, .. } => {
-                format!("[local_image:{}]", path.display())
-            }
-            UserInput::Audio { .. } => "[audio]".to_string(),
-            UserInput::LocalAudio { path } => {
-                format!("[local_audio:{}]", path.display())
-            }
-            UserInput::Skill { name, path, .. } => {
-                format!("[skill:${name}]({})", path.display())
-            }
-            UserInput::Mention { name, path, .. } => format!("[mention:${name}]({path})"),
-            _ => "[input]".to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn thread_spawn_depth(session_source: &SessionSource) -> Option<i32> {
-    match session_source {
-        SessionSource::SubAgent(SubAgentSource::ThreadSpawn { depth, .. }) => Some(*depth),
-        _ => None,
-    }
 }
 
 /// Share loaded-recipient submission while callers retain residency and failure handling.

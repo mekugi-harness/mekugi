@@ -978,7 +978,6 @@ pub async fn run_main_with_transport_options(
         let mut processor = MessageProcessor::new(MessageProcessorArgs {
             cloud_skill_provider,
             outgoing: outgoing_message_sender,
-            arg0_paths,
             config: Arc::new(config),
             startup_cwd,
             config_manager,

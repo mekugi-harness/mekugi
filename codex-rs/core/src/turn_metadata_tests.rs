@@ -5,11 +5,6 @@ use crate::responses_metadata::AUTO_REVIEW_ENABLED_KEY;
 use crate::responses_metadata::CONTEXT_WINDOW_ID_KEY;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
-use crate::responses_metadata::CompactionImplementation;
-use crate::responses_metadata::CompactionPhase;
-use crate::responses_metadata::CompactionReason;
-use crate::responses_metadata::CompactionTrigger;
-use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_metadata::FORKED_FROM_ORDINAL_EXCLUSIVE_KEY;
 use crate::responses_metadata::INSTALLATION_ID_KEY;
 use crate::responses_metadata::LEGACY_CODE_MODE_TOOL_NAMES_KEY;
@@ -71,21 +66,6 @@ fn test_turn_responses_metadata(
 
 fn test_turn_responses_metadata_json(state: &TurnMetadataState, window_id: &str) -> String {
     test_turn_responses_metadata(state, window_id)
-        .turn_metadata_json()
-        .expect("turn metadata json")
-}
-
-fn test_compaction_responses_metadata_json(
-    state: &TurnMetadataState,
-    window_id: &str,
-    compaction: CompactionTurnMetadata,
-) -> String {
-    state
-        .to_responses_metadata(
-            "installation-a".to_string(),
-            window_id.to_string(),
-            CodexResponsesRequestKind::Compaction(compaction),
-        )
         .turn_metadata_json()
         .expect("turn metadata json")
 }
@@ -1163,100 +1143,7 @@ fn turn_metadata_state_merges_client_metadata_without_replacing_reserved_fields(
     assert_eq!(extension_meta[TURN_TRIGGER_KEY], "goal");
     assert_eq!(extension_meta["model"], "gpt-5.4");
     assert!(extension_meta.get(TOOL_NAMESPACES_INFO_KEY).is_none());
-    assert_eq!(state.workspace_kind().as_deref(), Some("projectless"));
     assert_eq!(model_request_json["source"], " Configured_Source ");
-}
-
-#[test_case::test_case(r#"{"review_target":"RB._~:-opaque"}"#, None; "target")]
-#[test_case::test_case(r#"{"timestamp":1750000000}"#, Some(r#"{"timestamp":1750000000}"#); "legacy_timestamp")]
-fn turn_metadata_state_overlays_compaction_only_on_compaction_requests(
-    continuation: &str,
-    compaction_override: Option<&str>,
-) {
-    let temp_dir = TempDir::new().expect("temp dir");
-    let cwd = temp_dir.path().abs();
-    let permission_profile = PermissionProfile::read_only();
-    let state = TurnMetadataState::new(
-        "session-a".to_string(),
-        "thread-a".to_string(),
-        /*forked_from_thread_id*/ None,
-        /*parent_thread_id*/ None,
-        &SessionSource::Exec,
-        /*thread_source*/ None,
-        "turn-a".to_string(),
-        cwd,
-        &permission_profile,
-        /*auto_review_enabled*/ false,
-        &model_info_from_slug("gpt-5.4"),
-    );
-    state.set_responses_api_metadata(BTreeMap::from([
-        ("codex_security_surface".to_string(), "sdk".to_string()),
-        (
-            "misalignment_override".to_string(),
-            r#"{"review_target":"RC"}"#.to_string(),
-        ),
-    ]));
-    let ordinary_json: Value =
-        serde_json::from_str(&test_turn_responses_metadata_json(&state, "thread-a:1"))
-            .expect("json");
-    assert!(ordinary_json.get("misalignment_override").is_none());
-    let client_metadata = HashMap::from([
-        ("compaction".to_string(), "client-supplied".to_string()),
-        (
-            "misalignment_override".to_string(),
-            continuation.to_string(),
-        ),
-    ]);
-    state.update_responsesapi_client_metadata(ResponsesApiClientMetadataUpdate {
-        replacement: Some(client_metadata),
-        ..Default::default()
-    });
-
-    let mcp_metadata = state
-        .current_meta_value_for_mcp_request(test_mcp_turn_metadata_context())
-        .expect("MCP metadata");
-    assert_eq!(
-        mcp_metadata["misalignment_override"].as_str(),
-        compaction_override
-    );
-
-    let compact_header = test_compaction_responses_metadata_json(
-        &state,
-        "thread-a:2",
-        CompactionTurnMetadata::new(
-            CompactionTrigger::Auto,
-            CompactionReason::ContextLimit,
-            CompactionImplementation::ResponsesCompactionV2,
-            CompactionPhase::MidTurn,
-        ),
-    );
-    let compact_json: Value = serde_json::from_str(&compact_header).expect("json");
-    assert_eq!(compact_json["request_kind"].as_str(), Some("compaction"));
-    assert_eq!(compact_json["turn_id"].as_str(), Some("turn-a"));
-    assert_eq!(compact_json[WINDOW_ID_KEY].as_str(), Some("thread-a:2"));
-    assert_eq!(compact_json["codex_security_surface"].as_str(), Some("sdk"));
-    assert_eq!(
-        compact_json["misalignment_override"].as_str(),
-        compaction_override
-    );
-    assert_eq!(
-        compact_json["compaction"],
-        serde_json::json!({
-            "trigger": "auto",
-            "reason": "context_limit",
-            "implementation": "responses_compaction_v2",
-            "phase": "mid_turn",
-            "strategy": "memento",
-        })
-    );
-
-    let regular_header = test_turn_responses_metadata_json(&state, "thread-a:3");
-    let regular_json: Value = serde_json::from_str(&regular_header).expect("json");
-    assert_eq!(regular_json["misalignment_override"], continuation);
-    assert_eq!(regular_json["request_kind"].as_str(), Some("turn"));
-    assert_eq!(regular_json[WINDOW_ID_KEY].as_str(), Some("thread-a:3"));
-    assert_eq!(regular_json["codex_security_surface"].as_str(), Some("sdk"));
-    assert!(regular_json.get("compaction").is_none());
 }
 
 #[test]

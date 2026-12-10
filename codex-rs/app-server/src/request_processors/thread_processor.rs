@@ -999,17 +999,15 @@ impl ThreadRequestProcessor {
 
     pub(crate) async fn thread_compact_start(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadCompactStartParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_compact_start_inner(request_id, params)
+        self.thread_compact_start_inner(params)
             .await
             .map(|response| Some(response.into()))
     }
 
     pub(crate) async fn thread_compact_cancel(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadCompactCancelParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         if params.context_reset_request_id.is_empty() {
@@ -1017,24 +1015,20 @@ impl ThreadRequestProcessor {
         }
         let (_, thread) = self.load_thread(&params.thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::CancelCompact {
+        thread
+            .submit(Op::CancelCompact {
                 request_id: params.context_reset_request_id,
-            },
-        )
-        .await
-        .map_err(|err| internal_error(format!("failed to cancel compaction: {err}")))?;
+            })
+            .await
+            .map_err(|err| internal_error(format!("failed to cancel compaction: {err}")))?;
         Ok(Some(ThreadCompactCancelResponse {}.into()))
     }
 
     pub(crate) async fn thread_background_terminals_clean(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadBackgroundTerminalsCleanParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_background_terminals_clean_inner(request_id, params)
+        self.thread_background_terminals_clean_inner(params)
             .await
             .map(|response| Some(response.into()))
     }
@@ -1289,20 +1283,18 @@ impl ThreadRequestProcessor {
 
     pub(crate) async fn thread_shell_command(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadShellCommandParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_shell_command_inner(request_id, params)
+        self.thread_shell_command_inner(params)
             .await
             .map(|response| Some(response.into()))
     }
 
     pub(crate) async fn thread_approve_guardian_denied_action(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadApproveGuardianDeniedActionParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_approve_guardian_denied_action_inner(request_id, params)
+        self.thread_approve_guardian_denied_action_inner(params)
             .await
             .map(|response| Some(response.into()))
     }
@@ -1590,7 +1582,6 @@ impl ThreadRequestProcessor {
         }
         typesafe_overrides.ephemeral = ephemeral;
         let listener_task_context = self.listener_task_context();
-        let request_trace = request_context.request_trace();
         let config_manager = self.config_manager.clone();
         let thread_store = Arc::clone(&self.thread_store);
         let initial_config_warnings = Arc::clone(&self.initial_config_warnings);
@@ -1630,7 +1621,6 @@ impl ThreadRequestProcessor {
                 service_name,
                 allow_provider_model_fallback,
                 experimental_raw_events,
-                request_trace,
                 initial_config_warnings,
             )
             .await
@@ -1672,24 +1662,6 @@ impl ThreadRequestProcessor {
         }
     }
 
-    async fn request_trace_context(
-        &self,
-        request_id: &ConnectionRequestId,
-    ) -> Option<codex_protocol::protocol::W3cTraceContext> {
-        self.outgoing.request_trace_context(request_id).await
-    }
-
-    async fn submit_core_op(
-        &self,
-        request_id: &ConnectionRequestId,
-        thread: &CodexThread,
-        op: Op,
-    ) -> CodexResult<String> {
-        thread
-            .submit_with_trace(op, self.request_trace_context(request_id).await)
-            .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn thread_start_task(
         listener_task_context: ListenerTaskContext,
@@ -1714,7 +1686,6 @@ impl ThreadRequestProcessor {
         service_name: Option<String>,
         allow_provider_model_fallback: bool,
         experimental_raw_events: bool,
-        request_trace: Option<W3cTraceContext>,
         initial_config_warnings: Arc<Vec<ConfigWarningNotification>>,
     ) -> Result<(), JSONRPCErrorError> {
         let requested_cwd = typesafe_overrides.cwd.clone();
@@ -1905,7 +1876,6 @@ impl ThreadRequestProcessor {
                 thread_source,
                 dynamic_tools,
                 metrics_service_name: service_name,
-                parent_trace: request_trace,
                 environments: Some(environment_requests),
                 thread_extension_init,
                 prevent_daybreak_program_propagation_enrollment:
@@ -2719,7 +2689,6 @@ impl ThreadRequestProcessor {
         let root_thread_id = thread.agent_root_id();
         let response = self
             .reload_paginated_thread(
-                request_id,
                 thread_id,
                 runtime_snapshot,
                 app_server_client_name,
@@ -2742,7 +2711,6 @@ impl ThreadRequestProcessor {
 
     async fn reload_paginated_thread(
         &self,
-        request_id: &ConnectionRequestId,
         thread_id: ThreadId,
         runtime_snapshot: ThreadRevertRuntimeSnapshot,
         app_server_client_name: Option<String>,
@@ -2779,7 +2747,6 @@ impl ThreadRequestProcessor {
         let response_history = thread_history.clone();
         let mut options = StartThreadOptions {
             initial_history: thread_history,
-            parent_trace: self.request_trace_context(request_id).await,
             client_mcp_extensions,
             ..StartThreadOptions::new(config)
         };
@@ -2867,7 +2834,6 @@ impl ThreadRequestProcessor {
 
     async fn thread_compact_start_inner(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadCompactStartParams,
     ) -> Result<ThreadCompactStartResponse, JSONRPCErrorError> {
         let ThreadCompactStartParams {
@@ -2886,10 +2852,7 @@ impl ThreadRequestProcessor {
         if mode == Some(codex_app_server_protocol::ThreadCompactMode::ContinueInterrupted) {
             use codex_core::StartIfIdleSubmission;
             match thread
-                .compact_and_continue(
-                    context_reset_request_id,
-                    self.request_trace_context(request_id).await,
-                )
+                .compact_and_continue(context_reset_request_id)
                 .await
                 .map_err(|err| internal_error(format!("failed to start compaction: {err}")))?
             {
@@ -2905,7 +2868,8 @@ impl ThreadRequestProcessor {
             Some(request_id) => Op::ManualCompact { reload, request_id },
             None => Op::Compact { reload },
         };
-        self.submit_core_op(request_id, thread.as_ref(), op)
+        thread
+            .submit(op)
             .await
             .map_err(|err| internal_error(format!("failed to start compaction: {err}")))?;
         Ok(ThreadCompactStartResponse {})
@@ -2913,13 +2877,13 @@ impl ThreadRequestProcessor {
 
     async fn thread_background_terminals_clean_inner(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadBackgroundTerminalsCleanParams,
     ) -> Result<ThreadBackgroundTerminalsCleanResponse, JSONRPCErrorError> {
         let ThreadBackgroundTerminalsCleanParams { thread_id } = params;
 
         let (_, thread) = self.load_thread(&thread_id).await?;
-        self.submit_core_op(request_id, thread.as_ref(), Op::CleanBackgroundTerminals)
+        thread
+            .submit(Op::CleanBackgroundTerminals)
             .await
             .map_err(|err| {
                 internal_error(format!("failed to clean background terminals: {err}"))
@@ -2984,7 +2948,6 @@ impl ThreadRequestProcessor {
 
     async fn thread_shell_command_inner(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadShellCommandParams,
     ) -> Result<ThreadShellCommandResponse, JSONRPCErrorError> {
         let ThreadShellCommandParams {
@@ -3021,22 +2984,18 @@ impl ThreadRequestProcessor {
             return Err(internal_error("local environment is not configured"));
         }
 
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::RunUserShellCommand {
+        thread
+            .submit(Op::RunUserShellCommand {
                 command,
                 timeout_ms,
-            },
-        )
-        .await
-        .map_err(|err| internal_error(format!("failed to start shell command: {err}")))?;
+            })
+            .await
+            .map_err(|err| internal_error(format!("failed to start shell command: {err}")))?;
         Ok(ThreadShellCommandResponse {})
     }
 
     async fn thread_approve_guardian_denied_action_inner(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadApproveGuardianDeniedActionParams,
     ) -> Result<ThreadApproveGuardianDeniedActionResponse, JSONRPCErrorError> {
         let ThreadApproveGuardianDeniedActionParams { thread_id, event } = params;
@@ -3045,13 +3004,10 @@ impl ThreadRequestProcessor {
         let (_, thread) = self.load_thread(&thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
 
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::ApproveGuardianDeniedAction { event },
-        )
-        .await
-        .map_err(|err| internal_error(format!("failed to approve Guardian denial: {err}")))?;
+        thread
+            .submit(Op::ApproveGuardianDeniedAction { event })
+            .await
+            .map_err(|err| internal_error(format!("failed to approve Guardian denial: {err}")))?;
         Ok(ThreadApproveGuardianDeniedActionResponse {})
     }
 
@@ -4887,12 +4843,6 @@ impl ThreadRequestProcessor {
             .thread_manager
             .start_thread(StartThreadOptions {
                 initial_history: thread_history,
-                parent_trace: match target {
-                    ThreadResumeTarget::Client(request_id) => {
-                        self.request_trace_context(request_id).await
-                    }
-                    ThreadResumeTarget::DaemonRecovery(_) => None,
-                },
                 client_mcp_extensions,
                 ..StartThreadOptions::new(config)
             })
@@ -6227,7 +6177,6 @@ impl ThreadRequestProcessor {
         };
 
         let fallback_model_provider = options.config.model_provider_id.clone();
-        let parent_trace = self.request_trace_context(&request_id).await;
         let thread_source = thread_source.map(Into::into);
 
         let mut history_items = if prepared_fork.is_some() {
@@ -6309,7 +6258,6 @@ impl ThreadRequestProcessor {
         let fork_options = StartThreadOptions {
             attached_thread: attach_to_source,
             thread_source,
-            parent_trace,
             reserved_thread_id,
             ..options
         };

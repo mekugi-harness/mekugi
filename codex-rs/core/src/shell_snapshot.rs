@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::process::Stdio;
@@ -29,11 +28,6 @@ use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::Instrument;
 use tracing::info_span;
-
-#[path = "shell_snapshot_sandbox.rs"]
-mod sandbox;
-
-pub(crate) use sandbox::ShellSnapshotSandbox;
 
 #[derive(Clone)]
 pub(crate) struct ShellSnapshot {
@@ -83,7 +77,6 @@ impl ShellSnapshot {
         cwd: PathUri,
         shell: Option<Shell>,
         shell_environment_policy: ShellEnvironmentPolicy,
-        sandbox: Option<ShellSnapshotSandbox>,
     ) -> Option<Arc<ShellSnapshotFile>> {
         let config = Arc::clone(self.config.as_ref()?);
         if environment.is_remote() {
@@ -95,7 +88,7 @@ impl ShellSnapshot {
         // conversion to the spawned shell process.
         let cwd = cwd.to_abs_path().ok()?;
         drop(self);
-        Self::build_for_cwd(config, cwd, shell, shell_environment_policy, sandbox).await
+        Self::build_for_cwd(config, cwd, shell, shell_environment_policy).await
     }
 
     async fn build_for_cwd(
@@ -103,7 +96,6 @@ impl ShellSnapshot {
         cwd: AbsolutePathBuf,
         shell: Shell,
         shell_environment_policy: ShellEnvironmentPolicy,
-        sandbox: Option<ShellSnapshotSandbox>,
     ) -> Option<Arc<ShellSnapshotFile>> {
         let snapshot_span = info_span!("shell_snapshot", thread_id = %config.session_id);
         async {
@@ -117,7 +109,6 @@ impl ShellSnapshot {
                 &shell_environment_policy,
                 &shell,
                 config.state_db.clone(),
-                sandbox.as_ref(),
             )
             .await;
             snapshot.ok().map(Arc::new)
@@ -126,7 +117,6 @@ impl ShellSnapshot {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn try_create(
         codex_home: &AbsolutePathBuf,
         session_id: ThreadId,
@@ -134,7 +124,6 @@ impl ShellSnapshot {
         shell_environment_policy: &ShellEnvironmentPolicy,
         shell: &Shell,
         state_db: Option<StateDbHandle>,
-        sandbox: Option<&ShellSnapshotSandbox>,
     ) -> std::result::Result<ShellSnapshotFile, &'static str> {
         // File to store the snapshot
         let extension = match shell.shell_type {
@@ -164,21 +153,15 @@ impl ShellSnapshot {
         });
 
         // Make the new snapshot.
-        write_shell_snapshot(
-            shell,
-            &temp_path,
-            session_cwd,
-            shell_environment_policy,
-            sandbox,
-        )
-        .await
-        .map_err(|err| {
-            tracing::warn!(
-                "Failed to create shell snapshot for {}: {err:?}",
-                shell.name()
-            );
-            "write_failed"
-        })?;
+        write_shell_snapshot(shell, &temp_path, session_cwd, shell_environment_policy)
+            .await
+            .map_err(|err| {
+                tracing::warn!(
+                    "Failed to create shell snapshot for {}: {err:?}",
+                    shell.name()
+                );
+                "write_failed"
+            })?;
         tracing::info!(
             "Shell snapshot successfully created: {}",
             temp_path.display()
@@ -189,7 +172,6 @@ impl ShellSnapshot {
             &temp_path,
             session_cwd,
             Some(shell_environment_policy),
-            sandbox,
         )
         .await
         {
@@ -233,13 +215,12 @@ async fn write_shell_snapshot(
     output_path: &AbsolutePathBuf,
     cwd: &AbsolutePathBuf,
     shell_environment_policy: &ShellEnvironmentPolicy,
-    sandbox: Option<&ShellSnapshotSandbox>,
 ) -> Result<()> {
     let shell_type = shell.shell_type;
     if shell_type == ShellType::PowerShell || shell_type == ShellType::Cmd {
         bail!("Shell snapshot not supported yet for {shell_type:?}");
     }
-    let snapshot = capture_snapshot(shell, cwd, shell_environment_policy, sandbox).await?;
+    let snapshot = capture_snapshot(shell, cwd, shell_environment_policy).await?;
 
     if let Some(parent) = output_path.parent() {
         let parent_display = parent.display();
@@ -260,7 +241,6 @@ async fn capture_snapshot(
     shell: &Shell,
     cwd: &AbsolutePathBuf,
     shell_environment_policy: &ShellEnvironmentPolicy,
-    sandbox: Option<&ShellSnapshotSandbox>,
 ) -> Result<String> {
     let shell_type = shell.shell_type;
     let script = snapshot_capture_script(
@@ -276,10 +256,9 @@ async fn capture_snapshot(
         shell,
         &script,
         SNAPSHOT_TIMEOUT,
-        SnapshotShellMode::Login,
+        /*use_login_shell*/ true,
         cwd,
         Some(shell_environment_policy),
-        sandbox,
     )
     .await?;
     let capture = CapturedSnapshot::parse(shell_type, raw_snapshot.as_bytes())
@@ -287,22 +266,11 @@ async fn capture_snapshot(
     Ok(capture.render_script(shell_environment_policy))
 }
 
-fn remove_env_value(env: &mut HashMap<String, String>, key: &str) {
-    env.retain(|existing, _| !existing.eq_ignore_ascii_case(key));
-}
-
-enum SnapshotShellMode<'a> {
-    Login,
-    NonLogin,
-    Validation(&'a AbsolutePathBuf),
-}
-
 async fn validate_snapshot(
     shell: &Shell,
     snapshot_path: &AbsolutePathBuf,
     cwd: &AbsolutePathBuf,
     policy: Option<&ShellEnvironmentPolicy>,
-    sandbox: Option<&ShellSnapshotSandbox>,
 ) -> Result<()> {
     let snapshot_path_display = snapshot_path.display();
     let script = format!("set -e; . \"{snapshot_path_display}\"");
@@ -310,49 +278,27 @@ async fn validate_snapshot(
         shell,
         &script,
         SNAPSHOT_TIMEOUT,
-        SnapshotShellMode::Validation(snapshot_path),
+        /*use_login_shell*/ false,
         cwd,
         policy,
-        sandbox,
     )
     .await
     .map(|_| ())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn run_script_with_timeout(
     shell: &Shell,
     script: &str,
     snapshot_timeout: Duration,
-    shell_mode: SnapshotShellMode<'_>,
+    use_login_shell: bool,
     cwd: &AbsolutePathBuf,
     policy: Option<&ShellEnvironmentPolicy>,
-    sandbox: Option<&ShellSnapshotSandbox>,
 ) -> Result<String> {
-    let args = shell.derive_exec_args(script, matches!(shell_mode, SnapshotShellMode::Login));
+    let args = shell.derive_exec_args(script, use_login_shell);
     let shell_name = shell.name();
     let prepared_env = policy
         .filter(|policy| policy.caller_environment.is_some())
         .map(|policy| codex_protocol::shell_environment::create_env(policy, None));
-    if let Some(sandbox) = sandbox {
-        let snapshot_read_path = match shell_mode {
-            SnapshotShellMode::Validation(path) => Some(path),
-            SnapshotShellMode::Login | SnapshotShellMode::NonLogin => None,
-        };
-        let mut env = prepared_env.unwrap_or_else(|| std::env::vars().collect());
-        remove_env_value(&mut env, CODEX_TOOL_CALL_ID_ENV_VAR);
-        return sandbox
-            .run(
-                args,
-                cwd,
-                env,
-                snapshot_timeout,
-                shell_name,
-                snapshot_read_path,
-            )
-            .await;
-    }
-
     // Handler is kept as guard to control the drop. The `mut` pattern is required because .args()
     // returns a ref of handler.
     let mut handler = Command::from(codex_utils_process::background_command(&args[0]));

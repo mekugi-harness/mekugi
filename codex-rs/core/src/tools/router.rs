@@ -24,7 +24,6 @@ use codex_tools::DiscoverableTool;
 use codex_tools::ResponsesApiNamespaceTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -70,16 +69,6 @@ impl ToolCall {
             ToolCallSource::Direct
         }
     }
-}
-
-pub(crate) fn tool_log_payload<'a>(
-    payload: &'a ToolPayload,
-    source: &ToolCallSource,
-) -> Cow<'a, str> {
-    if matches!(source, ToolCallSource::DirectPlaintextMessage) {
-        return Cow::Borrowed("[plaintext arguments]");
-    }
-    payload.log_payload()
 }
 
 /// One finalized tool plan: its advertised surfaces and matching executable runtimes.

@@ -694,7 +694,6 @@ async fn thread_id_generator_does_not_replace_resumed_thread_id() {
             config,
             rollout_path,
             Arc::clone(&resumed_manager.state.auth_manager),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -756,7 +755,6 @@ async fn child_session_inherits_resumed_parent_auth(host_child: bool) {
                 rollout_path: original.thread.rollout_path(),
             }),
             Arc::clone(&replacement),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -2743,7 +2741,6 @@ async fn resume_and_fork_do_not_restore_thread_environments_from_rollout() {
             config.clone(),
             rollout_path.clone(),
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -2924,7 +2921,6 @@ async fn resume_active_thread_from_rollout_returns_running_thread() {
             config,
             rollout_path,
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -2996,7 +2992,6 @@ async fn resume_stopped_thread_from_rollout_spawns_new_thread() {
             config,
             rollout_path,
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -3073,7 +3068,6 @@ async fn resume_stopped_thread_from_rollout_preserves_thread_source() {
             config,
             rollout_path,
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -3204,7 +3198,6 @@ async fn rollout_path_resume_and_fork_read_history_through_thread_store() {
                 rollout_path: Some(rollout_path.clone()),
             }),
             auth_manager.clone(),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -3221,7 +3214,6 @@ async fn rollout_path_resume_and_fork_read_history_through_thread_store() {
             config.clone(),
             rollout_path.clone(),
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await

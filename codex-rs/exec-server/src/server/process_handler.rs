@@ -3,7 +3,6 @@ use std::time::Duration;
 use crate::process_telemetry::ProcessTelemetry;
 use codex_exec_server_protocol::JSONRPCErrorError;
 
-use crate::ExecServerRuntimeOptions;
 use crate::local_process::LocalProcess;
 use crate::protocol::ExecParams;
 use crate::protocol::ExecResponse;
@@ -23,13 +22,9 @@ pub(crate) struct ProcessHandler {
 }
 
 impl ProcessHandler {
-    pub(crate) fn new(
-        notifications: RpcNotificationSender,
-        runtime_paths: ExecServerRuntimeOptions,
-        output_retention: Duration,
-    ) -> Self {
+    pub(crate) fn new(notifications: RpcNotificationSender, output_retention: Duration) -> Self {
         Self {
-            process: LocalProcess::new(notifications, runtime_paths, output_retention),
+            process: LocalProcess::new(notifications, output_retention),
         }
     }
 

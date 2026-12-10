@@ -218,7 +218,6 @@ impl ToolOrchestrator {
             permissions: initial_permissions,
             exec_server_permissions: escalated_profile.as_ref().unwrap_or(permission_profile),
             sandbox_cwd: &sandbox_policy_cwd,
-            workspace_roots,
             network_denial_cancellation_token: None,
         };
 
@@ -306,7 +305,6 @@ impl ToolOrchestrator {
                         .as_ref()
                         .unwrap_or(permission_profile),
                     sandbox_cwd: &sandbox_policy_cwd,
-                    workspace_roots,
                     network_denial_cancellation_token: None,
                 };
 

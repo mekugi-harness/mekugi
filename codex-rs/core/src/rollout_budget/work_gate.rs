@@ -33,14 +33,6 @@ impl RolloutWorkGate {
     }
 }
 
-pub(super) fn defer_compaction_start(
-    _policy: &ThreadBudgetPolicy,
-    _source: &SessionSource,
-    _phase: crate::responses_metadata::CompactionPhase,
-) -> bool {
-    false
-}
-
 pub(crate) struct WorkCheckpoint;
 
 impl WorkCheckpoint {

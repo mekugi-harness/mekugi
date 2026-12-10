@@ -114,7 +114,6 @@ async fn resumed_plugin_install_uses_the_threads_account(mode: RuntimeAuthMode) 
                     rollout_path: Some(rollout),
                 }),
                 replacement,
-                /*parent_trace*/ None,
                 ClientMcpExtensions::default(),
             )
             .await?;

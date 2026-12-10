@@ -215,27 +215,6 @@ fn deny_read_preserves_the_sandbox_for_explicit_escalation_and_blocks_policy_byp
     );
     assert!(!unsandboxed_execution_allowed(&file_system_policy));
     assert_eq!(
-        sandbox_permissions_preserving_denied_reads(
-            SandboxPermissions::RequireEscalated,
-            &file_system_policy,
-        ),
-        SandboxPermissions::UseDefault,
-    );
-    assert_eq!(
-        sandbox_permissions_preserving_denied_reads(
-            SandboxPermissions::WithAdditionalPermissions,
-            &file_system_policy,
-        ),
-        SandboxPermissions::WithAdditionalPermissions,
-    );
-    assert_eq!(
-        sandbox_permissions_preserving_denied_reads(
-            SandboxPermissions::RequireEscalated,
-            &FileSystemSandboxPolicy::default(),
-        ),
-        SandboxPermissions::RequireEscalated,
-    );
-    assert_eq!(
         sandbox_override_for_first_attempt(
             SandboxPermissions::WithAdditionalPermissions,
             &ExecApprovalRequirement::Skip {

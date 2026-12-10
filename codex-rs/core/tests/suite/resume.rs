@@ -113,7 +113,6 @@ async fn local_thread_history_mode_survives_restart(
                 rollout_path: initial.session_configured.rollout_path.clone(),
             }),
             initial.thread_manager.auth_manager(),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?;

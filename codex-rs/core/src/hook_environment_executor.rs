@@ -22,7 +22,6 @@ use futures::future::BoxFuture;
 
 use crate::environment_selection::TurnEnvironmentSnapshot;
 use crate::session::session::Session;
-use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
 use crate::tools::sandboxing::ToolError;
@@ -32,20 +31,13 @@ const MAX_HOOK_OUTPUT_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn with_environment_hooks(
     session: &Arc<Session>,
-    turn: &Arc<TurnContext>,
     environments: &TurnEnvironmentSnapshot,
 ) -> Hooks {
-    with_tool_environment_hooks(
-        session,
-        turn,
-        environments,
-        /*target_environments*/ &[],
-    )
+    with_tool_environment_hooks(session, environments, /*target_environments*/ &[])
 }
 
 pub(crate) fn with_tool_environment_hooks(
     session: &Arc<Session>,
-    turn: &Arc<TurnContext>,
     environments: &TurnEnvironmentSnapshot,
     target_environments: &[&str],
 ) -> Hooks {
@@ -53,8 +45,6 @@ pub(crate) fn with_tool_environment_hooks(
         environment_hook_sources(environments, target_environments),
         Arc::new(EnvironmentCommandExecutor {
             environments: environments.clone(),
-            session: Arc::clone(session),
-            turn: Arc::clone(turn),
         }),
     )
 }
@@ -80,8 +70,6 @@ pub(crate) fn environment_hook_sources(
 
 struct EnvironmentCommandExecutor {
     environments: TurnEnvironmentSnapshot,
-    session: Arc<Session>,
-    turn: Arc<TurnContext>,
 }
 
 impl EnvironmentCommandExecutor {

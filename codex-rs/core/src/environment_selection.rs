@@ -573,7 +573,6 @@ impl ThreadEnvironments {
                 cwd,
                 shell,
                 config.shell_environment_policy.clone(),
-                /*sandbox*/ None,
             )
             .boxed()
             .shared();

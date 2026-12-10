@@ -408,7 +408,6 @@ async fn assert_copied_fork_persists_inherited_history(history_mode: ThreadHisto
                 codex_core::test_support::auth_manager_from_auth(
                     codex_login::CodexAuth::from_api_key("dummy"),
                 ),
-                /*parent_trace*/ None,
                 ClientMcpExtensions::default(),
             )
             .await

@@ -132,7 +132,6 @@ async fn get_snapshot(shell_type: ShellType) -> Result<String> {
         &path.abs(),
         &dir.path().abs(),
         &ShellEnvironmentPolicy::default(),
-        /*sandbox*/ None,
     )
     .await?;
     let content = fs::read_to_string(&path).await?;
@@ -182,10 +181,9 @@ async fn snapshot_helper_exec_metadata_child() -> Result<()> {
         &shell,
         "printf '%s|%s' \"${CODEX_THREAD_ID-unset}\" \"${CODEX_TOOL_CALL_ID-unset}\"",
         SNAPSHOT_TIMEOUT,
-        SnapshotShellMode::NonLogin,
+        /*use_login_shell*/ false,
         &dir.path().abs(),
         None,
-        /*sandbox*/ None,
     )
     .await?;
     assert_eq!(helper_env, "helper-thread|unset");
@@ -202,14 +200,7 @@ async fn snapshot_helper_exec_metadata_child() -> Result<()> {
          test \"${CODEX_TOOL_CALL_ID-missing}\" = missing\n",
     )
     .await?;
-    validate_snapshot(
-        &shell,
-        &validation_path,
-        &dir.path().abs(),
-        None,
-        /*sandbox*/ None,
-    )
-    .await?;
+    validate_snapshot(&shell, &validation_path, &dir.path().abs(), None).await?;
     Ok(())
 }
 
@@ -251,7 +242,6 @@ async fn try_create_creates_and_deletes_snapshot_file() -> Result<()> {
         &ShellEnvironmentPolicy::default(),
         &shell,
         /*state_db*/ None,
-        /*sandbox*/ None,
     )
     .await
     .expect("snapshot should be created");
@@ -282,7 +272,6 @@ async fn try_create_uses_distinct_generation_paths() -> Result<()> {
         &ShellEnvironmentPolicy::default(),
         &shell,
         /*state_db*/ None,
-        /*sandbox*/ None,
     )
     .await
     .expect("initial snapshot should be created");
@@ -293,7 +282,6 @@ async fn try_create_uses_distinct_generation_paths() -> Result<()> {
         &ShellEnvironmentPolicy::default(),
         &shell,
         /*state_db*/ None,
-        /*sandbox*/ None,
     )
     .await
     .expect("refreshed snapshot should be created");
@@ -351,10 +339,9 @@ async fn snapshot_shell_does_not_inherit_stdin() -> Result<()> {
         &shell,
         &script,
         Duration::from_secs(2),
-        SnapshotShellMode::Login,
+        /*use_login_shell*/ true,
         &home,
         None,
-        /*sandbox*/ None,
     )
     .await
     .context("run snapshot command")?;
@@ -396,10 +383,9 @@ async fn timed_out_snapshot_shell_is_terminated() -> Result<()> {
         &shell,
         &script,
         Duration::from_secs(1),
-        SnapshotShellMode::Login,
+        /*use_login_shell*/ true,
         &dir.path().abs(),
         None,
-        /*sandbox*/ None,
     )
     .await
     .expect_err("snapshot shell should time out");
@@ -580,10 +566,9 @@ async fn snapshot_rejects_nul_script_before_execution() -> Result<()> {
         &shell,
         "printf ran > ran\0",
         Duration::from_secs(5),
-        SnapshotShellMode::NonLogin,
+        /*use_login_shell*/ false,
         &root.path().abs(),
         None,
-        /*sandbox*/ None,
     )
     .await
     .expect_err("invalid snapshot script must fail to spawn");

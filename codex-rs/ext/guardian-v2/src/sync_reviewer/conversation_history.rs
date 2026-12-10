@@ -1,7 +1,6 @@
 //! Exposes a narrow history capability backed by the parent's live MCP runtime.
 //! Guardian owns tool exposure and output limits, never a second Apps connection.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::Weak;
 
@@ -29,19 +28,9 @@ impl TurnLifecycleContributor for ConversationHistoryTools {
     fn on_turn_start<'a>(&'a self, input: TurnStartInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
             let tools = match self.parent.upgrade() {
-                Some(parent) => {
-                    let max_output_tokens = parent
-                        .config()
-                        .await
-                        .guardian_conversation_history_max_output_tokens
-                        .map_or(/*default*/ 4_000, NonZeroUsize::get);
-                    codex_core::guardian_review::conversation_history_tools(
-                        &parent,
-                        max_output_tokens,
-                    )
+                Some(parent) => codex_core::guardian_review::conversation_history_tools(&parent)
                     .await
-                    .unwrap_or_default()
-                }
+                    .unwrap_or_default(),
                 None => Vec::new(),
             };
             input.thread_store.insert(HistoryTools(tools));

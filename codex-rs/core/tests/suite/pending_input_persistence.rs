@@ -679,7 +679,6 @@ async fn local_preparation_is_durable_before_first_input_and_survives_restart(
                 rollout_path: Some(rollout_path),
             }),
             initial.thread_manager.auth_manager(),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?;

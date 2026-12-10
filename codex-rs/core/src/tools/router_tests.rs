@@ -40,7 +40,6 @@ use tokio_util::sync::CancellationToken;
 use super::ToolCall;
 use super::ToolCallSource;
 use super::ToolRouter;
-use super::tool_log_payload;
 
 struct ExtensionEchoContributor;
 
@@ -93,21 +92,6 @@ async fn build_tool_call_retains_native_evidence_only_for_reviewed_mav2_tools() 
             }
         }
     }
-}
-
-#[test]
-fn tool_log_payload_redacts_plaintext_multi_agent_messages() {
-    let payload = ToolPayload::Function {
-        arguments: json!({"target": "/root/worker", "message": "secret message"}).to_string(),
-    };
-    assert_eq!(
-        tool_log_payload(&payload, &ToolCallSource::DirectPlaintextMessage),
-        "[plaintext arguments]"
-    );
-    assert_eq!(
-        tool_log_payload(&payload, &ToolCallSource::Direct),
-        payload.log_payload()
-    );
 }
 
 impl codex_extension_api::ToolContributor for ExtensionEchoContributor {

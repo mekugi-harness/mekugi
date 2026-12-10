@@ -138,13 +138,9 @@ impl Session {
             let (item, additional_context) = item?;
             // The user must resubmit a prompt that still needs a submit hook.
             if matches!(item.as_ref(), TurnInput::UserInput { .. })
-                && with_environment_hooks(
-                    self,
-                    context,
-                    &context.initial_environments.refresh_readiness(),
-                )
-                .execution_mode_for_event(HookEventName::UserPromptSubmit)
-                .is_some()
+                && with_environment_hooks(self, &context.initial_environments.refresh_readiness())
+                    .execution_mode_for_event(HookEventName::UserPromptSubmit)
+                    .is_some()
             {
                 if let TurnInput::UserInput { metadata, .. } = item.as_ref()
                     && let Some(uuid) = metadata.realtime_handoff_id

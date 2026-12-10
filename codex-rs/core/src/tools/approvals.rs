@@ -3,7 +3,6 @@
 
 use crate::command_canonicalization::canonicalize_command_for_approval;
 use crate::exec_policy::prompt_is_rejected_by_policy;
-use crate::guardian::GuardianNetworkAccessTrigger;
 use crate::guardian::GuardianReviewContext;
 use crate::guardian::GuardianReviewOptions;
 use crate::guardian::decide_approval;
@@ -28,7 +27,6 @@ use codex_prompts::ResolvedModelMessages;
 use codex_protocol::approvals::ExecApprovalKind;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::approvals::NetworkApprovalContext;
-use codex_protocol::approvals::NetworkApprovalProtocol;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::error::CodexErr;
 use codex_protocol::mcp_approval_meta::McpApprovalCancellationReason;
@@ -38,13 +36,11 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::NetworkPolicyRuleAction;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::request_permissions::RequestPermissionProfile;
-use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::error;
-use tracing::warn;
 
 #[derive(Clone)]
 pub(crate) struct ApprovalContext {
@@ -124,22 +120,6 @@ pub(crate) enum ApprovalAction {
         #[serde(skip_serializing)]
         prompt_permissions: Option<(String, Arc<codex_file_system::FileSystemSandboxContext>)>,
     },
-    NetworkAccess {
-        id: String,
-        turn_id: String,
-        environment_id: String,
-        target: String,
-        host: String,
-        protocol: NetworkApprovalProtocol,
-        port: u16,
-        trigger: Option<GuardianNetworkAccessTrigger>,
-        #[serde(skip_serializing)]
-        hook_command: String,
-        #[serde(skip_serializing)]
-        hook_run_id: String,
-        command: Vec<String>,
-        cwd: AbsolutePathBuf,
-    },
     RequestPermissions {
         id: String,
         environment_id: String,
@@ -155,7 +135,6 @@ impl ApprovalAction {
             Self::ExecCommand { environment_id, .. }
             | Self::WriteStdin { environment_id, .. }
             | Self::McpToolCall { environment_id, .. }
-            | Self::NetworkAccess { environment_id, .. }
             | Self::RequestPermissions { environment_id, .. } => environment_id,
         }
     }
@@ -210,20 +189,6 @@ impl ApprovalAction {
                     .clone()
                     .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
             },
-            Self::NetworkAccess {
-                hook_command,
-                target,
-                cwd,
-                trigger,
-                ..
-            } => PermissionRequestPayload::bash(
-                hook_command.clone(),
-                Some(format!("network-access {target}")),
-                trigger.as_ref().map_or_else(
-                    || PathUri::from_abs_path(cwd),
-                    |trigger| trigger.cwd.clone(),
-                ),
-            ),
             Self::RequestPermissions {
                 reason,
                 permissions,
@@ -243,7 +208,6 @@ impl ApprovalAction {
             self,
             Self::ExecCommand { environment_id, .. }
                 | Self::WriteStdin { environment_id, .. }
-                | Self::NetworkAccess { environment_id, .. }
                 if environment_id != codex_exec_server::LOCAL_ENVIRONMENT_ID
         ) {
             payload.tool_cwd = None;
@@ -334,26 +298,6 @@ impl ApprovalAction {
                 tool_description,
                 annotations,
                 prompt_permissions,
-            },
-            Self::NetworkAccess {
-                id,
-                turn_id,
-                environment_id,
-                target,
-                host,
-                protocol,
-                port,
-                trigger,
-                ..
-            } => crate::guardian::GuardianApprovalRequest::NetworkAccess {
-                id,
-                turn_id,
-                environment_id,
-                target,
-                host,
-                protocol,
-                port,
-                trigger,
             },
             Self::RequestPermissions {
                 id,
@@ -506,11 +450,10 @@ impl Session {
             };
         }
         let is_mcp_tool_call = matches!(action, ApprovalAction::McpToolCall { .. });
-        let is_network_approval = matches!(action, ApprovalAction::NetworkAccess { .. });
-        let permission_request_run_id = match action {
-            ApprovalAction::NetworkAccess { hook_run_id, .. } => hook_run_id.clone(),
-            _ if ctx.retry_reason.is_some() => format!("{}:retry", ctx.call_id),
-            _ => ctx.call_id.clone(),
+        let permission_request_run_id = if ctx.retry_reason.is_some() {
+            format!("{}:retry", ctx.call_id)
+        } else {
+            ctx.call_id.clone()
         };
 
         // Hook denials always win. Managed checkpoints require a person even
@@ -563,32 +506,6 @@ impl Session {
                 cancellation_reason,
             };
         }
-        if is_network_approval {
-            match (&resolution.decision, resolution.source) {
-                (
-                    ReviewDecision::NetworkPolicyAmendment {
-                        network_policy_amendment,
-                    },
-                    _,
-                ) if network_policy_amendment.action == NetworkPolicyRuleAction::Deny => {
-                    return ApprovalResult {
-                        result: Ok(resolution.decision),
-                        source,
-                        cancellation_reason,
-                    };
-                }
-                (ReviewDecision::Abort, ApprovalResolutionSource::Guardian) => {
-                    return ApprovalResult {
-                        result: Err(ToolError::Rejected(
-                            "automatic approval review was cancelled".to_string(),
-                        )),
-                        source,
-                        cancellation_reason,
-                    };
-                }
-                _ => {}
-            }
-        }
         ApprovalResult {
             result: resolution.into_tool_result(ctx.review_context.turn().model_info()),
             source,
@@ -631,7 +548,6 @@ impl Session {
             context.approval_policy = *approval_policy;
             context.approvals_reviewer = *reviewer;
         }
-        let is_network_approval = matches!(&action, ApprovalAction::NetworkAccess { .. });
         let review_id = new_guardian_review_id();
         let action = crate::guardian::from_approval_action(action, &context);
 
@@ -661,28 +577,6 @@ impl Session {
                     "automatic approval review could not complete",
                 ))
             })
-        } else if is_network_approval {
-            let review_cancel = CancellationToken::new();
-            let review_cancel_guard = review_cancel.clone().drop_guard();
-            let review = tokio::spawn(decide_approval(
-                Arc::clone(self),
-                context,
-                review_id,
-                action,
-                reasons,
-                GuardianReviewOptions {
-                    external_cancel: Some(review_cancel),
-                    ..options
-                },
-            ));
-            let decision = review.await.unwrap_or_else(|err| {
-                warn!("network Guardian review task failed: {err}");
-                Some(ReviewDecision::denied(
-                    "automatic approval review could not complete",
-                ))
-            });
-            drop(review_cancel_guard.disarm());
-            decision
         } else {
             decide_approval(
                 Arc::clone(self),
@@ -835,34 +729,6 @@ impl Session {
                     action,
                 )
                 .await;
-            }
-            ApprovalAction::NetworkAccess {
-                environment_id,
-                command,
-                cwd,
-                trigger,
-                ..
-            } => {
-                self.request_command_approval(
-                    ctx.review_context.turn(),
-                    ExecApprovalKind::Command,
-                    ctx.review_context.model_context(),
-                    ctx.call_id.clone(),
-                    trigger.as_ref().map(|trigger| trigger.call_id.as_str()),
-                    /*approval_id*/ None,
-                    Some(environment_id.clone()),
-                    command.clone(),
-                    cwd.clone().into(),
-                    ctx.approval_reason.clone(),
-                    ctx.network_approval_context
-                        .clone()
-                        .map(|context| (context, NetworkApprovalTurn::Originating)),
-                    /*proposed_execpolicy_amendment*/ None,
-                    /*additional_permissions*/ None,
-                    /*available_decisions*/ None,
-                    /*plugin_attribution_override*/ None,
-                )
-                .await
             }
             ApprovalAction::RequestPermissions { .. } => {
                 unreachable!("permission requests are routed directly to Guardian")

@@ -678,7 +678,7 @@ pub(crate) async fn run_turn(
                         &sess,
                         Arc::clone(&step_context),
                         Arc::clone(&step_context),
-                        CompactionPhase::MidTurn,
+                        CompactionPhase::Mid,
                         &cancellation_token,
                     )
                     .await;
@@ -1429,7 +1429,7 @@ async fn run_pre_sampling_compact(
             sess,
             Arc::clone(&step_context),
             step_context,
-            CompactionPhase::PreTurn,
+            CompactionPhase::Pre,
             cancellation_token,
         )
         .await?;
@@ -1520,7 +1520,7 @@ async fn maybe_run_previous_model_inline_compact(
         sess,
         step_context,
         replacement_step_context,
-        CompactionPhase::PreTurn,
+        CompactionPhase::Pre,
         cancellation_token,
     )
     .await?;
@@ -1551,7 +1551,7 @@ async fn run_auto_compact(
     if !sess.inline_compaction_allowed(turn_context)? {
         return Ok(false);
     }
-    if matches!(phase, CompactionPhase::PreTurn)
+    if matches!(phase, CompactionPhase::Pre)
         && crate::guardian::is_basic_session_source(&turn_context.session_source)
         && !crate::guardian::should_compact_guardian_input(sess)?
     {

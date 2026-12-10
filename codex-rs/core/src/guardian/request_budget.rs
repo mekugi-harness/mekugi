@@ -31,8 +31,6 @@ pub(super) const INPUT_TOKEN_MARGIN: usize = 256;
 // check succeed. Also distinguishes local budget failures from backend errors.
 pub(crate) enum ExhaustedReviewBudget {
     Detected,
-    // A compaction service failure must not be mistaken for local exhaustion.
-    Compacting,
 }
 
 pub(super) fn estimate_request_tokens(request: &ResponsesApiRequest) -> usize {

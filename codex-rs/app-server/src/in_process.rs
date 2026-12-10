@@ -595,7 +595,6 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
             let processor = Arc::new(MessageProcessor::new(MessageProcessorArgs {
                 cloud_skill_provider: None,
                 outgoing: Arc::clone(&processor_outgoing),
-                arg0_paths: args.arg0_paths,
                 config: args.config,
                 startup_cwd,
                 config_manager,

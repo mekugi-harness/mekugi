@@ -27,11 +27,10 @@ use crate::session::session::Session;
 
 use super::mcp_tool_metadata;
 
-/// Exposes only history search/read. The caller owns exposure and the maximum output budget;
+/// Exposes only history search/read. The caller owns exposure;
 /// each invocation resolves the parent's live client, account, and app/tool policy again.
 pub async fn conversation_history_tools(
     parent: &Arc<CodexThread>,
-    max_output_tokens: usize,
 ) -> anyhow::Result<Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>>> {
     let binding = history_binding(&parent.session).await?;
     let mut tools = Vec::new();
@@ -55,7 +54,6 @@ pub async fn conversation_history_tools(
         tools.push(Arc::new(HistoryTool {
             parent: Arc::downgrade(&parent.session),
             function,
-            max_output_tokens,
         })
             as Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>);
     }
@@ -83,7 +81,6 @@ async fn history_binding(parent: &Arc<Session>) -> anyhow::Result<Arc<McpBinding
 struct HistoryTool {
     parent: Weak<Session>,
     function: ResponsesApiTool,
-    max_output_tokens: usize,
 }
 
 impl<'call> ToolExecutor<ToolCall<'call>> for HistoryTool {

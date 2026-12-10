@@ -1661,7 +1661,6 @@ async fn run_guardian_subagent_review(
                         rollout_path: None,
                     }),
                     test.thread_manager.auth_manager(),
-                    /*parent_trace*/ None,
                     ClientMcpExtensions::default(),
                 )
                 .await?

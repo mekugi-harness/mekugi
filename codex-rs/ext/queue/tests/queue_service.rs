@@ -773,7 +773,6 @@ async fn externally_changed_queues_dispatch_independently_and_retry_failed_wakes
             test.config.clone(),
             rollout_path,
             test.thread_manager.auth_manager(),
-            /*parent_trace*/ None,
             Default::default(),
         )
         .await?;

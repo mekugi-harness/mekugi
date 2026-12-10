@@ -808,7 +808,6 @@ async fn saved_daybreak_rejection_records_child_input(
             test.config.clone(),
             history,
             test.thread_manager.auth_manager(),
-            /*parent_trace*/ None,
             Default::default(),
         )
         .await?;

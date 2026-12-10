@@ -32,7 +32,6 @@ use crate::context::GuardianPolicy;
 use crate::context::ManagedDeveloperInstructions;
 use crate::context::ModelSwitchInstructions;
 use crate::context::MultiAgentRoleInstructions;
-use crate::context::NetworkRuleSaved;
 use crate::context::world_state::Placement;
 use crate::context::world_state::WorldState;
 use crate::context::world_state::WorldStateSnapshot;
@@ -129,7 +128,6 @@ use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelPreset;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
-use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::HasLegacyEvent;
 use codex_protocol::protocol::HistoryPosition;
 use codex_protocol::protocol::ItemCompletedEvent;
@@ -151,7 +149,6 @@ use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnStartedEvent;
-use codex_protocol::protocol::W3cTraceContext;
 use codex_protocol::protocol::WorldStateItem;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
@@ -525,7 +522,6 @@ pub(crate) struct SessionSpawnArgs {
     /// `Session::new` creates the root trace itself when rollout tracing is enabled.
     pub(crate) parent_rollout_thread_trace: ThreadTraceContext,
     pub(crate) user_shell_override: Option<shell::Shell>,
-    pub(crate) parent_trace: Option<W3cTraceContext>,
     pub(crate) environment_requests: Vec<TurnEnvironmentRequest>,
     pub(crate) thread_extension_init: ExtensionDataInit,
     pub(crate) turn_extension_init: ExtensionDataInit,
@@ -658,11 +654,7 @@ impl Session {
         let tree_shutdown = args.agent_control.runtime().shutdown.clone();
         Box::pin(async move {
             let thread_spawn_span = info_span!("thread_spawn", otel.name = "thread_spawn");
-            let spawn = Self::spawn_internal(SessionSpawnArgs {
-                parent_trace: None,
-                ..args
-            })
-            .instrument(thread_spawn_span);
+            let spawn = Self::spawn_internal(args).instrument(thread_spawn_span);
             tokio::select! {
                 biased;
                 _ = tree_shutdown.cancelled() => Err(CodexErr::TurnAborted),
@@ -720,7 +712,6 @@ impl Session {
             inherited_exec_policy,
             inherited_environments,
             parent_rollout_thread_trace,
-            parent_trace: _,
             environment_requests,
             mut thread_extension_init,
             turn_extension_init,
@@ -1146,17 +1137,16 @@ impl SessionIo {
         &self,
         op: impl Into<WithTurnExtensionData<Op>>,
     ) -> CodexResult<String> {
-        self.submit_with_trace(
-            op, /*trace*/ None, /*parent_turn_id*/ None, /*root_turn_id*/ None,
+        self.submit_with_metadata(
+            op, /*parent_turn_id*/ None, /*root_turn_id*/ None,
             /*residency_guard*/ None, /*message_delivery*/ None,
         )
         .await
     }
 
-    pub(crate) async fn submit_with_trace(
+    pub(crate) async fn submit_with_metadata(
         &self,
         op: impl Into<WithTurnExtensionData<Op>>,
-        trace: Option<W3cTraceContext>,
         parent_turn_id: Option<String>,
         root_turn_id: Option<String>,
         residency_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
@@ -1171,7 +1161,6 @@ impl SessionIo {
             id: id.clone(),
             op: op.into(),
             turn_extension_init,
-            trace,
             parent_turn_id,
             root_turn_id,
             residency_guard,
@@ -1190,16 +1179,11 @@ impl SessionIo {
         Ok(())
     }
 
-    pub(crate) async fn submit_turn_interrupt(
-        &self,
-        turn_id: String,
-        trace: Option<W3cTraceContext>,
-    ) -> CodexResult<()> {
+    pub(crate) async fn submit_turn_interrupt(&self, turn_id: String) -> CodexResult<()> {
         self.submit_with_id(Box::new(Submission {
             id: new_submission_id(),
             op: SubmissionOp::InterruptTurn { turn_id },
             turn_extension_init: None,
-            trace,
             parent_turn_id: None,
             root_turn_id: None,
             residency_guard: None,
@@ -1220,10 +1204,9 @@ impl SessionIo {
         let id = new_submission_id();
         let (reply_tx, reply_rx) = oneshot::channel();
         let WithTurnExtensionData {
-            mut request,
+            request,
             turn_extension_init,
         } = request.into();
-        let trace = request.trace.take();
         self.submit_with_id(Box::new(Submission {
             id,
             op: SubmissionOp::TurnInput {
@@ -1231,7 +1214,6 @@ impl SessionIo {
                 mode,
                 reply: reply_tx,
             },
-            trace,
             turn_extension_init,
             parent_turn_id: None,
             root_turn_id: None,
@@ -1245,13 +1227,11 @@ impl SessionIo {
     pub(crate) async fn submit_shell_if_idle(
         &self,
         command: String,
-        trace: Option<W3cTraceContext>,
     ) -> CodexResult<codex_protocol::turn_input::StartIfIdleSubmission> {
         let (reply, result) = oneshot::channel();
         self.submit_with_id(Box::new(Submission {
             id: new_submission_id(),
             op: SubmissionOp::ShellIfIdle { command, reply },
-            trace,
             turn_extension_init: None,
             parent_turn_id: None,
             root_turn_id: None,
@@ -1265,13 +1245,11 @@ impl SessionIo {
     pub(crate) async fn submit_compact(
         &self,
         admission: submission::CompactAdmission,
-        trace: Option<W3cTraceContext>,
     ) -> CodexResult<codex_protocol::turn_input::StartIfIdleSubmission> {
         let (reply, result) = oneshot::channel();
         self.submit_with_id(Box::new(Submission {
             id: new_submission_id(),
             op: SubmissionOp::Compact { admission, reply },
-            trace,
             turn_extension_init: None,
             parent_turn_id: None,
             root_turn_id: None,
@@ -1286,7 +1264,6 @@ impl SessionIo {
         &self,
         thread_settings: ThreadSettingsOverrides,
         start_options: TurnStartOptions,
-        trace: Option<W3cTraceContext>,
         turn_id: String,
         turn_extension_init: Option<ExtensionDataInit>,
     ) -> CodexResult<TurnInputSubmission> {
@@ -1299,7 +1276,6 @@ impl SessionIo {
                 reply: reply_tx,
             }
             .into(),
-            trace,
             turn_extension_init,
             parent_turn_id: None,
             root_turn_id: None,
@@ -1520,11 +1496,6 @@ impl Session {
         state.auto_compact_window_snapshot()
     }
 
-    pub(crate) async fn estimated_tokens_since_last_usage(&self) -> i64 {
-        let state = self.state.lock().await;
-        state.history.estimated_tokens_since_last_usage()
-    }
-
     pub(crate) async fn total_token_usage(&self) -> Option<TokenUsage> {
         let state = self.state.lock().await;
         state.token_info().map(|info| info.total_token_usage)
@@ -1600,12 +1571,6 @@ impl Session {
     ) -> HashSet<String> {
         let mut state = self.state.lock().await;
         state.merge_connector_selection(connector_ids)
-    }
-
-    // Returns the connector IDs currently selected for this session.
-    pub(crate) async fn get_connector_selection(&self) -> HashSet<String> {
-        let state = self.state.lock().await;
-        state.get_connector_selection()
     }
 
     // Clears connector IDs that were accumulated for explicit selection.
@@ -3139,25 +3104,6 @@ impl Session {
         ))
     }
 
-    pub(crate) async fn persist_network_policy_amendment(
-        &self,
-        _amendment: &NetworkPolicyAmendment,
-        _network_approval_context: &NetworkApprovalContext,
-    ) -> anyhow::Result<()> {
-        Ok(())
-    }
-
-    pub(crate) async fn record_network_policy_amendment_message(
-        &self,
-        sub_id: &str,
-        amendment: &NetworkPolicyAmendment,
-    ) {
-        let message: ResponseItem = ContextualUserFragment::into(NetworkRuleSaved::new(amendment));
-        let turn_context = self.turn_context_for_sub_id(sub_id).await;
-        self.inject_no_new_turn(vec![message], turn_context.as_deref())
-            .await;
-    }
-
     fn user_wait_timing_owner(
         &self,
         turn_context: &TurnContext,
@@ -3196,22 +3142,6 @@ impl Session {
                 .invalidate_critical_path(&[IncompleteReason::UnattributedUserWait]);
         }
         timing
-    }
-
-    /// Keep tool results paused and attribute a queued network prompt to its triggering call.
-    pub(crate) fn hold_queued_network_approval(
-        &self,
-        turn: &TurnContext,
-        call_id: Option<&str>,
-    ) -> (
-        crate::elicitation::ElicitationRegistration,
-        Option<codex_direct_tool_timing::ToolBlockingTimingGuard>,
-    ) {
-        let owner = self.user_wait_timing_owner(turn, call_id);
-        (
-            self.services.elicitations.register(),
-            self.start_user_wait_timing(turn, owner.as_deref()),
-        )
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
@@ -4606,7 +4536,6 @@ impl Session {
             sampled_through_sequence: None,
             serving_assessment: None,
             guardian_probe: None,
-            turn_cancellation: cancellation_token.clone(),
             preempt: turn_context
                 .config
                 .features
@@ -5395,6 +5324,7 @@ impl Session {
         )
     }
 
+    #[cfg(test)]
     pub(crate) async fn advance_auto_compact_window(&self) -> (u64, AutoCompactWindowIds) {
         let mut state = self.state.lock().await;
         state.advance_auto_compact_window()
@@ -5666,26 +5596,6 @@ impl Session {
                 TokenUsageContext::SpendingOnly,
             )
             .await;
-    }
-
-    pub(crate) async fn update_token_usage_info(
-        &self,
-        turn_context: &TurnContext,
-        usage: crate::client_common::SamplingUsage,
-        includes_reasoning: bool,
-    ) -> CodexResult<()> {
-        let result = self
-            .record_token_usage_info(
-                turn_context,
-                usage,
-                TokenUsageContext::Sampling {
-                    includes_reasoning,
-                    input_item_count: 0,
-                },
-            )
-            .await;
-        self.send_token_count_event(turn_context).await;
-        result
     }
 
     const OPENAI_TITLE_GENERATION_MODEL: &'static str = "gpt-6-luna";

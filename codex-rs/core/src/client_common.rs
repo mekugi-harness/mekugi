@@ -198,18 +198,6 @@ impl SamplingStream {
             event
         }
     }
-
-    pub(crate) async fn next_for_turn(
-        &mut self,
-        cancellation: &CancellationToken,
-    ) -> Option<SamplingEvent> {
-        let event = tokio::select! {
-            biased;
-            event = self.rx_event.recv() => event,
-            () = cancellation.cancelled() => return Some(Err(CodexErr::TurnAborted).into()),
-        };
-        Self::accept_for_turn(event, cancellation)
-    }
 }
 
 impl Stream for SamplingStream {

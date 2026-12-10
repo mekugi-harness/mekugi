@@ -265,17 +265,15 @@ impl TurnRequestProcessor {
 
     pub(crate) async fn thread_settings_update(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadSettingsUpdateParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_settings_update_inner(request_id, params)
+        self.thread_settings_update_inner(params)
             .await
             .map(|response| Some(response.into()))
     }
 
     pub(crate) async fn turn_settings_update(
         &self,
-        request_id: &ConnectionRequestId,
         params: TurnSettingsUpdateParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (_, thread) = self.load_thread(&params.thread_id).await?;
@@ -283,10 +281,8 @@ impl TurnRequestProcessor {
         let environments =
             resolve_turn_environment_requests(self.thread_manager.as_ref(), params.environments)?;
         let (reply, outcome) = oneshot::channel();
-        self.submit_core_op(
-            request_id,
-            &thread,
-            Op::TurnSettings {
+        thread
+            .submit(Op::TurnSettings {
                 turn_id: params.turn_id,
                 update: TurnSettingsUpdate {
                     request_country: None,
@@ -301,10 +297,9 @@ impl TurnRequestProcessor {
                     service_tier: params.service_tier,
                 },
                 reply,
-            },
-        )
-        .await
-        .map_err(|err| internal_error(format!("failed to submit turn settings: {err}")))?;
+            })
+            .await
+            .map_err(|err| internal_error(format!("failed to submit turn settings: {err}")))?;
         let outcome = outcome
             .await
             .map_err(|_| internal_error("turn settings operation ended before replying"))?;
@@ -402,7 +397,6 @@ impl TurnRequestProcessor {
 
     pub(crate) async fn review_start(
         &self,
-        request_id: &ConnectionRequestId,
         params: ReviewStartParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         let (_, thread) = self.load_thread(&params.thread_id).await?;
@@ -412,8 +406,8 @@ impl TurnRequestProcessor {
             .await
             .map_err(|error| config_load_error(&error))?;
         let (review_request, display_text) = Self::review_request_from_target(params.target)?;
-        let turn_id = self
-            .submit_core_op(request_id, thread.as_ref(), Op::Review { review_request })
+        let turn_id = thread
+            .submit(Op::Review { review_request })
             .await
             .map_err(|err| internal_error(format!("failed to start review: {err}")))?;
         Ok(Some(
@@ -493,17 +487,6 @@ impl TurnRequestProcessor {
         request_id: &ConnectionRequestId,
     ) -> Option<codex_protocol::protocol::W3cTraceContext> {
         self.outgoing.request_trace_context(request_id).await
-    }
-
-    async fn submit_core_op(
-        &self,
-        request_id: &ConnectionRequestId,
-        thread: &CodexThread,
-        op: Op,
-    ) -> CodexResult<String> {
-        thread
-            .submit_with_trace(op, self.request_trace_context(request_id).await)
-            .await
     }
 
     pub(super) fn input_too_large_error(actual_chars: usize) -> JSONRPCErrorError {
@@ -938,7 +921,6 @@ impl TurnRequestProcessor {
 
     async fn thread_settings_update_inner(
         &self,
-        request_id: &ConnectionRequestId,
         params: ThreadSettingsUpdateParams,
     ) -> Result<ThreadSettingsUpdateResponse, JSONRPCErrorError> {
         let (_, thread) = self.load_thread(&params.thread_id).await?;
@@ -976,16 +958,15 @@ impl TurnRequestProcessor {
 
         if thread_settings != codex_protocol::protocol::ThreadSettingsOverrides::default() {
             let (reply, outcome) = oneshot::channel();
-            self.submit_core_op(
-                request_id,
-                thread.as_ref(),
-                Op::ThreadSettings {
+            thread
+                .submit(Op::ThreadSettings {
                     thread_settings,
                     reply: Some(reply),
-                },
-            )
-            .await
-            .map_err(|err| internal_error(format!("failed to update thread settings: {err}")))?;
+                })
+                .await
+                .map_err(|err| {
+                    internal_error(format!("failed to update thread settings: {err}"))
+                })?;
             outcome
                 .await
                 .map_err(|_| internal_error("thread settings operation ended before replying"))?
@@ -1254,10 +1235,8 @@ impl TurnRequestProcessor {
             }
             None => None,
         };
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::RealtimeConversationStart(ConversationStartParams {
+        thread
+            .submit(Op::RealtimeConversationStart(ConversationStartParams {
                 client_managed_handoffs: params.client_managed_handoffs.unwrap_or(false),
                 delegation_ack_filler: params.delegation_ack_filler,
                 flush_transcript_tail_on_session_end: params
@@ -1304,10 +1283,11 @@ impl TurnRequestProcessor {
                 }),
                 version: params.version,
                 voice,
-            }),
-        )
-        .await
-        .map_err(|err| internal_error(format!("failed to start realtime conversation: {err}")))?;
+            }))
+            .await
+            .map_err(|err| {
+                internal_error(format!("failed to start realtime conversation: {err}"))
+            })?;
         Ok(Some(ThreadRealtimeStartResponse::default()))
     }
 
@@ -1322,19 +1302,16 @@ impl TurnRequestProcessor {
         else {
             return Ok(None);
         };
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::RealtimeConversationAudio(ConversationAudioParams {
+        thread
+            .submit(Op::RealtimeConversationAudio(ConversationAudioParams {
                 frame: params.audio.into(),
-            }),
-        )
-        .await
-        .map_err(|err| {
-            internal_error(format!(
-                "failed to append realtime conversation audio: {err}"
-            ))
-        })?;
+            }))
+            .await
+            .map_err(|err| {
+                internal_error(format!(
+                    "failed to append realtime conversation audio: {err}"
+                ))
+            })?;
         Ok(Some(ThreadRealtimeAppendAudioResponse::default()))
     }
 
@@ -1349,20 +1326,17 @@ impl TurnRequestProcessor {
         else {
             return Ok(None);
         };
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::RealtimeConversationText(ConversationTextParams {
+        thread
+            .submit(Op::RealtimeConversationText(ConversationTextParams {
                 text: params.text,
                 role: params.role,
-            }),
-        )
-        .await
-        .map_err(|err| {
-            internal_error(format!(
-                "failed to append realtime conversation text: {err}"
-            ))
-        })?;
+            }))
+            .await
+            .map_err(|err| {
+                internal_error(format!(
+                    "failed to append realtime conversation text: {err}"
+                ))
+            })?;
         Ok(Some(ThreadRealtimeAppendTextResponse::default()))
     }
 
@@ -1377,17 +1351,16 @@ impl TurnRequestProcessor {
         else {
             return Ok(None);
         };
-        self.submit_core_op(
-            request_id,
-            thread.as_ref(),
-            Op::RealtimeConversationSpeech(ConversationSpeechParams { text: params.text }),
-        )
-        .await
-        .map_err(|err| {
-            internal_error(format!(
-                "failed to append realtime conversation speech: {err}"
-            ))
-        })?;
+        thread
+            .submit(Op::RealtimeConversationSpeech(ConversationSpeechParams {
+                text: params.text,
+            }))
+            .await
+            .map_err(|err| {
+                internal_error(format!(
+                    "failed to append realtime conversation speech: {err}"
+                ))
+            })?;
         Ok(Some(ThreadRealtimeAppendSpeechResponse::default()))
     }
 
@@ -1402,7 +1375,8 @@ impl TurnRequestProcessor {
         else {
             return Ok(None);
         };
-        self.submit_core_op(request_id, thread.as_ref(), Op::RealtimeConversationClose)
+        thread
+            .submit(Op::RealtimeConversationClose)
             .await
             .map_err(|err| {
                 internal_error(format!("failed to stop realtime conversation: {err}"))
@@ -1447,7 +1421,8 @@ impl TurnRequestProcessor {
 
         // Startup interrupts have no target and are acknowledged on submission.
         if turn_id.is_empty() {
-            self.submit_core_op(request_id, thread.as_ref(), Op::Interrupt)
+            thread
+                .submit(Op::Interrupt)
                 .await
                 .map_err(|err| internal_error(format!("failed to interrupt startup: {err}")))?;
             return Ok(Some(TurnInterruptResponse {}));
@@ -1522,13 +1497,7 @@ impl TurnRequestProcessor {
             return Ok(None);
         };
 
-        match thread
-            .submit_turn_interrupt(
-                interrupt_target,
-                self.request_trace_context(request_id).await,
-            )
-            .await
-        {
+        match thread.submit_turn_interrupt(interrupt_target).await {
             Ok(_) => Ok(None),
             Err(err) => {
                 let mut state = thread_state.lock().await;

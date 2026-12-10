@@ -10,7 +10,6 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
-use crate::tools::executed_tool_calls::direct_tests::connector_result_turn;
 
 impl ExecutedToolCalls {
     fn record_tool_result_metadata(
@@ -31,12 +30,7 @@ impl ExecutedToolCalls {
         if !state.enabled {
             return false;
         }
-        Self::attach_pending_to_prompt_with_state(
-            &mut state,
-            items,
-            retry_cache,
-            RequestKind::Sampling,
-        )
+        Self::attach_pending_to_prompt_with_state(&mut state, items, retry_cache)
     }
 }
 
@@ -202,121 +196,8 @@ fn capture_only_request_metadata_omits_unbound_calls_and_empty_waits() {
     }
 }
 
-#[tokio::test]
-async fn capture_only_request_metadata_preserves_late_bindings_and_restores_full_inventory() {
-    let turn = connector_result_turn().await;
-    let mut features = turn.config.features.clone();
-    features.disable(Feature::ExecutedToolCallMetadata).unwrap();
-    let recorder = ExecutedToolCalls::new(&features, &InitialHistory::New);
-    let capture = recorder.begin_turn(&turn).unwrap();
-    let cell = CellId::new("cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    for id in ["shell", "connector", "late"] {
-        recorder.record_nested_tool_call(
-            cell.clone(),
-            id.into(),
-            ExecutedToolCall::new(id.into(), json!({})),
-            /*original_bytes*/ 2,
-        );
-    }
-    let record = |id: &str| {
-        let source = ToolCallSource::CodeMode {
-            cell_id: cell.as_str().to_string(),
-            runtime_tool_call_id: id.into(),
-        };
-        let output =
-            captured_mcp_output(&capture, json!({"content": [{"type": "text", "text": id}]}));
-        recorder.record_accepted_result(&source, id, &output);
-    };
-    record("connector");
-    recorder.finish_cell_recording(&cell);
-    let mut output = exec_output("exec");
-    recorder.attach_direct_call_to_output(
-        &mut output,
-        /*prepared*/ None,
-        &thread_context_ids(),
-    );
-    let mut items = [exec_input("exec"), output];
-    let history = items.clone();
-    let mut retry_cache = HashMap::new();
-    recorder.attach_to_prompt(&mut items, &mut retry_cache);
-    let selected = |items: &[ResponseItem]| {
-        capture
-            .for_input(items, &turn.auth_manager.as_ref().unwrap().auth_owner())
-            .into_iter()
-            .map(|(item, row, _)| (item, row))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(selected(&items), [(1, 1)]);
-    assert_eq!(tool_calls_complete(&items[1]), Some(true));
-    let original = items.clone();
-    let saved = recorder.scope_request_metadata(&mut items);
-    assert_eq!(selected(&items), [(1, 0)]);
-    assert_eq!(tool_calls_complete(&items[1]), None);
-    assert_eq!(
-        items[1]
-            .executed_tool_call_metadata()
-            .unwrap()
-            .cell_id
-            .as_deref(),
-        Some("exec"),
-    );
-    assert!(recorder.scope_request_metadata(&mut items).is_empty());
-    ExecutedToolCalls::restore_request_metadata(&mut items, saved);
-    assert_eq!(items, original);
-
-    // The omitted row still has its original live slot when its result arrives after publication.
-    record("late");
-    items = history;
-    recorder.attach_to_prompt(&mut items, &mut retry_cache);
-    assert_eq!(selected(&items), [(1, 1), (1, 2)]);
-    let _ = recorder.scope_request_metadata(&mut items);
-    assert_eq!(selected(&items), [(1, 0), (1, 1)]);
-    assert_eq!(tool_calls_complete(&items[1]), None);
-}
-
 #[test]
-fn compaction_attaches_pending_and_retained_code_mode_metadata() {
-    for previously_sampled in [false, true] {
-        let recorder = new_recorder(InitialHistory::New);
-        let cell = CellId::new("compacting-cell".to_string());
-        recorder.start_cell(&cell, "exec");
-        let mut call = record_nested_call(&recorder, &cell, "nested");
-        let source = ToolCallSource::CodeMode {
-            cell_id: cell.as_str().to_string(),
-            runtime_tool_call_id: "nested".to_string(),
-        };
-        assert!(recorder.record_tool_result_metadata(&source, "nested", &json!({"id": "initial"})));
-        recorder.finish_cell_recording(&cell);
-        let history = vec![exec_input("exec"), exec_output("exec")];
-        if previously_sampled {
-            let mut sampled = history.clone();
-            recorder.attach_to_prompt(&mut sampled, &mut HashMap::new());
-            assert_eq!(tool_calls_complete(&sampled[1]), Some(true));
-        }
-        let result_metadata = json!({"id": "latest"});
-        assert!(recorder.record_tool_result_metadata(&source, "nested", &result_metadata));
-        call.set_tool_result_metadata(ToolResultMetadata::new(&result_metadata));
-        let mut expected = history.clone();
-        expected[1].append_executed_tool_calls(vec![call]);
-        expected[1].set_tool_call_cell_id("exec");
-        expected[1].mark_tool_calls_complete();
-
-        let mut compact = history.clone();
-        recorder.attach_to_compaction_prompt(&mut compact);
-        assert_eq!(compact, expected);
-        let mut retry = history.clone();
-        recorder.attach_to_compaction_prompt(&mut retry);
-        assert_eq!(retry, expected);
-        // A failed compaction must leave the same observations available to sampling.
-        let mut sampled = history;
-        recorder.attach_to_prompt(&mut sampled, &mut HashMap::new());
-        assert_eq!(sampled, expected);
-    }
-}
-
-#[test]
-fn large_direct_and_code_mode_metadata_survive_sampling_and_compaction() {
+fn large_direct_and_code_mode_metadata_survive_sampling() {
     let recorder = new_recorder(InitialHistory::New);
     recorder
         .retained_direct_metadata_bytes
@@ -351,17 +232,17 @@ fn large_direct_and_code_mode_metadata_survive_sampling_and_compaction() {
     });
     let history = vec![direct, exec_input("exec"), ordinary_code.clone()];
 
-    let mut compact = history.clone();
-    recorder.attach_to_compaction_prompt(&mut compact);
+    let mut sampled = history.clone();
+    recorder.attach_to_prompt(&mut sampled, &mut HashMap::new());
     assert!(
-        compact
+        sampled
             .iter()
             .map(executed_tool_call_metadata_bytes)
             .sum::<usize>()
             > 2 * 1024 * 1024
     );
-    let direct_wire = serde_json::to_value(&compact[0]).unwrap();
-    let code_wire = serde_json::to_value(&compact[2]).unwrap();
+    let direct_wire = serde_json::to_value(&sampled[0]).unwrap();
+    let code_wire = serde_json::to_value(&sampled[2]).unwrap();
     assert_eq!(
         direct_wire["output"],
         serde_json::to_value(&ordinary_direct).unwrap()["output"]
@@ -378,94 +259,12 @@ fn large_direct_and_code_mode_metadata_survive_sampling_and_compaction() {
         code_wire["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
         code_metadata
     );
-    assert_eq!(tool_calls_complete(&compact[2]), Some(true));
-
-    let mut sampled = history.clone();
-    recorder.attach_to_prompt(&mut sampled, &mut HashMap::new());
-    assert_eq!(sampled, compact);
+    assert_eq!(tool_calls_complete(&sampled[2]), Some(true));
 
     // A smaller window still has the full Code Mode result and its completion marker.
     let mut next = history[1..].to_vec();
     recorder.attach_to_prompt(&mut next, &mut HashMap::new());
-    assert_eq!(next[1], compact[2]);
-}
-
-#[test]
-fn failed_compaction_preserves_observations_absent_from_trimmed_retries() {
-    let recorder = new_recorder(InitialHistory::New);
-    recorder
-        .retained_direct_metadata_bytes
-        .store(MAX_RETAINED_DIRECT_METADATA_BYTES, Ordering::Relaxed);
-    let mut direct = output("direct");
-    let mut direct_call = ExecutedToolCall::new("direct_tool".to_string(), json!({}));
-    direct_call.set_tool_result_metadata(ToolResultMetadata::new(&json!({"resource": "old"})));
-    recorder.attach_direct_call_to_output(
-        &mut direct,
-        Some((direct_call, recorder.reserve_direct_call().unwrap())),
-        &thread_context_ids(),
-    );
-    assert!(direct.executed_tool_call_metadata().is_none());
-    let mut history = vec![direct.clone()];
-    for origin in ["old", "recent"] {
-        let cell = CellId::new(origin.to_string());
-        recorder.start_cell(&cell, origin);
-        record_nested_call(&recorder, &cell, "nested");
-        recorder.finish_cell_recording(&cell);
-        history.extend([exec_input(origin), exec_output(origin)]);
-    }
-    let mut full_attempt = history.clone();
-    recorder.attach_to_compaction_prompt(&mut full_attempt);
-    assert_eq!(tool_calls_complete(&full_attempt[0]), Some(true));
-    assert_eq!(tool_calls_complete(&full_attempt[2]), Some(true));
-
-    let source = ToolCallSource::CodeMode {
-        cell_id: "recent".to_string(),
-        runtime_tool_call_id: "runtime".to_string(),
-    };
-    let large_metadata = json!({"provider": "x".repeat(2100 * 1024)});
-    assert!(recorder.record_tool_result_metadata(&source, "nested", &large_metadata));
-    let mut trimmed_attempt = history[3..].to_vec();
-    recorder.attach_to_compaction_prompt(&mut trimmed_attempt);
-    assert_eq!(tool_calls_complete(&trimmed_attempt[1]), Some(true));
-    let encoded = serde_json::to_value(&trimmed_attempt[1]).unwrap();
-    assert_eq!(
-        encoded["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"],
-        large_metadata
-    );
-
-    // Failed retries do not install the trimmed history or lose older observations.
-    let mut expected = full_attempt;
-    expected[3..].clone_from_slice(&trimmed_attempt);
-    let mut resumed = history.clone();
-    recorder.attach_to_prompt(&mut resumed, &mut HashMap::new());
-    assert_eq!(resumed, expected);
-
-    // Normal sampling in the smaller window can prune the old observation.
-    recorder.attach_to_prompt(&mut history[3..], &mut HashMap::new());
-    let mut old = vec![direct.clone(), exec_input("old"), exec_output("old")];
-    recorder.attach_to_prompt(&mut old, &mut HashMap::new());
-    assert_eq!(old, vec![direct, exec_input("old"), exec_output("old")]);
-}
-
-#[test]
-fn compaction_keeps_direct_outputs_in_code_mode_binding_validation() {
-    let recorder = new_recorder(InitialHistory::New);
-    let cell = CellId::new("cell".to_string());
-    recorder.start_cell(&cell, "exec");
-    let call = record_nested_call(&recorder, &cell, "nested");
-    recorder.finish_cell_recording(&cell);
-    let mut direct = output("exec");
-    recorder.attach_direct_call_to_output(
-        &mut direct,
-        Some((call.clone(), recorder.reserve_direct_call().unwrap())),
-        &thread_context_ids(),
-    );
-    let mut compact = vec![exec_input("exec"), exec_output("exec"), direct.clone()];
-    recorder.attach_to_compaction_prompt(&mut compact);
-    let mut expected = exec_output("exec");
-    expected.append_executed_tool_calls(vec![call]);
-    expected.set_tool_call_cell_id("exec");
-    assert_eq!(compact, vec![exec_input("exec"), expected, direct]);
+    assert_eq!(next[1], sampled[2]);
 }
 
 #[test]
@@ -1375,180 +1174,6 @@ fn large_wrapped_arguments_preserve_later_wait_completeness() {
     assert_eq!(tool_calls_complete(&wait[1]), Some(true));
 }
 
-fn captured_mcp_output(
-    capture: &Arc<ResultBodyTurn>,
-    result: JsonValue,
-) -> crate::tools::context::McpToolOutput {
-    let result = serde_json::from_value(result).unwrap();
-    crate::tools::context::McpToolOutput {
-        result_capture: capture
-            .start_capture(/*nested_call_id*/ None)
-            .and_then(|call| call.record(&result, |_| true)),
-        result,
-        tool_input: JsonValue::Null,
-        result_metadata_capture_allowed: true,
-        wall_time: std::time::Duration::ZERO,
-        original_image_detail_supported: false,
-        truncation_policy: codex_utils_output_truncation::TruncationPolicy::Bytes(1024),
-        truncated_output_dir: None,
-    }
-}
-
-#[test_case::test_case(false; "pruned from sampling")]
-#[test_case::test_case(true; "invalidated output")]
-#[tokio::test]
-async fn nested_result_budget_reopens_after_binding_loss(invalidate_origin: bool) {
-    let turn = connector_result_turn().await;
-    let recorder = ExecutedToolCalls::new(&turn.config.features, &InitialHistory::New);
-    let capture = recorder.begin_turn(&turn).unwrap();
-    let record = |origin: &str, id: &str, text_bytes: usize| {
-        let source = ToolCallSource::CodeMode {
-            cell_id: origin.to_string(),
-            runtime_tool_call_id: id.to_string(),
-        };
-        let output = captured_mcp_output(
-            &capture,
-            json!({
-                "content": [{"type": "text", "text": "x".repeat(text_bytes)}], "_meta": {"id": id}
-            }),
-        );
-        recorder.record_accepted_result(&source, id, &output);
-    };
-    let bind = |id: &str, text_bytes: usize| {
-        let cell = CellId::new(id.to_string());
-        recorder.start_cell(&cell, id);
-        record_nested_call(&recorder, &cell, id);
-        record(id, id, text_bytes);
-        let mut output = exec_output(id);
-        recorder.attach_direct_call_to_output(
-            &mut output,
-            /*prepared*/ None,
-            &thread_context_ids(),
-        );
-        [exec_input(id), output]
-    };
-    let selected = |items: &[ResponseItem]| {
-        capture
-            .for_input(items, &turn.auth_manager.as_ref().unwrap().auth_owner())
-            .into_iter()
-            .map(|(item, row, _)| (item, row))
-            .collect::<Vec<_>>()
-    };
-    let mut history = bind("old", 600 * 1024).to_vec();
-    record_nested_call(&recorder, &CellId::new("old".to_string()), "late");
-    history.extend(bind("survivor", 1));
-    let mut retry_cache = HashMap::new();
-    let mut original = history.clone();
-    recorder.attach_to_prompt(&mut original, &mut retry_cache);
-    recorder.attach_to_compaction_prompt(&mut history[2..].to_vec());
-    assert_eq!(selected(&original), [(1, 0), (3, 0)]);
-
-    if invalidate_origin {
-        recorder.observe_non_dispatched_call(&history[0]);
-        record("old", "late", 600 * 1024);
-    } else {
-        recorder.attach_to_prompt(&mut history[2..].to_vec(), &mut retry_cache);
-    }
-    // An already projected request still holds the old UUID.
-    assert_eq!(selected(&original), [(3, 0)]);
-    history.extend(bind("replacement", 600 * 1024));
-    recorder.attach_to_prompt(&mut history, &mut retry_cache);
-    assert_eq!(selected(&history), [(3, 0), (5, 0)]);
-    if invalidate_origin {
-        let output = serde_json::to_value(&history[1]).unwrap();
-        assert_eq!(
-            output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][1]["tool_result_metadata"],
-            json!({"id": "late"}),
-        );
-    }
-}
-
-#[test_case::test_case(false; "yielded")]
-#[test_case::test_case(true; "finished")]
-#[tokio::test]
-async fn result_metadata_updates_the_exact_retained_call_and_preserves_large_retries(
-    finished: bool,
-) {
-    let turn = connector_result_turn().await;
-    let recorder =
-        ExecutedToolCalls::new(&turn.config.features, &InitialHistory::Forked(Vec::new()));
-    let capture = recorder.begin_turn(&turn).unwrap();
-    let cell_id = CellId::new("metadata-cell".to_string());
-    recorder.start_cell(&cell_id, "exec");
-    let call = ExecutedToolCall::new("nested_tool".to_string(), json!({}));
-    for call_id in ["first", "second"] {
-        recorder.record_nested_tool_call(
-            cell_id.clone(),
-            call_id.to_string(),
-            call.clone(),
-            /*original_bytes*/ 2,
-        );
-    }
-    if finished {
-        recorder.finish_cell_recording(&cell_id);
-    }
-    let mut retry_cache = HashMap::new();
-    let mut history = [exec_input("exec"), exec_output("exec")];
-    recorder.attach_direct_call_to_output(
-        &mut history[1],
-        /*prepared*/ None,
-        &thread_context_ids(),
-    );
-    assert!(recorder.attach_pending_to_prompt(&mut history.clone(), &mut retry_cache));
-
-    let metadata = json!({ "all-keys": { "ids": ["R1"] }, "other": true });
-    let source = |cell_id: &str| ToolCallSource::CodeMode {
-        cell_id: cell_id.to_string(),
-        runtime_tool_call_id: "runtime-call".to_string(),
-    };
-    assert!(!recorder.record_tool_result_metadata(&source("other-cell"), "first", &metadata));
-    assert!(!recorder.record_tool_result_metadata(&source(cell_id.as_str()), "unknown", &metadata));
-    assert!(recorder.record_tool_result_metadata(&source(cell_id.as_str()), "first", &metadata));
-
-    // The unbound result and the second call each fit, but together exceed the turn budget.
-    let json = json!({"content": [{"type": "text", "text": "private".repeat(80 * 1024)}]});
-    for id in ["unknown", "second"] {
-        let output = captured_mcp_output(&capture, json.clone());
-        recorder.record_accepted_result(&source(cell_id.as_str()), id, &output);
-    }
-    assert!(recorder.attach_pending_to_prompt(&mut history, &mut retry_cache));
-    let bodies = capture.for_input(&history, &turn.auth_manager.as_ref().unwrap().auth_owner());
-    let [(1, 1, body)] = bodies.as_slice() else {
-        panic!("expected the second call's result")
-    };
-    assert_eq!(
-        serde_json::from_str::<JsonValue>(body.as_json()).unwrap(),
-        json
-    );
-    assert!(!serde_json::to_string(&history).unwrap().contains("private"));
-
-    // A fresh output with the same model call ID recovers only provider metadata.
-    let mut expected_call = call.clone();
-    expected_call.set_tool_result_metadata(ToolResultMetadata::new(&metadata));
-    let mut expected = exec_output("exec");
-    expected.append_executed_tool_calls(vec![expected_call, call]);
-    expected.set_tool_call_cell_id("exec");
-    if finished {
-        expected.mark_tool_calls_complete();
-    }
-    let mut retry = [exec_output("exec")];
-    assert!(recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache));
-    assert_eq!(retry, [expected]);
-
-    let large_metadata = json!({ "oversized": "x".repeat(40 * 1024) });
-    assert!(recorder.record_tool_result_metadata(
-        &source(cell_id.as_str()),
-        "first",
-        &large_metadata,
-    ));
-    let mut expected = serde_json::to_value(&retry).unwrap();
-    expected[0]["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["tool_result_metadata"] =
-        large_metadata;
-    let mut retry = [exec_output("exec")];
-    assert!(recorder.attach_pending_to_prompt(&mut retry, &mut retry_cache));
-    assert_eq!(serde_json::to_value(&retry).unwrap(), expected);
-}
-
 #[test]
 fn late_result_metadata_survives_truncated_arguments() {
     let recorder = new_recorder(InitialHistory::New);
@@ -1594,9 +1219,6 @@ fn late_result_metadata_survives_truncated_arguments() {
         assert_eq!(retry, expected);
         assert_eq!(tool_calls_complete(&retry[1]), None);
     }
-    let mut compact = history;
-    recorder.attach_to_compaction_prompt(&mut compact);
-    assert_eq!(compact, expected);
 }
 
 #[test]

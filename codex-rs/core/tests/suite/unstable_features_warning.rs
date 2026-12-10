@@ -50,7 +50,6 @@ async fn emits_warning_when_unstable_features_enabled_via_config() {
             config.clone(),
             InitialHistory::New,
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await
@@ -100,7 +99,6 @@ async fn suppresses_warning_when_configured() {
             config.clone(),
             InitialHistory::New,
             auth_manager,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await

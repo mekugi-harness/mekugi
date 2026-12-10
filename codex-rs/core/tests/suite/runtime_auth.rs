@@ -504,7 +504,6 @@ async fn exercise_harness(server_uri: String) -> Result<()> {
             disabled,
             history.clone(),
             Arc::clone(&replacement),
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?;
@@ -531,7 +530,6 @@ async fn exercise_harness(server_uri: String) -> Result<()> {
             resumed_config.clone(),
             history,
             replacement,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?;
@@ -980,7 +978,6 @@ async fn exercise_mcp_uploads() -> Result<()> {
                 rollout_path: Some(rollout),
             }),
             auth,
-            /*parent_trace*/ None,
             ClientMcpExtensions::default(),
         )
         .await?;

@@ -19,7 +19,6 @@ use crate::hook_mcp_executor::CoreHookMcpExecutor;
 use crate::mcp_tool_call::McpToolApprovalContext;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
-use crate::responses_metadata::CompactionTurnMetadata;
 use crate::runtime_auth::RuntimeAuthSlot;
 use crate::shell_snapshot::ShellSnapshot;
 use crate::state::ActiveTurn;
@@ -699,42 +698,6 @@ impl Session {
         };
         self.with_window_and_fork_metadata(
             &step_context.turn,
-            responses_metadata,
-            window_number,
-            context_window_id,
-        )
-    }
-
-    // TODO(CDXENT-454): Build the compaction request and metadata from the captured execution.
-    // Remote compaction currently attaches only finalized tool inventory because the rest of the
-    // request remains turn-backed; local compaction does not have a finalized request inventory.
-    pub(crate) async fn compaction_responses_metadata(
-        &self,
-        step_context: &StepContext,
-        compaction_metadata: CompactionTurnMetadata,
-    ) -> CodexResponsesMetadata {
-        self.compaction_responses_metadata_for_window(
-            step_context,
-            compaction_metadata,
-            self.current_window().await,
-        )
-    }
-
-    pub(crate) fn compaction_responses_metadata_for_window(
-        &self,
-        step_context: &StepContext,
-        compaction_metadata: CompactionTurnMetadata,
-        (window_id, window_number, context_window_id): (String, u64, ContextWindowId),
-    ) -> CodexResponsesMetadata {
-        let turn_context = &step_context.turn;
-        let mut responses_metadata = turn_context.turn_metadata_state.to_responses_metadata(
-            self.installation_id.clone(),
-            window_id,
-            CodexResponsesRequestKind::Compaction(compaction_metadata),
-        );
-        responses_metadata.request_country = step_context.settings.request_country().clone();
-        self.with_window_and_fork_metadata(
-            turn_context,
             responses_metadata,
             window_number,
             context_window_id,

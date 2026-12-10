@@ -75,7 +75,6 @@ use codex_app_server_protocol::ThreadSampleParams;
 use codex_app_server_protocol::ThreadSearchCancelResponse;
 use codex_app_server_protocol::ThreadSearchParams;
 use codex_app_server_protocol::experimental_required_message;
-use codex_arg0::Arg0DispatchPaths;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_core::ThreadManager;
 use codex_core::ThreadStoreBuilder;
@@ -249,7 +248,6 @@ impl ConnectionSessionState {
 pub(crate) struct MessageProcessorArgs {
     pub(crate) cloud_skill_provider: Option<Arc<dyn codex_skills_extension::SkillProvider>>,
     pub(crate) outgoing: Arc<OutgoingMessageSender>,
-    pub(crate) arg0_paths: Arg0DispatchPaths,
     pub(crate) config: Arc<Config>,
     /// Original project context, retained even when startup falls back to defaults.
     pub(crate) startup_cwd: Option<std::path::PathBuf>,
@@ -291,7 +289,6 @@ impl MessageProcessor {
             code_mode_session_provider,
             remote_control_handle,
             plugin_startup_tasks,
-            ..
         } = args;
         // Startup credential reads must not open a browser before initialize selects the policy.
         let gateway_login_control =
@@ -1474,9 +1471,7 @@ impl MessageProcessor {
                 self.thread_processor.thread_section_delete(params).await
             }
             ClientRequest::ThreadSettingsUpdate { params, .. } => {
-                self.turn_processor
-                    .thread_settings_update(&request_id, params)
-                    .await
+                self.turn_processor.thread_settings_update(params).await
             }
             ClientRequest::ThreadAwayMode { params, .. } => {
                 self.turn_processor.thread_away_mode(params).await
@@ -1521,9 +1516,7 @@ impl MessageProcessor {
                 self.thread_processor.feature_use_read(params)
             }
             ClientRequest::ThreadCompactCancel { params, .. } => {
-                self.thread_processor
-                    .thread_compact_cancel(&request_id, params)
-                    .await
+                self.thread_processor.thread_compact_cancel(params).await
             }
             ClientRequest::ThreadCompactStart { params, .. } => {
                 use codex_app_server_protocol::ThreadCompactMode;
@@ -1547,14 +1540,12 @@ impl MessageProcessor {
                         codex_app_server_protocol::ThreadCompactStartResponse {}.into(),
                     ))
                 } else {
-                    self.thread_processor
-                        .thread_compact_start(&request_id, params)
-                        .await
+                    self.thread_processor.thread_compact_start(params).await
                 }
             }
             ClientRequest::ThreadBackgroundTerminalsClean { params, .. } => {
                 self.thread_processor
-                    .thread_background_terminals_clean(&request_id, params)
+                    .thread_background_terminals_clean(params)
                     .await
             }
             ClientRequest::ThreadBackgroundTerminalsList { params, .. } => {
@@ -1722,13 +1713,11 @@ impl MessageProcessor {
                 self.thread_processor.thread_items_read(params).await
             }
             ClientRequest::ThreadShellCommand { params, .. } => {
-                self.thread_processor
-                    .thread_shell_command(&request_id, params)
-                    .await
+                self.thread_processor.thread_shell_command(params).await
             }
             ClientRequest::ThreadApproveGuardianDeniedAction { params, .. } => {
                 self.thread_processor
-                    .thread_approve_guardian_denied_action(&request_id, params)
+                    .thread_approve_guardian_denied_action(params)
                     .await
             }
             ClientRequest::GetConversationSummary { params, .. } => {
@@ -1863,9 +1852,7 @@ impl MessageProcessor {
                 self.turn_processor.turn_steer(&request_id, params).await
             }
             ClientRequest::TurnSettingsUpdate { params, .. } => {
-                self.turn_processor
-                    .turn_settings_update(&request_id, params)
-                    .await
+                self.turn_processor.turn_settings_update(params).await
             }
             ClientRequest::TurnInterrupt { params, .. } => {
                 self.turn_processor
@@ -1909,7 +1896,7 @@ impl MessageProcessor {
             }
             ClientRequest::ReviewStart { params, .. } => {
                 // Keep review setup from inflating the shared request dispatcher's stack frame.
-                Box::pin(self.turn_processor.review_start(&request_id, params)).await
+                Box::pin(self.turn_processor.review_start(params)).await
             }
             ClientRequest::McpServerOauthLogin { params, .. } => {
                 // Keep MCP discovery's large future from inflating every request.

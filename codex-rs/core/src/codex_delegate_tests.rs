@@ -158,12 +158,6 @@ async fn forward_ops_preserves_submission_trace_context() {
         id: "sub-1".to_string(),
         op: Op::Interrupt.into(),
         turn_extension_init: None,
-        trace: Some(codex_protocol::protocol::W3cTraceContext {
-            traceparent: Some(
-                "00-1234567890abcdef1234567890abcdef-1234567890abcdef-01".to_string(),
-            ),
-            tracestate: Some("vendor=state".to_string()),
-        }),
         parent_turn_id: Some("parent-turn".to_string()),
         root_turn_id: Some("root-turn".to_string()),
         residency_guard: None,
@@ -178,15 +172,6 @@ async fn forward_ops_preserves_submission_trace_context() {
         .expect("forwarded submission missing");
     assert_eq!("sub-1", forwarded.id);
     assert!(matches!(forwarded.op.as_protocol(), Some(Op::Interrupt)));
-    assert_eq!(
-        forwarded.trace,
-        Some(codex_protocol::protocol::W3cTraceContext {
-            traceparent: Some(
-                "00-1234567890abcdef1234567890abcdef-1234567890abcdef-01".to_string(),
-            ),
-            tracestate: Some("vendor=state".to_string()),
-        })
-    );
     assert_eq!(Some("parent-turn".to_string()), forwarded.parent_turn_id);
 
     timeout(Duration::from_secs(1), forward)

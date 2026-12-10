@@ -919,7 +919,6 @@ impl TestCodexBuilder {
                     config.clone(),
                     path,
                     auth_manager,
-                    /*parent_trace*/ None,
                     client_mcp_extensions(),
                 ))
                 .await?

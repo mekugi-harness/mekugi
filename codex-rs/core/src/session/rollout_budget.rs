@@ -81,41 +81,6 @@ impl Session {
         self.check_rollout_budget().map(|()| true)
     }
 
-    /// A final-only root can decline an inline compaction before it sends anything.
-    /// Do not show the client a live compaction item unless a checkpoint will install.
-    pub(crate) fn defer_compaction_start(
-        &self,
-        turn: &TurnContext,
-        phase: crate::responses_metadata::CompactionPhase,
-    ) -> bool {
-        self.services
-            .budget_policy
-            .defer_compaction_start(&turn.session_source, phase)
-    }
-
-    pub(crate) fn finish_compaction(
-        &self,
-        turn: &TurnContext,
-        phase: crate::responses_metadata::CompactionPhase,
-        result: CodexResult<bool>,
-    ) -> CodexResult<bool> {
-        let standalone = matches!(
-            phase,
-            crate::responses_metadata::CompactionPhase::StandaloneTurn
-        );
-        match result {
-            Ok(installed) => {
-                if standalone {
-                    self.check_rollout_budget()?;
-                } else {
-                    self.inline_compaction_allowed(turn)?;
-                }
-                Ok(installed)
-            }
-            Err(err) => Err(err),
-        }
-    }
-
     pub(crate) async fn record_rollout_budget_usage(
         &self,
         turn_id: &str,

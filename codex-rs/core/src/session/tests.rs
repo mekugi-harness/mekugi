@@ -20,6 +20,7 @@ use super::step_settings::StepSettingsUpdate;
 pub(crate) use super::step_settings::tests::update_selected_settings_for_test;
 use super::turn_context::TurnEnvironment;
 use super::*;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 #[path = "config_refresh_tests.rs"]
 mod config_refresh_tests;
 use crate::agents_md_manager::AgentsMdManager;
@@ -263,7 +264,6 @@ impl StepContext {
         settings.service_tier = turn.config.service_tier.clone();
         Arc::new(Self {
             sampled_through_sequence: None,
-            turn_cancellation: tokio_util::sync::CancellationToken::new(),
             preempt: turn
                 .config
                 .features
@@ -4773,7 +4773,6 @@ async fn standalone_settings_invalidate_continuation_before_delivering_acceptanc
                 reply: Some(reply),
             }
             .into(),
-            trace: None,
             parent_turn_id: None,
             root_turn_id: None,
             residency_guard: None,
@@ -4909,7 +4908,7 @@ async fn compaction_persists_resume_metadata_and_companion_records() {
         .last()
         .cloned()
         .expect("accepted goal");
-    let (window_number, window_ids) = session.advance_auto_compact_window().await;
+    let (window_number, window_ids) = session.state.lock().await.advance_auto_compact_window();
     session
         .replace_compacted_history(
             vec![ResponseItemEnvelope::new(user_message("compacted context"))],
@@ -6691,7 +6690,6 @@ fn submission_dispatch_span_uses_debug_for_realtime_audio() {
         root_turn_id: None,
         residency_guard: None,
         message_delivery: None,
-        trace: None,
     });
 
     assert_eq!(
@@ -7328,9 +7326,7 @@ async fn submitted_interrupt_does_not_abort_a_replacement_turn() -> anyhow::Resu
             },
         )
         .await;
-    thread
-        .submit_turn_interrupt(first.sub_id.clone(), /*trace*/ None)
-        .await?;
+    thread.submit_turn_interrupt(first.sub_id.clone()).await?;
     finish.notify_one();
     let completed = recv_terminal_event(&events, TerminalEventKind::TurnComplete).await;
     assert_eq!(completed.id, first.sub_id);
@@ -7365,9 +7361,7 @@ async fn submitted_interrupt_does_not_abort_a_replacement_turn() -> anyhow::Resu
     .await?;
     assert_eq!(thread.current_turn_id().await, Some(second.sub_id.clone()));
 
-    thread
-        .submit_turn_interrupt(second.sub_id.clone(), /*trace*/ None)
-        .await?;
+    thread.submit_turn_interrupt(second.sub_id.clone()).await?;
     let aborted = recv_terminal_event(&events, TerminalEventKind::TurnAborted).await;
     assert_eq!(aborted.id, second.sub_id);
     thread.submit(Op::Shutdown).await?;
@@ -9608,7 +9602,7 @@ async fn turn_context_item_preserves_file_system_restrictions() {
     let permission_profile = PermissionProfile::from_runtime_permissions_with_enforcement(
         turn_context.permission_profile().enforcement(),
         &file_system_sandbox_policy,
-        turn_context.network_sandbox_policy(),
+        turn_context.permission_profile().network_sandbox_policy(),
     );
     let TurnEnvironmentState::Ready(environment) =
         &mut turn_context.initial_environments.environments[0]
@@ -9780,7 +9774,7 @@ async fn record_context_updates_and_set_reference_context_item_persists_permissi
     let permission_profile = PermissionProfile::from_runtime_permissions_with_enforcement(
         turn_context.permission_profile().enforcement(),
         &file_system_sandbox_policy,
-        turn_context.network_sandbox_policy(),
+        turn_context.permission_profile().network_sandbox_policy(),
     );
     let TurnEnvironmentState::Ready(environment) =
         &mut turn_context.initial_environments.environments[0]
@@ -11462,7 +11456,7 @@ async fn sample_rollout(
     let rebuilt1 =
         super::rollout_reconstruction::rebuild_legacy_compacted_history(&live_history, summary1);
     live_history.replace_annotated(rebuilt1);
-    let (window_number, window_ids) = session.advance_auto_compact_window().await;
+    let (window_number, window_ids) = session.state.lock().await.advance_auto_compact_window();
     rollout_items.push(RolloutItem::Compacted(Box::new(CompactedItem {
         message: summary1.to_string(),
         replacement_history: None,
@@ -11496,7 +11490,7 @@ async fn sample_rollout(
     let rebuilt2 =
         super::rollout_reconstruction::rebuild_legacy_compacted_history(&live_history, summary2);
     live_history.replace_annotated(rebuilt2);
-    let (window_number, window_ids) = session.advance_auto_compact_window().await;
+    let (window_number, window_ids) = session.state.lock().await.advance_auto_compact_window();
     rollout_items.push(RolloutItem::Compacted(Box::new(CompactedItem {
         message: summary2.to_string(),
         replacement_history: None,

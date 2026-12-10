@@ -487,11 +487,6 @@ impl From<&Map<String, Value>> for WorldStateSnapshot {
 }
 
 impl WorldStateSnapshot {
-    pub(crate) fn remove_section(&mut self, id: &str) {
-        self.sections.remove(id);
-        self.invalidated_sections.remove(id);
-    }
-
     pub(crate) fn invalidate_section(&mut self, id: &str) {
         self.invalidated_sections.insert(id.to_string());
     }
@@ -605,14 +600,6 @@ impl WorldState {
                 Err(_) => tracing::warn!("failed to read host agent roster for prompt context"),
             }
         }
-    }
-
-    pub(crate) fn full_context_excluded_section_ids(
-        &self,
-    ) -> impl Iterator<Item = &'static str> + '_ {
-        self.sections
-            .iter()
-            .filter_map(|(id, section)| (!section.include_in_full_context()).then_some(*id))
     }
 
     pub(crate) fn add_section<S: WorldStateSection>(&mut self, section: S) {

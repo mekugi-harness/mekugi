@@ -95,7 +95,6 @@ pub(crate) struct ExecServerHandler {
     background_task_shutdown: CancellationToken,
     background_tasks: TaskTracker,
     file_system: FileSystemHandler,
-    runtime_paths: ExecServerRuntimeOptions,
     http_client: RouteAwareHttpClient,
     initialize_requested: AtomicBool,
     initialized: AtomicBool,
@@ -119,8 +118,7 @@ impl ExecServerHandler {
             missing_watch: Arc::default(),
             background_task_shutdown: CancellationToken::new(),
             background_tasks: TaskTracker::new(),
-            file_system: FileSystemHandler::new(runtime_paths.clone()),
-            runtime_paths,
+            file_system: FileSystemHandler::new(runtime_paths),
             http_client: RouteAwareHttpClient::new(http_client_factory),
             initialize_requested: AtomicBool::new(false),
             initialized: AtomicBool::new(false),
@@ -154,11 +152,7 @@ impl ExecServerHandler {
 
         let session = match self
             .session_registry
-            .attach(
-                params.resume_session_id.clone(),
-                self.notifications.clone(),
-                self.runtime_paths.clone(),
-            )
+            .attach(params.resume_session_id.clone(), self.notifications.clone())
             .await
         {
             Ok(session) => session,

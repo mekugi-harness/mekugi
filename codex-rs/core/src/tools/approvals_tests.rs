@@ -4,6 +4,7 @@ use crate::session::tests::test_environment_id;
 use codex_mcp::McpServerKey;
 use codex_models_manager::model_info::model_info_from_slug;
 use codex_protocol::approvals::NetworkPolicyAmendment;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 use std::path::PathBuf;
 
@@ -247,60 +248,5 @@ async fn explicit_mcp_reviewer_override_takes_precedence_over_action_context() {
                 )
             );
         }
-    }
-}
-
-#[test]
-fn network_hook_cwd_overrides_only_local_commands() {
-    let local_cwd = AbsolutePathBuf::try_from(std::env::temp_dir()).unwrap();
-    for (environment_id, uri) in [
-        (codex_exec_server::LOCAL_ENVIRONMENT_ID, None),
-        (
-            codex_exec_server::LOCAL_ENVIRONMENT_ID,
-            Some("file:///local/repo"),
-        ),
-        ("remote", None),
-        ("remote", Some("file:///remote/repo")),
-        ("remote", Some("file:///C:/remote/repo")),
-    ] {
-        let expected_cwd = uri.map_or_else(
-            || PathUri::from_abs_path(&local_cwd),
-            |uri| PathUri::parse(uri).unwrap(),
-        );
-        let action = ApprovalAction::NetworkAccess {
-            id: "network-1".into(),
-            turn_id: "turn-1".into(),
-            environment_id: environment_id.into(),
-            target: "https://example.com:443".into(),
-            host: "example.com".into(),
-            protocol: NetworkApprovalProtocol::Https,
-            port: 443,
-            trigger: uri.map(|_| GuardianNetworkAccessTrigger {
-                call_id: "exec-1".into(),
-                tool_name: "exec_command".into(),
-                command: vec!["curl".into(), "https://example.com".into()],
-                cwd: expected_cwd.clone(),
-                sandbox_permissions: SandboxPermissions::UseDefault,
-                additional_permissions: None,
-                justification: None,
-                tty: None,
-            }),
-            hook_command: "curl https://example.com".into(),
-            hook_run_id: "hook-1".into(),
-            command: vec!["network-access".into(), "https://example.com:443".into()],
-            cwd: local_cwd.clone(),
-        };
-        assert_eq!(
-            action.permission_request_payload(),
-            PermissionRequestPayload {
-                tool_name: HookToolName::bash(),
-                tool_input: serde_json::json!({
-                    "command": "curl https://example.com",
-                    "description": "network-access https://example.com:443",
-                }),
-                tool_cwd: (environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID)
-                    .then_some(expected_cwd),
-            }
-        );
     }
 }

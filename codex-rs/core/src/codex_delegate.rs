@@ -200,7 +200,6 @@ async fn run_codex_thread_interactive_with_tool_policy(
         inherited_environments: Some(parent_environments.clone()),
         inherited_exec_policy: Some(Arc::clone(&parent_session.services.exec_policy)),
         parent_rollout_thread_trace: codex_rollout_trace::ThreadTraceContext::disabled(),
-        parent_trace: None,
         environment_requests: parent_environments
             .to_selections()
             .into_iter()

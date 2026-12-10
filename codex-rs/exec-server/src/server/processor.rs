@@ -14,11 +14,9 @@ use crate::connection::CHANNEL_CAPACITY;
 use crate::connection::JsonRpcConnection;
 use crate::connection::JsonRpcConnectionEvent;
 use crate::discover_v2::capability_manager::CapabilityManager;
-use crate::rpc::RpcCallError;
 use crate::rpc::RpcNotificationSender;
 use crate::rpc::RpcServerOutboundMessage;
 use crate::rpc::encode_server_message;
-use crate::rpc_server_requests::RpcServerRequestSender;
 use crate::server::ExecServerHandler;
 use crate::server::RequestDispatchMode;
 use crate::server::registry::build_router;
@@ -112,7 +110,6 @@ async fn run_connection(
     let (outgoing_tx, mut outgoing_rx) =
         mpsc::channel::<RpcServerOutboundMessage>(CHANNEL_CAPACITY);
     let notifications = RpcNotificationSender::new(outgoing_tx.clone());
-    let requests = notifications.request_sender();
     let mut handler = ExecServerHandler::new(
         session_registry,
         capability_manager,
@@ -143,7 +140,6 @@ async fn run_connection(
         Arc::clone(&handler),
         outgoing_tx.clone(),
         disconnected_rx.clone(),
-        requests.clone(),
         request_dispatch_mode,
     );
 
@@ -210,45 +206,15 @@ async fn run_connection(
         }
     }
 
-    if *disconnected_rx.borrow() {
-        complete_queued_client_responses(&requests, &mut incoming_rx);
-    }
-    requests.close();
     dispatcher.shutdown().await;
     handler.shutdown().await;
     drop(handler);
-    drop(requests);
     drop(outgoing_tx);
     for task in connection_tasks {
         task.abort();
         let _ = task.await;
     }
     let _ = outbound_task.await;
-}
-
-fn complete_queued_client_responses(
-    requests: &RpcServerRequestSender,
-    incoming_rx: &mut mpsc::Receiver<JsonRpcConnectionEvent>,
-) {
-    while let Ok(event) = incoming_rx.try_recv() {
-        let (request_id, response) = match event {
-            JsonRpcConnectionEvent::Message(JSONRPCMessage::Response(response)) => {
-                (response.id, Ok(response.result))
-            }
-            JsonRpcConnectionEvent::Message(JSONRPCMessage::Error(error)) => {
-                (error.id, Err(RpcCallError::Server(error.error)))
-            }
-            JsonRpcConnectionEvent::Message(
-                JSONRPCMessage::Request(_) | JSONRPCMessage::Notification(_),
-            )
-            | JsonRpcConnectionEvent::QueuedRequest { .. }
-            | JsonRpcConnectionEvent::MalformedMessage { .. }
-            | JsonRpcConnectionEvent::Disconnected { .. } => continue,
-        };
-        if !requests.complete(request_id.clone(), response) {
-            warn!("ignoring unexpected client response while disconnecting: {request_id:?}");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -276,7 +242,6 @@ mod tests {
     use tokio::task::JoinHandle;
     use tokio::time::timeout;
 
-    use super::complete_queued_client_responses;
     use super::run_connection;
     use crate::ExecServerRuntimeOptions;
     use crate::ProcessId;
@@ -299,8 +264,6 @@ mod tests {
     use crate::protocol::ReadParams;
     use crate::protocol::TerminateParams;
     use crate::protocol::TerminateResponse;
-    use crate::rpc::RpcServerOutboundMessage;
-    use crate::rpc_server_requests::RpcServerRequestSender;
     use crate::server::session_registry::SessionRegistry;
 
     impl super::ConnectionProcessor {

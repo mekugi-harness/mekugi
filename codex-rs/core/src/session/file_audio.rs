@@ -37,10 +37,6 @@ impl FileAudioDurations {
     }
 }
 
-pub(crate) async fn snapshot(session: &Session) -> Arc<FileAudioDurations> {
-    Arc::clone(&session.state.lock().await.history.file_audio_durations)
-}
-
 pub(super) fn file_ids(items: &[ResponseItemEnvelope]) -> impl Iterator<Item = &String> {
     items
         .iter()
