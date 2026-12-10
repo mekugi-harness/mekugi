@@ -81,10 +81,12 @@ Build prerequisites, profiles, artifacts and host integration are owned by
 [MEKUGI_CHANGELOG.md](MEKUGI_CHANGELOG.md) inventories only current, intentional
 differences in the native runtime, protocol, and shipped native artifacts from
 the imported stock Codex release. Update it in the same change when that delta
-changes. Record behavior and compatibility impact; omit TUI, WebUI, connector,
-tests, generated artifacts, implementation history, and already-upstream
-behavior. When importing upstream, compare directly with the new release tag,
-update the baseline and import record, and prune differences now upstream.
+changes. State what differs and its compatibility impact. Do not include
+upgrade steps, migration instructions, or workarounds. Omit TUI, WebUI,
+connector, tests, generated artifacts, implementation history, and behavior
+already upstream. When importing upstream, compare directly with the new
+release tag, update the baseline and import record, and prune differences
+now upstream.
 
 ## Rust conventions
 
