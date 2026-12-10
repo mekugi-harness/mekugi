@@ -1,7 +1,5 @@
 mod remotes;
 
-pub use remotes::get_git_remote_urls;
-pub use remotes::get_git_remote_urls_assume_git_repo;
 pub use remotes::observe_git_remote_urls;
 
 use std::collections::HashSet;
@@ -160,108 +158,6 @@ pub async fn get_head_state(cwd: &Path) -> GitHeadState {
         return GitHeadState::Commit(GitSha::new(stdout.trim()));
     }
     GitHeadState::Unavailable
-}
-
-pub fn canonicalize_git_remote_url(url: &str) -> Option<String> {
-    let url = trim_git_suffix(url.trim().trim_end_matches('/'));
-    if url.is_empty() {
-        return None;
-    }
-
-    if let Some((scheme, rest)) = url.split_once("://") {
-        return canonicalize_git_url_like_remote(scheme, rest);
-    }
-
-    if let Some((host_part, path)) = parse_scp_like_remote(url) {
-        return canonicalize_git_remote_host_path(host_part, path, /*default_port*/ None);
-    }
-
-    let (host_part, path) = url.split_once('/')?;
-    canonicalize_git_remote_host_path(host_part, path, /*default_port*/ None)
-}
-
-fn canonicalize_git_url_like_remote(scheme: &str, rest: &str) -> Option<String> {
-    let default_port = match scheme {
-        "git" => Some("9418"),
-        "http" => Some("80"),
-        "https" => Some("443"),
-        "ssh" => Some("22"),
-        _ => return None,
-    };
-
-    let rest = rest
-        .find(['?', '#'])
-        .map_or(rest, |suffix_index| &rest[..suffix_index]);
-    let (host_part, path) = rest.split_once('/')?;
-    canonicalize_git_remote_host_path(host_part, path, default_port)
-}
-
-fn parse_scp_like_remote(remote: &str) -> Option<(&str, &str)> {
-    if remote.contains('/')
-        && remote
-            .find('/')
-            .is_some_and(|slash| remote.find(':').is_none_or(|colon| slash < colon))
-    {
-        return None;
-    }
-
-    let (host_part, path) = remote.split_once(':')?;
-    if host_part.is_empty() || path.is_empty() {
-        return None;
-    }
-    Some((host_part, path))
-}
-
-fn canonicalize_git_remote_host_path(
-    host_part: &str,
-    path: &str,
-    default_port: Option<&str>,
-) -> Option<String> {
-    let host = normalize_remote_host(
-        host_part
-            .rsplit_once('@')
-            .map_or(host_part, |(_, host)| host)
-            .trim()
-            .trim_end_matches('/'),
-        default_port,
-    );
-    if host.is_empty() {
-        return None;
-    }
-
-    let path = trim_git_suffix(path.trim().trim_matches('/'));
-    let components = path
-        .split('/')
-        .filter(|component| !component.is_empty())
-        .collect::<Vec<_>>();
-    let [owner, repo, ..] = components.as_slice() else {
-        return None;
-    };
-    if matches!((*owner, *repo), ("." | "..", _) | (_, "." | "..")) {
-        return None;
-    }
-    let path = components.join("/");
-
-    if host == "github.com" {
-        Some(format!("{host}/{}", path.to_ascii_lowercase()))
-    } else {
-        Some(format!("{host}/{path}"))
-    }
-}
-
-fn normalize_remote_host(host: &str, default_port: Option<&str>) -> String {
-    let host = host.to_ascii_lowercase();
-    if let Some(default_port) = default_port
-        && let Some((host_without_port, port)) = host.rsplit_once(':')
-        && port == default_port
-    {
-        return host_without_port.to_string();
-    }
-    host
-}
-
-fn trim_git_suffix(value: &str) -> &str {
-    value.strip_suffix(".git").unwrap_or(value)
 }
 
 /// A minimal commit summary entry used for pickers (subject + timestamp + sha).
@@ -479,14 +375,6 @@ async fn get_default_branch(cwd: &Path) -> Option<String> {
 
 /// Determine the repository's default branch name, if available.
 ///
-/// This inspects remote configuration first (including the symbolic `HEAD`
-/// reference) and falls back to common local defaults such as `main` or
-/// `master`. Returns `None` when the information cannot be determined, for
-/// example when the current directory is not inside a Git repository.
-pub async fn default_branch_name(cwd: &Path) -> Option<String> {
-    get_default_branch(cwd).await
-}
-
 /// Attempt to determine the repository's default branch name from local branches.
 async fn get_default_branch_local(cwd: &Path) -> Option<String> {
     for candidate in ["main", "master"] {
@@ -779,54 +667,10 @@ fn find_ancestor_git_entry(base_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     None
 }
 
-/// Returns a list of local git branches.
-/// Includes the default branch at the beginning of the list, if it exists.
-pub async fn local_git_branches(cwd: &Path) -> Vec<String> {
-    let mut branches: Vec<String> = if let Some(out) = run_git_command_with_timeout(
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-        cwd,
-    )
-    .await
-        && out.status.success()
-    {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    branches.sort_unstable();
-
-    if let Some(base) = get_default_branch_local(cwd).await
-        && let Some(pos) = branches.iter().position(|name| name == &base)
-    {
-        let base_branch = branches.remove(pos);
-        branches.insert(0, base_branch);
-    }
-
-    branches
-}
-
-/// Returns the current checked out branch name.
-pub async fn current_branch_name(cwd: &Path) -> Option<String> {
-    let out = run_git_command_with_timeout(&["branch", "--show-current"], cwd).await?;
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8(out.stdout)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|name| !name.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
-    use std::collections::BTreeMap;
     use std::process::Stdio;
 
     #[tokio::test]
@@ -881,44 +725,7 @@ mod tests {
         assert!(status.success(), "child test process failed: {status}");
     }
 
-    #[test]
-    fn canonicalize_git_remote_url_normalizes_github_variants() {
-        for remote in [
-            "git@github.com:OpenAI/Codex.git",
-            "ssh://git@github.com/openai/codex.git",
-            "ssh://git@github.com:22/OpenAI/Codex.git",
-            "https://github.com/openai/codex.git",
-            "https://github.com:443/openai/codex.git",
-            "https://token@github.com/openai/codex/",
-            "github.com/OpenAI/Codex.git",
-        ] {
-            assert_eq!(
-                canonicalize_git_remote_url(remote),
-                Some("github.com/openai/codex".to_string())
-            );
-        }
-    }
-
-    #[test]
-    fn canonicalize_git_remote_url_handles_ghe_without_lowercasing_path() {
-        assert_eq!(
-            canonicalize_git_remote_url("git@ghe.company.com:Org/Repo.git"),
-            Some("ghe.company.com/Org/Repo".to_string())
-        );
-        assert_eq!(
-            canonicalize_git_remote_url("ssh://git@ghe.company.com:2222/Org/Repo.git"),
-            Some("ghe.company.com:2222/Org/Repo".to_string())
-        );
-    }
-
-    #[test]
-    fn canonicalize_git_remote_url_rejects_non_repository_values() {
-        for remote in ["", "file:///tmp/repo", "github.com/openai", "/tmp/repo"] {
-            assert_eq!(canonicalize_git_remote_url(remote), None);
-        }
-    }
-
-    /// Both metadata collection paths must sanitize credentials introduced by `insteadOf`.
+    /// Metadata collection must sanitize credentials introduced by `insteadOf`.
     #[tokio::test]
     async fn git_metadata_collection_sanitizes_rewritten_remote_credentials() {
         let temp_dir = tempfile::tempdir().expect("create temp dir");
@@ -958,56 +765,10 @@ mod tests {
         assert!(status.success(), "configure rewritten remote");
 
         let git_info = collect_git_info(repo).await.expect("collect git info");
-        let remotes = get_git_remote_urls_assume_git_repo(repo).await;
         let expected = SanitizedGitUrl::try_from("https://example.invalid/org/repo.git")
             .expect("parse expected remote URL");
 
-        assert_eq!(
-            (git_info.repository_url, remotes),
-            (
-                Some(expected.clone()),
-                Some(BTreeMap::from([("origin".to_string(), expected)])),
-            )
-        );
-    }
-
-    #[tokio::test]
-    async fn local_git_branches_excludes_detached_head_entry() {
-        let temp_dir = tempfile::tempdir().expect("create temp dir");
-        let repo = temp_dir.path();
-        let envs = vec![
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-        ];
-        let run_git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
-                .envs(envs.clone())
-                .args(args)
-                .current_dir(repo)
-                .status()
-                .expect("run Git command");
-            assert_eq!(status.code(), Some(0), "Git command failed: {args:?}");
-        };
-
-        run_git(&["init", "-q", "--initial-branch=main"]);
-        run_git(&[
-            "-c",
-            "user.name=Codex Tests",
-            "-c",
-            "user.email=codex-tests@example.com",
-            "commit",
-            "--allow-empty",
-            "-q",
-            "-m",
-            "initial",
-        ]);
-        run_git(&["branch", "feature/local"]);
-        run_git(&["checkout", "--detach", "-q"]);
-
-        assert_eq!(
-            local_git_branches(repo).await,
-            vec!["main".to_string(), "feature/local".to_string()]
-        );
+        assert_eq!(git_info.repository_url, Some(expected));
     }
 
     #[cfg(unix)]

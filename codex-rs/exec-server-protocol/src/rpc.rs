@@ -18,8 +18,6 @@ use serde_json::Map;
 use serde_json::Number;
 use serde_json::Value;
 
-pub const JSONRPC_VERSION: &str = "2.0";
-
 // A maximum-size fs/walk response has at most 50,000 entries and needs roughly
 // 150,000 JSON values. Keep ample headroom for legitimate protocol messages
 // while preventing compact arrays from expanding into millions of heap values.

@@ -767,16 +767,6 @@ impl RealtimeConversationManager {
         }
     }
 
-    pub(crate) async fn is_running_v2(&self) -> bool {
-        let state = self.state.lock().await;
-        matches!(
-            state.conversation.as_ref(),
-            Some(state)
-                if state.realtime_active.load(Ordering::Relaxed)
-                    && state.session_kind == RealtimeSessionKind::V2
-        )
-    }
-
     /// Prevent already parsed handoffs from starting turns after a safety failure.
     /// Keep the gate on the old session so a later voice session starts fresh.
     pub(crate) async fn retire_handoffs_for_misalignment(&self) {

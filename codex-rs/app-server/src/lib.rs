@@ -100,9 +100,6 @@ mod code_mode_host;
 mod command_exec;
 mod config_layer;
 mod plugin_mcp_launch;
-mod startup_config;
-pub use startup_config::StartupConfigArgs;
-pub use startup_config::print_startup_config;
 
 mod config_manager;
 mod config_manager_service;
@@ -436,28 +433,6 @@ impl LogFormat {
 fn log_format_from_env() -> LogFormat {
     let value = std::env::var(LOG_FORMAT_ENV_VAR).ok();
     LogFormat::from_env_value(value.as_deref())
-}
-
-pub async fn run_main(
-    arg0_paths: Arg0DispatchPaths,
-    cli_config_overrides: CliConfigOverrides,
-    loader_overrides: LoaderOverrides,
-    strict_config: bool,
-    default_analytics_enabled: bool,
-) -> IoResult<()> {
-    run_main_with_transport_options(
-        arg0_paths,
-        cli_config_overrides,
-        loader_overrides,
-        strict_config,
-        default_analytics_enabled,
-        AppServerTransport::Stdio,
-        SessionSource::VSCode,
-        WebsocketAuthSettings::default(),
-        AppServerRuntimeOptions::default(),
-    )
-    .await
-    .map(|_| ())
 }
 
 /// Reports whether shutdown finished or the managed daemon must exit without waiting for I/O.

@@ -72,9 +72,8 @@ pub(crate) struct StartupConfig {
     pub(crate) used_defaults: bool,
 }
 
-/// Local auth authority and the cloud-backed configuration loaded with it.
+/// Cloud-backed configuration loaded after local auth authority initialization.
 pub(crate) struct CloudStartupConfig {
-    pub(crate) bootstrap: Config,
     pub(crate) config: std::io::Result<Config>,
 }
 
@@ -548,10 +547,10 @@ impl ConfigManager {
         &self,
         cwd: Option<PathBuf>,
     ) -> std::io::Result<CloudStartupConfig> {
-        let bootstrap = self.load_startup_config(cwd.clone()).await?.config;
+        let _ = self.load_startup_config(cwd.clone()).await?;
         self.update_managed_config_loader().await;
         let config = self.load_latest_config(cwd).await;
-        Ok(CloudStartupConfig { bootstrap, config })
+        Ok(CloudStartupConfig { config })
     }
 
     /// Installs local policy before cloud access; failed policy loads block traffic while

@@ -22,10 +22,6 @@ pub enum GitToolingError {
     },
     #[error("{path:?} is not a git repository")]
     NotAGitRepository { path: PathBuf },
-    #[error("path {path:?} must be relative to the repository root")]
-    NonRelativePath { path: PathBuf },
-    #[error("path {path:?} escapes the repository root")]
-    PathEscapesRepository { path: PathBuf },
     #[error("failed to process path inside worktree")]
     PathPrefix(#[from] std::path::StripPrefixError),
     #[error(transparent)]

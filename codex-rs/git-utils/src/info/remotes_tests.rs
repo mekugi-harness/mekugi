@@ -178,7 +178,7 @@ async fn git_remote_urls_keep_filtered_fetch_remotes() {
     );
     let spawned_repo = repo.clone();
     assert_eq!(
-        tokio::spawn(async move { get_git_remote_urls_assume_git_repo(&spawned_repo).await })
+        tokio::spawn(async move { get_git_remote_urls_with_progress(&spawned_repo, |_| {}).await })
             .await
             .expect("join remote lookup"),
         Some(expected.clone())
@@ -191,7 +191,7 @@ async fn git_remote_urls_keep_filtered_fetch_remotes() {
         expected.insert(name, SanitizedGitUrl::try_from(long_url.as_str()).unwrap());
     }
     assert_eq!(
-        get_git_remote_urls_assume_git_repo(&repo).await,
+        get_git_remote_urls_with_progress(&repo, |_| {}).await,
         Some(expected.clone())
     );
     // A rewrite can split a UTF-8 character. Filter text must not forge its URL.
@@ -203,7 +203,7 @@ async fn git_remote_urls_keep_filtered_fetch_remotes() {
     );
     expected.insert("a-victim".to_owned(), native_fetch_url("a-victim"));
     assert_eq!(
-        get_git_remote_urls_assume_git_repo(&repo).await,
+        get_git_remote_urls_with_progress(&repo, |_| {}).await,
         Some(expected)
     );
     config("url.https://default.invalid/.insteadOf", "");
@@ -218,7 +218,7 @@ async fn git_remote_urls_keep_filtered_fetch_remotes() {
         .stdout
         .split(|byte| *byte == b'\n')
         .any(|line| line.starts_with(b"empty=fetch\t") && line.ends_with(b" (fetch)"));
-    let collected = get_git_remote_urls_assume_git_repo(&repo)
+    let collected = get_git_remote_urls_with_progress(&repo, |_| {})
         .await
         .expect("collect rewritten remotes");
     assert_eq!(collected.contains_key("empty=fetch"), native_has_empty);
@@ -229,7 +229,7 @@ async fn git_remote_urls_ignore_git_config_file_override() {
     const CHILD_REPO: &str = "CODEX_GIT_UTILS_REMOTE_CONFIG_CHILD_REPO";
     if let Some(repo) = std::env::var_os(CHILD_REPO) {
         assert_eq!(
-            get_git_remote_urls_assume_git_repo(Path::new(&repo)).await,
+            get_git_remote_urls_with_progress(Path::new(&repo), |_| {}).await,
             Some(BTreeMap::from([(
                 "origin".to_string(),
                 SanitizedGitUrl::try_from("https://repository.invalid/repo.git")
