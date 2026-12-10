@@ -24,8 +24,4 @@ chatgptPlanType?: string | null, } | { "type": "amazonBedrock", apiKey: string, 
 /**
  * Defaults to Amazon Bedrock Mantle when omitted.
  */
-providerId?: BedrockProviderId | null, } | { "type": "amazonBedrockAccessKeys", accessKeyId: string, secretAccessKey: string, sessionToken?: string | null, region: string,
-/**
- * Defaults to Amazon Bedrock Mantle when omitted.
- */
 providerId?: BedrockProviderId | null, };
