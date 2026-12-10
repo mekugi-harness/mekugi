@@ -899,7 +899,10 @@ impl ExecutedToolCalls {
             return;
         }
         let at_pending_call_limit = state.pending_nested_calls == MAX_PENDING_EXECUTED_TOOL_CALLS;
-        let cell = state.cells.entry(cell_id).or_default();
+        let cell = state.cells.entry(cell_id).or_insert_with(|| RecordedCell {
+            dispatch_closed: true,
+            ..RecordedCell::default()
+        });
         let duplicate_call_id = cell.pending_calls.contains_key(&call_id);
         if !unique_nested_id || duplicate_call_id {
             cell.invalidate_binding(&state.body_turn);

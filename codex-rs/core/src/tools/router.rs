@@ -220,6 +220,14 @@ impl ToolRouter {
     }
 
     #[cfg(test)]
+    pub(crate) fn registered_tool_order_for_test(&self) -> Vec<ToolName> {
+        self.registry
+            .entries()
+            .map(|tool| tool.runtime.tool_name())
+            .collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn tool_exposure_for_test(
         &self,
         name: &ToolName,

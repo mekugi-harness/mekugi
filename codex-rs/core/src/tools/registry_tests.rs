@@ -564,10 +564,6 @@ async fn spawn_agent_function_tools_use_agent_matcher_alias() {
                 tool_name: HookToolName::spawn_agent(),
                 tool_input: serde_json::json!({ "message": "inspect this repo" }),
             }),
-            Some(PreToolUsePayload {
-                tool_name: HookToolName::spawn_agent(),
-                tool_input: serde_json::json!({ "message": "inspect this repo" }),
-            }),
         ]
     );
 }

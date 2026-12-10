@@ -541,9 +541,30 @@ async fn specs_filter_deferred_dynamic_tools() -> anyhow::Result<()> {
     let visible_specs = router.model_visible_specs();
 
     assert!(Arc::ptr_eq(&visible_specs, &router.model_visible_specs()));
+    let exec_spec = visible_specs
+        .iter()
+        .find_map(|spec| match spec {
+            ToolSpec::Freeform(tool) if tool.name == codex_code_mode::PUBLIC_TOOL_NAME => {
+                Some(tool)
+            }
+            _ => None,
+        })
+        .expect("expected code mode exec tool");
+    assert!(
+        exec_spec
+            .description
+            .contains(&format!("codex_app__{visible_tool}"))
+    );
+    assert!(
+        !exec_spec
+            .description
+            .contains(&format!("codex_app__{hidden_tool}"))
+    );
     assert_eq!(
-        namespace_function_names(&visible_specs, "codex_app"),
-        vec![visible_tool.to_string()]
+        router
+            .code_mode_tool_names()
+            .get(&format!("codex_app__{visible_tool}")),
+        Some(&ToolName::namespaced("codex_app", visible_tool))
     );
     assert_eq!(
         router.deferred_tool_namespaces(),
@@ -553,7 +574,11 @@ async fn specs_filter_deferred_dynamic_tools() -> anyhow::Result<()> {
     let updated_router = test_tool_router(step_context.as_ref(), Vec::new(), Vec::new(), &[]);
     let updated_specs = updated_router.model_visible_specs();
     assert!(!Arc::ptr_eq(&visible_specs, &updated_specs));
-    assert!(namespace_function_names(&updated_specs, "codex_app").is_empty());
+    assert!(
+        !updated_router
+            .code_mode_tool_names()
+            .contains_key(&format!("codex_app__{visible_tool}"))
+    );
 
     Ok(())
 }
@@ -640,15 +665,18 @@ async fn extension_tool_executors_are_model_visible_and_dispatchable() -> anyhow
     );
 
     assert!(
-        router.model_visible_specs().iter().any(
-            |spec| matches!(spec, ToolSpec::Namespace(namespace)
-            if namespace.name == "extension/"
-                && namespace.tools.iter().any(|tool| matches!(
-                    tool,
-                    ResponsesApiNamespaceTool::Function(tool) if tool.name == "echo"
-                )))
-        ),
-        "expected extension-provided tool to be visible to the model"
+        router
+            .model_visible_specs()
+            .iter()
+            .any(|spec| spec.name() == codex_code_mode::PUBLIC_TOOL_NAME),
+        "expected code mode exec tool to be visible to the model"
+    );
+    assert!(
+        router
+            .code_mode_tool_names()
+            .values()
+            .any(|name| name == &ToolName::namespaced("extension/", "echo")),
+        "expected extension-provided tool to be exposed in code mode"
     );
 
     let call_item = ResponseItem::FunctionCall {
@@ -700,27 +728,4 @@ async fn extension_tool_executors_are_model_visible_and_dispatchable() -> anyhow
     }
 
     Ok(())
-}
-
-fn namespace_function_names(specs: &[ToolSpec], namespace_name: &str) -> Vec<String> {
-    specs
-        .iter()
-        .find_map(|spec| match spec {
-            ToolSpec::Namespace(namespace) if namespace.name == namespace_name => Some(
-                namespace
-                    .tools
-                    .iter()
-                    .map(|tool| match tool {
-                        ResponsesApiNamespaceTool::Function(tool) => tool.name.clone(),
-                        ResponsesApiNamespaceTool::Custom(tool) => tool.name.clone(),
-                    })
-                    .collect(),
-            ),
-            ToolSpec::Function(_)
-            | ToolSpec::Freeform(_)
-            | ToolSpec::ToolSearch { .. }
-            | ToolSpec::WebSearch { .. }
-            | ToolSpec::Namespace(_) => None,
-        })
-        .unwrap_or_default()
 }
