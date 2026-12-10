@@ -3621,51 +3621,27 @@ mod tests {
 
     #[test]
     fn serialize_account_login_amazon_bedrock() -> Result<()> {
-        for (params, expected_params) in [
-            (
-                v2::LoginAccountParams::AmazonBedrock {
-                    api_key: "secret".to_string(),
-                    region: "us-west-2".to_string(),
-                    provider_id: None,
-                },
-                json!({
+        let request = ClientRequest::LoginAccount {
+            request_id: RequestId::Integer(2),
+            params: v2::LoginAccountParams::AmazonBedrock {
+                api_key: "secret".to_string(),
+                region: "us-west-2".to_string(),
+                provider_id: None,
+            },
+        };
+        assert_eq!(
+            json!({
+                "method": "account/login/start",
+                "id": 2,
+                "params": {
                     "type": "amazonBedrock",
                     "apiKey": "secret",
                     "region": "us-west-2",
-                    "providerId": null
-                }),
-            ),
-            (
-                v2::LoginAccountParams::AmazonBedrockAccessKeys {
-                    access_key_id: "access-key-id".to_string(),
-                    secret_access_key: "secret-access-key".to_string(),
-                    session_token: Some("session-token".to_string()),
-                    region: "us-west-2".to_string(),
-                    provider_id: Some(v2::BedrockProviderId::AmazonBedrockRuntime),
-                },
-                json!({
-                    "type": "amazonBedrockAccessKeys",
-                    "accessKeyId": "access-key-id",
-                    "secretAccessKey": "secret-access-key",
-                    "sessionToken": "session-token",
-                    "region": "us-west-2",
-                    "providerId": "amazon-bedrock-runtime"
-                }),
-            ),
-        ] {
-            let request = ClientRequest::LoginAccount {
-                request_id: RequestId::Integer(2),
-                params,
-            };
-            assert_eq!(
-                json!({
-                    "method": "account/login/start",
-                    "id": 2,
-                    "params": expected_params,
-                }),
-                serde_json::to_value(&request)?,
-            );
-        }
+                    "providerId": null,
+                }
+            }),
+            serde_json::to_value(request)?,
+        );
         assert_eq!(
             json!({"type": "amazonBedrock"}),
             serde_json::to_value(v2::LoginAccountResponse::AmazonBedrock {})?,

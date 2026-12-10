@@ -16,8 +16,6 @@ use codex_app_server_protocol::JSONRPCErrorError;
 use codex_login::CodexAuth;
 use codex_model_provider::is_supported_amazon_bedrock_region;
 
-const AWS_ACCESS_KEY_ID: &str = "AWS_ACCESS_KEY_ID";
-const AWS_SECRET_ACCESS_KEY: &str = "AWS_SECRET_ACCESS_KEY";
 const AWS_BEARER_TOKEN_BEDROCK: &str = "AWS_BEARER_TOKEN_BEDROCK";
 
 impl AccountRequestProcessor {
@@ -26,31 +24,18 @@ impl AccountRequestProcessor {
         _params: BedrockDiscoverParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.ensure_provider_login_allowed(CloudLoginProvider::AmazonBedrock)?;
-        let profiles = Vec::new();
 
         let region = non_empty_env_var("AWS_REGION");
-        let environment_credentials = [
-            (
-                AwsCredentialType::AccessKeys,
-                non_empty_env_var(AWS_ACCESS_KEY_ID).is_some()
-                    && non_empty_env_var(AWS_SECRET_ACCESS_KEY).is_some(),
-            ),
-            (
-                AwsCredentialType::BedrockApiKey,
-                non_empty_env_var(AWS_BEARER_TOKEN_BEDROCK).is_some(),
-            ),
-        ]
-        .into_iter()
-        .filter(|(_, available)| *available)
-        .map(|(credential_type, _)| BedrockEnvironmentCredential {
-            credential_type,
-            region: region.clone(),
-        })
-        .collect();
+        let environment_credentials = non_empty_env_var(AWS_BEARER_TOKEN_BEDROCK)
+            .map(|_| BedrockEnvironmentCredential {
+                credential_type: AwsCredentialType::BedrockApiKey,
+                region,
+            })
+            .into_iter()
+            .collect();
 
         Ok(Some(
             BedrockDiscoverResponse {
-                profiles,
                 environment_credentials,
             }
             .into(),
@@ -62,32 +47,23 @@ impl AccountRequestProcessor {
         params: BedrockSetupParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.ensure_provider_login_allowed(CloudLoginProvider::AmazonBedrock)?;
-        let (profile, region, provider_id) = match &params {
-            BedrockSetupParams::Profile {
-                profile,
-                region,
-                provider_id,
-            } => (Some(profile.trim()), region.trim(), *provider_id),
-            BedrockSetupParams::Environment {
-                region,
-                provider_id,
-            } => (None, region.trim(), *provider_id),
-        };
+        let BedrockSetupParams::Environment {
+            region,
+            provider_id,
+        } = params;
+        let region = region.trim();
         let write = prepare_bedrock_provider(
             &self.config_manager,
             BedrockProviderConfig {
                 provider_id: provider_id.unwrap_or(BedrockProviderId::AmazonBedrock),
                 region: Some(region),
-                profile,
             },
         )
         .await?;
-        if profile.is_none()
-            && matches!(
-                self.auth_manager.auth_cached(),
-                Some(CodexAuth::BedrockApiKey(_) | CodexAuth::BedrockAccessKeys(_))
-            )
-        {
+        if matches!(
+            self.auth_manager.auth_cached(),
+            Some(CodexAuth::BedrockApiKey(_) | CodexAuth::BedrockAccessKeys(_))
+        ) {
             return Err(invalid_request(
                 "Codex-managed Bedrock credentials are already configured and take priority over AWS environment credentials. Run `codex logout` and try again.",
             ));
@@ -99,22 +75,10 @@ impl AccountRequestProcessor {
             )));
         }
 
-        if let Some(profile) = profile {
-            if profile.is_empty() {
-                return Err(invalid_request("AWS profile name must not be empty."));
-            }
+        if non_empty_env_var(AWS_BEARER_TOKEN_BEDROCK).is_none() {
             return Err(invalid_request(
-                "AWS profile authentication for Amazon Bedrock is not supported; use an environment bearer token or Bedrock API key.",
+                "Set AWS_BEARER_TOKEN_BEDROCK before selecting environment authentication.",
             ));
-        } else {
-            let has_bedrock_api_key = non_empty_env_var(AWS_BEARER_TOKEN_BEDROCK).is_some();
-            let has_access_keys = non_empty_env_var(AWS_ACCESS_KEY_ID).is_some()
-                && non_empty_env_var(AWS_SECRET_ACCESS_KEY).is_some();
-            if !has_bedrock_api_key && !has_access_keys {
-                return Err(invalid_request(
-                    "No AWS credentials found. Please Configure AWS credentials or complete AWS sign-in, then try again.",
-                ));
-            }
         }
 
         // TODO: Validate the selected credentials against Bedrock ListModels once supported.

@@ -17,7 +17,6 @@ use codex_model_provider::AMAZON_BEDROCK_RUNTIME_PROVIDER_ID;
 pub(super) struct BedrockProviderConfig<'a> {
     pub(super) provider_id: BedrockProviderId,
     pub(super) region: Option<&'a str>,
-    pub(super) profile: Option<&'a str>,
 }
 
 pub(super) async fn prepare_bedrock_provider(
@@ -28,7 +27,7 @@ pub(super) async fn prepare_bedrock_provider(
         .load_config_layers(/*cwd*/ None)
         .await
         .map_err(|err| internal_error(format!("failed to load configuration layers: {err}")))?;
-    let mut settings = vec![("aws.profile", config.profile)];
+    let mut settings = vec![("aws.profile", None)];
     if let Some(region) = config.region {
         settings.push(("aws.region", Some(region)));
     }

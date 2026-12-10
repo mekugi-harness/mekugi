@@ -125,20 +125,6 @@ pub enum LoginAccountParams {
         #[ts(optional = nullable)]
         provider_id: Option<BedrockProviderId>,
     },
-    /// [UNSTABLE] Managed Amazon Bedrock AWS access key login is experimental.
-    #[experimental("account/login/start.amazonBedrockAccessKeys")]
-    #[serde(rename = "amazonBedrockAccessKeys", rename_all = "camelCase")]
-    #[ts(rename = "amazonBedrockAccessKeys", rename_all = "camelCase")]
-    AmazonBedrockAccessKeys {
-        access_key_id: String,
-        secret_access_key: String,
-        #[ts(optional = nullable)]
-        session_token: Option<String>,
-        region: String,
-        /// Defaults to Amazon Bedrock Mantle when omitted.
-        #[ts(optional = nullable)]
-        provider_id: Option<BedrockProviderId>,
-    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, JsonSchema, TS)]

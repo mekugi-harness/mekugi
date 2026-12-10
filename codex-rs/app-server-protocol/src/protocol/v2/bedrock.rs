@@ -13,16 +13,7 @@ pub struct BedrockDiscoverParams {}
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct BedrockDiscoverResponse {
-    pub profiles: Vec<BedrockAwsProfile>,
     pub environment_credentials: Vec<BedrockEnvironmentCredential>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = "v2/")]
-pub struct BedrockAwsProfile {
-    pub name: String,
-    pub region: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -40,7 +31,6 @@ pub struct BedrockEnvironmentCredential {
 #[ts(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub enum AwsCredentialType {
-    AccessKeys,
     BedrockApiKey,
 }
 
@@ -49,15 +39,6 @@ pub enum AwsCredentialType {
 #[ts(tag = "type", rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub enum BedrockSetupParams {
-    #[serde(rename_all = "camelCase")]
-    #[ts(rename_all = "camelCase")]
-    Profile {
-        profile: String,
-        region: String,
-        /// Defaults to Amazon Bedrock Mantle when omitted.
-        #[ts(optional = nullable)]
-        provider_id: Option<BedrockProviderId>,
-    },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
     Environment {

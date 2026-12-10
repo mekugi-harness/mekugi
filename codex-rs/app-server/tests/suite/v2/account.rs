@@ -51,7 +51,6 @@ use codex_login::AuthDotJson;
 use codex_login::AuthKeyringBackendKind;
 use codex_login::CLIENT_ID_OVERRIDE_ENV_VAR;
 use codex_login::REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR;
-use codex_login::auth::BedrockAccessKeysAuth;
 use codex_login::auth::BedrockApiKeyAuth;
 use codex_login::load_auth_dot_json;
 use codex_login::login_with_api_key;
@@ -1306,15 +1305,12 @@ async fn login_account_api_key_succeeds_and_notifies() -> Result<()> {
 }
 
 #[test_case("amazonBedrock", "amazon-bedrock"; "legacy_api_key")]
-#[test_case("amazonBedrockAccessKeys", "amazon-bedrock"; "legacy_access_keys")]
 #[test_case("amazonBedrock", "amazon-bedrock-runtime"; "runtime_api_key")]
-#[test_case("amazonBedrockAccessKeys", "amazon-bedrock-runtime"; "runtime_access_keys")]
 #[tokio::test]
 async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
     credential_type: &str,
     provider_id: &str,
 ) -> Result<()> {
-    let managed_access_keys = credential_type == "amazonBedrockAccessKeys";
     let codex_home = TempDir::new()?;
     create_config_toml(codex_home.path(), CreateConfigTomlParams::default())?;
     let config_path = codex_home.path().join("config.toml");
@@ -1358,25 +1354,11 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
         .as_table_mut()
         .expect("AWS configuration should be a table")
         .remove("profile");
-    if managed_access_keys {
-        expected_config["model_providers"][provider_id]["aws"]["region"] =
-            toml::Value::String("us-west-2".to_string());
-    }
-    let mut params = if managed_access_keys {
-        json!({
-            "type": credential_type,
-            "accessKeyId": " test-id ",
-            "secretAccessKey": " test-secret ",
-            "sessionToken": " test-token ",
-            "region": " us-west-2 ",
-        })
-    } else {
-        json!({
-            "type": credential_type,
-            "apiKey": " managed-bedrock-api-key ",
-            "region": " us-west-2 ",
-        })
-    };
+    let mut params = json!({
+        "type": credential_type,
+        "apiKey": " managed-bedrock-api-key ",
+        "region": " us-west-2 ",
+    });
     if provider_id == "amazon-bedrock-runtime" {
         params["providerId"] = json!(provider_id);
     }
@@ -1394,24 +1376,16 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
     assert_eq!(
         load_file_auth(codex_home.path())?,
         Some(AuthDotJson {
-            auth_mode: Some(if managed_access_keys {
-                DomainAuthMode::BedrockAccessKeys
-            } else {
-                DomainAuthMode::BedrockApiKey
-            }),
+            auth_mode: Some(DomainAuthMode::BedrockApiKey),
             openai_api_key: None,
             tokens: None,
             last_refresh: None,
             personal_access_token: None,
-            bedrock_api_key: (!managed_access_keys).then(|| BedrockApiKeyAuth {
+            bedrock_api_key: Some(BedrockApiKeyAuth {
                 api_key: "managed-bedrock-api-key".to_string(),
                 region: "us-west-2".to_string(),
             }),
-            bedrock_access_keys: managed_access_keys.then(|| BedrockAccessKeysAuth {
-                access_key_id: "test-id".to_string(),
-                secret_access_key: "test-secret".to_string(),
-                session_token: Some("test-token".to_string()),
-            }),
+            bedrock_access_keys: None,
         })
     );
     assert_eq!(read_config_toml(codex_home.path())?, expected_config);
@@ -1434,11 +1408,7 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
             onboarding_entrypoint: None,
         }
     );
-    let auth_mode = if managed_access_keys {
-        AuthMode::BedrockAccessKeys
-    } else {
-        AuthMode::BedrockApiKey
-    };
+    let auth_mode = AuthMode::BedrockApiKey;
     assert_account_updated(&mut mcp, Some(auth_mode)).await?;
     assert_eq!(
         read_account(&mut mcp).await?,
@@ -1451,37 +1421,6 @@ async fn login_amazon_bedrock_replaces_primary_auth_and_persists_provider(
             requires_openai_auth: false,
         }
     );
-
-    if managed_access_keys {
-        let mut expected_logout_config = expected_config;
-        let expected_logout_config_root = expected_logout_config
-            .as_table_mut()
-            .expect("config should be a table");
-        expected_logout_config_root.remove("model_provider");
-        expected_logout_config_root.remove("model");
-        expected_logout_config["model_providers"][provider_id]
-            .as_table_mut()
-            .expect("Bedrock provider config should be a table")
-            .remove("aws");
-
-        let request_id = mcp.send_logout_account_request().await?;
-        let response: LogoutAccountResponse =
-            timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(request_id)).await??;
-        assert_eq!(response, LogoutAccountResponse {});
-        assert_eq!(load_file_auth(codex_home.path())?, None);
-        assert_eq!(read_config_toml(codex_home.path())?, expected_logout_config);
-        assert!(!codex_home.path().join(".env").exists());
-        assert_account_updated(&mut mcp, /*auth_mode*/ None).await?;
-        assert_eq!(
-            read_account(&mut mcp).await?,
-            GetAccountResponse {
-                user_id: None,
-                workspace_routing: None,
-                account: None,
-                requires_openai_auth: true,
-            }
-        );
-    }
 
     Ok(())
 }
@@ -1541,56 +1480,6 @@ async fn login_amazon_bedrock_rejects_non_bedrock_provider_override_without_chan
         maybe_updated.is_err(),
         "account/updated should not be emitted when the provider is overridden"
     );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn login_amazon_bedrock_access_keys_rejects_overridden_aws_configuration() -> Result<()> {
-    for (field, value) in [("profile", "other-account"), ("region", "eu-west-1")] {
-        let key = format!("model_providers.amazon-bedrock.aws.{field}");
-        let config_override = format!(r#"{key}="{value}""#);
-        let codex_home = TempDir::new()?;
-        create_config_toml(codex_home.path(), CreateConfigTomlParams::default())?;
-        login_with_api_key(
-            codex_home.path(),
-            "sk-test-key",
-            AuthCredentialsStoreMode::File,
-            AuthKeyringBackendKind::default(),
-        )?;
-        let expected_auth = load_file_auth(codex_home.path())?;
-
-        let mut mcp = TestAppServer::builder()
-            .with_codex_home(codex_home.path())
-            .without_auto_env()
-            .with_env_overrides(&[("OPENAI_API_KEY", None)])
-            .with_args(&["-c", &config_override])
-            .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
-            .await?;
-        let config_path = codex_home.path().join("config.toml");
-        let expected_config = std::fs::read_to_string(&config_path)?;
-
-        let request_id = mcp
-            .send_login_account_request(json!({
-                "type": "amazonBedrockAccessKeys",
-                "accessKeyId": "managed-access-key-id",
-                "secretAccessKey": "managed-secret-access-key",
-                "region": "us-west-2",
-            }))
-            .await?;
-        let error = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.read_stream_until_error_message(RequestId::Integer(request_id)),
-        )
-        .await??;
-
-        assert_eq!(
-            error.error.message,
-            format!("Cannot configure `{key}`: Overridden by session flags")
-        );
-        assert_eq!(load_file_auth(codex_home.path())?, expected_auth);
-        assert_eq!(std::fs::read_to_string(&config_path)?, expected_config);
-    }
 
     Ok(())
 }
@@ -2065,10 +1954,7 @@ async fn login_account_amazon_bedrock_rejects_invalid_credentials_without_change
         mcp.read_stream_until_error_message(RequestId::Integer(request_id)),
     )
     .await??;
-    assert_eq!(
-        error.error.message,
-        "AWS access key ID and secret access key must not be empty."
-    );
+    assert!(error.error.message.contains("amazonBedrockAccessKeys"));
     assert_eq!(load_file_auth(codex_home.path())?, None);
     assert_eq!(read_config_toml(codex_home.path())?, expected_config);
 

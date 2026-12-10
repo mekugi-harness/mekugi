@@ -15,7 +15,6 @@ use codex_app_server_protocol::DesktopOnboardingEntrypoint;
 use codex_app_server_protocol::GetAccountRateLimitsParams;
 use codex_core::McpRefreshReason;
 use codex_login::LoginOnboardingEntrypoint;
-use codex_login::login_with_bedrock_access_keys;
 use codex_mcp::ema_auth_scope;
 use codex_model_provider::is_supported_amazon_bedrock_region;
 use codex_rmcp_client::EnterpriseOAuthCredentialGuard;
@@ -91,15 +90,6 @@ enum RefreshTokenRequestOutcome {
 enum CloudLoginProvider {
     AmazonBedrock,
     Gcp,
-}
-
-enum BedrockLoginCredentials {
-    ApiKey(String),
-    AccessKeys {
-        access_key_id: String,
-        secret_access_key: String,
-        session_token: Option<String>,
-    },
 }
 
 impl Drop for ActiveLogin {
@@ -414,26 +404,7 @@ impl AccountRequestProcessor {
             } => {
                 self.login_amazon_bedrock_v2(
                     request_id,
-                    BedrockLoginCredentials::ApiKey(api_key),
-                    region,
-                    provider_id.unwrap_or(BedrockProviderId::AmazonBedrock),
-                )
-                .await;
-            }
-            LoginAccountParams::AmazonBedrockAccessKeys {
-                access_key_id,
-                secret_access_key,
-                session_token,
-                region,
-                provider_id,
-            } => {
-                self.login_amazon_bedrock_v2(
-                    request_id,
-                    BedrockLoginCredentials::AccessKeys {
-                        access_key_id,
-                        secret_access_key,
-                        session_token,
-                    },
+                    api_key,
                     region,
                     provider_id.unwrap_or(BedrockProviderId::AmazonBedrock),
                 )
@@ -531,30 +502,15 @@ impl AccountRequestProcessor {
     async fn login_amazon_bedrock_v2(
         &self,
         request_id: ConnectionRequestId,
-        credentials: BedrockLoginCredentials,
+        api_key: String,
         region: String,
         provider_id: BedrockProviderId,
     ) {
         let result = async {
             self.ensure_provider_login_allowed(CloudLoginProvider::AmazonBedrock)?;
 
-            match &credentials {
-                BedrockLoginCredentials::ApiKey(api_key) => {
-                    if api_key.trim().is_empty() {
-                        return Err(invalid_request("Amazon Bedrock API key must not be empty."));
-                    }
-                }
-                BedrockLoginCredentials::AccessKeys {
-                    access_key_id,
-                    secret_access_key,
-                    ..
-                } => {
-                    if access_key_id.trim().is_empty() || secret_access_key.trim().is_empty() {
-                        return Err(invalid_request(
-                            "AWS access key ID and secret access key must not be empty.",
-                        ));
-                    }
-                }
+            if api_key.trim().is_empty() {
+                return Err(invalid_request("Amazon Bedrock API key must not be empty."));
             }
             let region = region.trim();
             if !is_supported_amazon_bedrock_region(region) {
@@ -568,9 +524,7 @@ impl AccountRequestProcessor {
                 &self.config_manager,
                 BedrockProviderConfig {
                     provider_id,
-                    region: matches!(&credentials, BedrockLoginCredentials::AccessKeys { .. })
-                        .then_some(region),
-                    profile: None,
+                    region: None,
                 },
             )
             .await?;
@@ -579,33 +533,13 @@ impl AccountRequestProcessor {
                 .await
                 .map_err(map_config_error)?;
 
-            match credentials {
-                BedrockLoginCredentials::ApiKey(api_key) => login_with_bedrock_api_key(
-                    &self.config.codex_home,
-                    api_key.trim(),
-                    region,
-                    self.config.cli_auth_credentials_store_mode,
-                    self.config.auth_keyring_backend_kind(),
-                ),
-                BedrockLoginCredentials::AccessKeys {
-                    access_key_id,
-                    secret_access_key,
-                    session_token,
-                } => {
-                    let session_token = session_token
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|token| !token.is_empty());
-                    login_with_bedrock_access_keys(
-                        &self.config.codex_home,
-                        access_key_id.trim(),
-                        secret_access_key.trim(),
-                        session_token,
-                        self.config.cli_auth_credentials_store_mode,
-                        self.config.auth_keyring_backend_kind(),
-                    )
-                }
-            }
+            login_with_bedrock_api_key(
+                &self.config.codex_home,
+                api_key.trim(),
+                region,
+                self.config.cli_auth_credentials_store_mode,
+                self.config.auth_keyring_backend_kind(),
+            )
             .map_err(|err| internal_error(format!("failed to save Amazon Bedrock auth: {err}")))?;
             self.auth_manager.reload().await;
             self.config_manager.clear_chatgpt_config_loader();
