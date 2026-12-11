@@ -710,3 +710,53 @@ fn pre_write_pending_and_latest_stale_hint_survive_same_cell_writes() {
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].change_ids, vec![rec2.id]);
 }
+
+#[test]
+fn stale_hints_prioritize_read_targets_over_unrelated_live_writes_while_keeping_latest_snapshot() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let mut tracker = ShellChangeTracker::default();
+    let keys: Vec<PathBuf> = ["a.rs", "b.rs", "c.rs", "target.rs"]
+        .iter()
+        .map(|name| PathBuf::from(format!("/workspace/{name}")))
+        .collect();
+    tracker.record_observed_keys(&keys);
+
+    let v0 = h.blob(
+        reg, b"v0
+",
+    );
+    let v1 = h.blob(
+        reg, b"v1
+",
+    );
+    let v2 = h.blob(
+        reg, b"v2
+",
+    );
+
+    let rec1 = h.shell_record(vec![Harness::ev("a.rs", v0.clone(), v1.clone())]);
+    tracker.record_shell_record(&rec1);
+    let pre_write = tracker.stale_hints_for_keys(&[keys[0].clone()]);
+    tracker.mark_fresh(&[keys[0].clone()]);
+
+    let rec2 = h.shell_record(vec![
+        Harness::ev("a.rs", v1.clone(), v2.clone()),
+        Harness::ev("b.rs", v0.clone(), v1.clone()),
+        Harness::ev("c.rs", v0.clone(), v1.clone()),
+        Harness::ev("target.rs", v0, v1),
+    ]);
+    tracker.record_shell_record(&rec2);
+
+    let live_mutated = tracker.stale_hints_for_keys(&keys[0..3]);
+    let read_hints = tracker.stale_hints_for_keys(&[keys[3].clone()]);
+    let merged = merge_stale_hints(Vec::new(), live_mutated, pre_write, read_hints);
+    assert_eq!(merged[0].display_path, "target.rs");
+    let a_hint = merged
+        .iter()
+        .find(|hint| hint.display_path == "a.rs")
+        .expect("a.rs hint");
+    assert_eq!(a_hint.change_ids, vec![rec2.id]);
+    let rendered = render_stale_replace_hints(&merged, Some(&h.store)).expect("rendered hints");
+    assert!(rendered.contains("target.rs changed by shell since last read"));
+}

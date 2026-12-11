@@ -990,9 +990,9 @@ pub(super) fn merge_stale_hints(
     let mut merged = Vec::new();
     for change in unchanged_hints
         .into_iter()
+        .chain(read_hints)
         .chain(live_mutated_hints)
         .chain(pre_write_hints)
-        .chain(read_hints)
     {
         if seen_paths.insert(change.display_path.clone()) {
             merged.push(change);
