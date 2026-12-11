@@ -46,6 +46,7 @@ type Main struct {
 // Secret drafts are renderer-local and are never retained by Main.
 type mainInput struct {
 	Session                                                      sessionpresentation.View
+	RunningAgents                                                int
 	Draft                                                        composer.Draft
 	Now                                                          time.Time
 	ReadOnly, Focused, Empty, Picker, Secret, Question, TurnIdle bool
@@ -243,7 +244,7 @@ func (m *Main) layout(in mainInput, painter *activityui.Painter, width, height i
 		rule = painter.Theme.Danger() + strings.Repeat("─", width) + terminalui.Reset
 	}
 	if boxed {
-		line := m.statusLine(painter.Theme, presentation.Status, in.Now, painter.Colors, width, len(frame))
+		line := m.statusLine(painter.Theme, presentation.Status, in.RunningAgents, in.Now, painter.Colors, width, len(frame))
 		if in.ParentHint != "" {
 			x, hintWidth := ansi.StringWidth(line), ansi.StringWidth(in.ParentHint)
 			separator := ""
@@ -494,8 +495,8 @@ func contextBar(used float64, color string) string {
 // statusLine shows the turn status above the draft, from column 0. Notices
 // keep a dismissal control after their label, preceded by a details control
 // when the label hides text.
-func (m *Main) statusLine(theme diffrender.Theme, status sessionpresentation.MainStatus, now time.Time, colors terminalui.Colors, width, row int) string {
-	label, count := paintMainStatus(theme, status, now, colors, m.session.ReadOnly != sessionpresentation.Replay, m.ProcessHover)
+func (m *Main) statusLine(theme diffrender.Theme, status sessionpresentation.MainStatus, runningAgents int, now time.Time, colors terminalui.Colors, width, row int) string {
+	label, count := paintMainStatus(theme, status, runningAgents, now, colors, m.session.ReadOnly != sessionpresentation.Replay, m.ProcessHover)
 	hit := func(visible int) {
 		if count.W > 0 && count.X+count.W <= visible {
 			m.ProcessCount = Rect{count.X, row, count.W, 1}

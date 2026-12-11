@@ -41,16 +41,16 @@ func TestUISnapshotMainWorkspacePaths(t *testing.T) {
 func TestStatLineWorkspaceOrderAndDrops(t *testing.T) {
 	s := Shell{RosterLabel: "Agents"}
 	in := ShellStatus{Agent: "Main", Title: "Fix login", Workspace: "/home/dev/projects/mekugi", Empty: true, Skills: "skills: go",
-		Summary: activityui.RosterSummary{Counts: []string{"◐ 1"}, Children: true}}
+		Summary: activityui.RosterSummary{Settled: []string{"! 1"}, Children: true}}
 	for _, tc := range []struct {
 		width int
 		want  string
 	}{
-		{120, "  Main • ◐ 1 • Fix login • /home/dev/projects/mekugi • skills: go • ↓ roster • ctrl+e view"},
-		{80, "  Main • ◐ 1 • Fix login • …ojects/mekugi • skills: go • ↓ roster • ctrl+e view"},
-		{56, "  Main • ◐ 1 • Fix login • …s/mekugi • ↓ roster"},
-		{44, "  Main • ◐ 1 • Fix login • ↓ roster"},
-		{30, "  Main • ◐ 1 • Fix login"},
+		{120, "  Main • ! 1 • Fix login • /home/dev/projects/mekugi • skills: go • ↓ roster • ctrl+e view"},
+		{80, "  Main • ! 1 • Fix login • …ojects/mekugi • skills: go • ↓ roster • ctrl+e view"},
+		{56, "  Main • ! 1 • Fix login • …s/mekugi • ↓ roster"},
+		{44, "  Main • ! 1 • Fix login • ↓ roster"},
+		{30, "  Main • ! 1 • Fix login"},
 	} {
 		if got := ansi.Strip(s.StatLine(in, tc.width, 0)); got != tc.want {
 			t.Errorf("width %d: stat line = %q, want %q", tc.width, got, tc.want)
@@ -88,18 +88,18 @@ func TestMainComposerCaptionHighLimit(t *testing.T) {
 	}
 }
 
-// Failure and working counts outlast the title.
+// The failure count outlasts the title; the finished count can drop first.
 func TestStatLineCountsOutlastTitle(t *testing.T) {
 	s := Shell{RosterLabel: "Agents"}
 	in := ShellStatus{Agent: "Main", Title: "Fix the flaky login test", Workspace: "/workspace",
-		Summary: activityui.RosterSummary{Counts: []string{"◐ 2", "✓ 3", "! 1"}, Children: true}}
+		Summary: activityui.RosterSummary{Settled: []string{"✓ 3", "! 1"}, Children: true}}
 	for _, tc := range []struct {
 		width int
 		want  string
 	}{
-		{40, "  Main • ◐ 2 • ✓ 3 • ! 1 • Fix the fla…"},
-		{34, "  Main • ◐ 2 • ! 1 • Fix the fla…"},
-		{28, "  Main • ◐ 2 • ! 1"},
+		{34, "  Main • ✓ 3 • ! 1 • Fix the fla…"},
+		{28, "  Main • ! 1 • Fix the fla…"},
+		{22, "  Main • ! 1"},
 	} {
 		if got := ansi.Strip(s.StatLine(in, tc.width, 0)); got != tc.want {
 			t.Errorf("width %d: stat line = %q, want %q", tc.width, got, tc.want)

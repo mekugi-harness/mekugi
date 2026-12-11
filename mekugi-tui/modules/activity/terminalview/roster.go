@@ -20,9 +20,10 @@ import (
 )
 
 // RosterSummary carries the subagent facts the session stat lines show in
-// place of Main's roster row: glyph counts, net edited lines and cost.
+// place of Main's roster row: agent counts, net edited lines and cost.
 type RosterSummary struct {
-	Counts   []string // Painted working, finished and error counts; zero counts are omitted.
+	Running  int
+	Settled  []string // Painted finished and error counts; zero counts are omitted.
 	Net      string
 	Cost     string // Session total, including Main.
 	Children bool
@@ -30,7 +31,7 @@ type RosterSummary struct {
 
 func (v *View) RosterSummary() RosterSummary {
 	var s RosterSummary
-	var working, finished, errors int
+	var finished, errors int
 	var cost float64
 	costKnown, partial := false, false
 	for _, row := range v.Roster() {
@@ -46,21 +47,18 @@ func (v *View) RosterSummary() RosterSummary {
 		s.Children = true
 		switch v.agentStatus(row.Agent) {
 		case '◐':
-			working++
+			s.Running++
 		case '✓':
 			finished++
 		case '!':
 			errors++
 		}
 	}
-	if working > 0 {
-		s.Counts = append(s.Counts, v.Painter.Theme.Warning()+fmt.Sprintf("◐ %d", working)+terminalui.Reset)
-	}
 	if finished > 0 {
-		s.Counts = append(s.Counts, terminalui.Dim+fmt.Sprintf("✓ %d", finished)+terminalui.Undim)
+		s.Settled = append(s.Settled, terminalui.Dim+fmt.Sprintf("✓ %d", finished)+terminalui.Undim)
 	}
 	if errors > 0 {
-		s.Counts = append(s.Counts, v.Painter.Theme.Danger()+fmt.Sprintf("! %d", errors)+terminalui.Reset)
+		s.Settled = append(s.Settled, v.Painter.Theme.Danger()+fmt.Sprintf("! %d", errors)+terminalui.Reset)
 	}
 	if v.NetCounts != nil {
 		s.Net = strings.TrimSpace(diffrender.CountStats(*v.NetCounts, v.Painter.Theme))

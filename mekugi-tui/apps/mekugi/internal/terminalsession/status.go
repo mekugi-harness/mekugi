@@ -65,14 +65,19 @@ func PaintSessionStatus(theme diffrender.Theme, label sessionpresentation.Label,
 // The running-process count is dark amber and underlined only while the
 // pointer is over it.
 // Source: apps/mekugi/internal/router/composer_notice.go:32:91@1145fbbc.
-func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStatus, now time.Time, colors terminalui.Colors, clickable, hover bool) (string, Rect) {
+func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStatus, runningAgents int, now time.Time, colors terminalui.Colors, clickable, hover bool) (string, Rect) {
+	const separator = terminalui.Dim + " · " + terminalui.Undim
 	var count Rect
 	label := PaintSessionStatus(theme, status.Composer, now, colors)
 	if status.ComposerOverride {
 		label = status.Composer.Text
 	}
 	if status.ShellMode {
-		label = theme.Danger() + "Shell Mode" + terminalui.Reset + " · " + label
+		shell := theme.Danger() + "Shell Mode" + terminalui.Reset
+		if label != "" {
+			shell += separator + label
+		}
+		label = shell
 	}
 	if status.Away {
 		if label != "" {
@@ -83,7 +88,7 @@ func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStat
 	}
 	if status.Processes > 0 {
 		if label != "" {
-			label += terminalui.Dim + " · " + terminalui.Undim
+			label += separator
 		}
 		text := fmt.Sprintf("%d running processes", status.Processes)
 		if clickable {
@@ -102,6 +107,16 @@ func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStat
 		colors.Foreground, colors.HasForeground = ink, true
 		label += activityui.StatusPulse(text, now, colors) + terminalui.Reset
 	}
+	if runningAgents > 0 {
+		if label != "" {
+			label += separator
+		}
+		noun := "agents"
+		if runningAgents == 1 {
+			noun = "agent"
+		}
+		label += theme.Accent() + fmt.Sprintf("%d running %s", runningAgents, noun) + terminalui.Reset
+	}
 	notice := PaintSessionStatus(theme, status.Feedback, now, colors)
 	if notice == "" {
 		return label, count
@@ -109,7 +124,7 @@ func paintMainStatus(theme diffrender.Theme, status sessionpresentation.MainStat
 	if label == "" {
 		return notice, count
 	}
-	return label + terminalui.Dim + " · " + terminalui.Undim + notice, count
+	return label + separator + notice, count
 }
 
 func MainStatusDetails(status sessionpresentation.MainStatus) string {

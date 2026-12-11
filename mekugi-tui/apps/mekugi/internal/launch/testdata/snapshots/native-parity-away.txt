@@ -4,9 +4,9 @@ mekugi-app-server/test
 
 
 
-Away · ◐ Working 1m51s
+Away · ◐ Working 1m51s · 1 running agent
 ────────────────────────────────────────────────────────────────────────────────────
 ❯  
 ────────────────────────────────────────────────────────────────────────────────────
   gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
-  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

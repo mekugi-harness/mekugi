@@ -4,9 +4,9 @@
   internal/terminalview/snapshot_test.go
 
   @! include excluded files
-
+1 running agent
 ──────────────────────────────────────────
 ❯ @snapshot 
 ──────────────────────────────────────────
   gpt-5 (medium) · standard
-  Main • ◐ 1 • Direct Session • /tmp/ws
+  Main • Direct… • /tmp/ws • ctrl+e view

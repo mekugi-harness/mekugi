@@ -6,9 +6,9 @@
 ├ Ran     skills-mgr get masked; pwd
 └ Ran     exit 0 && skills-mgr get skipped
 
-
+1 running agent
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯  
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
   gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
-  Main • ◐ 1 • Direct Session • /tmp/ws • 2 loaded skills • ↓ roster • → diff • ctrl+e view
+  Main • Direct Session • /tmp/ws • 2 loaded skills • ↓ roster • → diff • ctrl+e view

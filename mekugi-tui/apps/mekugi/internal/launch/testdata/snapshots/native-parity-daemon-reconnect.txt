@@ -5,9 +5,9 @@ mekugi-app-server/test
   explain
   /btw follow-up · Esc close
 
-Reconnecting…
+1 running agent · Reconnecting…
 ────────────────────────────────────────────────────────────────────────────────────────
 ❯ local draft 
 ────────────────────────────────────────────────────────────────────────────────────────
   gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
-  Main • One-off • ◐ 1 • /tmp/ws • ctrl+e view
+  Main • One-off • /tmp/ws • ctrl+e view

@@ -11,14 +11,15 @@ estimated cost (plus the session total on Main), input (↑) and output (↓) to
 Main's throughput, and how much of the account's `5h` and `Weekly` rate limits
 is left once Codex reports it, as in `/status`. A limit turns amber with a quarter
 left and red with a tenth left, and stays on a narrow line after the cost leaves.
-The second names the displayed thread, its working (◐), finished (✓)
-and failed (!) subagent counts, the session title, the working directory, the
+The second names the displayed thread, its finished (✓) and
+failed (!) subagent counts, the session title, the working directory, the
 lines below the view after you scroll back (▼ N below), and the
 arrow keys that act on an empty composer: ↓ roster and → diff (or ← main from
 Diff), plus `ctrl+e` view. Narrow lines shorten the directory and title, then
-drop the least important parts; failed and working counts outlast the title.
+drop the least important parts; failed counts outlast the title.
 A read-only composer shows muted `Read only`. The line above it still
 shows the displayed thread's activity and elapsed time while it works.
+It also shows running processes, then running agents, when present.
 In a child thread, ↑ back to the named parent appears on that line.
 Click a hint to use it.
 A notice above the composer offers `[details]` when it hides text and `[×]` to dismiss it.

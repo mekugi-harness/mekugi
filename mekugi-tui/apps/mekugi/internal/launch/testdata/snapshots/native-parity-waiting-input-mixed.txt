@@ -10,9 +10,9 @@ mekugi-app-server/test
     !go test ./parser
     Keep existing input intact.
 
-◐ Working
+◐ Working · 1 running agent
 ──────────────────────────────────────────────────────
 ❯  
 ──────────────────────────────────────────────────────
   gpt-5 (medium) · standard
-  Main • ◐ 1 • Direct… • /tmp/ws • ↓ roster • → diff
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff

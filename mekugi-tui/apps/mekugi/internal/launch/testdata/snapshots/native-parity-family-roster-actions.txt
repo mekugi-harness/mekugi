@@ -24,4 +24,4 @@
  ◐ └ tests  Searching the web                                                                     0%  +3 -5
 ↑↓ agent · a child · ← back · esc close
   gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
-  Main • ◐ 2 • Direct Session • /tmp/ws
+  Main • Direct Session • /tmp/ws

@@ -86,15 +86,15 @@ func (in FrameInput) EmptyComposer() bool {
 		!m.Menu.Open() && !m.Panel.Open() && !m.Resume.Open() && !m.BTW.Open() && !m.Keybindings
 }
 
-// Status derives the second stat line from the same detached publication as the frame.
+// shellStatus derives the second stat line from the same detached publication as the frame.
 // Source: apps/mekugi/internal/router/native_shell.go:156:174@9fbf51e1.
-func (in FrameInput) Status() ShellStatus {
+func (in FrameInput) shellStatus(summary activityui.RosterSummary) ShellStatus {
 	if in.Playback {
 		return ShellStatus{Playback: true, PlaybackBar: in.PlaybackBar}
 	}
 	v := in.Main.session
 	status := ShellStatus{
-		Agent: in.rosterThreadLabel(), MainTab: v.Displayed.ID != v.Main.ID, Scroll: scrollLabel(in.displayedTranscript()), Summary: in.Agents.RosterSummary(),
+		Agent: in.rosterThreadLabel(), MainTab: v.Displayed.ID != v.Main.ID, Scroll: scrollLabel(in.displayedTranscript()), Summary: summary,
 		DiffUnseen: in.DiffUnseen, Prefix: in.Prefix, LiveCount: in.Live.Live(), Locked: in.Main.InterruptLocked, Empty: in.EmptyComposer(),
 		Workspace: v.SourceWorkspace(),
 	}
@@ -253,7 +253,12 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 				}
 				controls := sheetControls(iw-4, "↑↓ agent · "+next, "↑↓ agent", "↑↓")
 				roster = append(roster, terminalui.Dim+controls+terminalui.Undim)
-				counts := strings.Join(summary.Counts, terminalui.Dim+" · "+terminalui.Undim)
+				countParts := summary.Settled
+				if summary.Running > 0 {
+					working := shell.Theme.Warning() + fmt.Sprintf("◐ %d", summary.Running) + terminalui.Reset
+					countParts = append([]string{working}, countParts...)
+				}
+				counts := strings.Join(countParts, terminalui.Dim+" · "+terminalui.Undim)
 				legend := in.Agents.RoleLegend(max(0, iw-4-ansi.StringWidth(shell.RosterLabel+" · "+counts)-10))
 				roster[0] = terminalui.PanelHeading(shell.Theme.Accent(), shell.RosterLabel, counts, legend, iw-4)
 				ih -= len(roster) + 1
@@ -274,7 +279,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 		rosterHits := in.Agents.Hits
 		main := in.Main.Render(transcript, &in.Transcript.Painter, in.Prompts, MainOptions{
 			Now: in.Now, Focused: shell.Focus == 0, Version: in.Version, HideComposer: panel,
-			ParentHint: in.parentHint(),
+			ParentHint: in.parentHint(), RunningAgents: summary.Running,
 		}, iw, ih, live)
 		in.Agents.Hits = rosterHits
 		if len(main.Demands) != 0 {
@@ -327,7 +332,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 		}
 		content.Stats = []string{
 			captionLine(shell.Theme, view.Caption, usage, width),
-			shell.StatLine(in.Status(), width, height-1),
+			shell.StatLine(in.shellStatus(summary), width, height-1),
 		}
 	}
 	if parentHint.W > 0 {

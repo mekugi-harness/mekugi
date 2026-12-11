@@ -13,9 +13,9 @@
 
 
 
-Completed
+Completed · 1 running agent
 ────────────────────────────────────────────────────────────────────────────────────────
 ❯ preserve draft 
 ────────────────────────────────────────────────────────────────────────────────────────
   5h 88% left · Weekly 79% left
-  Main • ◐ 1 • Error details • /tmp/ws • ctrl+e view
+  Main • Error details • /tmp/ws • ctrl+e view

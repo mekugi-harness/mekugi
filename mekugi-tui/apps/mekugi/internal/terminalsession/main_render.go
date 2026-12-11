@@ -20,11 +20,12 @@ func (m *Main) Update(view sessionpresentation.View) {
 }
 
 type MainOptions struct {
-	Now          time.Time
-	Focused      bool
-	HideComposer bool
-	Version      string
-	ParentHint   string
+	Now           time.Time
+	Focused       bool
+	HideComposer  bool
+	Version       string
+	ParentHint    string
+	RunningAgents int
 }
 
 // Render paints the attached views without resolving source output. The application
@@ -62,9 +63,10 @@ func (m *Main) Render(transcript *activityui.View, painter *activityui.Painter, 
 		return MainFrame{Rows: m.Menu.ModalFrame(transcript, options.Now, width, height), Demands: transcript.OutputDemands()}
 	}
 	in := mainInput{
-		HideComposer: options.HideComposer,
-		ParentHint:   options.ParentHint,
-		Session:      presentation, Draft: presentation.Draft.Draft, Now: options.Now, ReadOnly: readOnly,
+		HideComposer:  options.HideComposer,
+		ParentHint:    options.ParentHint,
+		RunningAgents: options.RunningAgents,
+		Session:       presentation, Draft: presentation.Draft.Draft, Now: options.Now, ReadOnly: readOnly,
 		Focused: options.Focused, Empty: transcript.Empty(),
 		Picker: picker, Welcome: welcome(options.Version, presentation.Info.BackendVersion), Selection: SelectionStyle(&painter.Painter), TurnIdle: presentation.Interrupt.Turn == "",
 		ImageProtocol: transcript.ImageProtocol, ImageCellWidth: transcript.ImageCellWidth, ImageCellHeight: transcript.ImageCellHeight,

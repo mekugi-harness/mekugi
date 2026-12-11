@@ -17,4 +17,4 @@
   Found two failing fixtures.                                                               
   ↑↓ PgUp/PgDn g/G scroll · / find · y copy · ← back · esc close                            
   gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
-  Main • ◐ 1 • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

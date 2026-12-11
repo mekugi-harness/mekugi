@@ -186,7 +186,7 @@ func (s *Shell) StatLine(in ShellStatus, width, y int) string {
 	if in.SideLabel != "" && !in.SideSelected {
 		add(terminalui.Dim+in.SideLabel+terminalui.Undim, StatSide, 7)
 	}
-	for _, count := range in.Summary.Counts {
+	for _, count := range in.Summary.Settled {
 		drop := 2
 		if strings.Contains(count, "✓") {
 			drop = 6

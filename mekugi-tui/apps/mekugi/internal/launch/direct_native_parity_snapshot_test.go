@@ -646,8 +646,6 @@ func TestUISnapshotNativeShellComposer(t *testing.T) {
 			terminal := f.client.renderer.views.NewAttachment(tc.theme)
 			f.client.renderer.terminal = terminal
 			ev := f.await(func(ev sessionapi.NativeEvent) bool { return ev.Frame.View.Main.ID == "thr-main" })
-			ev.Frame.Family = nil
-			ev.Frame.Agents = nil
 			ev.Frame.View.Caption.Limits = nil
 			const width = 44
 			const script = "printf '%s\\n' \"你好\n$HOME\" | cat\n# comment"
@@ -745,6 +743,8 @@ func TestUISnapshotNativeWorkingFooter(t *testing.T) {
 			{"id":"thr-main","status":{"type":"active"}},
 			{"id":"thr-worker","parentThreadId":"thr-main","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"thr-main","depth":1,"agent_path":"/root/worker"}}},"status":{"type":"idle"},"agentStatus":{"completed":null},
 			 "tokenUsage":{"total":{"inputTokens":300,"outputTokens":6},"estimatedCostUsd":0.18}},
+			{"id":"thr-running","parentThreadId":"thr-main","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"thr-main","depth":1,"agent_path":"/root/running"}}},"status":{"type":"active"},"agentStatus":"running"},
+			{"id":"thr-waiting","parentThreadId":"thr-main","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"thr-main","depth":1,"agent_path":"/root/waiting"}}},"status":{"type":"active"},"agentStatus":"running"},
 			{"id":"thr-interrupted","parentThreadId":"thr-main","source":{"subAgent":{"thread_spawn":{"parent_thread_id":"thr-main","depth":1,"agent_path":"/root/interrupted"}}},"status":{"type":"idle"},"agentStatus":"interrupted"}
 		]}`)
 	}
