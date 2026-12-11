@@ -7,6 +7,7 @@ use crate::tools::context::ToolCallOrigin;
 use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::NotificationFuture;
 use codex_code_mode::ToolInvocationFuture;
 use codex_history::CodexHarnessMetadata;
@@ -15,7 +16,6 @@ use codex_protocol::ThreadId;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseItem;
 use codex_utils_output_truncation::with_serialization_allowance;
-use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -410,7 +410,7 @@ enum DispatchMessage {
         step_context: Weak<StepContext>,
         dispatch_trace: Box<NestedToolDispatchTrace>,
         cancellation_token: CancellationToken,
-        response_tx: oneshot::Sender<Result<JsonValue, String>>,
+        response_tx: oneshot::Sender<Result<CodeModeToolResult, String>>,
     },
     Notify {
         call_id: String,
@@ -446,18 +446,24 @@ impl CoreTurnHost {
         step_context: Arc<StepContext>,
         call_id: String,
         cancellation_token: CancellationToken,
-    ) -> impl std::future::Future<Output = Result<JsonValue, String>> + Send + 'static {
+    ) -> impl std::future::Future<Output = Result<CodeModeToolResult, String>> + Send + 'static
+    {
         if invocation.tool_name.namespace.as_deref() == Some("__mekugi_fs")
             && invocation.tool_name.name == "call"
         {
-            return futures::future::Either::Left(super::fs_call::execute(
-                Arc::clone(&self.session),
-                step_context,
-                invocation.cell_id,
-                call_id,
-                invocation.input,
-                cancellation_token,
-            ));
+            let session = Arc::clone(&self.session);
+            return futures::future::Either::Left(async move {
+                super::fs_call::execute(
+                    session,
+                    step_context,
+                    invocation.cell_id,
+                    call_id,
+                    invocation.input,
+                    cancellation_token,
+                )
+                .await
+                .map(CodeModeToolResult::from)
+            });
         }
         let invocation = submit_nested_tool(
             Arc::clone(&self.session),

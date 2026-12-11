@@ -769,6 +769,9 @@
             "code_mode": {
               "$ref": "#/definitions/FeatureToml_for_CodeModeConfigToml"
             },
+            "code_mode_all_tools_schema": {
+              "type": "boolean"
+            },
             "code_mode_buffered_exec": {
               "type": "boolean"
             },
@@ -782,6 +785,9 @@
               "type": "boolean"
             },
             "code_mode_interrupt": {
+              "type": "boolean"
+            },
+            "code_mode_mcp_result_dedup": {
               "type": "boolean"
             },
             "code_mode_only": {
@@ -848,6 +854,12 @@
               "type": "boolean"
             },
             "daybreak_program_propagation": {
+              "type": "boolean"
+            },
+            "defer_async_user_messaging": {
+              "type": "boolean"
+            },
+            "defer_current_time_tool": {
               "type": "boolean"
             },
             "defer_mailbox_preemption": {
@@ -1079,6 +1091,9 @@
               "type": "boolean"
             },
             "omit_skill_descriptions": {
+              "type": "boolean"
+            },
+            "omit_tool_namespace_descriptions": {
               "type": "boolean"
             },
             "output_token_replay": {
@@ -7391,6 +7406,9 @@
         "code_mode": {
           "$ref": "#/definitions/FeatureToml_for_CodeModeConfigToml"
         },
+        "code_mode_all_tools_schema": {
+          "type": "boolean"
+        },
         "code_mode_buffered_exec": {
           "type": "boolean"
         },
@@ -7404,6 +7422,9 @@
           "type": "boolean"
         },
         "code_mode_interrupt": {
+          "type": "boolean"
+        },
+        "code_mode_mcp_result_dedup": {
           "type": "boolean"
         },
         "code_mode_only": {
@@ -7470,6 +7491,12 @@
           "type": "boolean"
         },
         "daybreak_program_propagation": {
+          "type": "boolean"
+        },
+        "defer_async_user_messaging": {
+          "type": "boolean"
+        },
+        "defer_current_time_tool": {
           "type": "boolean"
         },
         "defer_mailbox_preemption": {
@@ -7701,6 +7728,9 @@
           "type": "boolean"
         },
         "omit_skill_descriptions": {
+          "type": "boolean"
+        },
+        "omit_tool_namespace_descriptions": {
           "type": "boolean"
         },
         "output_token_replay": {

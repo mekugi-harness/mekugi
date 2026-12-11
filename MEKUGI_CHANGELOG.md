@@ -189,6 +189,14 @@ git diff rust-v0.173.0 HEAD
   retry advice, format multi-hour and multi-day waits in hours/days, and fall
   back to default `x-codex-*` window headers when `x-codex-active-limit` has no
   dedicated window prefix.
+- Selective upstream Codex Code Mode and prompt-size ports (from
+  `rust-v0.173.0..rust-v0.179.0-alpha.1`, MEKUGI-897) default standalone
+  `web.run` to compact instructions, deduplicate MCP text fallbacks in code-mode
+  output, expose TypeScript signatures on `ALL_TOOLS`, and adopt deferred tool
+  discovery with bounded world-state namespace hints. Mekugi retains its custom
+  `exec` and `fs` descriptions, `pauses_cell_deadline` host protocol field, and
+  3-tuple nested tool metadata, and omits upstream sync `request_user_input`
+  snapshots.
 
 ## Context and retained sessions
 

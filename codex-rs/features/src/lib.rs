@@ -150,6 +150,8 @@ pub enum Feature {
     CodeMode,
     /// Expose ranked tool discovery inside JavaScript code mode.
     CodeModeToolSearch,
+    /// Omit duplicate MCP text fallbacks when Code Mode prints the original result.
+    CodeModeMcpResultDedup,
     /// Removed compatibility flag for the configurable code-mode exec yield timeout.
     CodeModeBufferedExec,
     /// Run JavaScript code mode in the standalone host process.
@@ -166,6 +168,8 @@ pub enum Feature {
     CodeModeInterrupt,
     /// Removed compatibility flag for Code Mode tool description ordering.
     CodeModeToolDescriptionFirst,
+    /// Expose a separate TypeScript signature for each tool in ALL_TOOLS.
+    CodeModeAllToolsSchema,
     /// Restrict model-visible tools to code mode entrypoints (`exec`, `wait`).
     CodeModeOnly,
     /// Keep eligible MCP/app and dynamic tools deferred in exec, only in Code Mode Only.
@@ -306,6 +310,8 @@ pub enum Feature {
     ToolSearchAlwaysDeferMcpTools,
     /// Describe deferred tool namespaces in the model-visible world state.
     DeferredToolWorldState,
+    /// List only namespace names in the deferred tools hint.
+    OmitToolNamespaceDescriptions,
     /// Publish retained command sessions through incremental world state.
     CommandSessionsWorldState,
     /// Track top-level tool definitions in world state and emit incremental context updates.
@@ -436,6 +442,8 @@ pub enum Feature {
     SendAsyncMessage,
     /// Stock async user-message flag, disabled by Mekugi.
     SendMessageToUserAsync,
+    /// Defer async user messaging tools when native tool search is available.
+    DeferAsyncUserMessaging,
     /// Enable automatic review for approval prompts.
     GuardianApproval,
     /// Include standalone additional-context tool outputs in Guardian review history.
@@ -480,6 +488,8 @@ pub enum Feature {
     ReasoningEffortOverride,
     /// Add current-time reminders to model-visible context.
     CurrentTimeReminder,
+    /// Make the current-time tool discoverable on demand in Code Mode.
+    DeferCurrentTimeTool,
     /// Use UTC for the date in model-visible environment context.
     UtcEnvironmentDate,
     /// Report failed clock reads to the model without failing the turn.
@@ -1334,6 +1344,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::CodeModeMcpResultDedup,
+        key: "code_mode_mcp_result_dedup",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::CodeModeBufferedExec,
         key: "code_mode_buffered_exec",
         stage: Stage::Removed,
@@ -1379,6 +1395,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::CodeModeToolDescriptionFirst,
         key: "code_mode_tool_description_first",
         stage: Stage::Removed,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::CodeModeAllToolsSchema,
+        key: "code_mode_all_tools_schema",
+        stage: Stage::UnderDevelopment,
         default_enabled: false,
     },
     FeatureSpec {
@@ -1812,6 +1834,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: true,
     },
     FeatureSpec {
+        id: Feature::OmitToolNamespaceDescriptions,
+        key: "omit_tool_namespace_descriptions",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::CommandSessionsWorldState,
         key: "command_sessions_world_state",
         stage: Stage::UnderDevelopment,
@@ -2136,6 +2164,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::DeferAsyncUserMessaging,
+        key: "defer_async_user_messaging",
+        stage: Stage::Stable,
+        default_enabled: true,
+    },
+    FeatureSpec {
         id: Feature::TerminalVisualizationInstructions,
         key: "terminal_visualization_instructions",
         stage: Stage::UnderDevelopment,
@@ -2270,6 +2304,12 @@ pub const FEATURES: &[FeatureSpec] = &[
     FeatureSpec {
         id: Feature::CurrentTimeReminder,
         key: "current_time_reminder",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
+        id: Feature::DeferCurrentTimeTool,
+        key: "defer_current_time_tool",
         stage: Stage::UnderDevelopment,
         default_enabled: false,
     },

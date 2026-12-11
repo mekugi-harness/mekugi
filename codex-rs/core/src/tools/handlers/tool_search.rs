@@ -9,8 +9,10 @@ use crate::tools::handlers::tool_search_spec::ToolSearchSourceListing;
 use crate::tools::handlers::tool_search_spec::create_tool_search_tool;
 use crate::tools::registry::CoreToolRuntime;
 use crate::tools::registry::ToolExecutor;
+use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
 use crate::tools::router::ToolRouter;
+use crate::tools::spec_plan::is_hidden_by_code_mode_only;
 use bm25::Embedder;
 use bm25::EmbedderBuilder;
 use bm25::Language;
@@ -269,7 +271,24 @@ impl ToolSearchHandler {
             return Ok(boxed_tool_output(ToolSearchOutput { tools: Vec::new() }));
         }
 
-        let mut tools = self.search(query, limit);
+        let router = &step_context.tool_router;
+        let search_name = self.tool_name();
+        let model_only = router
+            .registered_tool(&search_name)
+            .is_some_and(|tool| is_hidden_by_code_mode_only(&search_name, tool.exposure))
+            && router
+                .model_visible_specs()
+                .iter()
+                .any(|spec| matches!(spec, ToolSpec::ToolSearch { .. }));
+        let mut tools = self.search(query, limit, |entry| {
+            // In Code Mode-only sessions, top-level search can be kept for model-only tools.
+            !model_only
+                || entry.tool_names().all(|name| {
+                    router
+                        .registered_tool(&name)
+                        .is_some_and(|tool| tool.exposure == ToolExposure::DeferredModelOnly)
+                })
+        });
         indirect_prefixes.apply_search(&mut tools);
 
         Ok(boxed_tool_output(ToolSearchOutput { tools }))
@@ -312,6 +331,7 @@ impl ToolSearchHandler {
                     tool.cached_runtime().map(Arc::as_ref),
                     || Cow::Owned(Arc::unwrap_or_clone(tool.spec())),
                     code_mode_input_schema_max_bytes,
+                    codex_code_mode::ToolCatalogFormat::Legacy,
                 );
                 let Some(definition) = definitions.iter().find(|definition| {
                     definition.tool_name.clone().with_default_namespace() == candidate_name
@@ -330,9 +350,15 @@ impl ToolSearchHandler {
         tools
     }
 
-    fn search(&self, query: &str, limit: usize) -> Vec<LoadableToolSpec> {
+    fn search(
+        &self,
+        query: &str,
+        limit: usize,
+        mut include: impl FnMut(&ToolSearchEntry) -> bool,
+    ) -> Vec<LoadableToolSpec> {
         coalesce_loadable_tool_specs(
             self.search_entries(query)
+                .filter(|entry| include(entry))
                 .take(limit)
                 .map(ToolSearchEntry::to_loadable_spec),
         )
@@ -352,7 +378,6 @@ mod tests {
     use super::*;
     use crate::tools::handlers::DynamicToolHandler;
     use crate::tools::handlers::McpHandler;
-    use crate::tools::registry::ToolExposure;
     use codex_mcp::ToolInfo;
     use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
     use codex_protocol::dynamic_tools::DynamicToolNamespaceSpec;
@@ -400,7 +425,7 @@ mod tests {
             prefixed.search_infos[0].entry.search_text,
             first.search_infos[0].entry.search_text
         );
-        let mut expected = first.search("Create events", /*limit*/ 1);
+        let mut expected = first.search("Create events", /*limit*/ 1, |_| true);
         let LoadableToolSpec::Namespace(namespace) = &mut expected[0] else {
             panic!("namespace")
         };
@@ -408,12 +433,15 @@ mod tests {
             panic!("function")
         };
         tool.description = format!("Guidance.\n\n{}", tool.description);
-        assert_eq!(prefixed.search("Create events", /*limit*/ 1), expected);
+        assert_eq!(
+            prefixed.search("Create events", /*limit*/ 1, |_| true),
+            expected
+        );
         registry.apply_functions_namespace_function_prefixes(/*prefixes*/ None);
         let cleared = cache.get_or_build(&registry, ToolSearchSourceListing::Include);
         assert_eq!(
-            cleared.search("Create events", /*limit*/ 1),
-            first.search("Create events", /*limit*/ 1)
+            cleared.search("Create events", /*limit*/ 1, |_| true),
+            first.search("Create events", /*limit*/ 1, |_| true)
         );
 
         let mut disabled_registry = ToolRegistry::default();

@@ -157,6 +157,7 @@ async fn models_client_hits_models_endpoint() {
             experimental_supported_tools: Vec::new(),
             input_modalities: default_input_modalities(),
             supports_search_tool: false,
+            deferred_message_user_tools: false,
             supports_experimental_context: false,
             use_responses_lite: false,
             supports_reasoning_effort_updates: true,

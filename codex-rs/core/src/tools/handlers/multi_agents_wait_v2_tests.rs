@@ -122,7 +122,8 @@ async fn all_wait_collects_every_selected_result_without_consuming_mail() {
     let output = pending
         .await
         .unwrap()
-        .code_mode_result(&function_payload(json!({})));
+        .code_mode_result(&function_payload(json!({})))
+        .into_json();
     assert_eq!(output["completed_agents"].as_array().unwrap().len(), 2);
     assert_eq!(
         pending_wait_activity(&session, &turn.sub_id)
@@ -153,7 +154,8 @@ async fn any_wait_returns_first_result_and_all_wait_addressed_mail_supersedes() 
         let output = pending
             .await
             .unwrap()
-            .code_mode_result(&function_payload(json!({})));
+            .code_mode_result(&function_payload(json!({})))
+            .into_json();
         assert_eq!(output["message"], "Wait completed.");
     }
 }
@@ -190,7 +192,8 @@ async fn selected_child_interruption_settles_all_slot() {
     let output = pending
         .await
         .unwrap()
-        .code_mode_result(&function_payload(json!({})));
+        .code_mode_result(&function_payload(json!({})))
+        .into_json();
     assert_eq!(output["completed_agents"].as_array().unwrap().len(), 2);
 }
 
@@ -217,7 +220,8 @@ async fn omitted_yield_is_indefinite_and_caller_cancellation_preserves_mail() {
     let output = pending
         .await
         .unwrap()
-        .code_mode_result(&function_payload(json!({})));
+        .code_mode_result(&function_payload(json!({})))
+        .into_json();
     assert_eq!(output["message"], "Wait interrupted by new input.");
     assert_wait_item_settled(
         &events,

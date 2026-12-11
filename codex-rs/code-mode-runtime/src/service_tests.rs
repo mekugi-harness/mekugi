@@ -18,6 +18,7 @@ use crate::FunctionCallOutputContentItem;
 use crate::ToolDefinition;
 use codex_code_mode_protocol::CodeModeSession;
 use codex_code_mode_protocol::CodeModeSessionCellExecutionLimits;
+use codex_code_mode_protocol::CodeModeToolResult;
 use codex_code_mode_protocol::NotificationFuture;
 use codex_code_mode_protocol::ToolInvocationFuture;
 use codex_protocol::ToolName;
@@ -591,7 +592,7 @@ impl CodeModeSessionDelegate for ReleasableToolDelegate {
         self.tool_started.notify_one();
         Box::pin(async move {
             tokio::select! {
-                _ = self.tool_release.notified() => Ok(JsonValue::Null),
+                _ = self.tool_release.notified() => Ok(CodeModeToolResult::from(JsonValue::Null)),
                 _ = cancellation_token.cancelled() => Err("cancelled".to_string()),
             }
         })
@@ -635,6 +636,7 @@ fn echo_tool() -> ToolDefinition {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }
@@ -1818,9 +1820,11 @@ impl CodeModeSessionDelegate for RecordingFsDelegate {
             .push(invocation.input.expect("fs invocation input"));
         Box::pin(async move {
             if is_read {
-                Ok(serde_json::json!({ "value": "ok" }))
+                Ok(CodeModeToolResult::from(
+                    serde_json::json!({ "value": "ok" }),
+                ))
             } else {
-                Ok(serde_json::json!({}))
+                Ok(CodeModeToolResult::from(serde_json::json!({})))
             }
         })
     }

@@ -1,21 +1,27 @@
+use codex_code_mode_protocol::CodeModeToolResult;
 use codex_code_mode_protocol::grpc;
 use codex_code_mode_protocol::host::MAX_FRAME_BYTES;
 use prost::Message;
 
 pub(super) fn encode(
-    result: Result<serde_json::Value, String>,
+    result: Result<CodeModeToolResult, String>,
 ) -> grpc::complete_tool_call_request::Outcome {
-    match result {
-        Ok(value) => match serde_json::to_vec(&value) {
-            Ok(output_json) => {
-                grpc::complete_tool_call_request::Outcome::Succeeded(grpc::ToolCallSucceeded {
-                    output_json,
-                })
+    let reply = result.and_then(|result| {
+        let (value, format) = match result {
+            CodeModeToolResult::Json(value) => (value, grpc::ToolResultFormat::Json),
+            CodeModeToolResult::McpCallToolResult(value) => {
+                (value, grpc::ToolResultFormat::McpCallToolResult)
             }
-            Err(error) => grpc::complete_tool_call_request::Outcome::Failed(grpc::ToolCallFailed {
-                message: format!("failed to encode code-mode tool result: {error}"),
-            }),
-        },
+        };
+        let output_json = serde_json::to_vec(&value)
+            .map_err(|error| format!("failed to encode code-mode tool result: {error}"))?;
+        Ok(grpc::ToolCallSucceeded {
+            output_json,
+            result_format: format as i32,
+        })
+    });
+    match reply {
+        Ok(reply) => grpc::complete_tool_call_request::Outcome::Succeeded(reply),
         Err(message) => {
             grpc::complete_tool_call_request::Outcome::Failed(grpc::ToolCallFailed { message })
         }

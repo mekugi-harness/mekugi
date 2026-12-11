@@ -31,7 +31,9 @@ use codex_code_mode::CodeModeSession;
 use codex_code_mode::CodeModeSessionOptions;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::CodeModeToolKind;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::RuntimeResponse;
+use codex_features::Feature;
 use codex_protocol::ThreadId;
 use codex_protocol::models::FunctionCallOutputContentItem;
 use futures::future::join_all;
@@ -634,7 +636,7 @@ fn submit_nested_tool(
     call_id: String,
     cancellation_token: CancellationToken,
 ) -> Result<
-    impl std::future::Future<Output = Result<JsonValue, FunctionCallError>> + Send + 'static,
+    impl std::future::Future<Output = Result<CodeModeToolResult, FunctionCallError>> + Send + 'static,
     FunctionCallError,
 > {
     let dispatch_started = std::time::Instant::now();
@@ -690,6 +692,11 @@ fn submit_nested_tool(
         encrypted_function_args: None,
         native_call: None,
     };
+    let dedup_mcp_result = step_context
+        .turn
+        .config
+        .features
+        .enabled(Feature::CodeModeMcpResultDedup);
     let result = tool_runtime.handle_tool_call_with_source(
         step_context,
         call,
@@ -702,7 +709,12 @@ fn submit_nested_tool(
     );
     Ok(async move {
         let output = result.await?;
-        Ok(output.code_mode_result())
+        Ok(match output.code_mode_result() {
+            CodeModeToolResult::McpCallToolResult(value) if !dedup_mcp_result => {
+                CodeModeToolResult::Json(value)
+            }
+            result => result,
+        })
     })
 }
 

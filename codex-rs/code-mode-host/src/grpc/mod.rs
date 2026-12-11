@@ -188,26 +188,26 @@ impl GrpcCodeModeHost {
         let session = self.state.session(&request.session_id)?;
         let invocation_id = validation::uuid(&request.invocation_id, "tool invocation ID")?;
         let result = match request.outcome {
-            Some(proto::complete_tool_call_request::Outcome::Succeeded(result)) => Ok(
-                serde_json::from_slice(&result.output_json).map_err(|error| {
-                    Status::invalid_argument(format!("invalid code-mode tool output JSON: {error}"))
-                })?,
-            ),
+            Some(proto::complete_tool_call_request::Outcome::Succeeded(result)) => {
+                Ok(conversions::tool_result(&result)?)
+            }
             Some(proto::complete_tool_call_request::Outcome::Failed(error)) => Err(error.message),
             Some(proto::complete_tool_call_request::Outcome::ReadFileResultChunk(chunk)) => {
                 let Some(parts) = session.receive_read_chunk(invocation_id, chunk)? else {
                     return Ok(Response::new(proto::CompleteToolCallResponse {}));
                 };
-                Ok(tokio::task::spawn_blocking(move || {
-                    let bytes = parts.concat();
-                    drop(parts);
-                    serde_json::from_slice(&bytes)
-                })
-                .await
-                .map_err(|e| Status::internal(e.to_string()))?
-                .map_err(|e| {
-                    Status::invalid_argument(format!("invalid fs.readFile output JSON: {e}"))
-                })?)
+                Ok(codex_code_mode_protocol::CodeModeToolResult::from(
+                    tokio::task::spawn_blocking(move || {
+                        let bytes = parts.concat();
+                        drop(parts);
+                        serde_json::from_slice::<serde_json::Value>(&bytes)
+                    })
+                    .await
+                    .map_err(|e| Status::internal(e.to_string()))?
+                    .map_err(|e| {
+                        Status::invalid_argument(format!("invalid fs.readFile output JSON: {e}"))
+                    })?,
+                ))
             }
             None => {
                 return Err(Status::invalid_argument(

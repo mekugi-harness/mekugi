@@ -283,6 +283,69 @@ fn namespace_diff_contains_only_changed_and_added_tools() {
 }
 
 #[test]
+fn enabling_incremental_exec_updates_reuses_unchanged_declaration_and_replaces_changed() {
+    let exec_v1 = json!({
+        "type": "namespace",
+        "name": "functions",
+        "description": "",
+        "tools": [
+            {"type": "custom", "name": "exec", "description": "catalog v1"}
+        ]
+    });
+    let exec_v2 = json!({
+        "type": "namespace",
+        "name": "functions",
+        "description": "",
+        "tools": [
+            {"type": "custom", "name": "exec", "description": "catalog v2"}
+        ]
+    });
+    let entries_v1 = Arc::new(vec![ExecDefinition {
+        key: "Tool: tools.a".to_string(),
+        description: "### a\nFirst.".to_string(),
+    }]);
+    let entries_v2 = Arc::new(vec![ExecDefinition {
+        key: "Tool: tools.a".to_string(),
+        description: "### a\nSecond.".to_string(),
+    }]);
+
+    let baseline_state =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![exec_v1.clone()]).unwrap();
+    let (baseline, _) = baseline_state.render_diff(PreviousSectionState::Absent);
+    let baseline = baseline.unwrap();
+
+    let unchanged = TopLevelToolsState::new(/*messages*/ Default::default(), vec![exec_v1])
+        .unwrap()
+        .with_incremental_exec_tools(Some(Arc::clone(&entries_v1)));
+    let (reused_snapshot, updates) = unchanged.render_diff(PreviousSectionState::Known(&baseline));
+    assert!(updates.is_empty());
+
+    // Subsequent catalog changes emit incremental deltas against the recorded hashes.
+    let delta_state =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![exec_v2.clone()])
+            .unwrap()
+            .with_incremental_exec_tools(Some(Arc::clone(&entries_v2)));
+    let (_, delta_updates) =
+        delta_state.render_diff(PreviousSectionState::Known(&reused_snapshot.unwrap()));
+    assert_eq!(delta_updates.len(), 1);
+
+    // Enabling incremental updates with a changed declaration replaces the full declaration.
+    let changed =
+        TopLevelToolsState::new(/*messages*/ Default::default(), vec![exec_v2.clone()])
+            .unwrap()
+            .with_incremental_exec_tools(Some(entries_v2));
+    let (_, replace_updates) = changed.render_diff(PreviousSectionState::Known(&baseline));
+    assert_eq!(
+        merge_world_state_updates(replace_updates),
+        vec![ResponseItem::AdditionalTools {
+            id: None,
+            role: "developer".to_string(),
+            tools: Arc::from(vec![exec_v2]),
+        }]
+    );
+}
+
+#[test]
 fn new_namespaces_share_one_notice_before_their_declarations() {
     let original = namespace("original", vec![declaration("lookup")]);
     let state =
