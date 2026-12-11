@@ -146,14 +146,13 @@ async fn internal_grants_do_not_require_review_or_hide_agent_grants() -> anyhow:
     Ok(())
 }
 
-#[test_case::test_case(TerminalSandboxSource::Native, SandboxType::None, SandboxPermissions::RequireEscalated; "native_disabled_sandbox_needs_review_when_enabled")]
-#[test_case::test_case(TerminalSandboxSource::Executor, SandboxType::None, SandboxPermissions::UseDefault; "executor_keeps_its_restricted_token_default")]
-#[test_case::test_case(TerminalSandboxSource::Native, SandboxType::WindowsMxc, SandboxPermissions::UseDefault; "native_mxc_ignores_legacy_level_changes")]
+#[test_case::test_case(TerminalSandboxSource::Native, SandboxType::None; "native")]
+#[test_case::test_case(TerminalSandboxSource::Executor, SandboxType::None; "executor")]
+#[test_case::test_case(TerminalSandboxSource::Native, SandboxType::WindowsMxc; "native_mxc")]
 #[tokio::test]
-async fn enabling_windows_sandbox_respects_the_launch_backend(
+async fn legacy_windows_sandbox_level_does_not_change_stdin_review(
     source: TerminalSandboxSource,
     sandbox_type: SandboxType,
-    expected: SandboxPermissions,
 ) -> anyhow::Result<()> {
     let (_session, turn) = make_session_and_context().await;
     let mut environment = turn
@@ -192,7 +191,7 @@ async fn enabling_windows_sandbox_respects_the_launch_backend(
         TerminalPolicy::capture(&environment, source, /*additional_permissions*/ None);
     assert_eq!(
         permissions.review_requirement(&current, environment.permission_profile()),
-        Ok(expected)
+        Ok(SandboxPermissions::UseDefault)
     );
     Ok(())
 }

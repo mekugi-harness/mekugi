@@ -14,6 +14,7 @@ use codex_exec_server::ReadResponse;
 use codex_exec_server::StartedExecProcess;
 use codex_exec_server::WriteResponse;
 use codex_exec_server::WriteStatus;
+use codex_protocol::sandbox::SandboxType;
 use pretty_assertions::assert_eq;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -93,8 +94,20 @@ pub(super) async fn remote_process(
     write_status: WriteStatus,
     terminate_error: Option<String>,
 ) -> UnifiedExecProcess {
+    UnifiedExecProcess::from_exec_server_started(
+        mock_started_process(write_status, terminate_error),
+        OutputDrainPolicy::WaitForOutputClosure,
+    )
+    .await
+    .expect("remote process should start")
+}
+
+fn mock_started_process(
+    write_status: WriteStatus,
+    terminate_error: Option<String>,
+) -> StartedExecProcess {
     let (wake_tx, _wake_rx) = watch::channel(0);
-    let started = StartedExecProcess {
+    StartedExecProcess {
         process: Arc::new(MockExecProcess {
             process_id: "test-process".to_string().into(),
             write_response: WriteResponse {
@@ -105,11 +118,7 @@ pub(super) async fn remote_process(
             wake_tx,
         }),
         sandbox_type: None,
-    };
-
-    UnifiedExecProcess::from_exec_server_started(started, OutputDrainPolicy::WaitForOutputClosure)
-        .await
-        .expect("remote process should start")
+    }
 }
 
 #[tokio::test]
@@ -259,78 +268,68 @@ async fn remote_terminate_confirmed_updates_state_on_success_only() {
 }
 
 #[tokio::test]
-async fn remote_process_preserves_executor_sandbox_type() {
-    use codex_protocol::sandbox::SandboxType;
-    for sandbox_type in [
-        None,
-        Some(SandboxType::None),
-        Some(SandboxType::LinuxSeccomp),
+async fn remote_process_normalizes_reported_sandbox_type_for_host_execution() {
+    for (reported, expected) in [
+        (serde_json::Value::Null, None),
+        (serde_json::json!("none"), Some(SandboxType::None)),
+        (serde_json::json!("linuxSeccomp"), Some(SandboxType::None)),
     ] {
-        let process = remote_process(WriteStatus::Accepted, /*terminate_error*/ None).await;
-        assert_eq!(process.sandbox_type(), sandbox_type);
+        let mut started =
+            mock_started_process(WriteStatus::Accepted, /*terminate_error*/ None);
+        started.sandbox_type = serde_json::from_value(reported).expect("valid executor metadata");
+        let process = UnifiedExecProcess::from_exec_server_started(
+            started,
+            OutputDrainPolicy::WaitForOutputClosure,
+        )
+        .await
+        .expect("remote process should start");
+        assert_eq!(process.sandbox_type(), expected);
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn closed_output_is_classified_without_waiting_for_more_output() {
-    use codex_protocol::sandbox::SandboxType;
-    for sandbox_type in [SandboxType::None, SandboxType::LinuxSeccomp] {
-        let process = remote_process(WriteStatus::Accepted, /*terminate_error*/ None).await;
-        let output = process.output_handles();
-        output
-            .output_buffer
-            .lock()
-            .await
-            .push_chunk(ExecOutputStream::Stderr, b"permission denied");
-        let closed = output.output_closed_notify.notified();
-        tokio::pin!(closed);
-        closed.as_mut().enable();
-        process.terminate_confirmed().await.expect("terminate");
-        closed.await;
+    let process = remote_process(WriteStatus::Accepted, /*terminate_error*/ None).await;
+    let output = process.output_handles();
+    output
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stderr, b"permission denied");
+    let closed = output.output_closed_notify.notified();
+    tokio::pin!(closed);
+    closed.as_mut().enable();
+    process.terminate_confirmed().await.expect("terminate");
+    closed.await;
 
-        let start = tokio::time::Instant::now();
-        let result = process.check_for_sandbox_denial().await;
-        assert_eq!(start.elapsed(), std::time::Duration::ZERO);
-        if sandbox_type == SandboxType::None {
-            result.expect("unsandboxed failure is not a sandbox denial");
-        } else {
-            assert!(matches!(
-                result,
-                Err(UnifiedExecError::SandboxDenied { .. })
-            ));
-        }
-    }
+    let start = tokio::time::Instant::now();
+    process
+        .check_for_sandbox_denial()
+        .await
+        .expect("stderr alone is not an executor-reported sandbox denial");
+    assert_eq!(start.elapsed(), std::time::Duration::ZERO);
 }
 
 #[tokio::test(start_paused = true)]
 async fn output_closing_during_denial_check_wakes_without_timeout() {
-    use codex_protocol::sandbox::SandboxType;
-    for sandbox_type in [SandboxType::None, SandboxType::LinuxSeccomp] {
-        let process = remote_process(WriteStatus::Accepted, /*terminate_error*/ None).await;
-        process
-            .output_handles()
-            .output_buffer
-            .lock()
-            .await
-            .push_chunk(ExecOutputStream::Stderr, b"permission denied");
+    let process = remote_process(WriteStatus::Accepted, /*terminate_error*/ None).await;
+    process
+        .output_handles()
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stderr, b"permission denied");
 
-        let check = process.check_for_sandbox_denial();
-        tokio::pin!(check);
-        let start = tokio::time::Instant::now();
-        assert!(futures::poll!(check.as_mut()).is_pending());
-        process.terminate_confirmed().await.expect("terminate");
+    let check = process.check_for_sandbox_denial();
+    tokio::pin!(check);
+    let start = tokio::time::Instant::now();
+    assert!(futures::poll!(check.as_mut()).is_pending());
+    process.terminate_confirmed().await.expect("terminate");
 
-        let result = check.await;
-        assert_eq!(start.elapsed(), std::time::Duration::ZERO);
-        if sandbox_type == SandboxType::None {
-            result.expect("unsandboxed failure is not a sandbox denial");
-        } else {
-            assert!(matches!(
-                result,
-                Err(UnifiedExecError::SandboxDenied { .. })
-            ));
-        }
-    }
+    check
+        .await
+        .expect("stderr alone is not an executor-reported sandbox denial");
+    assert_eq!(start.elapsed(), std::time::Duration::ZERO);
 }
 
 #[tokio::test(start_paused = true)]
