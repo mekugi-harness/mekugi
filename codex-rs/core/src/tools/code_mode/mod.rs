@@ -271,10 +271,14 @@ impl CodeModeService {
         record: &codex_change_history::ChangeRecord,
         mutated_keys: Vec<PathBuf>,
     ) {
-        self.lock_shell_changes().mark_fresh(&mutated_keys);
+        let seq = {
+            let mut tracker = self.lock_shell_changes();
+            tracker.record_observed_keys(&mutated_keys);
+            tracker.current_seq()
+        };
         let mut guard = self.lock_fs_receipts();
         let entry = guard.entry(cell_id.clone()).or_default();
-        entry.record_mutated_keys(mutated_keys);
+        entry.record_mutated_keys_with_seq(mutated_keys, seq);
         entry.record_record(is_rename, record);
     }
 
@@ -303,15 +307,17 @@ impl CodeModeService {
         exec: &ExecContext,
         response: &RuntimeResponse,
     ) -> Option<String> {
-        let mut read_keys = Vec::new();
         let mut read_keys_with_seq = Vec::new();
+        let mut mutated_keys_with_seq = Vec::new();
+        let mut candidate_keys = Vec::new();
         let mut receipts = match response {
             RuntimeResponse::Result { cell_id, .. }
             | RuntimeResponse::Terminated { cell_id, .. } => {
                 let mut cell_receipts = self.lock_fs_receipts().remove(cell_id);
                 if let Some(cell_receipts) = cell_receipts.as_mut() {
-                    read_keys = cell_receipts.read_keys();
                     read_keys_with_seq = cell_receipts.read_keys_with_seq();
+                    mutated_keys_with_seq = cell_receipts.mutated_keys_with_seq().to_vec();
+                    candidate_keys = cell_receipts.stale_candidate_keys();
                     if let Some((item, started_at_ms)) =
                         cell_receipts.take_standalone_read_item(cell_id)
                     {
@@ -349,18 +355,16 @@ impl CodeModeService {
         let (pending_shell, stale_hints) = {
             let mut tracker = self.lock_shell_changes();
             let hints = if is_replace_text_error {
-                let candidate_keys = receipts
-                    .as_ref()
-                    .map(fs_receipt::CellFsReceipts::unchanged_keys)
-                    .filter(|keys| !keys.is_empty())
-                    .unwrap_or(&read_keys);
-                tracker.stale_hints_for_keys(candidate_keys)
+                tracker.stale_hints_for_keys(&candidate_keys)
             } else {
                 if !read_keys_with_seq.is_empty() {
                     tracker.mark_fresh_up_to(&read_keys_with_seq);
                 }
                 Vec::new()
             };
+            if !mutated_keys_with_seq.is_empty() {
+                tracker.mark_fresh_up_to(&mutated_keys_with_seq);
+            }
             let pending = tracker.take_pending();
             (pending, hints)
         };

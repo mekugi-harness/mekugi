@@ -33,6 +33,8 @@ const MAX_DISPLAY_CHANGE_IDS: usize = 5;
 const MAX_RECENT_STALE_PATHS: usize = 64;
 const MAX_STALE_HINT_FILES: usize = 3;
 const MAX_STALE_DIFF_LINES: usize = 20;
+const MAX_STALE_DIFF_LINE_CHARS: usize = 240;
+const MAX_STALE_DIFF_BYTES: usize = 2048;
 
 #[derive(Debug, Default)]
 pub(super) struct CellFsReceipts {
@@ -43,6 +45,7 @@ pub(super) struct CellFsReceipts {
     read_cwd: Option<PathUri>,
     read_started_at_ms: Option<i64>,
     mutated_keys: HashSet<PathBuf>,
+    mutated_keys_with_seq: Vec<(PathBuf, u64)>,
     unchanged_keys: Vec<PathBuf>,
 }
 
@@ -123,6 +126,31 @@ impl CellFsReceipts {
         self.mutated_keys.extend(keys);
     }
 
+    pub(super) fn record_mutated_keys_with_seq(&mut self, keys: Vec<PathBuf>, seq: u64) {
+        self.mutated_keys_with_seq
+            .extend(keys.iter().cloned().map(|key| (key, seq)));
+        self.mutated_keys.extend(keys);
+    }
+
+    pub(super) fn mutated_keys_with_seq(&self) -> &[(PathBuf, u64)] {
+        &self.mutated_keys_with_seq
+    }
+
+    pub(super) fn stale_candidate_keys(&self) -> Vec<PathBuf> {
+        let mut keys = Vec::new();
+        for key in self
+            .unchanged_keys
+            .iter()
+            .chain(self.reads.iter().flat_map(|read| read.keys.iter()))
+            .chain(self.mutated_keys.iter())
+        {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        keys
+    }
+
     pub(super) fn record_unchanged(&mut self, paths: &[String], workspace_root: Option<&Path>) {
         for path in paths {
             self.entries
@@ -133,17 +161,6 @@ impl CellFsReceipts {
 
     pub(super) fn record_unchanged_keys(&mut self, keys: &[PathBuf]) {
         self.unchanged_keys.extend(keys.iter().cloned());
-    }
-
-    pub(super) fn unchanged_keys(&self) -> &[PathBuf] {
-        &self.unchanged_keys
-    }
-
-    pub(super) fn read_keys(&self) -> Vec<PathBuf> {
-        self.reads
-            .iter()
-            .flat_map(|read| read.keys.iter().cloned())
-            .collect()
     }
 
     pub(super) fn read_keys_with_seq(&self) -> Vec<(PathBuf, u64)> {
@@ -706,6 +723,7 @@ impl ShellChangeTracker {
         self.seq
     }
 
+    #[cfg(test)]
     pub(super) fn mark_fresh(&mut self, keys: &[PathBuf]) {
         self.observed_keys.extend(keys.iter().cloned());
         if keys.is_empty() {
@@ -926,6 +944,16 @@ pub(super) fn render_shell_changes(
     ))
 }
 
+fn truncate_diff_line(line: &str, max_chars: usize) -> (String, bool) {
+    let mut chars = line.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        (format!("{prefix}..."), true)
+    } else {
+        (prefix, false)
+    }
+}
+
 pub(super) fn render_stale_replace_hints(
     hints: &[ShellFileChange],
     store: Option<&ChangeHistoryStore>,
@@ -965,22 +993,32 @@ pub(super) fn render_stale_replace_hints(
                 if diff_lines.is_empty() {
                     return None;
                 }
-                if diff_lines.len() <= MAX_STALE_DIFF_LINES {
-                    Some(diff_lines.join("\n"))
-                } else {
-                    let mut clipped: Vec<String> = diff_lines
-                        .into_iter()
-                        .take(MAX_STALE_DIFF_LINES)
-                        .map(str::to_owned)
-                        .collect();
-                    let last_id = change
-                        .change_ids
-                        .last()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| change.receipt.after_id.to_string());
-                    clipped.push(format!("... (run mchanges {last_id} for full diff)"));
-                    Some(clipped.join("\n"))
+                let mut out_lines = Vec::new();
+                let mut total_bytes = 0usize;
+                let mut clipped = false;
+                for line in diff_lines {
+                    if out_lines.len() >= MAX_STALE_DIFF_LINES {
+                        clipped = true;
+                        break;
+                    }
+                    let (bounded, line_clipped) =
+                        truncate_diff_line(line, MAX_STALE_DIFF_LINE_CHARS);
+                    if line_clipped {
+                        clipped = true;
+                    }
+                    let added_bytes = bounded.len() + usize::from(!out_lines.is_empty());
+                    if total_bytes + added_bytes > MAX_STALE_DIFF_BYTES {
+                        clipped = true;
+                        break;
+                    }
+                    total_bytes += added_bytes;
+                    out_lines.push(bounded);
                 }
+                if clipped {
+                    let full_ids = format_change_id_list(&change.change_ids);
+                    out_lines.push(format!("... (run mchanges {full_ids} for full diff)"));
+                }
+                Some(out_lines.join("\n"))
             });
         match diff_block {
             Some(diff) => blocks.push(format!("{header}\n{diff}")),

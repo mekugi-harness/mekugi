@@ -546,3 +546,52 @@ fn stale_replace_hints_render_compact_unified_diff_and_clip_long_diffs() {
         render_stale_replace_hints(&long_hints, Some(&h.store)).expect("clipped stale hint");
     assert!(long_rendered.contains(&format!("... (run mchanges {} for full diff)", rec_long.id)));
 }
+
+#[test]
+fn stale_replace_hints_bound_long_lines_and_include_all_merged_change_ids() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let min_key = PathBuf::from("/workspace/bundle.min.js");
+    let mut tracker = ShellChangeTracker::default();
+    tracker.record_observed_keys(std::slice::from_ref(&min_key));
+
+    let v0 = h.blob(reg, "a".repeat(600).as_bytes());
+    let v1 = h.blob(reg, "b".repeat(600).as_bytes());
+    let v2 = h.blob(reg, "c".repeat(600).as_bytes());
+    let rec1 = h.shell_record(vec![Harness::ev("bundle.min.js", v0, v1.clone())]);
+    let rec2 = h.shell_record(vec![Harness::ev("bundle.min.js", v1, v2)]);
+    tracker.record_shell_record(&rec1);
+    tracker.record_shell_record(&rec2);
+
+    let hints = tracker.stale_hints_for_keys(std::slice::from_ref(&min_key));
+    let rendered = render_stale_replace_hints(&hints, Some(&h.store)).expect("bounded stale hint");
+    assert!(rendered.lines().all(|line| line.chars().count() <= 260));
+    assert!(rendered.contains(&format!(
+        "... (run mchanges {},{} for full diff)",
+        rec1.id, rec2.id
+    )));
+}
+
+#[test]
+fn stale_candidate_keys_include_reads_unchanged_and_mutated_files() {
+    let mut receipts = CellFsReceipts::default();
+    let root = PathBuf::from("/workspace");
+    let read_path = root.join("read_only.rs");
+    let noop_path = root.join("noop.rs");
+    let mut_path = root.join("partial.rs");
+
+    let prepared = prepare_fs_read(
+        &read_path.to_string_lossy(),
+        &codex_utils_path_uri::PathUri::from_host_native_path(&root).expect("path uri"),
+        Some(&root),
+        None,
+    );
+    receipts.record_read_with_seq(prepared, 1);
+    receipts.record_unchanged_keys(std::slice::from_ref(&noop_path));
+    receipts.record_mutated_keys_with_seq(vec![mut_path.clone()], 1);
+
+    let candidates = receipts.stale_candidate_keys();
+    assert!(candidates.contains(&read_path));
+    assert!(candidates.contains(&noop_path));
+    assert!(candidates.contains(&mut_path));
+}
