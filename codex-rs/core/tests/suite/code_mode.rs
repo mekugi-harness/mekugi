@@ -4185,9 +4185,16 @@ text(JSON.stringify([
     Ok(())
 }
 
-// This model uses token-based tool-output truncation, giving the downstream
-// history assertions a stable `…N tokens truncated…` marker.
 const TOKEN_POLICY_TEST_MODEL: &str = "gpt-5.5";
+
+// Only the generated spill ID varies between runs.
+fn assert_spilled_output(actual: &str, expected: &str) {
+    let marker = assert_regex_match(r"tokens truncated \(id: [0-9a-f]{8}\)…", actual);
+    assert_eq!(
+        actual.replacen(&marker[0], "tokens truncated…", 1),
+        expected
+    );
+}
 
 // A nested `exec_command` limit applies to `result.output` inside JavaScript.
 // The outer code-mode and history budgets apply after the script calls `text`.
@@ -4210,21 +4217,27 @@ text(result.output);
     )
     .await?;
 
-    assert_eq!(
+    assert_spilled_output(
         text_item(
             &custom_tool_output_items(&second_mock.single_request(), "call-1"),
-            /*index*/ 1
+            /*index*/ 1,
         ),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789"
+        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
     );
 
     Ok(())
 }
 
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(Some(20_000), None; "explicit_limit_default_history")]
+#[test_case(Some(20_000), Some(50); "explicit_limit_small_history")]
+#[test_case(None, None; "omitted_limit_default_history")]
+#[test_case(None, Some(50); "omitted_limit_small_history")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_preserves_result_variable_before_default_history_truncation()
--> Result<()> {
+async fn code_mode_exec_nested_result_survives_history_limit(
+    nested_limit: Option<usize>,
+    history_limit: Option<usize>,
+) -> Result<()> {
     // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
     skip_if_wine_exec!(
         Ok(()),
@@ -4233,29 +4246,45 @@ async fn code_mode_exec_nested_limit_preserves_result_variable_before_default_hi
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
+    let mut args = serde_json::json!({ "cmd": "python3 -c \"print('x' * 50000, end='')\"" });
+    if let Some(limit) = nested_limit {
+        args["max_output_tokens"] = limit.into();
+    }
+    // A small history limit can leave only the marker. Check the JS value
+    // inside the cell so the assertion survives even a zero-byte preview.
+    let code = format!(
+        r#"// @exec: {{"max_output_tokens": 20000}}
+const result = await tools.exec_command({args});
+if (result.output !== "x".repeat(50000)) throw Error("incomplete nested output");
+text(result.output);
+"#
+    );
     let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
         &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\"",
-  max_output_tokens: 20000
-});
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
+        "emit nested output",
+        &code,
         TOKEN_POLICY_TEST_MODEL,
-        |_| {},
+        move |config| config.tool_output_token_limit = history_limit,
     )
     .await?;
 
     let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    assert_regex_match(
-        r"^Variable truncated: False\. Variable: x+…\d+ tokens truncated…x+$",
-        output,
+    assert!(
+        text_item(&items, /*index*/ 0)
+            .lines()
+            .any(|line| line == "Script completed")
     );
-
+    let output = text_item(&items, /*index*/ 1);
+    let body = output
+        .strip_prefix(
+            "Warning: truncated output (original token count: 12500)\nTotal output lines: 1\n\n",
+        )
+        .expect("one warning for the entire emitted value");
+    if history_limit.is_some() {
+        assert_spilled_output(body, "…12500 tokens truncated…");
+    } else {
+        assert_regex_match(r"^x+…\d+ tokens truncated \(id: [0-9a-f]{8}\)…x+$", body);
+    }
     Ok(())
 }
 
@@ -4305,136 +4334,6 @@ text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Vari
     Ok(())
 }
 
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_preserves_result_variable_before_configured_history_truncation()
--> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
-        &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\"",
-  max_output_tokens: 20000
-});
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
-        TOKEN_POLICY_TEST_MODEL,
-        |config| {
-            config.tool_output_token_limit = Some(50);
-        },
-    )
-    .await?;
-
-    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    // The 50-token override must shrink this 50,000-character value far below
-    // what the default 10,000-token history cap would retain.
-    assert!(
-        output.len() < 1_000,
-        "expected configured history cap to truncate the emitted value, got {} bytes",
-        output.len()
-    );
-    assert_regex_match(
-        r"^Variable truncated: False\. Variable: x+…\d+ tokens truncated…x+$",
-        output,
-    );
-
-    Ok(())
-}
-
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_default_history_truncation()
--> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
-        &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
-});
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
-        TOKEN_POLICY_TEST_MODEL,
-        |_| {},
-    )
-    .await?;
-
-    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    assert_regex_match(
-        r"^Variable truncated: False\. Variable: x+…\d+ tokens truncated…x+$",
-        output,
-    );
-
-    Ok(())
-}
-
-#[cfg_attr(windows, ignore = "no exec_command on Windows")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_without_nested_limit_preserves_result_variable_before_configured_history_truncation()
--> Result<()> {
-    // TODO(anp): Remove after Wine exec returns complete nested-tool output to code mode.
-    skip_if_wine_exec!(
-        Ok(()),
-        "only part of nested exec_command stdout reaches the code-mode result"
-    );
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (_test, second_mock) = run_code_mode_turn_with_model_and_config(
-        &server,
-        "use exec_command from code mode",
-        r#"// @exec: {"max_output_tokens": 20000}
-const result = await tools.exec_command({
-  cmd: "python3 -c \"import sys; sys.stdout.write('x' * 50000)\""
-});
-const resultVariableWasTruncated = result.output.length !== 50000;
-text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
-"#,
-        TOKEN_POLICY_TEST_MODEL,
-        |config| {
-            config.tool_output_token_limit = Some(50);
-        },
-    )
-    .await?;
-
-    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
-    let output = text_item(&items, /*index*/ 1);
-    // The 50-token override must shrink this 50,000-character value far below
-    // what the default 10,000-token history cap would retain.
-    assert!(
-        output.len() < 1_000,
-        "expected configured history cap to truncate the emitted value, got {} bytes",
-        output.len()
-    );
-    assert_regex_match(
-        r"^Variable truncated: False\. Variable: x+…\d+ tokens truncated…x+$",
-        output,
-    );
-
-    Ok(())
-}
-
 // The outer directive limits output after JavaScript emits it; it does not
 // limit `result.output` returned by the nested command.
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
@@ -4460,12 +4359,88 @@ text(result.output);
     )
     .await?;
 
-    assert_eq!(
+    assert_spilled_output(
         text_item(
             &custom_tool_output_items(&second_mock.single_request(), "call-1"),
-            /*index*/ 1
+            /*index*/ 1,
         ),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789"
+        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
+    );
+
+    Ok(())
+}
+
+#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[test_case(200, 500; "larger_nested_limit")]
+#[test_case(16, 5; "tiny_cell")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_exec_nested_limit_is_independent_of_emitted_output(
+    cell_limit: usize,
+    nested_limit: usize,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let code = format!(
+        r#"// @exec: {{"max_output_tokens": {cell_limit}}}
+const result = await tools.exec_command({{
+  cmd: "printf '%05000d' 0",
+  max_output_tokens: {nested_limit}
+}});
+if (!result.output.includes("{} tokens truncated")) throw Error("wrong nested limit");
+text(result.output);
+"#,
+        1250 - nested_limit,
+    );
+    let (_test, second_mock) = run_code_mode_turn(&server, "emit nested output", &code).await?;
+    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
+    let output = text_item(&items, /*index*/ 1);
+    assert!(output.starts_with("Warning: truncated output (original token count: 1250)"));
+    assert_eq!(output.matches("Warning: truncated output").count(), 1);
+    assert_eq!(output.matches("tokens truncated (id: ").count(), 1);
+
+    Ok(())
+}
+
+#[cfg_attr(windows, ignore = "no exec_command on Windows")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_mode_exec_nested_json_envelope_avoids_double_truncation_and_keeps_valid_json()
+-> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let (_test, second_mock) = run_code_mode_turn(
+        &server,
+        "emit nested exec_command result as JSON envelope",
+        r#"// @exec: {"max_output_tokens": 120}
+const result = await tools.exec_command({
+  cmd: "python3 -c \"import sys; sys.stdout.write('B' * 5000)\"",
+  max_output_tokens: 500
+});
+text(JSON.stringify(result));
+"#,
+    )
+    .await?;
+
+    let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
+    let output = text_item(&items, /*index*/ 1);
+    assert_eq!(
+        output.matches("Warning: truncated output").count(),
+        1,
+        "expected single truncation header, got: {output}"
+    );
+    let (_, json_body) = output.split_once("\n\n").expect("header separator");
+    let parsed: serde_json::Value =
+        serde_json::from_str(json_body).expect("truncated envelope must stay valid JSON");
+    assert_eq!(parsed["exit_code"], 0);
+    let inner = parsed["output"].as_str().expect("output string");
+    assert!(
+        !inner.contains("Warning: truncated output"),
+        "inner JSON output must not repeat warning header: {inner}"
+    );
+    assert!(
+        inner.contains("tokens truncated"),
+        "expected truncation marker inside JSON output: {inner}"
     );
 
     Ok(())
@@ -5485,9 +5460,9 @@ text("phase 2");
         ),
         text_item(&second_items, /*index*/ 0),
     );
-    assert_eq!(
+    assert_spilled_output(
         text_item(&second_items, /*index*/ 1),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789"
+        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
     );
 
     responses::mount_sse_once(
@@ -6203,9 +6178,9 @@ text("token one token two token three token four token five token six token seve
         ),
         text_item(&second_items, /*index*/ 0),
     );
-    assert_eq!(
+    assert_spilled_output(
         text_item(&second_items, /*index*/ 1),
-        "Warning: truncated output (original token count: 19)\nTotal output lines: 1\n\ntoken one to…13 tokens truncated… token seven"
+        "Warning: truncated output (original token count: 19)\nTotal output lines: 1\n\ntoken one to…13 tokens truncated… token seven",
     );
 
     Ok(())

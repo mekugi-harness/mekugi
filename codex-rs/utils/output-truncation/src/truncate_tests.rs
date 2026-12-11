@@ -4,6 +4,7 @@ use crate::approx_token_count;
 use crate::approx_tokens_from_byte_count_i64;
 use crate::formatted_output_at_token_boundaries;
 use crate::formatted_truncate_function_output_items_with_policy;
+use crate::formatted_truncate_function_output_items_with_spill;
 use crate::formatted_truncate_text;
 use crate::formatted_truncate_text_with_spill;
 use crate::mixed_output_at_token_boundaries;
@@ -845,4 +846,225 @@ fn witness_small_byte_budget_spill_exceeds_serialization_allowance() {
     assert!(truncated.contains(" (id: "));
     assert!(truncated.len() > history_policy.byte_budget());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn formatted_output_keeps_the_original_spill_at_equal_limits() {
+    let base = std::env::temp_dir().join(format!("codex-nested-spill-{}", std::process::id()));
+    let spill_dir = truncated_output_dir(&base);
+    let policy = TruncationPolicy::Tokens(20);
+    let inner = formatted_truncate_text_with_spill(&"x".repeat(200), policy, Some(&spill_dir));
+    let output = formatted_truncate_function_output_items_with_spill(
+        vec![text(&inner)],
+        policy,
+        |_| 0,
+        Some(&spill_dir),
+    );
+    assert_eq!(output, vec![text(&inner)]);
+    assert_eq!(std::fs::read_dir(&spill_dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn formatted_output_keeps_the_capture_omission_notice() {
+    let inner = format!(
+        "Warning: truncated output (original token count: 500)\n... 123 bytes omitted ...\n\n{}",
+        "x".repeat(200)
+    );
+    let output = formatted_truncate_function_output_items_with_policy(
+        vec![text(&inner)],
+        TruncationPolicy::Tokens(20),
+        |_| 0,
+    );
+    let [FunctionCallOutputContentItem::InputText { text }] = output.as_slice() else {
+        panic!("expected one text item");
+    };
+    assert_eq!(text.matches("Warning: truncated output").count(), 1);
+    assert!(text.contains("... 123 bytes omitted ..."));
+}
+
+#[test]
+fn format_truncation_avoids_stacked_warning_headers() {
+    let inner = "Warning: truncated output (original token count: 200)\nTotal output lines: 10\n\n"
+        .to_string()
+        + &"A".repeat(200);
+    let result = formatted_truncate_text(&inner, TruncationPolicy::Tokens(10));
+    assert_eq!(
+        result.matches("Warning: truncated output").count(),
+        1,
+        "expected single warning header, got: {result}"
+    );
+    assert!(
+        result.starts_with(
+            "Warning: truncated output (original token count: 200)\nTotal output lines: 10\n\n"
+        ),
+        "expected preserved inner token and line counts, got: {result}"
+    );
+}
+
+#[test]
+fn format_truncation_preserves_json_envelope_and_strips_inner_warning() {
+    let inner_output = format!(
+        "Warning: truncated output (original token count: 500)\nTotal output lines: 2\n\n{}\n{}",
+        "HEAD-".repeat(20),
+        "TAIL-".repeat(20)
+    );
+    let envelope = serde_json::json!({
+        "event_call_id": "call-1",
+        "exit_code": 0,
+        "output": inner_output,
+    })
+    .to_string();
+    let result = formatted_truncate_text(&envelope, TruncationPolicy::Tokens(40));
+    assert_eq!(
+        result.matches("Warning: truncated output").count(),
+        1,
+        "expected single warning header, got: {result}"
+    );
+    let (_, json_body) = result.split_once("\n\n").expect("header separator");
+    let parsed: serde_json::Value =
+        serde_json::from_str(json_body).expect("truncated envelope must stay valid JSON");
+    assert_eq!(parsed["event_call_id"], "call-1");
+    assert_eq!(parsed["exit_code"], 0);
+    let inner = parsed["output"].as_str().expect("output string");
+    assert!(!inner.contains("Warning: truncated output"));
+    assert!(inner.contains("tokens truncated"));
+}
+
+#[test]
+fn format_truncation_strips_warning_without_line_count() {
+    let with_empty_header =
+        "Warning: truncated output (original token count: 300)\n\n".to_string() + &"B".repeat(200);
+    let result = formatted_truncate_text(&with_empty_header, TruncationPolicy::Tokens(10));
+    assert_eq!(result.matches("Warning: truncated output").count(), 1);
+    assert!(
+        result.starts_with(
+            "Warning: truncated output (original token count: 300)\nTotal output lines: 1\n\n"
+        ),
+        "got: {result}"
+    );
+}
+
+#[test]
+fn formatted_output_items_strips_nested_warnings_across_multiple_items() {
+    let items = vec![
+        FunctionCallOutputContentItem::InputText {
+            text: format!(
+                "Warning: truncated output (original token count: 250)\nTotal output lines: 12\n\n{}",
+                "X".repeat(120)
+            ),
+        },
+        FunctionCallOutputContentItem::InputText {
+            text: format!(
+                "Warning: truncated output (original token count: 350)\nTotal output lines: 18\n\n{}",
+                "Y".repeat(120)
+            ),
+        },
+    ];
+    let truncated = formatted_truncate_function_output_items_with_policy(
+        items,
+        TruncationPolicy::Tokens(20),
+        |_| 0,
+    );
+    let [FunctionCallOutputContentItem::InputText { text }] = truncated.as_slice() else {
+        panic!("expected single merged text item, got: {truncated:?}");
+    };
+    assert_eq!(
+        text.matches("Warning: truncated output").count(),
+        1,
+        "expected single outer warning header, got: {text}"
+    );
+    assert!(
+        text.starts_with(
+            "Warning: truncated output (original token count: 600)\nTotal output lines: 30\n\n"
+        ),
+        "expected summed inner token and line counts, got: {text}"
+    );
+}
+
+#[test]
+fn json_field_budget_accounts_for_escaping_and_keeps_other_fields() {
+    let source = serde_json::json!({
+        "metadata": {"session": 123, "key": "x".repeat(4_000)},
+        "output": "\"\\\n\u{0001}語".repeat(2_000),
+    });
+    let policy = TruncationPolicy::Bytes(4_200);
+    let output = formatted_truncate_text(&source.to_string(), policy);
+    let (_, body) = output.split_once("\n\n").unwrap();
+    assert!(body.len() <= policy.byte_budget());
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(parsed["metadata"], source["metadata"]);
+    let field = parsed["output"].as_str().unwrap();
+    assert!(field.starts_with('"') && field.ends_with('語'));
+    assert!(field.contains("chars truncated"));
+}
+
+#[test]
+fn format_truncation_preserves_json_envelope_and_spills_omitted_field() {
+    let base =
+        std::env::temp_dir().join(format!("codex-json-envelope-spill-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let spill_dir = truncated_output_dir(&base);
+
+    let inner_output = format!(
+        "Warning: truncated output (original token count: 600)\nTotal output lines: 2\n\n{}\n{}",
+        "HEAD-".repeat(40),
+        "TAIL-".repeat(40)
+    );
+    let envelope = serde_json::json!({
+        "event_call_id": "call-json",
+        "exit_code": 0,
+        "output": inner_output,
+    })
+    .to_string();
+    let result = formatted_truncate_text_with_spill(
+        &envelope,
+        TruncationPolicy::Tokens(40),
+        Some(&spill_dir),
+    );
+    assert_eq!(result.matches("Warning: truncated output").count(), 1);
+    let (_, json_body) = result.split_once("\n\n").expect("header separator");
+    let parsed: serde_json::Value =
+        serde_json::from_str(json_body).expect("truncated envelope must stay valid JSON");
+    assert_eq!(parsed["event_call_id"], "call-json");
+    assert_eq!(parsed["exit_code"], 0);
+    let field = parsed["output"].as_str().expect("output string");
+    assert!(!field.contains("Warning: truncated output"));
+    let id_start = field.find(" (id: ").expect("expected spill id") + " (id: ".len();
+    let id = &field[id_start..id_start + 8];
+    let spilled = std::fs::read_to_string(spill_dir.join(id)).expect("spill file must exist");
+    assert!(!spilled.is_empty());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn formatted_output_at_token_boundaries_shifts_boundaries_past_header_when_stripped_body_fits() {
+    let prefix =
+        "Warning: truncated output (original token count: 300)\nTotal output lines: 10\n\n";
+    let body_head = "日本語テキスト".repeat(6);
+    let body_tail = "終わり";
+    let item_text = format!("{prefix}{body_head}{body_tail}");
+    let boundary_offset = prefix.len() + body_head.len();
+    let items = vec![FunctionCallOutputContentItem::InputText { text: item_text }];
+    let mut boundaries = vec![OutputBoundary {
+        item_index: 0,
+        text_offset: boundary_offset,
+    }];
+
+    // Budget is smaller than `prefix + body` (so `formatted_output` strips the inner
+    // warning header) but larger than `body` alone (so `truncate_text_with_plan` returns
+    // `edit = None`). Boundaries must still shift past the outer header on a UTF-8 boundary.
+    let truncated =
+        formatted_output_at_token_boundaries(items, /*max_tokens*/ 45, |_| 0, &mut boundaries);
+    let [FunctionCallOutputContentItem::InputText { text }] = truncated.as_slice() else {
+        panic!("expected single text item, got: {truncated:?}");
+    };
+    assert_eq!(boundaries[0].item_index, 0);
+    assert!(
+        text.is_char_boundary(boundaries[0].text_offset),
+        "boundary offset {} is not a UTF-8 char boundary in: {text:?}",
+        boundaries[0].text_offset
+    );
+    assert_eq!(&text[boundaries[0].text_offset..], body_tail);
 }

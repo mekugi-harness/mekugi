@@ -140,7 +140,11 @@ git diff rust-v0.173.0 HEAD
   `$SESSION_TMP/truncated_output/{id}` (created on demand), adding only a short
   `(id: {id})` marker inline. The spill directory enforces a 64 MiB per-session
   oldest-first ring-buffer cap (keeping the newest spill intact) and is pruned
-  automatically when a thread is archived or deleted.
+  automatically when a thread is archived or deleted. Code Mode combines
+  nested truncation warnings when shortening emitted text. For a JSON object
+  whose other fields fit, it shortens the largest string field to keep the
+  object parseable. Cell and wait budgets leave JavaScript's nested tool
+  results unchanged.
 
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,

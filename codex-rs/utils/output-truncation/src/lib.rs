@@ -273,25 +273,146 @@ pub fn formatted_truncate_text_with_spill(
         return content.to_string();
     }
 
-    format_truncated_text(content, policy, &mut [], spill_dir)
+    let (counts, body) = match split_warning(content) {
+        Some((_, body)) if fits_with_marker(body, policy.byte_budget()) => {
+            return content.to_owned();
+        }
+        Some(warning) => warning,
+        None => (OutputCounts::default(), content),
+    };
+    format_truncated_text(body, policy, &mut [], spill_dir, counts)
+}
+
+#[derive(Default)]
+struct OutputCounts {
+    tokens: usize,
+    lines: usize,
+}
+
+fn split_warning(text: &str) -> Option<(OutputCounts, &str)> {
+    let rest = text.strip_prefix("Warning: truncated output (original token count: ")?;
+    let (tokens, rest) = rest.split_once(")\n")?;
+    let tokens = tokens.parse().ok()?;
+    let (lines, body) = if let Some(rest) = rest.strip_prefix("Total output lines: ") {
+        let (lines, body) = rest.split_once("\n\n")?;
+        (lines.parse().ok()?, body)
+    } else if let Some(body) = rest.strip_prefix('\n') {
+        (0, body)
+    } else {
+        // CapturedStream can report collection loss instead of a line count.
+        // Keep that notice in the body when replacing the warning.
+        let (notice, _) = rest
+            .strip_prefix("... ")?
+            .split_once(" bytes omitted ...\n\n")?;
+        notice.parse::<usize>().ok()?;
+        (0, rest)
+    };
+    Some((OutputCounts { tokens, lines }, body))
+}
+
+// A nested marker is outside the retained-text budget. If both retained
+// ends still fit, keep the original spill ID instead of spilling the marker.
+fn fits_with_marker(body: &str, budget: usize) -> bool {
+    // Even a 20-digit count and a spill ID fit in 64 bytes.
+    const MAX_MARKER_BYTES: usize = 64;
+    if body.len().saturating_sub(budget) > MAX_MARKER_BYTES {
+        return false;
+    }
+    let (left, right) = body.split_at(body.floor_char_boundary(body.len() / 2));
+    let Some((head, _)) = left.rsplit_once('…') else {
+        return false;
+    };
+    let Some((_, tail)) = right.split_once('…') else {
+        return false;
+    };
+    let marker = &body[head.len()..body.len() - tail.len()];
+    head.len() + tail.len() <= budget
+        && marker.len() <= MAX_MARKER_BYTES
+        && (marker.contains(" tokens truncated") || marker.contains(" chars truncated"))
+}
+
+fn try_truncate_json_envelope(
+    content: &str,
+    policy: TruncationPolicy,
+    spill_dir: Option<&Path>,
+    counts: &mut OutputCounts,
+) -> Option<String> {
+    let trimmed = content.trim();
+    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+        return None;
+    }
+    let mut map =
+        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(trimmed).ok()?;
+    let (key, field) = map
+        .iter_mut()
+        .filter_map(|(key, value)| match value {
+            serde_json::Value::String(field) => Some((key, field)),
+            _ => None,
+        })
+        .max_by_key(|(_, field)| field.len())?;
+    let key = key.clone();
+    let raw = std::mem::take(field);
+    let overhead = serde_json::to_string(&map).ok()?.len();
+    let available = policy.byte_budget().checked_sub(overhead)?;
+    let (inner, body) = split_warning(&raw).unwrap_or((OutputCounts::default(), &raw));
+    counts.tokens = counts.tokens.max(inner.tokens);
+    counts.lines = counts.lines.max(inner.lines);
+
+    // Only the field changes. Size its escaped representation without repeatedly
+    // serializing the rest of the object or writing speculative spill files.
+    let mut budget = available;
+    let field = loop {
+        let field_policy = match policy {
+            TruncationPolicy::Bytes(_) => TruncationPolicy::Bytes(budget),
+            TruncationPolicy::Tokens(_) => {
+                TruncationPolicy::Tokens(budget / approx_bytes_for_tokens(1))
+            }
+        };
+        let candidate = truncate_text(body, field_policy);
+        let escaped = serde_json::to_string(&candidate).ok()?.len() - 2;
+        let reserve = if spill_dir.is_some() && body.len() > field_policy.byte_budget() {
+            " (id: 00000000)".len()
+        } else {
+            0
+        };
+        let size = escaped + reserve;
+        if size <= available || budget == 0 {
+            break if reserve == 0 {
+                candidate
+            } else {
+                truncate_text_with_spill(body, field_policy, spill_dir)
+            };
+        }
+        budget = budget.saturating_mul(available) / size;
+    };
+    map.insert(key, serde_json::Value::String(field));
+    serde_json::to_string(&map).ok()
 }
 
 fn format_truncated_text(
-    content: &str,
+    body: &str,
     policy: TruncationPolicy,
     boundaries: &mut [OutputBoundary],
     spill_dir: Option<&Path>,
+    mut counts: OutputCounts,
 ) -> String {
-    let original_token_count = approx_token_count(content);
-    let total_lines = content.lines().count();
+    let (snippet, edit) = if boundaries.is_empty()
+        && let Some(json) = try_truncate_json_envelope(body, policy, spill_dir, &mut counts)
+    {
+        (json, None)
+    } else {
+        truncate_text_with_plan(body, policy, spill_dir)
+    };
+    let tokens = counts.tokens.max(approx_token_count(body));
+    let lines = counts.lines.max(body.lines().count());
     let header = format!(
-        "Warning: truncated output (original token count: {original_token_count})\nTotal output lines: {total_lines}\n\n"
+        "Warning: truncated output (original token count: {tokens})\nTotal output lines: {lines}\n\n"
     );
-    let (snippet, edit) = truncate_text_with_plan(content, policy, spill_dir);
-    if let Some(edit) = edit {
-        for boundary in boundaries {
-            boundary.text_offset = rendered_offset(&edit, boundary.text_offset, header.len());
-        }
+    for boundary in boundaries {
+        boundary.text_offset = match &edit {
+            Some(edit) => rendered_offset(edit, boundary.text_offset, header.len()),
+            None => header.len() + boundary.text_offset,
+        };
     }
     header + &snippet
 }
@@ -541,21 +662,39 @@ fn formatted_output(
         return items.into_owned();
     }
 
+    if boundaries.is_empty()
+        && let [FunctionCallOutputContentItem::InputText { text }] = items.as_ref()
+    {
+        return vec![FunctionCallOutputContentItem::InputText {
+            text: formatted_truncate_text_with_spill(text, policy, spill_dir),
+        }];
+    }
+
     let mut combined = String::with_capacity(combined_len);
     let mut next_boundary = 0;
+    let mut counts = OutputCounts::default();
     for (index, item) in items.iter().enumerate() {
         if let FunctionCallOutputContentItem::InputText { text } = item {
             if !combined.is_empty() {
                 combined.push('\n');
             }
+            let (inner, body) = split_warning(text).unwrap_or((OutputCounts::default(), text));
+            counts.tokens = counts
+                .tokens
+                .saturating_add(inner.tokens.max(approx_token_count(body)));
+            counts.lines = counts
+                .lines
+                .saturating_add(inner.lines.max(body.lines().count()));
+            let stripped_prefix_len = text.len() - body.len();
             while let Some(boundary) = boundaries.get_mut(next_boundary)
                 && boundary.item_index == index
             {
                 boundary.item_index = 0;
-                boundary.text_offset += combined.len();
+                boundary.text_offset =
+                    combined.len() + boundary.text_offset.saturating_sub(stripped_prefix_len);
                 next_boundary += 1;
             }
-            combined.push_str(text);
+            combined.push_str(body);
         }
     }
     // A boundary after the last item belongs at the end of the merged text.
@@ -564,7 +703,7 @@ fn formatted_output(
         boundary.text_offset = combined.len();
     }
     vec![FunctionCallOutputContentItem::InputText {
-        text: format_truncated_text(&combined, policy, boundaries, spill_dir),
+        text: format_truncated_text(&combined, policy, boundaries, spill_dir, counts),
     }]
 }
 
