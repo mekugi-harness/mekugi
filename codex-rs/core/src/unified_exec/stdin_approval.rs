@@ -138,7 +138,7 @@ impl TerminalPermissions {
         sandbox_permissions: SandboxPermissions,
     ) -> Result<String, serde_json::Error> {
         let authority = if self.launch_permissions.requires_escalated_permissions() {
-            "This terminal was launched outside the sandbox, bypassing any managed network proxy."
+            "This terminal was launched with escalated permissions."
         } else if self.filesystem_escalated {
             "This terminal has approved broader filesystem access; denied reads are still enforced."
         } else if self.policy.sandbox.permissions == PermissionProfile::Disabled {

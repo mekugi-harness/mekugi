@@ -4,9 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::TurnInputRequest;
-use codex_exec_server::ExecParams;
 use codex_features::Feature;
-use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::permissions::FileSystemAccessMode;
@@ -16,7 +14,6 @@ use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::permissions::FileSystemSandboxPolicyContext;
 use codex_protocol::permissions::FileSystemSpecialPath;
 use codex_protocol::permissions::NetworkSandboxPolicy;
-use codex_protocol::permissions::ReadDenyMatcher;
 use codex_protocol::permissions::project_roots_glob_pattern;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EnvironmentConfigState;
@@ -28,7 +25,6 @@ use codex_protocol::protocol::TurnEnvironmentRequest;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use codex_protocol::user_input::UserInput;
 use codex_utils_path_uri::PathUri;
-use core_test_support::managed_network_requirements_loader;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_function_call;
@@ -45,7 +41,6 @@ use futures::StreamExt;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -71,10 +66,6 @@ const REPLAY_RETAINED_OUTPUT_SEQ: u64 = 800;
 #[cfg_attr(windows, allow(dead_code))]
 enum PushedExecScenario {
     Complete,
-    CredentialMasking,
-    CredentialMaskingCustomProvidersUnsupported,
-    CredentialMaskingUnsupportedShell,
-    CredentialMaskingUnsupported,
     OutputAfterExit,
     OutputAfterRecoveredExit,
     OutputOpenAtDeadline,
@@ -89,22 +80,11 @@ enum PushedExecScenario {
     CodexPathWithExplicitOverride,
     UnusableCodexPath,
     DirectDenied { output_closed: bool },
-    DenyWin,
-    DenyWinUnchanged,
     DenyOldLinux,
-    DenyOldLinuxWithRoot(FileSystemAccessMode),
-    DenyLinux,
-    ElevatedPowerShell,
+    DenyOldLinuxWithWritableRoot,
     RejectedLongWindowsDangerousCommand,
     LegacyExit,
     ReplayGap,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ManagedNetworkScenario {
-    None,
-    Enabled { policy_callbacks: bool },
-    Disabled,
 }
 
 #[derive(Debug)]
@@ -179,57 +159,22 @@ async fn respond_environment_info(
 ) {
     let shell = if matches!(
         scenario,
-        PushedExecScenario::DenyWin
-            | PushedExecScenario::DenyWinUnchanged
-            | PushedExecScenario::ElevatedPowerShell
-            | PushedExecScenario::RejectedLongWindowsDangerousCommand
+        PushedExecScenario::RejectedLongWindowsDangerousCommand
     ) {
         json!({ "name": "powershell", "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" })
-    } else if matches!(
-        scenario,
-        PushedExecScenario::CredentialMaskingUnsupportedShell
-    ) {
-        json!({ "name": "sh", "path": "/bin/sh" })
-    } else if matches!(
-        scenario,
-        PushedExecScenario::CredentialMasking
-            | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-            | PushedExecScenario::CredentialMaskingUnsupported
-    ) {
-        json!({ "name": "bash", "path": "/bin/bash" })
     } else {
         json!({ "name": "zsh", "path": "/bin/zsh" })
     };
     let platform_os = match scenario {
-        PushedExecScenario::DenyWin
-        | PushedExecScenario::DenyWinUnchanged
-        | PushedExecScenario::RejectedLongWindowsDangerousCommand => Some("windows"),
-        PushedExecScenario::DenyOldLinux
-        | PushedExecScenario::DenyOldLinuxWithRoot(_)
-        | PushedExecScenario::DenyLinux
-        | PushedExecScenario::CredentialMasking
-        | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-        | PushedExecScenario::CredentialMaskingUnsupportedShell
-        | PushedExecScenario::CredentialMaskingUnsupported => Some("linux"),
+        PushedExecScenario::RejectedLongWindowsDangerousCommand => Some("windows"),
+        PushedExecScenario::DenyOldLinux | PushedExecScenario::DenyOldLinuxWithWritableRoot => {
+            Some("linux")
+        }
         _ => None,
     };
-    let mut capabilities = json!({ "networkProxyLaunch": true });
-    if matches!(
-        scenario,
-        PushedExecScenario::CredentialMasking
-            | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-            | PushedExecScenario::CredentialMaskingUnsupportedShell
-    ) {
-        capabilities["credentialMasking"] = json!(true);
-    }
-    if matches!(
-        scenario,
-        PushedExecScenario::DenyOldLinuxWithRoot(_) | PushedExecScenario::DenyLinux
-    ) {
+    let mut capabilities = json!({});
+    if matches!(scenario, PushedExecScenario::DenyOldLinuxWithWritableRoot) {
         capabilities["linuxRootWritePreservesDevices"] = json!(true);
-    }
-    if matches!(scenario, PushedExecScenario::DenyLinux) {
-        capabilities["linuxApprovedRootWritePreservesRestrictions"] = json!(true);
     }
     let mut response = json!({
         "id": id,
@@ -478,21 +423,13 @@ async fn serve_exec_with_pushed_events(
             }
         }
         PushedExecScenario::Complete
-        | PushedExecScenario::CredentialMasking
-        | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-        | PushedExecScenario::CredentialMaskingUnsupportedShell
-        | PushedExecScenario::CredentialMaskingUnsupported
-        | PushedExecScenario::DenyWin
-        | PushedExecScenario::DenyWinUnchanged
         | PushedExecScenario::DenyOldLinux
-        | PushedExecScenario::DenyOldLinuxWithRoot(_)
-        | PushedExecScenario::DenyLinux
+        | PushedExecScenario::DenyOldLinuxWithWritableRoot
         | PushedExecScenario::CodexPath
         | PushedExecScenario::CodexPathDefaultFeature
         | PushedExecScenario::CodexPathDisabledFeature
         | PushedExecScenario::CodexPathWithExplicitOverride
-        | PushedExecScenario::UnusableCodexPath
-        | PushedExecScenario::ElevatedPowerShell => {
+        | PushedExecScenario::UnusableCodexPath => {
             let encoded_output = BASE64_STANDARD.encode(COMPLETE_OUTPUT);
             for message in [
                 json!({
@@ -635,10 +572,6 @@ async fn serve_exec_with_pushed_events(
                         panic!("unexpected read after the delayed-output sequence")
                     }
                     PushedExecScenario::Complete
-                    | PushedExecScenario::CredentialMasking
-                    | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-                    | PushedExecScenario::CredentialMaskingUnsupportedShell
-                    | PushedExecScenario::CredentialMaskingUnsupported
                     | PushedExecScenario::CodexPath
                     | PushedExecScenario::CodexPathDefaultFeature
                     | PushedExecScenario::CodexPathDisabledFeature
@@ -665,13 +598,9 @@ async fn serve_exec_with_pushed_events(
                         "failure": null,
                         "sandboxDenied": true,
                     }),
-                    PushedExecScenario::DenyWin
-                    | PushedExecScenario::DenyWinUnchanged
-                    | PushedExecScenario::DenyOldLinux
-                    | PushedExecScenario::DenyOldLinuxWithRoot(_)
-                    | PushedExecScenario::DenyLinux
-                    | PushedExecScenario::ElevatedPowerShell => {
-                        panic!("completed remote PowerShell must not read a remote process")
+                    PushedExecScenario::DenyOldLinux
+                    | PushedExecScenario::DenyOldLinuxWithWritableRoot => {
+                        panic!("unsupported restrictions must not start a remote process")
                     }
                     PushedExecScenario::RejectedLongWindowsDangerousCommand => {
                         panic!("dangerous command must not read a remote process")
@@ -745,45 +674,31 @@ async fn serve_exec_with_pushed_events(
     }
 }
 
-#[test_case(PushedExecScenario::Complete, ManagedNetworkScenario::None, false ; "complete_event_stream")]
-#[test_case(PushedExecScenario::OutputAfterExit, ManagedNetworkScenario::None, false ; "output_after_exit")]
-#[test_case(PushedExecScenario::OutputAfterRecoveredExit, ManagedNetworkScenario::None, false ; "output_after_recovered_exit")]
-#[test_case(PushedExecScenario::OutputOpenAtDeadline, ManagedNetworkScenario::None, /*foreign_cwd*/ false ; "output_open_at_deadline")]
-#[test_case(PushedExecScenario::OutputOpenAtFinalPoll, ManagedNetworkScenario::None, /*foreign_cwd*/ false ; "output_open_at_final_poll")]
-#[test_case(PushedExecScenario::OutputOpenWhenCancelled, ManagedNetworkScenario::None, /*foreign_cwd*/ false ; "output_open_when_cancelled")]
-#[test_case(PushedExecScenario::OutputOpenWhenResumableCancelled, ManagedNetworkScenario::None, /*foreign_cwd*/ false ; "output_open_when_resumable_cancelled")]
-#[test_case(PushedExecScenario::OutputOpenWhenTerminated, ManagedNetworkScenario::None, /*foreign_cwd*/ false ; "output_open_when_terminated")]
-#[test_case(PushedExecScenario::OutputOpenWhenTerminatedBeforeYield, ManagedNetworkScenario::None, /*foreign_cwd*/ false ; "output_open_when_terminated_before_yield")]
-#[test_case(PushedExecScenario::CodexPath, ManagedNetworkScenario::None, false ; "codex_path_is_exported_before_nested_command")]
-#[test_case(PushedExecScenario::CodexPathDefaultFeature, ManagedNetworkScenario::None, false ; "codex_path_is_not_exported_by_default")]
-#[test_case(PushedExecScenario::CodexPathDisabledFeature, ManagedNetworkScenario::None, false ; "disabled_codex_path_preserves_original_login_command")]
-#[test_case(PushedExecScenario::CodexPathWithExplicitOverride, ManagedNetworkScenario::None, false ; "explicit_path_override_preserves_original_login_command")]
-#[test_case(PushedExecScenario::UnusableCodexPath, ManagedNetworkScenario::None, false ; "unusable_codex_path_preserves_requested_login_shell")]
-#[test_case(PushedExecScenario::DirectDenied { output_closed: false }, ManagedNetworkScenario::None, false ; "direct_sandbox_denial")]
-#[test_case(PushedExecScenario::DirectDenied { output_closed: true }, ManagedNetworkScenario::None, false ; "direct_sandbox_denial_with_closed_output")]
-#[test_case(PushedExecScenario::LegacyExit, ManagedNetworkScenario::None, false ; "legacy_exit_metadata")]
-#[test_case(PushedExecScenario::ReplayGap, ManagedNetworkScenario::None, false ; "truncated_event_replay")]
-#[test_case(PushedExecScenario::Complete, ManagedNetworkScenario::Enabled { policy_callbacks: true }, false ; "managed_network_uses_executor_proxy_launch")]
-#[test_case(PushedExecScenario::CredentialMasking, ManagedNetworkScenario::Enabled { policy_callbacks: true }, false ; "credential_masking_launches_on_supported_executor")]
-#[test_case(PushedExecScenario::CredentialMaskingCustomProvidersUnsupported, ManagedNetworkScenario::Enabled { policy_callbacks: true }, false ; "configured_credential_provider_warns_and_runs_on_old_executor")]
-#[test_case(PushedExecScenario::CredentialMaskingUnsupported, ManagedNetworkScenario::Enabled { policy_callbacks: true }, false ; "credential_masking_warns_and_runs_unsupported_executor")]
-#[test_case(PushedExecScenario::CredentialMaskingUnsupportedShell, ManagedNetworkScenario::Enabled { policy_callbacks: true }, false ; "credential_masking_warns_and_runs_unsupported_shell")]
-#[test_case(PushedExecScenario::Complete, ManagedNetworkScenario::Enabled { policy_callbacks: false }, false ; "strict_managed_allowlist_omits_policy_callbacks")]
-#[test_case(PushedExecScenario::Complete, ManagedNetworkScenario::Disabled, false ; "disabled_managed_network_omits_executor_proxy_launch")]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::Complete, ManagedNetworkScenario::Enabled { policy_callbacks: true }, true ; "foreign_windows_managed_network_preserves_approval_registration"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::Complete, ManagedNetworkScenario::None, true ; "foreign_windows_workspace_sandbox"))]
-#[test_case(PushedExecScenario::DenyWin, ManagedNetworkScenario::None, true ; "old_windows_deny_read_allows_approved_escalation")]
-#[test_case(PushedExecScenario::DenyWinUnchanged, ManagedNetworkScenario::None, true ; "old_windows_deny_read_keeps_unmaterializable_policy_unchanged")]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::DenyOldLinux, ManagedNetworkScenario::None, false ; "old_linux_deny_read_rejects_approved_escalation"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::DenyOldLinuxWithRoot(FileSystemAccessMode::Deny), ManagedNetworkScenario::None, false ; "old_linux_deny_read_keeps_root_deny_unchanged"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::DenyOldLinuxWithRoot(FileSystemAccessMode::Write), ManagedNetworkScenario::None, false ; "device_only_linux_deny_read_rejects_unchanged_writable_root_metadata"))]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::DenyLinux, ManagedNetworkScenario::None, false ; "linux_deny_read_allows_approved_escalation"))]
-#[test_case(PushedExecScenario::ElevatedPowerShell, ManagedNetworkScenario::None, true ; "windows_elevated_powershell_disables_profile")]
-#[cfg_attr(not(windows), test_case(PushedExecScenario::RejectedLongWindowsDangerousCommand, ManagedNetworkScenario::None, true ; "remote_windows_dangerous_command_rejection_is_bounded"))]
+#[test_case(PushedExecScenario::Complete, false ; "complete_event_stream")]
+#[test_case(PushedExecScenario::OutputAfterExit, false ; "output_after_exit")]
+#[test_case(PushedExecScenario::OutputAfterRecoveredExit, false ; "output_after_recovered_exit")]
+#[test_case(PushedExecScenario::OutputOpenAtDeadline, /*foreign_cwd*/ false ; "output_open_at_deadline")]
+#[test_case(PushedExecScenario::OutputOpenAtFinalPoll, /*foreign_cwd*/ false ; "output_open_at_final_poll")]
+#[test_case(PushedExecScenario::OutputOpenWhenCancelled, /*foreign_cwd*/ false ; "output_open_when_cancelled")]
+#[test_case(PushedExecScenario::OutputOpenWhenResumableCancelled, /*foreign_cwd*/ false ; "output_open_when_resumable_cancelled")]
+#[test_case(PushedExecScenario::OutputOpenWhenTerminated, /*foreign_cwd*/ false ; "output_open_when_terminated")]
+#[test_case(PushedExecScenario::OutputOpenWhenTerminatedBeforeYield, /*foreign_cwd*/ false ; "output_open_when_terminated_before_yield")]
+#[test_case(PushedExecScenario::CodexPath, false ; "codex_path_is_exported_before_nested_command")]
+#[test_case(PushedExecScenario::CodexPathDefaultFeature, false ; "codex_path_is_not_exported_by_default")]
+#[test_case(PushedExecScenario::CodexPathDisabledFeature, false ; "disabled_codex_path_preserves_original_login_command")]
+#[test_case(PushedExecScenario::CodexPathWithExplicitOverride, false ; "explicit_path_override_preserves_original_login_command")]
+#[test_case(PushedExecScenario::UnusableCodexPath, false ; "unusable_codex_path_preserves_requested_login_shell")]
+#[test_case(PushedExecScenario::DirectDenied { output_closed: false }, false ; "direct_sandbox_denial")]
+#[test_case(PushedExecScenario::DirectDenied { output_closed: true }, false ; "direct_sandbox_denial_with_closed_output")]
+#[test_case(PushedExecScenario::LegacyExit, false ; "legacy_exit_metadata")]
+#[test_case(PushedExecScenario::ReplayGap, false ; "truncated_event_replay")]
+#[cfg_attr(not(windows), test_case(PushedExecScenario::Complete, true ; "foreign_windows_working_directory"))]
+#[cfg_attr(not(windows), test_case(PushedExecScenario::DenyOldLinux, false ; "old_linux_deny_read_rejects_approved_escalation"))]
+#[cfg_attr(not(windows), test_case(PushedExecScenario::DenyOldLinuxWithWritableRoot, false ; "device_only_linux_deny_read_rejects_unchanged_writable_root_metadata"))]
+#[cfg_attr(not(windows), test_case(PushedExecScenario::RejectedLongWindowsDangerousCommand, true ; "remote_windows_dangerous_command_rejection_is_bounded"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_command_consumes_pushed_remote_process_events(
     scenario: PushedExecScenario,
-    managed_network: ManagedNetworkScenario,
     foreign_cwd: bool,
 ) -> Result<()> {
     let finish_at_deadline = matches!(scenario, PushedExecScenario::OutputOpenAtDeadline);
@@ -802,28 +717,9 @@ async fn exec_command_consumes_pushed_remote_process_events(
     let terminate_after_exit = terminate_initial_collection
         || matches!(scenario, PushedExecScenario::OutputOpenWhenTerminated);
     let explicit_path = "/user/configured/bin:/user/other/bin";
-    let credential_masking = matches!(
-        scenario,
-        PushedExecScenario::CredentialMasking
-            | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-            | PushedExecScenario::CredentialMaskingUnsupported
-            | PushedExecScenario::CredentialMaskingUnsupportedShell
-    );
-    let managed_network_configured = !matches!(managed_network, ManagedNetworkScenario::None);
-    let managed_network_enabled = matches!(managed_network, ManagedNetworkScenario::Enabled { .. });
-    let policy_callbacks = matches!(
-        managed_network,
-        ManagedNetworkScenario::Enabled {
-            policy_callbacks: true
-        }
-    );
     let deny_read = matches!(
         scenario,
-        PushedExecScenario::DenyWin
-            | PushedExecScenario::DenyWinUnchanged
-            | PushedExecScenario::DenyOldLinux
-            | PushedExecScenario::DenyOldLinuxWithRoot(_)
-            | PushedExecScenario::DenyLinux
+        PushedExecScenario::DenyOldLinux | PushedExecScenario::DenyOldLinuxWithWritableRoot
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = start_mock_server().await;
@@ -850,11 +746,6 @@ async fn exec_command_consumes_pushed_remote_process_events(
                 "yield_time_ms": 1_000,
             })
             .to_string(),
-        ),
-        PushedExecScenario::CredentialMasking => ev_function_call(
-            CALL_ID,
-            "exec_command",
-            &json!({ "cmd": "pwd", "login": false, "yield_time_ms": 1_000 }).to_string(),
         ),
         _ => ev_function_call(
             CALL_ID,
@@ -943,82 +834,6 @@ async fn exec_command_consumes_pushed_remote_process_events(
         Arc::clone(&drain_read_ready),
     ));
     let mut builder = test_codex().with_exec_server_url(exec_server_url);
-    if managed_network_configured {
-        let cloud_config_bundle = match managed_network {
-            ManagedNetworkScenario::Enabled {
-                policy_callbacks: true,
-            } => managed_network_requirements_loader(),
-            ManagedNetworkScenario::Enabled {
-                policy_callbacks: false,
-            } => CloudConfigBundleFixture::loader_with_enterprise_requirement(
-                r#"
-[experimental_network]
-enabled = true
-allow_local_binding = true
-managed_allowed_domains_only = true
-
-[experimental_network.domains]
-"allowed.example.com" = "allow"
-"#,
-            ),
-            ManagedNetworkScenario::Disabled => {
-                CloudConfigBundleFixture::loader_with_enterprise_requirement(
-                    r#"
-[experimental_network]
-enabled = false
-"#,
-                )
-            }
-            ManagedNetworkScenario::None => unreachable!("managed network is not configured"),
-        };
-        builder = builder
-            .with_cloud_config_bundle(cloud_config_bundle)
-            .with_pre_build_hook(move |home| {
-                let provider_config = if matches!(
-                    scenario,
-                    PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-                ) {
-                    r#"[features.network_proxy.credentials.vendor]
-env = ["VENDOR_TOKEN"]
-patterns = ["vendor_[a-z]{8}"]
-url_prefix_from_env = "VENDOR_BASE_URL"
-auth = ["bearer"]
-"#
-                } else {
-                    ""
-                };
-                fs::write(
-                    home.join("config.toml"),
-                    format!(
-                        r#"default_permissions = "workspace"
-
-[permissions.workspace.filesystem]
-":minimal" = "read"
-
-[permissions.workspace.network]
-enabled = true
-mode = "full"
-allow_local_binding = true
-
-[features]
-hooks = true
-credential_masking = {credential_masking}
-{provider_config}
-
-[hooks]
-
-[[hooks.PermissionRequest]]
-
-[[hooks.PermissionRequest.hooks]]
-type = "command"
-command = "unused"
-timeout = 900
-"#
-                    ),
-                )
-                .expect("write managed-network test config");
-            });
-    }
     if matches!(scenario, PushedExecScenario::OutputOpenWhenCancelled) {
         builder = builder.with_cloud_config_bundle(
             CloudConfigBundleFixture::loader_with_enterprise_requirement(
@@ -1046,25 +861,13 @@ timeout = 900
                 .r#set
                 .insert("PATH".to_string(), explicit_path.to_string());
         }
-        if matches!(scenario, PushedExecScenario::ElevatedPowerShell) || (foreign_cwd && deny_read)
-        {
-            config.set_windows_elevated_sandbox_enabled(/*value*/ true);
-        }
-        if managed_network_configured {
-            #[cfg(windows)]
-            config.set_windows_sandbox_enabled(/*value*/ true);
-            config.approvals_reviewer = ApprovalsReviewer::AutoReview;
-            config.bypass_hook_trust = true;
-        }
     });
     let test = expect_startup(builder.build(&server)).await;
 
-    let turn_permission_profile = if managed_network_configured {
-        test.session_configured.permission_profile.clone()
-    } else if deny_read {
+    let turn_permission_profile = if deny_read {
         let mut filesystem = FileSystemSandboxPolicy::read_only();
-        if let PushedExecScenario::DenyOldLinuxWithRoot(access) = scenario {
-            filesystem.entries[0].access = access;
+        if matches!(scenario, PushedExecScenario::DenyOldLinuxWithWritableRoot) {
+            filesystem.entries[0].access = FileSystemAccessMode::Write;
         }
         filesystem.entries.extend(
             [
@@ -1077,18 +880,7 @@ timeout = 900
             ]
             .map(|path| FileSystemSandboxEntry::new(path, FileSystemAccessMode::Deny)),
         );
-        if matches!(scenario, PushedExecScenario::DenyWinUnchanged) {
-            filesystem.entries.push(FileSystemSandboxEntry::new(
-                FileSystemPath::Special {
-                    value: FileSystemSpecialPath::Tmpdir,
-                },
-                FileSystemAccessMode::Deny,
-            ));
-        }
-        if matches!(
-            scenario,
-            PushedExecScenario::DenyOldLinuxWithRoot(FileSystemAccessMode::Write)
-        ) {
+        if matches!(scenario, PushedExecScenario::DenyOldLinuxWithWritableRoot) {
             let cwd = PathUri::parse("file:///workspace")?;
             let context = FileSystemSandboxPolicyContext {
                 cwd: &cwd,
@@ -1100,28 +892,6 @@ timeout = 900
             assert_eq!(filesystem.for_approved_command(&context), filesystem);
         }
         PermissionProfile::from_runtime_permissions(&filesystem, NetworkSandboxPolicy::Enabled)
-    } else if foreign_cwd
-        && matches!(
-            scenario,
-            PushedExecScenario::Complete | PushedExecScenario::ElevatedPowerShell
-        )
-    {
-        let mut file_system = PermissionProfile::workspace_write().file_system_sandbox_policy();
-        file_system.entries.extend([
-            FileSystemSandboxEntry::new(
-                FileSystemPath::Path {
-                    path: "file:///C:/workspace/blocked".parse()?,
-                },
-                FileSystemAccessMode::Deny,
-            ),
-            FileSystemSandboxEntry::new(
-                FileSystemPath::GlobPattern {
-                    pattern: r"C:\workspace\private\**".into(),
-                },
-                FileSystemAccessMode::Deny,
-            ),
-        ]);
-        PermissionProfile::from_runtime_permissions(&file_system, NetworkSandboxPolicy::Restricted)
     } else if foreign_cwd {
         PermissionProfile::workspace_write()
     } else {
@@ -1160,7 +930,7 @@ timeout = 900
                         }],
                     )
                 }),
-                approval_policy: Some(if managed_network_configured || deny_read {
+                approval_policy: Some(if deny_read {
                     AskForApproval::OnRequest
                 } else {
                     AskForApproval::Never
@@ -1191,96 +961,92 @@ timeout = 900
     } else {
         Duration::from_secs(/*secs*/ 5)
     };
-    if !managed_network_enabled {
-        loop {
-            let event = timeout(event_timeout, test.codex.next_event())
-                .await
-                .context("turn should complete")??
-                .msg;
-            match event {
-                EventMsg::ExecCommandBegin(event) if event.call_id == CALL_ID => {
-                    saw_exec_command_begin = true;
-                    exec_command_begin_command = Some(event.command);
-                    if cancel_after_exit || output_after_yield || terminate_initial_collection {
-                        // Storage follows the streaming subscription, so the fixture's
-                        // exit and tail cannot race ahead of the cancellation trigger.
-                        timeout(STARTUP_TIMEOUT, async {
-                            while test.codex.list_background_terminals().await.is_empty() {
-                                tokio::task::yield_now().await;
-                            }
-                        })
-                        .await?;
-                        output_ready.notify_one();
-                    }
-                }
-                EventMsg::ExecApprovalRequest(approval) if deny_read => {
-                    assert_eq!(approval.call_id, CALL_ID);
-                    test.codex
-                        .submit(Op::ExecApproval {
-                            id: approval.effective_approval_id(),
-                            turn_id: None,
-                            decision: ReviewDecision::Approved,
-                        })
-                        .await?;
-                }
-                EventMsg::ExecCommandOutputDelta(event)
-                    if (cancel_after_exit || terminate_after_exit)
-                        && event.call_id == CALL_ID
-                        && !stopped
-                        && String::from_utf8_lossy(&event.chunk).contains("remote output") =>
-                {
-                    // The exit precedes this output in the executor event stream.
-                    if cancel_after_exit {
-                        test.codex.submit(Op::Interrupt).await?;
-                    } else {
-                        assert!(
-                            test.codex
-                                .terminate_background_terminal(
-                                    1000, /*expected_invocation*/ None
-                                )
-                                .await
-                        );
-                    }
-                    stopped = true;
-                }
-                EventMsg::RawResponseItem(raw)
-                    if finish_at_deadline
-                        && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(DRAIN_POLL_CALL_ID)) =>
-                {
+    loop {
+        let event = timeout(event_timeout, test.codex.next_event())
+            .await
+            .context("turn should complete")??
+            .msg;
+        match event {
+            EventMsg::ExecCommandBegin(event) if event.call_id == CALL_ID => {
+                saw_exec_command_begin = true;
+                exec_command_begin_command = Some(event.command);
+                if cancel_after_exit || output_after_yield || terminate_initial_collection {
+                    // Storage follows the streaming subscription, so the fixture's
+                    // exit and tail cannot race ahead of the cancellation trigger.
+                    timeout(STARTUP_TIMEOUT, async {
+                        while test.codex.list_background_terminals().await.is_empty() {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await?;
                     output_ready.notify_one();
                 }
-                EventMsg::RawResponseItem(raw)
-                    if ((terminate_after_exit && !terminate_initial_collection)
-                        || finish_at_deadline
-                        || finish_at_final_poll
-                        || output_after_yield)
-                        && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(CALL_ID)) =>
-                {
-                    // Release exit/output only after the initial exec_command yielded.
-                    output_ready.notify_one();
-                }
-                EventMsg::ExecCommandEnd(event) if event.call_id == CALL_ID => {
-                    command_end = Some(event);
-                }
-                EventMsg::TurnAborted(_) if cancel_after_exit => {
-                    turn_finished = true;
-                }
-                EventMsg::TurnComplete(_) if finish_at_deadline && !drain_poll_started => {
-                    timeout(STARTUP_TIMEOUT, drain_read_ready.notified()).await?;
-                    test.codex
-                        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-                            text: "Poll the command.".into(),
-                            text_elements: Vec::new(),
-                        }]))
-                        .await?;
-                    drain_poll_started = true;
-                }
-                EventMsg::TurnComplete(_) if !cancel_after_exit => turn_finished = true,
-                _ => {}
             }
-            if turn_finished && (!wait_for_end || command_end.is_some()) {
-                break;
+            EventMsg::ExecApprovalRequest(approval) if deny_read => {
+                assert_eq!(approval.call_id, CALL_ID);
+                test.codex
+                    .submit(Op::ExecApproval {
+                        id: approval.effective_approval_id(),
+                        turn_id: None,
+                        decision: ReviewDecision::Approved,
+                    })
+                    .await?;
             }
+            EventMsg::ExecCommandOutputDelta(event)
+                if (cancel_after_exit || terminate_after_exit)
+                    && event.call_id == CALL_ID
+                    && !stopped
+                    && String::from_utf8_lossy(&event.chunk).contains("remote output") =>
+            {
+                // The exit precedes this output in the executor event stream.
+                if cancel_after_exit {
+                    test.codex.submit(Op::Interrupt).await?;
+                } else {
+                    assert!(
+                        test.codex
+                            .terminate_background_terminal(1000, /*expected_invocation*/ None)
+                            .await
+                    );
+                }
+                stopped = true;
+            }
+            EventMsg::RawResponseItem(raw)
+                if finish_at_deadline
+                    && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(DRAIN_POLL_CALL_ID)) =>
+            {
+                output_ready.notify_one();
+            }
+            EventMsg::RawResponseItem(raw)
+                if ((terminate_after_exit && !terminate_initial_collection)
+                    || finish_at_deadline
+                    || finish_at_final_poll
+                    || output_after_yield)
+                    && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(CALL_ID)) =>
+            {
+                // Release exit/output only after the initial exec_command yielded.
+                output_ready.notify_one();
+            }
+            EventMsg::ExecCommandEnd(event) if event.call_id == CALL_ID => {
+                command_end = Some(event);
+            }
+            EventMsg::TurnAborted(_) if cancel_after_exit => {
+                turn_finished = true;
+            }
+            EventMsg::TurnComplete(_) if finish_at_deadline && !drain_poll_started => {
+                timeout(STARTUP_TIMEOUT, drain_read_ready.notified()).await?;
+                test.codex
+                    .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+                        text: "Poll the command.".into(),
+                        text_elements: Vec::new(),
+                    }]))
+                    .await?;
+                drain_poll_started = true;
+            }
+            EventMsg::TurnComplete(_) if !cancel_after_exit => turn_finished = true,
+            _ => {}
+        }
+        if turn_finished && (!wait_for_end || command_end.is_some()) {
+            break;
         }
     }
     if wait_for_end {
@@ -1292,8 +1058,7 @@ timeout = 900
     }
     if matches!(
         scenario,
-        PushedExecScenario::DenyOldLinux
-            | PushedExecScenario::DenyOldLinuxWithRoot(FileSystemAccessMode::Write)
+        PushedExecScenario::DenyOldLinux | PushedExecScenario::DenyOldLinuxWithWritableRoot
     ) {
         let request = response_mock.last_request().context("upgrade response")?;
         let (output, _) = request
@@ -1325,12 +1090,7 @@ timeout = 900
         exec_server.abort();
         return Ok(());
     }
-    let cleanup_timeout = if managed_network_enabled {
-        Duration::from_secs(15)
-    } else {
-        Duration::from_secs(5)
-    };
-    let exec_server_result = timeout(cleanup_timeout, exec_server)
+    let exec_server_result = timeout(Duration::from_secs(5), exec_server)
         .await
         .context("fake exec-server should observe process cleanup")??;
     assert_eq!(
@@ -1357,28 +1117,6 @@ timeout = 900
         );
         if !terminate_initial_collection {
             return Ok(());
-        }
-    }
-    if foreign_cwd && !managed_network_configured && !deny_read {
-        let permissions = response_mock.requests()[0]
-            .message_input_texts("developer")
-            .join("\n")
-            .lines()
-            .filter(|line| {
-                line.contains("`sandbox_mode`")
-                    || line.starts_with(" The writable root")
-                    || line.starts_with("- path `")
-                    || line.starts_with("- glob `")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        insta::allow_duplicates! {
-            insta::assert_snapshot!(permissions, @r#"
-            Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: The sandbox permits reading files, and editing files in `cwd` and `writable_roots`. Editing files in other directories requires approval. Network access is restricted.
-             The writable roots are `C:\workspace`, `D:\other-workspace`.
-            - path `C:\workspace\blocked`
-            - glob `C:\workspace\private\**`
-            "#);
         }
     }
     if matches!(scenario, PushedExecScenario::CodexPath) {
@@ -1417,10 +1155,7 @@ timeout = 900
         if matches!(scenario, PushedExecScenario::CodexPathWithExplicitOverride) {
             assert_eq!(params["envPolicy"]["set"]["PATH"], explicit_path);
         }
-    } else if matches!(scenario, PushedExecScenario::Complete)
-        && !foreign_cwd
-        && !managed_network_configured
-    {
+    } else if matches!(scenario, PushedExecScenario::Complete) && !foreign_cwd {
         assert_eq!(
             exec_server_result.process_start["params"]["argv"],
             json!(["/bin/zsh", "-lc", "pwd"])
@@ -1429,142 +1164,7 @@ timeout = 900
     if foreign_cwd {
         let params = &exec_server_result.process_start["params"];
         assert_eq!(params["cwd"], "file:///C:/workspace");
-        assert_eq!(params["sandbox"]["cwd"], "file:///C:/workspace");
-        assert_eq!(
-            params["sandbox"]["workspaceRoots"],
-            json!(["file:///C:/workspace", "file:///D:/other-workspace"])
-        );
-        if matches!(scenario, PushedExecScenario::ElevatedPowerShell) {
-            assert_eq!(params["sandbox"]["windowsSandboxLevel"], "elevated");
-            assert!(
-                params["argv"]
-                    .as_array()
-                    .is_some_and(|argv| argv.iter().any(|arg| arg == "-NoProfile")),
-                "elevated remote PowerShell must not load a user profile"
-            );
-        } else if deny_read {
-            assert_eq!(params["sandbox"]["windowsSandboxLevel"], "elevated");
-        } else {
-            assert_eq!(params["sandbox"]["windowsSandboxLevel"], "restricted-token");
-        }
-    }
-    if deny_read {
-        let params = &exec_server_result.process_start["params"];
-        let params: ExecParams = serde_json::from_value(params.clone())?;
-        let sandbox = params.sandbox.context("sandbox with denied reads")?;
-        let context = sandbox.policy_context();
-        let policy = sandbox.permissions.file_system_sandbox_policy();
-        let policy = policy.materialize_project_roots_with_path_uris(context.workspace_roots);
-        if matches!(
-            scenario,
-            PushedExecScenario::DenyWinUnchanged | PushedExecScenario::DenyOldLinuxWithRoot(_)
-        ) {
-            let baseline = turn_permission_profile.file_system_sandbox_policy();
-            assert_eq!(
-                policy,
-                baseline.materialize_project_roots_with_path_uris(context.workspace_roots)
-            );
-            assert!(!policy.can_write_path(&context.cwd.join("../outside")?, &context));
-        } else {
-            let matcher =
-                ReadDenyMatcher::from_context(&policy, &context).context("denied reads")?;
-            assert!(policy.can_write_path(&context.cwd.join("../outside")?, &context));
-            for root in context.workspace_roots {
-                for path in ["secret.txt", "private.token"] {
-                    assert!(matcher.is_read_denied_uri(&root.join(path)?, &context));
-                }
-            }
-        }
-    }
-    if managed_network_enabled {
-        let params = &exec_server_result.process_start["params"];
-        assert_eq!(params["enforceManagedNetwork"], true);
-        assert_eq!(params["managedNetwork"], Value::Null);
-        assert_eq!(params["env"]["HTTP_PROXY"], Value::Null);
-        assert_eq!(params["networkProxy"]["proxy"]["enabled"], true);
-        assert_eq!(
-            params["networkProxy"]["proxy"]["credentialMasking"],
-            if matches!(
-                scenario,
-                PushedExecScenario::CredentialMasking
-                    | PushedExecScenario::CredentialMaskingUnsupportedShell
-            ) {
-                json!(true)
-            } else {
-                Value::Null
-            }
-        );
-        assert_eq!(params["networkProxy"]["proxy"]["mode"], "full");
-        assert_eq!(
-            params["networkProxy"]["proxy"]["credentialProviders"],
-            Value::Null
-        );
-        assert_eq!(
-            params["networkProxy"]["policyDecisionTimeoutMs"].as_u64(),
-            policy_callbacks.then_some(1_000_000)
-        );
-        assert_eq!(params["networkProxy"]["environmentId"], "remote");
-        assert!(params["networkProxy"]["executionId"].as_str().is_some());
-        timeout(Duration::from_secs(5), async {
-            while response_mock.requests().len() < 2 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .context("model should receive the remote exec output")?;
-        if matches!(
-            scenario,
-            PushedExecScenario::CredentialMaskingUnsupportedShell
-                | PushedExecScenario::CredentialMaskingUnsupported
-                | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-        ) {
-            let shell = if matches!(
-                scenario,
-                PushedExecScenario::CredentialMaskingUnsupportedShell
-            ) {
-                "/bin/sh"
-            } else {
-                "/bin/bash"
-            };
-            assert_eq!(params["argv"], json!([shell, "-lc", "pwd"]));
-            let warning = core_test_support::wait_for_event(&test.codex, |event| {
-                matches!(event, EventMsg::Warning(warning) if warning.message.starts_with("Credential masking is unavailable"))
-            })
-            .await;
-            let EventMsg::Warning(warning) = warning else {
-                unreachable!("waited for a credential masking warning")
-            };
-            if matches!(
-                scenario,
-                PushedExecScenario::CredentialMaskingUnsupportedShell
-            ) {
-                insta::assert_snapshot!(warning.message, @"Credential masking is unavailable for shell `sh` on environment `remote`. This command will run with unmasked credentials.");
-            } else if matches!(
-                scenario,
-                PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-            ) {
-                insta::assert_snapshot!(warning.message, @"Credential masking is unavailable for this network proxy configuration on environment `remote`. This command will run with unmasked credentials.");
-            } else {
-                insta::assert_snapshot!(warning.message, @"Credential masking is unavailable on environment `remote` because its exec-server does not support it. This command will run with unmasked credentials.");
-            }
-            let request = response_mock
-                .last_request()
-                .context("remote exec response")?;
-            assert!(
-                request
-                    .function_call_output_text(CALL_ID)
-                    .context("remote exec output")?
-                    .contains(COMPLETE_OUTPUT)
-            );
-        }
-        return Ok(());
-    }
-    if matches!(managed_network, ManagedNetworkScenario::Disabled) {
-        let params = &exec_server_result.process_start["params"];
-        assert_eq!(params["enforceManagedNetwork"], false);
-        assert_eq!(params["managedNetwork"], Value::Null);
-        assert_eq!(params["networkProxy"], Value::Null);
-        assert_eq!(params["env"]["HTTP_PROXY"], Value::Null);
+        assert_eq!(params["sandbox"], Value::Null);
     }
     let request = response_mock
         .last_request()
@@ -1631,21 +1231,13 @@ timeout = 900
             );
         }
         PushedExecScenario::Complete
-        | PushedExecScenario::CredentialMasking
-        | PushedExecScenario::CredentialMaskingCustomProvidersUnsupported
-        | PushedExecScenario::CredentialMaskingUnsupportedShell
-        | PushedExecScenario::CredentialMaskingUnsupported
-        | PushedExecScenario::DenyWin
-        | PushedExecScenario::DenyWinUnchanged
         | PushedExecScenario::DenyOldLinux
-        | PushedExecScenario::DenyOldLinuxWithRoot(_)
-        | PushedExecScenario::DenyLinux
+        | PushedExecScenario::DenyOldLinuxWithWritableRoot
         | PushedExecScenario::CodexPath
         | PushedExecScenario::CodexPathDefaultFeature
         | PushedExecScenario::CodexPathDisabledFeature
         | PushedExecScenario::CodexPathWithExplicitOverride
-        | PushedExecScenario::UnusableCodexPath
-        | PushedExecScenario::ElevatedPowerShell => {
+        | PushedExecScenario::UnusableCodexPath => {
             assert_ne!(success, Some(false));
             assert!(saw_exec_command_begin);
             assert!(output.contains("Process exited with code 0"));

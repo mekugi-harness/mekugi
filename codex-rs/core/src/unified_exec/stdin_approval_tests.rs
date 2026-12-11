@@ -47,7 +47,7 @@ fn reduced_permissions_require_review() -> anyhow::Result<()> {
 }
 
 #[test]
-fn proxy_bypass_requires_review_even_when_permissions_match() -> anyhow::Result<()> {
+fn escalated_launch_requires_review_even_when_permissions_match() -> anyhow::Result<()> {
     let baseline = PermissionProfile::Disabled;
     let mut permissions = terminal_permissions(&baseline);
     permissions.launch_permissions = SandboxPermissions::RequireEscalated;
@@ -56,7 +56,7 @@ fn proxy_bypass_requires_review_even_when_permissions_match() -> anyhow::Result<
         permissions.review_requirement(&permissions.policy, &baseline),
         Ok(expected)
     );
-    insta::assert_snapshot!("proxy_bypass", permissions.approval_reason(expected)?);
+    insta::assert_snapshot!("escalated_launch", permissions.approval_reason(expected)?);
     Ok(())
 }
 
