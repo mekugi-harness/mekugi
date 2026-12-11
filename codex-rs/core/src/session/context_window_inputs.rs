@@ -140,7 +140,13 @@ fn rendered_questions(questions: &[AsyncUserInputQuestion]) -> Option<ResponseIt
     if questions.is_empty() {
         return None;
     }
-    let text = serde_json::to_string(questions).expect("async questions are serializable");
+    let text = match serde_json::to_string(questions) {
+        Ok(text) => text,
+        Err(err) => {
+            tracing::warn!(%err, "failed to serialize async questions");
+            return None;
+        }
+    };
     Some(
         ResponseInputItem::Message {
             role: "assistant".into(),
