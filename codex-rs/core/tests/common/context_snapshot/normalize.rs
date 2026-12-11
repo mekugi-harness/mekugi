@@ -14,6 +14,7 @@ pub(super) enum TextSource<'a> {
     ModelInstructions,
     Message(&'a str),
     FunctionArguments,
+    ToolOutput,
     Other,
 }
 
@@ -60,7 +61,7 @@ impl Normalizer {
             Some("ENVIRONMENT_CONTEXT") => self.environment(&text),
             _ => text,
         };
-        let text = self.normalize_values(&text);
+        let text = self.normalize_values(&text, source);
         if options.rewrite_known_segments
             && let Some(segment) = segment
             && !(options.preserve_environment_context && segment == "ENVIRONMENT_CONTEXT")
@@ -110,9 +111,20 @@ impl Normalizer {
         )
     }
 
-    fn normalize_values(&mut self, text: &str) -> String {
-        // Tool calls report elapsed times in an otherwise stable output header.
-        let text = if text.starts_with("Script ") || text.starts_with("Wall time: ") {
+    fn normalize_values(&mut self, text: &str, source: TextSource<'_>) -> String {
+        // Output deduplication can insert a call label before the Code Mode header.
+        let header = text
+            .split_once('\n')
+            .filter(|(label, _)| {
+                label
+                    .strip_prefix("[call c")
+                    .and_then(|label| label.strip_suffix(']'))
+                    .is_some_and(|id| {
+                        !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+            .map_or(text, |(_, rest)| rest);
+        let text = if header.starts_with("Script ") || header.starts_with("Wall time: ") {
             static WALL_TIME: OnceLock<Regex> = OnceLock::new();
             WALL_TIME
                 .get_or_init(|| {
@@ -130,6 +142,19 @@ impl Normalizer {
                 .into_owned()
         } else {
             text.to_string()
+        };
+        let text = if matches!(source, TextSource::ToolOutput) && text.contains(" truncated (id: ")
+        {
+            static SPILL_ID: OnceLock<Regex> = OnceLock::new();
+            SPILL_ID
+                .get_or_init(|| {
+                    Regex::new(r"(…[0-9]+ (?:tokens|chars) truncated \(id: )[0-9a-f]{8}(\)…)")
+                        .expect("truncation spill ID regex")
+                })
+                .replace_all(&text, "$1<SPILL_ID>$2")
+                .into_owned()
+        } else {
+            text
         };
         let text = if text.starts_with("# AGENTS.md instructions for ") {
             let (header, body) = text.split_once('\n').unwrap_or((&text, ""));

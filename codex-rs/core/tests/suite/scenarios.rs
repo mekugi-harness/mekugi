@@ -2583,12 +2583,17 @@ text(`MCP: ${ping.structuredContent?.echo ?? "missing"}`);"#,
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn astra_reads_code_mode_call_timing() -> Result<()> {
     skip_if_no_network!(Ok(()));
+    let host_program = codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?;
     let server = start_mock_server().await;
     let test = test_codex()
+        .with_code_mode_host_program(host_program)
         .with_model("gpt-6-astra")
         .with_config(|config| {
             configure_scenario_catalog(config);
-            config.features.enable(Feature::CodeMode).unwrap();
+            config
+                .features
+                .enable(Feature::CodeMode)
+                .expect("enable code mode");
             // Use the selected cwd as the workspace root on local and remote executors.
             config.workspace_roots = vec![config.cwd.clone()];
             config.code_mode.experimental_show_cell_overhead = true;

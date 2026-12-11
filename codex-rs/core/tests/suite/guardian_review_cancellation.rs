@@ -214,10 +214,8 @@ async fn cancelling_tool_aborts_its_guardian_review(
             .as_str()
             .or_else(|| output[0]["text"].as_str())
             .context("missing code-mode output")?;
-        let cell_id = header
-            .strip_prefix("Script running with cell ID ")
-            .and_then(|rest| rest.lines().next())
-            .context("missing cell id")?;
+        let cell_id =
+            crate::suite::code_mode::running_cell_id(header).context("missing cell id")?;
         responses::mount_sse_sequence(
             &server,
             vec![

@@ -242,10 +242,7 @@ async fn terminated_cell_persists_failure_and_excludes_late_reply_from_context()
         .as_str()
         .or_else(|| output["output"][0]["text"].as_str())
         .unwrap();
-    let cell_id = running
-        .strip_prefix("Script running with cell ID ")
-        .and_then(|rest| rest.lines().next())
-        .unwrap();
+    let cell_id = crate::suite::code_mode::running_cell_id(running).unwrap();
     let finish = responses::mount_sse_sequence(
         &server,
         vec![

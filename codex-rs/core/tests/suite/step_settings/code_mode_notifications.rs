@@ -58,10 +58,7 @@ async fn yielded_notifications_keep_originating_budgets_after_model_switch() -> 
         .custom_tool_call_output_content_and_success("call-a")
         .expect("A's output");
     let a_output = a_output.expect("yielded output");
-    let cell_id = a_output
-        .strip_prefix("Script running with cell ID ")
-        .and_then(|rest| rest.lines().next())
-        .expect("A's running cell id");
+    let cell_id = crate::suite::code_mode::running_cell_id(&a_output).expect("A's running cell id");
     let responses = mount_sse_sequence(
         &server,
         vec![

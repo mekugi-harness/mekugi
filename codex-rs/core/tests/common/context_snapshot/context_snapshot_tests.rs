@@ -96,6 +96,18 @@ fn code_mode_timing_normalization_preserves_status_and_user_output() {
 }
 
 #[test]
+fn code_mode_timing_and_spill_id_are_normalized_after_call_label() {
+    let rendered = detailed(&[json!({ "type": "custom_tool_call_output", "output": [
+            { "type": "input_text", "text": "[call c1]\nScript failed\nWall time 1.000 seconds (code-mode 0.750 seconds; overhead 0.250 seconds)\nOutput:\n" },
+            { "type": "input_text", "text": "…32 tokens truncated (id: 13553ccb)…\nScript error:\nboom" }
+        ] })]);
+    assert!(rendered.contains("[call c1]\n    Script failed\n    Wall time <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)"));
+    assert!(
+        rendered.contains("…32 tokens truncated (id: <SPILL_ID>)…\n    Script error:\n    boom")
+    );
+}
+
+#[test]
 fn tool_outputs_show_only_their_own_names_and_namespaces() {
     let items = [
         json!({ "type": "function_call", "call_id": "lookup", "namespace": "collaboration", "name": "lookup", "arguments": "{}" }),

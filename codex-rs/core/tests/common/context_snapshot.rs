@@ -671,7 +671,7 @@ fn render_item(
                 .get("output")
                 .map(|output| match output {
                     Value::String(text) => {
-                        render_text(text, TextSource::Other, options, normalizer)
+                        render_text(text, TextSource::ToolOutput, options, normalizer)
                     }
                     Value::Array(parts) => parts
                         .iter()
@@ -679,7 +679,7 @@ fn render_item(
                             part.get("text")
                                 .and_then(Value::as_str)
                                 .map(|text| {
-                                    render_text(text, TextSource::Other, options, normalizer)
+                                    render_text(text, TextSource::ToolOutput, options, normalizer)
                                 })
                                 .unwrap_or_else(|| format!("<{}>", tool_label(part)))
                         })
@@ -689,7 +689,9 @@ fn render_item(
                         let content = fields
                             .get("content")
                             .and_then(Value::as_str)
-                            .map(|text| render_text(text, TextSource::Other, options, normalizer))
+                            .map(|text| {
+                                render_text(text, TextSource::ToolOutput, options, normalizer)
+                            })
                             .unwrap_or_else(|| "<NO_TEXT>".to_string());
                         match fields.get("success").and_then(Value::as_bool) {
                             Some(success) => format!("success={success}:{content}"),

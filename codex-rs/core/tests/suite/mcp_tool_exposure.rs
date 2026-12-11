@@ -1944,9 +1944,7 @@ async fn code_mode_discovered_apps_tool_survives_startup_failure_and_recovers() 
     );
     let running = super::code_mode::custom_tool_output_last_non_empty_text(&requests[3], "invoke")
         .expect("the invocation should wait for Apps recovery");
-    let cell_id = running
-        .strip_prefix("Script running with cell ID ")
-        .and_then(|text| text.lines().next())
+    let cell_id = crate::suite::code_mode::running_cell_id(&running)
         .expect("invoking the discovered function should yield, not fail");
     let finished = responses::mount_function_call_agent_response(
         &server,

@@ -3263,9 +3263,7 @@ for (let index = 0; index < 6; index++) {{
         .as_str()
         .or_else(|| output["output"][0]["text"].as_str())
         .context("A should return text")?;
-    let cell_id = text
-        .strip_prefix("Script running with cell ID ")
-        .and_then(|text| text.lines().next())
+    let cell_id = crate::suite::code_mode::running_cell_id(text)
         .context("A should yield a running cell")?
         .to_string();
 

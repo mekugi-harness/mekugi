@@ -201,10 +201,16 @@ fn text_item(items: &[Value], index: usize) -> &str {
         .expect("content item should be input_text")
 }
 
+pub(super) fn running_cell_id(text: &str) -> Option<&str> {
+    // Do not mistake script output for tool status when the response is flat text.
+    text.lines()
+        .take_while(|line| *line != "Output:")
+        .find_map(|line| line.strip_prefix("Script running with cell ID "))
+}
+
 fn extract_running_cell_id(text: &str) -> String {
-    text.strip_prefix("Script running with cell ID ")
-        .and_then(|rest| rest.split('\n').next())
-        .expect("running header should contain a cell ID")
+    running_cell_id(text)
+        .unwrap_or_else(|| panic!("running header should contain a cell ID: {text}"))
         .to_string()
 }
 
@@ -2781,10 +2787,6 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
     let (test, follow_up) =
         run_code_mode_turn_with_builder(&server, "Search a connected app", &code, builder).await?;
     let first_items = custom_tool_output_items(&follow_up.single_request(), "call-1");
-    assert!(
-        text_item(&first_items, /*index*/ 0).starts_with("Script running with cell ID "),
-        "expected the held call to yield: {first_items:?}",
-    );
     let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
     tokio::time::timeout(Duration::from_secs(10), reached_rx).await??;
 
@@ -2934,10 +2936,6 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
     let (test, first_response) =
         run_code_mode_turn_with_builder(&server, "Search a connected app", &code, builder).await?;
     let first_items = custom_tool_output_items(&first_response.single_request(), "call-1");
-    assert!(
-        text_item(&first_items, /*index*/ 0).starts_with("Script running with cell ID "),
-        "expected a running cell: {first_items:?}"
-    );
     let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
     tokio::time::timeout(Duration::from_secs(10), reached_rx)
         .await
@@ -6030,10 +6028,6 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
         .last_request()
         .expect("background cell should be returned to the model");
     let background_items = custom_tool_output_items(&background_response, "call-background");
-    assert!(
-        text_item(&background_items, /*index*/ 0).starts_with("Script running with cell ID "),
-        "background cell should remain active: {background_items:?}"
-    );
     let background_cell_id =
         extract_running_cell_id(text_item(&background_items, /*index*/ 0));
 

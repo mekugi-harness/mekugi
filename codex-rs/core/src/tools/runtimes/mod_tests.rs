@@ -88,25 +88,6 @@ fn runtime_path_prepends_ignores_empty_path_entry() {
 }
 
 #[test]
-fn explicit_escalation_keeps_user_proxy_env_without_codex_marker() {
-    let env = HashMap::from([
-        (
-            "HTTP_PROXY".to_string(),
-            "http://user.proxy:8080".to_string(),
-        ),
-        ("CUSTOM_ENV".to_string(), "kept".to_string()),
-    ]);
-
-    let env = env.clone();
-
-    assert_eq!(
-        env.get("HTTP_PROXY"),
-        Some(&"http://user.proxy:8080".to_string())
-    );
-    assert_eq!(env.get("CUSTOM_ENV"), Some(&"kept".to_string()));
-}
-
-#[test]
 fn maybe_wrap_shell_lc_with_snapshot_bootstraps_in_user_shell() {
     let dir = tempdir().expect("create temp dir");
     let snapshot_path = dir.path().join("snapshot.sh");

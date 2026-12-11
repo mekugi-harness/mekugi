@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
@@ -239,6 +241,17 @@ text(await tools.exec_command({{cmd: "{command}"}}));"#,
     Ok(())
 }
 
+fn sync_tool_catalog_config(codex_home: &Path) -> Result<String> {
+    let mut model = model_info_from_slug("gpt-5.4");
+    model.experimental_supported_tools = vec!["test_sync_tool".to_string()];
+    let catalog = codex_home.join("sync-tool-catalog.json");
+    std::fs::write(&catalog, serde_json::to_vec(&json!({"models": [model]}))?)?;
+    Ok(format!(
+        "model_catalog_json = {}",
+        serde_json::to_string(&catalog)?
+    ))
+}
+
 /// A step captures earlier RPC grants and keeps them after the active turn changes.
 /// The new turn inherits session grants but must request approval for turn-scoped grants.
 #[test_case(PermissionGrantScope::Turn; "turn")]
@@ -260,10 +273,8 @@ async fn steps_capture_permission_grants_and_preserve_their_scope(
         .with_root_config(r#"approvals_reviewer = "user""#)
         .enable_feature(Feature::RequestPermissionsTool)
         .enable_feature(Feature::CodeModeOnly)
+        .with_root_config(&sync_tool_catalog_config(codex_home.path())?)
         .write(codex_home.path())?;
-    let mut model = model_info_from_slug("gpt-5.4");
-    model.experimental_supported_tools = vec!["test_sync_tool".to_string()];
-    write_models_cache_with_models(codex_home.path(), vec![model]).await?;
     let mut app = TestAppServer::builder()
         .with_codex_home(codex_home.path())
         .build_initialized()
@@ -410,8 +421,9 @@ text(await tools.exec_command({{cmd: "echo next turn > next.txt"}}));"#,
             let header = output["output"][0]["text"].as_str().expect("cell status");
             first_cell_id = Some(
                 header
-                    .strip_prefix("Script running with cell ID ")
-                    .and_then(|rest| rest.lines().next())
+                    .lines()
+                    .take_while(|line| *line != "Output:")
+                    .find_map(|line| line.strip_prefix("Script running with cell ID "))
                     .expect("first cell must yield before the next turn")
                     .to_string(),
             );
@@ -419,11 +431,13 @@ text(await tools.exec_command({{cmd: "echo next turn > next.txt"}}));"#,
             let requests = mock.requests();
             assert_eq!(requests.len(), 3);
             let output = requests[2].function_call_output("wait-original");
+            let header = output["output"][0]["text"].as_str().expect("cell status");
             assert!(
-                output["output"][0]["text"]
-                    .as_str()
-                    .expect("cell status")
-                    .starts_with("Script completed")
+                header
+                    .lines()
+                    .take_while(|line| *line != "Output:")
+                    .any(|line| line == "Script completed"),
+                "original cell must complete: {output}"
             );
         }
     }
@@ -489,10 +503,8 @@ async fn background_cell_uses_permissions_requested_after_next_turn_starts(
         .enable_feature(Feature::RequestPermissionsTool)
         .enable_feature(Feature::CodeModeOnly)
         .enable_feature(Feature::GuardianApproval)
+        .with_root_config(&sync_tool_catalog_config(codex_home.path())?)
         .write(codex_home.path())?;
-    let mut model = model_info_from_slug("gpt-5.4");
-    model.experimental_supported_tools = vec!["test_sync_tool".to_string()];
-    write_models_cache_with_models(codex_home.path(), vec![model]).await?;
     let mut app = TestAppServer::builder()
         .with_codex_home(codex_home.path())
         .build_initialized()
@@ -558,8 +570,9 @@ await tools.request_permissions({{permissions: {{file_system: {{write: ["."]}}}}
         .context("background cell output")?;
     let output = output.context("background cell status")?;
     let cell_id = output
-        .strip_prefix("Script running with cell ID ")
-        .and_then(|rest| rest.lines().next())
+        .lines()
+        .take_while(|line| *line != "Output:")
+        .find_map(|line| line.strip_prefix("Script running with cell ID "))
         .with_context(|| format!("background cell must yield: {output}"))?;
 
     // Guardian and the parent may sample concurrently after the barrier releases.

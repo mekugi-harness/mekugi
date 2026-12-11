@@ -1078,7 +1078,10 @@ async fn soft_checkpoint_reloads_written_state(
             config.model_context_window = Some(window);
             config.model_auto_compact_token_limit = Some(100_000);
             config.model_auto_compact_token_limit_scope = scope;
-            config.features.enable(Feature::TokenBudget).unwrap();
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("test config should allow token budget");
         })
         .build(&server)
         .await?;
@@ -1425,7 +1428,10 @@ async fn new_context_recovers_completed_user_text_live_and_after_resume(
     let fixture = || {
         let policy = policy.clone();
         test_codex().with_config(move |config| {
-            config.features.enable(Feature::TokenBudget).unwrap();
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("test config should allow token budget");
             // Elastic retention can preserve more than eight inputs. Exercise the reset's
             // own message cap independently of the underlying recorder's default cap.
             config.guardian_sync_elastic_budget = legacy_checkpoint.then_some(policy);
@@ -1770,7 +1776,10 @@ async fn oversized_retained_input_stops_turn_before_resampling() -> Result<()> {
             config.model_context_window = Some(250_000);
             config.model_auto_compact_token_limit = Some(50_000);
             config.model_auto_compact_token_limit_scope = AutoCompactTokenLimitScope::Total;
-            config.features.enable(Feature::TokenBudget).unwrap();
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("test config should allow token budget");
         })
         .build(&server)
         .await?;

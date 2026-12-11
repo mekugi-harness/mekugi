@@ -2127,10 +2127,8 @@ async fn steers_yield_exec_and_wait_without_stopping_the_cell(instant_interrupt:
                     let output = call_output_text(&body, "custom_tool_call_output", EXEC_ID)
                         .expect("yielded exec output");
                     // Every follow-up includes the real cell ID in the exec output.
-                    let id = output
-                        .strip_prefix("Script running with cell ID ")
-                        .and_then(|rest| rest.lines().next())
-                        .expect("running cell ID");
+                    let id =
+                        crate::suite::code_mode::running_cell_id(&output).expect("running cell ID");
                     responses::sse_response(responses::sse(vec![
                         ev_response_created(response_id),
                         ev_function_call(
@@ -2217,10 +2215,7 @@ async fn steers_yield_exec_and_wait_without_stopping_the_cell(instant_interrupt:
     let request = final_response.single_request().body_json();
     let exec_output =
         call_output_text(&request, "custom_tool_call_output", EXEC_ID).expect("exec output");
-    let id = exec_output
-        .strip_prefix("Script running with cell ID ")
-        .and_then(|rest| rest.lines().next())
-        .expect("running cell ID");
+    let id = crate::suite::code_mode::running_cell_id(&exec_output).expect("running cell ID");
     let wait_output =
         call_output_text(&request, "function_call_output", WAIT_ONE_ID).expect("first wait output");
     assert!(wait_output.contains(&format!("Script running with cell ID {id}")));
@@ -2421,10 +2416,11 @@ async fn input_preempts_response_and_yields_running_code_mode_call() {
     .expect("the first exec should yield before the follow-up");
     let requests = server.requests().await;
     let follow_up: Value = from_slice(&requests[1]).expect("parse follow-up request");
+    let output = call_output_text(&follow_up, "custom_tool_call_output", "first-exec")
+        .expect("yielded exec output");
     assert!(
-        call_output_text(&follow_up, "custom_tool_call_output", "first-exec")
-            .expect("yielded exec output")
-            .starts_with("Script running with cell ID ")
+        crate::suite::code_mode::running_cell_id(&output).is_some(),
+        "expected a running cell: {output}"
     );
     assert!(call_output_text(&follow_up, "custom_tool_call_output", "second-exec").is_none());
     assert!(message_input_texts(&follow_up, "user").contains(&"yield cells".to_string()));
