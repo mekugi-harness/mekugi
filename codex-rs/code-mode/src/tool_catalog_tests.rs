@@ -15,6 +15,7 @@ fn references_require_an_acknowledged_matching_admission() {
         pauses_cell_deadline: false,
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];

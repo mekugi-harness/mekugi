@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 
 use bytes::BufMut;
 use bytes::BytesMut;
+use codex_code_mode_protocol::CodeModeToolResult;
 pub(crate) use codex_code_mode_protocol::FunctionCallOutputContentItem as OutputItem;
 use codex_code_mode_protocol::grpc::StoredValuesSnapshot;
 use codex_code_mode_protocol::host::MAX_PREVIEW_FRAME_BYTES;
@@ -279,7 +280,7 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
         &self,
         invocation: CellToolCall,
         cancellation_token: CancellationToken,
-    ) -> Result<JsonValue, String> {
+    ) -> Result<CodeModeToolResult, String> {
         self.delegate
             .invoke_tool(
                 NestedToolCall {

@@ -1,3 +1,5 @@
+use super::request_user_input_spec::AsyncUserToolNamespace;
+use super::request_user_input_spec::REQUEST_USER_INPUT_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
@@ -19,18 +21,17 @@ use codex_tools::ResponsesApiTool;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 
-const TOOL_NAME: &str = "request_user_input_async";
-
 pub struct RequestUserInputAsyncHandler {
+    pub(in crate::tools) namespace: AsyncUserToolNamespace,
     pub description: String,
 }
 
 impl ToolExecutor<ToolInvocation> for RequestUserInputAsyncHandler {
     fn tool_name(&self) -> ToolName {
-        ToolName::plain(TOOL_NAME)
+        self.namespace.tool_name(TOOL_NAME)
     }
     fn spec(&self) -> ToolSpec {
-        ToolSpec::Function(ResponsesApiTool {
+        self.namespace.spec(ResponsesApiTool {
             name: TOOL_NAME.into(),
             description: self.description.clone(),
             strict: false,

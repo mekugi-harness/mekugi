@@ -1,3 +1,5 @@
+use super::request_user_input_spec::AsyncUserToolNamespace;
+use super::request_user_input_spec::SEND_MESSAGE_TO_USER_ASYNC_TOOL_NAME as TOOL_NAME;
 use crate::function_tool::FunctionCallError;
 use crate::tools::context::FunctionToolOutput;
 use crate::tools::context::ToolInvocation;
@@ -18,9 +20,15 @@ use codex_tools::ToolSpec;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-const TOOL_NAME: &str = "send_message_to_user_async";
+pub struct SendMessageToUserAsyncHandler {
+    namespace: AsyncUserToolNamespace,
+}
 
-pub struct SendMessageToUserAsyncHandler;
+impl SendMessageToUserAsyncHandler {
+    pub(in crate::tools) fn new(namespace: AsyncUserToolNamespace) -> Self {
+        Self { namespace }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,7 +38,7 @@ struct SendMessageToUserAsyncArgs {
 
 impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
     fn tool_name(&self) -> ToolName {
-        ToolName::plain(TOOL_NAME)
+        self.namespace.tool_name(TOOL_NAME)
     }
 
     fn spec(&self) -> ToolSpec {
@@ -41,7 +49,7 @@ impl ToolExecutor<ToolInvocation> for SendMessageToUserAsyncHandler {
             )),
         )]);
 
-        ToolSpec::Function(ResponsesApiTool {
+        self.namespace.spec(ResponsesApiTool {
             name: TOOL_NAME.to_string(),
             description: "Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-turn user question or status request without ending the turn. The tool returns immediately without waiting for a reply. Do not send questions that need a reply (use request_user_input_async instead), and do not put the final answer here."
                 .to_string(),
@@ -111,7 +119,9 @@ mod tests {
 
     #[test]
     fn spec_omits_commentary_and_requires_message() {
-        let ToolSpec::Function(spec) = SendMessageToUserAsyncHandler.spec() else {
+        let ToolSpec::Function(spec) =
+            SendMessageToUserAsyncHandler::new(AsyncUserToolNamespace::Functions).spec()
+        else {
             panic!("expected function spec");
         };
         assert_eq!(spec.name, "send_message_to_user_async");

@@ -115,6 +115,7 @@ clearTimeout(earlyTimer); setTimeout(() => {}, 60000);
             stored_value_writes: HashMap::new(),
             enabled_tools: Arc::from([Arc::new(EnabledToolMetadata {
                 pauses_cell_deadline: false,
+                signature: None,
                 global_name: "echo".into(),
                 description: String::new(),
                 tool_name,

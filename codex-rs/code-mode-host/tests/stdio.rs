@@ -16,6 +16,7 @@ use codex_code_mode::CodeModeSessionDelegate;
 use codex_code_mode::CodeModeSessionOptions;
 use codex_code_mode::CodeModeSessionProvider;
 use codex_code_mode::CodeModeToolKind;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::ExecuteRequest;
 use codex_code_mode::FunctionCallOutputContentItem;
 use codex_code_mode::NotificationFuture;
@@ -60,7 +61,7 @@ impl CodeModeSessionDelegate for OversizedResultDelegate {
         _invocation: CodeModeNestedToolCall,
         _cancellation_token: CancellationToken,
     ) -> ToolInvocationFuture<'a> {
-        Box::pin(async { Ok(json!("x".repeat(MAX_FRAME_BYTES))) })
+        Box::pin(async { Ok(CodeModeToolResult::from(json!("x".repeat(MAX_FRAME_BYTES)))) })
     }
 
     fn notify<'a>(
@@ -114,7 +115,7 @@ impl CodeModeSessionDelegate for CancellationDelegate {
                     .await
                     .map_err(|_| "slow tool barrier closed".to_string())?;
                 permit.forget();
-                return Ok(json!({ "tool": tool_name }));
+                return Ok(CodeModeToolResult::from(json!({ "tool": tool_name })));
             }
             if tool_name == "tool_call_slow" {
                 self.slow_cancellation
@@ -135,7 +136,7 @@ impl CodeModeSessionDelegate for CancellationDelegate {
                 .await
                 .map_err(|_| "fast tool release closed".to_string())?;
             permit.forget();
-            Ok(json!({ "tool": tool_name }))
+            Ok(CodeModeToolResult::from(json!({ "tool": tool_name })))
         })
     }
 
@@ -240,6 +241,7 @@ async fn interrupt_yields_observations_without_stopping_the_cell() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
@@ -428,7 +430,9 @@ async fn remote_session_persists_values_forwards_delegates_and_controls_cells() 
 
     let mut callback_request = execute_request(
         r#"
-const result = await tools.echo({ value: String(load("key")) });
+const echo = ALL_TOOLS.find(tool => tool.name === "echo");
+text(echo);
+const result = await tools[echo.name]({ value: String(load("key")) });
 notify("notice");
 text(result.value);
 "#,
@@ -437,9 +441,10 @@ text(result.value);
     callback_request.enabled_tools = vec![ToolDefinition {
         name: "echo".to_string(),
         tool_name: ToolName::plain("echo"),
-        description: String::new(),
+        description: "Echo tool guidance".to_string(),
         kind: CodeModeToolKind::Function,
         input_schema: None,
+        signature: Some("echo(args: { value: string }): Promise<unknown>;".to_string()),
         pauses_cell_deadline: false,
         input_schema_max_bytes: None,
         output_schema: None,
@@ -450,9 +455,14 @@ text(result.value);
         RuntimeResponse::Result {
             code_mode_host_duration: actual.code_mode_host_duration(),
             cell_id: cell_id("g2:2"),
-            content_items: vec![FunctionCallOutputContentItem::InputText {
-                text: "output".to_string(),
-            }],
+            content_items: vec![
+                FunctionCallOutputContentItem::InputText {
+                    text: r#"{"name":"echo","description":"Echo tool guidance","signature":"echo(args: { value: string }): Promise<unknown>;"}"#.to_string(),
+                },
+                FunctionCallOutputContentItem::InputText {
+                    text: "output".to_string(),
+                },
+            ],
             result_buffered_for: Duration::ZERO,
             error_text: None,
         }
@@ -647,6 +657,7 @@ return;
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     })
@@ -792,9 +803,11 @@ impl CodeModeSessionDelegate for FsRoundTripDelegate {
                 Some("writeFile") => {
                     assert_eq!(input["flag"], "wx");
                     assert!(file.replace(input["data"].take()).is_none());
-                    Ok(json!({}))
+                    Ok(CodeModeToolResult::from(json!({})))
                 }
-                Some("readFile") => Ok(json!({ "value": file.take().expect("file written") })),
+                Some("readFile") => Ok(CodeModeToolResult::from(
+                    json!({ "value": file.take().expect("file written") }),
+                )),
                 _ => Err("unexpected fs operation".to_string()),
             }
         })
@@ -861,6 +874,7 @@ async fn oversized_delegate_payloads_fail_only_the_tool_call() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     };
@@ -1069,6 +1083,7 @@ async fn child_process_loss_cleans_up_and_rebuilds_the_shared_host() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];

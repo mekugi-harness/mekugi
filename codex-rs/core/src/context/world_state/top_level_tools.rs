@@ -321,8 +321,13 @@ impl TopLevelToolsState {
                         render_exec_update(&changed, &self.messages.exec_tools_update_hint);
                     updates.push(WorldStateUpdate::fragment(update).standalone());
                 }
-            } else if previous.is_some() {
-                // Install the full catalog when enabling granular updates or restoring exec.
+            } else if let Some(previous_tools) = previous {
+                // When granular updates start, reuse the full declaration if it is already current.
+                if previous_exec.is_none()
+                    && previous_tools.get("functions.exec") == self.hashes.get("functions.exec")
+                {
+                    return exec;
+                }
                 let mut namespace = namespace.clone();
                 namespace["tools"] = Value::Array(vec![declaration.clone()]);
                 updates.push(WorldStateUpdate::prefix_item(

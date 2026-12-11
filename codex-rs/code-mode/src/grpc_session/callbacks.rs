@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use codex_code_mode_protocol::CellId;
 use codex_code_mode_protocol::CodeModeSessionDelegate;
+use codex_code_mode_protocol::CodeModeToolResult;
 use codex_code_mode_protocol::grpc;
 use futures::FutureExt;
 use tokio::sync::oneshot;
@@ -237,7 +238,7 @@ impl SessionInner {
         &self,
         invocation_id: String,
         cancellation: CancellationToken,
-        result: Result<serde_json::Value, String>,
+        result: Result<CodeModeToolResult, String>,
         read_file: bool,
     ) {
         tokio::select! {

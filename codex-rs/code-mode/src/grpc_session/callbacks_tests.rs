@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use codex_code_mode_protocol::CodeModeOutputTruncation;
+use codex_code_mode_protocol::CodeModeToolResult;
 use codex_code_mode_protocol::grpc;
 use http_body_util::Full;
 use pretty_assertions::assert_eq;
@@ -42,7 +43,7 @@ async fn missing_invocation_completion_racing_cancellation_preserves_session() {
         .complete_tool_call(
             "invocation".to_string(),
             cancellation,
-            Ok(serde_json::Value::Null),
+            Ok(CodeModeToolResult::from(serde_json::Value::Null)),
             /*read_file*/ false,
         )
         .await;
@@ -76,6 +77,7 @@ async fn session(service: GrpcTransport) -> Arc<SessionInner> {
     let connection = transport.connection().await.unwrap();
     Arc::new(SessionInner {
         catalog: None,
+        supports_tool_catalog_signature: true,
         id: "session".to_string(),
         output_truncation: CodeModeOutputTruncation::Client,
         route: None,
@@ -107,7 +109,7 @@ async fn cancelled_completion_does_not_wait_for_delivery_capacity() {
     let completion = session.complete_tool_call(
         "queued".to_string(),
         cancellation.clone(),
-        Ok(serde_json::Value::Null),
+        Ok(CodeModeToolResult::from(serde_json::Value::Null)),
         /*read_file*/ false,
     );
     tokio::pin!(completion);

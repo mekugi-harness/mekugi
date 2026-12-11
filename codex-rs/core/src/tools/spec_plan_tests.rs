@@ -3154,5 +3154,104 @@ async fn code_mode_only_omits_unused_mcp_surface_and_defers_collaboration_and_im
     assert!(exec_with_mcp.description.contains("Shared MCP Types:"));
 }
 
+#[tokio::test]
+async fn async_user_messaging_tools_defer_under_message_user_when_opted_in() {
+    let question = ToolName::namespaced("message_user", "request_user_input_async").to_string();
+    let message = ToolName::namespaced("message_user", "send_message_to_user_async").to_string();
+
+    let deferred = probe(|turn| {
+        set_feature(turn, Feature::CodeModeToolSearch, /*enabled*/ true);
+        update_turn_settings_for_test(turn, |settings| {
+            let model = Arc::make_mut(&mut settings.model_info);
+            model.supports_search_tool = true;
+            model.deferred_message_user_tools = true;
+        });
+    })
+    .await;
+    deferred.assert_visible_lacks(&[
+        "message_user",
+        "request_user_input_async",
+        "send_message_to_user_async",
+    ]);
+    deferred.assert_visible_contains(&[codex_tools::TOOL_SEARCH_TOOL_NAME]);
+    deferred.assert_registered_contains(&[&question, &message]);
+    assert_eq!(
+        deferred.exposure(&question),
+        ToolExposure::DeferredModelOnly
+    );
+    assert_eq!(deferred.exposure(&message), ToolExposure::DeferredModelOnly);
+    let ToolSpec::ToolSearch { description, .. } =
+        deferred.visible_spec(codex_tools::TOOL_SEARCH_TOOL_NAME)
+    else {
+        panic!("expected top-level tool_search spec");
+    };
+    assert!(description.contains("callable directly by the model"));
+
+    let direct = probe(|turn| {
+        set_feature(
+            turn,
+            Feature::DeferAsyncUserMessaging,
+            /*enabled*/ false,
+        );
+        update_turn_settings_for_test(turn, |settings| {
+            let model = Arc::make_mut(&mut settings.model_info);
+            model.supports_search_tool = true;
+            model.deferred_message_user_tools = true;
+        });
+    })
+    .await;
+    direct.assert_visible_contains(&["message_user"]);
+    assert_eq!(direct.exposure(&question), ToolExposure::DirectModelOnly);
+    assert_eq!(direct.exposure(&message), ToolExposure::DirectModelOnly);
+
+    let overridden = probe(|turn| {
+        update_turn_settings_for_test(turn, |settings| {
+            let model = Arc::make_mut(&mut settings.model_info);
+            model.supports_search_tool = true;
+            model.deferred_message_user_tools = true;
+        });
+        update_config(turn, |config| {
+            config.code_mode.direct_only_tool_namespaces = vec!["message_user".to_string()];
+        });
+    })
+    .await;
+    overridden.assert_visible_contains(&["message_user"]);
+    assert_eq!(
+        overridden.exposure(&question),
+        ToolExposure::DirectModelOnly
+    );
+    assert_eq!(overridden.exposure(&message), ToolExposure::DirectModelOnly);
+}
+
+#[test_case::test_case(false; "default clock exposure")]
+#[test_case::test_case(true; "deferred current time")]
+#[tokio::test]
+async fn current_time_tool_respects_defer_current_time_flag(defer_current_time: bool) {
+    let plan = probe(|turn| {
+        set_feature(turn, Feature::CurrentTimeReminder, /*enabled*/ true);
+        if defer_current_time {
+            set_feature(turn, Feature::DeferCurrentTimeTool, /*enabled*/ true);
+        }
+    })
+    .await;
+
+    let current_time_tool_name = ToolName::namespaced("clock", "curr_time").to_string();
+    assert_eq!(
+        plan.exposure(&current_time_tool_name),
+        if defer_current_time {
+            ToolExposure::Deferred
+        } else {
+            ToolExposure::Direct
+        }
+    );
+    let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
+        panic!("expected code mode exec tool");
+    };
+    assert_eq!(
+        exec.description.contains("clock__curr_time"),
+        !defer_current_time
+    );
+}
+
 #[path = "spec_plan_strict_third_party_tests.rs"]
 mod strict_third_party;

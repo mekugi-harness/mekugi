@@ -39,6 +39,7 @@ fn exec_override_renders_only_known_literal_placeholders() {
             image_detail_visibility,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
                 exec: Some(ToolMessage {
                     description: Some(" \nDefaults to 10000 ms. {{ default_exec_yield_time_ms }} ms.\n{{ image_helper }}\n{{ unknown }} {{default_exec_yield_time_ms}}\t ".to_string()),
@@ -70,6 +71,7 @@ fn exec_override_preserves_empty_and_whitespace_only_text() {
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::Catalog,
                 /*incremental_exec_enabled*/ false,
+                crate::ToolCatalogFormat::Legacy,
                 Some(&CodeModeToolMessages {
                     exec: Some(ToolMessage {
                         description: Some(description_override.to_string()),
@@ -106,6 +108,7 @@ fn exec_override_preserves_runtime_sections() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
@@ -116,6 +119,7 @@ fn exec_override_preserves_runtime_sections() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: Some(json!({
             "type": "object",
@@ -173,6 +177,7 @@ fn exec_override_preserves_runtime_sections() {
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::Catalog,
                 /*incremental_exec_enabled*/ false,
+                crate::ToolCatalogFormat::Legacy,
                 Some(&CodeModeToolMessages {
                     exec: Some(ToolMessage {
                         description: Some(String::new()),
@@ -198,6 +203,7 @@ fn ranked_search_guidance_honors_overrides() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
@@ -223,6 +229,7 @@ fn ranked_search_guidance_honors_overrides() {
                 ImageDetailVisibility::Visible,
                 DeferredToolDiscovery::RankedSearch,
                 /*incremental_exec_enabled*/ false,
+                crate::ToolCatalogFormat::Legacy,
                 Some(&CodeModeToolMessages {
                     exec: Some(ToolMessage {
                         description: Some(String::new()),
@@ -255,6 +262,7 @@ fn mcp_types_stay_stable_when_a_deferred_tool_changes_its_output_schema() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     };
@@ -268,6 +276,7 @@ fn mcp_types_stay_stable_when_a_deferred_tool_changes_its_output_schema() {
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
                 mcp_typescript_preamble: preamble.map(str::to_string),
                 ..Default::default()
@@ -301,6 +310,7 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
         kind: CodeModeToolKind::Function,
         input_schema: None,
         pauses_cell_deadline: false,
+        signature: None,
         input_schema_max_bytes: None,
         output_schema: None,
     }];
@@ -314,6 +324,7 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             Some(&CodeModeToolMessages {
                 exec: Some(ToolMessage {
                     description: Some(String::new()),
@@ -343,4 +354,61 @@ fn nested_guidance_survives_catalog_changes_and_respects_overrides() {
         }
     }
     assert!(DEFERRED_NESTED_TOOLS_GUIDANCE.contains("Tool availability can change between calls"));
+}
+
+#[test]
+fn exec_catalog_guidance_matches_the_selected_format() {
+    let catalog_guidance = |format| {
+        let (description, _) = build_exec_tool_description_and_definitions(
+            &[],
+            &[],
+            &BTreeMap::new(),
+            crate::DEFAULT_EXEC_YIELD_TIME_MS,
+            /*code_mode_only*/ false,
+            ImageDetailVisibility::Visible,
+            DeferredToolDiscovery::Catalog,
+            /*incremental_exec_enabled*/ false,
+            format,
+            /*messages*/ None,
+        );
+        description
+            .lines()
+            .filter(|line| line.starts_with("- `ALL_TOOLS`") || line.starts_with("To find one,"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    insta::assert_snapshot!(catalog_guidance(crate::ToolCatalogFormat::Legacy), @r"
+    - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
+    To find one, filter `ALL_TOOLS` by `name` and `description`.
+    ");
+    insta::assert_snapshot!(catalog_guidance(crate::ToolCatalogFormat::Structured), @r"
+    - `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.
+    To find one, filter `ALL_TOOLS` by `name` and `description`.
+    ");
+}
+
+#[test]
+fn structured_catalog_guidance_accompanies_custom_exec_descriptions() {
+    let (description, _) = build_exec_tool_description_and_definitions(
+        &[],
+        &[],
+        &BTreeMap::new(),
+        crate::DEFAULT_EXEC_YIELD_TIME_MS,
+        /*code_mode_only*/ false,
+        ImageDetailVisibility::Visible,
+        DeferredToolDiscovery::Catalog,
+        /*incremental_exec_enabled*/ false,
+        crate::ToolCatalogFormat::Structured,
+        Some(&CodeModeToolMessages {
+            exec: Some(ToolMessage {
+                description: Some("Custom execution guidance.".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    );
+    assert!(description.starts_with("Custom execution guidance.\n\n"));
+    assert!(description.contains("{ name, description, signature }"));
+    assert!(description.ends_with(DEFERRED_NESTED_TOOLS_GUIDANCE));
 }

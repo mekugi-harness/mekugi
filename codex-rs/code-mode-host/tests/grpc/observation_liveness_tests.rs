@@ -7,6 +7,7 @@ use codex_code_mode::CellId;
 use codex_code_mode::CodeModeNestedToolCall;
 use codex_code_mode::CodeModeSessionDelegate;
 use codex_code_mode::CodeModeSessionProvider;
+use codex_code_mode::CodeModeToolResult;
 use codex_code_mode::FunctionCallOutputContentItem;
 use codex_code_mode::GrpcCodeModeSessionProvider;
 use codex_code_mode::NotificationFuture;
@@ -56,7 +57,7 @@ impl CodeModeSessionDelegate for HeldTool {
                 .await
                 .map_err(|error| error.to_string())?
                 .forget();
-            Ok(json!({}))
+            Ok(CodeModeToolResult::from(json!({})))
         })
     }
 

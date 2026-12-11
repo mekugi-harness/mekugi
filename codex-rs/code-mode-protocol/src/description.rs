@@ -76,8 +76,11 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
 - `notify(value: string | number | boolean | undefined | null)`: immediately injects an extra `custom_tool_call_output` for the current `exec` call. Values are stringified like `text(...)`.
 - `setTimeout(callback: () => void, delayMs?: number)`: schedules a callback to run later and returns a timeout id. Pending timeouts do not keep `exec` alive by themselves; await an explicit promise if you need to wait for one.
 - `clearTimeout(timeoutId?: number)`: cancels a timeout created by `setTimeout`.
-- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.
+{{ all_tools }}
 - `yield_control()`: yields the accumulated output to the model immediately while the script keeps running."#;
+const LEGACY_ALL_TOOLS: &str =
+    "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description }` entries.";
+const SIGNATURE_ALL_TOOLS: &str = "- `ALL_TOOLS`: metadata for the enabled nested tools as `{ name, description, signature }` entries.";
 const FS_DESCRIPTION: &str = r#"### `fs`
 Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promises` semantics, relative to turn cwd):
 `readFile(path, "utf8" | { encoding: "utf8" })`, `writeFile(path, data, "utf8" | { encoding?, flag?: "w" | "wx" }?)`, `rename(oldPath, newPath)`, `copyFile(src, dest)`, `rm(path, { recursive?, force? }?)`, `mkdir(path, { recursive? }?)`, `chmod(path, mode)`.
@@ -183,6 +186,9 @@ pub struct ToolDefinition {
     pub tool_name: ToolName,
     pub description: String,
     pub kind: CodeModeToolKind,
+    /// When present, ALL_TOOLS exposes this TypeScript signature separately from the description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     pub input_schema: Option<JsonValue>,
     /// Internal budget used while rendering the input declaration, before sending it to the host.
     #[serde(skip)]
@@ -330,6 +336,7 @@ pub fn build_exec_tool_description_and_definitions(
     image_detail_visibility: ImageDetailVisibility,
     deferred_tool_discovery: DeferredToolDiscovery,
     incremental_exec_enabled: bool,
+    catalog_format: crate::ToolCatalogFormat,
     messages: Option<&CodeModeToolMessages>,
 ) -> (String, Vec<ExecDefinition>) {
     let mut sections = Vec::new();
@@ -337,17 +344,32 @@ pub fn build_exec_tool_description_and_definitions(
         ImageDetailVisibility::Visible => LEGACY_IMAGE_HELPER_DESCRIPTION,
         ImageDetailVisibility::Hidden => UNIFIED_IMAGE_HELPER_DESCRIPTION,
     };
-    let description = messages
+    let all_tools = match catalog_format {
+        crate::ToolCatalogFormat::Legacy => LEGACY_ALL_TOOLS,
+        crate::ToolCatalogFormat::Structured => SIGNATURE_ALL_TOOLS,
+    };
+    let yield_time = default_exec_yield_time_ms.to_string();
+    let render = |template: &str| {
+        template
+            .replace("{{ default_exec_yield_time_ms }}", &yield_time)
+            .replace("{{ image_helper }}", image_helper)
+    };
+    if let Some(template) = messages
         .and_then(|messages| messages.exec.as_ref())
         .and_then(|exec| exec.description.as_deref())
-        .unwrap_or(EXEC_DESCRIPTION_TEMPLATE)
-        .replace(
-            "{{ default_exec_yield_time_ms }}",
-            &default_exec_yield_time_ms.to_string(),
-        )
-        .replace("{{ image_helper }}", image_helper);
-    if !description.is_empty() {
-        sections.push(description);
+    {
+        let description = render(template);
+        if !description.is_empty() {
+            sections.push(description);
+        }
+        if catalog_format == crate::ToolCatalogFormat::Structured {
+            sections.push(all_tools.to_string());
+        }
+    } else {
+        let description = render(EXEC_DESCRIPTION_TEMPLATE).replace("{{ all_tools }}", all_tools);
+        if !description.is_empty() {
+            sections.push(description);
+        }
     }
     let mut entries = Vec::new();
     if code_mode_only {
@@ -495,12 +517,15 @@ pub fn enabled_tool_metadata(definition: &ToolDefinition) -> EnabledToolMetadata
         global_name: normalize_code_mode_identifier(&definition.name),
         description: definition.description.clone(),
         kind: definition.kind,
+        signature: definition.signature.clone(),
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct EnabledToolMetadata {
     pub pauses_cell_deadline: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     pub tool_name: ToolName,
     pub global_name: String,
     pub description: String,
@@ -514,14 +539,22 @@ pub fn render_code_mode_sample(
     input_type: String,
     output_type: String,
 ) -> String {
-    let declaration = format!(
-        "declare const tools: {{ {} }};",
-        render_code_mode_tool_declaration(tool_name, input_name, &input_type, &output_type)
-    );
-    format!("{description}\n\nexec tool declaration:\n```ts\n{declaration}\n```")
+    let signature = render_method_signature(tool_name, input_name, &input_type, &output_type);
+    render_description_with_signature(description, &signature)
 }
 
 fn render_code_mode_sample_for_definition(definition: &ToolDefinition) -> String {
+    let signature = render_code_mode_signature(definition);
+    render_description_with_signature(&definition.description, &signature)
+}
+
+fn render_description_with_signature(description: &str, signature: &str) -> String {
+    format!(
+        "{description}\n\nexec tool declaration:\n```ts\ndeclare const tools: {{ {signature} }};\n```"
+    )
+}
+
+pub fn render_code_mode_signature(definition: &ToolDefinition) -> String {
     let input_name = match definition.kind {
         CodeModeToolKind::Function => "args",
         CodeModeToolKind::Freeform => "input",
@@ -553,16 +586,10 @@ fn render_code_mode_sample_for_definition(definition: &ToolDefinition) -> String
             .map(render_json_schema_to_typescript)
             .unwrap_or_else(|| "unknown".to_string())
     };
-    render_code_mode_sample(
-        &definition.description,
-        &definition.name,
-        input_name,
-        input_type,
-        output_type,
-    )
+    render_method_signature(&definition.name, input_name, &input_type, &output_type)
 }
 
-fn render_code_mode_tool_declaration(
+fn render_method_signature(
     tool_name: &str,
     input_name: &str,
     input_type: &str,
@@ -712,6 +739,7 @@ mod tests {
                 "additionalProperties": false
             })),
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: Some(json!({
                 "type": "object",
@@ -754,6 +782,7 @@ mod tests {
                 "required": ["weather"]
             })),
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: Some(json!({
                 "type": "object",
@@ -792,6 +821,7 @@ mod tests {
                 "additionalProperties": false
             })),
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: Some(mcp_call_tool_result_schema(json!({
                 "type": "object",
@@ -833,6 +863,7 @@ mod tests {
                 kind: CodeModeToolKind::Function,
                 input_schema: None,
                 pauses_cell_deadline: false,
+                signature: None,
                 input_schema_max_bytes: None,
                 output_schema: None,
             }],
@@ -843,6 +874,7 @@ mod tests {
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
         assert!(entries.is_empty());
@@ -864,6 +896,7 @@ bar"
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
         assert!(description.contains("`audio(audioUrlOrItem:"));
@@ -893,6 +926,7 @@ bar"
                     "additionalProperties": false
                 })),
                 pauses_cell_deadline: false,
+                signature: None,
                 input_schema_max_bytes: None,
                 output_schema: Some(mcp_call_tool_result_schema(json!({
                     "type": "object",
@@ -912,6 +946,7 @@ bar"
                     "additionalProperties": false
                 })),
                 pauses_cell_deadline: false,
+                signature: None,
                 input_schema_max_bytes: None,
                 output_schema: Some(mcp_call_tool_result_schema(json!({
                     "type": "object",
@@ -929,6 +964,7 @@ bar"
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ true,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
         assert_eq!(description.matches("## mcp__sample").count(), 1);
@@ -980,6 +1016,7 @@ bar"
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ true,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
         assert_eq!(description.matches("## mcp__sample").count(), 2);
@@ -1013,6 +1050,7 @@ bar"
                     "additionalProperties": false
                 })),
                 pauses_cell_deadline: false,
+                signature: None,
                 input_schema_max_bytes: None,
                 output_schema: Some(mcp_call_tool_result_schema(json!({
                     "type": "object",
@@ -1027,6 +1065,7 @@ bar"
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
 
@@ -1047,6 +1086,7 @@ bar"
                 "additionalProperties": false
             })),
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: Some(json!({
                 "type": "object",
@@ -1083,6 +1123,7 @@ bar"
                 "additionalProperties": false
             })),
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: Some(json!({
                 "type": "object",
@@ -1118,6 +1159,7 @@ bar"
                     kind: first_tool.kind,
                     input_schema: first_tool.input_schema,
                     pauses_cell_deadline: false,
+                    signature: None,
                     input_schema_max_bytes: None,
                     output_schema: first_tool.output_schema,
                 },
@@ -1128,6 +1170,7 @@ bar"
                     kind: second_tool.kind,
                     input_schema: second_tool.input_schema,
                     pauses_cell_deadline: false,
+                    signature: None,
                     input_schema_max_bytes: None,
                     output_schema: second_tool.output_schema,
                 },
@@ -1139,6 +1182,7 @@ bar"
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
 
@@ -1164,6 +1208,7 @@ bar"
                 "additionalProperties": false
             })),
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: Some(mcp_call_tool_result_schema(json!({
                 "type": "object",
@@ -1181,6 +1226,7 @@ bar"
             ImageDetailVisibility::Visible,
             DeferredToolDiscovery::Catalog,
             /*incremental_exec_enabled*/ false,
+            crate::ToolCatalogFormat::Legacy,
             /*messages*/ None,
         );
 
@@ -1198,6 +1244,7 @@ bar"
             kind: CodeModeToolKind::Function,
             input_schema: None,
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: None,
         }];
@@ -1208,6 +1255,7 @@ bar"
             kind: CodeModeToolKind::Function,
             input_schema: None,
             pauses_cell_deadline: false,
+            signature: None,
             input_schema_max_bytes: None,
             output_schema: None,
         };
@@ -1229,6 +1277,7 @@ bar"
                     ImageDetailVisibility::Visible,
                     discovery,
                     /*incremental_exec_enabled*/ false,
+                    crate::ToolCatalogFormat::Legacy,
                     /*messages*/ None,
                 );
                 assert!(description.contains("Some deferred nested tools may be omitted"));
@@ -1247,6 +1296,7 @@ bar"
                     ImageDetailVisibility::Visible,
                     discovery,
                     /*incremental_exec_enabled*/ false,
+                    crate::ToolCatalogFormat::Legacy,
                     /*messages*/ None,
                 );
                 assert_eq!(description, empty_catalog_description);

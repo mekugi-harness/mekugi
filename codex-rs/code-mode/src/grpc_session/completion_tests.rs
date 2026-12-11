@@ -1,3 +1,4 @@
+use codex_code_mode_protocol::CodeModeToolResult;
 use codex_code_mode_protocol::grpc;
 use pretty_assertions::assert_eq;
 use prost::Message;
@@ -13,7 +14,7 @@ fn completion_size_includes_the_protobuf_envelope() {
     let completion = requests_with_maximum(
         "session",
         "invocation",
-        encode(Ok(output)),
+        encode(Ok(CodeModeToolResult::from(output))),
         raw_json_bytes,
         /*read_file*/ false,
     )
@@ -49,7 +50,7 @@ fn delegate_errors_larger_than_64_kib_are_preserved() {
 
 #[test]
 fn completion_at_exact_message_limit_is_accepted() {
-    let value = serde_json::json!({ "ok": true });
+    let value = CodeModeToolResult::McpCallToolResult(serde_json::json!({ "content": [] }));
     let expected = requests(
         "session",
         "invocation",

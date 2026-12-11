@@ -18,11 +18,13 @@ use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
 use crate::tools::flat_tool_name;
+use crate::tools::handlers::request_tool_namespace;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::lifecycle::notify_tool_finish;
 use crate::tools::lifecycle::notify_tool_start;
 use crate::tools::tool_dispatch_trace::ToolDispatchTrace;
 use crate::util::error_or_panic;
+use codex_code_mode::CodeModeToolResult;
 use codex_extension_api::ToolCallOutcome;
 use codex_extension_api::ToolPolicy;
 use codex_history::CodexHarnessMetadata;
@@ -77,6 +79,7 @@ pub(crate) trait CoreToolRuntime: ToolExecutor<ToolInvocation> {
     fn cached_code_mode_definitions(
         &self,
         _code_mode_input_schema_max_bytes: Option<usize>,
+        _catalog_format: codex_code_mode::ToolCatalogFormat,
     ) -> Option<&[codex_code_mode::ToolDefinition]> {
         None
     }
@@ -335,7 +338,7 @@ impl AnyToolResult {
         }
     }
 
-    pub(crate) fn code_mode_result(self) -> serde_json::Value {
+    pub(crate) fn code_mode_result(self) -> CodeModeToolResult {
         let Self {
             payload, result, ..
         } = self;
@@ -369,7 +372,7 @@ impl ToolOutput for PostToolUseFeedbackOutput {
         self.model_visible.to_response_item(call_id, payload)
     }
 
-    fn code_mode_result(&self, payload: &ToolPayload) -> Value {
+    fn code_mode_result(&self, payload: &ToolPayload) -> CodeModeToolResult {
         self.original.code_mode_result(payload)
     }
 
@@ -1119,6 +1122,12 @@ pub(crate) async fn apply_pre_tool_use(
 }
 
 fn function_hook_tool_name(invocation: &ToolInvocation) -> HookToolName {
+    // Preserve hook names across request tool namespace moves.
+    if let Some(namespace) = request_tool_namespace(&invocation.tool_name.name)
+        && invocation.tool_name.namespace.as_deref() == Some(namespace)
+    {
+        return HookToolName::new(invocation.tool_name.name.as_str());
+    }
     if invocation.tool_name.name == "spawn_agent" && invocation.tool_name.is_default_namespace() {
         return HookToolName::spawn_agent();
     }
