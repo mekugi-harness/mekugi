@@ -1,3 +1,4 @@
+use super::code_mode::custom_tool_output_last_non_empty_text;
 use anyhow::Result;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerTransportConfig;
@@ -37,6 +38,7 @@ use core_test_support::responses::ResponsesRequest;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_completed_with_tokens;
+use core_test_support::responses::ev_custom_tool_call;
 use core_test_support::responses::ev_exec_command_call;
 use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_response_created;
@@ -60,6 +62,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use test_case::test_case;
+
+const GET_CONTEXT_REMAINING: &str = "text(JSON.stringify(await tools.get_context_remaining({})));";
 
 const CONFIGURED_CONTEXT_WINDOW: i64 = 128_000;
 const AUTO_COMPACT_FALLBACK_PROMPT: &str = "Save the important state before rollover.";
@@ -556,7 +560,7 @@ async fn get_context_remaining_returns_token_budget_remaining_fragment() -> Resu
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call(call_id, "get_context_remaining", "{}"),
+                ev_custom_tool_call(call_id, "exec", GET_CONTEXT_REMAINING),
                 ev_completed_with_tokens("resp-2", /*total_tokens*/ 2_500),
             ]),
             sse(vec![
@@ -584,19 +588,16 @@ async fn get_context_remaining_returns_token_budget_remaining_fragment() -> Resu
     let requests = responses.requests();
     assert_eq!(requests.len(), 3);
     assert!(
-        tool_names(&requests[1])
-            .iter()
-            .any(|name| name == "get_context_remaining"),
-        "get_context_remaining should be exposed when token budget is enabled"
+        tool_names(&requests[1]).iter().any(|name| name == "exec"),
+        "exec should expose the stock Code Mode tool surface"
     );
 
-    let remaining_context = "You have 6500 tokens left in this context window.".to_string();
     let token_budgets = token_budget_contexts(&requests[1]);
     assert_eq!(token_budgets.len(), 1);
     token_budget_window_ids(&token_budgets[0], "/root");
     assert_eq!(
-        requests[2].function_call_output_content_and_success(call_id),
-        Some((Some(remaining_context), None))
+        custom_tool_output_last_non_empty_text(&requests[2], call_id).as_deref(),
+        Some(r#"{"tokens_left":6500}"#)
     );
 
     Ok(())
@@ -620,7 +621,7 @@ async fn get_context_remaining_uses_body_after_prefix_window() -> Result<()> {
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_function_call(call_id, "get_context_remaining", "{}"),
+                ev_custom_tool_call(call_id, "exec", GET_CONTEXT_REMAINING),
                 ev_completed_with_tokens("resp-2", /*total_tokens*/ 2_500),
             ]),
             sse(vec![
@@ -651,16 +652,13 @@ async fn get_context_remaining_uses_body_after_prefix_window() -> Result<()> {
     let requests = responses.requests();
     assert_eq!(requests.len(), 3);
     assert!(
-        tool_names(&requests[1])
-            .iter()
-            .any(|name| name == "get_context_remaining"),
-        "get_context_remaining should be exposed when token budget is enabled"
+        tool_names(&requests[1]).iter().any(|name| name == "exec"),
+        "exec should expose the stock Code Mode tool surface"
     );
 
-    let remaining_context = "You have 6500 tokens left in this context window.".to_string();
     assert_eq!(
-        requests[2].function_call_output_content_and_success(call_id),
-        Some((Some(remaining_context), None))
+        custom_tool_output_last_non_empty_text(&requests[2], call_id).as_deref(),
+        Some(r#"{"tokens_left":6500}"#)
     );
 
     Ok(())
@@ -677,7 +675,7 @@ async fn get_context_remaining_returns_unknown_when_threshold_is_unbounded() -> 
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(call_id, "get_context_remaining", "{}"),
+                ev_custom_tool_call(call_id, "exec", GET_CONTEXT_REMAINING),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -708,19 +706,14 @@ async fn get_context_remaining_returns_unknown_when_threshold_is_unbounded() -> 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     assert!(
-        tool_names(&requests[0])
-            .iter()
-            .any(|name| name == "get_context_remaining"),
-        "get_context_remaining should be exposed when token budget is enabled"
+        tool_names(&requests[0]).iter().any(|name| name == "exec"),
+        "exec should expose the stock Code Mode tool surface"
     );
 
     assert_eq!(token_budget_contexts(&requests[0]), Vec::<String>::new());
     assert_eq!(
-        requests[1].function_call_output_content_and_success(call_id),
-        Some((
-            Some("You have unknown tokens left in this context window.".to_string()),
-            None,
-        ))
+        custom_tool_output_last_non_empty_text(&requests[1], call_id).as_deref(),
+        Some(r#"{"tokens_left":null}"#)
     );
 
     Ok(())
@@ -1118,7 +1111,6 @@ async fn token_budget_auto_compact_fallback_uses_buffer_until_new_context() -> R
 
     let server = start_mock_server().await;
     let trigger_call_id = "trigger-call";
-    let remaining_call_id = "remaining-in-fallback";
     let fallback_call_id = "fallback-call";
     let new_context_call_id = "new-context-call";
     let responses = mount_sse_sequence(
@@ -1126,13 +1118,17 @@ async fn token_budget_auto_compact_fallback_uses_buffer_until_new_context() -> R
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(trigger_call_id, "get_context_remaining", "{}"),
+                ev_custom_tool_call(trigger_call_id, "exec", GET_CONTEXT_REMAINING),
                 ev_completed_with_tokens("resp-1", /*total_tokens*/ 9_500),
             ]),
             sse(vec![
                 ev_response_created("fallback-tool-resp"),
-                ev_function_call(remaining_call_id, "get_context_remaining", "{}"),
-                ev_exec_command_call(fallback_call_id, "echo fallback-note > fallback-note.txt"),
+                ev_custom_tool_call(
+                    fallback_call_id,
+                    "exec",
+                    r#"await tools.exec_command({ cmd: "echo fallback-note > fallback-note.txt" });
+text(JSON.stringify(await tools.get_context_remaining({})));"#,
+                ),
                 ev_completed_with_tokens("fallback-tool-resp", /*total_tokens*/ 10_000),
             ]),
             sse(vec![
@@ -1181,14 +1177,14 @@ async fn token_budget_auto_compact_fallback_uses_buffer_until_new_context() -> R
     assert!(
         tool_names(fallback_request)
             .iter()
-            .any(|name| name == "get_context_remaining"),
+            .any(|name| name == "exec"),
         "fallback should preserve the normal tool surface"
     );
     // Streaming tools can start before their own response.completed usage arrives.
     // The fallback step always observes the preceding response's 9,500 tokens.
     assert_eq!(
-        requests[2].function_call_output_text(remaining_call_id),
-        Some("You have 0 tokens left in this context window.".to_string())
+        custom_tool_output_last_non_empty_text(&requests[2], fallback_call_id).as_deref(),
+        Some(r#"{"tokens_left":0}"#)
     );
     let initial_context = token_budget_contexts(&requests[0]);
     assert_eq!(token_budget_contexts(fallback_request), initial_context);
@@ -1205,9 +1201,11 @@ async fn token_budget_auto_compact_fallback_uses_buffer_until_new_context() -> R
     );
     assert_ne!(follow_up_window_id, initial_window_id);
     assert!(!requests[3].body_contains_text(AUTO_COMPACT_FALLBACK_PROMPT));
-    assert_eq!(
-        requests[3].function_call_output_text(fallback_call_id),
-        None
+    assert!(
+        requests[3]
+            .inputs_of_type("custom_tool_call_output")
+            .iter()
+            .all(|item| item["call_id"] != fallback_call_id)
     );
     assert_eq!(
         std::fs::read_to_string(test.workspace_path("fallback-note.txt"))?.trim(),
@@ -1227,12 +1225,12 @@ async fn token_budget_auto_compact_fallback_rolls_over_after_buffer() -> Result<
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call("trigger-call", "get_context_remaining", "{}"),
+                ev_custom_tool_call("trigger-call", "exec", GET_CONTEXT_REMAINING),
                 ev_completed_with_tokens("resp-1", /*total_tokens*/ 9_500),
             ]),
             sse(vec![
                 ev_response_created("fallback-resp"),
-                ev_function_call("buffer-call", "get_context_remaining", "{}"),
+                ev_custom_tool_call("buffer-call", "exec", GET_CONTEXT_REMAINING),
                 ev_completed_with_tokens("fallback-resp", /*total_tokens*/ 13_500),
             ]),
             sse(vec![
@@ -1274,7 +1272,12 @@ async fn token_budget_auto_compact_fallback_rolls_over_after_buffer() -> Result<
     );
     assert!(!requests[2].body_contains_text(AUTO_COMPACT_FALLBACK_PROMPT));
     assert!(requests[2].body_contains_text("exhaust the fallback buffer"));
-    assert_eq!(requests[2].function_call_output_text("buffer-call"), None);
+    assert!(
+        requests[2]
+            .inputs_of_type("custom_tool_call_output")
+            .iter()
+            .all(|item| item["call_id"] != "buffer-call")
+    );
 
     Ok(())
 }
