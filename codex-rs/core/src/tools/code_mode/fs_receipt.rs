@@ -29,6 +29,12 @@ const MAX_DIFF_BYTES: u64 = 4 * 1024 * 1024;
 const DIFF_DEADLINE: Duration = Duration::from_millis(200);
 const MAX_DISPLAY_RANGES: usize = 5;
 const MAX_DISPLAY_FILES: usize = 50;
+const MAX_DISPLAY_CHANGE_IDS: usize = 5;
+const MAX_RECENT_STALE_PATHS: usize = 64;
+const MAX_STALE_HINT_FILES: usize = 3;
+const MAX_STALE_DIFF_LINES: usize = 20;
+const MAX_STALE_DIFF_LINE_CHARS: usize = 240;
+const MAX_STALE_DIFF_BYTES: usize = 2048;
 
 #[derive(Debug, Default)]
 pub(super) struct CellFsReceipts {
@@ -39,23 +45,27 @@ pub(super) struct CellFsReceipts {
     read_cwd: Option<PathUri>,
     read_started_at_ms: Option<i64>,
     mutated_keys: HashSet<PathBuf>,
+    pre_write_stale: Vec<ShellFileChange>,
+    pre_write_pending: Vec<ShellFileChange>,
+    unchanged_keys: Vec<PathBuf>,
 }
 
 #[derive(Debug)]
 struct RecordedFsRead {
     display_path: String,
     keys: Vec<PathBuf>,
+    observed_seq: u64,
 }
 
 #[derive(Debug)]
 pub(super) struct PreparedFsRead {
     display_path: String,
-    keys: Vec<PathBuf>,
+    pub(super) keys: Vec<PathBuf>,
     cwd: PathUri,
     started_at_ms: Option<i64>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MutatedFileReceipt {
     moved_from: Option<String>,
     before_id: ChangeId,
@@ -72,7 +82,12 @@ impl CellFsReceipts {
             .any(|m| is_text_diff_candidate(&m.before, &m.after))
     }
 
+    #[cfg(test)]
     pub(super) fn record_read(&mut self, read: PreparedFsRead) {
+        self.record_read_with_seq(read, /*observed_seq*/ 0);
+    }
+
+    pub(super) fn record_read_with_seq(&mut self, read: PreparedFsRead, observed_seq: u64) {
         if self.read_cwd.is_none() {
             self.read_cwd = Some(read.cwd);
         }
@@ -88,6 +103,7 @@ impl CellFsReceipts {
             .find_map(|key| self.read_index_by_key.get(key).copied())
         {
             let existing = &mut self.reads[index];
+            existing.observed_seq = existing.observed_seq.max(observed_seq);
             for key in read.keys {
                 if !existing.keys.contains(&key) {
                     self.read_index_by_key.insert(key.clone(), index);
@@ -103,11 +119,53 @@ impl CellFsReceipts {
         self.reads.push(RecordedFsRead {
             display_path: read.display_path,
             keys: read.keys,
+            observed_seq,
         });
     }
 
     pub(super) fn record_mutated_keys(&mut self, keys: Vec<PathBuf>) {
         self.mutated_keys.extend(keys);
+    }
+
+    pub(super) fn record_pre_write_stale(&mut self, stale: Vec<ShellFileChange>) {
+        for change in stale {
+            if let Some(existing) = self
+                .pre_write_stale
+                .iter_mut()
+                .find(|existing| existing.display_path == change.display_path)
+            {
+                *existing = change;
+            } else {
+                self.pre_write_stale.push(change);
+            }
+        }
+    }
+
+    pub(super) fn take_pre_write_stale(&mut self) -> Vec<ShellFileChange> {
+        std::mem::take(&mut self.pre_write_stale)
+    }
+
+    pub(super) fn record_pre_write_pending(&mut self, pending: Vec<ShellFileChange>) {
+        self.pre_write_pending.extend(pending);
+    }
+
+    pub(super) fn take_pre_write_pending(&mut self) -> Vec<ShellFileChange> {
+        std::mem::take(&mut self.pre_write_pending)
+    }
+
+    pub(super) fn mutated_keys(&self) -> Vec<PathBuf> {
+        self.mutated_keys.iter().cloned().collect()
+    }
+
+    pub(super) fn unchanged_keys(&self) -> &[PathBuf] {
+        &self.unchanged_keys
+    }
+
+    pub(super) fn read_keys(&self) -> Vec<PathBuf> {
+        self.reads
+            .iter()
+            .flat_map(|read| read.keys.iter().cloned())
+            .collect()
     }
 
     pub(super) fn record_unchanged(&mut self, paths: &[String], workspace_root: Option<&Path>) {
@@ -116,6 +174,20 @@ impl CellFsReceipts {
                 .entry(display_rel_path(path, workspace_root))
                 .or_insert(None);
         }
+    }
+
+    pub(super) fn record_unchanged_keys(&mut self, keys: &[PathBuf]) {
+        self.unchanged_keys.extend(keys.iter().cloned());
+    }
+
+    pub(super) fn read_keys_with_seq(&self) -> Vec<(PathBuf, u64)> {
+        self.reads
+            .iter()
+            .flat_map(|read| {
+                let seq = read.observed_seq;
+                read.keys.iter().cloned().map(move |key| (key, seq))
+            })
+            .collect()
     }
 
     pub(super) fn record_record(&mut self, is_rename: bool, record: &ChangeRecord) {
@@ -607,6 +679,427 @@ pub(super) fn format_text_diff_summary(before: &str, after: &str) -> String {
         parts.push(format!("+{}", ranges.len() - MAX_DISPLAY_RANGES));
     }
     format!("+{ins}/-{del} {}", parts.join(","))
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ShellFileChange {
+    display_path: String,
+    keys: Vec<PathBuf>,
+    receipt: MutatedFileReceipt,
+    change_ids: Vec<ChangeId>,
+    seq: u64,
+}
+
+impl ShellFileChange {
+    fn needs_store_read(&self) -> bool {
+        is_text_diff_candidate(&self.receipt.before, &self.receipt.after)
+    }
+
+    fn merge(
+        &mut self,
+        other_after_id: ChangeId,
+        other_after: FileState,
+        keys: Vec<PathBuf>,
+        seq: u64,
+    ) {
+        self.receipt.after_id = other_after_id.clone();
+        self.receipt.after = other_after;
+        for key in keys {
+            if !self.keys.contains(&key) {
+                self.keys.push(key);
+            }
+        }
+        if !self.change_ids.contains(&other_after_id) {
+            self.change_ids.push(other_after_id);
+        }
+        self.seq = seq;
+    }
+
+    fn is_net_zero(&self) -> bool {
+        self.receipt.moved_from.is_none() && self.receipt.before == self.receipt.after
+    }
+}
+
+/// Tracks shell-driven mutations to files the model has observed via fs calls,
+/// surfacing compact receipts on the next cell output and inline diff hints on
+/// stale replaceText misses.
+#[derive(Debug, Default)]
+pub(super) struct ShellChangeTracker {
+    observed_keys: HashSet<PathBuf>,
+    pending: BTreeMap<String, ShellFileChange>,
+    recent_stale: HashMap<PathBuf, ShellFileChange>,
+    seq: u64,
+}
+
+impl ShellChangeTracker {
+    pub(super) fn record_observed_keys(&mut self, keys: &[PathBuf]) {
+        self.observed_keys.extend(keys.iter().cloned());
+    }
+
+    pub(super) fn current_seq(&self) -> u64 {
+        self.seq
+    }
+
+    pub(super) fn mark_fresh(&mut self, keys: &[PathBuf]) {
+        self.observed_keys.extend(keys.iter().cloned());
+        if keys.is_empty() {
+            return;
+        }
+        self.pending
+            .retain(|_, change| !change.keys.iter().any(|k| keys.contains(k)));
+        self.recent_stale.retain(|k, change| {
+            !keys.contains(k) && !change.keys.iter().any(|ck| keys.contains(ck))
+        });
+    }
+
+    pub(super) fn mark_fresh_up_to(&mut self, keys_with_seq: &[(PathBuf, u64)]) {
+        self.observed_keys
+            .extend(keys_with_seq.iter().map(|(k, _)| k.clone()));
+        if keys_with_seq.is_empty() {
+            return;
+        }
+        let is_fresh = |change: &ShellFileChange| {
+            change.keys.iter().any(|ck| {
+                keys_with_seq
+                    .iter()
+                    .any(|(k, seq)| k == ck && change.seq <= *seq)
+            })
+        };
+        self.pending.retain(|_, change| !is_fresh(change));
+        self.recent_stale.retain(|_, change| !is_fresh(change));
+    }
+
+    pub(super) fn record_shell_record(&mut self, record: &ChangeRecord) {
+        if record.files.is_empty() || self.observed_keys.is_empty() {
+            return;
+        }
+        let root = Some(record.metadata.workspace_root.as_path());
+        for file in &record.files {
+            let mut keys = normalize_fs_path_keys(&file.abs_path, None);
+            if let Some(moved_from) = file.moved_from.as_deref() {
+                keys.extend(normalize_fs_path_keys(Path::new(moved_from), root));
+            }
+            if !keys.iter().any(|k| self.observed_keys.contains(k)) {
+                continue;
+            }
+            self.seq += 1;
+            let seq = self.seq;
+            let rel = display_rel_path(&file.rel_path, root);
+            let moved_from = file
+                .moved_from
+                .as_deref()
+                .map(|p| display_rel_path(p, root));
+
+            // Update pending (drained on the next cell output).
+            let remove_pending = if let Some(existing) = self.pending.get_mut(&rel) {
+                existing.merge(record.id.clone(), file.after.clone(), keys.clone(), seq);
+                existing.is_net_zero()
+            } else {
+                let change = ShellFileChange {
+                    display_path: rel.clone(),
+                    keys: keys.clone(),
+                    receipt: MutatedFileReceipt {
+                        moved_from: moved_from.clone(),
+                        before_id: record.id.clone(),
+                        before: file.before.clone(),
+                        after_id: record.id.clone(),
+                        after: file.after.clone(),
+                    },
+                    change_ids: vec![record.id.clone()],
+                    seq,
+                };
+                if !change.is_net_zero() {
+                    self.pending.insert(rel.clone(), change);
+                }
+                false
+            };
+            if remove_pending {
+                self.pending.remove(&rel);
+            }
+
+            // Update recent_stale (retained until the model re-reads or overwrites the file).
+            let updated_stale = if let Some(existing) =
+                keys.iter().find_map(|k| self.recent_stale.get(k)).cloned()
+            {
+                let mut merged = existing;
+                merged.display_path = rel;
+                merged.merge(record.id.clone(), file.after.clone(), keys.clone(), seq);
+                (!merged.is_net_zero()).then_some(merged)
+            } else {
+                let change = ShellFileChange {
+                    display_path: rel,
+                    keys: keys.clone(),
+                    receipt: MutatedFileReceipt {
+                        moved_from,
+                        before_id: record.id.clone(),
+                        before: file.before.clone(),
+                        after_id: record.id.clone(),
+                        after: file.after.clone(),
+                    },
+                    change_ids: vec![record.id.clone()],
+                    seq,
+                };
+                (!change.is_net_zero()).then_some(change)
+            };
+            self.recent_stale.retain(|k, change| {
+                !keys.contains(k) && !change.keys.iter().any(|ck| keys.contains(ck))
+            });
+            if let Some(stale) = updated_stale {
+                for key in &stale.keys {
+                    self.recent_stale.insert(key.clone(), stale.clone());
+                }
+                self.trim_recent_stale();
+            }
+        }
+    }
+
+    fn trim_recent_stale(&mut self) {
+        while self.recent_stale.len() > MAX_RECENT_STALE_PATHS {
+            let Some(oldest_key) = self
+                .recent_stale
+                .iter()
+                .min_by_key(|(_, change)| change.seq)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            self.recent_stale.remove(&oldest_key);
+        }
+    }
+
+    pub(super) fn take_pending(&mut self) -> Vec<ShellFileChange> {
+        std::mem::take(&mut self.pending).into_values().collect()
+    }
+
+    pub(super) fn take_pending_for_keys(&mut self, keys: &[PathBuf]) -> Vec<ShellFileChange> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let matching: Vec<String> = self
+            .pending
+            .iter()
+            .filter_map(|(path, change)| {
+                change
+                    .keys
+                    .iter()
+                    .any(|k| keys.contains(k))
+                    .then(|| path.clone())
+            })
+            .collect();
+        matching
+            .into_iter()
+            .filter_map(|path| self.pending.remove(&path))
+            .collect()
+    }
+
+    pub(super) fn stale_hints_for_keys(&self, keys: &[PathBuf]) -> Vec<ShellFileChange> {
+        let mut seen_paths = HashSet::new();
+        let mut hints = Vec::new();
+        for key in keys {
+            let Some(change) = self.recent_stale.get(key) else {
+                continue;
+            };
+            if seen_paths.insert(change.display_path.clone()) {
+                hints.push(change.clone());
+            }
+        }
+        hints
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.observed_keys.clear();
+        self.pending.clear();
+        self.recent_stale.clear();
+        self.seq = 0;
+    }
+}
+
+pub(super) fn shell_changes_need_store_reads(changes: &[ShellFileChange]) -> bool {
+    changes.iter().any(ShellFileChange::needs_store_read)
+}
+
+fn format_change_id_list(ids: &[ChangeId]) -> String {
+    let shown: Vec<String> = ids
+        .iter()
+        .take(MAX_DISPLAY_CHANGE_IDS)
+        .map(ToString::to_string)
+        .collect();
+    if ids.len() > MAX_DISPLAY_CHANGE_IDS {
+        format!(
+            "{},+{}",
+            shown.join(","),
+            ids.len() - MAX_DISPLAY_CHANGE_IDS
+        )
+    } else {
+        shown.join(",")
+    }
+}
+
+pub(super) fn render_shell_changes(
+    changes: &[ShellFileChange],
+    store: Option<&ChangeHistoryStore>,
+) -> Option<String> {
+    if changes.is_empty() {
+        return None;
+    }
+    let mut ids: Vec<ChangeId> = Vec::new();
+    let mut rendered: Vec<(String, String)> = Vec::new();
+    for change in changes {
+        let Some((sort_key, line)) =
+            render_entry(&change.display_path, Some(&change.receipt), store)
+        else {
+            continue;
+        };
+        if line.starts_with("unchanged ") {
+            continue;
+        }
+        for id in &change.change_ids {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        rendered.push((sort_key, line));
+    }
+    if rendered.is_empty() {
+        return None;
+    }
+    rendered.sort();
+    let id_list = format_change_id_list(&ids);
+    let mut lines: Vec<String> = rendered.into_iter().map(|(_, line)| line).collect();
+    if lines.len() == 1 {
+        return Some(format!("Shell changed (mchanges:{id_list}): {}", lines[0]));
+    }
+    if lines.len() > MAX_DISPLAY_FILES {
+        let remaining = lines.len() - MAX_DISPLAY_FILES;
+        lines.truncate(MAX_DISPLAY_FILES);
+        lines.push(format!("... +{remaining} more files"));
+    }
+    Some(format!(
+        "Shell changed (mchanges:{id_list}):\n{}",
+        lines.join("\n")
+    ))
+}
+
+pub(super) fn merge_stale_hints(
+    unchanged_hints: Vec<ShellFileChange>,
+    live_mutated_hints: Vec<ShellFileChange>,
+    pre_write_hints: Vec<ShellFileChange>,
+    read_hints: Vec<ShellFileChange>,
+) -> Vec<ShellFileChange> {
+    let mut seen_paths = HashSet::new();
+    let mut merged = Vec::new();
+    for change in unchanged_hints
+        .into_iter()
+        .chain(read_hints)
+        .chain(live_mutated_hints)
+        .chain(pre_write_hints)
+    {
+        if seen_paths.insert(change.display_path.clone()) {
+            merged.push(change);
+        }
+    }
+    merged
+}
+
+fn format_mchanges_hint(ids: &[ChangeId]) -> String {
+    if ids.len() <= MAX_DISPLAY_CHANGE_IDS {
+        let args = ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("... (run mchanges {args} for full diff)")
+    } else if let (Some(first), Some(last)) = (ids.first(), ids.last()) {
+        format!(
+            "... (run mchanges --list {first}..{last} for all {} shell edits)",
+            ids.len()
+        )
+    } else {
+        "... (run mchanges --list for full diff)".to_string()
+    }
+}
+
+fn truncate_diff_line(line: &str, max_chars: usize) -> (String, bool) {
+    let mut chars = line.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        (format!("{prefix}..."), true)
+    } else {
+        (prefix, false)
+    }
+}
+
+pub(super) fn render_stale_replace_hints(
+    hints: &[ShellFileChange],
+    store: Option<&ChangeHistoryStore>,
+) -> Option<String> {
+    if hints.is_empty() {
+        return None;
+    }
+    let mut blocks = Vec::new();
+    for change in hints.iter().take(MAX_STALE_HINT_FILES) {
+        let id_list = format_change_id_list(&change.change_ids);
+        let header = format!(
+            "Stale file (mchanges:{id_list}): {} changed by shell since last read",
+            change.display_path
+        );
+        let diff_block = store
+            .filter(|_| change.needs_store_read())
+            .and_then(|store| {
+                let (FileSnapshot::Present(before), FileSnapshot::Present(after)) = (
+                    store
+                        .read_file_state(&change.receipt.before_id, &change.receipt.before)
+                        .ok()?,
+                    store
+                        .read_file_state(&change.receipt.after_id, &change.receipt.after)
+                        .ok()?,
+                ) else {
+                    return None;
+                };
+                let before_text = FileSnapshot::decode_text(&before)?;
+                let after_text = FileSnapshot::decode_text(&after)?;
+                let diff = TextDiff::configure()
+                    .deadline(Instant::now() + DIFF_DEADLINE)
+                    .diff_lines(before_text, after_text)
+                    .unified_diff()
+                    .context_radius(1)
+                    .to_string();
+                let diff_lines: Vec<&str> = diff.lines().collect();
+                if diff_lines.is_empty() {
+                    return None;
+                }
+                let mut out_lines = Vec::new();
+                let mut total_bytes = 0usize;
+                let mut clipped = false;
+                for line in diff_lines {
+                    if out_lines.len() >= MAX_STALE_DIFF_LINES {
+                        clipped = true;
+                        break;
+                    }
+                    let (bounded, line_clipped) =
+                        truncate_diff_line(line, MAX_STALE_DIFF_LINE_CHARS);
+                    if line_clipped {
+                        clipped = true;
+                    }
+                    let added_bytes = bounded.len() + usize::from(!out_lines.is_empty());
+                    if total_bytes + added_bytes > MAX_STALE_DIFF_BYTES {
+                        clipped = true;
+                        break;
+                    }
+                    total_bytes += added_bytes;
+                    out_lines.push(bounded);
+                }
+                if clipped {
+                    out_lines.push(format_mchanges_hint(&change.change_ids));
+                }
+                Some(out_lines.join("\n"))
+            });
+        match diff_block {
+            Some(diff) => blocks.push(format!("{header}\n{diff}")),
+            None => blocks.push(header),
+        }
+    }
+    (!blocks.is_empty()).then(|| blocks.join("\n"))
 }
 
 #[cfg(test)]

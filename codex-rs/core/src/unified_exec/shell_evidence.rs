@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use codex_change_history::{CapturedEvidence, ChangeHistoryStore, ChangeSourceKind, GitWorkspace};
+use codex_change_history::{
+    CapturedEvidence, ChangeHistoryStore, ChangeRecord, ChangeSourceKind, GitWorkspace,
+};
 use codex_file_system::FileSystemSandboxContext;
 use codex_protocol::SessionId;
 use codex_utils_path_uri::PathUri;
@@ -124,16 +126,25 @@ pub(super) struct ShellChangeWatch {
     interval: Option<ShellInterval>,
 }
 
+pub(super) struct ShellEvidenceFinish {
+    pub(super) record: Option<ChangeRecord>,
+    pub(super) store_updated: bool,
+}
+
 impl ShellChangeWatch {
     pub(super) fn finish(
         self,
         exit_code: Option<i32>,
-    ) -> Result<bool, codex_change_history::ChangeHistoryError> {
-        let published = match self.interval {
+    ) -> Result<ShellEvidenceFinish, codex_change_history::ChangeHistoryError> {
+        let record = match self.interval {
             Some(interval) => interval.finish(exit_code)?,
-            None => false,
+            None => None,
         };
-        Ok(published || index_stamp(self.session_id) != self.before_stamp)
+        let store_updated = record.is_some() || index_stamp(self.session_id) != self.before_stamp;
+        Ok(ShellEvidenceFinish {
+            record,
+            store_updated,
+        })
     }
 }
 
@@ -148,7 +159,7 @@ impl ShellInterval {
     fn finish(
         mut self,
         exit_code: Option<i32>,
-    ) -> Result<bool, codex_change_history::ChangeHistoryError> {
+    ) -> Result<Option<ChangeRecord>, codex_change_history::ChangeHistoryError> {
         self.operation.metadata.exit_code = exit_code;
         let files = (|| {
             if exit_code.is_none() {
@@ -183,8 +194,6 @@ impl ShellInterval {
                 unchanged: Vec::new(),
             },
         };
-        self.operation
-            .publish(evidence)
-            .map(|record| record.is_some())
+        self.operation.publish(evidence)
     }
 }
