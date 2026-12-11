@@ -1341,6 +1341,7 @@ async fn mcp_and_tool_search_follow_direct_and_deferred_tool_exposure() {
 
     let missing_deferred_tools = probe(|turn| {
         set_feature(turn, Feature::Collab, /*enabled*/ false);
+        turn.multi_agent_version = MultiAgentVersion::Disabled;
         update_turn_settings_for_test(turn, |settings| {
             Arc::make_mut(&mut settings.model_info).supports_search_tool = true;
         });
@@ -1526,6 +1527,7 @@ async fn dynamic_tool_search_does_not_enable_ranked_search_guidance() {
                 set_features(turn, &[Feature::CodeMode, Feature::CodeModeOnly]);
                 set_feature(turn, Feature::Collab, /*enabled*/ false);
                 set_feature(turn, Feature::CodeModeToolSearch, experiment_enabled);
+                turn.multi_agent_version = MultiAgentVersion::Disabled;
                 update_turn_settings_for_test(turn, |settings| {
                     Arc::make_mut(&mut settings.model_info).supports_search_tool =
                         supports_search_tool;
@@ -1578,6 +1580,7 @@ async fn code_mode_tool_search_respects_exclusions_and_requires_deferred_tools()
                     ],
                 );
                 set_feature(turn, Feature::Collab, /*enabled*/ false);
+                turn.multi_agent_version = MultiAgentVersion::Disabled;
                 update_turn_settings_for_test(turn, |settings| {
                     Arc::make_mut(&mut settings.model_info).supports_search_tool = true;
                 });
@@ -3088,6 +3091,67 @@ async fn hosted_web_search_and_standalone_image_generation_follow_runtime_gates(
     )
     .await;
     standalone_web_search.assert_visible_lacks(&["web_search"]);
+}
+
+#[tokio::test]
+async fn code_mode_only_omits_unused_mcp_surface_and_defers_collaboration_and_imagegen() {
+    let plan = probe_with(
+        |turn| {
+            use_chatgpt_auth(turn);
+            set_feature(turn, Feature::ImageGeneration, /*enabled*/ true);
+            update_turn_settings_for_test(turn, |settings| {
+                let model_info = Arc::make_mut(&mut settings.model_info);
+                model_info.input_modalities = vec![InputModality::Text, InputModality::Image];
+            });
+        },
+        ToolPlanInputs {
+            extension_tool_executors: vec![Arc::new(TestNamespaceExtensionTool {
+                namespace: "image_gen",
+                tool_name: "imagegen",
+            })],
+            ..Default::default()
+        },
+    )
+    .await;
+
+    plan.assert_registered_lacks(&[
+        "list_mcp_resources",
+        "list_mcp_resource_templates",
+        "read_mcp_resource",
+    ]);
+    plan.assert_code_mode_contains(&["collaboration__spawn_agent", "image_gen__imagegen"]);
+
+    let ToolSpec::Freeform(exec) = plan.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME) else {
+        panic!("expected code mode exec tool");
+    };
+    assert!(!exec.description.contains("Shared MCP Types:"));
+    assert!(!exec.description.contains("### `list_mcp_resources`"));
+    assert!(
+        !exec
+            .description
+            .contains("### `collaboration__spawn_agent`")
+    );
+    assert!(!exec.description.contains("### `image_gen__imagegen`"));
+
+    let with_mcp = probe_with(
+        |_| {},
+        ToolPlanInputs {
+            tool_runtimes: vec![mcp_runtime(
+                "searchable",
+                "mcp__searchable",
+                "lookup",
+                ToolExposure::Deferred,
+            )],
+            ..Default::default()
+        },
+    )
+    .await;
+    let ToolSpec::Freeform(exec_with_mcp) =
+        with_mcp.visible_spec(codex_code_mode::PUBLIC_TOOL_NAME)
+    else {
+        panic!("expected code mode exec tool");
+    };
+    assert!(exec_with_mcp.description.contains("Shared MCP Types:"));
 }
 
 #[path = "spec_plan_strict_third_party_tests.rs"]

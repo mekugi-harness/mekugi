@@ -936,6 +936,18 @@ fn register_code_mode_executors(
     let incremental_exec_enabled = model_info.use_responses_lite
         && features.enabled(Feature::IncrementalTools)
         && features.enabled(Feature::IncrementalExecTools);
+    let has_mcp_surface = registry.entries().any(|tool| {
+        tool.runtime.mcp_server_name().is_some()
+            || tool.runtime.tool_name() == ToolName::plain("list_mcp_resources")
+    });
+    let suppressed_mcp_preamble_messages = (!has_mcp_surface).then(|| {
+        let mut messages = model_messages.code_mode().cloned().unwrap_or_default();
+        messages.mcp_typescript_preamble = Some(String::new());
+        messages
+    });
+    let code_mode_messages = suppressed_mcp_preamble_messages
+        .as_ref()
+        .or_else(|| model_messages.code_mode());
     let (exec_description, exec_definitions) =
         codex_code_mode::build_exec_tool_description_and_definitions(
             &enabled_tools,
@@ -946,7 +958,7 @@ fn register_code_mode_executors(
             image_detail_visibility,
             deferred_tool_discovery,
             incremental_exec_enabled,
-            model_messages.code_mode(),
+            code_mode_messages,
         );
     let exec_definitions = incremental_exec_enabled.then(|| Arc::new(exec_definitions));
     let execute_handler = CodeModeExecuteHandler::new(
@@ -1164,6 +1176,9 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
 
 #[instrument(level = "trace", skip_all)]
 fn add_mcp_resource_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistry) {
+    if !context.mcp.has_servers() {
+        return;
+    }
     let messages = ResolvedModelMessages::from_model(context.model_info).mcp_resources();
     let include_environment_id = context.mcp.config().mcp_server_catalog.exposure()
         == codex_mcp::McpServerExposure::EnvironmentQualified;
@@ -1297,7 +1312,7 @@ fn add_collaboration_tools(context: &CoreToolPlanContext<'_>, registry: &mut Too
         let model_messages = ResolvedModelMessages::from_model(context.model_info);
         let spawn_agent_description =
             model_messages.multi_agent_tool_description_override("spawn_agent");
-        let exposure = ToolExposure::Direct;
+        let exposure = ToolExposure::Deferred;
         let tool_namespace = turn_context.config.multi_agent_v2.tool_namespace.as_deref();
         let native_review = if turn_context
             .config
@@ -1465,13 +1480,18 @@ fn append_extension_tool_executors(
         if is_standalone_web_search && (!standalone_web_search_enabled || !web_search_mode_on) {
             continue;
         }
-        if tool_name == ToolName::namespaced(IMAGE_GEN_NAMESPACE, IMAGEGEN_TOOL_NAME)
-            && !image_generation_available(turn_context, model_info)
-        {
+        let is_imagegen =
+            tool_name == ToolName::namespaced(IMAGE_GEN_NAMESPACE, IMAGEGEN_TOOL_NAME);
+        if is_imagegen && !image_generation_available(turn_context, model_info) {
             continue;
         }
         let runtime = Arc::new(ExtensionToolAdapter::new(executor));
-        if registry.register_external(runtime) && is_standalone_web_search {
+        let registered = if is_imagegen {
+            registry.register_external_with_exposure(runtime, ToolExposure::Deferred)
+        } else {
+            registry.register_external(runtime)
+        };
+        if registered && is_standalone_web_search {
             standalone_web_search_tool = Some(tool_name);
         }
     }
