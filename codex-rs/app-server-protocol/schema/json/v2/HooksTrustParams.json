@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "properties": {
+    "currentHash": {
+      "description": "Opaque currentHash from hooks/list. The server rejects a different hash.",
+      "type": "string"
+    },
+    "key": {
+      "type": "string"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "currentHash",
+    "key",
+    "threadId"
+  ],
+  "title": "HooksTrustParams",
+  "type": "object"
+}

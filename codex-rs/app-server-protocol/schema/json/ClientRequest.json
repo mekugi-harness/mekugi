@@ -1877,6 +1877,26 @@
       },
       "type": "object"
     },
+    "HooksTrustParams": {
+      "properties": {
+        "currentHash": {
+          "description": "Opaque currentHash from hooks/list. The server rejects a different hash.",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "currentHash",
+        "key",
+        "threadId"
+      ],
+      "type": "object"
+    },
     "ImageDetail": {
       "enum": [
         "auto",
@@ -8015,6 +8035,30 @@
         "params"
       ],
       "title": "Hooks/listRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "hooks/trust"
+          ],
+          "title": "Hooks/trustRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/HooksTrustParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Hooks/trustRequest",
       "type": "object"
     },
     {

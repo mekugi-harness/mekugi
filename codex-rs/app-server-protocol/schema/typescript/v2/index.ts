@@ -278,6 +278,8 @@ export type { HookTrustStatus } from "./HookTrustStatus";
 export type { HooksListEntry } from "./HooksListEntry";
 export type { HooksListParams } from "./HooksListParams";
 export type { HooksListResponse } from "./HooksListResponse";
+export type { HooksTrustParams } from "./HooksTrustParams";
+export type { HooksTrustResponse } from "./HooksTrustResponse";
 export type { InAppBrowserRequirements } from "./InAppBrowserRequirements";
 export type { InstalledApp } from "./InstalledApp";
 export type { ItemApproval } from "./ItemApproval";

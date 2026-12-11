@@ -1244,6 +1244,30 @@
             },
             "method": {
               "enum": [
+                "hooks/trust"
+              ],
+              "title": "Hooks/trustRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/HooksTrustParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Hooks/trustRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "marketplace/add"
               ],
               "title": "Marketplace/addRequestMethod",
@@ -15926,6 +15950,33 @@
           "data"
         ],
         "title": "HooksListResponse",
+        "type": "object"
+      },
+      "HooksTrustParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "currentHash": {
+            "description": "Opaque currentHash from hooks/list. The server rejects a different hash.",
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "currentHash",
+          "key",
+          "threadId"
+        ],
+        "title": "HooksTrustParams",
+        "type": "object"
+      },
+      "HooksTrustResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "HooksTrustResponse",
         "type": "object"
       },
       "ImageDetail": {
