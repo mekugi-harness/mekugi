@@ -1,39 +1,29 @@
-/*
-Runtime: unified exec
+//! Prepare approved commands and retain launch authority for terminal input.
 
-Handles approval + sandbox orchestration for unified exec requests, delegating to
-the process manager to spawn PTYs once an ExecRequest is prepared.
-*/
-use crate::exec::ExecCapturePolicy;
-use crate::exec::ExecExpiration;
-use crate::sandboxing::ExecOptions;
-use crate::sandboxing::ExecServerEnvConfig;
-use crate::sandboxing::SandboxCommand;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::turn_context::TurnEnvironment;
 use crate::shell::ShellType;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
-use crate::tools::policy_transforms::merge_permission_profiles;
 use crate::tools::runtimes::RuntimePathPrepends;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
 use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
-use crate::tools::sandboxing::SandboxAttempt;
-use crate::tools::sandboxing::Sandboxable;
-use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
+use crate::unified_exec::ExecRequest;
+use crate::unified_exec::ExecServerEnvConfig;
 use crate::unified_exec::TerminalPermissions;
 use crate::unified_exec::TerminalSandboxSource;
+use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecProcess;
 use crate::unified_exec::UnifiedExecProcessManager;
 use codex_features::Feature;
 use codex_protocol::models::AdditionalPermissionProfile;
+use codex_protocol::models::PermissionProfile;
 use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_utils_path_uri::PathUri;
 use std::collections::HashMap;
-use tokio_util::sync::CancellationToken;
 
 mod launch;
 
@@ -77,19 +67,6 @@ pub(crate) struct UnifiedExecAttempt {
     pub(crate) permissions: TerminalPermissions,
 }
 
-fn unified_exec_options(
-    network_denial_cancellation_token: Option<CancellationToken>,
-) -> ExecOptions {
-    let mut expiration = ExecExpiration::DefaultTimeout;
-    if let Some(cancellation) = network_denial_cancellation_token {
-        expiration = expiration.with_cancellation(cancellation);
-    }
-    ExecOptions {
-        expiration,
-        capture_policy: ExecCapturePolicy::ShellTool,
-    }
-}
-
 impl<'a> UnifiedExecRuntime<'a> {
     /// Creates a runtime bound to the shared unified-exec process manager.
     pub fn new(manager: &'a UnifiedExecProcessManager) -> Self {
@@ -97,12 +74,6 @@ impl<'a> UnifiedExecRuntime<'a> {
             manager,
             reported_launch_failure: false,
         }
-    }
-}
-
-impl Sandboxable for UnifiedExecRuntime<'_> {
-    fn escalate_on_failure(&self) -> bool {
-        true
     }
 }
 
@@ -138,20 +109,15 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         req.prepared.turn_environment.environment().is_remote() || req.shell_snapshot.is_some()
     }
 
-    fn sandbox_cwd<'b>(&self, req: &'b UnifiedExecRequest<'_>) -> Option<&'b PathUri> {
-        Some(req.prepared.turn_environment.cwd())
-    }
-
     async fn run(
         &mut self,
         req: &UnifiedExecRequest<'_>,
-        attempt: &SandboxAttempt<'_>,
-        ctx: &ToolCtx,
+        launch_permissions: &PermissionProfile,
+        ctx: &UnifiedExecContext,
     ) -> Result<UnifiedExecAttempt, ToolError> {
         let prepared = req.prepared;
         let base_command = &prepared.resolved.command;
         let requested_shell = &prepared.resolved.shell.shell;
-        let windows_sandbox_proxy_settings_mode = ctx.session.windows_sandbox_proxy_settings_mode;
         let session_shell = ctx.session.user_shell();
         let environment_shell = prepared
             .turn_environment
@@ -352,19 +318,13 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 *script = format!("{exports}\n{script}");
             }
         }
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-        let mut command = if matches!(requested_shell.shell_type, ShellType::PowerShell) {
+        let command = if matches!(requested_shell.shell_type, ShellType::PowerShell) {
             prefix_powershell_script_with_utf8(&command)
         } else {
             command
         };
-        let skill_read_permissions = skill_read_receipt.as_ref().and_then(
+        let internal_permissions = skill_read_receipt.as_ref().and_then(
             crate::unified_exec::skill_read_receipt::SkillReadReceipt::additional_permissions,
-        );
-        let internal_permissions = skill_read_permissions;
-        let additional_permissions = merge_permission_profiles(
-            prepared.permissions.additional_permissions.as_ref(),
-            internal_permissions.as_ref(),
         );
         let executor_managed = self.uses_executor_managed_process_sandbox(req);
         let permissions = TerminalPermissions::for_launch(
@@ -374,11 +334,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             } else {
                 TerminalSandboxSource::Native
             },
-            if attempt.is_escalated() {
-                SandboxPermissions::RequireEscalated
-            } else {
-                SandboxPermissions::UseDefault
-            },
+            SandboxPermissions::UseDefault,
             prepared.permissions.additional_permissions.as_ref(),
             internal_permissions.as_ref(),
         );
@@ -387,54 +343,24 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
             .permission_profile()
             .file_system_sandbox_policy();
         let permissions = if baseline_file_system.has_denied_read_restrictions()
-            && attempt.exec_server_permissions.file_system_sandbox_policy() != baseline_file_system
+            && launch_permissions.file_system_sandbox_policy() != baseline_file_system
         {
             permissions.with_filesystem_escalation()
         } else {
             permissions
         };
 
-        let Some((program, args)) = command.split_first() else {
+        if command.is_empty() {
             return Err(ToolError::Rejected(
                 "missing command line for PTY".to_string(),
             ));
-        };
-        let options = unified_exec_options(attempt.network_denial_cancellation_token.clone());
-        #[cfg(target_os = "macos")]
-        let runtime_socket = guard
-            .as_ref()
-            .map(|guard| PathUri::from_host_native_path(&guard.socket))
-            .transpose()
-            .map_err(|err| ToolError::Rejected(format!("invalid shell guard socket: {err}")))?;
-        #[cfg(not(target_os = "macos"))]
-        let runtime_socket = None;
-        let request = if executor_managed {
-            let mut request = attempt
-                .env_for_exec_server(
-                    command,
-                    prepared.cwd.clone(),
-                    env,
-                    additional_permissions.as_ref(),
-                    options,
-                )
-                .await
-                .map_err(ToolError::Codex)?;
-            if let Some(sandbox) = request.exec_server_sandbox.as_mut() {
-                sandbox.runtime_socket = runtime_socket;
-            }
-            request
-        } else {
-            let command = SandboxCommand {
-                program: program.as_str().into(),
-                args: args.to_vec(),
-                cwd: prepared.cwd.clone(),
-                env,
-                additional_permissions,
-            };
-            attempt
-                .env_for(command, options, runtime_socket.as_ref())
-                .await
-                .map_err(ToolError::Codex)?
+        }
+        let request = ExecRequest {
+            command,
+            cwd: prepared.cwd.clone(),
+            env,
+            exec_server_env_config: req.exec_server_env_config.as_ref(),
+            shell_snapshot: req.shell_snapshot.as_ref(),
         };
         let process = self
             .manager
@@ -442,9 +368,6 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 req.process_id,
                 ctx,
                 request,
-                req.exec_server_env_config.clone(),
-                req.shell_snapshot.clone(),
-                windows_sandbox_proxy_settings_mode,
                 prepared.tty,
                 prepared.turn_environment.environment().as_ref(),
             )
@@ -468,16 +391,13 @@ mod tests {
     use super::*;
     use crate::config::PermissionProfileSnapshot;
     use crate::environment_selection::EnvironmentConfigOrigin;
-    use crate::exec::DEFAULT_EXEC_COMMAND_TIMEOUT_MS;
     use crate::shell::Shell;
     use crate::shell::ShellInvocation;
     use crate::tools::handlers::EffectiveAdditionalPermissions;
     use crate::tools::handlers::unified_exec::ResolvedCommand;
-    use crate::tools::sandboxing::ToolRuntime;
     use codex_exec_server::Environment;
     use codex_exec_server::LOCAL_ENVIRONMENT_ID;
     use codex_protocol::config_types::WindowsSandboxLevel;
-    use codex_protocol::models::PermissionProfile;
     use codex_protocol::protocol::EnvironmentConfig;
     use codex_protocol::protocol::EnvironmentConfigState;
     use codex_protocol::protocol::TurnEnvironmentSelection;
@@ -485,8 +405,6 @@ mod tests {
     use codex_utils_path_uri::PathUri;
     use pretty_assertions::assert_eq;
     use std::sync::Arc;
-    use std::time::Duration;
-    use tempfile::tempdir;
 
     fn test_turn_environment(cwd: PathUri) -> TurnEnvironment {
         TurnEnvironment::new(
@@ -515,28 +433,6 @@ mod tests {
             Arc::new(Environment::default_for_tests()),
             /*shell*/ None,
         )
-    }
-
-    #[test]
-    fn unified_exec_options_combines_default_timeout_with_network_denial_cancellation() {
-        let cancellation = CancellationToken::new();
-        let options = unified_exec_options(Some(cancellation.clone()));
-
-        assert_eq!(options.capture_policy, ExecCapturePolicy::ShellTool);
-        match options.expiration {
-            ExecExpiration::TimeoutOrCancellation {
-                timeout,
-                cancellation: actual,
-            } => {
-                assert_eq!(
-                    timeout,
-                    Duration::from_millis(DEFAULT_EXEC_COMMAND_TIMEOUT_MS)
-                );
-                cancellation.cancel();
-                assert!(actual.is_cancelled());
-            }
-            other => panic!("expected timeout-or-cancellation expiration, got {other:?}"),
-        }
     }
 
     #[tokio::test]
@@ -596,27 +492,6 @@ mod tests {
             };
             assert_eq!(resolution.decision, ReviewDecision::ApprovedForSession);
         }
-    }
-
-    #[tokio::test]
-    async fn unified_exec_uses_the_trusted_sandbox_cwd() {
-        let cwd_dir = tempdir().expect("create process temp dir");
-        let sandbox_dir = tempdir().expect("create sandbox temp dir");
-        let cwd =
-            AbsolutePathBuf::try_from(cwd_dir.path().to_path_buf()).expect("absolute temp dir");
-        let sandbox_cwd = AbsolutePathBuf::try_from(sandbox_dir.path().to_path_buf())
-            .expect("absolute sandbox temp dir");
-        let manager = UnifiedExecProcessManager::default();
-        let runtime = UnifiedExecRuntime::new(&manager);
-        let mut prepared = test_prepared_command();
-        prepared.cwd = cwd.into();
-        prepared.turn_environment = test_turn_environment(sandbox_cwd.clone().into());
-        let request = test_request(&prepared);
-
-        assert_eq!(
-            runtime.sandbox_cwd(&request),
-            Some(&PathUri::from_abs_path(&sandbox_cwd))
-        );
     }
 
     fn test_prepared_command() -> PreparedExecCommand {

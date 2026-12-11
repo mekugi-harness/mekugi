@@ -1,38 +1,28 @@
 //! Shared approvals and sandboxing traits used by tool runtimes.
 //!
-//! Consolidates the approval flow primitives (`ApprovalDecision`, `ApprovalStore`,
-//! `Approvable`) together with the sandbox orchestration traits
-//! and helpers (`Sandboxable`, `ToolRuntime`, `SandboxAttempt`, etc.).
+//! The orchestrator uses these traits for the initial approval and any retry.
 
-use crate::sandboxing::ExecOptions;
-use crate::sandboxing::SandboxCommand;
-use crate::sandboxing::SandboxExecRequest;
 use crate::sandboxing::SandboxPermissions;
-use crate::session::session::Session;
-use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnEnvironment;
 use crate::state::SessionServices;
 use crate::tools::hook_names::HookToolName;
-use crate::tools::policy_transforms::effective_permission_profile;
+use crate::unified_exec::UnifiedExecContext;
 use codex_file_system::WindowsSandboxSelection;
 use codex_protocol::approvals::ExecPolicyAmendment;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::CodexErr;
-use codex_protocol::models::AdditionalPermissionProfile;
+use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::FileSystemSandboxKind;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::ReviewDecision;
 pub(crate) use codex_protocol::sandbox::SandboxOverride;
 use codex_protocol::sandbox::SandboxType;
-use codex_tools::ToolName;
 use codex_utils_path_uri::PathConvention;
 use codex_utils_path_uri::PathUri;
 use futures::Future;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Default, Debug)]
 pub(crate) struct ApprovalStore {
@@ -286,52 +276,23 @@ pub(crate) trait Approvable<Req> {
     fn approval_action(&self, req: &Req, call_id: &str) -> std::io::Result<ApprovalAction>;
 }
 
-pub(crate) trait Sandboxable {
-    fn escalate_on_failure(&self) -> bool {
-        true
-    }
-}
-
-pub(crate) struct ToolCtx {
-    pub session: Arc<Session>,
-    pub step_context: Arc<StepContext>,
-    pub cancellation_token: CancellationToken,
-    pub call_id: String,
-    pub tool_name: ToolName,
-}
-
 #[derive(Debug)]
 pub(crate) enum ToolError {
     Rejected(String),
     Codex(CodexErr),
 }
 
-pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> + Sandboxable {
+pub(crate) trait ToolRuntime<Req, Out>: Approvable<Req> {
     fn turn_environment<'a>(&self, req: &'a Req) -> &'a TurnEnvironment;
 
-    fn uses_executor_managed_process_sandbox(&self, _req: &Req) -> bool {
-        false
-    }
-
-    fn sandbox_cwd<'a>(&self, _req: &'a Req) -> Option<&'a PathUri> {
-        None
-    }
+    fn uses_executor_managed_process_sandbox(&self, req: &Req) -> bool;
 
     async fn run(
         &mut self,
         req: &Req,
-        attempt: &SandboxAttempt<'_>,
-        ctx: &ToolCtx,
+        permissions: &PermissionProfile,
+        ctx: &UnifiedExecContext,
     ) -> Result<Out, ToolError>;
-}
-
-pub(crate) struct SandboxAttempt<'a> {
-    pub sandbox_override: SandboxOverride,
-    pub permissions: &'a codex_protocol::models::PermissionProfile,
-    /// Canonical permissions before this host materializes workspace roots.
-    pub exec_server_permissions: &'a codex_protocol::models::PermissionProfile,
-    pub(crate) sandbox_cwd: &'a PathUri,
-    pub network_denial_cancellation_token: Option<CancellationToken>,
 }
 
 pub(crate) fn executor_windows_sandbox_level(
@@ -374,64 +335,6 @@ pub(crate) fn configured_windows_sandbox_selection(
         WindowsSandboxSelection::Mxc
     } else {
         windows_sandbox_level.into()
-    }
-}
-
-impl<'a> SandboxAttempt<'a> {
-    /// OS-level sandboxing has been removed; commands execute directly after approval.
-    pub(crate) fn is_escalated(&self) -> bool {
-        false
-    }
-
-    pub async fn env_for(
-        &self,
-        command: SandboxCommand,
-        options: ExecOptions,
-        _runtime_socket: Option<&PathUri>,
-    ) -> Result<crate::sandboxing::ExecRequest, CodexErr> {
-        let mut argv = Vec::with_capacity(1 + command.args.len());
-        argv.push(command.program.to_string_lossy().into_owned());
-        argv.extend(command.args);
-        let env = command.env;
-        let permission_profile =
-            effective_permission_profile(self.permissions, command.additional_permissions.as_ref());
-        Ok(crate::sandboxing::ExecRequest::from_sandbox_exec_request(
-            SandboxExecRequest {
-                command: argv,
-                cwd: command.cwd,
-                env,
-                sandbox_policy_cwd: self.sandbox_cwd.clone(),
-                permission_profile,
-                arg0: None,
-                sandbox_override: self.sandbox_override,
-            },
-            options,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn env_for_exec_server(
-        &self,
-        argv: Vec<String>,
-        cwd: PathUri,
-        env: HashMap<String, String>,
-        additional_permissions: Option<&AdditionalPermissionProfile>,
-        options: ExecOptions,
-    ) -> Result<crate::sandboxing::ExecRequest, CodexErr> {
-        let exec_server_permissions =
-            effective_permission_profile(self.exec_server_permissions, additional_permissions);
-        let request = SandboxExecRequest {
-            command: argv,
-            cwd,
-            env,
-            sandbox_override: self.sandbox_override,
-            sandbox_policy_cwd: self.sandbox_cwd.clone(),
-            permission_profile: exec_server_permissions,
-            arg0: None,
-        };
-        Ok(crate::sandboxing::ExecRequest::from_sandbox_exec_request(
-            request, options,
-        ))
     }
 }
 

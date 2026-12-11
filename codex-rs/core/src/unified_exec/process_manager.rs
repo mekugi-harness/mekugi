@@ -27,8 +27,6 @@ use crate::exec_env::inject_permission_profile_env;
 use crate::exec_env::inject_session_env;
 use crate::exec_env::set_tool_call_id_env_var;
 use crate::guardian::GuardianReviewContext;
-use crate::sandboxing::ExecRequest;
-use crate::sandboxing::ExecServerEnvConfig;
 use crate::tools::ApprovalContext;
 use crate::tools::context::ExecCommandToolOutput;
 use crate::tools::events::ToolEmitter;
@@ -39,9 +37,10 @@ use crate::tools::orchestrator::ToolOrchestrator;
 use crate::tools::runtimes::unified_exec::UnifiedExecAttempt;
 use crate::tools::runtimes::unified_exec::UnifiedExecRequest as UnifiedExecToolRequest;
 use crate::tools::runtimes::unified_exec::UnifiedExecRuntime;
-use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::ExecCommandRequest;
+use crate::unified_exec::ExecRequest;
+use crate::unified_exec::ExecServerEnvConfig;
 use crate::unified_exec::MAX_UNIFIED_EXEC_PROCESSES;
 use crate::unified_exec::MAX_YIELD_TIME_MS;
 use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
@@ -76,7 +75,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
 use codex_protocol::protocol::TerminalInteractionEvent;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
-use codex_tools::ToolName;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
 use codex_utils_output_truncation::approx_tokens_from_byte_count;
 use codex_utils_path_uri::PathUri;
@@ -187,37 +185,32 @@ fn env_overlay_for_exec_server(
 }
 
 fn exec_server_env_for_request(
-    request: &ExecRequest,
+    request: &ExecRequest<'_>,
 ) -> (
     Option<codex_exec_server::ExecEnvPolicy>,
     HashMap<String, String>,
 ) {
-    if let Some(exec_server_env_config) = &request.exec_server_env_config {
+    if let Some(exec_server_env_config) = request.exec_server_env_config {
         let mut env =
-            env_overlay_for_exec_server(request.env(), &exec_server_env_config.local_policy_env);
-        if request.exec_server_shell_snapshot.is_some()
+            env_overlay_for_exec_server(&request.env, &exec_server_env_config.local_policy_env);
+        if request.shell_snapshot.is_some()
             && !exec_server_env_config.policy.r#set.contains_key("PATH")
         {
             env.remove("PATH");
         }
         (Some(exec_server_env_config.policy.clone()), env)
     } else {
-        (None, request.env().clone())
+        (None, request.env.clone())
     }
 }
 
 fn exec_server_params_for_request(
     process_id: i32,
-    request: &ExecRequest,
-    tool_ctx: Option<&ToolCtx>,
-    windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
+    request: ExecRequest<'_>,
+    tool_ctx: Option<&UnifiedExecContext>,
     tty: bool,
 ) -> codex_exec_server::ExecParams {
-    let (env_policy, env) = exec_server_env_for_request(request);
-    let sandbox = request.exec_server_sandbox.clone().map(|mut sandbox| {
-        sandbox.windows_sandbox_proxy_settings_mode = Some(windows_sandbox_proxy_settings_mode);
-        sandbox
-    });
+    let (env_policy, env) = exec_server_env_for_request(&request);
     // Threads sharing an executor and sandbox retries can reuse a public handle
     // while the executor still retains its previous process.
     let exec_server_process_id = format!("{process_id}-{}", Uuid::new_v4());
@@ -227,15 +220,15 @@ fn exec_server_params_for_request(
             thread_id: Some(ctx.session.thread_id()),
             tool_call_id: Some(ctx.call_id.clone()),
         }),
-        argv: request.argv().to_vec(),
-        cwd: request.cwd().clone(),
+        argv: request.command,
+        cwd: request.cwd,
         env_policy,
-        shell_snapshot: request.exec_server_shell_snapshot.clone(),
+        shell_snapshot: request.shell_snapshot.cloned(),
         env,
         tty,
         pipe_stdin: false,
-        arg0: request.arg0().clone(),
-        sandbox,
+        arg0: None,
+        sandbox: None,
     }
 }
 
@@ -393,7 +386,7 @@ impl UnifiedExecProcessManager {
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
         let watch = self.shell_roots.watch(&request, context).await;
-        let process = self.open_session_with_sandbox(&request, context).await;
+        let process = self.open_session_with_approval(&request, context).await;
 
         let attempt = match process {
             Ok(attempt) => attempt,
@@ -1057,25 +1050,18 @@ impl UnifiedExecProcessManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn open_session_with_exec_env(
         &self,
         process_id: i32,
-        tool_ctx: &ToolCtx,
-        mut request: ExecRequest,
-        exec_server_env_config: Option<ExecServerEnvConfig>,
-        shell_snapshot: Option<codex_exec_server::ShellSnapshotRequest>,
-        windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
+        tool_ctx: &UnifiedExecContext,
+        request: ExecRequest<'_>,
         tty: bool,
         environment: &codex_exec_server::Environment,
     ) -> Result<UnifiedExecProcess, ToolError> {
-        request.exec_server_env_config = exec_server_env_config;
-        request.exec_server_shell_snapshot = shell_snapshot;
         self.open_session_with_prepared_exec_env(
             process_id,
-            &request,
+            request,
             Some(tool_ctx),
-            windows_sandbox_proxy_settings_mode,
             tty,
             environment,
         )
@@ -1090,25 +1076,17 @@ impl UnifiedExecProcessManager {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn open_session_with_prepared_exec_env(
         &self,
         process_id: i32,
-        request: &ExecRequest,
-        tool_ctx: Option<&ToolCtx>,
-        windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
+        request: ExecRequest<'_>,
+        tool_ctx: Option<&UnifiedExecContext>,
         tty: bool,
         environment: &codex_exec_server::Environment,
     ) -> Result<UnifiedExecProcess, UnifiedExecError> {
-        if environment.is_remote() || request.exec_server_shell_snapshot.is_some() {
+        if environment.is_remote() || request.shell_snapshot.is_some() {
             let backend = environment.get_exec_backend();
-            let params = exec_server_params_for_request(
-                process_id,
-                request,
-                tool_ctx,
-                windows_sandbox_proxy_settings_mode,
-                tty,
-            );
+            let params = exec_server_params_for_request(process_id, request, tool_ctx, tty);
             // Sandbox retries can reuse the public ID for a new executor process.
             tracing::event!(
                 name: "codex.unified_exec.process_start_requested",
@@ -1132,23 +1110,23 @@ impl UnifiedExecProcessManager {
         }
 
         // TODO(anp): Keep PathUri through the local PTY/process launch boundary.
-        let native_cwd =
-            request
-                .cwd()
-                .to_abs_path()
-                .map_err(|_| UnifiedExecError::ForeignPath {
-                    path: request.cwd().clone(),
-                })?;
+        let native_cwd = request
+            .cwd
+            .to_abs_path()
+            .map_err(|_| UnifiedExecError::ForeignPath {
+                path: request.cwd.clone(),
+            })?;
 
         let (program, args) = request
-            .program_and_args()
+            .command
+            .split_first()
             .ok_or(UnifiedExecError::MissingCommandLine)?;
         let spawn_result = codex_utils_pty::spawn_process(codex_utils_pty::SpawnRequest {
-            program,
+            program: program.as_ref(),
             args,
             cwd: native_cwd.as_path(),
-            env: request.env(),
-            arg0: request.arg0(),
+            env: &request.env,
+            arg0: &None,
             tty,
             stdin_open: tty,
             inherited_fds: codex_utils_pty::ChildFds::Inherited(&[]),
@@ -1156,7 +1134,7 @@ impl UnifiedExecProcessManager {
         .await;
         let spawned =
             spawn_result.map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
-        UnifiedExecProcess::from_spawned(spawned, request.sandbox()).await
+        UnifiedExecProcess::from_spawned(spawned).await
     }
 
     #[tracing::instrument(
@@ -1165,7 +1143,7 @@ impl UnifiedExecProcessManager {
         skip_all,
         fields(outcome = tracing::field::Empty)
     )]
-    pub(super) async fn open_session_with_sandbox(
+    pub(super) async fn open_session_with_approval(
         &self,
         request: &ExecCommandRequest,
         context: &UnifiedExecContext,
@@ -1219,14 +1197,7 @@ impl UnifiedExecProcessManager {
             explicit_env_overrides,
             exec_approval_requirement,
         };
-        let tool_ctx = ToolCtx {
-            session: context.session.clone(),
-            step_context: Arc::clone(&context.step_context),
-            cancellation_token: context.cancellation_token.clone(),
-            call_id: context.call_id.clone(),
-            tool_name: ToolName::plain("exec_command"),
-        };
-        let result = orchestrator.run(&mut runtime, &req, &tool_ctx).await;
+        let result = orchestrator.run(&mut runtime, &req, context).await;
         if let Err(ToolError::Rejected(reason)) = &result
             && !runtime.reported_launch_failure
         {
@@ -1252,7 +1223,7 @@ impl UnifiedExecProcessManager {
             )
             .await;
         }
-        let result = result.map(|result| result.output).map_err(|err| match err {
+        let result = result.map_err(|err| match err {
             ToolError::Codex(err) => match err.details() {
                 CodexErrorDetails::Sandbox(SandboxErr::Denied { output, .. }) => {
                     let output = output.as_ref().clone();

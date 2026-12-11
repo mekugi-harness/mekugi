@@ -1,4 +1,4 @@
-//! Coordinates tool approval, sandbox selection, and retries after sandbox denial.
+//! Coordinates command approvals and retries after executor-reported denials.
 //! Guardian approval applies to the reviewed authority; escalating a sandboxed
 //! attempt requires a fresh review of the retry.
 use crate::guardian::GuardianReviewContext;
@@ -7,58 +7,32 @@ use crate::tools::approvals::ApprovalAction;
 use crate::tools::approvals::ApprovalContext;
 use crate::tools::approvals::ApprovalResolutionSource;
 use crate::tools::sandboxing::ExecApprovalRequirement;
-use crate::tools::sandboxing::SandboxAttempt;
 use crate::tools::sandboxing::SandboxOverride;
-use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
 use crate::tools::sandboxing::default_exec_approval_requirement;
 use crate::tools::sandboxing::sandbox_override_for_first_attempt;
 use crate::tools::sandboxing::unsandboxed_execution_allowed;
+use crate::unified_exec::UnifiedExecContext;
 use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::SandboxErr;
-use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::PROTECTED_METADATA_PATH_NAMES;
 use codex_protocol::permissions::file_system_root;
-use std::sync::Arc;
 
 pub(crate) struct ToolOrchestrator;
-
-pub(crate) struct OrchestratorRunResult<Out> {
-    pub output: Out,
-}
 
 impl ToolOrchestrator {
     pub fn new() -> Self {
         Self
     }
 
-    async fn run_attempt<Rq, Out, T>(
-        tool: &mut T,
-        req: &Rq,
-        tool_ctx: &ToolCtx,
-        attempt: &SandboxAttempt<'_>,
-    ) -> Result<Out, ToolError>
-    where
-        T: ToolRuntime<Rq, Out>,
-    {
-        let attempt_tool_ctx = ToolCtx {
-            session: tool_ctx.session.clone(),
-            step_context: Arc::clone(&tool_ctx.step_context),
-            cancellation_token: tool_ctx.cancellation_token.clone(),
-            call_id: tool_ctx.call_id.clone(),
-            tool_name: tool_ctx.tool_name.clone(),
-        };
-        tool.run(req, attempt, &attempt_tool_ctx).await
-    }
-
     pub async fn run<Rq, Out, T>(
         &mut self,
         tool: &mut T,
         req: &Rq,
-        tool_ctx: &ToolCtx,
-    ) -> Result<OrchestratorRunResult<Out>, ToolError>
+        tool_ctx: &UnifiedExecContext,
+    ) -> Result<Out, ToolError>
     where
         T: ToolRuntime<Rq, Out>,
     {
@@ -73,7 +47,7 @@ impl ToolOrchestrator {
         let executor_managed_process_sandbox = tool.uses_executor_managed_process_sandbox(req);
         let permission_profile = environment.permission_profile();
         let permissions = if executor_managed_process_sandbox {
-            // Executor-native roots remain symbolic until the executor applies its own sandbox.
+            // Keep the executor's workspace roots symbolic for policy checks.
             permission_profile.clone()
         } else {
             environment.permission_profile_with_workspace_roots()
@@ -141,7 +115,7 @@ impl ToolOrchestrator {
             }
         }
 
-        // 2) First attempt under the selected sandbox.
+        // 2) Resolve the authority retained for subsequent terminal input.
         let unsandboxed_allowed = unsandboxed_execution_allowed(&file_system_sandbox_policy);
         let sandbox_override = sandbox_override_for_first_attempt(
             tool.sandbox_permissions(req),
@@ -196,51 +170,19 @@ impl ToolOrchestrator {
                 ));
             }
         }
-        let escalated_local_profile = escalated_profile
-            .as_ref()
-            .filter(|_| !executor_managed_process_sandbox)
-            .map(|profile| {
-                profile
-                    .clone()
-                    .materialize_project_roots_with_path_uris(workspace_roots)
-            });
-        let initial_permissions = escalated_local_profile
-            .as_ref()
-            .or(escalated_profile.as_ref())
-            .unwrap_or(&permissions);
-        let sandbox_policy_cwd = tool
-            .sandbox_cwd(req)
-            .cloned()
-            .unwrap_or_else(|| environment.cwd().clone());
-        let initial_attempt = SandboxAttempt {
-            sandbox_override,
-            permissions: initial_permissions,
-            exec_server_permissions: escalated_profile.as_ref().unwrap_or(permission_profile),
-            sandbox_cwd: &sandbox_policy_cwd,
-            network_denial_cancellation_token: None,
-        };
-
-        let first_result = Self::run_attempt(tool, req, tool_ctx, &initial_attempt).await;
-        match first_result {
-            Ok(out) => {
-                // We have a successful initial result
-                Ok(OrchestratorRunResult { output: out })
-            }
+        let launch_permissions = escalated_profile.as_ref().unwrap_or(permission_profile);
+        match tool.run(req, launch_permissions, tool_ctx).await {
+            Ok(output) => Ok(output),
             Err(ToolError::Codex(err)) => {
-                let CodexErrorDetails::Sandbox(SandboxErr::Denied { output }) = err.details()
-                else {
+                let CodexErrorDetails::Sandbox(SandboxErr::Denied { .. }) = err.details() else {
                     return Err(ToolError::Codex(err));
                 };
-                if !tool.escalate_on_failure() {
-                    return Err(ToolError::Codex(err));
-                }
                 // Under `Never` or `OnRequest`, do not retry without sandbox;
                 // surface a concise sandbox denial that preserves the
                 // original output.
                 if !tool.wants_no_sandbox_approval(approval_policy) || !unsandboxed_allowed {
                     return Err(ToolError::Codex(err));
                 }
-                let retry_reason = build_denial_reason_from_output(output.as_ref());
 
                 // Human and policy approvals keep their existing retry scope. A
                 // Guardian verdict only covers the authority of the reviewed action.
@@ -266,12 +208,11 @@ impl ToolOrchestrator {
                                     "could not prepare approval action: {err}"
                                 ))
                             })?;
-                    if unsandboxed_allowed
-                        && let ApprovalAction::ExecCommand {
-                            sandbox_permissions,
-                            additional_permissions,
-                            ..
-                        } = &mut action
+                    if let ApprovalAction::ExecCommand {
+                        sandbox_permissions,
+                        additional_permissions,
+                        ..
+                    } = &mut action
                     {
                         // Review and cache the authority of the actual retry, not
                         // the narrower permissions requested for the first attempt.
@@ -285,7 +226,7 @@ impl ToolOrchestrator {
                         call_id: tool_ctx.call_id.clone(),
                         strict_auto_review,
                         approval_reason,
-                        retry_reason: Some(retry_reason),
+                        retry_reason: Some("command failed; retry without sandbox?".to_string()),
                         network_approval_context: None,
                     };
 
@@ -296,30 +237,9 @@ impl ToolOrchestrator {
                         .result?;
                 }
 
-                let retry_attempt = SandboxAttempt {
-                    sandbox_override,
-                    permissions: initial_permissions,
-                    exec_server_permissions: escalated_profile
-                        .as_ref()
-                        .unwrap_or(permission_profile),
-                    sandbox_cwd: &sandbox_policy_cwd,
-                    network_denial_cancellation_token: None,
-                };
-
-                // Second attempt.
-                let retry_result = Self::run_attempt(tool, req, tool_ctx, &retry_attempt).await;
-                match retry_result {
-                    Ok(output) => Ok(OrchestratorRunResult { output }),
-                    Err(err) => Err(err),
-                }
+                tool.run(req, launch_permissions, tool_ctx).await
             }
             Err(err) => Err(err),
         }
     }
-}
-
-fn build_denial_reason_from_output(_output: &ExecToolCallOutput) -> String {
-    // Keep approval reason terse and stable for UX/tests, but accept the
-    // output so we can evolve heuristics later without touching call sites.
-    "command failed; retry without sandbox?".to_string()
 }

@@ -1,9 +1,6 @@
 use super::process::OutputDrainPolicy;
 use super::*;
 use crate::codex_thread::BackgroundTerminalInfo;
-use crate::exec::ExecCapturePolicy;
-use crate::exec::ExecExpiration;
-use crate::sandboxing::ExecRequest;
 use crate::sandboxing::SandboxPermissions;
 use crate::session::session::Session;
 use crate::session::tests::make_session_and_context;
@@ -30,7 +27,6 @@ use core_test_support::skip_if_no_remote_env;
 use core_test_support::skip_if_sandbox;
 use core_test_support::test_codex::test_env as remote_test_env;
 use pretty_assertions::assert_eq;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -62,27 +58,14 @@ async fn exec_command(
     .await
 }
 
-fn shell_env() -> HashMap<String, String> {
-    std::env::vars().collect()
-}
-
-fn test_exec_request(
-    turn: &TurnContext,
-    command: Vec<String>,
-    cwd: AbsolutePathBuf,
-    env: HashMap<String, String>,
-) -> ExecRequest {
-    let permission_profile = turn.permission_profile();
-    let arg0 = None;
-    ExecRequest::new(
+fn test_exec_request(command: Vec<String>, cwd: AbsolutePathBuf) -> ExecRequest<'static> {
+    ExecRequest {
         command,
-        cwd,
-        env,
-        ExecExpiration::DefaultTimeout,
-        ExecCapturePolicy::ShellTool,
-        permission_profile,
-        arg0,
-    )
+        cwd: cwd.into(),
+        env: std::env::vars().collect(),
+        exec_server_env_config: None,
+        shell_snapshot: None,
+    }
 }
 
 async fn exec_command_with_tty(
@@ -101,15 +84,14 @@ async fn exec_command_with_tty(
         .as_ref()
         .map_or_else(|| turn.cwd.clone(), |workdir| turn.cwd.join(workdir));
     let command = vec!["bash".to_string(), "-lc".to_string(), cmd.to_string()];
-    let request = test_exec_request(turn, command.clone(), cwd.clone(), shell_env());
+    let request = test_exec_request(command.clone(), cwd.clone());
 
     let process = Arc::new(
         manager
             .open_session_with_prepared_exec_env(
                 process_id,
-                &request,
+                request,
                 /*tool_ctx*/ None,
-                codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
                 tty,
                 turn.initial_environments
                     .primary()
@@ -1012,18 +994,15 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
     #[allow(deprecated)]
     let cwd = turn.cwd.clone();
     let request = test_exec_request(
-        &turn,
         vec!["bash".to_string(), "-lc".to_string(), "exit 17".to_string()],
         cwd,
-        shell_env(),
     );
     let environment = codex_exec_server::Environment::default_for_tests();
     let process = UnifiedExecProcessManager::default()
         .open_session_with_prepared_exec_env(
             /*process_id*/ 1234,
-            &request,
+            request,
             /*tool_ctx*/ None,
-            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
             tty,
             &environment,
         )
@@ -1050,21 +1029,17 @@ async fn unified_exec_uses_remote_exec_server_when_configured() -> anyhow::Resul
     skip_if_no_remote_env!(Ok(()));
 
     let remote_test_env = remote_test_env().await?;
-    let (_, turn) = make_session_and_context().await;
     let request = test_exec_request(
-        &turn,
         vec!["bash".to_string(), "-i".to_string()],
         remote_test_env.cwd().clone(),
-        shell_env(),
     );
 
     let manager = UnifiedExecProcessManager::default();
     let process = manager
         .open_session_with_prepared_exec_env(
             /*process_id*/ 1234,
-            &request,
+            request,
             /*tool_ctx*/ None,
-            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
             /*tty*/ true,
             remote_test_env.environment(),
         )

@@ -29,9 +29,8 @@ impl CommandExecRequestProcessor {
         params: CommandExecParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
         self.require_local_environment()?;
-        self.exec_one_off_command(request_id, params)
-            .await
-            .map(|()| None)
+        self.exec_one_off_command(request_id, params).await?;
+        Ok(None)
     }
 
     pub(crate) async fn command_exec_write(
@@ -86,22 +85,7 @@ impl CommandExecRequestProcessor {
         request_id: &ConnectionRequestId,
         params: CommandExecParams,
     ) -> Result<(), JSONRPCErrorError> {
-        self.exec_one_off_command_inner(request_id.clone(), params)
-            .await
-    }
-
-    async fn exec_one_off_command_inner(
-        &self,
-        request_id: ConnectionRequestId,
-        params: CommandExecParams,
-    ) -> Result<(), JSONRPCErrorError> {
         tracing::debug!("ExecOneOffCommand params: {params:?}");
-
-        let request = request_id.clone();
-
-        if params.command.is_empty() {
-            return Err(invalid_request("command must not be empty"));
-        }
 
         let CommandExecParams {
             command,
@@ -117,6 +101,10 @@ impl CommandExecRequestProcessor {
             env: env_overrides,
             size,
         } = params;
+
+        let (program, args) = command
+            .split_first()
+            .ok_or_else(|| invalid_request("command must not be empty"))?;
 
         if size.is_some() && !tty {
             return Err(invalid_params("command/exec size requires tty: true"));
@@ -163,7 +151,6 @@ impl CommandExecRequestProcessor {
             },
             None => None,
         };
-        let windows_sandbox_level = WindowsSandboxLevel::from_config(&self.config);
         let output_bytes_cap = if disable_output_cap {
             None
         } else {
@@ -177,44 +164,19 @@ impl CommandExecRequestProcessor {
                 None => ExecExpiration::DefaultTimeout,
             }
         };
-        let capture_policy = if disable_output_cap {
-            ExecCapturePolicy::FullBuffer
-        } else {
-            ExecCapturePolicy::ShellTool
-        };
-        let exec_params = ExecParams {
-            command,
-            cwd: cwd.clone(),
-            expiration,
-            capture_policy,
-            env,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            windows_sandbox_level,
-            justification: None,
-            arg0: None,
-        };
-
-        let outgoing = self.outgoing.clone();
-        let request_for_task = request.clone();
-        let size = match size.map(crate::command_exec::terminal_size_from_protocol) {
-            Some(Ok(size)) => Some(size),
-            Some(Err(error)) => return Err(error),
-            None => None,
-        };
-
-        let exec_request = codex_core::exec::build_exec_request(
-            exec_params,
-            &codex_protocol::models::PermissionProfile::Disabled,
-            &cwd,
-        )
-        .await
-        .map_err(|err| internal_error(format!("exec failed: {err}")))?;
+        let size = size
+            .map(crate::command_exec::terminal_size_from_protocol)
+            .transpose()?;
         self.command_exec_manager
             .start(StartCommandExecParams {
-                outgoing,
-                request_id: request_for_task,
+                outgoing: Arc::clone(&self.outgoing),
+                request_id: request_id.clone(),
                 process_id,
-                exec_request,
+                program,
+                args,
+                cwd,
+                env,
+                expiration,
                 tty,
                 stream_stdin,
                 stream_stdout_stderr,

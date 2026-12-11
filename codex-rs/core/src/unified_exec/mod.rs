@@ -1,27 +1,6 @@
-//! Unified Exec: interactive process execution orchestrated with approvals + sandboxing.
-//!
-//! Responsibilities
-//! - Manages interactive processes (create, reuse, buffer output with caps).
-//! - Supports completion-only calls that terminate on timeout or cancellation.
-//! - Uses the shared ToolOrchestrator to handle approval, sandbox selection, and
-//!   retry semantics in a single, descriptive flow.
-//! - Spawns the PTY from a sandbox-transformed `ExecRequest`; on sandbox denial,
-//!   retries without sandbox when policy allows (no re‑prompt thanks to caching).
-//! - Uses the shared `is_likely_sandbox_denied` heuristic to keep denial messages
-//!   consistent with other exec paths.
-//!
-//! Flow at a glance (open process)
-//! 1) Build a small request `{ command, cwd }`.
-//! 2) Orchestrator: approval (bypass/cache/prompt) → select sandbox → run.
-//! 3) Prepare the approved sandbox on the execution host, then spawn the PTY.
-//! 4) On sandbox denial, the orchestrator may authorize a retry with different permissions.
-//! 5) Process handle is returned with streaming output + metadata.
-//!
-//! This keeps policy logic and user interaction centralized while the PTY/process
-//! concerns remain isolated here. The implementation is split between:
-//! - `process.rs`: PTY process lifecycle + output buffering.
-//! - `process_state.rs`: shared exit/failure state for local and remote processes.
-//! - `process_manager.rs`: orchestration (approvals, sandboxing, reuse) and request handling.
+//! Interactive processes run on the host or a selected executor after approval.
+//! The process manager owns launch, streaming and reuse. The tool orchestrator
+//! handles approvals and retries for executor-reported denials.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -80,6 +59,21 @@ const MAX_TRACE_ID_BYTES: usize = 256;
 
 fn trace_id(id: &str) -> Option<&str> {
     (!id.is_empty() && id.len() <= MAX_TRACE_ID_BYTES).then_some(id)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ExecServerEnvConfig {
+    pub(crate) policy: codex_exec_server::ExecEnvPolicy,
+    pub(crate) local_policy_env: HashMap<String, String>,
+}
+
+/// Command after shell rewriting, ready for a local or executor launch.
+pub(crate) struct ExecRequest<'a> {
+    pub(crate) command: Vec<String>,
+    pub(crate) cwd: PathUri,
+    pub(crate) env: HashMap<String, String>,
+    pub(crate) exec_server_env_config: Option<&'a ExecServerEnvConfig>,
+    pub(crate) shell_snapshot: Option<&'a codex_exec_server::ShellSnapshotRequest>,
 }
 
 pub(crate) struct UnifiedExecContext {

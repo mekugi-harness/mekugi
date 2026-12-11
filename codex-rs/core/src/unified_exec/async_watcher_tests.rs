@@ -18,7 +18,6 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
 use codex_protocol::protocol::ExecOutputStream;
 use codex_protocol::protocol::ItemCompletedEvent;
-use codex_protocol::sandbox::SandboxType;
 
 use pretty_assertions::assert_eq;
 use tokio::time::Duration;
@@ -49,7 +48,7 @@ async fn streaming_output_harness() -> anyhow::Result<StreamingOutputHarness> {
         #[cfg(windows)]
         tty: false,
     });
-    let mut process = UnifiedExecProcess::from_spawned(spawned, SandboxType::None).await?;
+    let mut process = UnifiedExecProcess::from_spawned(spawned).await?;
     let output_receiver = process.take_output_receiver();
     let process = Arc::new(process);
     let (session, turn, rx_event) = make_session_and_context_with_rx().await;

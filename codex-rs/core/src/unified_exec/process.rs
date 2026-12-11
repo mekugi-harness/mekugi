@@ -457,10 +457,7 @@ impl UnifiedExecProcess {
         Err(UnifiedExecError::sandbox_denied(message, exec_output))
     }
 
-    pub(super) async fn from_spawned(
-        spawned: SpawnedPty,
-        sandbox_type: SandboxType,
-    ) -> Result<Self, UnifiedExecError> {
+    pub(super) async fn from_spawned(spawned: SpawnedPty) -> Result<Self, UnifiedExecError> {
         let SpawnedPty {
             session: process_handle,
             stdout_rx,
@@ -469,7 +466,7 @@ impl UnifiedExecProcess {
         } = spawned;
         let mut managed = Self::new(
             ProcessHandle::Local(Box::new(process_handle)),
-            Some(sandbox_type),
+            Some(SandboxType::None),
             OutputDrainPolicy::BoundedAfterExit,
         );
         managed.output_task = Some(Self::spawn_local_output_task(

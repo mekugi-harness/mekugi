@@ -5527,8 +5527,6 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
 
         isolation: codex_extension_api::SessionIsolation::Inherit,
         tool_policy: Arc::default(),
-        windows_sandbox_proxy_settings_mode:
-            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
         multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
         mcp_refresh: McpRefresh::new(),
         cloud_catalog_preparation: Default::default(),
@@ -5746,7 +5744,6 @@ async fn make_session_with_config_and_rx(
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
-        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
     )
     .await?;
 
@@ -5889,7 +5886,6 @@ async fn make_session_with_history_source_and_agent_control_and_rx(
         /*external_time_provider*/ None,
         Some(config.multi_agent_version_from_features()),
         GitEnrichmentPolicy::Fresh,
-        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
     )
     .await?;
 
@@ -7690,8 +7686,6 @@ where
 
         isolation: codex_extension_api::SessionIsolation::Inherit,
         tool_policy: Arc::default(),
-        windows_sandbox_proxy_settings_mode:
-            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
         multi_agent_version: OnceLock::from(config.multi_agent_version_from_features()),
         mcp_refresh: McpRefresh::new(),
         cloud_catalog_preparation: Default::default(),

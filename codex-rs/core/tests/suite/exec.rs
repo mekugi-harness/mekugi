@@ -1,13 +1,9 @@
 #![cfg(target_os = "macos")]
 
-use codex_core::exec::ExecCapturePolicy;
 use codex_core::exec::ExecParams;
 use codex_core::exec::process_exec_tool_call;
-use codex_core::sandboxing::SandboxPermissions;
-use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::error::Result;
 use codex_protocol::exec_output::ExecToolCallOutput;
-use codex_protocol::models::PermissionProfile;
 use core_test_support::PathExt;
 use std::collections::HashMap;
 use tempfile::TempDir;
@@ -21,23 +17,12 @@ where
 
     let params = ExecParams {
         command: command.into_iter().map(Into::into).collect(),
-        cwd: cwd.clone(),
+        cwd,
         expiration: 1000.into(),
-        capture_policy: ExecCapturePolicy::ShellTool,
         env: HashMap::new(),
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: WindowsSandboxLevel::Disabled,
-        justification: None,
-        arg0: None,
     };
 
-    process_exec_tool_call(
-        params,
-        &PermissionProfile::read_only(),
-        &cwd,
-        /*stdout_stream*/ None,
-    )
-    .await
+    process_exec_tool_call(params, /*stdout_stream*/ None).await
 }
 
 /// Command succeeds with exit code 0 normally

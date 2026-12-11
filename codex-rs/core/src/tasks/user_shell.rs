@@ -9,12 +9,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::error;
 use uuid::Uuid;
 
-use crate::exec::ExecCapturePolicy;
+use crate::exec::ExecParams;
 use crate::exec::StdoutStream;
+use crate::exec::process_exec_tool_call;
 use crate::exec_env::create_env;
 use crate::exec_env::inject_session_env;
-use crate::sandboxing::ExecRequest;
-use crate::sandboxing::execute_env;
 use crate::session::TurnInput;
 use crate::session::turn_context::TurnContext;
 use crate::shell::Shell;
@@ -41,7 +40,6 @@ use codex_thread_store::PersistContext;
 use super::SessionTask;
 use super::SessionTaskResult;
 use crate::session::session::Session;
-use codex_protocol::models::PermissionProfile;
 
 const USER_SHELL_TIMEOUT_MS: u64 = 60 * 60 * 1000; // 1 hour
 
@@ -190,17 +188,12 @@ pub(crate) async fn execute_user_shell_command(
         )
         .await;
 
-    let permission_profile = PermissionProfile::Disabled;
-    // `/shell` is the explicit full-access escape hatch, so it must not inherit a managed proxy.
-    let exec_env = ExecRequest::new(
-        exec_command,
-        cwd.clone(),
-        exec_env_map,
-        timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
-        ExecCapturePolicy::ShellTool,
-        permission_profile,
-        /*arg0*/ None,
-    );
+    let params = ExecParams {
+        command: exec_command,
+        cwd: cwd.clone(),
+        env: exec_env_map,
+        expiration: timeout_ms.unwrap_or(USER_SHELL_TIMEOUT_MS).into(),
+    };
 
     let stdout_stream = Some(StdoutStream {
         sub_id: turn_context.sub_id.clone(),
@@ -215,7 +208,7 @@ pub(crate) async fn execute_user_shell_command(
             .ok()
             .flatten();
 
-    let exec_result = execute_env(exec_env, stdout_stream)
+    let exec_result = process_exec_tool_call(params, stdout_stream)
         .or_cancel(&cancellation_token)
         .await;
 

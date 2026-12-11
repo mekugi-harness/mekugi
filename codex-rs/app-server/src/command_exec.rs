@@ -21,10 +21,8 @@ use codex_app_server_protocol::ServerNotification;
 use codex_core::exec::ExecExpiration;
 use codex_core::exec::ExecExpirationOutcome;
 use codex_core::exec::IO_DRAIN_TIMEOUT_MS;
-use codex_core::sandboxing::PreparedLocalExecRequest;
 use codex_protocol::exec_output::bytes_to_string_smart;
-use codex_protocol::sandbox::SandboxType;
-use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_pty::ProcessHandle;
 use codex_utils_pty::SpawnedProcess;
 use codex_utils_pty::TerminalSize;
@@ -45,7 +43,7 @@ const OUTPUT_CHUNK_SIZE_HINT: usize = 64 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct CommandExecManager {
-    sessions: Arc<Mutex<HashMap<ConnectionProcessId, CommandExecSession>>>,
+    sessions: Arc<Mutex<HashMap<ConnectionProcessId, mpsc::Sender<CommandControlRequest>>>>,
     next_generated_process_id: Arc<AtomicI64>,
 }
 
@@ -64,14 +62,6 @@ struct ConnectionProcessId {
     process_id: InternalProcessId,
 }
 
-#[derive(Clone)]
-enum CommandExecSession {
-    Active {
-        control_tx: mpsc::Sender<CommandControlRequest>,
-    },
-    UnsupportedWindowsSandbox,
-}
-
 enum CommandControl {
     Write { delta: Vec<u8>, close_stdin: bool },
     Resize { size: TerminalSize },
@@ -83,11 +73,15 @@ struct CommandControlRequest {
     response_tx: Option<oneshot::Sender<Result<(), JSONRPCErrorError>>>,
 }
 
-pub(crate) struct StartCommandExecParams {
+pub(crate) struct StartCommandExecParams<'a> {
     pub(crate) outgoing: Arc<OutgoingMessageSender>,
     pub(crate) request_id: ConnectionRequestId,
     pub(crate) process_id: Option<String>,
-    pub(crate) exec_request: PreparedLocalExecRequest,
+    pub(crate) program: &'a str,
+    pub(crate) args: &'a [String],
+    pub(crate) cwd: AbsolutePathBuf,
+    pub(crate) env: HashMap<String, String>,
+    pub(crate) expiration: ExecExpiration,
     pub(crate) tty: bool,
     pub(crate) stream_stdin: bool,
     pub(crate) stream_stdout_stderr: bool,
@@ -124,11 +118,7 @@ enum InternalProcessId {
     Client(String),
 }
 
-trait InternalProcessIdExt {
-    fn error_repr(&self) -> String;
-}
-
-impl InternalProcessIdExt for InternalProcessId {
+impl InternalProcessId {
     fn error_repr(&self) -> String {
         match self {
             Self::Generated(id) => id.to_string(),
@@ -140,13 +130,17 @@ impl InternalProcessIdExt for InternalProcessId {
 impl CommandExecManager {
     pub(crate) async fn start(
         &self,
-        params: StartCommandExecParams,
+        params: StartCommandExecParams<'_>,
     ) -> Result<(), JSONRPCErrorError> {
         let StartCommandExecParams {
             outgoing,
             request_id,
             process_id,
-            exec_request,
+            program,
+            args,
+            cwd,
+            env,
+            expiration,
             tty,
             stream_stdin,
             stream_stdout_stderr,
@@ -172,74 +166,6 @@ impl CommandExecManager {
             process_id: process_id.clone(),
         };
 
-        if exec_request.as_ref().sandbox() == SandboxType::WindowsRestrictedToken {
-            if tty || stream_stdin || stream_stdout_stderr {
-                return Err(invalid_request(
-                    "streaming command/exec is not supported with windows sandbox",
-                ));
-            }
-            if output_bytes_cap != Some(DEFAULT_OUTPUT_BYTES_CAP) {
-                return Err(invalid_request(
-                    "custom outputBytesCap is not supported with windows sandbox",
-                ));
-            }
-            if let InternalProcessId::Client(_) = &process_id {
-                let mut sessions = self.sessions.lock().await;
-                if sessions.contains_key(&process_key) {
-                    return Err(invalid_request(format!(
-                        "duplicate active command/exec process id: {}",
-                        process_key.process_id.error_repr(),
-                    )));
-                }
-                sessions.insert(
-                    process_key.clone(),
-                    CommandExecSession::UnsupportedWindowsSandbox,
-                );
-            }
-            let sessions = Arc::clone(&self.sessions);
-            tokio::spawn(async move {
-                match codex_core::sandboxing::execute_env(
-                    exec_request.into_exec_request(),
-                    /*stdout_stream*/ None,
-                )
-                .await
-                {
-                    Ok(output) => {
-                        outgoing
-                            .send_response(
-                                request_id,
-                                CommandExecResponse {
-                                    exit_code: output.exit_code,
-                                    stdout: output.stdout.text,
-                                    stderr: output.stderr.text,
-                                },
-                            )
-                            .await;
-                    }
-                    Err(err) => {
-                        outgoing
-                            .send_error(request_id, internal_error(format!("exec failed: {err}")))
-                            .await;
-                    }
-                }
-                sessions.lock().await.remove(&process_key);
-            });
-            return Ok(());
-        }
-
-        let command = exec_request
-            .direct_command()
-            .ok_or_else(|| invalid_request("command must not be empty"))?;
-        let program = command.program;
-        // TODO(anp): Keep PathUri through the local command launch boundary.
-        let cwd = command
-            .cwd
-            .to_abs_path()
-            .map_err(|err| invalid_request(format!("invalid command cwd: {err}")))?;
-        let args = command.args;
-        let env = command.env;
-        let arg0 = command.arg0;
-
         let stream_stdin = tty || stream_stdin;
         let stream_stdout_stderr = tty || stream_stdout_stderr;
         let (control_tx, control_rx) = mpsc::channel(32);
@@ -257,31 +183,36 @@ impl CommandExecManager {
                     process_key.process_id.error_repr(),
                 )));
             }
-            sessions.insert(
-                process_key.clone(),
-                CommandExecSession::Active { control_tx },
-            );
+            sessions.insert(process_key.clone(), control_tx);
         }
         let spawned = if tty {
             codex_utils_pty::spawn_pty_process(
                 program,
                 args,
                 cwd.as_path(),
-                env,
-                arg0,
+                &env,
+                /*arg0*/ &None,
                 size.unwrap_or_default(),
                 codex_utils_pty::ChildFds::Inherited(&[]),
             )
             .await
         } else if stream_stdin {
-            codex_utils_pty::spawn_pipe_process(program, args, cwd.as_path(), env, arg0, &[]).await
+            codex_utils_pty::spawn_pipe_process(
+                program,
+                args,
+                cwd.as_path(),
+                &env,
+                /*arg0*/ &None,
+                &[],
+            )
+            .await
         } else {
             codex_utils_pty::spawn_pipe_process_no_stdin(
                 program,
                 args,
                 cwd.as_path(),
-                env,
-                arg0,
+                &env,
+                /*arg0*/ &None,
                 &[],
             )
             .await
@@ -296,13 +227,13 @@ impl CommandExecManager {
         tokio::spawn(async move {
             run_command(RunCommandParams {
                 outgoing,
-                request_id: request_id.clone(),
+                request_id,
                 process_id: notification_process_id,
                 spawned,
                 control_rx,
                 stream_stdin,
                 stream_stdout_stderr,
-                expiration: exec_request.into_exec_request().expiration,
+                expiration,
                 output_bytes_cap,
             })
             .await;
@@ -395,15 +326,13 @@ impl CommandExecManager {
             controls
         };
 
-        for control in controls {
-            if let CommandExecSession::Active { control_tx } = control {
-                let _ = control_tx
-                    .send(CommandControlRequest {
-                        control: CommandControl::Terminate,
-                        response_tx: None,
-                    })
-                    .await;
-            }
+        for control_tx in controls {
+            let _ = control_tx
+                .send(CommandControlRequest {
+                    control: CommandControl::Terminate,
+                    response_tx: None,
+                })
+                .await;
         }
     }
 
@@ -412,7 +341,7 @@ impl CommandExecManager {
         process_id: ConnectionProcessId,
         control: CommandControl,
     ) -> Result<(), JSONRPCErrorError> {
-        let session = {
+        let control_tx = {
             self.sessions
                 .lock()
                 .await
@@ -424,11 +353,6 @@ impl CommandExecManager {
                         process_id.process_id.error_repr(),
                     ))
                 })?
-        };
-        let CommandExecSession::Active { control_tx } = session else {
-            return Err(invalid_request(
-                "command/exec/write, command/exec/terminate, and command/exec/resize are not supported for windows sandbox processes",
-            ));
         };
         let (response_tx, response_rx) = oneshot::channel();
         let request = CommandControlRequest {
@@ -679,15 +603,9 @@ fn command_no_longer_running_error(process_id: &InternalProcessId) -> JSONRPCErr
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use crate::error_code::INVALID_REQUEST_ERROR_CODE;
-    use codex_core::exec::ExecCapturePolicy;
-    use codex_core::exec::ExecParams;
-    use codex_core::sandboxing::SandboxPermissions;
-    use codex_protocol::config_types::WindowsSandboxLevel;
-    use codex_protocol::models::PermissionProfile;
-    use codex_utils_absolute_path::AbsolutePathBuf;
+    #[cfg(not(target_os = "windows"))]
+    use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
     use pretty_assertions::assert_eq;
     #[cfg(not(target_os = "windows"))]
     use tokio::time::Duration;
@@ -701,31 +619,6 @@ mod tests {
     use crate::outgoing_message::OutgoingEnvelope;
     #[cfg(not(target_os = "windows"))]
     use crate::outgoing_message::OutgoingMessage;
-
-    async fn prepared_exec_request(
-        program: &str,
-        args: &[&str],
-        expiration: ExecExpiration,
-    ) -> PreparedLocalExecRequest {
-        let cwd = AbsolutePathBuf::current_dir().expect("current dir");
-        let mut command = Vec::with_capacity(args.len() + 1);
-        command.push(program.to_owned());
-        command.extend(args.iter().copied().map(str::to_owned));
-        let exec_params = ExecParams {
-            command,
-            cwd: cwd.clone(),
-            expiration,
-            capture_policy: ExecCapturePolicy::ShellTool,
-            env: HashMap::new(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
-            justification: None,
-            arg0: None,
-        };
-        codex_core::exec::build_exec_request(exec_params, &PermissionProfile::read_only(), &cwd)
-            .await
-            .expect("prepare local command")
-    }
 
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
@@ -742,12 +635,11 @@ mod tests {
                 outgoing: Arc::new(OutgoingMessageSender::new(tx)),
                 request_id: request_id.clone(),
                 process_id: Some("proc-100".to_string()),
-                exec_request: prepared_exec_request(
-                    "sh",
-                    &["-lc", "sleep 30"],
-                    ExecExpiration::Cancellation(CancellationToken::new()),
-                )
-                .await,
+                program: "sh",
+                args: &["-lc".into(), "sleep 30".into()],
+                cwd: AbsolutePathBuf::current_dir().expect("current dir"),
+                env: HashMap::new(),
+                expiration: ExecExpiration::Cancellation(CancellationToken::new()),
                 tty: false,
                 stream_stdin: false,
                 stream_stdout_stderr: false,
@@ -804,7 +696,7 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[tokio::test]
-    async fn timeout_or_cancellation_reports_cancellation_without_timeout_exit_code() {
+    async fn cancellation_does_not_report_timeout_exit_code() {
         let (tx, mut rx) = mpsc::channel(4);
         let manager = CommandExecManager::default();
         let request_id = ConnectionRequestId {
@@ -819,15 +711,11 @@ mod tests {
                 outgoing: Arc::new(OutgoingMessageSender::new(tx)),
                 request_id: request_id.clone(),
                 process_id: Some("proc-101".to_string()),
-                exec_request: prepared_exec_request(
-                    "sh",
-                    &["-lc", "sleep 30"],
-                    ExecExpiration::TimeoutOrCancellation {
-                        timeout: Duration::from_secs(30),
-                        cancellation,
-                    },
-                )
-                .await,
+                program: "sh",
+                args: &["-lc".into(), "sleep 30".into()],
+                cwd: AbsolutePathBuf::current_dir().expect("current dir"),
+                env: HashMap::new(),
+                expiration: ExecExpiration::Cancellation(cancellation),
                 tty: false,
                 stream_stdin: false,
                 stream_stdout_stderr: false,
@@ -878,7 +766,7 @@ mod tests {
                 connection_id: request_id.connection_id,
                 process_id: process_id.clone(),
             },
-            CommandExecSession::Active { control_tx },
+            control_tx,
         );
 
         tokio::spawn(async move {

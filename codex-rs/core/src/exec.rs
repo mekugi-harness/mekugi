@@ -2,9 +2,7 @@
 use std::os::unix::process::ExitStatusExt;
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
 use std::time::Instant;
@@ -16,26 +14,18 @@ use tokio::io::BufReader;
 use tokio::process::Child;
 use tokio_util::sync::CancellationToken;
 
-use crate::sandboxing::ExecOptions;
-use crate::sandboxing::PreparedLocalExecRequest;
-use crate::sandboxing::SandboxExecRequest;
-use crate::sandboxing::SandboxPermissions;
 use crate::spawn::SpawnChildRequest;
-use crate::spawn::StdioPolicy;
-use crate::spawn::spawn_child_async;
+use crate::spawn::spawn_child;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result;
 use codex_protocol::error::SandboxErr;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::exec_output::StreamOutput;
-use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandOutputDeltaEvent;
 use codex_protocol::protocol::ExecOutputStream;
-use codex_protocol::sandbox::SandboxOverride;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use codex_utils_path_uri::PathUri;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::process_group::kill_child_process_group;
 use codex_utils_pty::process_group::kill_process_group;
@@ -62,7 +52,7 @@ const AGGREGATE_BUFFER_INITIAL_CAPACITY: usize = 8 * 1024; // 8 KiB
 const EXEC_OUTPUT_MAX_BYTES: usize = DEFAULT_OUTPUT_BYTES_CAP;
 
 /// Limit the number of ExecCommandOutputDelta events emitted per exec call.
-/// Aggregation still collects full output; only the live event stream is capped.
+/// Retained output has a separate byte limit.
 pub(crate) const MAX_EXEC_OUTPUT_DELTAS_PER_CALL: usize = 10_000;
 
 // Wait for the stdout/stderr collection tasks but guard against them
@@ -70,7 +60,7 @@ pub(crate) const MAX_EXEC_OUTPUT_DELTAS_PER_CALL: usize = 10_000;
 // terminates so the tasks exit quickly. However, if the child process
 // spawned grandchildren that inherited its stdout/stderr file descriptors
 // those pipes may stay open after we `kill` the direct child on timeout.
-// That would cause the `read_capped` tasks to block on `read()`
+// That would cause the `read_output` tasks to block on `read()`
 // indefinitely, effectively hanging the whole agent.
 pub const IO_DRAIN_TIMEOUT_MS: u64 = 2_000; // 2 s should be plenty for local pipes
 
@@ -79,28 +69,7 @@ pub struct ExecParams {
     pub command: Vec<String>,
     pub cwd: AbsolutePathBuf,
     pub expiration: ExecExpiration,
-    pub capture_policy: ExecCapturePolicy,
     pub env: HashMap<String, String>,
-    pub sandbox_permissions: SandboxPermissions,
-    // TODO(anp): Reconcile these launch settings with TurnEnvironment::sandbox_context
-    // so turn-scoped execution uses the selected environment's backend.
-    pub windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel,
-    pub justification: Option<String>,
-    pub arg0: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ExecCapturePolicy {
-    /// Shell-like execs keep the historical output cap and timeout behavior.
-    #[default]
-    ShellTool,
-    /// Trusted internal helpers can buffer the full child output in memory
-    /// without the shell-oriented output cap or exec-expiration behavior.
-    FullBuffer,
-    /// Internal helpers that need complete output but must honor timeout and cancellation.
-    FullBufferWithExpiration,
-    /// Full-buffer helpers that honor expiration and suppress unredacted sandbox diagnostics.
-    SensitiveFullBuffer,
 }
 
 /// Mechanism to terminate an exec invocation before it finishes naturally.
@@ -109,10 +78,6 @@ pub enum ExecExpiration {
     Timeout(Duration),
     DefaultTimeout,
     Cancellation(CancellationToken),
-    TimeoutOrCancellation {
-        timeout: Duration,
-        cancellation: CancellationToken,
-    },
 }
 
 /// Why an `ExecExpiration` completed.
@@ -146,63 +111,6 @@ impl ExecExpiration {
                 cancel.cancelled().await;
                 ExecExpirationOutcome::Cancelled
             }
-            ExecExpiration::TimeoutOrCancellation {
-                timeout,
-                cancellation,
-            } => {
-                tokio::select! {
-                    biased;
-                    _ = cancellation.cancelled() => ExecExpirationOutcome::Cancelled,
-                    _ = tokio::time::sleep(timeout) => ExecExpirationOutcome::TimedOut,
-                }
-            }
-        }
-    }
-
-    /// If ExecExpiration is a timeout, returns the timeout in milliseconds.
-    #[cfg(target_os = "windows")]
-    pub(crate) fn timeout_ms(&self) -> Option<u64> {
-        match self {
-            ExecExpiration::Timeout(duration) => Some(duration.as_millis() as u64),
-            ExecExpiration::DefaultTimeout => Some(DEFAULT_EXEC_COMMAND_TIMEOUT_MS),
-            ExecExpiration::Cancellation(_) => None,
-            ExecExpiration::TimeoutOrCancellation { timeout, .. } => {
-                Some(timeout.as_millis() as u64)
-            }
-        }
-    }
-
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    pub(crate) fn cancellation_token(&self) -> Option<CancellationToken> {
-        match self {
-            ExecExpiration::Timeout(_) | ExecExpiration::DefaultTimeout => None,
-            ExecExpiration::Cancellation(cancellation)
-            | ExecExpiration::TimeoutOrCancellation { cancellation, .. } => {
-                Some(cancellation.clone())
-            }
-        }
-    }
-
-    pub(crate) fn with_cancellation(self, cancellation: CancellationToken) -> Self {
-        match self {
-            ExecExpiration::Timeout(timeout) => ExecExpiration::TimeoutOrCancellation {
-                timeout,
-                cancellation,
-            },
-            ExecExpiration::DefaultTimeout => ExecExpiration::TimeoutOrCancellation {
-                timeout: Duration::from_millis(DEFAULT_EXEC_COMMAND_TIMEOUT_MS),
-                cancellation,
-            },
-            ExecExpiration::Cancellation(existing) => {
-                ExecExpiration::Cancellation(cancel_when_either(existing, cancellation))
-            }
-            ExecExpiration::TimeoutOrCancellation {
-                timeout,
-                cancellation: existing,
-            } => ExecExpiration::TimeoutOrCancellation {
-                timeout,
-                cancellation: cancel_when_either(existing, cancellation),
-            },
         }
     }
 }
@@ -227,26 +135,6 @@ pub(crate) fn cancel_when_either(
     combined
 }
 
-impl ExecCapturePolicy {
-    fn retained_bytes_cap(self) -> Option<usize> {
-        match self {
-            Self::ShellTool => Some(EXEC_OUTPUT_MAX_BYTES),
-            Self::FullBuffer | Self::FullBufferWithExpiration | Self::SensitiveFullBuffer => None,
-        }
-    }
-
-    fn io_drain_timeout(self) -> Duration {
-        Duration::from_millis(IO_DRAIN_TIMEOUT_MS)
-    }
-
-    fn uses_expiration(self) -> bool {
-        match self {
-            Self::ShellTool | Self::FullBufferWithExpiration | Self::SensitiveFullBuffer => true,
-            Self::FullBuffer => false,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct StdoutStream {
     pub sub_id: String,
@@ -254,108 +142,13 @@ pub struct StdoutStream {
     pub tx_event: Sender<Event>,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Run a user shell command on the host and report bounded output.
 pub async fn process_exec_tool_call(
     params: ExecParams,
-    permission_profile: &PermissionProfile,
-    sandbox_cwd: &AbsolutePathBuf,
     stdout_stream: Option<StdoutStream>,
 ) -> Result<ExecToolCallOutput> {
-    let exec_req = build_exec_request(params, permission_profile, sandbox_cwd).await?;
-
-    // Route through the sandboxing module for a single, unified execution path.
-    crate::sandboxing::execute_env(exec_req.into_exec_request(), stdout_stream).await
-}
-
-/// Transform a portable exec request into the concrete argv/env that should be
-/// spawned.
-#[allow(clippy::too_many_arguments)]
-pub async fn build_exec_request(
-    params: ExecParams,
-    permission_profile: &PermissionProfile,
-    sandbox_cwd: &AbsolutePathBuf,
-) -> Result<PreparedLocalExecRequest> {
-    let ExecParams {
-        command,
-        cwd,
-        env,
-        expiration,
-        capture_policy,
-        windows_sandbox_level: _,
-        arg0,
-        justification: _,
-        sandbox_permissions: _,
-    } = params;
-
-    if command.is_empty() {
-        return Err(CodexErr::Io(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "command args are empty",
-        )));
-    }
-    let sandbox_policy_cwd_uri = PathUri::from_abs_path(sandbox_cwd);
-    let request = SandboxExecRequest {
-        command,
-        cwd: PathUri::from_abs_path(&cwd),
-        env,
-        sandbox_policy_cwd: sandbox_policy_cwd_uri,
-        permission_profile: permission_profile.clone(),
-        arg0,
-        sandbox_override: SandboxOverride::NoOverride,
-    };
-    Ok(PreparedLocalExecRequest::new(
-        crate::sandboxing::ExecRequest::from_sandbox_exec_request(
-            request,
-            ExecOptions {
-                expiration,
-                capture_policy,
-            },
-        ),
-    ))
-}
-
-pub(crate) async fn capture_sandbox_request(
-    request: SandboxExecRequest,
-    options: ExecOptions,
-    stdout_stream: Option<StdoutStream>,
-    after_spawn: Option<Box<dyn FnOnce() + Send>>,
-) -> Result<ExecToolCallOutput> {
-    let SandboxExecRequest {
-        command,
-        cwd,
-        env,
-        arg0,
-        ..
-    } = request;
-    let ExecOptions {
-        expiration,
-        capture_policy,
-    } = options;
-
-    let cwd = cwd
-        .to_abs_path()
-        .map_err(|err| CodexErr::InvalidRequest(format!("invalid exec cwd: {err}")))?;
-
-    let params = ExecParams {
-        command,
-        cwd,
-        expiration,
-        capture_policy,
-        env,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
-        justification: None,
-        arg0,
-    };
-
     let start = Instant::now();
-    let raw_output_result = exec(
-        params,
-        /*native_program*/ None,
-        stdout_stream,
-        after_spawn,
-    )
-    .await;
+    let raw_output_result = exec(params, stdout_stream).await;
     let duration = start.elapsed();
     finalize_exec_result(raw_output_result, duration)
 }
@@ -434,19 +227,8 @@ fn append_capped(dst: &mut Vec<u8>, src: &[u8], max_bytes: usize) {
 fn aggregate_output(
     stdout: &StreamOutput<Vec<u8>>,
     stderr: &StreamOutput<Vec<u8>>,
-    max_bytes: Option<usize>,
 ) -> StreamOutput<Vec<u8>> {
-    let Some(max_bytes) = max_bytes else {
-        let total_len = stdout.text.len().saturating_add(stderr.text.len());
-        let mut aggregated = Vec::with_capacity(total_len);
-        aggregated.extend_from_slice(&stdout.text);
-        aggregated.extend_from_slice(&stderr.text);
-        return StreamOutput {
-            text: aggregated,
-            truncated_after_lines: None,
-        };
-    };
-
+    let max_bytes = EXEC_OUTPUT_MAX_BYTES;
     let total_len = stdout.text.len().saturating_add(stderr.text.len());
     let mut aggregated = Vec::with_capacity(total_len.min(max_bytes));
 
@@ -475,31 +257,15 @@ fn aggregate_output(
     }
 }
 
-/// This is a general-purpose function for executing a command specified by
-/// [ExecParams]. Events are reported via `stdout_stream`, if specified, and
-/// `after_spawn` is invoked once the child process has been spawned, before
-/// output consumption begins.
 async fn exec(
     params: ExecParams,
-    native_program: Option<OsString>,
     stdout_stream: Option<StdoutStream>,
-    after_spawn: Option<Box<dyn FnOnce() + Send>>,
 ) -> Result<RawExecToolCallOutput> {
     let ExecParams {
         command,
         cwd,
         env,
-        // Retain the proxy for the lifetime of the child.
-        arg0,
         expiration,
-        capture_policy,
-
-        // If applicable, these fields should have been honored upstream of
-        // this exec call.
-        windows_sandbox_level: _,
-        // These fields are related to approvals, so can be ignored here.
-        sandbox_permissions: _,
-        justification: _,
     } = params;
 
     let (program, args) = command.split_first().ok_or_else(|| {
@@ -508,28 +274,19 @@ async fn exec(
             "command args are empty",
         ))
     })?;
-    let arg0_ref = arg0.as_deref();
-    let child = spawn_child_async(SpawnChildRequest {
-        program: native_program.map_or_else(|| PathBuf::from(program), PathBuf::from),
-        args: args.into(),
-        arg0: arg0_ref,
+    let child = spawn_child(SpawnChildRequest {
+        program: program.as_ref(),
+        args,
         cwd,
-        stdio_policy: StdioPolicy::RedirectForShellTool,
         env,
-    })
-    .await?;
-    if let Some(after_spawn) = after_spawn {
-        after_spawn();
-    }
-    consume_output(child, expiration, capture_policy, stdout_stream).await
+    })?;
+    consume_output(child, expiration, stdout_stream).await
 }
 
-/// Consumes the output of a child process according to the configured capture
-/// policy.
+/// Drain both pipes, retaining bounded output even when a command is interrupted.
 async fn consume_output(
     mut child: Child,
     expiration: ExecExpiration,
-    capture_policy: ExecCapturePolicy,
     stdout_stream: Option<StdoutStream>,
 ) -> Result<RawExecToolCallOutput> {
     // Both stdout and stderr were configured with `Stdio::piped()`
@@ -547,39 +304,25 @@ async fn consume_output(
         ))
     })?;
 
-    let retained_bytes_cap = capture_policy.retained_bytes_cap();
-    let stdout_handle = tokio::spawn(read_output(
+    let mut stdout_handle = tokio::spawn(read_output(
         BufReader::new(stdout_reader),
         stdout_stream.clone(),
         /*is_stderr*/ false,
-        retained_bytes_cap,
     ));
-    let stderr_handle = tokio::spawn(read_output(
+    let mut stderr_handle = tokio::spawn(read_output(
         BufReader::new(stderr_reader),
-        stdout_stream.clone(),
+        stdout_stream,
         /*is_stderr*/ true,
-        retained_bytes_cap,
     ));
 
-    let expiration_wait = async {
-        if capture_policy.uses_expiration() {
-            Some(expiration.wait_with_outcome().await)
-        } else {
-            std::future::pending::<Option<ExecExpirationOutcome>>().await
-        }
-    };
-    tokio::pin!(expiration_wait);
-    let process_group_id = child.id();
-    let mut expiration_resolved = false;
-    let (mut exit_status, mut timed_out) = tokio::select! {
+    let (exit_status, timed_out) = tokio::select! {
         status_result = child.wait() => {
             let exit_status = status_result?;
             (exit_status, false)
         }
-        outcome = &mut expiration_wait => {
-            expiration_resolved = true;
+        outcome = expiration.wait_with_outcome() => {
             match outcome {
-                Some(ExecExpirationOutcome::TimedOut) => {
+                ExecExpirationOutcome::TimedOut => {
                     kill_child_process_group(&mut child)?;
                     child.start_kill()?;
                     (
@@ -587,7 +330,7 @@ async fn consume_output(
                         true,
                     )
                 }
-                Some(ExecExpirationOutcome::Cancelled) => {
+                ExecExpirationOutcome::Cancelled => {
                     // Let TERM-aware processes run cleanup briefly, then kill any
                     // remaining members of the original process group.
                     let process_group_id = child.id();
@@ -619,7 +362,6 @@ async fn consume_output(
                     }
                     (synthetic_exit_status_for_code(/*code*/ 1), false)
                 }
-                None => unreachable!("expiration wait only resolves while expiration is active"),
             }
         }
         _ = tokio::signal::ctrl_c() => {
@@ -652,82 +394,10 @@ async fn consume_output(
         }
     }
 
-    let mut stdout_handle = stdout_handle;
-    let mut stderr_handle = stderr_handle;
-
-    let (stdout, stderr) = if matches!(
-        capture_policy,
-        ExecCapturePolicy::FullBufferWithExpiration | ExecCapturePolicy::SensitiveFullBuffer
-    ) {
-        let mut stdout_done = false;
-        let mut stderr_done = false;
-        let drain = async {
-            let stdout = (&mut stdout_handle).await;
-            stdout_done = true;
-            let stdout = stdout.map_err(io::Error::other)??;
-            let stderr = (&mut stderr_handle).await;
-            stderr_done = true;
-            let stderr = stderr.map_err(io::Error::other)??;
-            Ok::<_, io::Error>((stdout, stderr))
-        };
-        // The leader can exit while descendants still hold its pipes. Keep the original
-        // expiration active until draining finishes, without polling a completed future again.
-        let drained = tokio::select! {
-            biased;
-            outcome = &mut expiration_wait, if !expiration_resolved => {
-                match outcome {
-                    Some(ExecExpirationOutcome::TimedOut) => {
-                        exit_status = synthetic_exit_status(EXIT_CODE_SIGNAL_BASE + TIMEOUT_CODE);
-                        timed_out = true;
-                    }
-                    Some(ExecExpirationOutcome::Cancelled) => {
-                        exit_status = synthetic_exit_status_for_code(/*code*/ 1);
-                    }
-                    None => unreachable!("full-buffer capture always uses expiration"),
-                }
-                None
-            }
-            result = tokio::time::timeout(capture_policy.io_drain_timeout(), drain) => {
-                Some(result.unwrap_or_else(|_| Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "capture output pipes did not close before the drain deadline",
-                ))))
-            }
-        };
-        match drained {
-            Some(Ok(output)) => output,
-            failure => {
-                let cleanup = process_group_id.map_or(Ok(()), kill_process_group);
-                stdout_handle.abort();
-                stderr_handle.abort();
-                if !stdout_done {
-                    let _ = stdout_handle.await;
-                }
-                if !stderr_done {
-                    let _ = stderr_handle.await;
-                }
-                cleanup?;
-                if let Some(Err(err)) = failure {
-                    return Err(err.into());
-                }
-                (
-                    StreamOutput {
-                        text: Vec::new(),
-                        truncated_after_lines: None,
-                    },
-                    StreamOutput {
-                        text: Vec::new(),
-                        truncated_after_lines: None,
-                    },
-                )
-            }
-        }
-    } else {
-        let stdout = await_output(&mut stdout_handle, capture_policy.io_drain_timeout()).await?;
-        let stderr = await_output(&mut stderr_handle, capture_policy.io_drain_timeout()).await?;
-        (stdout, stderr)
-    };
-    let aggregated_output = aggregate_output(&stdout, &stderr, retained_bytes_cap);
+    let drain_timeout = Duration::from_millis(IO_DRAIN_TIMEOUT_MS);
+    let stdout = await_output(&mut stdout_handle, drain_timeout).await?;
+    let stderr = await_output(&mut stderr_handle, drain_timeout).await?;
+    let aggregated_output = aggregate_output(&stdout, &stderr);
 
     Ok(RawExecToolCallOutput {
         exit_status,
@@ -742,13 +412,8 @@ async fn read_output<R: AsyncRead + Unpin + Send + 'static>(
     mut reader: R,
     stream: Option<StdoutStream>,
     is_stderr: bool,
-    max_bytes: Option<usize>,
 ) -> io::Result<StreamOutput<Vec<u8>>> {
-    let mut buf = Vec::with_capacity(
-        max_bytes.map_or(AGGREGATE_BUFFER_INITIAL_CAPACITY, |max_bytes| {
-            AGGREGATE_BUFFER_INITIAL_CAPACITY.min(max_bytes)
-        }),
-    );
+    let mut buf = Vec::with_capacity(AGGREGATE_BUFFER_INITIAL_CAPACITY);
     let mut tmp = [0u8; READ_CHUNK_SIZE];
     let mut emitted_deltas: usize = 0;
 
@@ -780,11 +445,7 @@ async fn read_output<R: AsyncRead + Unpin + Send + 'static>(
             emitted_deltas += 1;
         }
 
-        if let Some(max_bytes) = max_bytes {
-            append_capped(&mut buf, &tmp[..n], max_bytes);
-        } else {
-            buf.extend_from_slice(&tmp[..n]);
-        }
+        append_capped(&mut buf, &tmp[..n], EXEC_OUTPUT_MAX_BYTES);
         // Continue reading to EOF to avoid back-pressure
     }
 

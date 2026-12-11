@@ -64,7 +64,6 @@ pub(crate) async fn run_codex_thread_interactive(
     isolation: codex_extension_api::SessionIsolation,
     initial_history: Option<InitialHistory>,
     git_enrichment_policy: GitEnrichmentPolicy,
-    windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
 ) -> Result<(Arc<Session>, SessionIo), CodexErr> {
     run_codex_thread_interactive_with_tool_policy(
         config,
@@ -78,7 +77,6 @@ pub(crate) async fn run_codex_thread_interactive(
         isolation,
         initial_history,
         git_enrichment_policy,
-        windows_sandbox_proxy_settings_mode,
         None,
     )
     .await
@@ -97,7 +95,6 @@ async fn run_codex_thread_interactive_with_tool_policy(
     isolation: codex_extension_api::SessionIsolation,
     initial_history: Option<InitialHistory>,
     git_enrichment_policy: GitEnrichmentPolicy,
-    windows_sandbox_proxy_settings_mode: codex_protocol::config_types::WindowsSandboxProxySettingsMode,
     tool_policy: Option<ToolPolicy>,
 ) -> Result<(Arc<Session>, SessionIo), CodexErr> {
     if config.permissions.approval_policy.value() != AskForApproval::Never {
@@ -215,7 +212,6 @@ async fn run_codex_thread_interactive_with_tool_policy(
         external_time_provider: Some(Arc::clone(&parent_session.services.time_provider)),
         inherited_multi_agent_version: Some(MultiAgentVersion::Disabled),
         git_enrichment_policy,
-        windows_sandbox_proxy_settings_mode,
     })
     .or_cancel(&cancel_token)
     .await;
@@ -337,7 +333,6 @@ pub(crate) async fn run_codex_thread_one_shot_with_tool_policy(
         codex_extension_api::SessionIsolation::Inherit,
         initial_history,
         GitEnrichmentPolicy::Fresh,
-        codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile,
         tool_policy,
     ))
     .await?;

@@ -1,6 +1,6 @@
 use codex_utils_absolute_path::AbsolutePathBuf;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Stdio;
 use tokio::process::Child;
 use tokio::process::Command;
@@ -16,29 +16,19 @@ pub const CODEX_SANDBOX_NETWORK_DISABLED_ENV_VAR: &str = "CODEX_SANDBOX_NETWORK_
 /// accommodate sandboxing configuration and other sandboxing mechanisms.
 pub const CODEX_SANDBOX_ENV_VAR: &str = "CODEX_SANDBOX";
 
-#[derive(Debug, Clone, Copy)]
-pub enum StdioPolicy {
-    RedirectForShellTool,
-    Inherit,
-}
-
 /// Process arguments and environment for a direct host launch.
 pub(crate) struct SpawnChildRequest<'a> {
-    pub program: PathBuf,
-    pub args: Vec<String>,
-    pub arg0: Option<&'a str>,
+    pub program: &'a Path,
+    pub args: &'a [String],
     pub cwd: AbsolutePathBuf,
-    pub stdio_policy: StdioPolicy,
     pub env: HashMap<String, String>,
 }
 
-pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io::Result<Child> {
+pub(crate) fn spawn_child(request: SpawnChildRequest<'_>) -> std::io::Result<Child> {
     let SpawnChildRequest {
         program,
         args,
-        arg0,
         cwd,
-        stdio_policy,
         mut env,
     } = request;
 
@@ -48,23 +38,12 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
     trace!(
         ?program,
         ?cwd,
-        ?stdio_policy,
         arg_count = args.len(),
-        has_arg0_override = arg0.is_some(),
         env_count = env.len(),
-        "spawn_child_async"
+        "spawn_child"
     );
 
-    let mut cmd = match stdio_policy {
-        StdioPolicy::RedirectForShellTool => {
-            Command::from(codex_utils_process::background_command(&program))
-        }
-        StdioPolicy::Inherit => Command::new(&program),
-    };
-    #[cfg(unix)]
-    if let Some(arg0) = arg0 {
-        cmd.arg0(arg0);
-    }
+    let mut cmd = Command::from(codex_utils_process::background_command(program));
     cmd.args(args);
     cmd.current_dir(cwd);
     cmd.env_clear();
@@ -76,13 +55,10 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
 
     #[cfg(unix)]
     unsafe {
-        let detach_from_tty = matches!(stdio_policy, StdioPolicy::RedirectForShellTool);
         #[cfg(target_os = "linux")]
         let parent_pid = libc::getpid();
         cmd.pre_exec(move || {
-            if detach_from_tty {
-                codex_utils_pty::process_group::detach_from_tty()?;
-            }
+            codex_utils_pty::process_group::detach_from_tty()?;
 
             // This relies on prctl(2), so it only works on Linux.
             #[cfg(target_os = "linux")]
@@ -98,24 +74,10 @@ pub(crate) async fn spawn_child_async(request: SpawnChildRequest<'_>) -> std::io
         });
     }
 
-    match stdio_policy {
-        StdioPolicy::RedirectForShellTool => {
-            // Do not create a file descriptor for stdin because otherwise some
-            // commands may hang forever waiting for input. For example, ripgrep has
-            // a heuristic where it may try to read from stdin as explained here:
-            // https://github.com/BurntSushi/ripgrep/blob/e2362d4d5185d02fa857bf381e7bd52e66fafc73/crates/core/flags/hiargs.rs#L1101-L1103
-            cmd.stdin(Stdio::null());
-
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        }
-        StdioPolicy::Inherit => {
-            // Inherit stdin, stdout, and stderr from the parent process.
-            cmd.stdin(Stdio::inherit())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit());
-        }
-    }
-
+    // Close stdin so commands such as ripgrep do not wait for input.
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     cmd.kill_on_drop(true).spawn()
 }
 

@@ -3029,14 +3029,6 @@ impl ThreadManagerState {
             starting.retain(|runtime| runtime.strong_count() != 0);
             starting.push(Arc::downgrade(&startup_invalidations));
         }
-        let windows_sandbox_proxy_settings_mode = if matches!(
-            &session_source,
-            SessionSource::Internal(InternalSessionSource::Guardian)
-        ) {
-            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Preserve
-        } else {
-            codex_protocol::config_types::WindowsSandboxProxySettingsMode::Reconcile
-        };
         // A resumed actor and its descendants share an owner, not the harness default's credentials.
         let (runtime_auth, plugins_manager) = if Arc::ptr_eq(&auth_manager, &self.auth_manager) {
             (
@@ -3197,7 +3189,6 @@ impl ThreadManagerState {
             } else {
                 GitEnrichmentPolicy::Fresh
             },
-            windows_sandbox_proxy_settings_mode,
         })
         .await;
         let (session, io) = match spawn_result {

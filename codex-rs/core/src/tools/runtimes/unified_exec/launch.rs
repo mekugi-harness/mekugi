@@ -7,8 +7,8 @@ use crate::tools::events::ToolEventCtx;
 use crate::tools::events::ToolEventFailure;
 use crate::tools::events::ToolEventStage;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
-use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
+use crate::unified_exec::UnifiedExecContext;
 use crate::unified_exec::UnifiedExecProcess;
 use codex_protocol::protocol::ExecCommandSource;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use tracing::Instrument;
 pub(super) async fn with_launch_failure_events(
     result: Result<UnifiedExecProcess, ToolError>,
     req: &PreparedExecCommand,
-    ctx: &ToolCtx,
+    ctx: &UnifiedExecContext,
 ) -> Result<UnifiedExecProcess, ToolError> {
     let Err(ToolError::Rejected(message)) = &result else {
         return result;

@@ -1,10 +1,7 @@
 use super::*;
-use codex_protocol::config_types::WindowsSandboxLevel;
-use codex_protocol::models::PermissionProfile;
 use pretty_assertions::assert_eq;
 use std::collections::HashMap;
 use std::time::Duration;
-use test_case::test_case;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
@@ -16,14 +13,9 @@ async fn read_output_limits_retained_bytes_for_shell_capture() {
         writer.write_all(&bytes).await.expect("write");
     });
 
-    let out = read_output(
-        reader,
-        /*stream*/ None,
-        /*is_stderr*/ false,
-        Some(EXEC_OUTPUT_MAX_BYTES),
-    )
-    .await
-    .expect("read");
+    let out = read_output(reader, /*stream*/ None, /*is_stderr*/ false)
+        .await
+        .expect("read");
     assert_eq!(out.text.len(), EXEC_OUTPUT_MAX_BYTES);
 }
 
@@ -38,7 +30,7 @@ fn aggregate_output_prefers_stderr_on_contention() {
         truncated_after_lines: None,
     };
 
-    let aggregated = aggregate_output(&stdout, &stderr, Some(EXEC_OUTPUT_MAX_BYTES));
+    let aggregated = aggregate_output(&stdout, &stderr);
     let stdout_cap = EXEC_OUTPUT_MAX_BYTES / 3;
     let stderr_cap = EXEC_OUTPUT_MAX_BYTES.saturating_sub(stdout_cap);
 
@@ -59,7 +51,7 @@ fn aggregate_output_fills_remaining_capacity_with_stderr() {
         truncated_after_lines: None,
     };
 
-    let aggregated = aggregate_output(&stdout, &stderr, Some(EXEC_OUTPUT_MAX_BYTES));
+    let aggregated = aggregate_output(&stdout, &stderr);
     let stderr_cap = EXEC_OUTPUT_MAX_BYTES.saturating_sub(stdout_len);
 
     assert_eq!(aggregated.text.len(), EXEC_OUTPUT_MAX_BYTES);
@@ -78,7 +70,7 @@ fn aggregate_output_rebalances_when_stderr_is_small() {
         truncated_after_lines: None,
     };
 
-    let aggregated = aggregate_output(&stdout, &stderr, Some(EXEC_OUTPUT_MAX_BYTES));
+    let aggregated = aggregate_output(&stdout, &stderr);
     let stdout_len = EXEC_OUTPUT_MAX_BYTES.saturating_sub(1);
 
     assert_eq!(aggregated.text.len(), EXEC_OUTPUT_MAX_BYTES);
@@ -97,7 +89,7 @@ fn aggregate_output_keeps_stdout_then_stderr_when_under_cap() {
         truncated_after_lines: None,
     };
 
-    let aggregated = aggregate_output(&stdout, &stderr, Some(EXEC_OUTPUT_MAX_BYTES));
+    let aggregated = aggregate_output(&stdout, &stderr);
     let mut expected = Vec::new();
     expected.extend_from_slice(&stdout.text);
     expected.extend_from_slice(&stderr.text);
@@ -106,105 +98,9 @@ fn aggregate_output_keeps_stdout_then_stderr_when_under_cap() {
     assert_eq!(aggregated.truncated_after_lines, None);
 }
 
-#[tokio::test]
-async fn read_output_retains_all_bytes_for_full_buffer_capture() {
-    let (mut writer, reader) = tokio::io::duplex(1024);
-    let bytes = vec![b'a'; EXEC_OUTPUT_MAX_BYTES.saturating_add(128 * 1024)];
-    let expected_len = bytes.len();
-    // The duplex pipe is smaller than `bytes`, so the writer must run concurrently
-    // with `read_output()` or `write_all()` will block once the buffer fills up.
-    tokio::spawn(async move {
-        writer.write_all(&bytes).await.expect("write");
-    });
-
-    let out = read_output(
-        reader, /*stream*/ None, /*is_stderr*/ false, /*max_bytes*/ None,
-    )
-    .await
-    .expect("read");
-    assert_eq!(out.text.len(), expected_len);
-}
-
-#[test]
-fn aggregate_output_keeps_all_bytes_when_uncapped() {
-    let stdout = StreamOutput {
-        text: vec![b'a'; EXEC_OUTPUT_MAX_BYTES],
-        truncated_after_lines: None,
-    };
-    let stderr = StreamOutput {
-        text: vec![b'b'; EXEC_OUTPUT_MAX_BYTES],
-        truncated_after_lines: None,
-    };
-
-    let aggregated = aggregate_output(&stdout, &stderr, /*max_bytes*/ None);
-
-    assert_eq!(aggregated.text.len(), EXEC_OUTPUT_MAX_BYTES * 2);
-    assert_eq!(
-        aggregated.text[..EXEC_OUTPUT_MAX_BYTES],
-        vec![b'a'; EXEC_OUTPUT_MAX_BYTES]
-    );
-    assert_eq!(
-        aggregated.text[EXEC_OUTPUT_MAX_BYTES..],
-        vec![b'b'; EXEC_OUTPUT_MAX_BYTES]
-    );
-}
-
-#[test]
-fn full_buffer_capture_policy_disables_caps_and_exec_expiration() {
-    assert_eq!(ExecCapturePolicy::FullBuffer.retained_bytes_cap(), None);
-    assert_eq!(
-        ExecCapturePolicy::FullBuffer.io_drain_timeout(),
-        Duration::from_millis(IO_DRAIN_TIMEOUT_MS)
-    );
-    assert!(!ExecCapturePolicy::FullBuffer.uses_expiration());
-}
-
-#[tokio::test]
-async fn exec_full_buffer_capture_ignores_expiration() -> Result<()> {
-    #[cfg(windows)]
-    let command = vec![
-        "powershell.exe".to_string(),
-        "-NonInteractive".to_string(),
-        "-NoLogo".to_string(),
-        "-Command".to_string(),
-        "Start-Sleep -Milliseconds 50; [Console]::Out.Write('hello')".to_string(),
-    ];
-    #[cfg(not(windows))]
-    let command = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        "sleep 0.05; printf hello".to_string(),
-    ];
-
-    let env: HashMap<String, String> = std::env::vars().collect();
-    let output = exec(
-        ExecParams {
-            command,
-            cwd: codex_utils_absolute_path::AbsolutePathBuf::current_dir()?,
-            expiration: 1.into(),
-            capture_policy: ExecCapturePolicy::FullBuffer,
-            env,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
-            justification: None,
-            arg0: None,
-        },
-        /*native_program*/ None,
-        /*stdout_stream*/ None,
-        /*after_spawn*/ None,
-    )
-    .await?;
-
-    assert_eq!(output.stdout.from_utf8_lossy().text.trim(), "hello");
-    assert!(!output.timed_out);
-
-    Ok(())
-}
-
 #[cfg(unix)]
 #[tokio::test]
-async fn exec_full_buffer_capture_keeps_io_drain_timeout_when_descendant_holds_pipe_open()
--> Result<()> {
+async fn exec_bounds_drain_time_when_descendant_holds_pipe_open() -> Result<()> {
     let output = tokio::time::timeout(
         Duration::from_millis(IO_DRAIN_TIMEOUT_MS * 3),
         exec(
@@ -215,21 +111,14 @@ async fn exec_full_buffer_capture_keeps_io_drain_timeout_when_descendant_holds_p
                     "printf hello; sleep 30 &".to_string(),
                 ],
                 cwd: codex_utils_absolute_path::AbsolutePathBuf::current_dir()?,
-                expiration: 1.into(),
-                capture_policy: ExecCapturePolicy::FullBuffer,
+                expiration: ExecExpiration::DefaultTimeout,
                 env: std::env::vars().collect(),
-                sandbox_permissions: SandboxPermissions::UseDefault,
-                windows_sandbox_level: WindowsSandboxLevel::Disabled,
-                justification: None,
-                arg0: None,
             },
-            /*native_program*/ None,
             /*stdout_stream*/ None,
-            /*after_spawn*/ None,
         ),
     )
     .await
-    .expect("full-buffer exec should return once the I/O drain guard fires")?;
+    .expect("exec should return once the I/O drain guard fires")?;
 
     assert!(!output.timed_out);
 
@@ -237,114 +126,8 @@ async fn exec_full_buffer_capture_keeps_io_drain_timeout_when_descendant_holds_p
 }
 
 #[cfg(unix)]
-#[derive(Clone, Copy)]
-enum CaptureDrainFailure {
-    Cancellation,
-    Timeout,
-    DrainTimeout,
-}
-
-#[cfg(unix)]
-#[test_case("stdout", CaptureDrainFailure::Cancellation, ExecCapturePolicy::FullBufferWithExpiration; "cancel_stdout")]
-#[test_case("stderr", CaptureDrainFailure::Cancellation, ExecCapturePolicy::FullBufferWithExpiration; "cancel_stderr")]
-#[test_case("stdout", CaptureDrainFailure::Timeout, ExecCapturePolicy::FullBufferWithExpiration; "timeout_stdout")]
-#[test_case("stderr", CaptureDrainFailure::Timeout, ExecCapturePolicy::FullBufferWithExpiration; "timeout_stderr")]
-#[test_case("stdout", CaptureDrainFailure::DrainTimeout, ExecCapturePolicy::FullBufferWithExpiration; "incomplete_stdout")]
-#[test_case("stderr", CaptureDrainFailure::DrainTimeout, ExecCapturePolicy::FullBufferWithExpiration; "incomplete_stderr")]
-#[test_case("stdout", CaptureDrainFailure::Cancellation, ExecCapturePolicy::SensitiveFullBuffer; "sensitive_cancel")]
-#[test_case("stderr", CaptureDrainFailure::Timeout, ExecCapturePolicy::SensitiveFullBuffer; "sensitive_timeout")]
-#[test_case("stdout", CaptureDrainFailure::DrainTimeout, ExecCapturePolicy::SensitiveFullBuffer; "sensitive_drain_timeout")]
 #[tokio::test]
-async fn full_buffer_expiration_cleans_up_after_leader_exit(
-    pipe: &str,
-    failure: CaptureDrainFailure,
-    capture_policy: ExecCapturePolicy,
-) -> anyhow::Result<()> {
-    let dir = tempfile::tempdir()?;
-    let redirect = match pipe {
-        "stdout" => "2>/dev/null",
-        "stderr" => ">/dev/null",
-        _ => unreachable!("test specifies stdout or stderr"),
-    };
-    let mut command = tokio::process::Command::new("/bin/sh");
-    command
-        .args(["-c", &format!(
-            "printf complete; (while [ ! -f release ]; do sleep 0.01; done; printf survived > late_write) {redirect} &"
-        )])
-        .current_dir(dir.path())
-        .process_group(/*pgroup*/ 0)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let child = command.spawn()?;
-    let process_group_id = child.id().expect("running child");
-    let cancellation = CancellationToken::new();
-    let expiration = match failure {
-        CaptureDrainFailure::Cancellation => ExecExpiration::Cancellation(cancellation.clone()),
-        CaptureDrainFailure::Timeout => ExecExpiration::Timeout(Duration::from_millis(250)),
-        CaptureDrainFailure::DrainTimeout => ExecExpiration::Timeout(Duration::from_secs(30)),
-    };
-    let capture = consume_output(
-        child,
-        expiration,
-        capture_policy,
-        /*stdout_stream*/ None,
-    );
-    let after_leader_exit = async {
-        timeout(Duration::from_secs(5), async {
-            while unsafe {
-                libc::kill(process_group_id as libc::pid_t, /*sig*/ 0)
-            } == 0
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("capture should reap the direct child before cancellation");
-        if matches!(failure, CaptureDrainFailure::Cancellation) {
-            cancellation.cancel();
-        }
-    };
-    let (result, ()) = timeout(Duration::from_secs(6), async {
-        tokio::join!(capture, after_leader_exit)
-    })
-    .await?;
-    std::fs::write(dir.path().join("release"), "")?;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let survived = dir.path().join("late_write").exists();
-    codex_utils_pty::process_group::kill_process_group(process_group_id)?;
-    assert!(
-        !survived,
-        "pipe-holding descendant survived capture failure"
-    );
-    match failure {
-        CaptureDrainFailure::Cancellation | CaptureDrainFailure::Timeout => {
-            let output = result?;
-            assert_eq!(
-                (
-                    output.timed_out,
-                    output.exit_status.success(),
-                    output.stdout.text,
-                    output.stderr.text
-                ),
-                (
-                    matches!(failure, CaptureDrainFailure::Timeout),
-                    false,
-                    Vec::new(),
-                    Vec::new()
-                ),
-            );
-        }
-        CaptureDrainFailure::DrainTimeout => {
-            assert!(result.is_err(), "incomplete capture must fail");
-        }
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn full_buffer_expiration_preserves_successful_background_startup() -> anyhow::Result<()> {
+async fn shell_capture_preserves_successful_background_startup() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut command = tokio::process::Command::new("/bin/sh");
     command
@@ -360,7 +143,6 @@ async fn full_buffer_expiration_preserves_successful_background_startup() -> any
     let output = consume_output(
         command.spawn()?,
         ExecExpiration::Timeout(Duration::from_secs(5)),
-        ExecCapturePolicy::FullBufferWithExpiration,
         /*stdout_stream*/ None,
     )
     .await?;
@@ -375,52 +157,27 @@ async fn full_buffer_expiration_preserves_successful_background_startup() -> any
     Ok(())
 }
 
-#[test_case(ExecCapturePolicy::FullBuffer, 1; "without_expiration")]
-#[test_case(ExecCapturePolicy::FullBufferWithExpiration, 30_000; "with_expiration")]
+#[cfg(unix)]
 #[tokio::test]
-async fn process_exec_tool_call_preserves_full_buffer_capture_policy(
-    capture_policy: ExecCapturePolicy,
-    timeout_ms: u64,
-) -> Result<()> {
-    let byte_count = EXEC_OUTPUT_MAX_BYTES.saturating_add(128 * 1024);
-    #[cfg(windows)]
-    let command = vec![
-        "powershell.exe".to_string(),
-        "-NonInteractive".to_string(),
-        "-NoLogo".to_string(),
-        "-Command".to_string(),
-        format!("Start-Sleep -Milliseconds 50; [Console]::Out.Write('a' * {byte_count})"),
-    ];
-    #[cfg(not(windows))]
-    let command = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        format!("sleep 0.05; head -c {byte_count} /dev/zero | tr '\\0' 'a'"),
-    ];
-
-    let cwd = codex_utils_absolute_path::AbsolutePathBuf::current_dir()?;
-    let permission_profile = PermissionProfile::Disabled;
-    let output = process_exec_tool_call(
-        ExecParams {
-            command,
-            cwd: cwd.clone(),
-            expiration: timeout_ms.into(),
-            capture_policy,
-            env: std::env::vars().collect(),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            windows_sandbox_level: WindowsSandboxLevel::Disabled,
-            justification: None,
-            arg0: None,
-        },
-        &permission_profile,
-        &cwd,
-        /*stdout_stream*/ None,
-    )
-    .await?;
-
-    assert!(!output.timed_out);
-    assert_eq!(output.stdout.text.len(), byte_count);
-
+async fn shell_capture_drains_output_beyond_the_retained_limit() -> Result<()> {
+    let params = ExecParams {
+        command: vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            format!(
+                "head -c {} /dev/zero && printf done >&2",
+                EXEC_OUTPUT_MAX_BYTES + 128 * 1024
+            ),
+        ],
+        cwd: AbsolutePathBuf::current_dir()?,
+        expiration: ExecExpiration::DefaultTimeout,
+        env: std::env::vars().collect(),
+    };
+    let output = process_exec_tool_call(params, /*stdout_stream*/ None).await?;
+    assert_eq!(output.exit_code, 0);
+    assert_eq!(output.stdout.text.len(), EXEC_OUTPUT_MAX_BYTES);
+    assert_eq!(output.stderr.text, "done");
+    assert_eq!(output.aggregated_output.text.len(), EXEC_OUTPUT_MAX_BYTES);
     Ok(())
 }
 
@@ -446,19 +203,10 @@ async fn kill_child_process_group_kills_grandchildren_on_timeout() -> Result<()>
         command,
         cwd,
         expiration: 500.into(),
-        capture_policy: ExecCapturePolicy::ShellTool,
         env,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
-        justification: None,
-        arg0: None,
     };
 
-    let output = exec(
-        params, /*native_program*/ None, /*stdout_stream*/ None,
-        /*after_spawn*/ None,
-    )
-    .await?;
+    let output = exec(params, /*stdout_stream*/ None).await?;
     assert!(output.timed_out);
 
     let stdout = output.stdout.from_utf8_lossy().text;
@@ -495,14 +243,9 @@ async fn process_exec_tool_call_respects_cancellation_token() -> Result<()> {
     let cancel_tx = cancel_token.clone();
     let params = ExecParams {
         command,
-        cwd: cwd.clone(),
+        cwd,
         expiration: ExecExpiration::Cancellation(cancel_token),
-        capture_policy: ExecCapturePolicy::ShellTool,
         env,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
-        justification: None,
-        arg0: None,
     };
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(1_000)).await;
@@ -510,12 +253,7 @@ async fn process_exec_tool_call_respects_cancellation_token() -> Result<()> {
     });
     let result = timeout(
         Duration::from_secs(5),
-        process_exec_tool_call(
-            params,
-            &PermissionProfile::Disabled,
-            &cwd,
-            /*stdout_stream*/ None,
-        ),
+        process_exec_tool_call(params, /*stdout_stream*/ None),
     )
     .await
     .expect("cancellation should stop the process promptly");
@@ -583,25 +321,12 @@ while :; do sleep 1; done"#
     };
     let params = ExecParams {
         command,
-        cwd: cwd.clone(),
-        expiration: ExecExpiration::DefaultTimeout.with_cancellation(cancel_token),
-        capture_policy: ExecCapturePolicy::ShellTool,
+        cwd,
+        expiration: ExecExpiration::Cancellation(cancel_token),
         env,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        windows_sandbox_level: codex_protocol::config_types::WindowsSandboxLevel::Disabled,
-        justification: None,
-        arg0: None,
     };
 
-    let execution = async {
-        process_exec_tool_call(
-            params,
-            &PermissionProfile::Disabled,
-            &cwd,
-            /*stdout_stream*/ None,
-        )
-        .await
-    };
+    let execution = process_exec_tool_call(params, /*stdout_stream*/ None);
     tokio::pin!(execution);
     let result = timeout(Duration::from_secs(5), async {
         tokio::select! {

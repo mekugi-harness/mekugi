@@ -3,8 +3,8 @@
 use super::*;
 use std::sync::Arc;
 
-#[tokio::test]
-async fn spawn_trace_omits_sensitive_inputs() -> std::io::Result<()> {
+#[test]
+fn spawn_trace_omits_sensitive_inputs() -> std::io::Result<()> {
     let dir = tempfile::tempdir()?;
     let capture = tempfile::NamedTempFile::new()?;
     let subscriber = tracing_subscriber::fmt()
@@ -13,15 +13,12 @@ async fn spawn_trace_omits_sensitive_inputs() -> std::io::Result<()> {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let result = spawn_child_async(SpawnChildRequest {
-        program: dir.path().join("missing-test-program"),
-        args: vec!["canary-argument".into()],
-        arg0: Some("canary-arg0"),
+    let result = spawn_child(SpawnChildRequest {
+        program: &dir.path().join("missing-test-program"),
+        args: &["canary-argument".into()],
         cwd: AbsolutePathBuf::from_absolute_path(dir.path())?,
-        stdio_policy: StdioPolicy::RedirectForShellTool,
         env: HashMap::from([("SETTING".into(), "canary-env-value".into())]),
-    })
-    .await;
+    });
     assert!(result.is_err());
 
     let logs = std::fs::read_to_string(capture.path())?;
