@@ -140,9 +140,9 @@ git diff rust-v0.173.0 HEAD
 - Native [feature policy](codex-rs/features/src/lib.rs) fixes JavaScript code
   mode as the only model tool interface, with native V2 agents, token budgeting,
   step model switching, and reasoning-effort overrides. Stock direct tool mode
-  and the v1 collaboration tools are absent. Goals, Apps, agent message
-  boards, Guardian V3, and the stock
-  sleep tool are disabled; `Feature::SendMessageToUserAsync` stays disabled.
+  and the v1 collaboration tools are absent, as is the stock sleep tool.
+  Goals, Apps, agent message boards, Guardian V3, and
+  `Feature::SendMessageToUserAsync` stay disabled.
   Bundled GPT models use commentary for updates, while non-GPT and fallback
   models advertise `send_message_to_user_async` through catalog capabilities
   for unrestricted root threads without commentary prompt instructions;

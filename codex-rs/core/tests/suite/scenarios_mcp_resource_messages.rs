@@ -26,12 +26,9 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use test_case::test_case;
 
-#[test_case(ToolMode::Direct; "direct")]
-#[test_case(ToolMode::CodeModeOnly; "code_mode")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
+async fn mcp_resource_messages() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let server = responses::start_mock_server().await;
@@ -93,7 +90,7 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
                 .expect("configure resources server");
         })
         .with_model_info_override("gpt-6-astra", move |model| {
-            model.tool_mode = Some(tool_mode);
+            model.tool_mode = Some(ToolMode::CodeModeOnly);
             model.use_responses_lite = false;
             let model_messages = model.model_messages.as_mut().expect("model messages");
             model_messages
@@ -111,18 +108,12 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
     test.codex = test.thread_manager.start_thread(options).await?.thread;
     let resource_calls = |id: &str, calls: &[(&str, &str)]| {
         let mut events = vec![responses::ev_response_created(id)];
-        if tool_mode == ToolMode::CodeModeOnly {
-            let script = calls
-                .iter()
-                .map(|(name, args)| format!("text(await tools.{name}({args}));"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            events.push(responses::ev_custom_tool_call(id, "exec", &script));
-        } else {
-            events.extend(calls.iter().map(|(name, args)| {
-                responses::ev_function_call(&format!("{id}-{name}"), name, args)
-            }));
-        }
+        let script = calls
+            .iter()
+            .map(|(name, args)| format!("text(await tools.{name}({args}));"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        events.push(responses::ev_custom_tool_call(id, "exec", &script));
         events.push(responses::ev_completed(id));
         responses::sse(events)
     };
@@ -154,44 +145,11 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
         .await?;
     let requests = mock.requests();
     assert_eq!(requests.len(), 4);
-    if tool_mode == ToolMode::Direct {
-        for (tool, key) in [
-            ("list_mcp_resources", "resources"),
-            ("list_mcp_resource_templates", "resourceTemplates"),
-        ] {
-            let output = requests[1]
-                .function_call_output_text(&format!("broad-{tool}"))
-                .expect("aggregate result");
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&output)?,
-                json!({key: [], "deferredServers": ["resources"]})
-            );
-        }
-    }
-    let body = requests[0].body_json();
     for (name, message) in &messages {
-        if tool_mode == ToolMode::CodeModeOnly {
-            assert!(
-                requests[0]
-                    .body_contains_text(message["description"].as_str().expect("description"))
-            );
-            assert!(requests[0].body_contains_text(&format!("Catalog server for {name}.")));
-        } else {
-            let tool = body["tools"]
-                .as_array()
-                .expect("tools")
-                .iter()
-                .find(|tool| tool["name"] == *name)
-                .expect("resource tool");
-            assert_eq!(
-                tool,
-                &json!({
-                    "type": "function", "name": name, "description": message["description"],
-                    "parameters": serde_json::from_str::<serde_json::Value>(message["parameters"].as_str().expect("parameters"))?,
-                    "strict": false,
-                })
-            );
-        }
+        assert!(
+            requests[0].body_contains_text(message["description"].as_str().expect("description"))
+        );
+        assert!(requests[0].body_contains_text(&format!("Catalog server for {name}.")));
     }
     assert!(requests[3].body_contains_text("Example Note"));
     assert!(requests[3].body_contains_text("memo://codex/{slug}"));
@@ -199,16 +157,14 @@ async fn mcp_resource_messages(tool_mode: ToolMode) -> Result<()> {
         requests[3]
             .body_contains_text("This is a sample MCP resource served by the rmcp test server.")
     );
-    if tool_mode == ToolMode::CodeModeOnly {
-        insta::assert_snapshot!(
-            "mcp_resource_messages",
-            context_snapshot::format_request_history_snapshot(
-                "Broad discovery names the dormant server. Calling it by name returns its resources and templates through Code Mode.",
-                &requests,
-                &ContextSnapshotOptions::default().include_request_settings(),
-            )
-        );
-    }
+    insta::assert_snapshot!(
+        "mcp_resource_messages",
+        context_snapshot::format_request_history_snapshot(
+            "Broad discovery names the dormant server. Calling it by name returns its resources and templates through Code Mode.",
+            &requests,
+            &ContextSnapshotOptions::default().include_request_settings(),
+        )
+    );
     Ok(())
 }
 

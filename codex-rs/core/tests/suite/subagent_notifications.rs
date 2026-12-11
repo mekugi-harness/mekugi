@@ -93,7 +93,7 @@ use wiremock::MockServer;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
 
-use super::direct_tool_metadata::tool_call_metadata;
+use super::tool_call_metadata;
 
 #[path = "spawn_settings_tests.rs"]
 mod spawn_settings_tests;

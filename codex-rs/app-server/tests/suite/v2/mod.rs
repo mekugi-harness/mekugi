@@ -4,13 +4,10 @@ mod account_system_proxy;
 
 mod account_gcp;
 mod account_thread_usage;
-mod analytics;
 mod application_network;
 #[path = "attached_thread_tests.rs"]
 mod attached_thread;
 mod attestation;
-#[path = "auth_storage_originator_tests.rs"]
-mod auth_storage_originator;
 mod auto_env;
 mod client_metadata;
 mod compaction;
@@ -27,8 +24,6 @@ mod config_requirements_login;
 mod config_rpc;
 #[path = "config_server_tests.rs"]
 mod config_server;
-#[path = "critical_path_analytics_tests.rs"]
-mod critical_path_analytics;
 #[cfg(unix)]
 mod curated_mcp_sync;
 mod current_time;
@@ -66,7 +61,6 @@ mod marketplace_remove;
 mod marketplace_upgrade;
 mod mcp_connection_sharing;
 mod mcp_event_stream;
-mod mcp_protocol_default;
 mod mcp_resource;
 mod mcp_resource_origin;
 mod mcp_server_elicitation;
@@ -74,6 +68,7 @@ mod mcp_server_status;
 mod mcp_tool;
 mod memory_read;
 mod memory_reset;
+mod message_token_counts;
 mod misalignment_policy;
 mod model_auto_review;
 mod model_list;
@@ -121,7 +116,6 @@ mod server_diagnostics;
 #[cfg(not(target_os = "windows"))]
 mod session_end;
 mod skills_list;
-mod sleep;
 mod sqlite_recovery;
 mod thread_archive;
 mod thread_attachments;

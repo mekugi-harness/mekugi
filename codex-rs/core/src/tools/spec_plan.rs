@@ -19,7 +19,6 @@ use crate::tools::handlers::RequestPermissionsHandler;
 use crate::tools::handlers::RequestPluginInstallHandler;
 use crate::tools::handlers::RequestUserInputAsyncHandler;
 use crate::tools::handlers::SendMessageToUserAsyncHandler;
-use crate::tools::handlers::SleepHandler;
 use crate::tools::handlers::TestSyncHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
@@ -48,7 +47,6 @@ use crate::tools::router::ToolRouter;
 use crate::tools::tool_namespaces_info::collect_tool_namespaces_info;
 use codex_extension_api::ExtensionData;
 use codex_features::Feature;
-use codex_features::SleepToolMode;
 use codex_login::AuthManager;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::DEFAULT_FUNCTION_NAMESPACE;
@@ -1252,25 +1250,6 @@ fn add_core_utility_tools(context: &CoreToolPlanContext<'_>, registry: &mut Tool
     if current_time_reminder_enabled || model_has_clock {
         registry.add(CurrentTimeHandler);
     }
-    if features.enabled(Feature::SleepTool)
-        && match turn_context.config.sleep_tool_mode {
-            SleepToolMode::AlwaysOn => true,
-            SleepToolMode::ModelDriven => {
-                if current_time_reminder_enabled {
-                    turn_context
-                        .config
-                        .current_time_reminder
-                        .as_ref()
-                        .is_some_and(|config| config.sleep_tool)
-                } else {
-                    model_has_clock
-                }
-            }
-        }
-    {
-        registry.add(SleepHandler);
-    }
-
     if tool_suggest_enabled(turn_context)
         && let Some(candidates) = context
             .tool_suggest_candidates

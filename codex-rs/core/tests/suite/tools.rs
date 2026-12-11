@@ -51,7 +51,7 @@ use serde_json::json;
 use test_case::test_case;
 use wiremock::ResponseTemplate;
 
-use super::direct_tool_metadata::tool_call_metadata;
+use super::tool_call_metadata;
 
 fn tool_names(body: &Value) -> Vec<String> {
     body.get("tools")

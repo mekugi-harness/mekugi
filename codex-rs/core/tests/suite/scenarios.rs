@@ -1,8 +1,5 @@
 //! Multi-turn Astra scenarios snapshot the model-visible request history of shipped features.
 
-#[path = "scenarios_bundled_app_hooks.rs"]
-mod bundled_app_hooks;
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn executor_discovery_v2_refreshes_inventory_and_reuses_it_across_turns() -> anyhow::Result<()>
 {
@@ -172,9 +169,6 @@ mod catalog_settings;
 #[path = "scenarios_catalog_approval_instructions_tests.rs"]
 mod catalog_approval_instructions;
 
-#[path = "scenarios_catalog_apps_instructions_tests.rs"]
-mod catalog_apps_instructions;
-
 #[path = "scenarios_managed_human_approval_tests.rs"]
 mod managed_human_approval;
 
@@ -223,9 +217,6 @@ mod guardian_extra_policy;
 #[path = "scenarios_guardian_reconsideration.rs"]
 mod guardian_reconsideration;
 
-#[path = "scenarios_guardian_orchestrator_connector.rs"]
-mod guardian_orchestrator_connector;
-
 #[path = "scenarios_guardian_conversation_history_tests.rs"]
 mod guardian_conversation_history;
 
@@ -256,10 +247,6 @@ mod preparation;
 
 #[path = "scenarios_content_filter.rs"]
 mod content_filter;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[path = "scenarios_credential_masking.rs"]
-mod credential_masking;
 
 #[path = "scenarios_provider_capabilities.rs"]
 mod provider_capabilities;
@@ -1031,10 +1018,9 @@ async fn code_mode_mcp_schema_limits_preserve_explicit_overrides() -> Result<()>
     Ok(())
 }
 
-#[test_case::test_case(ToolMode::Direct; "direct")]
-#[test_case::test_case(ToolMode::CodeModeOnly; "code_mode")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_tool_discovery_in_same_turn(tool_mode: ToolMode) -> Result<()> {
+async fn mcp_tool_discovery_in_same_turn() -> Result<()> {
+    let tool_mode = ToolMode::CodeModeOnly;
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(Ok(()), "requires a Windows test_stdio_server binary");
     let requests = super::rmcp_client::mcp_tool_discovery_scenario(
@@ -3751,27 +3737,6 @@ async fn guardian_checkpoint_migration_request_history() -> Result<()> {
             .into_owned();
     }
     insta::assert_snapshot!("guardian_checkpoint_migration", snapshot);
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn app_tool_exposure_request_history() -> Result<()> {
-    let requests = super::app_tool_exposure::connector_exposure_requests(
-        super::app_tool_exposure::ExposureCase::non_deferred(
-            codex_protocol::openai_models::ToolMode::CodeModeOnly,
-        ),
-    )
-    .await?;
-    insta::assert_snapshot!(
-        "app_tool_exposure_CodeModeOnly",
-        context_snapshot::format_request_history_snapshot(
-            "A non-deferred connector is called through code mode while another connector stays deferred.",
-            &requests,
-            &ContextSnapshotOptions::default()
-                .rewrite_known_segments()
-                .include_request_settings(),
-        )
-    );
     Ok(())
 }
 

@@ -448,7 +448,6 @@ async fn cold_root_resume_restores_agent_identity_and_role_on_followup() -> Resu
     let resumed_model_provider_base_url = format!("{}/v1", server.uri());
     let mut resume_builder = test_codex().with_config(move |config| {
         configure_multi_agent_v2_with_role(config, &resumed_model_provider_base_url);
-        config.analytics_enabled = Some(true);
     });
     let resumed = resume_builder.restart(&server, &initial).await?;
     resumed

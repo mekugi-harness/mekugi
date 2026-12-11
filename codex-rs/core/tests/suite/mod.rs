@@ -36,7 +36,6 @@ mod agent_execution;
 mod agent_message_wake;
 mod agent_websocket;
 mod agents_md;
-mod app_tool_exposure;
 #[cfg(not(target_os = "windows"))]
 mod approvals;
 mod audio_duration_store;
@@ -48,11 +47,9 @@ mod catalog_permission_messages;
 mod cli_stream;
 mod client;
 mod client_websockets;
-mod cloud_config;
 mod code_mode;
 mod code_mode_elicitation;
 mod code_mode_model_messages;
-mod codex_apps_protocol;
 mod codex_delegate;
 mod context_annotations;
 mod current_time_reminder;
@@ -60,7 +57,6 @@ mod cyber_access_program;
 mod cyber_exec_policy;
 mod daybreak_access;
 mod deprecation_notice;
-mod direct_tool_metadata;
 mod dynamic_tool_cancellation;
 mod exec;
 mod exec_policy;
@@ -78,10 +74,8 @@ mod guardian_cached_score;
 mod guardian_checkpoint_migration;
 // Uses the same command-approval harness as guardian_review below.
 mod builtin_model_catalog;
-mod canonical_plugin_connectors;
 mod critical_path_runtime;
 mod gateway_auth;
-mod guardian_connector_trust;
 #[cfg(not(target_os = "windows"))]
 mod guardian_context_budget;
 #[path = "guardian_cyber_access_program_tests.rs"]
@@ -142,9 +136,6 @@ mod models_etag_responses;
 mod multi_agent_mode;
 mod multi_agent_resume;
 mod multi_agent_tool_descriptions;
-#[cfg(unix)]
-mod multi_exec_server_sandbox;
-mod openai_file_mcp;
 mod output_token_replay;
 mod override_updates;
 mod pending_input;
@@ -240,3 +231,11 @@ mod worktree_trust;
 mod executor_discovery_v2;
 #[path = "guardian_sender_messages_tests.rs"]
 mod guardian_sender_messages;
+
+fn tool_call_metadata(mut item: serde_json::Value) -> serde_json::Value {
+    let mut metadata = item["internal_chat_message_metadata_passthrough"].take();
+    let fields = metadata.as_object_mut().expect("output metadata");
+    fields.remove("turn_id");
+    fields.remove("create_time");
+    metadata
+}

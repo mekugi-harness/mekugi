@@ -16,7 +16,6 @@ use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
 use crate::tools::policy_transforms::merge_permission_profiles;
 use crate::tools::runtimes::RuntimePathPrepends;
 use crate::tools::runtimes::maybe_wrap_shell_lc_with_snapshot;
-use crate::tools::runtimes::prepare_powershell_command_for_windows_sandbox;
 use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
@@ -25,13 +24,11 @@ use crate::tools::sandboxing::Sandboxable;
 use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
-use crate::tools::sandboxing::executor_windows_sandbox_selection;
 use crate::unified_exec::TerminalPermissions;
 use crate::unified_exec::TerminalSandboxSource;
 use crate::unified_exec::UnifiedExecProcess;
 use crate::unified_exec::UnifiedExecProcessManager;
 use codex_features::Feature;
-use codex_file_system::WindowsSandboxSelection;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_shell_command::powershell::prefix_powershell_script_with_utf8;
 use codex_utils_path_uri::PathUri;
@@ -355,31 +352,8 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
                 *script = format!("{exports}\n{script}");
             }
         }
-        // The executor selection is Disabled for non-Windows target paths, so this
-        // preparation is a no-op for PowerShell on other platforms.
-        let windows_sandbox = executor_windows_sandbox_selection(
-            codex_protocol::sandbox::SandboxType::None,
-            codex_protocol::config_types::WindowsSandboxLevel::Disabled,
-            attempt.sandbox_cwd,
-        );
-        let mut command = prepare_powershell_command_for_windows_sandbox(
-            &command,
-            Some(&requested_shell.shell_type),
-            attempt.sandbox_requested,
-            windows_sandbox,
-            environment_is_remote,
-        );
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut command = if matches!(requested_shell.shell_type, ShellType::PowerShell) {
-            if attempt.sandbox_requested
-                && windows_sandbox == WindowsSandboxSelection::Mxc
-                && let [_, .., flag, script] = command.as_mut_slice()
-                && flag.eq_ignore_ascii_case("-Command")
-            {
-                // Temporary workaround for https://github.com/PowerShell/PowerShell/issues/27899.
-                // Remove the prefix once supported PowerShell versions initialize $PWD under a denied ancestor.
-                script.insert_str(0, include_str!("../../../assets/tools/mxc_pwsh_cwd.ps1"));
-            }
             prefix_powershell_script_with_utf8(&command)
         } else {
             command

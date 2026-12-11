@@ -15,8 +15,8 @@ use std::time::Instant;
 #[test_case::test_case(false, false, true; "drop_before_poll")]
 #[test_case::test_case(false, true, true; "cancelled_decision_returns")]
 #[test_case::test_case(true, false, true; "uncorrelated_network")]
-#[test_case::test_case(false, false, false; "runtime_metrics_does_not_start_review_timing")]
-#[test_case::test_case(true, false, false; "runtime_metrics_does_not_invalidate_review_timing")]
+#[test_case::test_case(false, false, false; "capture_disabled_does_not_start_review_timing")]
+#[test_case::test_case(true, false, false; "capture_disabled_does_not_invalidate_review_timing")]
 #[tokio::test]
 async fn decision_binds_before_scheduling_and_does_not_follow_reused_ids(
     network: bool,
@@ -24,10 +24,6 @@ async fn decision_binds_before_scheduling_and_does_not_follow_reused_ids(
     critical_path_timing: bool,
 ) {
     let (session, mut turn) = crate::session::tests::make_session_and_context().await;
-    Arc::make_mut(&mut turn.config)
-        .features
-        .enable(codex_features::Feature::RuntimeMetrics)
-        .unwrap();
     Arc::make_mut(&mut turn.config)
         .features
         .set_enabled(

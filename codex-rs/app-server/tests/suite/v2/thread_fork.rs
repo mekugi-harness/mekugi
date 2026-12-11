@@ -1,15 +1,12 @@
 use anyhow::Result;
-use app_test_support::ChatGptAuthFixture;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::create_fake_paginated_rollout;
 use app_test_support::create_fake_rollout;
 use app_test_support::create_fake_rollout_with_token_usage;
 use app_test_support::create_mock_responses_server_repeating_assistant;
-use app_test_support::create_mock_responses_server_sequence_unchecked;
 use app_test_support::rollout_path;
 use app_test_support::to_response;
-use app_test_support::write_chatgpt_auth;
 use app_test_support::write_models_cache;
 use codex_app_server_protocol::ActivePermissionProfile;
 use codex_app_server_protocol::ApprovalsReviewer;
@@ -64,12 +61,10 @@ use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::UserInput;
-use codex_config::types::AuthCredentialsStoreMode;
 use codex_core::config::ConfigBuilder;
 use codex_core::test_support::all_model_presets;
 use codex_core::test_support::construct_model_info_offline;
 use codex_features::Feature;
-use codex_login::REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR;
 use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem as CoreTurnItem;
 use codex_protocol::items::UserMessageItem;
@@ -89,7 +84,6 @@ use codex_rollout::RolloutRecorder;
 use codex_rollout::append_rollout_item_to_path;
 use codex_rollout::append_thread_name;
 use codex_rollout::read_session_meta_line;
-use codex_state::StateRuntime;
 use codex_utils_absolute_path::test_support::PathExt;
 use core_test_support::responses;
 use pretty_assertions::assert_eq;
@@ -103,11 +97,6 @@ use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
-
-use super::analytics::assert_basic_thread_initialized_event;
-use super::analytics::mount_analytics_capture;
-use super::analytics::thread_initialized_event;
-use super::analytics::wait_for_analytics_payload;
 
 #[cfg(windows)]
 const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
@@ -971,251 +960,6 @@ async fn assert_thread_fork_at_named_boundary_keeps_only_terminal_prefix(
 }
 
 #[tokio::test]
-async fn thread_fork_defers_inherited_active_goal_until_next_turn() -> Result<()> {
-    let server = create_mock_responses_server_sequence_unchecked(vec![
-        responses::sse(vec![
-            responses::ev_response_created("first-source-turn"),
-            responses::ev_completed("first-source-turn"),
-        ]),
-        responses::sse(vec![
-            responses::ev_response_created("second-source-turn"),
-            responses::ev_completed("second-source-turn"),
-        ]),
-        responses::sse(vec![
-            responses::ev_response_created("explicit-fork-turn"),
-            responses::ev_completed_with_tokens("explicit-fork-turn", /*total_tokens*/ 20),
-        ]),
-        responses::sse(vec![
-            responses::ev_response_created("goal-continuation"),
-            responses::ev_completed_with_tokens("goal-continuation", /*total_tokens*/ 100),
-        ]),
-    ])
-    .await;
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri()).write(codex_home.path())?;
-    let config_path = codex_home.path().join("config.toml");
-    let config = std::fs::read_to_string(&config_path)?;
-    std::fs::write(
-        &config_path,
-        format!("{config}\n[features]\ngoals = true\n"),
-    )?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams::default())
-        .await?;
-    let ThreadStartResponse {
-        thread: source_thread,
-        ..
-    } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-    let source_thread_id = ThreadId::from_string(&source_thread.id)?;
-
-    let mut turn_ids = Vec::new();
-    for text in ["first", "second"] {
-        let completed = timeout(
-            DEFAULT_READ_TIMEOUT,
-            mcp.start_turn_and_wait_for_completion(TurnStartParams {
-                thread_id: source_thread.id.clone(),
-                input: vec![UserInput::Text {
-                    text: text.to_string(),
-                    text_elements: Vec::new(),
-                }],
-                ..Default::default()
-            }),
-        )
-        .await??;
-        turn_ids.push(completed.turn.id);
-    }
-    // Stop the source before its active goal exists so a late idle hook cannot continue it.
-    timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
-    drop(mcp);
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let state_db = StateRuntime::init(
-        codex_state::SqliteConfig::new_for_testing(codex_home.path().abs()),
-        "mock_provider".into(),
-    )
-    .await?;
-    let source_goal = state_db
-        .thread_goals()
-        .replace_thread_goal(
-            source_thread_id,
-            "continue after the retry",
-            codex_state::ThreadGoalStatus::Active,
-            /*token_budget*/ Some(150),
-        )
-        .await?;
-    state_db
-        .thread_goals()
-        .account_thread_goal_usage(
-            source_thread_id,
-            /*time_delta_seconds*/ 11,
-            /*token_delta*/ 37,
-            codex_state::GoalAccountingMode::ActiveOnly,
-            Some(source_goal.goal_id.as_str()),
-        )
-        .await?;
-    let source_goal = state_db
-        .thread_goals()
-        .get_thread_goal(source_thread_id)
-        .await?
-        .expect("source goal");
-
-    let mut forked_threads = Vec::new();
-    for (last_turn_id, before_turn_id, expected_turn_count) in [
-        (None, None, 2),
-        (Some(turn_ids[0].clone()), None, 1),
-        (None, Some(turn_ids[0].clone()), 0),
-    ] {
-        let fork_id = mcp
-            .send_thread_fork_request(ThreadForkParams {
-                thread_id: source_thread.id.clone(),
-                last_turn_id,
-                before_turn_id,
-                defer_goal_continuation: true,
-                ..Default::default()
-            })
-            .await?;
-        let ThreadForkResponse {
-            thread: forked_thread,
-            ..
-        } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(fork_id)).await??;
-        let forked_thread_id = ThreadId::from_string(&forked_thread.id)?;
-        assert_eq!(forked_thread.turns.len(), expected_turn_count);
-        let mut expected_goal = source_goal.clone();
-        expected_goal.thread_id = forked_thread_id;
-        assert_eq!(
-            state_db
-                .thread_goals()
-                .get_thread_goal(forked_thread_id)
-                .await?,
-            Some(expected_goal)
-        );
-        assert!(
-            state_db
-                .thread_goals()
-                .has_thread_goal_continuation_deferral(forked_thread_id)
-                .await?
-        );
-        forked_threads.push(forked_thread);
-    }
-
-    assert_eq!(
-        state_db
-            .thread_goals()
-            .get_thread_goal(source_thread_id)
-            .await?,
-        Some(source_goal.clone())
-    );
-    assert!(
-        !mcp.pending_notification_methods()
-            .iter()
-            .any(|method| method == "turn/started"),
-        "deferred goal should not start a turn while forking"
-    );
-    assert_eq!(
-        server
-            .received_requests()
-            .await
-            .expect("wiremock requests")
-            .iter()
-            .filter(|request| request.url.path().ends_with("/responses"))
-            .count(),
-        2,
-        "deferred goal should not issue a model request while forking"
-    );
-
-    let forked_thread = forked_threads.pop().expect("empty-prefix fork");
-    let forked_thread_id = ThreadId::from_string(&forked_thread.id)?;
-    drop(mcp);
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-    let resume_id = mcp
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: forked_thread.id.clone(),
-            ..Default::default()
-        })
-        .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Integer(resume_id)),
-    )
-    .await??;
-    assert!(
-        !mcp.pending_notification_methods()
-            .iter()
-            .any(|method| method == "turn/started"),
-        "deferred goal should remain deferred after app-server restart"
-    );
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.start_turn_and_wait_for_completion(TurnStartParams {
-            thread_id: forked_thread.id,
-            input: vec![UserInput::Text {
-                text: "retry the interrupted prompt".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        }),
-    )
-    .await??;
-
-    assert!(
-        !state_db
-            .thread_goals()
-            .has_thread_goal_continuation_deferral(forked_thread_id)
-            .await?,
-        "first explicit turn should consume the deferred-goal marker"
-    );
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/started"),
-    )
-    .await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let forked_goal = state_db
-        .thread_goals()
-        .get_thread_goal(forked_thread_id)
-        .await?
-        .expect("forked goal");
-    assert_eq!(forked_goal.goal_id, source_goal.goal_id);
-    assert_eq!(forked_goal.objective, source_goal.objective);
-    assert_eq!(forked_goal.token_budget, Some(150));
-    assert_eq!(forked_goal.tokens_used, 157);
-    assert!(forked_goal.time_used_seconds >= source_goal.time_used_seconds);
-    assert_eq!(
-        forked_goal.status,
-        codex_state::ThreadGoalStatus::BudgetLimited
-    );
-    assert_eq!(
-        state_db
-            .thread_goals()
-            .get_thread_goal(source_thread_id)
-            .await?,
-        Some(source_goal)
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn thread_fork_inherits_explicit_source_name_from_session_index() -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
@@ -1484,63 +1228,6 @@ async fn thread_fork_can_exclude_turns_and_skip_restored_token_usage() -> Result
         "excludeTurns=true should not replay token usage"
     );
 
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_fork_tracks_thread_initialized_analytics() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-
-    let codex_home = TempDir::new()?;
-    MockResponsesConfig::new(&server.uri())
-        .with_root_config(&format!(r#"chatgpt_base_url = "{}""#, server.uri()))
-        .write(codex_home.path())?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
-
-    let conversation_id = create_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        "2025-01-05T12:00:00Z",
-        "Saved user message",
-        Some("mock_provider"),
-        /*git_info*/ None,
-    )?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let fork_id = mcp
-        .send_thread_fork_request(ThreadForkParams {
-            thread_id: conversation_id,
-            thread_source: Some(ThreadSource::User),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadForkResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(fork_id)).await??;
-
-    let payload = wait_for_analytics_payload(&server, DEFAULT_READ_TIMEOUT).await?;
-    let event = thread_initialized_event(&payload)?;
-    assert_basic_thread_initialized_event(
-        event,
-        &thread.id,
-        &thread.session_id,
-        "codex",
-        "mock-model",
-        "forked",
-        "user",
-    );
-    assert_eq!(
-        event["event_params"]["forked_from_thread_id"],
-        thread
-            .forked_from_id
-            .as_deref()
-            .expect("forked thread has a source thread")
-    );
     Ok(())
 }
 
@@ -2399,100 +2086,6 @@ async fn thread_fork_with_empty_path_uses_thread_id() -> Result<()> {
         thread.forked_from_id.as_deref(),
         Some(conversation_id.as_str())
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_fork_surfaces_cloud_config_bundle_load_errors() -> Result<()> {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/backend-api/wham/config/bundle"))
-        .respond_with(
-            ResponseTemplate::new(401)
-                .insert_header("content-type", "text/html")
-                .set_body_string("<html>nope</html>"),
-        )
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/oauth/token"))
-        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-            "error": { "code": "refresh_token_invalidated" }
-        })))
-        .mount(&server)
-        .await;
-
-    let codex_home = TempDir::new()?;
-    let model_server = create_mock_responses_server_repeating_assistant("Done").await;
-    let chatgpt_base_url = format!("{}/backend-api", server.uri());
-    MockResponsesConfig::new(&model_server.uri())
-        .with_root_config(&format!(r#"chatgpt_base_url = "{chatgpt_base_url}""#))
-        .write(codex_home.path())?;
-    write_chatgpt_auth(
-        codex_home.path(),
-        ChatGptAuthFixture::new("chatgpt-token")
-            .refresh_token("stale-refresh-token")
-            .plan_type("business")
-            .chatgpt_user_id("user-123")
-            .chatgpt_account_id("account-123")
-            .account_id("account-123"),
-        AuthCredentialsStoreMode::File,
-    )?;
-
-    let conversation_id = create_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        "2025-01-05T12:00:00Z",
-        "Saved user message",
-        Some("mock_provider"),
-        /*git_info*/ None,
-    )?;
-
-    let refresh_token_url = format!("{}/oauth/token", server.uri());
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_auto_env()
-        .with_env_overrides(&[
-            ("OPENAI_API_KEY", None),
-            (
-                REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR,
-                Some(refresh_token_url.as_str()),
-            ),
-        ])
-        .build_initialized()
-        .await?;
-
-    let fork_id = mcp
-        .send_thread_fork_request(ThreadForkParams {
-            thread_id: conversation_id,
-            ..Default::default()
-        })
-        .await?;
-    let fork_err: JSONRPCError = timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_error_message(RequestId::Integer(fork_id)),
-    )
-    .await??;
-
-    assert!(
-        fork_err
-            .error
-            .message
-            .contains("failed to load configuration"),
-        "unexpected fork error: {}",
-        fork_err.error.message
-    );
-    assert_eq!(
-        fork_err.error.data,
-        Some(json!({
-            "reason": "cloudConfigBundle",
-            "errorCode": "Auth",
-            "action": "relogin",
-            "statusCode": 401,
-            "detail": "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
-        }))
-    );
-
     Ok(())
 }
 

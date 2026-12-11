@@ -823,27 +823,6 @@ async fn account_requests_share_runtime_and_rotate_on_restart(mode: &str) -> Res
                 );
             }
             let id = app
-                .send_apps_list_request(codex_app_server_protocol::AppsListParams {
-                    limit: None,
-                    cursor: None,
-                    thread_id: None,
-                    force_refetch: true,
-                })
-                .await?;
-            let apps: codex_app_server_protocol::AppsListResponse =
-                timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
-            assert!(!apps.data.is_empty(), "Apps list must return the mock app");
-            let id = app
-                .send_apps_read_request(codex_app_server_protocol::AppsReadParams {
-                    app_ids: vec!["details-only".into()],
-                    thread_id: None,
-                    include_tools: false,
-                })
-                .await?;
-            let apps: codex_app_server_protocol::AppsReadResponse =
-                timeout(DEFAULT_READ_TIMEOUT, app.read_response(id)).await??;
-            assert_eq!(apps.apps[0].id, "details-only");
-            let id = app
                 .send_request("account/securitySetup/read", /*params*/ None)
                 .await?;
             let response: codex_app_server_protocol::GetAccountSecuritySetupResponse =
@@ -868,16 +847,6 @@ async fn account_requests_share_runtime_and_rotate_on_restart(mode: &str) -> Res
 
     let server = MockServer::start().await;
     app_test_support::mount_workspace_routing(&server).await;
-    core_test_support::apps_test_server::AppsTestServer::mount(&server).await?;
-    Mock::given(method("GET")).and(wiremock::matchers::path_regex(".*/connectors/directory/(list|list_workspace)$"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "apps": [{"id": "directory-app", "name": "Directory app", "description": "An app from the directory"}],
-            "nextToken": null,
-        }))).mount(&server).await;
-    Mock::given(method("POST")).and(wiremock::matchers::path_regex(".*/ps/apps/batch$"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"apps": [{
-            "id": "details-only", "name": "Details", "description": "An app read through the public RPC",
-        }]}))).expect(2).mount(&server).await;
     let registrations = AtomicUsize::new(0);
     Mock::given(method("POST"))
         .and(path("/agent/register"))

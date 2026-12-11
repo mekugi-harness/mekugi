@@ -834,10 +834,6 @@ mod tests {
         let (session, mut turn_context) = crate::session::tests::make_session_and_context().await;
         Arc::make_mut(&mut turn_context.config)
             .features
-            .enable(codex_features::Feature::RuntimeMetrics)
-            .unwrap();
-        Arc::make_mut(&mut turn_context.config)
-            .features
             .set_enabled(
                 codex_features::Feature::CriticalPathTiming,
                 critical_path_timing,

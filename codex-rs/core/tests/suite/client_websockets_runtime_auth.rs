@@ -89,7 +89,6 @@ async fn runtime_harness(
     let registration_url = format!("{}/register", registration.uri()).parse().unwrap();
     let harness = websocket_harness_with_provider_factory(
         provider,
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         &[],
         Some(initial.clone()),

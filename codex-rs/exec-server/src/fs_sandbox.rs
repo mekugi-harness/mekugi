@@ -9,7 +9,7 @@ use codex_utils_pty::Command;
 #[cfg(target_os = "macos")]
 use codex_utils_pty::DescriptorPolicy;
 use codex_utils_pty::SpawnFallback;
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 use tokio::io::AsyncBufReadExt;
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
@@ -167,7 +167,7 @@ pub(crate) async fn run_command(
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 pub(crate) async fn read_helper_response(
     stdout: impl tokio::io::AsyncRead + Unpin,
 ) -> Result<Vec<u8>, JSONRPCErrorError> {
@@ -290,24 +290,11 @@ fn json_error(err: serde_json::Error) -> JSONRPCErrorError {
 
 #[cfg(test)]
 mod tests {
-    use codex_protocol::sandbox::SandboxOverride;
     use std::collections::HashMap;
     use std::ffi::OsString;
 
-    use codex_protocol::models::PermissionProfile;
-    use codex_protocol::permissions::FileSystemAccessMode;
-    use codex_protocol::permissions::FileSystemPath;
-    use codex_protocol::permissions::FileSystemSandboxEntry;
-    use codex_protocol::permissions::FileSystemSandboxPolicy;
-    use codex_protocol::permissions::FileSystemSpecialPath;
-    use codex_protocol::permissions::NetworkSandboxPolicy;
-    use codex_utils_absolute_path::AbsolutePathBuf;
-    use codex_utils_path_uri::PathUri;
     use pretty_assertions::assert_eq;
 
-    use crate::ExecServerRuntimeOptions;
-
-    use super::FileSystemSandboxRunner;
     use super::helper_env;
     use super::helper_env_from_vars;
     use super::helper_env_key_is_allowed;
@@ -400,146 +387,5 @@ mod tests {
                 ("systemROOT".to_string(), r"C:\Windows".to_string()),
             ])
         );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_helper_binds_executable_and_workspace_grants() {
-        const CHILD: &str = "CODEX_TEST_WINDOWS_HELPER_GRANTS_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            // Preparing the token wrapper persists capability SIDs under CODEX_HOME.
-            let home = tempfile::tempdir().expect("isolated Codex home");
-            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args([
-                    "--exact",
-                    "fs_sandbox::tests::windows_helper_binds_executable_and_workspace_grants",
-                ])
-                .env(CHILD, "1")
-                .env("CODEX_HOME", home.path())
-                .output()
-                .expect("run isolated Windows helper test");
-            assert!(
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "isolated helper test: {output:?}"
-            );
-            return;
-        }
-
-        let workspace = tempfile::tempdir().expect("workspace");
-        let other = tempfile::tempdir().expect("other workspace");
-        let roots = [workspace.path(), other.path()].map(|path| {
-            AbsolutePathBuf::from_absolute_path(path.canonicalize().expect("canonical workspace"))
-                .expect("absolute workspace")
-        });
-        let drive = roots[0].ancestors().last().expect("workspace drive");
-        // An unused drive also avoids resolving a mapped drive back into the workspace.
-        let helper = ('D'..='Z')
-            .rev()
-            .map(|letter| std::path::PathBuf::from(format!(r"{letter}:\")))
-            .find(|root| !root.exists())
-            .expect("unused drive for the helper policy")
-            .join(r"codex-test-runtime\helper.exe");
-        let helper = AbsolutePathBuf::from_absolute_path(helper).expect("helper");
-        let helper_dir = helper.parent().expect("helper directory");
-        let runtime_paths =
-            ExecServerRuntimeOptions::new(helper.to_path_buf()).expect("runtime paths");
-        let runner = FileSystemSandboxRunner {
-            runtime_paths,
-            helper_env: HashMap::new(),
-        };
-        let policy = restricted_policy(vec![
-            special_entry(FileSystemSpecialPath::Root, FileSystemAccessMode::Read),
-            special_entry(
-                FileSystemSpecialPath::project_roots(/*subpath*/ None),
-                FileSystemAccessMode::Write,
-            ),
-        ]);
-        for (grants, policy_cwd, wrapper_roots, writable) in [
-            (&roots[..], &roots[0], &roots[..], [true, true]),
-            // The wrapper encodes the command's drive root when no write roots were granted.
-            (
-                &roots[..0],
-                &roots[0],
-                std::slice::from_ref(&drive),
-                [false, false],
-            ),
-            (&roots[1..], &roots[1], &roots[1..], [false, true]),
-        ] {
-            let sandbox = crate::FileSystemSandboxContext {
-                workspace_roots: grants.iter().map(PathUri::from_abs_path).collect(),
-                windows_sandbox_selection:
-                    codex_file_system::WindowsSandboxSelection::RestrictedToken,
-                ..sandbox_context_with_cwd(&policy, PathUri::from_abs_path(policy_cwd))
-            };
-            let request = runner
-                .sandbox_command(&sandbox)
-                .expect("prepare Windows helper");
-            let args = &request.command;
-            assert_eq!(
-                args.windows(2)
-                    .filter(|pair| pair[0] == "--workspace-root")
-                    .map(|pair| std::path::Path::new(&pair[1]))
-                    .collect::<Vec<_>>(),
-                wrapper_roots
-                    .iter()
-                    .map(AbsolutePathBuf::as_path)
-                    .collect::<Vec<_>>()
-            );
-            let profile = args
-                .windows(2)
-                .find(|pair| pair[0] == "--permission-profile")
-                .expect("serialized helper policy");
-            let profile: PermissionProfile =
-                serde_json::from_str(&profile[1]).expect("helper policy");
-            let fs = profile.file_system_sandbox_policy();
-            assert_eq!(
-                roots
-                    .each_ref()
-                    .map(|root| fs.can_write_local_path_with_cwd(root, policy_cwd)),
-                writable
-            );
-            assert_eq!(
-                fs.resolve_access_for_local_path_with_cwd(&helper, policy_cwd),
-                FileSystemAccessMode::Read
-            );
-            assert!(!fs.can_read_local_path_with_cwd(&helper_dir, policy_cwd));
-            assert!(
-                !fs.can_read_local_path_with_cwd(&helper_dir.join("credentials.json"), policy_cwd)
-            );
-        }
-    }
-
-    fn restricted_policy(entries: Vec<FileSystemSandboxEntry>) -> FileSystemSandboxPolicy {
-        FileSystemSandboxPolicy::restricted(entries)
-    }
-
-    fn sandbox_context_with_cwd(
-        policy: &FileSystemSandboxPolicy,
-        cwd: PathUri,
-    ) -> crate::FileSystemSandboxContext {
-        codex_file_system::FileSystemSandboxContext::from_permission_profile(
-            PermissionProfile::from_runtime_permissions(policy, NetworkSandboxPolicy::Restricted),
-            cwd,
-        )
-    }
-
-    fn path_entry(path: AbsolutePathBuf, access: FileSystemAccessMode) -> FileSystemSandboxEntry {
-        FileSystemSandboxEntry {
-            path: path.into(),
-            access,
-            missing_path_behavior: None,
-        }
-    }
-
-    fn special_entry(
-        value: FileSystemSpecialPath,
-        access: FileSystemAccessMode,
-    ) -> FileSystemSandboxEntry {
-        FileSystemSandboxEntry {
-            path: FileSystemPath::Special { value },
-            access,
-            missing_path_behavior: None,
-        }
     }
 }

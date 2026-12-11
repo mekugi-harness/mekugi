@@ -16,8 +16,6 @@ use tokio::process::ChildStdout;
 use anyhow::Context;
 use anyhow::ensure;
 use codex_app_server_protocol::AppsInstalledParams;
-use codex_app_server_protocol::AppsListParams;
-use codex_app_server_protocol::AppsReadParams;
 use codex_app_server_protocol::CancelLoginAccountParams;
 use codex_app_server_protocol::ClientInfo;
 use codex_app_server_protocol::ClientNotification;
@@ -277,6 +275,19 @@ impl TestAppServer {
     ) -> anyhow::Result<serde_json::Value> {
         self.json_logs
             .wait_for_event(description, predicate, timeout)
+            .await
+    }
+
+    /// Waits for at least `expected_count` JSON stderr events matching a predicate.
+    pub async fn wait_for_matching_json_log_events(
+        &self,
+        description: &str,
+        expected_count: usize,
+        predicate: impl Fn(&serde_json::Value) -> bool,
+        timeout: Duration,
+    ) -> anyhow::Result<Vec<serde_json::Value>> {
+        self.json_logs
+            .wait_for_events(description, expected_count, predicate, timeout)
             .await
     }
 
@@ -881,12 +892,6 @@ impl TestAppServer {
             .await
     }
 
-    /// Send an `app/list` JSON-RPC request.
-    pub async fn send_apps_list_request(&mut self, params: AppsListParams) -> anyhow::Result<i64> {
-        let params = Some(serde_json::to_value(params)?);
-        self.send_request("app/list", params).await
-    }
-
     /// Send an `app/installed` JSON-RPC request.
     pub async fn send_apps_installed_request(
         &mut self,
@@ -894,12 +899,6 @@ impl TestAppServer {
     ) -> anyhow::Result<i64> {
         let params = Some(serde_json::to_value(params)?);
         self.send_request("app/installed", params).await
-    }
-
-    /// Send an `app/read` JSON-RPC request.
-    pub async fn send_apps_read_request(&mut self, params: AppsReadParams) -> anyhow::Result<i64> {
-        let params = Some(serde_json::to_value(params)?);
-        self.send_request("app/read", params).await
     }
 
     /// Send an `mcpServer/resource/read` JSON-RPC request.

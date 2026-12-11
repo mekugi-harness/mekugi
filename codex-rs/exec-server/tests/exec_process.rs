@@ -2,12 +2,7 @@ mod common;
 #[cfg(unix)]
 #[path = "exec_process/shell_snapshot.rs"]
 mod shell_snapshot;
-#[cfg(unix)]
-#[path = "common/tls_proxy.rs"]
-mod tls_proxy;
 
-#[cfg(unix)]
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,7 +28,6 @@ use codex_exec_server::ShellInfo;
 use codex_exec_server::ShellSnapshotRequest;
 use codex_exec_server::StartedExecProcess;
 #[cfg(any(unix, windows))]
-use codex_exec_server::WindowsSandboxSelection;
 use codex_exec_server::WriteStatus;
 #[cfg(unix)]
 use codex_protocol::config_types::ShellEnvironmentPolicyInherit;
@@ -60,7 +54,6 @@ use tokio::time::Duration;
 use tokio::time::sleep;
 use tokio::time::timeout;
 
-use common::DELAYED_OUTPUT_AFTER_EXIT_PARENT_ARG;
 use common::current_test_binary_helper_paths;
 use common::exec_server::ExecServerHarness;
 use common::exec_server::exec_server;
@@ -461,15 +454,6 @@ async fn exec_metadata_overrides_policy_and_cached_snapshot(
         "019d25f0-6728-7ce2-908f-c3c187323e5b|unset\n"
     );
     Ok(())
-}
-
-#[cfg(unix)]
-#[derive(Clone, Copy)]
-enum CredentialStartup {
-    Inherited,
-    Profile,
-    UnsupportedProfile,
-    OrdinaryLogin,
 }
 
 #[cfg(unix)]

@@ -86,15 +86,11 @@ async fn uploaded_audio_survives_follow_up_and_resume() -> Result<()> {
     Ok(())
 }
 
-/// The model calls a registered tool directly or via Code Mode. Both persist the store's ID.
-#[test_case(ToolMode::Direct, "function_call_output", ThreadHistoryMode::Legacy; "function")]
-#[test_case(ToolMode::Direct, "function_call_output", ThreadHistoryMode::Paginated; "paginated function")]
-#[test_case(ToolMode::CodeMode, "custom_tool_call_output", ThreadHistoryMode::Legacy; "code_mode")]
-#[test_case(ToolMode::CodeMode, "custom_tool_call_output", ThreadHistoryMode::Paginated; "paginated code_mode")]
+/// A Code Mode tool call persists the store's audio file ID.
+#[test_case(ThreadHistoryMode::Legacy; "code_mode")]
+#[test_case(ThreadHistoryMode::Paginated; "paginated code_mode")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_audio_store_id_survives_rollout_and_next_request(
-    mode: ToolMode,
-    output: &str,
     history_mode: ThreadHistoryMode,
 ) -> Result<()> {
     use std::sync::atomic::Ordering;
@@ -110,22 +106,17 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
             .with_config(move |config| {
                 config.allow_persistent_dynamic_tool_updates = true;
                 assert!(config.features.enable(Feature::FileBackedToolAudio).is_ok());
-                assert!(
-                    config
-                        .features
-                        .set_enabled(Feature::CodeMode, mode == ToolMode::CodeMode)
-                        .is_ok()
-                );
             })
             .with_model_info_override("gpt-5.5", move |model| {
                 model.input_modalities.push(InputModality::Audio);
                 // An unknown file reserves 12,000 tokens; this half-second clip must continue without compaction.
                 model.auto_compact_token_limit = Some(10_000);
-                model.tool_mode = Some(mode);
-                model.use_responses_lite = mode == ToolMode::CodeMode;
+                model.tool_mode = Some(ToolMode::CodeModeOnly);
+                model.use_responses_lite = true;
+                // Leave room for the exec header and clip, but not the full caption.
                 model.truncation_policy =
                     codex_protocol::openai_models::TruncationPolicyConfig::tokens(
-                        /*limit*/ 50,
+                        /*limit*/ 120,
                     );
             })
     };
@@ -139,15 +130,11 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
         })])
         .await?;
 
-    let call = if mode == ToolMode::CodeMode {
-        ev_custom_tool_call(
-            call_id,
-            "exec",
-            r#"audio(await tools.recording({})); text("caption ".repeat(400));"#,
-        )
-    } else {
-        responses::ev_function_call(call_id, "recording", "{}")
-    };
+    let call = ev_custom_tool_call(
+        call_id,
+        "exec",
+        r#"audio(await tools.recording({})); text("caption ".repeat(400));"#,
+    );
     let mock = mount_sse_sequence(
         &server,
         vec![
@@ -276,8 +263,9 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
         .lines()
         .map(serde_json::from_str::<serde_json::Value>)
         .collect::<Result<Vec<_>, _>>()?;
-    let audio_output =
-        |item: &serde_json::Value| item["type"] == output && item["call_id"] == call_id;
+    let audio_output = |item: &serde_json::Value| {
+        item["type"] == "custom_tool_call_output" && item["call_id"] == call_id
+    };
     let history = items
         .iter()
         .map(|line| &line["payload"])
@@ -291,17 +279,15 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
         .filter(|part| part["type"] == "input_audio")
         .collect::<Vec<_>>();
     assert_eq!(audio, vec![&expected]);
-    if mode == ToolMode::CodeMode {
-        let caption = output_parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .find(|text| text.contains("caption"))
-            .expect("some caption remains after the clip");
-        assert!(
-            caption.len() < 400,
-            "history must bound the 2,800-byte caption"
-        );
-    }
+    let caption = output_parts
+        .iter()
+        .filter_map(|part| part["text"].as_str())
+        .find(|text| text.contains("caption"))
+        .expect("some caption remains after the clip");
+    assert!(
+        caption.len() < 400,
+        "history must bound the 2,800-byte caption"
+    );
     let mut unavailable = history["output"].clone();
     for part in unavailable
         .as_array_mut()
@@ -317,11 +303,18 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
         &unavailable,
         &history["output"],
     ]) {
-        let item = request
+        let mut item = request
             .input()
             .into_iter()
             .find(&audio_output)
             .expect("tool result after execution and resume");
+        // The model-facing call reference is not stored in the rollout.
+        if let Some(header) = item["output"][0]["text"].as_str()
+            && header.starts_with("[call ")
+            && let Some((_, status)) = header.split_once('\n')
+        {
+            item["output"][0]["text"] = json!(status);
+        }
         assert_eq!(&item["output"], expected_output);
     }
     {
@@ -342,16 +335,6 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
             "expected one upload across execution and resume",
         );
     }
-    insta::assert_snapshot!(
-        format!("file_backed_{output}_trace"),
-        context_snapshot::format_request_history_snapshot(
-            "The tool returns file-backed audio. Follow-up and cold resume omit the expired clip, then use the original file again when it is available.",
-            &requests,
-            &ContextSnapshotOptions::default()
-                .rewrite_known_segments()
-                .include_request_settings(),
-        )
-    );
     Ok(())
 }
 

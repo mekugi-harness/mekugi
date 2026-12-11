@@ -5,7 +5,6 @@ use codex_core::ModelClient;
 use codex_core::Prompt;
 use codex_core::ResponseEvent;
 use codex_features::Feature;
-use codex_login::CodexAuth;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::WireApi;
 use codex_protocol::ThreadId;
@@ -448,7 +447,6 @@ async fn responses_stream_includes_turn_metadata_header_for_git_workspace_e2e() 
 
     let test = test_codex()
         .with_model("test-gpt-5.1-codex")
-        .with_config(|config| config.analytics_enabled = Some(true))
         .build(&server)
         .await
         .expect("build test codex");
@@ -499,13 +497,6 @@ async fn responses_stream_includes_turn_metadata_header_for_git_workspace_e2e() 
             .expect("request body should include x-codex-turn-metadata"),
     )
     .expect("body x-codex-turn-metadata should be valid JSON");
-    assert_eq!(
-        (
-            initial_parsed["analytics_enabled"].as_bool(),
-            body_metadata["analytics_enabled"].as_bool(),
-        ),
-        (Some(true), Some(true)),
-    );
     assert_eq!(
         body_metadata
             .get("sandbox_mode")

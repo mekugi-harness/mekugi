@@ -18,15 +18,14 @@ use test_case::test_case;
 
 const PARAMETERS: &str = r#"{"type":"object","properties":{"cell_id":{"type":"string","description":"Catalog cell identifier."}},"required":["cell_id"],"additionalProperties":false}"#;
 
-#[test_case(ToolMode::CodeMode, json!({"description":"  Catalog wait. {{ literal }}\n"}), false; "description_only")]
-#[test_case(ToolMode::CodeMode, json!({"parameters":PARAMETERS}), true; "parameters_only")]
-#[test_case(ToolMode::CodeModeOnly, json!({"description":"Catalog wait.","parameters":PARAMETERS}), true; "both_in_code_mode_only")]
-#[test_case(ToolMode::CodeModeOnly, json!({"description":"","parameters":""}), false; "empty_description_and_invalid_schema")]
-#[test_case(ToolMode::CodeMode, json!({"description":"Catalog wait.","parameters":"{"}), false; "invalid_parameters_preserve_description")]
-#[test_case(ToolMode::CodeMode, json!({"description":null,"parameters":null}), false; "null_fields_fall_back")]
+#[test_case(json!({"description":"  Catalog wait. {{ literal }}\n"}), false; "description_only")]
+#[test_case(json!({"parameters":PARAMETERS}), true; "parameters_only")]
+#[test_case(json!({"description":"Catalog wait.","parameters":PARAMETERS}), true; "both_in_code_mode_only")]
+#[test_case(json!({"description":"","parameters":""}), false; "empty_description_and_invalid_schema")]
+#[test_case(json!({"description":"Catalog wait.","parameters":"{"}), false; "invalid_parameters_preserve_description")]
+#[test_case(json!({"description":null,"parameters":null}), false; "null_fields_fall_back")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_mode_wait_overrides_are_independent(
-    tool_mode: ToolMode,
     overrides: Value,
     valid_parameters: bool,
 ) -> Result<()> {
@@ -45,7 +44,7 @@ async fn code_mode_wait_overrides_are_independent(
     ] {
         let test = test_codex()
             .with_model_info_override("gpt-5.5", move |model| {
-                model.tool_mode = Some(tool_mode);
+                model.tool_mode = Some(ToolMode::CodeModeOnly);
                 model.use_responses_lite = false;
                 model.model_messages.as_mut().expect("model messages").tools = messages;
             })

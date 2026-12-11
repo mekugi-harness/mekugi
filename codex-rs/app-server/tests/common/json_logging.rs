@@ -32,11 +32,25 @@ impl JsonLogCapture {
         predicate: impl Fn(&Value) -> bool,
         timeout: Duration,
     ) -> Result<Value> {
+        let mut events = self
+            .wait_for_events(description, /*expected_count*/ 1, predicate, timeout)
+            .await?;
+        Ok(events.remove(0))
+    }
+
+    pub(crate) async fn wait_for_events(
+        &self,
+        description: &str,
+        expected_count: usize,
+        predicate: impl Fn(&Value) -> bool,
+        timeout: Duration,
+    ) -> Result<Vec<Value>> {
         let result = tokio::time::timeout(timeout, async {
             loop {
                 let updated = self.updated.notified();
-                if let Some(event) = self.events()?.into_iter().find(&predicate) {
-                    return Ok(event);
+                let matches: Vec<Value> = self.events()?.into_iter().filter(&predicate).collect();
+                if matches.len() >= expected_count {
+                    return Ok(matches);
                 }
                 updated.await;
             }
@@ -51,7 +65,7 @@ impl JsonLogCapture {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .join("\n");
                 anyhow::bail!(
-                    "timed out waiting for a JSON log event {description}; captured stderr:\n{lines}"
+                    "timed out waiting for {expected_count} JSON log event(s) {description}; captured stderr:\n{lines}"
                 )
             }
         }

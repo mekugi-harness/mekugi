@@ -1005,7 +1005,7 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
         "Guardian command returned unexpected output: {guardian_text}"
     );
     assert_eq!(
-        super::direct_tool_metadata::tool_call_metadata(guardian_output),
+        super::tool_call_metadata(guardian_output),
         json!({
             "executed_tool_calls": [{"name": "exec_command", "arguments": guardian_tool_args}],
             "tool_calls_complete": true,

@@ -307,7 +307,6 @@ async fn responses_websocket_omits_routing_hint_for_provider_with_own_credential
     provider.experimental_bearer_token = Some("provider-specific-token".into());
     let harness = websocket_harness_with_provider_options_and_auth(
         provider,
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[],
         Some(CodexAuth::create_dummy_chatgpt_auth_for_testing()),
@@ -340,7 +339,6 @@ async fn responses_websocket_omits_unprefixed_item_ids_without_mutating_prompt()
 
     let harness = websocket_harness_with_provider_options(
         websocket_provider(&server),
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[],
     )
@@ -391,7 +389,7 @@ async fn responses_websocket_streams_without_feature_flag_when_provider_supports
     ]]])
     .await;
 
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ false).await;
+    let harness = websocket_harness(&server).await;
     let mut client_session = harness.client.new_session();
     let prompt = prompt_with_input(vec![message_item("hello")]);
 
@@ -415,7 +413,6 @@ async fn responses_websocket_streams_with_system_proxy_feature() {
 
     let harness = websocket_harness_with_provider_options(
         websocket_provider(&server),
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[Feature::RespectSystemProxy],
     )
@@ -575,7 +572,6 @@ async fn responses_websocket_request_prewarm_reuses_connection() {
     let budget = Arc::new(BudgetCache::default());
     let harness = websocket_harness_with_provider_factory(
         provider,
-        /*runtime_metrics_enabled*/ true,
         /*concurrent_reasoning_summaries_enabled*/ true,
         /*enabled_features*/ &[],
         /*auth*/ None,
@@ -696,7 +692,7 @@ async fn responses_websocket_request_prewarm_uses_caller_supplied_metadata() {
     ]]])
     .await;
 
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut client_session = harness.client.new_session();
     let prompt = prompt_with_input(vec![message_item("hello")]);
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);
@@ -740,7 +736,7 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
     ]])
     .await;
 
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut client_session = harness.client.new_session();
     let mut prompt = prompt_with_input_and_instructions(vec![message_item("hello")], "Base rules");
     let prewarm_responses_metadata = prewarm_metadata(&harness, /*turn_id*/ None);
@@ -1222,7 +1218,7 @@ async fn responses_websocket_v2_requests_use_v2_when_provider_supports_websocket
     ]])
     .await;
 
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut client_session = harness.client.new_session();
     let prompt_one = prompt_with_input(vec![message_item("hello")]);
     let prompt_two = prompt_with_input(vec![
@@ -1287,7 +1283,6 @@ async fn responses_websocket_v2_incremental_requests_are_reused_across_turns() {
     provider.name = ModelProviderInfo::create_openai_provider(/*base_url*/ None).name;
     let harness = websocket_harness_with_provider_options(
         provider,
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[],
     )
@@ -1371,7 +1366,7 @@ async fn responses_websocket_v2_wins_when_both_features_enabled() {
     ]])
     .await;
 
-    let harness = websocket_harness_with_options(&server, /*runtime_metrics_enabled*/ false).await;
+    let harness = websocket_harness(&server).await;
     let mut client_session = harness.client.new_session();
     let prompt_one = prompt_with_input(vec![message_item("hello")]);
     let prompt_two = prompt_with_input(vec![
@@ -1416,8 +1411,7 @@ async fn responses_websocket_omits_timing_metrics_header_when_runtime_metrics_di
     ]]])
     .await;
 
-    let harness =
-        websocket_harness_with_runtime_metrics(&server, /*runtime_metrics_enabled*/ false).await;
+    let harness = websocket_harness(&server).await;
     let mut client_session = harness.client.new_session();
     let prompt = prompt_with_input(vec![message_item("hello")]);
 
@@ -2181,7 +2175,7 @@ async fn responses_websocket_v2_creates_with_previous_response_id_on_prefix() {
     ]])
     .await;
 
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut session = harness.client.new_session();
     let prompt_one = prompt_with_input(vec![message_item("hello")]);
     let prompt_two = prompt_with_input(vec![
@@ -2225,7 +2219,7 @@ async fn responses_websocket_v2_creates_without_previous_response_id_when_non_in
     ]])
     .await;
 
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut session = harness.client.new_session();
     let prompt_one = prompt_with_input(vec![message_item("hello")]);
     let mut prompt_two = prompt_with_input(vec![message_item("hello"), message_item("second")]);
@@ -2284,7 +2278,7 @@ async fn responses_websocket_v2_after_error_uses_full_create_without_previous_re
     ])
     .await;
 
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut session = harness.client.new_session();
     let prompt_one = prompt_with_input(vec![message_item("hello")]);
     let prompt_two = prompt_with_input(vec![message_item("hello"), message_item("second")]);
@@ -2413,7 +2407,7 @@ async fn responses_websocket_v2_surfaces_terminal_error_without_close_handshake(
     }])
     .await;
 
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut session = harness.client.new_session();
     let prompt_one = prompt_with_input(vec![message_item("hello")]);
     let prompt_two = prompt_with_input(vec![message_item("hello"), message_item("second")]);
@@ -2466,7 +2460,7 @@ async fn responses_websocket_v2_sets_openai_beta_header() {
     ]]])
     .await;
 
-    let harness = websocket_harness_with_v2(&server, /*runtime_metrics_enabled*/ true).await;
+    let harness = websocket_harness(&server).await;
     let mut session = harness.client.new_session();
     let prompt = prompt_with_input(vec![message_item("hello")]);
 
@@ -2594,7 +2588,6 @@ credential_export = {{ {command} }}
     .unwrap();
     let harness = websocket_harness_with_provider_options_and_auth(
         provider,
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[],
         Some(CodexAuth::from_api_key("primary")),
@@ -2613,15 +2606,10 @@ credential_export = {{ {command} }}
     server.verify().await;
 }
 
-async fn websocket_harness(server: &WebSocketTestServer) -> WebsocketTestHarness {
-    websocket_harness_with_runtime_metrics(server, /*runtime_metrics_enabled*/ false).await
-}
-
 async fn websocket_harness_for_codex_backend(server: &WebSocketTestServer) -> WebsocketTestHarness {
     let provider = ModelProviderInfo::create_openai_provider(Some(format!("{}/v1", server.uri())));
     websocket_harness_with_provider_options_and_auth(
         provider,
-        /*runtime_metrics_enabled*/ false,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[],
         Some(CodexAuth::create_dummy_chatgpt_auth_for_testing()),
@@ -2629,27 +2617,9 @@ async fn websocket_harness_for_codex_backend(server: &WebSocketTestServer) -> We
     .await
 }
 
-async fn websocket_harness_with_runtime_metrics(
-    server: &WebSocketTestServer,
-    runtime_metrics_enabled: bool,
-) -> WebsocketTestHarness {
-    websocket_harness_with_options(server, runtime_metrics_enabled).await
-}
-
-async fn websocket_harness_with_v2(
-    server: &WebSocketTestServer,
-    runtime_metrics_enabled: bool,
-) -> WebsocketTestHarness {
-    websocket_harness_with_options(server, runtime_metrics_enabled).await
-}
-
-async fn websocket_harness_with_options(
-    server: &WebSocketTestServer,
-    runtime_metrics_enabled: bool,
-) -> WebsocketTestHarness {
+async fn websocket_harness(server: &WebSocketTestServer) -> WebsocketTestHarness {
     websocket_harness_with_provider_options(
         websocket_provider(server),
-        runtime_metrics_enabled,
         /*concurrent_reasoning_summaries_enabled*/ false,
         /*enabled_features*/ &[],
     )
@@ -2658,13 +2628,11 @@ async fn websocket_harness_with_options(
 
 async fn websocket_harness_with_provider_options(
     provider: ModelProviderInfo,
-    runtime_metrics_enabled: bool,
     concurrent_reasoning_summaries_enabled: bool,
     enabled_features: &[Feature],
 ) -> WebsocketTestHarness {
     websocket_harness_with_provider_options_and_auth(
         provider,
-        runtime_metrics_enabled,
         concurrent_reasoning_summaries_enabled,
         enabled_features,
         /*auth*/ None,
@@ -2674,14 +2642,12 @@ async fn websocket_harness_with_provider_options(
 
 async fn websocket_harness_with_provider_options_and_auth(
     provider: ModelProviderInfo,
-    runtime_metrics_enabled: bool,
     concurrent_reasoning_summaries_enabled: bool,
     enabled_features: &[Feature],
     auth: Option<CodexAuth>,
 ) -> WebsocketTestHarness {
     websocket_harness_with_provider_factory(
         provider,
-        runtime_metrics_enabled,
         concurrent_reasoning_summaries_enabled,
         enabled_features,
         auth,
@@ -2693,7 +2659,6 @@ async fn websocket_harness_with_provider_options_and_auth(
 
 async fn websocket_harness_with_provider_factory(
     provider: ModelProviderInfo,
-    runtime_metrics_enabled: bool,
     concurrent_reasoning_summaries_enabled: bool,
     enabled_features: &[Feature],
     auth: Option<CodexAuth>,
@@ -2706,12 +2671,6 @@ async fn websocket_harness_with_provider_factory(
     let codex_home = TempDir::new().unwrap();
     let mut config = load_default_config_for_test(&codex_home).await;
     config.model = Some(MODEL.to_string());
-    if runtime_metrics_enabled {
-        config
-            .features
-            .enable(Feature::RuntimeMetrics)
-            .expect("test config should allow feature update");
-    }
     if concurrent_reasoning_summaries_enabled {
         config
             .features
@@ -2767,7 +2726,7 @@ async fn websocket_harness_with_provider_factory(
         config.features.enabled(Feature::ContentItemKinds),
         config.features.enabled(Feature::ReasoningEffortOverride),
         /*enable_request_compression*/ false,
-        runtime_metrics_enabled,
+        /*include_timing_metrics*/ false,
         /*beta_features_header*/ None,
         /*concurrent_reasoning_summaries_enabled*/
         config

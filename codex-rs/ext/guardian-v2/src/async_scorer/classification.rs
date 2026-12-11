@@ -469,6 +469,14 @@ impl Classification {
             Ok(ClassificationOutcome::Superseded) => "superseded",
             Err(_) => "failure",
         };
+        tracing::debug!(
+            %thread_id,
+            %turn_id,
+            %call_id,
+            tool_call_index,
+            outcome,
+            "Guardian V2 classification finished"
+        );
         record_classification(
             metrics.as_deref(),
             probe_comparison.as_ref(),

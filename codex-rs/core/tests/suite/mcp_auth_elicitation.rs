@@ -1,4 +1,4 @@
-//! Verify MCP prompts and elicitation analytics through actual turns.
+//! Verify MCP approval and authentication prompts through actual turns.
 
 use anyhow::Result;
 use codex_core::RestrictRootCapabilities;
@@ -141,7 +141,7 @@ impl ToolLifecycleContributor for RemoveAuthMetadata {
 #[test_case(Scenario::LegacyCancelled; "legacy cancelled")]
 #[test_case(Scenario::ModernDeclined; "modern declined")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn actual_turn_elicitation_analytics(scenario: Scenario) -> Result<()> {
+async fn mcp_approval_and_authentication_elicitations(scenario: Scenario) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let modern = scenario != Scenario::LegacySuccess && scenario != Scenario::LegacyCancelled;

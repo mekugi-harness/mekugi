@@ -214,7 +214,6 @@ impl ToolOrchestrator {
             .unwrap_or_else(|| environment.cwd().clone());
         let initial_attempt = SandboxAttempt {
             sandbox_override,
-            sandbox_requested: false,
             permissions: initial_permissions,
             exec_server_permissions: escalated_profile.as_ref().unwrap_or(permission_profile),
             sandbox_cwd: &sandbox_policy_cwd,
@@ -299,7 +298,6 @@ impl ToolOrchestrator {
 
                 let retry_attempt = SandboxAttempt {
                     sandbox_override,
-                    sandbox_requested: false,
                     permissions: initial_permissions,
                     exec_server_permissions: escalated_profile
                         .as_ref()
