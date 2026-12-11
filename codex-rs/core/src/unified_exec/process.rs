@@ -231,21 +231,28 @@ impl UnifiedExecProcess {
                 .map_err(|err| err.to_string())
                 .and_then(|r| r.map_err(|err| err.to_string()))
             {
-                Ok(true) => {
+                Ok(finish) => {
                     if let Some(session) = session.upgrade() {
-                        session
-                            .send_event(
-                                &turn,
-                                codex_protocol::protocol::EventMsg::ChangesUpdated(
-                                    codex_protocol::protocol::ChangesUpdatedEvent {
-                                        thread_id: session.thread_id,
-                                    },
-                                ),
-                            )
-                            .await;
+                        if let Some(record) = finish.record {
+                            session
+                                .services
+                                .code_mode_service
+                                .record_shell_record(&record);
+                        }
+                        if finish.store_updated {
+                            session
+                                .send_event(
+                                    &turn,
+                                    codex_protocol::protocol::EventMsg::ChangesUpdated(
+                                        codex_protocol::protocol::ChangesUpdatedEvent {
+                                            thread_id: session.thread_id,
+                                        },
+                                    ),
+                                )
+                                .await;
+                        }
                     }
                 }
-                Ok(false) => {}
                 Err(err) => {
                     tracing::warn!(%err, "could not save shell evidence");
                     if let Some(session) = session.upgrade() {

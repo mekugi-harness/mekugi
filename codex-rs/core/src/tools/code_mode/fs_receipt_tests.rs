@@ -403,3 +403,146 @@ fn standalone_reads_dedupe_normalize_and_suppress_mutated_or_noop_writes() {
     );
     assert!(receipts.take_standalone_read_item(&cell_id).is_none());
 }
+
+impl Harness {
+    fn shell_record(&mut self, files: Vec<FileEvidence>) -> codex_change_history::ChangeRecord {
+        self.seq += 1;
+        self.store
+            .record_evidence(
+                ChangeMetadata {
+                    thread_id: "t".into(),
+                    session_id: "s".into(),
+                    turn_id: "u".into(),
+                    call_id: format!("sh{}", self.seq),
+                    author: None,
+                    source_kind: ChangeSourceKind::GitShell,
+                    workspace_root: PathBuf::from("/workspace"),
+                    created_at: 1,
+                    exit_code: Some(0),
+                    summary: Some("just fmt".into()),
+                },
+                files,
+                Some(1000),
+                None,
+            )
+            .expect("record shell evidence")
+    }
+}
+
+#[test]
+fn shell_change_tracker_filters_unobserved_composes_and_renders_with_change_ids() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let v0 = h.blob(reg, b"a\nb\nc\nd\n");
+    let v1 = h.blob(reg, b"a\nB\nc\nd\n");
+    let v2 = h.blob(reg, b"a\nB\nc\nD\n");
+    let noise0 = h.blob(reg, b"x\n");
+    let noise1 = h.blob(reg, b"y\n");
+
+    let mut tracker = ShellChangeTracker::default();
+    let a_key = PathBuf::from("/workspace/src/a.rs");
+    tracker.record_observed_keys(std::slice::from_ref(&a_key));
+
+    let rec1 = h.shell_record(vec![
+        Harness::ev("src/a.rs", v0, v1.clone()),
+        Harness::ev("benchmarks/noise.py", noise0, noise1),
+    ]);
+    let rec2 = h.shell_record(vec![Harness::ev("src/a.rs", v1, v2)]);
+
+    tracker.record_shell_record(&rec1);
+    tracker.record_shell_record(&rec2);
+
+    let pending = tracker.take_pending();
+    assert_eq!(pending.len(), 1);
+    let rendered = render_shell_changes(&pending, Some(&h.store)).expect("shell receipt");
+    assert_eq!(
+        rendered,
+        format!(
+            "Shell changed (mchanges:{},{}): M src/a.rs (+2/-2 L2,L4)",
+            rec1.id, rec2.id
+        )
+    );
+    assert!(tracker.take_pending().is_empty());
+
+    // Recent staleness remains available for replaceText miss hints until marked fresh.
+    let hints = tracker.stale_hints_for_keys(std::slice::from_ref(&a_key));
+    assert_eq!(hints.len(), 1);
+    tracker.mark_fresh(std::slice::from_ref(&a_key));
+    assert!(tracker.stale_hints_for_keys(&[a_key]).is_empty());
+}
+
+#[test]
+fn shell_change_tracker_drops_net_zero_and_clears_pending_on_fresh_read() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let v0 = h.blob(reg, b"line1\nline2\n");
+    let v1 = h.blob(reg, b"line1\nLINE2\n");
+
+    let mut tracker = ShellChangeTracker::default();
+    let a_key = PathBuf::from("/workspace/a.rs");
+    tracker.record_observed_keys(std::slice::from_ref(&a_key));
+
+    let rec1 = h.shell_record(vec![Harness::ev("a.rs", v0.clone(), v1.clone())]);
+    let rec2 = h.shell_record(vec![Harness::ev("a.rs", v1.clone(), v0.clone())]);
+    tracker.record_shell_record(&rec1);
+    tracker.record_shell_record(&rec2);
+    assert!(tracker.take_pending().is_empty());
+    assert!(
+        tracker
+            .stale_hints_for_keys(std::slice::from_ref(&a_key))
+            .is_empty()
+    );
+
+    let rec3 = h.shell_record(vec![Harness::ev("a.rs", v0, v1)]);
+    tracker.record_shell_record(&rec3);
+    tracker.mark_fresh(std::slice::from_ref(&a_key));
+    assert!(tracker.take_pending().is_empty());
+    assert!(tracker.stale_hints_for_keys(&[a_key]).is_empty());
+}
+
+#[test]
+fn stale_replace_hints_render_compact_unified_diff_and_clip_long_diffs() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let before_small = h.blob(
+        reg,
+        b"    let call = ev_custom_tool_call(\n        call_id,\n        \"exec\",\n        \"audio(await tools.recording({}));\",\n    );\n",
+    );
+    let after_small = h.blob(
+        reg,
+        b"    let call = ev_custom_tool_call(call_id, \"exec\", \"audio(await tools.recording({}));\");\n",
+    );
+    let mut tracker = ShellChangeTracker::default();
+    let small_key = PathBuf::from("/workspace/scenarios_audio_file_tests.rs");
+    tracker.record_observed_keys(std::slice::from_ref(&small_key));
+    let rec_small = h.shell_record(vec![Harness::ev(
+        "scenarios_audio_file_tests.rs",
+        before_small,
+        after_small,
+    )]);
+    tracker.record_shell_record(&rec_small);
+
+    let hints = tracker.stale_hints_for_keys(&[small_key]);
+    let rendered = render_stale_replace_hints(&hints, Some(&h.store)).expect("stale hint");
+    assert!(rendered.starts_with(&format!(
+        "Stale file (mchanges:{}): scenarios_audio_file_tests.rs changed by shell since last read\n@@",
+        rec_small.id
+    )));
+    assert!(rendered.contains("+\u{20}\u{20}\u{20}\u{20}let call = ev_custom_tool_call(call_id, \"exec\", \"audio(await tools.recording({}));\");"));
+
+    let before_long: String = (1..=35).map(|n| format!("old {n}\n")).collect();
+    let after_long: String = (1..=35).map(|n| format!("new {n}\n")).collect();
+    let long_key = PathBuf::from("/workspace/big.rs");
+    tracker.record_observed_keys(std::slice::from_ref(&long_key));
+    let rec_long = h.shell_record(vec![Harness::ev(
+        "big.rs",
+        h.blob(reg, before_long.as_bytes()),
+        h.blob(reg, after_long.as_bytes()),
+    )]);
+    tracker.record_shell_record(&rec_long);
+
+    let long_hints = tracker.stale_hints_for_keys(&[long_key]);
+    let long_rendered =
+        render_stale_replace_hints(&long_hints, Some(&h.store)).expect("clipped stale hint");
+    assert!(long_rendered.contains(&format!("... (run mchanges {} for full diff)", rec_long.id)));
+}

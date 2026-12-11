@@ -96,6 +96,7 @@ pub(crate) struct CodeModeService {
     availability: Result<(), String>,
     dispatch_broker: Arc<CodeModeDispatchBroker>,
     fs_receipts: Mutex<HashMap<CellId, fs_receipt::CellFsReceipts>>,
+    shell_changes: Mutex<fs_receipt::ShellChangeTracker>,
     default_exec_yield_time_ms: u64,
     heartbeat_interval_s: u32,
     truncated_output_dir: Option<PathBuf>,
@@ -118,6 +119,7 @@ impl CodeModeService {
             availability,
             dispatch_broker,
             fs_receipts: Mutex::new(HashMap::new()),
+            shell_changes: Mutex::new(fs_receipt::ShellChangeTracker::default()),
             default_exec_yield_time_ms: config.default_exec_yield_time_ms,
             heartbeat_interval_s: config.heartbeat_interval_s,
             truncated_output_dir: None,
@@ -233,14 +235,30 @@ impl CodeModeService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn lock_shell_changes(&self) -> std::sync::MutexGuard<'_, fs_receipt::ShellChangeTracker> {
+        self.shell_changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn record_shell_record(&self, record: &codex_change_history::ChangeRecord) {
+        self.lock_shell_changes().record_shell_record(record);
+    }
+
     fn record_fs_read(&self, cell_id: &CellId, read: fs_receipt::PreparedFsRead) {
+        let seq = {
+            let mut tracker = self.lock_shell_changes();
+            tracker.record_observed_keys(&read.keys);
+            tracker.current_seq()
+        };
         self.lock_fs_receipts()
             .entry(cell_id.clone())
             .or_default()
-            .record_read(read);
+            .record_read_with_seq(read, seq);
     }
 
     fn record_fs_mutated_paths(&self, cell_id: &CellId, keys: Vec<PathBuf>) {
+        self.lock_shell_changes().record_observed_keys(&keys);
         self.lock_fs_receipts()
             .entry(cell_id.clone())
             .or_default()
@@ -253,6 +271,7 @@ impl CodeModeService {
         record: &codex_change_history::ChangeRecord,
         mutated_keys: Vec<PathBuf>,
     ) {
+        self.lock_shell_changes().mark_fresh(&mutated_keys);
         let mut guard = self.lock_fs_receipts();
         let entry = guard.entry(cell_id.clone()).or_default();
         entry.record_mutated_keys(mutated_keys);
@@ -266,8 +285,11 @@ impl CodeModeService {
         workspace_root: Option<&Path>,
         mutated_keys: Vec<PathBuf>,
     ) {
+        self.lock_shell_changes()
+            .record_observed_keys(&mutated_keys);
         let mut guard = self.lock_fs_receipts();
         let entry = guard.entry(cell_id.clone()).or_default();
+        entry.record_unchanged_keys(&mutated_keys);
         entry.record_mutated_keys(mutated_keys);
         entry.record_unchanged(paths, workspace_root);
     }
@@ -281,34 +303,99 @@ impl CodeModeService {
         exec: &ExecContext,
         response: &RuntimeResponse,
     ) -> Option<String> {
-        let cell_id = match response {
+        let mut read_keys = Vec::new();
+        let mut read_keys_with_seq = Vec::new();
+        let mut receipts = match response {
             RuntimeResponse::Result { cell_id, .. }
-            | RuntimeResponse::Terminated { cell_id, .. } => cell_id,
-            RuntimeResponse::Yielded { .. } => return None,
+            | RuntimeResponse::Terminated { cell_id, .. } => {
+                let mut cell_receipts = self.lock_fs_receipts().remove(cell_id);
+                if let Some(cell_receipts) = cell_receipts.as_mut() {
+                    read_keys = cell_receipts.read_keys();
+                    read_keys_with_seq = cell_receipts.read_keys_with_seq();
+                    if let Some((item, started_at_ms)) =
+                        cell_receipts.take_standalone_read_item(cell_id)
+                    {
+                        exec.session
+                            .send_event(
+                                &exec.turn,
+                                codex_protocol::protocol::EventMsg::ItemCompleted(
+                                    codex_protocol::protocol::ItemCompletedEvent {
+                                        thread_id: exec.session.thread_id,
+                                        turn_id: exec.turn.sub_id.clone(),
+                                        item: codex_protocol::items::TurnItem::CommandExecution(
+                                            item,
+                                        ),
+                                        content_token_count: None,
+                                        started_at_ms,
+                                        completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(
+                                        ),
+                                    },
+                                ),
+                            )
+                            .await;
+                    }
+                }
+                cell_receipts
+            }
+            RuntimeResponse::Yielded { .. } => None,
         };
-        let mut receipts = self.lock_fs_receipts().remove(cell_id)?;
-        if let Some((item, started_at_ms)) = receipts.take_standalone_read_item(cell_id) {
-            exec.session
-                .send_event(
-                    &exec.turn,
-                    codex_protocol::protocol::EventMsg::ItemCompleted(
-                        codex_protocol::protocol::ItemCompletedEvent {
-                            thread_id: exec.session.thread_id,
-                            turn_id: exec.turn.sub_id.clone(),
-                            item: codex_protocol::items::TurnItem::CommandExecution(item),
-                            content_token_count: None,
-                            started_at_ms,
-                            completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
-                        },
-                    ),
-                )
-                .await;
+        let is_replace_text_error = matches!(
+            response,
+            RuntimeResponse::Result {
+                error_text: Some(err),
+                ..
+            } if err.contains("replaceText:")
+        );
+        let (pending_shell, stale_hints) = {
+            let mut tracker = self.lock_shell_changes();
+            let hints = if is_replace_text_error {
+                let candidate_keys = receipts
+                    .as_ref()
+                    .map(fs_receipt::CellFsReceipts::unchanged_keys)
+                    .filter(|keys| !keys.is_empty())
+                    .unwrap_or(&read_keys);
+                tracker.stale_hints_for_keys(candidate_keys)
+            } else {
+                if !read_keys_with_seq.is_empty() {
+                    tracker.mark_fresh_up_to(&read_keys_with_seq);
+                }
+                Vec::new()
+            };
+            let pending = tracker.take_pending();
+            (pending, hints)
+        };
+        if receipts.is_none() && pending_shell.is_empty() && stale_hints.is_empty() {
+            return None;
         }
-        if !receipts.needs_store_reads() {
-            return receipts.render(/*store_dir*/ None);
+        let needs_store = receipts
+            .as_ref()
+            .is_some_and(fs_receipt::CellFsReceipts::needs_store_reads)
+            || fs_receipt::shell_changes_need_store_reads(&pending_shell)
+            || fs_receipt::shell_changes_need_store_reads(&stale_hints);
+        let mut render_all = move |store_dir: Option<&Path>| -> Option<String> {
+            let store = store_dir
+                .filter(|_| needs_store)
+                .and_then(|dir| codex_change_history::ChangeHistoryStore::open_existing(dir).ok());
+            let mut sections = Vec::new();
+            if let Some(cell_receipts) = receipts.take()
+                && let Some(text) = cell_receipts.render(store_dir)
+            {
+                sections.push(text);
+            }
+            if let Some(text) = fs_receipt::render_shell_changes(&pending_shell, store.as_ref()) {
+                sections.push(text);
+            }
+            if let Some(text) = fs_receipt::render_stale_replace_hints(&stale_hints, store.as_ref())
+            {
+                sections.push(text);
+            }
+            (!sections.is_empty()).then(|| sections.join("\n"))
+        };
+        if !needs_store {
+            return render_all(/*store_dir*/ None);
         }
         let change_history_dir = crate::exec_env::change_history_dir(exec.session.session_id());
-        tokio::task::spawn_blocking(move || receipts.render(Some(&change_history_dir)))
+        tokio::task::spawn_blocking(move || render_all(Some(&change_history_dir)))
             .await
             .ok()
             .flatten()
@@ -317,6 +404,7 @@ impl CodeModeService {
     pub(crate) async fn shutdown(&self) -> Result<(), String> {
         self.shutdown_token.cancel();
         self.lock_fs_receipts().clear();
+        self.lock_shell_changes().clear();
         // Join any initialization already in progress without initializing an unused service.
         match self
             .session

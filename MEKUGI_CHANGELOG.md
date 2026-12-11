@@ -88,7 +88,11 @@ git diff rust-v0.173.0 HEAD
   directories. Completed cells with `fs` mutations or no-op `writeFile` calls
   append a compact one-line-per-file edit receipt (status, path, line counts
   and changed line ranges, or `unchanged`) to the cell output without diff
-  hunks or change IDs. Completed cells with standalone `fs.readFile` calls
+  hunks or change IDs. Shell-driven (`git_shell`) edits to files already
+  observed through `fs` calls, including background shells that finish
+  after yielding, append a compact receipt with `mchanges` IDs on the next
+  cell output, and stale `replaceText` misses on those files include a
+  bounded unified diff hint. Completed cells with standalone `fs.readFile` calls
   (excluding paths mutated or written in the same cell) publish one coalesced
   `commandExecution` `Read` item with workspace-relative paths when inside the
   working directory (absolute otherwise) and no file contents. Incomplete
