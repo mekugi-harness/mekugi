@@ -548,7 +548,7 @@ fn stale_replace_hints_render_compact_unified_diff_and_clip_long_diffs() {
 }
 
 #[test]
-fn stale_replace_hints_bound_long_lines_and_include_all_merged_change_ids() {
+fn stale_replace_hints_bound_long_lines_and_use_valid_mchanges_cli_args() {
     let mut h = Harness::new();
     let reg = EntryKind::Regular { mode: 0o644 };
     let min_key = PathBuf::from("/workspace/bundle.min.js");
@@ -559,7 +559,7 @@ fn stale_replace_hints_bound_long_lines_and_include_all_merged_change_ids() {
     let v1 = h.blob(reg, "b".repeat(600).as_bytes());
     let v2 = h.blob(reg, "c".repeat(600).as_bytes());
     let rec1 = h.shell_record(vec![Harness::ev("bundle.min.js", v0, v1.clone())]);
-    let rec2 = h.shell_record(vec![Harness::ev("bundle.min.js", v1, v2)]);
+    let rec2 = h.shell_record(vec![Harness::ev("bundle.min.js", v1, v2.clone())]);
     tracker.record_shell_record(&rec1);
     tracker.record_shell_record(&rec2);
 
@@ -567,31 +567,93 @@ fn stale_replace_hints_bound_long_lines_and_include_all_merged_change_ids() {
     let rendered = render_stale_replace_hints(&hints, Some(&h.store)).expect("bounded stale hint");
     assert!(rendered.lines().all(|line| line.chars().count() <= 260));
     assert!(rendered.contains(&format!(
-        "... (run mchanges {},{} for full diff)",
+        "... (run mchanges {} {} for full diff)",
         rec1.id, rec2.id
     )));
+
+    // Exceeding MAX_DISPLAY_CHANGE_IDS falls back to a valid mchanges discovery prompt.
+    let mut prev = v2;
+    for ch in ['d', 'e', 'f', 'g'] {
+        let next = h.blob(reg, ch.to_string().repeat(600).as_bytes());
+        let rec = h.shell_record(vec![Harness::ev("bundle.min.js", prev, next.clone())]);
+        tracker.record_shell_record(&rec);
+        prev = next;
+    }
+    let many_hints = tracker.stale_hints_for_keys(&[min_key]);
+    let many_rendered =
+        render_stale_replace_hints(&many_hints, Some(&h.store)).expect("many stale hint");
+    assert!(
+        many_rendered.contains("... (run mchanges to inspect all 6 shell edits for full diff)")
+    );
 }
 
 #[test]
-fn stale_candidate_keys_include_reads_unchanged_and_mutated_files() {
-    let mut receipts = CellFsReceipts::default();
-    let root = PathBuf::from("/workspace");
-    let read_path = root.join("read_only.rs");
-    let noop_path = root.join("noop.rs");
-    let mut_path = root.join("partial.rs");
+fn stale_hints_prioritize_unchanged_targets_over_earlier_context_reads() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let mut tracker = ShellChangeTracker::default();
+    let keys: Vec<PathBuf> = ["a.rs", "b.rs", "c.rs", "z.rs"]
+        .iter()
+        .map(|name| PathBuf::from(format!("/workspace/{name}")))
+        .collect();
+    tracker.record_observed_keys(&keys);
 
-    let prepared = prepare_fs_read(
-        &read_path.to_string_lossy(),
-        &codex_utils_path_uri::PathUri::from_host_native_path(&root).expect("path uri"),
-        Some(&root),
-        None,
+    let v0 = h.blob(
+        reg, b"old
+",
     );
-    receipts.record_read_with_seq(prepared, 1);
-    receipts.record_unchanged_keys(std::slice::from_ref(&noop_path));
-    receipts.record_mutated_keys_with_seq(vec![mut_path.clone()], 1);
+    let v1 = h.blob(
+        reg, b"new
+",
+    );
+    let rec = h.shell_record(vec![
+        Harness::ev("a.rs", v0.clone(), v1.clone()),
+        Harness::ev("b.rs", v0.clone(), v1.clone()),
+        Harness::ev("c.rs", v0.clone(), v1.clone()),
+        Harness::ev("z.rs", v0, v1),
+    ]);
+    tracker.record_shell_record(&rec);
 
-    let candidates = receipts.stale_candidate_keys();
-    assert!(candidates.contains(&read_path));
-    assert!(candidates.contains(&noop_path));
-    assert!(candidates.contains(&mut_path));
+    let unchanged_hints = tracker.stale_hints_for_keys(&[keys[3].clone()]);
+    let read_hints = tracker.stale_hints_for_keys(&keys[0..3]);
+    let merged = merge_stale_hints(unchanged_hints, Vec::new(), read_hints);
+    let rendered = render_stale_replace_hints(&merged, Some(&h.store)).expect("prioritized hints");
+    assert!(rendered.contains("z.rs changed by shell since last read"));
+    assert!(!rendered.contains("c.rs changed by shell since last read"));
+}
+
+#[test]
+fn fs_write_ends_shell_interval_so_reversing_shell_edit_is_not_dropped() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let key = PathBuf::from("/workspace/color.rs");
+    let mut tracker = ShellChangeTracker::default();
+    tracker.record_observed_keys(std::slice::from_ref(&key));
+
+    let red = h.blob(
+        reg, b"red
+",
+    );
+    let green = h.blob(
+        reg, b"green
+",
+    );
+    let blue = h.blob(
+        reg, b"blue
+",
+    );
+
+    let rec1 = h.shell_record(vec![Harness::ev("color.rs", red.clone(), green)]);
+    tracker.record_shell_record(&rec1);
+
+    // A filesystem write snapshots stale hints for same-cell errors and closes the interval.
+    let pre_write = tracker.stale_hints_for_keys(std::slice::from_ref(&key));
+    assert_eq!(pre_write.len(), 1);
+    tracker.mark_fresh(std::slice::from_ref(&key));
+
+    // A later shell edit restoring the original bytes must NOT collapse to net-zero.
+    let rec2 = h.shell_record(vec![Harness::ev("color.rs", blue, red)]);
+    tracker.record_shell_record(&rec2);
+    assert_eq!(tracker.take_pending().len(), 1);
+    assert_eq!(tracker.stale_hints_for_keys(&[key]).len(), 1);
 }

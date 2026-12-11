@@ -45,7 +45,7 @@ pub(super) struct CellFsReceipts {
     read_cwd: Option<PathUri>,
     read_started_at_ms: Option<i64>,
     mutated_keys: HashSet<PathBuf>,
-    mutated_keys_with_seq: Vec<(PathBuf, u64)>,
+    pre_write_stale: Vec<ShellFileChange>,
     unchanged_keys: Vec<PathBuf>,
 }
 
@@ -126,29 +126,31 @@ impl CellFsReceipts {
         self.mutated_keys.extend(keys);
     }
 
-    pub(super) fn record_mutated_keys_with_seq(&mut self, keys: Vec<PathBuf>, seq: u64) {
-        self.mutated_keys_with_seq
-            .extend(keys.iter().cloned().map(|key| (key, seq)));
-        self.mutated_keys.extend(keys);
-    }
-
-    pub(super) fn mutated_keys_with_seq(&self) -> &[(PathBuf, u64)] {
-        &self.mutated_keys_with_seq
-    }
-
-    pub(super) fn stale_candidate_keys(&self) -> Vec<PathBuf> {
-        let mut keys = Vec::new();
-        for key in self
-            .unchanged_keys
-            .iter()
-            .chain(self.reads.iter().flat_map(|read| read.keys.iter()))
-            .chain(self.mutated_keys.iter())
-        {
-            if !keys.contains(key) {
-                keys.push(key.clone());
+    pub(super) fn record_pre_write_stale(&mut self, stale: Vec<ShellFileChange>) {
+        for change in stale {
+            if !self
+                .pre_write_stale
+                .iter()
+                .any(|existing| existing.display_path == change.display_path)
+            {
+                self.pre_write_stale.push(change);
             }
         }
-        keys
+    }
+
+    pub(super) fn take_pre_write_stale(&mut self) -> Vec<ShellFileChange> {
+        std::mem::take(&mut self.pre_write_stale)
+    }
+
+    pub(super) fn unchanged_keys(&self) -> &[PathBuf] {
+        &self.unchanged_keys
+    }
+
+    pub(super) fn read_keys(&self) -> Vec<PathBuf> {
+        self.reads
+            .iter()
+            .flat_map(|read| read.keys.iter().cloned())
+            .collect()
     }
 
     pub(super) fn record_unchanged(&mut self, paths: &[String], workspace_root: Option<&Path>) {
@@ -723,7 +725,6 @@ impl ShellChangeTracker {
         self.seq
     }
 
-    #[cfg(test)]
     pub(super) fn mark_fresh(&mut self, keys: &[PathBuf]) {
         self.observed_keys.extend(keys.iter().cloned());
         if keys.is_empty() {
@@ -866,7 +867,6 @@ impl ShellChangeTracker {
                 hints.push(change.clone());
             }
         }
-        hints.sort_by(|a, b| a.display_path.cmp(&b.display_path));
         hints
     }
 
@@ -944,6 +944,41 @@ pub(super) fn render_shell_changes(
     ))
 }
 
+pub(super) fn merge_stale_hints(
+    unchanged_hints: Vec<ShellFileChange>,
+    pre_write_hints: Vec<ShellFileChange>,
+    read_hints: Vec<ShellFileChange>,
+) -> Vec<ShellFileChange> {
+    let mut seen_paths = HashSet::new();
+    let mut merged = Vec::new();
+    for change in unchanged_hints
+        .into_iter()
+        .chain(pre_write_hints)
+        .chain(read_hints)
+    {
+        if seen_paths.insert(change.display_path.clone()) {
+            merged.push(change);
+        }
+    }
+    merged
+}
+
+fn format_mchanges_hint(ids: &[ChangeId]) -> String {
+    if ids.len() <= MAX_DISPLAY_CHANGE_IDS {
+        let args = ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("... (run mchanges {args} for full diff)")
+    } else {
+        format!(
+            "... (run mchanges to inspect all {} shell edits for full diff)",
+            ids.len()
+        )
+    }
+}
+
 fn truncate_diff_line(line: &str, max_chars: usize) -> (String, bool) {
     let mut chars = line.chars();
     let prefix: String = chars.by_ref().take(max_chars).collect();
@@ -1015,8 +1050,7 @@ pub(super) fn render_stale_replace_hints(
                     out_lines.push(bounded);
                 }
                 if clipped {
-                    let full_ids = format_change_id_list(&change.change_ids);
-                    out_lines.push(format!("... (run mchanges {full_ids} for full diff)"));
+                    out_lines.push(format_mchanges_hint(&change.change_ids));
                 }
                 Some(out_lines.join("\n"))
             });
