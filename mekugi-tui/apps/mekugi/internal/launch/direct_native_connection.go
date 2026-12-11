@@ -227,6 +227,8 @@ type directNativeConnection struct {
 	revision            uint64
 	seq                 uint64
 	mainThread          string
+	hookReviews         []directHookReview
+	pendingForkPrompt   string
 	ownerThread         string
 	unsubmittedStart    map[string]any
 	draftPermissions    directDraftPermissions
@@ -520,8 +522,10 @@ func (c *directNativeConnection) startFreshThread(ctx context.Context, params ma
 	if err := c.wire.Call(ctx, "thread/start", params, &resp); err != nil {
 		return fmt.Errorf("start native thread: %w", err)
 	}
+	reviews, reviewErr := c.loadHookReviews(ctx, resp.Thread.ID)
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
+	c.setHookReviewsLocked(reviews, reviewErr)
 	if len(resp.Thread.Turns) == 0 {
 		c.unsubmittedStart = params
 		c.draftPermissions = directDraftPermissions{
@@ -623,8 +627,10 @@ func (c *directNativeConnection) attachResumedThread(ctx context.Context, thread
 	if err := c.wire.Call(ctx, "thread/resume", params, &resp); err != nil {
 		return fmt.Errorf("resume native thread %s: %w", threadID, err)
 	}
+	reviews, reviewErr := c.loadHookReviews(ctx, resp.Thread.ID)
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
+	c.setHookReviewsLocked(reviews, reviewErr)
 	c.hydrateThreadTurnsLocked(resp.Thread.ID, resp.Thread.Turns)
 	c.publishLocked()
 	c.mu.Unlock()
@@ -712,6 +718,7 @@ func (c *directNativeConnection) applyThreadBootstrapLocked(response directThrea
 	threadID, cwd, name := response.Thread.ID, cmp.Or(response.Cwd, response.Thread.Cwd), response.Thread.Name
 	model, effort, tier := response.Model, response.ReasoningEffort, response.ServiceTier
 	c.unsubmittedStart = nil
+	c.pendingForkPrompt = ""
 	previousThread, previousWorkspace := c.mainThread, c.workspace
 	if c.mainThread != threadID {
 		c.resetPredictionLocked("")
@@ -1087,6 +1094,9 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 	}
 
 	var approvals []prompt.ApprovalView
+	for _, review := range c.hookReviews {
+		approvals = append(approvals, review.view)
+	}
 	var questions []prompt.CallView
 	for _, id := range c.requestOrder {
 		req := c.requests[id]

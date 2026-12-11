@@ -102,6 +102,8 @@ export type RemoteHumanMethod =
   | "model/list"
   | "permissionProfile/list"
   | "skills/list"
+  | "hooks/list"
+  | "hooks/trust"
   | "featureUse/read"
   | "server/diagnostics"
   | "turn/start"
@@ -554,18 +556,22 @@ export type ApprovalChoice = {
 
 export type Approval = {
   id: string;
-  requestId: RequestId;
-  method:
-    | "item/commandExecution/requestApproval"
-    | "item/fileChange/requestApproval"
-    | "shellGuard/requestApproval";
   threadId: string;
   agent?: string;
   title: string;
   subject?: string;
   details: Array<string>;
   choices: Array<ApprovalChoice>;
-};
+} & (
+  | {
+      requestId: RequestId;
+      method:
+        | "item/commandExecution/requestApproval"
+        | "item/fileChange/requestApproval"
+        | "shellGuard/requestApproval";
+    }
+  | { method: "hooks/trust"; requestId?: never; key: string; currentHash: string }
+);
 
 export type QuestionOption = {
   label: string;

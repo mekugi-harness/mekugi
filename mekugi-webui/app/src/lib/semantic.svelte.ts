@@ -1,4 +1,7 @@
+import type { HooksListResponse } from "@codex-protocol/v2/HooksListResponse";
+import type { HooksTrustParams } from "@codex-protocol/v2/HooksTrustParams";
 import type { Machine } from "./hub.svelte";
+import { workspacePath } from "./diff";
 import { errorText, TransportError, type Connection } from "./transport";
 import { streams } from "./stream.svelte";
 import { SideAnswer } from "./side-answer.svelte";
@@ -477,6 +480,14 @@ export class ThreadControl {
   #answersByMachine = new WeakMap<Machine, Map<string, SideAnswer>>();
   #predictionRequest?: { threadId: string; sourceTurnId: string };
 
+  #hookReview?: AbortController;
+  #hookReviewPending = $state(false);
+  hookReviewError = $state<string>();
+
+  get awaitingHookReview(): boolean {
+    return this.#hookReviewPending || this.prompts.approvals[0]?.method === "hooks/trust";
+  }
+
   pending = $state(0);
   error = $state<string | undefined>();
   prompts = $state.raw<Prompts>({ approvals: [], questions: [] });
@@ -547,6 +558,69 @@ export class ThreadControl {
     this.error = undefined;
   }
 
+  async reviewHooks(attached: boolean): Promise<void> {
+    const machine = this.#machine;
+    const threadId = this.#id;
+    if (this.#hookReview || !threadId || threadId !== this.#main || machine?.connection !== "open")
+      return;
+    this.#hookReviewPending = attached;
+    if (!attached) return;
+    this.#hookReview = new AbortController();
+    const { signal } = this.#hookReview;
+    try {
+      const inventory = await machine.request<HooksListResponse>(
+        "hooks/list",
+        { threadId },
+        { signal },
+      );
+      if (signal.aborted || inventory.bypassHookTrust) return;
+      const approvals: Approval[] = [];
+      for (const entry of inventory.data) {
+        for (const hook of entry.hooks) {
+          if (hook.trustStatus !== "untrusted" && hook.trustStatus !== "modified") continue;
+          if (!hook.key || !hook.currentHash) {
+            this.hookReviewError = "The hook inventory omitted a trust identity.";
+            continue;
+          }
+          const id = `hook-trust:${++this.#nextPromptView}`;
+          const details = [
+            `Trust: ${hook.trustStatus}`,
+            `Source: ${workspacePath(hook.sourcePath, entry.cwd ?? "")}`,
+            `Event: ${hook.eventName}`,
+          ];
+          if (hook.matcher) details.push(`Matcher: ${hook.matcher}`);
+          if (!hook.enabled) details.push("Disabled; trusting does not enable this hook.");
+          details.push("Hooks can execute commands. Trust only hooks you have reviewed.");
+          this.#visiblePrompts.set(id, { viewId: id });
+          approvals.push({
+            id,
+            threadId,
+            method: "hooks/trust",
+            key: hook.key,
+            currentHash: hook.currentHash,
+            title: "Trust this hook?",
+            subject:
+              hook.handlerType === "command"
+                ? hook.command
+                : hook.handlerType === "mcpTool"
+                  ? `${hook.server} ${hook.tool}`
+                  : hook.handlerType,
+            details,
+            choices: [
+              { id: 0, label: "Continue without trusting", decision: "decline" },
+              { id: 1, label: "Trust this hook", decision: "accept" },
+            ],
+          });
+        }
+      }
+      this.prompts = { ...this.prompts, approvals: [...approvals, ...this.prompts.approvals] };
+    } catch (error) {
+      if (!signal.aborted) this.hookReviewError = `Could not check hook trust: ${errorText(error)}`;
+    } finally {
+      if (!signal.aborted) this.#hookReviewPending = false;
+    }
+  }
+
   editor(key = this.#id ?? "default"): Editor {
     let entry = this.#editors.get(key);
     if (!entry) {
@@ -579,6 +653,10 @@ export class ThreadControl {
   }
 
   #clearPrompts(): void {
+    this.#hookReview?.abort();
+    this.#hookReview = undefined;
+    this.#hookReviewPending = false;
+    this.hookReviewError = undefined;
     this.prompts = { approvals: [], questions: [] };
     this.#visiblePrompts.clear();
   }
@@ -586,6 +664,7 @@ export class ThreadControl {
   #listenForPrompts(machine: Machine): void {
     this.#stopRequests?.();
     this.#clearPrompts();
+    this.#hookReviewPending = this.#id === this.#main;
     this.#stopRequests = machine.onServerRequest((req) => this.#onServerRequest(req));
   }
 
@@ -764,6 +843,7 @@ export class ThreadControl {
     const id = this.#id;
     const machine = this.#machine;
     if (!id || !machine) return "Open a thread on an execution machine first.";
+    if (this.awaitingHookReview) return "Review hook trust before sending input.";
     const stream = streams.current;
     const draftAttachments: DraftAttachments = Array.isArray(attachments)
       ? { count: attachments.length, read: () => Promise.resolve(attachments) }
@@ -906,7 +986,7 @@ export class ThreadControl {
   async steerWaiting(expectedTurnId: string): Promise<void> {
     const machine = this.#machine;
     const threadId = this.#id;
-    if (!machine || !threadId || this.pending) return;
+    if (!machine || !threadId || this.pending || this.awaitingHookReview) return;
     const queued = this.queued.filter((item) => item.kind === "message");
     this.error = undefined;
     this.pending++;
@@ -944,6 +1024,7 @@ export class ThreadControl {
       );
     if (action === "discard") return replace();
     if (action === "edit") return replace({ ...draft, editing: true });
+    if (this.awaitingHookReview) return;
     const edited = edits
       ? {
           ...draft,
@@ -1173,15 +1254,32 @@ export class ThreadControl {
     }
   }
 
-  decideApproval(approval: Approval, choiceIndex: number, reason = ""): string | undefined {
+  async decideApproval(
+    approval: Approval,
+    choiceIndex: number,
+    reason = "",
+  ): Promise<string | undefined> {
     const machine = this.#machine;
     if (!machine || machine.connection !== "open") {
       return "Wait for this machine to reconnect before answering.";
     }
-    if (!this.prompts.approvals.includes(approval)) return "This approval is no longer available.";
+    if (this.prompts.approvals[0] !== approval) return "This approval is no longer available.";
     const choice = approval.choices.find((c) => c.id === choiceIndex);
     if (!choice) return "This approval choice is no longer available.";
-    if (approval.method === "item/commandExecution/requestApproval") {
+    if (approval.method === "hooks/trust") {
+      const signal = this.#hookReview?.signal;
+      if (!signal) return "This approval is no longer available.";
+      if (choice.decision === "accept") {
+        const { threadId, key, currentHash } = approval;
+        const params: HooksTrustParams = { threadId, key, currentHash };
+        try {
+          await machine.request("hooks/trust", params, { signal });
+        } catch (error) {
+          if (!signal.aborted) return `Could not save hook trust: ${errorText(error, true)}`;
+        }
+        if (signal.aborted) return;
+      }
+    } else if (approval.method === "item/commandExecution/requestApproval") {
       const response: CommandExecutionRequestApprovalResponse = { decision: choice.decision };
       machine.respond(approval.requestId, response);
     } else if (approval.method === "item/fileChange/requestApproval") {
@@ -1243,6 +1341,7 @@ export class ThreadControl {
     if (machine !== this.#machine || call.threadId !== this.#id || machine.connection !== "open")
       return "Wait for this machine to reconnect before answering.";
     if (call.requestId === undefined) {
+      if (this.awaitingHookReview) return "Review hook trust before sending input.";
       const stream = streams.current;
       const pending = stream.main.questions.find((candidate) => candidate.id === call.id);
       if (

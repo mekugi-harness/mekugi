@@ -54,6 +54,7 @@ function fakeMachine(handlers = {}) {
     async request(method, params) {
       requests.push({ method, params });
       if (handlers[method]) return handlers[method](params);
+      if (method === "hooks/list") return { bypassHookTrust: false, data: [] };
       return {};
     },
     async resource(kind, params) {
@@ -113,6 +114,102 @@ test("Away follows native family updates, not the displayed child", async () => 
   assert.equal(control.away, true);
   control.release();
   assert.equal(control.away, false);
+});
+
+test("closing a thread drops its pending hook inventory", async () => {
+  const inventory = Promise.withResolvers();
+  const machine = fakeMachine({ "hooks/list": () => inventory.promise });
+  const control = new ThreadControl();
+  control.connect("root", machine);
+  const review = control.reviewHooks(true);
+  machine.emitNotification({ method: "thread/closed", params: { threadId: "root" } });
+  inventory.resolve({
+    data: [
+      {
+        hooks: [
+          { key: "late", currentHash: "old", trustStatus: "untrusted", sourcePath: "/hooks.json" },
+        ],
+      },
+    ],
+  });
+  await review;
+  assert.deepEqual(control.prompts.approvals, []);
+  assert.equal(control.awaitingHookReview, false);
+  control.release();
+});
+
+test("hook review blocks first input, declines by default, and retries exact trust", async () => {
+  const record = {
+    handlerType: "command",
+    command: "printf reviewed",
+    sourcePath: "/repo/.codex/hooks.json",
+    eventName: "sessionStart",
+    enabled: true,
+  };
+  let failSave = true;
+  const machine = fakeMachine({
+    "hooks/list": ({ threadId }) => ({
+      bypassHookTrust: threadId === "bypass",
+      data: [
+        {
+          cwd: "/repo",
+          hooks: [
+            { ...record, key: "untouched", currentHash: "old", trustStatus: "trusted" },
+            { ...record, key: "decline", currentHash: "one", trustStatus: "untrusted" },
+            {
+              ...record,
+              key: "modified.key",
+              currentHash: "decl/content",
+              trustStatus: "modified",
+            },
+          ],
+        },
+      ],
+    }),
+    "hooks/trust": () => {
+      if (failSave) throw new TransportError("store unavailable", "refused");
+      return {};
+    },
+  });
+  const control = new ThreadControl();
+  control.connect("root", machine);
+  assert.match(await control.sendInput("first message", []), /review hook trust/i);
+  await control.reviewHooks(true);
+  await control.reviewHooks(true);
+  const [first, second] = control.prompts.approvals;
+  assert.equal(control.prompts.approvals.length, 2);
+  assert.equal(first.details[1], "Source: .codex/hooks.json");
+  assert.equal(first.choices[0].label, "Continue without trusting");
+  assert.match(await control.decideApproval(second, 1), /no longer available/);
+  assert.match(await control.decideApproval(first, 2), /choice is no longer available/);
+  assert.equal(await control.decideApproval(first, 0), undefined);
+  assert.equal(
+    machine.requests.some(({ method }) => method === "hooks/trust"),
+    false,
+  );
+  assert.match(await control.decideApproval(second, 1), /store unavailable/);
+  assert.equal(control.prompts.approvals[0], second);
+  assert.equal(control.awaitingHookReview, true);
+  failSave = false;
+  assert.equal(await control.decideApproval(second, 1), undefined);
+  assert.equal(control.awaitingHookReview, false);
+  assert.deepEqual(
+    machine.requests.filter(({ method }) => method === "hooks/trust").map(({ params }) => params),
+    Array.from({ length: 2 }, () => ({
+      threadId: "root",
+      key: "modified.key",
+      currentHash: "decl/content",
+    })),
+  );
+  control.connect("bypass", machine);
+  await control.reviewHooks(true);
+  assert.deepEqual(control.prompts.approvals, []);
+  assert.equal(control.awaitingHookReview, false);
+  assert.deepEqual(
+    machine.requests.filter(({ method }) => method === "hooks/list").map(({ params }) => params),
+    [{ threadId: "root" }, { threadId: "bypass" }],
+  );
+  control.release();
 });
 
 function resumedThread(id, initialTurnsPage) {
@@ -508,7 +605,7 @@ test("queued sendInput supplies clientUserMessageId and refreshQueue reads respo
   });
   const control = new ThreadControl();
   control.connect("t1", machine);
-  await new Promise((r) => setTimeout(r, 10));
+  await control.reviewHooks(true);
   assert.equal(control.queued.length, 1);
   assert.equal(control.queued[0].id, "q1");
 
@@ -526,6 +623,7 @@ test("browser shell drafts execute immediately or queue without model input", as
   const machine = fakeMachine();
   const control = new ThreadControl();
   control.connect("t1", machine);
+  await control.reviewHooks(true);
 
   assert.equal(await control.sendInput("!printf '%s' x "), undefined);
   assert.equal(await control.sendInput("!pwd", [], { queue: true }), undefined);
@@ -589,7 +687,7 @@ test("editing waiting browser messages uses the native originals and leaves shel
   });
   const control = new ThreadControl();
   control.connect("t1", machine);
-  await Promise.resolve();
+  await control.reviewHooks(true);
   await control.steerWaiting("active-turn");
   assert.deepEqual(
     machine.requests.filter((r) => ["turn/steer", "thread/queue/delete"].includes(r.method)),
@@ -644,6 +742,7 @@ test("a refused browser draft retains the same input and destination for explici
   });
   const control = new ThreadControl();
   control.connect("original-thread", machine);
+  await control.reviewHooks(true);
   let transferred = false;
   assert.equal(
     await control.sendInput("Keep this", [{ source: "upload", name: "a.png", data: "AA==" }], {
@@ -662,6 +761,9 @@ test("a refused browser draft retains the same input and destination for explici
   assert.equal(machine.requests.filter((r) => r.method === "thread/queue/add").length, 1);
   control.connect("original-thread", machine);
   fail = false;
+  await control.recover(recovery.id, "retry");
+  assert.equal(machine.requests.filter((r) => r.method === "thread/queue/add").length, 1);
+  await control.reviewHooks(true);
   await control.recover(recovery.id, "retry");
   const [first, retry] = machine.requests.filter((r) => r.method === "thread/queue/add");
   assert.deepEqual(retry, first);
@@ -682,6 +784,7 @@ test("explicit skill choices follow edits and send the chosen catalog paths", as
   const machine = fakeMachine();
   const control = new ThreadControl();
   control.connect("t1", machine);
+  await control.reviewHooks(true);
   assert.equal(await control.sendInput(edited, [], { skills }), undefined);
   const request = machine.requests.find(({ method }) => method === "turn/start");
   assert.deepEqual(request.params.input, [
@@ -711,7 +814,7 @@ test("shellGuard/requestApproval preserves argument boundaries with shell quotin
   assert.equal(prompt.approval.subject, "rm -rf '/tmp/a b' 'it'\\''s' ''");
 });
 
-test("approval without a native session decision remains one-time", () => {
+test("approval without a native session decision remains one-time", async () => {
   const machine = fakeMachine({ "thread/queue/list": () => ({ data: [], nextCursor: null }) });
   const control = new ThreadControl();
   control.connect("t1", machine);
@@ -738,14 +841,14 @@ test("approval without a native session decision remains one-time", () => {
     ["accept", "decline"],
   );
 
-  const err = control.decideApproval(approval, 0);
+  const err = await control.decideApproval(approval, 0);
   assert.equal(err, undefined);
   assert.deepEqual(machine.responses, [{ id: 10, result: { decision: "accept" } }]);
   assert.equal(control.prompts.approvals.length, 0);
   control.release();
 });
 
-test("WebUI offers and sends session approval only for supported requests", () => {
+test("WebUI offers and sends session approval only for supported requests", async () => {
   const machine = fakeMachine({ "thread/queue/list": () => ({ data: [], nextCursor: null }) });
   const control = new ThreadControl();
   control.connect("t1", machine);
@@ -789,11 +892,11 @@ test("WebUI offers and sends session approval only for supported requests", () =
         approval.choices.map(({ decision }) => decision),
         ["accept", "decline"],
       );
-      assert.equal(control.decideApproval(approval, 0), undefined);
+      assert.equal(await control.decideApproval(approval, 0), undefined);
       continue;
     }
     const remember = approval.choices.find(({ label }) => label === "Allow for session");
-    assert.equal(control.decideApproval(approval, remember.id), undefined);
+    assert.equal(await control.decideApproval(approval, remember.id), undefined);
     assert.deepEqual(machine.responses.at(-1), {
       id,
       result:
@@ -2708,6 +2811,7 @@ test("ThreadControl handles slash commands locally instead of forwarding to turn
   const machine = fakeMachine();
   const control = new ThreadControl();
   control.connect("t-slash", machine);
+  await control.reviewHooks(true);
 
   assert.equal(await control.sendInput("/compact", []), undefined);
   assert.equal(await control.sendInput("/compact", [], { queue: true }), undefined);

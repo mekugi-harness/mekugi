@@ -16,7 +16,9 @@
   const recoveries = $derived(semantic.recoveries);
   const answer = $derived(semantic.sideAnswer);
   const hasWaiting = $derived(queued.some((item) => item.kind === "message"));
-  const disabled = $derived(semantic.connection !== "open" || semantic.pending > 0);
+  const disabled = $derived(
+    semantic.connection !== "open" || semantic.pending > 0 || semantic.awaitingHookReview,
+  );
   const processes = $derived(streams.current.processes);
   let processError = $state<string>();
   let stopping = $state.raw(new Set<string>());

@@ -135,6 +135,7 @@
       stream.session?.thread !== target ||
       semantic.threadId !== target ||
       semantic.connection !== "open" ||
+      semantic.awaitingHookReview ||
       unavailable
     )
       return;
@@ -157,7 +158,9 @@
     fileRequest?.abort();
   });
 
-  const disabled = $derived(!!unavailable || sending || semantic.connection !== "open");
+  const disabled = $derived(
+    !!unavailable || sending || semantic.connection !== "open" || semantic.awaitingHookReview,
+  );
   const stoppable = $derived(!!input?.stoppable || !!stream.activeTurnId);
   const notice = $derived(unavailable ? undefined : (stream.retryNotice ?? stream.notice));
   const prediction = $derived(

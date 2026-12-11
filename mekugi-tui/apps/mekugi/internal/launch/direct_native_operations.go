@@ -123,6 +123,12 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, in sessiona
 	if strings.HasPrefix(text, "/") {
 		return c.handleSlashCommand(ctx, in.Draft, in.Intent)
 	}
+	c.mu.Lock()
+	reviewingHooks := len(c.hookReviews) != 0
+	c.mu.Unlock()
+	if reviewingHooks {
+		return errHookReviewPending
+	}
 	if strings.HasPrefix(text, "!") {
 		if hasAttachments {
 			return &sessionapi.NativeFailure{Status: http.StatusBadRequest, Reason: "attachments are not supported with shell commands"}
@@ -218,6 +224,10 @@ func (c *directNativeConnection) startInputTurn(ctx context.Context, threadID st
 	params := map[string]any{"threadId": threadID, "input": input}
 	var clientID string
 	c.mu.Lock()
+	if len(c.hookReviews) != 0 {
+		c.mu.Unlock()
+		return errHookReviewPending
+	}
 	if _, pending := c.firstInputs[threadID]; !pending && len(c.items[threadID]) == 0 {
 		content, err := json.Marshal(input)
 		if err != nil {
@@ -303,6 +313,10 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft c
 	restDraft = restDraft.Trimmed()
 	rest := restDraft.Text
 	c.mu.Lock()
+	if len(c.hookReviews) != 0 && (verb == "/oneoff" || verb == "/btw" || verb == "/compact") {
+		c.mu.Unlock()
+		return errHookReviewPending
+	}
 	mainID := c.mainThread
 	if (verb != "/permissions" || rest != "") && c.isPermissionMenuLocked() {
 		c.clearMenuLocked()
@@ -791,6 +805,9 @@ func (c *directNativeConnection) handleInterrupt(ctx context.Context, intent ses
 
 func (c *directNativeConnection) handleApproval(ctx context.Context, intent sessionpresentation.ApprovalIntent) error {
 	c.mu.Lock()
+	if len(c.hookReviews) > 0 && c.hookReviews[0].view.ID == intent.Request {
+		return c.decideHookReview(ctx, intent, &c.hookReviews[0])
+	}
 	req := c.requests[intent.Request]
 	if req == nil || req.approval == nil {
 		c.mu.Unlock()

@@ -416,7 +416,9 @@ git diff rust-v0.173.0 HEAD
   Remote-human connections enforce authority at `mekugi-app-server`, blocking
   native startup / host process RPCs and private secret prompts (`sudo`
   password, GPG passphrase, and `is_secret` user input) while leaving active
-  turns running when the remote connection closes.
+  turns running when the remote connection closes. Both interactive clients can
+  list a loaded thread's hooks and trust the exact reviewed hash. Hook trust
+  refreshes loaded runtimes without giving remote humans generic config writes.
 
 - Remote-human connections can use session approval for eligible commands
   and file changes. Guarded VCS approvals remember exact arguments,

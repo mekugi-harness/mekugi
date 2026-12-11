@@ -1320,7 +1320,11 @@ export class Stream {
   #stopOpen?: () => void;
   #requests = new AbortController();
   #selected = false;
-  #subscribed = false;
+  #subscribed = $state(false);
+
+  get attached(): boolean {
+    return this.#subscribed;
+  }
   #maySubscribe = false;
   #hydration?: Promise<void>;
   #resumeRequest?: Promise<ThreadResumeResponse>;

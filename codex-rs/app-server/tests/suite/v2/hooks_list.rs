@@ -15,9 +15,12 @@ use codex_app_server_protocol::HookTrustStatus;
 use codex_app_server_protocol::HooksListEntry;
 use codex_app_server_protocol::HooksListParams;
 use codex_app_server_protocol::HooksListResponse;
+use codex_app_server_protocol::HooksTrustParams;
+use codex_app_server_protocol::HooksTrustResponse;
 use codex_app_server_protocol::MergeStrategy;
 use codex_app_server_protocol::PluginInstallParams;
 use codex_app_server_protocol::PluginInstallResponse;
+use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ThreadArchiveParams;
 use codex_app_server_protocol::ThreadArchiveResponse;
 use codex_app_server_protocol::ThreadStartParams;
@@ -1818,5 +1821,89 @@ command = "python3 {}"
             .count(),
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn hooks_trust_persists_only_the_exact_reviewed_hash() -> Result<()> {
+    let codex_home = TempDir::new()?;
+    MockResponsesConfig::new("http://127.0.0.1:9")
+        .with_extra_config(
+            r#"
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "echo reviewed"
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "echo still untrusted"
+"#,
+        )
+        .write(codex_home.path())?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .build_initialized_with_timeout(DEFAULT_TIMEOUT)
+        .await?;
+    let start = app
+        .send_thread_start_request_with_auto_env(ThreadStartParams::default())
+        .await?;
+    let ThreadStartResponse { thread, .. } =
+        timeout(DEFAULT_TIMEOUT, app.read_response(start)).await??;
+    let list = HooksListParams {
+        thread_id: Some(thread.id.clone()),
+        ..Default::default()
+    };
+    let inventory_id = app.send_hooks_list_request(list.clone()).await?;
+    let inventory: HooksListResponse =
+        timeout(DEFAULT_TIMEOUT, app.read_response(inventory_id)).await??;
+    let [hook, neighbor] = inventory.data[0].hooks.as_slice() else {
+        anyhow::bail!("expected two installed test hooks");
+    };
+    assert_eq!(hook.trust_status, HookTrustStatus::Untrusted);
+    assert_eq!(neighbor.trust_status, HookTrustStatus::Untrusted);
+    let request = HooksTrustParams {
+        thread_id: thread.id,
+        key: hook.key.clone(),
+        current_hash: hook.current_hash.clone(),
+    };
+
+    let before = std::fs::read(codex_home.path().join("config.toml"))?;
+    for invalid in [
+        HooksTrustParams {
+            current_hash: "stale".into(),
+            ..request.clone()
+        },
+        HooksTrustParams {
+            key: neighbor.key.clone(),
+            ..request.clone()
+        },
+        HooksTrustParams {
+            thread_id: "unknown".into(),
+            ..request.clone()
+        },
+    ] {
+        let id = app
+            .send_request("hooks/trust", Some(serde_json::to_value(&invalid)?))
+            .await?;
+        timeout(
+            DEFAULT_TIMEOUT,
+            app.read_stream_until_error_message(RequestId::Integer(id)),
+        )
+        .await??;
+        assert_eq!(
+            std::fs::read(codex_home.path().join("config.toml"))?,
+            before
+        );
+    }
+    let id = app
+        .send_request("hooks/trust", Some(serde_json::to_value(&request)?))
+        .await?;
+    let _: HooksTrustResponse = timeout(DEFAULT_TIMEOUT, app.read_response(id)).await??;
+    let inventory_id = app.send_hooks_list_request(list).await?;
+    let inventory: HooksListResponse =
+        timeout(DEFAULT_TIMEOUT, app.read_response(inventory_id)).await??;
+    let mut expected = hook.clone();
+    expected.trust_status = HookTrustStatus::Trusted;
+    assert_eq!(inventory.data[0].hooks, vec![expected, neighbor.clone()]);
     Ok(())
 }

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::config_manager::ConfigManager;
 use crate::config_manager_service::ConfigManagerError;
+use crate::config_manager_service::hook_trusted_hash_edit;
 use crate::error_code::internal_error;
 use crate::error_code::invalid_request;
 use crate::model_catalog::ModelCatalog;
@@ -33,6 +34,8 @@ use codex_app_server_protocol::ConfiguredHookMatcherGroup;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetParams;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetResponse;
 use codex_app_server_protocol::FeedbackRequirements;
+use codex_app_server_protocol::HooksTrustParams;
+use codex_app_server_protocol::HooksTrustResponse;
 use codex_app_server_protocol::InAppBrowserRequirements;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ManagedHooksRequirements;
@@ -58,6 +61,7 @@ use codex_features::feature_for_key;
 use codex_model_provider::create_model_provider;
 use codex_protocol::config_types::ForcedLoginMethod;
 use codex_protocol::config_types::WebSearchMode;
+use codex_protocol::protocol::HookTrustStatus;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -183,6 +187,45 @@ impl ConfigRequestProcessor {
         self.handle_config_mutation_result(self.write_value(params).await)
             .await
             .map(ClientResponsePayload::ConfigValueWrite)
+    }
+
+    #[tracing::instrument(skip_all, fields(thread_id = params.thread_id))]
+    pub(crate) async fn hooks_trust(
+        &self,
+        params: HooksTrustParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let thread = super::lookup_loaded_thread(&self.thread_manager, &params.thread_id).await?;
+        if thread.config().await.bypass_hook_trust {
+            return Err(invalid_request("this thread bypasses hook trust"));
+        }
+        let hook = thread
+            .list_hooks()
+            .hooks
+            .into_iter()
+            .find(|hook| {
+                !hook.builtin
+                    && !hook.is_managed
+                    && hook.key == params.key
+                    && hook.current_hash == params.current_hash
+                    && !hook.current_hash.is_empty()
+            })
+            .ok_or_else(|| invalid_request("the reviewed hook no longer matches this thread"))?;
+        match hook.trust_status {
+            HookTrustStatus::Trusted => {}
+            HookTrustStatus::Untrusted | HookTrustStatus::Modified => {
+                self.batch_write(ConfigBatchWriteParams {
+                    edits: vec![hook_trusted_hash_edit(&hook.key, &hook.current_hash)],
+                    file_path: None,
+                    expected_version: None,
+                    reload_user_config: true,
+                })
+                .await?;
+            }
+            HookTrustStatus::Managed => {
+                return Err(invalid_request("managed hooks do not require trust"));
+            }
+        }
+        Ok(Some(HooksTrustResponse {}.into()))
     }
 
     pub(crate) async fn batch_write(

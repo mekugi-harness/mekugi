@@ -1,0 +1,10 @@
+- article:
+  - heading "Trust this hook?" [level=2]
+  - text: 1 of 2
+  - code: printf reviewed
+  - paragraph: "Trust: untrusted"
+  - paragraph: "Source: hooks.json"
+  - paragraph: "Event: sessionStart"
+  - paragraph: Hooks can execute commands. Trust only hooks you have reviewed.
+  - button "Continue without trusting"
+  - button "Trust this hook"

@@ -115,6 +115,19 @@
     };
   });
 
+  $effect(() => {
+    const current = stream;
+    const attached = current.attached;
+    if (
+      displayed === id &&
+      current.threadId === id &&
+      semantic.connection === "open" &&
+      (attached || !current.hydrating)
+    ) {
+      void untrack(() => semantic.reviewHooks(attached));
+    }
+  });
+
   const session = $derived(stream.session);
   const title = $derived(
     showingSide
@@ -639,6 +652,11 @@
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
     >
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        {#if semantic.hookReviewError}
+          <div class="px-4 py-2">
+            <Alert>{semantic.hookReviewError}</Alert>
+          </div>
+        {/if}
         {#if stream.error}
           <div class="mx-auto w-full max-w-column px-4 pt-3 max-sm:px-2">
             <Alert>{stream.error}</Alert>
@@ -707,7 +725,8 @@
                     const next = questionChannel[questionPosition + 1];
                     if (next) selectedQuestion = next.key;
                   }}
-                  unavailable={stream.connection !== "open"}
+                  unavailable={stream.connection !== "open" ||
+                    (currentQuestion.call.requestId === undefined && semantic.awaitingHookReview)}
                 />
               {/key}
             {/if}

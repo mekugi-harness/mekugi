@@ -617,6 +617,15 @@ fn writable_key_path(
     Ok(segments)
 }
 
+pub(crate) fn hook_trusted_hash_edit(hook_key: &str, current_hash: &str) -> ApiConfigEdit {
+    let escaped_hook_key = hook_key.replace('\\', "\\\\").replace('"', "\\\"");
+    ApiConfigEdit {
+        key_path: format!(r#"hooks.state."{escaped_hook_key}".trusted_hash"#),
+        value: serde_json::json!(current_hash),
+        merge_strategy: MergeStrategy::Replace,
+    }
+}
+
 fn parse_key_path(path: &str) -> Result<Vec<String>, String> {
     if path.trim().is_empty() {
         return Err("keyPath must not be empty".to_string());

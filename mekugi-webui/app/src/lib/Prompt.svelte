@@ -132,13 +132,17 @@
     submittedWithFocus = card.contains(document.activeElement);
     const pending = promptState;
     pending.sending = true;
-    pending.error = semantic.decideApproval(
+    pending.error = await semantic.decideApproval(
       approval,
       choice,
       choice === pending.deny ? pending.reason : "",
     );
     pending.accepted = !pending.error;
     pending.sending = false;
+    if (pending.error) {
+      await tick();
+      card?.querySelector<HTMLElement>("[role=alert]")?.focus();
+    }
   }
 
   const text = "my-2 whitespace-pre-wrap";

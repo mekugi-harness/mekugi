@@ -138,6 +138,8 @@ func (m *mockNativeAppServer) handleCall(method string, params jsontext.Value) a
 	switch method {
 	case "initialize":
 		return map[string]any{"userAgent": "mekugi-app-server/test"}
+	case "hooks/list":
+		return map[string]any{"bypassHookTrust": false, "data": []any{}}
 	case "thread/start":
 		cwd := "/tmp/ws"
 		var startParams struct {

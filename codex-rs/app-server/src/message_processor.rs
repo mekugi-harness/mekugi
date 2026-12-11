@@ -1742,7 +1742,16 @@ impl MessageProcessor {
                 self.catalog_processor.skills_extra_roots_set(params).await
             }
             ClientRequest::HooksList { params, .. } => {
-                self.catalog_processor.hooks_list(params).await
+                if session.origin == crate::transport::ConnectionOrigin::RemoteHuman
+                    && params.thread_id.is_none()
+                {
+                    Err(invalid_request("hook listing requires a threadId"))
+                } else {
+                    self.catalog_processor.hooks_list(params).await
+                }
+            }
+            ClientRequest::HooksTrust { params, .. } => {
+                self.config_processor.hooks_trust(params).await
             }
             ClientRequest::MarketplaceAdd { params, .. } => {
                 self.marketplace_processor.marketplace_add(params).await
@@ -2138,6 +2147,8 @@ fn is_allowed_for_remote_human(method: &str) -> bool {
         "initialize"
             | "model/list"
             | "skills/list"
+            | "hooks/list"
+            | "hooks/trust"
             | "permissionProfile/list"
             | "review/start"
             | "turn/start"
@@ -2265,6 +2276,8 @@ mod remote_human_authority_tests {
             "initialize",
             "model/list",
             "permissionProfile/list",
+            "hooks/list",
+            "hooks/trust",
             "thread/start",
             "thread/resume",
             "thread/read",

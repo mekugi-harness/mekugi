@@ -1045,6 +1045,11 @@ client_request_definitions! {
         serialization: global_shared_read("config"),
         response: v2::HooksListResponse,
     },
+    HooksTrust => "hooks/trust" {
+        params: v2::HooksTrustParams,
+        serialization: global("config"),
+        response: v2::HooksTrustResponse,
+    },
     MarketplaceAdd => "marketplace/add" {
         params: v2::MarketplaceAddParams,
         serialization: global("config"),

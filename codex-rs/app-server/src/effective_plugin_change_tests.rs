@@ -1,4 +1,6 @@
 use super::*;
+use codex_app_server_protocol::ConfigEdit;
+use codex_app_server_protocol::MergeStrategy;
 use codex_plugin::PluginId;
 use pretty_assertions::assert_eq;
 

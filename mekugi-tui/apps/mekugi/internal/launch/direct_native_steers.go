@@ -47,6 +47,10 @@ func (c *directNativeConnection) steerTurnLocked(key directSteerTurnID) *directS
 
 func (c *directNativeConnection) steerInput(ctx context.Context, key directSteerTurnID, steer *directSteer, input any, metadata map[string]string) error {
 	c.mu.Lock()
+	if len(c.hookReviews) != 0 {
+		c.mu.Unlock()
+		return errHookReviewPending
+	}
 	var turn *directSteerTurn
 	if key.turn != "" && key.turn == c.activeTurnForLocked(key.thread) && c.queueForThreadLocked(key.thread) != nil {
 		turn = c.steerTurnLocked(key)

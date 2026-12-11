@@ -87,6 +87,10 @@ func TestBrowserSessionRenderMatrix(t *testing.T) {
 	compareBrowserBaseline(t, "session-render")
 }
 
+func TestBrowserHookTrust(t *testing.T) {
+	compareBrowserBaseline(t, "hook-trust")
+}
+
 func TestBrowserLiveDiff(t *testing.T) {
 	runBrowserFixture(t, "live-diff")
 }

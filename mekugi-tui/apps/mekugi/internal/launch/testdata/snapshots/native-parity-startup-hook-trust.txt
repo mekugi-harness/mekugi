@@ -1,0 +1,20 @@
+mekugi-app-server/test
+
+
+
+
+  ── Trust this hook? ────────────────────────────────────────────────────── 1 of 2 ──
+    printf hello
+    Trust: untrusted
+    Source: hooks.json
+    pgup/pgdn request text
+  ❯ 1. Continue without trusting
+    2. Trust this hook
+  1–2 choose · enter confirm · esc hide
+
+approving · turn waiting · 1 running agent
+────────────────────────────────────────────────────────────────────────────────────────
+❯  
+────────────────────────────────────────────────────────────────────────────────────────
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ctrl+e view

@@ -18,12 +18,13 @@ human decision, network access, or additional permissions are not remembered
 in the browser.
 
 At interactive startup or session replacement, Mekugi asks about untrusted hooks
-and hooks whose hash has changed, before accepting work. Review the command, source
-and event in the approval dock. **Continue without trusting**, the initial terminal
-choice, leaves trust unchanged. **Trust this hook** persists Codex's current
-hash, so unchanged hooks need no further approval on later launches. A failed
-save leaves the prompt open for retry or decline. Trust does not enable disabled
-hooks. Headless runs and prepared child runtimes do not grant trust automatically.
+and hooks whose hash has changed, before accepting work. Review the command,
+source and event in the terminal or browser approval dock. **Continue without
+trusting**, the initial terminal choice, leaves trust unchanged. **Trust this
+hook** saves the reviewed hash and applies the decision to loaded sessions.
+A failed save leaves the prompt open for retry or decline. Trust does not enable
+disabled hooks. Bypass mode does not prompt. Headless runs and prepared child
+runtimes do not grant trust automatically.
 
 The shell guard asks before supported Git, GitHub CLI, Mercurial, SVN, and
 Jujutsu remote writes in interactive sessions, including with `--yolo`.

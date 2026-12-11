@@ -3,18 +3,16 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use codex_app_server_protocol::ConfigBatchWriteParams;
-use codex_app_server_protocol::ConfigEdit;
-use codex_app_server_protocol::MergeStrategy;
 use codex_core::ThreadManager;
 use codex_core_plugins::EffectivePluginsChange;
 use codex_core_plugins::remote::RemotePluginMaterialization;
 use codex_core_plugins::remote::RemotePluginScope;
 use codex_core_plugins::remote::RemotePluginShareDiscoverability;
 use codex_login::AuthManager;
-use serde_json::json;
 use tracing::warn;
 
 use crate::config_manager::ConfigManager;
+use crate::config_manager_service::hook_trusted_hash_edit;
 use crate::request_processors::ConfigRequestProcessor;
 use crate::request_serialization::RequestSerializationAccess;
 use crate::request_serialization::RequestSerializationQueueKey;
@@ -90,15 +88,6 @@ fn workspace_listed_plugin_ids(
         })
         .map(|plugin| plugin.plugin_id.as_key())
         .collect()
-}
-
-fn hook_trusted_hash_edit(hook_key: &str, current_hash: &str) -> ConfigEdit {
-    let escaped_hook_key = hook_key.replace('\\', "\\\\").replace('"', "\\\"");
-    ConfigEdit {
-        key_path: format!(r#"hooks.state."{escaped_hook_key}".trusted_hash"#),
-        value: json!(current_hash),
-        merge_strategy: MergeStrategy::Replace,
-    }
 }
 
 pub(crate) async fn trust_materialized_plugin_hooks(

@@ -295,6 +295,10 @@ func legacyQuestionID(items []*directItemRecord, reply legacyQuestionReply) stri
 // Called with the connection lock held. Async answers are regular native user
 // input, not a response to an app-server JSON-RPC request.
 func (c *directNativeConnection) answerAsyncQuestions(ctx context.Context, in sessionapi.NativeAnswers, req *directPendingServerRequest) error {
+	if len(c.hookReviews) != 0 {
+		c.mu.Unlock()
+		return errHookReviewPending
+	}
 	if req.question.Sent {
 		c.mu.Unlock()
 		return &sessionapi.NativeFailure{Status: http.StatusConflict, Reason: "question answers are already settling"}

@@ -1249,14 +1249,21 @@ func (c *directNativeConnection) forkAndSwitchThread(ctx context.Context, prompt
 	if err := c.wire.Call(ctx, "thread/fork", map[string]any{"threadId": mainID}, &resp); err != nil {
 		return fmt.Errorf("fork thread: %w", err)
 	}
+	reviews, reviewErr := c.loadHookReviews(ctx, resp.Thread.ID)
 	c.mu.Lock()
 	c.applyThreadBootstrapLocked(resp)
 	c.hydrateThreadTurnsLocked(resp.Thread.ID, resp.Thread.Turns)
-	c.setFeedbackLocked("Switched to forked thread", false)
+	if promptText != "" && len(reviews) > 0 {
+		c.pendingForkPrompt = promptText
+		c.setFeedbackLocked("Switched to forked thread; review hook trust to send prompt", false)
+	} else {
+		c.setFeedbackLocked("Switched to forked thread", false)
+	}
+	c.setHookReviewsLocked(reviews, reviewErr)
 	c.publishLocked()
 	c.mu.Unlock()
 	c.scheduleThreadAuxiliary(resp.Thread.ID)
-	if promptText != "" {
+	if promptText != "" && len(reviews) == 0 {
 		return c.startInputTurn(ctx, resp.Thread.ID, appserver.Input(promptText))
 	}
 	return nil

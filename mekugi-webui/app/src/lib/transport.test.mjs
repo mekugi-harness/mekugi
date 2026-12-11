@@ -402,6 +402,22 @@ test("401 refusal surfaces required state and mutations fail with unknownOutcome
   connector2.close();
 });
 
+test("only saving hook trust has an unknown outcome on disconnect", async () => {
+  globalThis.WebSocket = FakeSocket;
+  FakeSocket.onSend = (socket, message) => {
+    if (message.method === "initialize") socket.reply(message, initResponse);
+    else if (message.id !== undefined) queueMicrotask(() => socket.close());
+  };
+  for (const [method, kind] of [
+    ["hooks/list", "network"],
+    ["hooks/trust", "unknown"],
+  ]) {
+    const connector = new Connector("https://box.example", "token-1");
+    await assert.rejects(connector.request(method, { threadId: "t1" }), { kind });
+    connector.close();
+  }
+});
+
 test("native refusals retain their JSON-RPC data", async () => {
   globalThis.WebSocket = FakeSocket;
   const connector = new Connector("https://box.example", "token-1");
