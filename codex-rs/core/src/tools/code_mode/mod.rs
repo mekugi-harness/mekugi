@@ -271,15 +271,17 @@ impl CodeModeService {
         record: &codex_change_history::ChangeRecord,
         mutated_keys: Vec<PathBuf>,
     ) {
-        let pre_write_stale = {
+        let (pre_write_stale, pre_write_pending) = {
             let mut tracker = self.lock_shell_changes();
             let stale = tracker.stale_hints_for_keys(&mutated_keys);
+            let pending = tracker.take_pending_for_keys(&mutated_keys);
             tracker.mark_fresh(&mutated_keys);
-            stale
+            (stale, pending)
         };
         let mut guard = self.lock_fs_receipts();
         let entry = guard.entry(cell_id.clone()).or_default();
         entry.record_pre_write_stale(pre_write_stale);
+        entry.record_pre_write_pending(pre_write_pending);
         entry.record_mutated_keys(mutated_keys);
         entry.record_record(is_rename, record);
     }
@@ -312,7 +314,9 @@ impl CodeModeService {
         let mut read_keys = Vec::new();
         let mut read_keys_with_seq = Vec::new();
         let mut unchanged_keys = Vec::new();
+        let mut mutated_keys = Vec::new();
         let mut pre_write_stale = Vec::new();
+        let mut pre_write_pending = Vec::new();
         let mut receipts = match response {
             RuntimeResponse::Result { cell_id, .. }
             | RuntimeResponse::Terminated { cell_id, .. } => {
@@ -321,7 +325,9 @@ impl CodeModeService {
                     read_keys = cell_receipts.read_keys();
                     read_keys_with_seq = cell_receipts.read_keys_with_seq();
                     unchanged_keys = cell_receipts.unchanged_keys().to_vec();
+                    mutated_keys = cell_receipts.mutated_keys();
                     pre_write_stale = cell_receipts.take_pre_write_stale();
+                    pre_write_pending = cell_receipts.take_pre_write_pending();
                     if let Some((item, started_at_ms)) =
                         cell_receipts.take_standalone_read_item(cell_id)
                     {
@@ -360,15 +366,22 @@ impl CodeModeService {
             let mut tracker = self.lock_shell_changes();
             let hints = if is_replace_text_error {
                 let unchanged_hints = tracker.stale_hints_for_keys(&unchanged_keys);
+                let live_mutated_hints = tracker.stale_hints_for_keys(&mutated_keys);
                 let read_hints = tracker.stale_hints_for_keys(&read_keys);
-                fs_receipt::merge_stale_hints(unchanged_hints, pre_write_stale, read_hints)
+                fs_receipt::merge_stale_hints(
+                    unchanged_hints,
+                    live_mutated_hints,
+                    pre_write_stale,
+                    read_hints,
+                )
             } else {
                 if !read_keys_with_seq.is_empty() {
                     tracker.mark_fresh_up_to(&read_keys_with_seq);
                 }
                 Vec::new()
             };
-            let pending = tracker.take_pending();
+            let mut pending = pre_write_pending;
+            pending.extend(tracker.take_pending());
             (pending, hints)
         };
         if receipts.is_none() && pending_shell.is_empty() && stale_hints.is_empty() {

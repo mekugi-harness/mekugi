@@ -571,20 +571,23 @@ fn stale_replace_hints_bound_long_lines_and_use_valid_mchanges_cli_args() {
         rec1.id, rec2.id
     )));
 
-    // Exceeding MAX_DISPLAY_CHANGE_IDS falls back to a valid mchanges discovery prompt.
+    // Exceeding MAX_DISPLAY_CHANGE_IDS falls back to a valid mchanges --list range command.
     let mut prev = v2;
+    let mut last_id = rec2.id.clone();
     for ch in ['d', 'e', 'f', 'g'] {
         let next = h.blob(reg, ch.to_string().repeat(600).as_bytes());
         let rec = h.shell_record(vec![Harness::ev("bundle.min.js", prev, next.clone())]);
+        last_id = rec.id.clone();
         tracker.record_shell_record(&rec);
         prev = next;
     }
     let many_hints = tracker.stale_hints_for_keys(&[min_key]);
     let many_rendered =
         render_stale_replace_hints(&many_hints, Some(&h.store)).expect("many stale hint");
-    assert!(
-        many_rendered.contains("... (run mchanges to inspect all 6 shell edits for full diff)")
-    );
+    assert!(many_rendered.contains(&format!(
+        "... (run mchanges --list {}..{} for all 6 shell edits)",
+        rec1.id, last_id
+    )));
 }
 
 #[test]
@@ -616,7 +619,7 @@ fn stale_hints_prioritize_unchanged_targets_over_earlier_context_reads() {
 
     let unchanged_hints = tracker.stale_hints_for_keys(&[keys[3].clone()]);
     let read_hints = tracker.stale_hints_for_keys(&keys[0..3]);
-    let merged = merge_stale_hints(unchanged_hints, Vec::new(), read_hints);
+    let merged = merge_stale_hints(unchanged_hints, Vec::new(), Vec::new(), read_hints);
     let rendered = render_stale_replace_hints(&merged, Some(&h.store)).expect("prioritized hints");
     assert!(rendered.contains("z.rs changed by shell since last read"));
     assert!(!rendered.contains("c.rs changed by shell since last read"));
@@ -656,4 +659,54 @@ fn fs_write_ends_shell_interval_so_reversing_shell_edit_is_not_dropped() {
     tracker.record_shell_record(&rec2);
     assert_eq!(tracker.take_pending().len(), 1);
     assert_eq!(tracker.stale_hints_for_keys(&[key]).len(), 1);
+}
+
+#[test]
+fn pre_write_pending_and_latest_stale_hint_survive_same_cell_writes() {
+    let mut h = Harness::new();
+    let reg = EntryKind::Regular { mode: 0o644 };
+    let key = PathBuf::from("/workspace/app.rs");
+    let mut tracker = ShellChangeTracker::default();
+    tracker.record_observed_keys(std::slice::from_ref(&key));
+
+    let v0 = h.blob(
+        reg, b"alpha
+",
+    );
+    let v1 = h.blob(
+        reg, b"beta
+",
+    );
+    let v2 = h.blob(
+        reg, b"gamma
+",
+    );
+
+    let rec1 = h.shell_record(vec![Harness::ev("app.rs", v0, v1.clone())]);
+    tracker.record_shell_record(&rec1);
+
+    let mut cell = CellFsReceipts::default();
+    cell.record_pre_write_pending(tracker.take_pending_for_keys(std::slice::from_ref(&key)));
+    cell.record_pre_write_stale(tracker.stale_hints_for_keys(std::slice::from_ref(&key)));
+    tracker.mark_fresh(std::slice::from_ref(&key));
+
+    // Pending receipt was preserved before mark_fresh cleared tracker state.
+    let mut preserved = cell.take_pre_write_pending();
+    preserved.extend(tracker.take_pending());
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(preserved[0].change_ids, vec![rec1.id]);
+
+    // A second shell edit followed by another pre-write snapshot replaces the outdated hint.
+    let rec2 = h.shell_record(vec![Harness::ev("app.rs", v1, v2)]);
+    tracker.record_shell_record(&rec2);
+    cell.record_pre_write_stale(tracker.stale_hints_for_keys(std::slice::from_ref(&key)));
+    let stale = cell.take_pre_write_stale();
+    assert_eq!(stale.len(), 1);
+    assert_eq!(stale[0].change_ids, vec![rec2.id.clone()]);
+
+    // Live mutated-key hints take precedence over earlier pre-write hints.
+    let live_hints = tracker.stale_hints_for_keys(std::slice::from_ref(&key));
+    let merged = merge_stale_hints(Vec::new(), live_hints, stale, Vec::new());
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].change_ids, vec![rec2.id]);
 }

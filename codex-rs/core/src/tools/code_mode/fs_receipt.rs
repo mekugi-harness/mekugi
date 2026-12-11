@@ -46,6 +46,7 @@ pub(super) struct CellFsReceipts {
     read_started_at_ms: Option<i64>,
     mutated_keys: HashSet<PathBuf>,
     pre_write_stale: Vec<ShellFileChange>,
+    pre_write_pending: Vec<ShellFileChange>,
     unchanged_keys: Vec<PathBuf>,
 }
 
@@ -128,11 +129,13 @@ impl CellFsReceipts {
 
     pub(super) fn record_pre_write_stale(&mut self, stale: Vec<ShellFileChange>) {
         for change in stale {
-            if !self
+            if let Some(existing) = self
                 .pre_write_stale
-                .iter()
-                .any(|existing| existing.display_path == change.display_path)
+                .iter_mut()
+                .find(|existing| existing.display_path == change.display_path)
             {
+                *existing = change;
+            } else {
                 self.pre_write_stale.push(change);
             }
         }
@@ -140,6 +143,18 @@ impl CellFsReceipts {
 
     pub(super) fn take_pre_write_stale(&mut self) -> Vec<ShellFileChange> {
         std::mem::take(&mut self.pre_write_stale)
+    }
+
+    pub(super) fn record_pre_write_pending(&mut self, pending: Vec<ShellFileChange>) {
+        self.pre_write_pending.extend(pending);
+    }
+
+    pub(super) fn take_pre_write_pending(&mut self) -> Vec<ShellFileChange> {
+        std::mem::take(&mut self.pre_write_pending)
+    }
+
+    pub(super) fn mutated_keys(&self) -> Vec<PathBuf> {
+        self.mutated_keys.iter().cloned().collect()
     }
 
     pub(super) fn unchanged_keys(&self) -> &[PathBuf] {
@@ -856,6 +871,27 @@ impl ShellChangeTracker {
         std::mem::take(&mut self.pending).into_values().collect()
     }
 
+    pub(super) fn take_pending_for_keys(&mut self, keys: &[PathBuf]) -> Vec<ShellFileChange> {
+        if keys.is_empty() {
+            return Vec::new();
+        }
+        let matching: Vec<String> = self
+            .pending
+            .iter()
+            .filter_map(|(path, change)| {
+                change
+                    .keys
+                    .iter()
+                    .any(|k| keys.contains(k))
+                    .then(|| path.clone())
+            })
+            .collect();
+        matching
+            .into_iter()
+            .filter_map(|path| self.pending.remove(&path))
+            .collect()
+    }
+
     pub(super) fn stale_hints_for_keys(&self, keys: &[PathBuf]) -> Vec<ShellFileChange> {
         let mut seen_paths = HashSet::new();
         let mut hints = Vec::new();
@@ -946,6 +982,7 @@ pub(super) fn render_shell_changes(
 
 pub(super) fn merge_stale_hints(
     unchanged_hints: Vec<ShellFileChange>,
+    live_mutated_hints: Vec<ShellFileChange>,
     pre_write_hints: Vec<ShellFileChange>,
     read_hints: Vec<ShellFileChange>,
 ) -> Vec<ShellFileChange> {
@@ -953,6 +990,7 @@ pub(super) fn merge_stale_hints(
     let mut merged = Vec::new();
     for change in unchanged_hints
         .into_iter()
+        .chain(live_mutated_hints)
         .chain(pre_write_hints)
         .chain(read_hints)
     {
@@ -971,11 +1009,13 @@ fn format_mchanges_hint(ids: &[ChangeId]) -> String {
             .collect::<Vec<_>>()
             .join(" ");
         format!("... (run mchanges {args} for full diff)")
-    } else {
+    } else if let (Some(first), Some(last)) = (ids.first(), ids.last()) {
         format!(
-            "... (run mchanges to inspect all {} shell edits for full diff)",
+            "... (run mchanges --list {first}..{last} for all {} shell edits)",
             ids.len()
         )
+    } else {
+        "... (run mchanges --list for full diff)".to_string()
     }
 }
 
