@@ -71,6 +71,7 @@ git diff rust-v0.173.0 HEAD
   JSON through that filesystem. `utils.replaceText` provides checked literal
   replacement. `utils.replaceFile` edits UTF-8 files with a transform or the
   same literal checks, skips unchanged writes, and supports Live Diff replay.
+  It rejects files that are not valid UTF-8 before writing or previewing.
   External recursive directory removals require automatic review even under full
   access.
   A trailing slash on a directory symlink does not authorize deleting its

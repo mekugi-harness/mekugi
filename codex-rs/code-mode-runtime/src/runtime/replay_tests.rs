@@ -412,10 +412,10 @@ fn replace_file_replays_completed_edits_and_skips_unchanged_writes() {
     assert_eq!(
         calls,
         vec![
-            json!({"op":"readFile","path":"baseline"}),
-            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"readFile","path":"baseline","strictUtf8":true}),
+            json!({"op":"readFile","path":"baseline","strictUtf8":true}),
             json!({"op":"writeFile","path":"baseline","flag":"w","data":"mode=manual\nworkers=2\n"}),
-            json!({"op":"readFile","path":"baseline"}),
+            json!({"op":"readFile","path":"baseline","strictUtf8":true}),
             json!({"op":"writeFile","path":"baseline","flag":"w","data":"mode=off\nworkers=3\n"}),
         ]
     );
@@ -434,7 +434,7 @@ fn replace_file_provisional_writes_stop_at_the_overlay() {
         assert_eq!(
             calls,
             vec![
-                json!({"op":"readFile","path":"baseline"}),
+                json!({"op":"readFile","path":"baseline","strictUtf8":true}),
                 json!({"op":"writeFile","path":"baseline","flag":"w","data":"mode=ma\nworkers=2\n","partial":true}),
             ]
         );

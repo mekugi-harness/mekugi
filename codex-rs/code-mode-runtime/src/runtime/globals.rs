@@ -74,7 +74,7 @@ pub(super) fn install_globals(
         include_str!("settled.js"),
         "\n",
         include_str!("content.js"),
-        "\n{ const recordUnchanged = ",
+        "\n{ const fsInternal = ",
         include_str!("fs.js"),
         "\n",
         include_str!("utils.js"),

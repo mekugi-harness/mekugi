@@ -77,6 +77,18 @@ async fn authored_content_survives_transport_and_exclusive_create(
         AgentFsResult::Error(error) => bail!("{}", error.message),
         _ => bail!("unexpected read result"),
     }
+    std::fs::write(tmp.path().join("malformed"), b"ok\xff\xef\xbf\xbd")?;
+    match context
+        .file_system
+        .agent_fs(request(AgentFsOp::ReadFile {
+            path: "malformed".into(),
+        }))
+        .await?
+    {
+        AgentFsResult::MalformedText { lossy } => assert_eq!(lossy, "ok\u{FFFD}\u{FFFD}"),
+        AgentFsResult::Error(error) => bail!("{}", error.message),
+        _ => bail!("unexpected malformed read result"),
+    }
     #[cfg(target_os = "linux")]
     {
         let result = context

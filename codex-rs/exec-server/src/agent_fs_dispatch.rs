@@ -410,9 +410,12 @@ pub(crate) async fn consume(
                 }
                 bytes.extend_from_slice(chunk.as_ref());
                 if eof {
-                    let value = String::from_utf8(bytes)
-                        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
-                    return Ok(AgentFsResult::Done { value: Some(value) });
+                    return Ok(match String::from_utf8(bytes) {
+                        Ok(value) => AgentFsResult::Done { value: Some(value) },
+                        Err(err) => AgentFsResult::MalformedText {
+                            lossy: String::from_utf8_lossy(err.as_bytes()).into_owned(),
+                        },
+                    });
                 }
                 response = session.step(FsAgentCommand::Next).await?;
             }

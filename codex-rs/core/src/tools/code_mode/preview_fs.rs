@@ -19,6 +19,8 @@ use codex_file_system::PreviewEntryKind as Kind;
 use serde_json::Value;
 use serde_json::json;
 
+use super::fs_call::TextDecoding;
+use super::fs_call::invalid_utf8_error;
 pub(super) use baseline::Baseline;
 
 // Resource limits belong to disposable preview, never to actual fs operations.
@@ -335,6 +337,8 @@ enum Stop {
     CrossDevice,
     NotDirectory,
     IsDirectory,
+    /// A strict read found bytes that are not valid UTF-8.
+    InvalidUtf8,
 }
 
 fn reply(error: Stop, op: &AgentFsOp) -> Option<Value> {
@@ -342,6 +346,12 @@ fn reply(error: Stop, op: &AgentFsOp) -> Option<Value> {
     // supported POSIX executors. Other failures stop the revision.
     let errno = match error {
         Stop::Unavailable => return None,
+        Stop::InvalidUtf8 => {
+            let AgentFsOp::ReadFile { path } = op else {
+                return None;
+            };
+            return Some(json!({ "error": invalid_utf8_error(path) }));
+        }
         Stop::Missing => libc::ENOENT,
         Stop::Exists => libc::EEXIST,
         Stop::CrossDevice => libc::EXDEV,
@@ -375,10 +385,11 @@ impl CodeModePreviewFs for Overlay {
     fn apply<'a>(&'a mut self, op: Value) -> CodeModeSessionResultFuture<'a, Option<Value>> {
         Box::pin(async move {
             let partial = op.get("partial").and_then(Value::as_bool) == Some(true);
+            let decoding = TextDecoding::of(&op);
             let Ok(op) = serde_json::from_value::<AgentFsOp>(op) else {
                 return Ok(None);
             };
-            let result = self.execute(&op, partial).await;
+            let result = self.execute(&op, partial, decoding).await;
             if partial {
                 // The V8 side must not resume from provisional syntax.
                 return Ok(None);

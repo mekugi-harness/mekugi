@@ -463,3 +463,121 @@ async fn edit_helpers_stream_live_diff_and_write_literally_on_dispatch(
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
+
+#[test_case::test_case(
+    r#"try { await utils.replaceFile("malformed.ini", "mode=off", "mode=on"); }
+catch (error) { if (error.code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error; }
+await utils.replaceFile("replacement.ini", "mode=off", "mode=ma"#,
+    "\");"; "complete_malformed_edit"
+)]
+#[test_case::test_case(
+    r#"await utils.replaceFile("replacement.ini", "mode=off", "mode=manual");
+await utils.replaceFile("malformed.ini", "mode=off", "mode=ma"#,
+    "\");"; "growing_malformed_literal"
+)]
+#[test_case::test_case(
+    r#"await utils.replaceFile("replacement.ini", "mode=off", "mode=manual");
+await utils.replaceFile("malformed.ini", s => utils.replaceText(s, "mode=off", "mode=ma"#,
+    "\"));"; "growing_malformed_transform"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replace_file_previews_no_change_for_invalid_utf8(
+    prefix: &str,
+    suffix: &str,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    const CALL: &str = "malformed-edit-draft";
+    // The match is valid text away from the malformed byte. The control file
+    // holds a literal U+FFFD, which is valid UTF-8 and must stay editable.
+    const MALFORMED: &[u8] = b"mode=off\n\xff\n";
+    const REPLACEMENT: &str = "mode=off\n\u{FFFD}\n";
+    let source = format!("{prefix}nual{suffix}");
+    let delta = |text: &str| {
+        json!({
+            "type":"response.custom_tool_call_input.delta", "call_id": CALL, "delta": text
+        })
+    };
+    let (dispatch, wait_for_preview) = oneshot::channel();
+    let (server, _) = start_streaming_sse_server(vec![
+        vec![
+            StreamingSseChunk {
+                gate: None,
+                body: sse(vec![
+                    ev_response_created("writing"),
+                    json!({"type":"response.output_item.added","item":{
+                        "type":"custom_tool_call","id":"ctc","call_id":CALL,"name":"exec","input":""
+                    }}),
+                    delta(prefix),
+                ]),
+            },
+            StreamingSseChunk {
+                gate: Some(wait_for_preview),
+                body: sse(vec![
+                    delta(&format!("nual{suffix}")),
+                    ev_custom_tool_call(CALL, "exec", &source),
+                    ev_completed("writing"),
+                ]),
+            },
+        ],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: sse(vec![
+                ev_assistant_message("finished", "done"),
+                ev_completed("done"),
+            ]),
+        }],
+    ])
+    .await;
+    let test = code_mode_test_builder(&[])
+        .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
+        .build_with_streaming_server(&server)
+        .await?;
+    let malformed = test.cwd_path().join("malformed.ini");
+    let replacement = test.cwd_path().join("replacement.ini");
+    fs::write(&malformed, MALFORMED)?;
+    fs::write(&replacement, REPLACEMENT)?;
+    let (sandbox_policy, permission_profile) =
+        turn_permission_fields(PermissionProfile::workspace_write(), test.cwd_path());
+    test.codex
+        .start_or_steer_turn(
+            TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "Change the mode.".into(),
+                text_elements: vec![],
+            }])
+            .with_thread_settings(ThreadSettingsOverrides {
+                approval_policy: Some(AskForApproval::Never),
+                sandbox_policy: Some(sandbox_policy),
+                permission_profile,
+                ..Default::default()
+            }),
+        )
+        .await?;
+
+    let changes = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::PatchApplyUpdated(frame) if frame.call_id == CALL => Some(frame.changes.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        changes.keys().collect::<Vec<_>>(),
+        vec![&std::path::PathBuf::from("replacement.ini")],
+        "{changes:?}"
+    );
+    let Some(FileChange::Update { unified_diff, .. }) = changes.get(Path::new("replacement.ini"))
+    else {
+        anyhow::bail!("missing control preview: {changes:?}");
+    };
+    assert!(unified_diff.contains("+mode=ma"), "{unified_diff}");
+    assert_eq!(fs::read(&malformed)?, MALFORMED);
+    assert_eq!(fs::read_to_string(&replacement)?, REPLACEMENT);
+
+    dispatch.send(()).unwrap();
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    assert_eq!(fs::read(&malformed)?, MALFORMED);
+    assert_eq!(fs::read_to_string(&replacement)?, "mode=manual\n\u{FFFD}\n");
+    test.codex.shutdown_and_wait().await?;
+    Ok(())
+}

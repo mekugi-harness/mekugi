@@ -68,6 +68,7 @@ pub(super) async fn execute(
         );
         return Ok(json!({ "value": null }));
     }
+    let decoding = TextDecoding::of(&input);
     let op: codex_file_system::AgentFsOp =
         serde_json::from_value(input).map_err(|err| format!("invalid fs call: {err}"))?;
     let read_path = match &op {
@@ -131,6 +132,15 @@ pub(super) async fn execute(
             run(&cancellation, pending).await
         }
         other => other,
+    };
+    let result = match (result, decoding, &read_path) {
+        (Ok(AgentFsResult::MalformedText { .. }), TextDecoding::Strict, Some(path)) => {
+            return Ok(json!({ "error": invalid_utf8_error(path) }));
+        }
+        (Ok(AgentFsResult::MalformedText { lossy }), _, _) => {
+            Ok(AgentFsResult::Done { value: Some(lossy) })
+        }
+        (other, _, _) => other,
     };
 
     // Cancellation drops the helper, not its filesystem effects. Without a
@@ -284,10 +294,40 @@ pub(super) async fn execute(
     match result? {
         AgentFsResult::Done { value } => Ok(json!({ "value": value })),
         AgentFsResult::Error(error) => Ok(json!({ "error": error })),
-        AgentFsResult::Captured { .. } | AgentFsResult::Review { .. } => {
-            Err("invalid terminal fs result".into())
+        AgentFsResult::Captured { .. }
+        | AgentFsResult::MalformedText { .. }
+        | AgentFsResult::Review { .. } => Err("invalid terminal fs result".into()),
+    }
+}
+
+/// How a code-mode read decodes bytes that are not valid UTF-8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextDecoding {
+    /// Replace invalid sequences with U+FFFD, like Node's `readFile(path, "utf8")`.
+    Lossy,
+    /// Reject them. `utils.replaceFile` reads this way so a successful edit
+    /// cannot rewrite unrelated malformed bytes.
+    Strict,
+}
+
+impl TextDecoding {
+    /// Reads the private `strictUtf8` field of a `fs.js` request.
+    pub(super) fn of(request: &Value) -> Self {
+        if request["op"] == "readFile" && request["strictUtf8"] == true {
+            Self::Strict
+        } else {
+            Self::Lossy
         }
     }
+}
+
+/// The error a strict read of `path` reports to JavaScript.
+pub(super) fn invalid_utf8_error(path: &str) -> Value {
+    json!({
+        "code": "ERR_ENCODING_INVALID_ENCODED_DATA",
+        "message": format!("replaceFile: {path} is not valid UTF-8"),
+        "path": path,
+    })
 }
 
 async fn run(

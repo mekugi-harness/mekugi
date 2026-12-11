@@ -393,10 +393,14 @@ struct Hooks(v8::Global<v8::Object>);
 fn install_prefix_hooks(scope: &mut v8::PinScope<'_, '_>) -> Result<Hooks, String> {
     // The provisional writer uses the stock validation and a separate private
     // callback. Argument evaluation can perform ordinary writes before it.
+    // replaceFile reads through a second, ordinary callback because a partial
+    // read stops the replay.
     let source = concat!(
-        "((stop, partial, isProxy) => {const overlay = {fs: partial}; {const globalThis = overlay;",
+        "((stop, partial, read, isProxy) => {const overlay = {fs: partial}; {const globalThis = overlay;",
         include_str!("fs.js"),
-        "}\nconst recordUnchanged = undefined;\nconst createReplaceFile = ",
+        "}\nconst fsInternal = {recordUnchanged: undefined, readStrictUtf8: (() => {const globalThis = {fs: read}; return ",
+        include_str!("fs.js"),
+        "})().readStrictUtf8};\nconst createReplaceFile = ",
         include_str!("utils.js"),
         "\n",
         include_str!("replay_hooks.js"),
@@ -413,13 +417,14 @@ fn install_prefix_hooks(scope: &mut v8::PinScope<'_, '_>) -> Result<Hooks, Strin
         .data(partial.into())
         .build(scope)
         .ok_or("failed to bind provisional writer")?;
+    let read = v8::Function::new(scope, fs_callback).ok_or("failed to bind replay reader")?;
     let receiver = v8::undefined(scope).into();
     let is_proxy = v8::Function::new(scope, is_proxy).ok_or("failed to bind proxy check")?;
     let hooks = factory
         .call(
             scope,
             receiver,
-            &[stop.into(), partial.into(), is_proxy.into()],
+            &[stop.into(), partial.into(), read.into(), is_proxy.into()],
         )
         .and_then(|value| value.to_object(scope))
         .ok_or("failed to initialize prefix hooks")?;

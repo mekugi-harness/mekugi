@@ -435,8 +435,8 @@ async fn agent_fs_replace_file_preserves_unchanged_bytes_and_receipts() -> Resul
     let builder = code_mode_test_builder(&[]).with_workspace_setup(|cwd, _| async move {
         fs::write(cwd.join("literal.txt"), "off\noff\noff\n")?;
         fs::write(cwd.join("transform.txt"), "one\ntwo\n")?;
-        fs::write(cwd.join("same.txt"), b"keep \xff\n")?;
-        fs::write(cwd.join("mismatch.txt"), b"miss \xff\n")?;
+        fs::write(cwd.join("same.txt"), "keep\n")?;
+        fs::write(cwd.join("mismatch.txt"), "miss\n")?;
         Ok(())
     });
 
@@ -463,9 +463,8 @@ await utils.replaceFile("transform.txt", async content => {
     .await?;
 
     let cwd = test.cwd_path();
-    // A same-text write would re-encode the invalid UTF-8 byte.
-    assert_eq!(fs::read(cwd.join("same.txt"))?, b"keep \xff\n");
-    assert_eq!(fs::read(cwd.join("mismatch.txt"))?, b"miss \xff\n");
+    assert_eq!(fs::read_to_string(cwd.join("same.txt"))?, "keep\n");
+    assert_eq!(fs::read_to_string(cwd.join("mismatch.txt"))?, "miss\n");
     assert_eq!(
         fs::read_to_string(cwd.join("literal.txt"))?,
         "off\n$&é\n$&é\n"
@@ -487,6 +486,72 @@ await utils.replaceFile("transform.txt", async content => {
     assert_eq!(
         text_item(&items, /*index*/ 2),
         "Script error:\nreplaceText: oldText not found (expected 1 match): \"absent\""
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_fs_replace_file_rejects_invalid_utf8_before_writing() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    const MALFORMED: &[u8] = b"mode=off\n\xff\n";
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[]).with_workspace_setup(|cwd, _| async move {
+        fs::write(cwd.join("malformed.txt"), MALFORMED)?;
+        fs::write(cwd.join("replacement.txt"), "mode=off\n\u{FFFD}\n")?;
+        Ok(())
+    });
+
+    // The literal match is valid text away from the malformed byte. Ordinary
+    // reads still decode lossily, so only the strict editor can tell the
+    // malformed byte from a literal U+FFFD.
+    let (test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Edit both files.",
+        r#"
+const results = [await fs.readFile("malformed.txt", "utf8")];
+let transformed = false;
+for (const edit of [
+  () => utils.replaceFile("malformed.txt", "mode=off", "mode=on"),
+  () => utils.replaceFile("malformed.txt", content => {
+    transformed = true;
+    return content.replace("mode=off", "mode=on");
+  }),
+]) {
+  try {
+    await edit();
+    results.push("accepted");
+  } catch (error) {
+    results.push([error.code, error.message]);
+  }
+}
+results.push(transformed);
+await utils.replaceFile("replacement.txt", "mode=off", "mode=on");
+text(JSON.stringify(results));
+"#,
+        builder,
+    )
+    .await?;
+
+    let cwd = test.cwd_path();
+    assert_eq!(fs::read(cwd.join("malformed.txt"))?, MALFORMED);
+    assert_eq!(
+        fs::read_to_string(cwd.join("replacement.txt"))?,
+        "mode=on\n\u{FFFD}\n"
+    );
+
+    let req = follow_up.single_request();
+    let items = custom_tool_output_items(&req, "call-1");
+    let rejected = serde_json::json!([
+        "ERR_ENCODING_INVALID_ENCODED_DATA",
+        "replaceFile: malformed.txt is not valid UTF-8"
+    ]);
+    assert_eq!(
+        serde_json::from_str::<Value>(text_item(&items, /*index*/ 1))?,
+        serde_json::json!(["mode=off\n\u{FFFD}\n", rejected, rejected, false])
+    );
+    assert_eq!(
+        text_item(&items, /*index*/ 2),
+        "M replacement.txt (+1/-1 L1)"
     );
     Ok(())
 }

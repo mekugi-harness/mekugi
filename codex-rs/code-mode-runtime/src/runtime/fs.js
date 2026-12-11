@@ -158,6 +158,13 @@
     },
   };
 
-  // Internal receipt for a text transform that skipped writeFile.
-  return (file) => call("recordUnchanged", { path: path(file) });
+  // Internal to utils.replaceFile.
+  return {
+    __proto__: null,
+    // Receipt for a text transform that skipped writeFile.
+    recordUnchanged: (file) => call("recordUnchanged", { path: path(file) }),
+    // Unlike readFile, reject bytes that are not valid UTF-8 rather than
+    // decoding them to U+FFFD, which a rewrite would persist.
+    readStrictUtf8: (file) => call("readFile", { path: path(file), strictUtf8: true }),
+  };
 })();

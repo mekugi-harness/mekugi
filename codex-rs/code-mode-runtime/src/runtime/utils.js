@@ -244,11 +244,12 @@
     return out + apply(slice, content, [cursor]);
   }
 
-  const readFile = fs.readFile;
+  const recordUnchanged = fsInternal.recordUnchanged;
+  const readStrictUtf8 = fsInternal.readStrictUtf8;
 
   function createReplaceFile(writeFile) {
     return async function replaceFile(path, transformOrOldText, newText, options) {
-      const content = await readFile(path, "utf8");
+      const content = await readStrictUtf8(path);
       const next = typeof transformOrOldText === "function"
         ? await transformOrOldText(content)
         : replaceText(content, transformOrOldText, newText, options);

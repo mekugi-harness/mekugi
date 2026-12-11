@@ -13,6 +13,7 @@ await utils.replaceFile("settings.ini", "mode=off", "mode=manual");
 The literal form accepts the same match count and line bounds as
 `utils.replaceText`. To make several edits in one file, pass a function that
 takes and returns text. It can be async. An unchanged result skips the write.
+A file that is not valid UTF-8 is rejected without changes.
 
 `readFile` returns the whole file as UTF-8 text. `writeFile` replaces
 the contents by default. Pass `{ flag: "wx" }` to create a file only if

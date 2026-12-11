@@ -7,6 +7,7 @@ impl Overlay {
         &mut self,
         op: &AgentFsOp,
         partial: bool,
+        decoding: TextDecoding,
     ) -> Result<Option<String>, Stop> {
         match op {
             AgentFsOp::ReadFile { path } => {
@@ -21,7 +22,13 @@ impl Overlay {
                         }
                         let node = self.endpoint(&path, node).await?;
                         let bytes = node.facts.bytes.ok_or(Stop::Unavailable)?;
-                        return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+                        return match (std::str::from_utf8(&bytes), decoding) {
+                            (Ok(text), _) => Ok(Some(text.to_owned())),
+                            (Err(_), TextDecoding::Strict) => Err(Stop::InvalidUtf8),
+                            (Err(_), TextDecoding::Lossy) => {
+                                Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+                            }
+                        };
                     }
                 }
             }

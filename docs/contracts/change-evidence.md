@@ -45,7 +45,10 @@ completed non-matching calls.
 
 `utils.replaceFile(path, transform)` reads a UTF-8 file and awaits a string
 result. Return the input string to skip the write and record an unchanged
-receipt. To make a single literal edit, use the shorthand, which takes the
+receipt. A file that is not valid UTF-8 fails with
+`ERR_ENCODING_INVALID_ENCODED_DATA` before the transform runs, in live cells
+and Live Diff replay, so an edit never rewrites its malformed bytes.
+`fs.readFile` still decodes them to U+FFFD, as Node does. To make a single literal edit, use the shorthand, which takes the
 same match count and line bounds as `utils.replaceText`.
 
 ```js

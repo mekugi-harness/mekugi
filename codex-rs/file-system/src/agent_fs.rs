@@ -85,6 +85,11 @@ pub enum AgentFsResult {
     Done {
         value: Option<String>,
     },
+    /// A read whose bytes are not valid UTF-8. `lossy` replaces each invalid
+    /// sequence with U+FFFD, as Node's `readFile(path, "utf8")` does.
+    MalformedText {
+        lossy: String,
+    },
     Error(AgentFsError),
     Review {
         path: String,
