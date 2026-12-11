@@ -61,3 +61,4 @@ Go owner paths below are relative to `mekugi-tui/`; shared contracts are at root
 - Shared cross-boundary contracts live in `docs/contracts/`: `coordination.md`, `composition.md`,
   `change-evidence.md`, `record-publication.md`, `responses-transport.md`, `provider-routing.md`.
 - Controlled model comparisons live in https://github.com/yusing/codex-setup-ab (use only for comparison tasks).
+- General-purpose Terminal-Bench evaluation: [Harbor adapter](benchmarks/harbor/README.md).

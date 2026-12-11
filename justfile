@@ -54,6 +54,13 @@ uninstall:
     go clean -i {{ go_commands }}
     {{ go_bin }}; for file in {{ native_files }} mekugi-models.json; do rm -f "$dir/$file"; done
 
+# Freeze the installed runtime for Harbor without rebuilding or starting inference.
+[script('bash')]
+harbor-bundle *args:
+    set -eu
+    {{ go_bin }}
+    "$HOME/.cache/mekugi-harbor/venv/bin/mekugi-harbor" bundle --runtime-dir "$dir" --output "$HOME/.cache/mekugi-harbor/runtime.tar.gz" "$@"
+
 workspace-check:
     {{ workspace }} check
 
