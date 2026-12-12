@@ -494,6 +494,8 @@ fn legacy_history_retains_collaboration_and_reset_without_duplicate_markers() {
         TurnItem::ContextCompaction(ContextCompactionItem {
             id: "reset".to_owned(),
             summary_free: true,
+            context_tokens: Some(171_300),
+            context_window: Some(285_000),
             summary: None,
             source_acquisition: None,
         }),

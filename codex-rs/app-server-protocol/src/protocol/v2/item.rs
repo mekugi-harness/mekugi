@@ -641,6 +641,12 @@ pub enum ThreadItemPayload {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(optional, as = "Option<bool>")]
         summary_free: bool,
+        /// Tokens in the active context immediately before a completed reset.
+        #[ts(type = "number | null")]
+        context_tokens: Option<u64>,
+        /// Effective context window at the time of that measurement.
+        #[ts(type = "number | null")]
+        context_window: Option<u64>,
         /// Elided unless a local compaction produced a plaintext summary.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -1310,6 +1316,8 @@ impl From<CoreTurnItem> for ThreadItemPayload {
             CoreTurnItem::ContextCompaction(compaction) => Self::ContextCompaction {
                 id: compaction.id,
                 summary_free: compaction.summary_free,
+                context_tokens: compaction.context_tokens,
+                context_window: compaction.context_window,
                 summary: compaction.summary,
                 source_acquisition: compaction.source_acquisition,
             },

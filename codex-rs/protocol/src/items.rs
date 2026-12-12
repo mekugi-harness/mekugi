@@ -629,6 +629,14 @@ pub struct ContextCompactionItem {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub summary_free: bool,
+    /// Active context usage immediately before a completed reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub context_tokens: Option<u64>,
+    /// Effective window paired with that measurement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub context_window: Option<u64>,
     /// Plaintext local summary, when one was generated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -647,6 +655,8 @@ impl ContextCompactionItem {
         Self {
             id: new_item_id(),
             summary_free: false,
+            context_tokens: None,
+            context_window: None,
             summary: None,
             source_acquisition: None,
         }

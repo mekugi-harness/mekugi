@@ -1491,6 +1491,8 @@ impl ThreadHistoryBuilder {
         self.push_item_in_current_turn(ThreadItemPayload::ContextCompaction {
             id,
             summary_free: false,
+            context_tokens: None,
+            context_window: None,
             summary: None,
             source_acquisition: None,
         });

@@ -4,10 +4,13 @@ package launch
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,17 +18,68 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/connector"
 )
 
-func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
-	requireNativeBrowser(t)
-	browser := openNativeBrowser(t)
-	ctx := browser.ctx
+func connectNativeBrowser(t *testing.T, browser nativeBrowser, socket string) {
+	t.Helper()
 	const token = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	const original = "original waiting browser message"
-	const edited = "edited waiting browser message"
 	tokenFile := filepath.Join(shortTempDir(t), "token")
 	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	bridge, err := connector.New(connector.Options{SocketPath: socket, TokenFile: tokenFile, Origins: []string{browser.url}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = bridge.Close() })
+	remote := httptest.NewServer(bridge)
+	t.Cleanup(remote.Close)
+	browser.registerMachine("Native fixture", token)
+	browser.connectToThread(remote.URL)
+}
+
+func TestContextResetThroughNativeBrowser(t *testing.T) {
+	requireNativeBrowser(t)
+	browser := openNativeBrowser(t)
+	server := httptest.NewServer(fixtureResponsesHandler(&btwCompactionProvider{}))
+	defer server.Close()
+	environment, workspace := routerFaultCodexEnvironment(t), t.TempDir()
+	newCommand := func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, "mekugi-app-server",
+			"-c", `model_providers.preview={name="reset",base_url=`+strconv.Quote(server.URL+"/v1")+`,wire_api="responses",requires_openai_auth=false}`,
+			"-c", `model_provider="preview"`, "-c", `model="gpt-6-astra"`,
+			"-c", "model_context_window=100000", "-c", "features.plugins=false")
+		cmd.Env, cmd.Dir = environment, workspace
+		return cmd
+	}
+	terminal := startAppResumeTerminal(t, newCommand, "")
+	terminal.awaitReady()
+	terminal.send("Seed reset history\r")
+	terminal.await("Main remains available.")
+	terminal.await("completed")
+	connectNativeBrowser(t, browser, terminal.socket)
+
+	// The provider reports 62,001 tokens in a 95,000-token effective window.
+	const label = "Context reset at 65% (62001 tokens)"
+	browser.steps(func(steps *browserSteps) {
+		steps.fill("#composer-text", "/compact")
+		steps.press("Enter")
+		steps.waitText(label)
+		steps.action("page.reload()")
+		steps.action("page.getByRole('button', { name: %q }).click()", label)
+		steps.action("page.getByRole('heading', { name: %q, exact: true }).waitFor()", label)
+	})
+	terminal.await(label)
+	terminal.stopCanceled()
+	reopened := startAppResumeTerminal(t, newCommand, "--last")
+	reopened.await(label)
+	reopened.quit()
+}
+
+func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
+	requireNativeBrowser(t)
+	browser := openNativeBrowser(t)
+	ctx := browser.ctx
+	const original = "original waiting browser message"
+	const edited = "edited waiting browser message"
 	socket := make(chan string, 1)
 	integration := appServerIntegration{controlSocket: socket}
 	gate := make(chan struct{})
@@ -40,19 +94,11 @@ func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
 			return nil
 		}
 	}
-	browser.registerMachine("Waiting fixture", token)
 	runAppServerPreviewWith(t, provider, nil, appServerPreview{
 		managedRuntime: true, integration: &integration, completedText: "Recovered after a retry.", saveBeforePrompt: true,
 		environment: []string{"SHELL=/bin/bash", "CODEX_HOME=" + t.TempDir()},
 		beforePrompt: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
-			bridge, err := connector.New(connector.Options{SocketPath: <-socket, TokenFile: tokenFile, Origins: []string{browser.url}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = bridge.Close() })
-			remote := httptest.NewServer(bridge)
-			t.Cleanup(remote.Close)
-			browser.connectToThread(remote.URL)
+			connectNativeBrowser(t, browser, <-socket)
 			browser.steps(func(steps *browserSteps) {
 				steps.fill("#composer-text", "draft survives settings")
 				steps.waitVisible(`button[title="Permissions"]`)
@@ -129,7 +175,7 @@ func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
 				}
 			}
 			browser.steps(func(steps *browserSteps) {
-				steps.waitText("Context reset")
+				steps.waitText("Context reset at 0% (15 tokens)")
 			})
 			next() // The successful compact continues even when no fresh draft is waiting.
 			browser.steps(func(steps *browserSteps) {

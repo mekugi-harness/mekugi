@@ -3,6 +3,7 @@ package presentation
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -175,9 +176,11 @@ func (entry ItemContent) Values() (blocks []Value) {
 			}
 			label = cmp.Or(n.CompactionLabel, label)
 			if c := n.CompactionContext; c != nil && c.Known {
-				label += fmt.Sprintf(" at %d tokens", c.Tokens)
 				if c.Window > 0 {
-					label += fmt.Sprintf(" (%.0f%%)", 100*float64(c.Tokens)/float64(c.Window))
+					percent := math.Round(100 * float64(c.Tokens) / float64(c.Window))
+					label += fmt.Sprintf(" at %.0f%% (%d tokens)", percent, c.Tokens)
+				} else {
+					label += fmt.Sprintf(" at %d tokens", c.Tokens)
 				}
 			}
 			if n.CompactionTimed {

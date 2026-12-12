@@ -89,7 +89,7 @@ func TestUISnapshotNativeAgentTranscript(t *testing.T) {
 	}
 
 	const compaction = `{"type":"contextCompaction","id":"compact","summary":"The native summary is retained.","startedAtMs":1700000091000,"completedAtMs":1700000092500}`
-	const reset = `{"type":"contextCompaction","id":"reset","summaryFree":true,"startedAtMs":1700000093000,"completedAtMs":1700000094120,"sourceAcquisition":{"purpose":"reload","sources":[{"reference":"@README.md","kind":"file","success":true},{"reference":"@go.mod","kind":"file","success":true},{"reference":"@missing.md","kind":"file","success":false,"diagnostic":"File not found."}]}}`
+	const reset = `{"type":"contextCompaction","id":"reset","summaryFree":true,"contextTokens":171300,"contextWindow":285000,"startedAtMs":1700000093000,"completedAtMs":1700000094120,"sourceAcquisition":{"purpose":"reload","sources":[{"reference":"@README.md","kind":"file","success":true},{"reference":"@go.mod","kind":"file","success":true},{"reference":"@missing.md","kind":"file","success":false,"diagnostic":"File not found."}]}}`
 	const failedReset = `{"type":"contextResetOutcome","id":"context-reset:failed-reset","status":"failed","diagnostic":"Reload selection could not be acquired."}`
 	const canceledReset = `{"type":"contextResetOutcome","id":"context-reset:canceled-reset","status":"canceled"}`
 	start("context")
@@ -168,6 +168,28 @@ func assertNativeResetDetails(f *nativeParitySnapshot, frame sessionapi.NativeEv
 	assertMatchingEntryDetails(f, frame, name, "successful reset missing from terminal publication", func(entry activity.Entry) bool {
 		return entry.ContextBoundary && strings.HasPrefix(entry.Values[0].Label, "Context reset")
 	})
+}
+
+func TestNativeResetUsage(t *testing.T) {
+	f := newNativeParitySnapshot(t)
+	cases := []struct{ fields, label string }{
+		{`"summaryFree":true`, "Context reset"},
+		{`"summaryFree":true,"contextTokens":null,"contextWindow":285000`, "Context reset"},
+		{`"summaryFree":true,"contextTokens":0,"contextWindow":null`, "Context reset at 0 tokens"},
+		{`"summaryFree":true,"contextTokens":42,"contextWindow":0`, "Context reset at 42 tokens"},
+		{`"summaryFree":true,"contextTokens":125,"contextWindow":1000`, "Context reset at 13% (125 tokens)"},
+	}
+	for i, tc := range cases {
+		f.notify("item/completed", fmt.Sprintf(`{"threadId":"thr-main","turnId":"turn","item":{"type":"contextCompaction","id":"reset-%d",%s}}`, i, tc.fields))
+	}
+	frame := f.await(func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == len(cases)
+	})
+	for i, entry := range frame.Frame.Main.Entries {
+		if got, want := entry.Values[0].Label, cases[i].label; got != want {
+			t.Errorf("%s: got %q, want %q", cases[i].fields, got, want)
+		}
+	}
 }
 
 func TestNativeSubAgentCompletionPendingAndDelayedDelivery(t *testing.T) {

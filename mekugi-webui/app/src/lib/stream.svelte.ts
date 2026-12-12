@@ -3,6 +3,7 @@ import { commandValues } from "./command";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
+import { contextResetLabel, duration } from "./format";
 import { workspacePath } from "./diff";
 import { selectionAppendix, textUploadFrames, type InitialInput } from "./attachments";
 import { threadStatusToStatus, type Machine } from "./hub.svelte";
@@ -676,13 +677,16 @@ export function itemToEntry(
       };
     case "contextCompaction": {
       const reset = item.summaryFree || item.sourceAcquisition?.purpose === "reload";
-      const label = live
-        ? reset
-          ? "Resetting context"
-          : "Compacting context"
-        : reset
-          ? "Context reset"
+      let label = reset ? "Resetting context" : "Compacting context";
+      if (!live) {
+        label = reset
+          ? contextResetLabel(item.contextTokens, item.contextWindow)
           : "Context compacted";
+        const { startedAtMs, completedAtMs } = item;
+        if (reset && startedAtMs != null && completedAtMs != null && completedAtMs >= startedAtMs) {
+          label += ` • ${duration(completedAtMs - startedAtMs)}`;
+        }
+      }
       return {
         ...base,
         kind: "compaction",

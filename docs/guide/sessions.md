@@ -65,6 +65,13 @@ by a cost estimate. `wait_agent` has no reset or reload fields. Use standalone
 `functions.new_context` for checkpoints; same-cell reset-and-wait ordering is not
 established, so a reset acknowledgement is not proof that reset has finished.
 
+A completed reset shows how much of the effective context window was in use
+just before the reset. For example, `Context reset at 60% (171300 tokens)`
+means the thread used 171300 tokens of a 285000-token window. The same
+measurement appears when you reopen the thread. If the window is unknown,
+the label shows only the token count. Older resets without a count omit
+both figures.
+
 Summary-free resets automatically include bounded verbatim user text from
 recent completed turns in the same thread, including after resume, without
 requiring a reload selector. Retention supplies up to eight retained user

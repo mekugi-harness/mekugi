@@ -133,7 +133,7 @@ func TestAppServerSteerAndQueueNativeCodex(t *testing.T) {
 	})
 	terminal.awaitThreadIdle(thread)
 	terminal.send("/compact\r")
-	terminal.await("Context compacted")
+	terminal.await("Context reset at 0% (15 tokens)")
 	terminal.awaitThreadIdle(thread)
 	select {
 	case request := <-p.requests:

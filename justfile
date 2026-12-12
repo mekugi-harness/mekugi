@@ -227,6 +227,7 @@ test-browser: test-browser-renders
     fi
     PATH="$runtime_dir:$PATH" MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass {{ launch }} \
         TestDetailLinksAndReferenceThroughNativeBrowser \
+        TestContextResetThroughNativeBrowser \
         TestWaitingEditsAndPermissionsThroughNativeBrowser \
         TestShellGuardBrowserAndTerminalNativeCodex \
         TestAsyncQuestionOptionThroughNativeBrowser

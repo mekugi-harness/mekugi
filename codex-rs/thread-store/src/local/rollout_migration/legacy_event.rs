@@ -259,6 +259,8 @@ pub(super) fn completed_item(
                 source_acquisition: None,
                 id: next_item_id()?,
                 summary_free: false,
+                context_tokens: None,
+                context_window: None,
                 summary: None,
             }),
             None,

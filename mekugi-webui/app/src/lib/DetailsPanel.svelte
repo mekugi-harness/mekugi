@@ -10,7 +10,7 @@
   import { workspacePath } from "./diff";
   import DiffView from "./DiffView.svelte";
   import { pathLanguage } from "./highlight";
-  import { duration } from "./format";
+  import { contextResetLabel, duration } from "./format";
   import type { Machine } from "./hub.svelte";
   import Markdown from "./Markdown.svelte";
   import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
@@ -274,7 +274,9 @@
         {/if}
       {:else if item.type === "contextCompaction"}
         {@const reset = item.summaryFree || item.sourceAcquisition?.purpose === "reload"}
-        <h3 class="mb-2 font-medium text-ink">{reset ? "Context reset" : "Context compacted"}</h3>
+        <h3 class="mb-2 font-medium text-ink">
+          {reset ? contextResetLabel(item.contextTokens, item.contextWindow) : "Context compacted"}
+        </h3>
         {#if item.startedAtMs != null && item.completedAtMs != null}
           <p class="mb-2 text-muted">Took {duration(item.completedAtMs - item.startedAtMs)}</p>
         {/if}

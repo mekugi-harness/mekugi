@@ -150,6 +150,10 @@ Image 3
 
 Attachment content unavailable.
 
+Context boundary
+◉
+Context reset at 60% (171300 tokens) • 1.1s
+
 Desktop, light, 1280×900
   Sidebar: docked
   Transcript: 760px, 3 prose lines; code scrolls locally

@@ -310,7 +310,8 @@ async fn automatic_context_reset_emits_started_and_completed_items(
     let requests = responses::mount_sse_sequence(&server, vec![sse1, sse2, sse3]).await;
 
     let codex_home = TempDir::new()?;
-    let mut config = compaction_config(&server.uri(), /*auto_compact_limit*/ 200_000);
+    let mut config = compaction_config(&server.uri(), /*auto_compact_limit*/ 200_000)
+        .with_root_config("model_context_window = 250000");
     if let CompactionRoute::Remote = route {
         config = config
             .with_provider_name("OpenAI")
@@ -340,6 +341,8 @@ async fn automatic_context_reset_emits_started_and_completed_items(
 
     let ThreadItemPayload::ContextCompaction {
         id: started_id,
+        context_tokens: None,
+        context_window: None,
         summary_free: true,
         summary: None,
         ..
@@ -349,6 +352,8 @@ async fn automatic_context_reset_emits_started_and_completed_items(
     };
     let ThreadItemPayload::ContextCompaction {
         id: completed_id,
+        context_tokens: Some(330_000),
+        context_window: Some(237_500),
         summary_free: true,
         summary: None,
         ..
@@ -933,13 +938,19 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
     )?;
     let mock = responses::mount_sse_sequence(
         &server,
-        ["seed", "restored", "fresh"]
-            .into_iter()
-            .map(|id| responses::sse(vec![responses::ev_completed(id)]))
-            .collect(),
+        vec![
+            responses::sse(vec![
+                // Recent user text survives reset. The assistant reply must be discarded.
+                responses::ev_assistant_message("m1", "discarded seed marker"),
+                responses::ev_completed_with_tokens("seed", 171_300),
+            ]),
+            responses::sse(vec![responses::ev_completed_with_tokens("restored", 321)]),
+            responses::sse(vec![responses::ev_completed_with_tokens("fresh", 42)]),
+        ],
     )
     .await;
     compaction_config(&server.uri(), 1_000_000)
+        .with_root_config("model_context_window = 250000")
         .enable_feature(Feature::TokenBudget)
         .write(home.path())?;
     let isolated_home = home.path().to_string_lossy();
@@ -963,7 +974,7 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
     let thread_id = thread.id;
     name_compaction_fixture(&mut mcp, &thread_id).await?;
-    send_turn_and_wait(&mut mcp, &thread_id, "discarded seed marker").await?;
+    send_turn_and_wait(&mut mcp, &thread_id, "seed history").await?;
     mcp.clear_message_buffer();
 
     let id = mcp
@@ -998,8 +1009,10 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
         summary_free: true,
         summary: None,
         source_acquisition: Some(acquisition),
+        context_tokens: Some(171_300),
+        context_window: Some(237_500),
         ..
-    } = completed.item.payload
+    } = &completed.item.payload
     else {
         anyhow::bail!("missing native reload receipt");
     };
@@ -1044,7 +1057,15 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
             ..Default::default()
         })
         .await?;
-    let _: ThreadResumeResponse = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let resumed: ThreadResumeResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
+    let retained = resumed
+        .thread
+        .turns
+        .iter()
+        .flat_map(|turn| &turn.items)
+        .find(|item| item.id() == completed.item.id());
+    assert_eq!(retained, Some(&completed.item));
     send_turn_and_wait(&mut mcp, &thread_id, "continue after resume").await?;
 
     let id = mcp
@@ -1058,6 +1079,14 @@ async fn manual_reset_reloads_sources_and_settles_the_request() -> Result<()> {
     let _: ThreadCompactStartResponse =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(id)).await??;
     let later = wait_for_context_compaction_completed(&mut mcp).await?;
+    assert!(matches!(
+        later.item.payload,
+        ThreadItemPayload::ContextCompaction {
+            context_tokens: Some(321),
+            context_window: Some(237_500),
+            ..
+        }
+    ));
     wait_for_turn_completed(&mut mcp, &later.turn_id).await?;
     send_turn_and_wait(&mut mcp, &thread_id, "continue after later reset").await?;
 

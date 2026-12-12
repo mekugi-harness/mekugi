@@ -88,7 +88,7 @@ func TestAppServerQueuedCompactContinuesNativeCodex(t *testing.T) {
 			}
 		}
 	}
-	terminal.await("Context compacted")
+	terminal.await("Context reset at 0% (15 tokens)")
 	terminal.await(continuation)
 	awaitCompactIdle(t, terminal.ctx, <-control)
 	terminal.quit()

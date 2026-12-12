@@ -476,6 +476,8 @@ fn thread_items_list_round_trips() {
                 item: ThreadItem {
                     payload: ThreadItemPayload::ContextCompaction {
                         summary_free: false,
+                        context_tokens: None,
+                        context_window: None,
                         summary: None,
                         source_acquisition: None,
                         id: "item_1".to_string(),
@@ -496,7 +498,7 @@ fn thread_items_list_round_trips() {
             json!({
                 "data": [{
                     "turnId": "turn_456",
-                    "item": {"type": "contextCompaction", "id": "item_1", "startedAtMs": started_at_ms, "completedAtMs": completed_at_ms},
+                    "item": {"type": "contextCompaction", "id": "item_1", "contextTokens": null, "contextWindow": null, "startedAtMs": started_at_ms, "completedAtMs": completed_at_ms},
                     "startedAtMs": started_at_ms,
                     "completedAtMs": completed_at_ms,
                 }],

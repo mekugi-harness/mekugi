@@ -129,6 +129,11 @@ async (page) => {
         status: "completed",
         changes: [{ path: `${workspace}/${path}`, kind: { type: "update", move_path: null }, diff }],
       })),
+      {
+        id: "reset", type: "contextCompaction", summaryFree: true,
+        contextTokens: 171300, contextWindow: 285000,
+        startedAtMs: 1700000093000, completedAtMs: 1700000094120,
+      },
       { id: "report", type: "agentMessage", text: report },
     ],
   };
@@ -213,6 +218,8 @@ async (page) => {
   const edits = await page.locator("[data-entry]").filter({ hasText: ".rs" }).evaluateAll(
     (rows) => rows.map((row) => row.innerText.replace(/\s+/g, " ").trim()).join("\n"));
 
+  const reset = page.getByRole("button", { name: /^Context reset/ });
+  const resetLabel = await reset.innerText();
   const reply = page.locator(".prose").filter({
     has: page.getByRole("heading", { name: "Delivery notes" }),
   });
@@ -257,6 +264,10 @@ async (page) => {
             block.getBoundingClientRect().right <= bounds.right,
           codeScrolls,
         };
+      });
+      const resetFits = await reset.evaluate((button) => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth && button.scrollWidth <= button.clientWidth;
       });
       await trigger.click();
       await panel.getByText("Provider requests", { exact: true }).waitFor();
@@ -309,6 +320,7 @@ async (page) => {
       const label = `${device}, ${palette}, ${transcript.width}×${transcript.height}`;
       for (const [check, passed] of Object.entries({
         "transcript contained": transcript.contained,
+        "context reset label fits": resetFits,
         "code block scrolls locally": transcript.codeScrolls,
         "long paths stay inside the popover": pathsFit,
         "popover and Features table contained": layout.contained,
@@ -353,6 +365,7 @@ async (page) => {
     `Features table\n${featuresBaseline}`,
     `Edit rows\n${edits}`,
     `Attachment Details\n${attachmentBaseline}`,
+    `Context boundary\n${resetLabel}`,
     cases.join("\n"),
   ].join("\n\n");
 }

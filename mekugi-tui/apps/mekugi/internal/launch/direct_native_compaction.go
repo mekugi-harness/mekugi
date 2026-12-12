@@ -29,6 +29,12 @@ func (c *directNativeConnection) projectCompactionLocked(rec *directItemRecord, 
 	rec.entry.Text = decodeJSONString(fields["summary"])
 	rec.sourceDetails = nil
 	if rec.entry.ItemComplete {
+		var tokens *uint64
+		if reset && json.Unmarshal(fields["contextTokens"], &tokens) == nil && tokens != nil {
+			usage := &observation.Context{Known: true, Tokens: *tokens}
+			_ = json.Unmarshal(fields["contextWindow"], &usage.Window)
+			details.CompactionContext = usage
+		}
 		rec.entry.ContextBoundary = true
 		delete(c.threadSkillReads, rec.threadID)
 		started, ended := nativeItemTime(fields, "startedAtMs"), nativeItemTime(fields, "completedAtMs")

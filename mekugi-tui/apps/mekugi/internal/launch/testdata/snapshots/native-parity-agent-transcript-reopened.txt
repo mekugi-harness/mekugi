@@ -67,7 +67,7 @@
 ├─■ main → contract closed                                                         22:15:01
 
 ◉ Context compacted • 1s
-◉ Context reset • 1s
+◉ Context reset at 60% (171300 tokens) • 1s
 ├ Attach @README.md
 │        @go.mod
 │        @missing.md · File not found. · failed

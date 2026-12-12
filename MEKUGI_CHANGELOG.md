@@ -257,7 +257,9 @@ git diff rust-v0.173.0 HEAD
   If the replacement still reaches the hard limit, the turn stops with an error.
   The runtime has no local summarizer, remote compaction endpoint, background
   compaction, or parent-summary reuse. App-server history distinguishes
-  resets from older compaction items with saved summaries.
+  resets from older compaction items with saved summaries. Completed resets
+  expose the pre-reset token count and effective window as `contextTokens`
+  and `contextWindow`. Missing measurements in older items return null.
   `new_context` can reload selected files, skills, and captured changes.
   Summary-free resets automatically retain bounded verbatim text from recent
   completed user turns in the same thread, including after resume, without

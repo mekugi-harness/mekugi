@@ -523,6 +523,10 @@ test("native collaboration and reset outcomes render in the transcript", () => {
       type: "contextCompaction",
       id: "reload",
       summaryFree: true,
+      contextTokens: 171300,
+      contextWindow: 285000,
+      startedAtMs: 1000,
+      completedAtMs: 2120,
       sourceAcquisition: {
         purpose: "reload",
         sources: [
@@ -1228,6 +1232,21 @@ test("itemToEntry outputs render cleanly through EntryView and ValueRow", () => 
   );
   assert.equal(reset.values[0].label, "Context reset");
   assert.equal(reset.values[0].body, undefined);
+  for (const [contextTokens, contextWindow, expected] of [
+    [null, 285000, "Context reset"],
+    [0, null, "Context reset at 0 tokens"],
+    [42, 0, "Context reset at 42 tokens"],
+    [125, 1000, "Context reset at 13% (125 tokens)"],
+  ]) {
+    const item = {
+      type: "contextCompaction",
+      id: "r",
+      summaryFree: true,
+      contextTokens,
+      contextWindow,
+    };
+    assert.equal(itemToEntry(item, 6, 1, "t1").values[0].label, expected);
+  }
 
   const sub = itemToEntry(
     {

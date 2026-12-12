@@ -626,6 +626,11 @@ async fn run_compact_task_inner(
         &turn_context.model_info().slug,
         &turn_context.provider.info().name,
     );
+    // The reset recomputes usage for the replacement, possibly on a different model.
+    if let Some(usage) = sess.token_usage_info().await {
+        compaction.context_tokens = usage.last_token_usage.total_tokens.try_into().ok();
+        compaction.context_window = usage.model_context_window.and_then(|n| n.try_into().ok());
+    }
     sess.start_new_context_window(step_context, world_state, reload, &trace)
         .await;
     sess.emit_turn_item_completed(turn_context, TurnItem::ContextCompaction(compaction))
