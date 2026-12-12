@@ -9,11 +9,13 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use crate::CapturedEvidence;
 use crate::ChangeScope;
 use crate::EntryKind;
 use crate::FileChangeKind;
 use crate::FileEvidence;
 use crate::FileState;
+use crate::diff::ComposedFileTransition;
 use crate::diff::compose_mutation_transitions;
 use crate::error::ChangeHistoryError;
 use crate::identity::ChangeId;
@@ -48,7 +50,7 @@ struct PlannedWrite {
     live_before: FileState,
     target_after: FileState,
     scope: ChangeScope,
-    id: ChangeId,
+    id: String,
 }
 
 impl ChangeHistoryStore {
@@ -154,18 +156,7 @@ impl ChangeHistoryStore {
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
 
-        let steps = install_steps(&planned);
-        let mut written = 0;
-        let result = (|| {
-            for step in &steps {
-                self.install(
-                    &step.write.id,
-                    &step.write.abs_path,
-                    &step.before,
-                    &step.after,
-                )?;
-                written += 1;
-            }
+        let recorded = self.install_plan(&planned, || {
             let files = planned
                 .iter()
                 .map(|write| FileEvidence {
@@ -196,13 +187,71 @@ impl ChangeHistoryStore {
                 None,
                 None,
             )
-        })();
+        })?;
+        Ok(MutationOutcome {
+            recorded: Some(recorded),
+            affected_paths: planned.into_iter().map(|write| write.rel_path).collect(),
+        })
+    }
 
+    /// Undo one unpublished executor operation, including both sides of a
+    /// rename. A cell unwinds these latest first. Never allocate a history ID
+    /// or infer a missing parent that the operation did not itself change.
+    pub fn rollback_captured(&self, evidence: &CapturedEvidence) -> Result<(), ChangeHistoryError> {
+        if let Some(detail) = &evidence.incomplete {
+            return Err(ChangeHistoryError::MissingEvidence {
+                id: "fs rollback".into(),
+                detail: detail.clone(),
+            });
+        }
+        let mut transitions = Vec::with_capacity(evidence.files.len());
+        for file in &evidence.files {
+            if !file.coverage.is_complete()
+                || matches!(file.before, FileState::Unknown)
+                || matches!(file.after, FileState::Unknown)
+            {
+                return Err(conflict(
+                    &file.abs_path,
+                    "incomplete filesystem observation",
+                ));
+            }
+            transitions.push(ComposedFileTransition {
+                abs_path: file.abs_path.clone(),
+                rel_path: file.rel_path.clone(),
+                moved_from: None,
+                scope: file.scope,
+                before: file.before.clone(),
+                after: file.after.clone(),
+                coverage_notes: Vec::new(),
+                change_ids: Vec::new(),
+            });
+        }
+        transitions.sort_by(|a, b| a.abs_path.cmp(&b.abs_path));
+        let plan = self.plan_transitions(MutationDirection::Revert, transitions, &[])?;
+        self.install_plan(&plan, || Ok(()))
+    }
+
+    fn install_plan<T>(
+        &self,
+        planned: &[PlannedWrite],
+        publish: impl FnOnce() -> Result<T, ChangeHistoryError>,
+    ) -> Result<T, ChangeHistoryError> {
+        let steps = install_steps(planned);
+        let mut written = 0;
+        let result = (|| {
+            for step in &steps {
+                self.install(
+                    &step.write.id,
+                    &step.write.abs_path,
+                    &step.before,
+                    &step.after,
+                )?;
+                written += 1;
+            }
+            publish()
+        })();
         match result {
-            Ok(recorded) => Ok(MutationOutcome {
-                recorded: Some(recorded),
-                affected_paths: planned.into_iter().map(|write| write.rel_path).collect(),
-            }),
+            Ok(value) => Ok(value),
             Err(error) => {
                 let mut failures = Vec::new();
                 for step in steps[..written].iter().rev() {
@@ -252,6 +301,15 @@ impl ChangeHistoryStore {
         if transitions.is_empty() {
             return Err(ChangeHistoryError::NoMatchingPaths);
         }
+        self.plan_transitions(direction, transitions, records)
+    }
+
+    fn plan_transitions(
+        &self,
+        direction: MutationDirection,
+        transitions: Vec<ComposedFileTransition<FileState>>,
+        records: &[ChangeRecord],
+    ) -> Result<Vec<PlannedWrite>, ChangeHistoryError> {
         // Git records entries, not directories. A file-to-tree replacement has
         // a missing file plus descendant additions at that endpoint.
         let mut required_dirs = HashSet::new();
@@ -278,7 +336,10 @@ impl ChangeHistoryStore {
             if tr.before == tr.after {
                 continue;
             }
-            let id = &tr.change_ids[0];
+            let id = tr
+                .change_ids
+                .first()
+                .map_or("fs rollback", ChangeId::as_str);
             let path = &tr.abs_path;
             if !path.is_absolute() {
                 return Err(conflict(path, "evidence has no absolute workspace path"));
@@ -319,6 +380,9 @@ impl ChangeHistoryStore {
                         })
                     });
                 if create || remove {
+                    if records.is_empty() {
+                        return Err(conflict(ancestor, "uncaptured directory changed"));
+                    }
                     let (before, after) = if create {
                         (
                             FileState::Missing,
@@ -329,7 +393,7 @@ impl ChangeHistoryStore {
                     };
                     let relative = records
                         .iter()
-                        .find(|r| &r.id == id)
+                        .find(|r| r.id.as_str() == id)
                         .and_then(|r| ancestor.strip_prefix(&r.metadata.workspace_root).ok())
                         .unwrap_or(ancestor);
                     planned.insert(
@@ -337,7 +401,7 @@ impl ChangeHistoryStore {
                         PlannedWrite {
                             rel_path: relative.display().to_string(),
                             abs_path: ancestor.to_owned(),
-                            id: id.clone(),
+                            id: id.to_owned(),
                             live_before: before,
                             target_after: after,
                             scope: tr.scope,
@@ -371,7 +435,7 @@ impl ChangeHistoryStore {
                     live_before,
                     target_after,
                     scope: tr.scope,
-                    id: id.clone(),
+                    id: id.to_owned(),
                 },
             );
         }

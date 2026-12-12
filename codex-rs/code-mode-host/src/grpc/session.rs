@@ -411,6 +411,25 @@ impl GrpcSession {
         }
     }
 
+    pub(super) fn fs_completed(
+        &self,
+        cell_id: &str,
+        disposition: codex_code_mode_protocol::FsDisposition,
+    ) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        // Only admitted executions could have dispatched a mutation.
+        if let Some(execution) = state.cells.get(cell_id) {
+            let _ = self.send_event_now(
+                proto::session_event::Event::FsCompleted(proto::FsCompleted {
+                    execution_id: execution.execution_id.clone(),
+                    cell_id: cell_id.to_owned(),
+                    commit: disposition == codex_code_mode_protocol::FsDisposition::Commit,
+                }),
+                None,
+            );
+        }
+    }
+
     pub(super) fn close_cell(&self, cell_id: &str) {
         let execution = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);

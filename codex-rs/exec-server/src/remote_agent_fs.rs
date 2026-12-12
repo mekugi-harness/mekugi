@@ -19,6 +19,7 @@ use crate::protocol::FsAgentResponse;
 pub(super) async fn execute(
     client: ExecServerClient,
     mut request: AgentFsRequest,
+    journal: Option<(String, String)>,
 ) -> io::Result<AgentFsResult> {
     let handle_id = Uuid::new_v4().simple().to_string();
     let receipt = crate::agent_fs_receipt::Receipt::for_request(&request).await;
@@ -32,6 +33,7 @@ pub(super) async fn execute(
             .fs_agent(FsAgentParams {
                 handle_id: handle_id.clone(),
                 command: FsAgentCommand::Start {
+                    journal,
                     request: Box::new(request),
                     stream_write,
                 },
@@ -54,6 +56,63 @@ pub(super) async fn execute(
     .await
     .map_err(io::Error::other)??;
     consume(registration, contents, receipt).await
+}
+
+#[tracing::instrument(skip_all)]
+pub(super) async fn open_journal(
+    client: ExecServerClient,
+) -> io::Result<Box<dyn codex_file_system::RemoteFsJournal>> {
+    let handle = RemoteHandle {
+        client,
+        handle_id: Uuid::new_v4().simple().to_string(),
+        active: true,
+        runtime: tokio::runtime::Handle::current(),
+    };
+    let response = handle
+        .client
+        .fs_agent(FsAgentParams {
+            handle_id: handle.handle_id.clone(),
+            command: FsAgentCommand::OpenJournal,
+        })
+        .await
+        .map_err(map_remote_error)?;
+    if !matches!(response, FsAgentResponse::Ready) {
+        return Err(io::Error::other("executor refused filesystem journal"));
+    }
+    Ok(Box::new(handle))
+}
+
+impl codex_file_system::RemoteFsJournal for RemoteHandle {
+    fn execute(
+        &self,
+        key: String,
+        request: AgentFsRequest,
+    ) -> codex_file_system::ExecutorFileSystemFuture<'_, AgentFsResult> {
+        Box::pin(execute(
+            self.client.clone(),
+            request,
+            Some((self.handle_id.clone(), key)),
+        ))
+    }
+
+    fn rollback(&self, key: String) -> codex_file_system::ExecutorFileSystemFuture<'_, ()> {
+        Box::pin(async move {
+            let response = self
+                .client
+                .fs_agent(FsAgentParams {
+                    handle_id: self.handle_id.clone(),
+                    command: FsAgentCommand::Rollback { key },
+                })
+                .await
+                .map_err(map_remote_error)?;
+            match response {
+                FsAgentResponse::Done { .. } => Ok(()),
+                _ => Err(io::Error::other(
+                    "executor did not confirm filesystem rollback",
+                )),
+            }
+        })
+    }
 }
 
 impl AgentExchange for RemoteHandle {

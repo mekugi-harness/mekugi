@@ -17,6 +17,14 @@ use crate::TerminateRequest;
 use crate::WaitOutcome;
 use crate::WaitRequest;
 
+/// Whether the cell finished normally, including deferred edit diagnostics,
+/// or escaped with an uncaught exception.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FsDisposition {
+    Commit,
+    Rollback,
+}
+
 pub type CodeModeSessionResultFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 pub type CodeModeSessionProviderFuture<'a> =
@@ -170,6 +178,10 @@ pub trait CodeModeSessionDelegate: Send + Sync {
     ) -> NotificationFuture<'a>;
 
     /// Releases delegate state associated with a cell after it reaches a terminal state.
+    /// Sent at completion, even when the result is buffered until a later wait.
+    /// Closure without completion abandons an outstanding journal.
+    fn fs_completed(&self, _cell_id: &CellId, _disposition: FsDisposition) {}
+
     fn cell_closed(&self, cell_id: &CellId);
 }
 

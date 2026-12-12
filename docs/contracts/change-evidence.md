@@ -102,18 +102,32 @@ not redefine what a successful call changes.
   remove the link itself. `force` tolerates a missing target.
   It does not bypass authorization or suppress errors such as `EBUSY`.
 
-Publish verified effects to `mchanges`, Saved Diff and handoffs
-independently of the JS return value. Record actual bytes, not their
-decoded JS representation. Publish evidence before its ID, including
-verified partial effects when a call fails. The transcript lists each
-completed fs operation with confirmed effects. Read its patch from the
+Each mutating call takes effect immediately on the executor. Keep the
+observed before and after bytes, entry types, modes and absences private
+to the cell until it completes. A yield keeps the journal open. On normal
+completion, publish each verified operation to `mchanges`, Saved Diff
+and handoffs in order, including partial effects of caught errors.
+Deferred `replaceText` diagnostics allow the other edits to commit.
+
+On an uncaught exception, termination or lost host, undo unpublished
+operations in reverse order on the original executor. Restore only
+verified endpoints. Preserve unrelated edits and refuse conflicting or
+incomplete restorations. Report an incomplete rollback and retain the
+unreversed evidence if any operation cannot be undone. A complete rollback
+produces a status receipt and no change IDs or completed file edits.
+Other processes can see writes before rollback. Dispatching a shell call
+(including `write_stdin`) commits prior edits before the shell runs and
+disables automatic rollback for the rest of that cell.
+
+Record actual bytes, including malformed UTF-8. Publish evidence before
+its ID. The transcript lists each committed fs operation with confirmed
+effects. Read its patch from the
 capture, not from the draft. No-op calls create no change ID or transcript
 edit. When a cell finishes with `fs` mutations, a no-op `writeFile`,
 or an unchanged `replaceFile`, the `exec` output appends one receipt per
 file. A changed receipt shows status, relative path, `+ins/-del`, and
 changed line ranges. An unchanged receipt shows `unchanged <path>`.
-Receipts contain no diff hunks or change IDs. Several awaited calls are
-not a transaction.
+Receipts contain no diff hunks or change IDs.
 
 Workspace `.ignore` and `.gitignore` exclusions do not apply to agent
 `fs` operations or Live Diff replay; every admitted `fs` effect is

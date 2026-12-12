@@ -31,6 +31,15 @@ await utils.updateJson("task.json", task => ({ ...task, note: "Verified" }));
 These helpers use the same filesystem reads and writes. They do not lock
 the file across the edit.
 
+If a cell writes two files and then throws or is interrupted, Mekugi
+rolls back those writes. Changes are visible while the cell runs.
+A yield keeps edits pending until the cell finishes. Caught errors and
+literal match diagnostics let other edits stand. Running a shell command
+or sending it input commits pending edits and disables automatic rollback
+for that cell. If an edit conflicts with your changes or lacks a complete
+capture, Mekugi reports an incomplete rollback. Check Saved Diff and the
+working files before retrying.
+
 `fs` needs no import. Mekugi does not ship an `apply_patch` tool or CLI.
 Ordinary filesystem calls use the executor's host permissions. A
 read-only or workspace-write profile does not restrict these calls. A

@@ -58,8 +58,7 @@ pub struct AgentFsRequest {
     pub session_id: SessionId,
 }
 
-/// Poll only after affirmative review. Dropping the unpolled future abandons
-/// the prepared removal without mutating the tree.
+/// Continuation for an operation that still owns its executor helper.
 pub type AgentFsPending = ExecutorFileSystemFuture<'static, AgentFsResult>;
 
 /// Error properties produced by the executor. Policy failures have no
@@ -78,6 +77,11 @@ pub struct AgentFsError {
     pub dest: Option<String>,
 }
 pub enum AgentFsResult {
+    /// A FIFO may wait indefinitely for a peer. Dropping the continuation
+    /// cancels the helper without waiting for a terminal evidence frame.
+    Interruptible {
+        pending: AgentFsPending,
+    },
     Captured {
         result: Box<AgentFsResult>,
         evidence: codex_change_history::CapturedEvidence,
@@ -91,6 +95,8 @@ pub enum AgentFsResult {
         lossy: String,
     },
     Error(AgentFsError),
+    /// Poll only after affirmative review. Dropping the unpolled future
+    /// abandons the prepared removal without mutating the tree.
     Review {
         path: String,
         pending: AgentFsPending,

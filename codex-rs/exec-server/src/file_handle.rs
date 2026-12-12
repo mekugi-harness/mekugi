@@ -50,13 +50,65 @@ impl FileHandleManager {
         Ok(handle_id)
     }
 
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn open_journal(&self, handle_id: String) -> io::Result<()> {
+        let permit = self.reserve(&handle_id)?;
+        let journal = tokio::task::spawn_blocking(|| {
+            let dir = tempfile::tempdir()?;
+            let store = codex_change_history::ChangeHistoryStore::open(dir.path())
+                .map_err(io::Error::other)?;
+            Ok::<_, io::Error>(Journal {
+                _dir: dir,
+                store,
+                entries: Mutex::default(),
+            })
+        })
+        .await
+        .map_err(io::Error::other)??;
+        self.insert(handle_id, Handle::Journal(Arc::new(journal)), permit)
+    }
+
+    fn journal(&self, id: &str) -> io::Result<Arc<Journal>> {
+        match self.lock_handles().get(id).map(|entry| &entry.handle) {
+            Some(Handle::Journal(journal)) => Ok(Arc::clone(journal)),
+            _ => Err(unknown_handle_error(id)),
+        }
+    }
+
+    #[tracing::instrument(skip_all)]
+    pub(crate) async fn rollback(&self, id: &str, key: &str) -> io::Result<()> {
+        let journal = self.journal(id)?;
+        let evidence = journal
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(key)
+            .ok_or_else(|| unknown_handle_error(key))?;
+        tokio::task::spawn_blocking(move || journal.store.rollback_captured(&evidence))
+            .await
+            .map_err(io::Error::other)?
+            .map_err(io::Error::other)
+    }
+
     pub(crate) async fn open_agent(
         &self,
         handle_id: String,
+        journal: Option<(String, String)>,
         start: impl Future<Output = io::Result<crate::agent_fs_dispatch::AgentPipe>>,
     ) -> io::Result<()> {
         let permit = self.reserve(&handle_id)?;
-        let pipe = start.await?;
+        let journal = match journal {
+            Some((id, key)) => {
+                let journal = self.journal(&id)?;
+                let receipt = crate::agent_fs_receipt::Receipt::new(Ok(journal.store.clone()));
+                Some((journal, key, receipt))
+            }
+            None => None,
+        };
+        let pipe = AgentHandle {
+            pipe: start.await?,
+            journal,
+        };
         let cancellation = tokio_util::sync::CancellationToken::new();
         self.insert(
             handle_id,
@@ -78,7 +130,6 @@ impl FileHandleManager {
         handle_id: &str,
         command: crate::protocol::FsAgentCommand,
     ) -> io::Result<crate::protocol::FsAgentResponse> {
-        use crate::agent_fs_dispatch::AgentExchange;
         let (pipe, cancellation) = match self
             .lock_handles()
             .get(handle_id)
@@ -229,7 +280,7 @@ impl FileHandleManager {
             .get(handle_id)
             .and_then(|entry| match &entry.handle {
                 Handle::File(file) => Some(Arc::clone(file)),
-                Handle::Agent { .. } => None,
+                Handle::Agent { .. } | Handle::Journal(_) => None,
             })
             .ok_or_else(|| unknown_handle_error(handle_id))
     }
@@ -249,10 +300,53 @@ impl FileHandleManager {
     }
 }
 
+struct Journal {
+    _dir: tempfile::TempDir,
+    store: codex_change_history::ChangeHistoryStore,
+    entries: Mutex<HashMap<String, codex_change_history::CapturedEvidence>>,
+}
+
+struct AgentHandle {
+    pipe: crate::agent_fs_dispatch::AgentPipe,
+    journal: Option<(Arc<Journal>, String, crate::agent_fs_receipt::Receipt)>,
+}
+
+impl AgentHandle {
+    // Only signed frames received from this executor's helper may authorize an
+    // inverse. The client can name a capture, never supply paths or bytes.
+    #[tracing::instrument(skip_all)]
+    async fn step(
+        &mut self,
+        command: crate::protocol::FsAgentCommand,
+    ) -> io::Result<crate::protocol::FsAgentResponse> {
+        use crate::agent_fs_dispatch::AgentExchange;
+        use codex_file_system::AgentFsResult;
+        let response = self.pipe.step(command).await?;
+        if let crate::protocol::FsAgentResponse::Evidence { frame } = &response
+            && let Some((_, _, receipt)) = &mut self.journal
+        {
+            receipt.ingest(frame.clone());
+        }
+        if crate::agent_fs_dispatch::terminal(&response)
+            && let Some((journal, key, receipt)) = self.journal.take()
+            && let AgentFsResult::Captured { evidence, .. } =
+                receipt.finish(AgentFsResult::Done { value: None })
+        {
+            journal
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key, evidence);
+        }
+        Ok(response)
+    }
+}
+
 enum Handle {
     File(Arc<File>),
+    Journal(Arc<Journal>),
     Agent {
-        pipe: Arc<tokio::sync::Mutex<crate::agent_fs_dispatch::AgentPipe>>,
+        pipe: Arc<tokio::sync::Mutex<AgentHandle>>,
         cancellation: tokio_util::sync::CancellationToken,
         _cancel_on_close: tokio_util::sync::DropGuard,
     },

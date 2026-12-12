@@ -363,7 +363,16 @@ impl ExecutorFileSystem for RemoteFileSystem {
             let _invalidation =
                 (!matches!(request.op, codex_file_system::AgentFsOp::ReadFile { .. }))
                     .then(|| MetadataInvalidation(self));
-            agent_fs::execute(client, request).await
+            agent_fs::execute(client, request, None).await
+        })
+    }
+
+    fn remote_fs_journal(
+        &self,
+    ) -> ExecutorFileSystemFuture<'_, Box<dyn codex_file_system::RemoteFsJournal>> {
+        Box::pin(async move {
+            let client = self.client.get().await.map_err(map_remote_error)?;
+            agent_fs::open_journal(client).await
         })
     }
 

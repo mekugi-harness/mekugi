@@ -124,6 +124,7 @@ message SessionEvent {
     CellClosed cell_closed = 5;
     ObservationLiveness observation_liveness = 6;
     StreamHeartbeat heartbeat = 7;
+    FsCompleted fs_completed = 8;
   }
 }
 
@@ -254,6 +255,13 @@ message AcknowledgeNotificationRequest {
 }
 
 message AcknowledgeNotificationResponse {}
+
+// Emitted once completion wins against termination, before CellClosed.
+message FsCompleted {
+  string execution_id = 1;
+  string cell_id = 2;
+  bool commit = 3;
+}
 
 message CellClosed {
   string execution_id = 1;

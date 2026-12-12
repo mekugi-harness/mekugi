@@ -118,6 +118,7 @@ fn final_result(response: FsAgentResponse) -> io::Result<AgentFsResult> {
         FsAgentResponse::Error(error) => Ok(AgentFsResult::Error(error)),
         FsAgentResponse::Evidence { .. }
         | FsAgentResponse::Ready
+        | FsAgentResponse::Interruptible
         | FsAgentResponse::Review { .. }
         | FsAgentResponse::Chunk { .. } => Err(io::Error::other("invalid terminal fs result")),
     }
@@ -135,6 +136,22 @@ pub(crate) async fn serve_helper(
     mut stdin: BufReader<tokio::io::Stdin>,
 ) -> io::Result<()> {
     let cwd = call.cwd.to_abs_path()?;
+    #[cfg(unix)]
+    if call.capture.is_some() {
+        use std::os::unix::fs::FileTypeExt;
+        let pipe = |path: &str| {
+            std::fs::metadata(crate::agent_fs_ops::resolve(cwd.as_path(), path))
+                .is_ok_and(|meta| meta.file_type().is_fifo())
+        };
+        let may_block = match &call.op {
+            AgentFsOp::WriteFile { path, .. } => pipe(path),
+            AgentFsOp::CopyFile { src, dest } => pipe(src) || pipe(dest),
+            _ => false,
+        };
+        if may_block {
+            write_response(FsAgentResponse::Interruptible).await?;
+        }
+    }
     let mut capture = call
         .capture
         .take()
@@ -257,7 +274,7 @@ async fn stream_helper(
                 let mut bytes = vec![0; codex_file_system::FILE_READ_CHUNK_SIZE];
                 let len = match file.read(&mut bytes).await {
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                    result => result.map_err(|e| Failure::at(e, "read", None, None))?,
+                    result => result.map_err(|e| Failure::at(e, "read", Some(&path), None))?,
                 };
                 if len == 0 {
                     #[cfg(unix)]
@@ -342,7 +359,16 @@ pub(crate) trait AgentExchange: Send + 'static {
     ) -> impl Future<Output = io::Result<FsAgentResponse>> + Send;
 }
 
-pub(crate) async fn consume(
+pub(crate) fn consume(
+    session: impl AgentExchange,
+    contents: Option<String>,
+    receipt: Option<Receipt>,
+) -> codex_file_system::ExecutorFileSystemFuture<'static, AgentFsResult> {
+    Box::pin(consume_response(session, contents, receipt))
+}
+
+#[tracing::instrument(skip_all)]
+async fn consume_response(
     mut session: impl AgentExchange,
     contents: Option<String>,
     mut receipt: Option<Receipt>,
@@ -371,6 +397,9 @@ pub(crate) async fn consume(
     }
     let mut response = advance(&mut session, FsAgentCommand::Next, &mut receipt).await?;
     match response {
+        FsAgentResponse::Interruptible => Ok(AgentFsResult::Interruptible {
+            pending: consume(session, contents, receipt),
+        }),
         FsAgentResponse::Ready => {
             let data = contents.ok_or_else(|| io::Error::other("unexpected fs write stream"))?;
             for bytes in data

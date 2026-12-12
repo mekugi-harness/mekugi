@@ -142,7 +142,10 @@ async fn restricted_read_helper_removes_local_tree_without_reading_executor_home
             path: "../outside".into(),
         }))
         .await?;
-    assert!(matches!(read, AgentFsResult::Error(_)));
+    assert!(matches!(
+        read,
+        AgentFsResult::Done { value: Some(text) } if text == "private"
+    ));
     assert_eq!(std::fs::read(tmp.path().join("outside"))?, b"private");
     Ok(())
 }
@@ -150,7 +153,7 @@ async fn restricted_read_helper_removes_local_tree_without_reading_executor_home
 #[test_case(FileSystemImplementation::Local; "local_helper")]
 #[test_case(FileSystemImplementation::Remote; "remote_helper")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn external_tree_review_is_one_shot_and_keeps_session_write_policy(
+async fn external_tree_review_is_one_shot_and_bound_to_the_original_tree(
     implementation: FileSystemImplementation,
 ) -> Result<()> {
     let context = create_file_system_context(implementation).await?;
@@ -210,10 +213,18 @@ async fn external_tree_review_is_one_shot_and_keeps_session_write_policy(
         context.file_system.agent_fs(request(root.clone())?).await?,
     )?);
     assert_eq!(std::fs::read(&sentinel)?, b"reviewed");
-    let denied = review(context.file_system.agent_fs(request(cwd.clone())?).await?)?;
-    assert!(matches!(denied.await?, AgentFsResult::Error(_)));
-    assert_eq!(std::fs::read(&sentinel)?, b"reviewed");
-    let granted = review(context.file_system.agent_fs(request(root)?).await?)?;
+    let pending = review(context.file_system.agent_fs(request(root.clone())?).await?)?;
+    let original = root.join("original");
+    std::fs::rename(&external, &original)?;
+    std::fs::create_dir(&external)?;
+    std::fs::write(&sentinel, "replacement")?;
+    assert!(matches!(pending.await?, AgentFsResult::Error(_)));
+    assert_eq!(std::fs::read(&sentinel)?, b"replacement");
+    assert_eq!(std::fs::read(original.join("sentinel"))?, b"reviewed");
+
+    // The selected profile restricts evidence. Host permissions and review
+    // govern the actual operation, including outside the writable root.
+    let granted = review(context.file_system.agent_fs(request(cwd.clone())?).await?)?;
     assert!(matches!(
         granted.await?,
         AgentFsResult::Done { value: None }
@@ -429,5 +440,78 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
     };
     assert!(evidence.incomplete.is_some());
     assert_eq!(evidence.files.len(), 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_journal_only_restores_its_own_observed_mutations() -> Result<()> {
+    let context = create_file_system_context(FileSystemImplementation::Remote).await?;
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("file");
+    std::fs::write(&path, b"before\0")?;
+    let journal = context.file_system.remote_fs_journal().await?;
+    let request = AgentFsRequest {
+        op: AgentFsOp::WriteFile {
+            path: "file".into(),
+            data: "after".into(),
+            flag: AgentFsWriteFlag::W,
+        },
+        sandbox: FileSystemSandboxContext::from_permission_profile(
+            PermissionProfile::Disabled,
+            PathUri::from_host_native_path(tmp.path())?,
+        ),
+        capture: true,
+        session_id: SessionId::new(),
+    };
+    assert!(matches!(
+        journal.execute("first".into(), request.clone()).await?,
+        AgentFsResult::Captured { .. }
+    ));
+    let other = context.file_system.remote_fs_journal().await?;
+    assert!(other.rollback("first".into()).await.is_err());
+    assert_eq!(std::fs::read(&path)?, b"after");
+    journal.rollback("first".into()).await?;
+    assert_eq!(std::fs::read(&path)?, b"before\0");
+    assert!(journal.rollback("first".into()).await.is_err());
+    journal.execute("second".into(), request).await?;
+    std::fs::write(&path, "external")?;
+    assert!(journal.rollback("second".into()).await.is_err());
+    assert_eq!(std::fs::read(path)?, b"external");
+    Ok(())
+}
+
+#[test_case(FileSystemImplementation::Local; "local")]
+#[test_case(FileSystemImplementation::Remote; "remote")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn captured_fifo_write_can_be_cancelled_without_a_peer(
+    implementation: FileSystemImplementation,
+) -> Result<()> {
+    let context = create_file_system_context(implementation).await?;
+    let tmp = tempfile::tempdir()?;
+    let fifo = tmp.path().join("pipe");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()?
+            .success()
+    );
+    let request = AgentFsRequest {
+        op: AgentFsOp::WriteFile {
+            path: "pipe".into(),
+            data: "waiting".into(),
+            flag: AgentFsWriteFlag::W,
+        },
+        sandbox: FileSystemSandboxContext::from_permission_profile(
+            PermissionProfile::Disabled,
+            PathUri::from_host_native_path(tmp.path())?,
+        ),
+        capture: true,
+        session_id: SessionId::new(),
+    };
+    let AgentFsResult::Interruptible { pending } = context.file_system.agent_fs(request).await?
+    else {
+        bail!("write did not offer cancellation");
+    };
+    drop(pending);
     Ok(())
 }

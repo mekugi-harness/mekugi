@@ -143,6 +143,7 @@ async fn run_cell<H: CellHost>(
     let mut observer = Some(initial_observer);
     let mut termination = false;
     let mut runtime_closed = false;
+    let mut has_fs_mutations = false;
     let mut runtime_paused = false;
     let mut deadline_pausing_tasks = HashSet::new();
     let mut runtime_failure_reported = false;
@@ -427,6 +428,9 @@ async fn run_cell<H: CellHost>(
                         );
                     }
                     RuntimeEvent::ToolCall { id, name, kind, input, pauses_cell_deadline } => {
+                        has_fs_mutations |= name.namespace.as_deref() == Some("__mekugi_fs")
+                            && name.name == "call"
+                            && !matches!(input.as_ref().and_then(|v| v["op"].as_str()), Some("readFile" | "recordUnchanged"));
                         pending_tool_call_ids.push(id.clone());
                         // The actor admits the callback and disarms the timer in one
                         // step: no timed observer can leave while that task is active.
@@ -457,7 +461,7 @@ async fn run_cell<H: CellHost>(
                             }
                         }
                     }
-                    RuntimeEvent::Result { stored_value_writes, error_text } => {
+                    RuntimeEvent::Result { stored_value_writes, error_text, fs_disposition } => {
                         runtime_closed = true;
                         yield_timer = None;
                         yield_signal = None;
@@ -486,13 +490,16 @@ async fn run_cell<H: CellHost>(
                             task_failure_handler.as_ref(),
                         )
                         .await;
-                        host
+                        let completion = host
                             .commit_completion(
                                 stored_value_writes,
                                 || take_completed_event(&mut output, error_text),
                                 Arc::clone(&cell_state),
                             )
                             .await;
+                        if has_fs_mutations && completion == CompletionCommit::Committed {
+                            host.fs_completed(fs_disposition);
+                        }
                         match cell_state.deliver_completion(
                             observer.take().map(|observer| observer.response_tx),
                         ) {

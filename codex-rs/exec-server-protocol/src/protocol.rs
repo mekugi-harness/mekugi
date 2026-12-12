@@ -594,7 +594,14 @@ pub struct FsAgentParams {
     rename_all_fields = "camelCase"
 )]
 pub enum FsAgentCommand {
+    OpenJournal,
+    Rollback {
+        key: String,
+    },
     Start {
+        // The journal handle and operation key are scoped to this connection.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        journal: Option<(String, String)>,
         request: Box<codex_file_system::AgentFsRequest>,
         stream_write: bool,
     },
@@ -609,6 +616,7 @@ pub enum FsAgentCommand {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum FsAgentResponse {
+    Interruptible,
     Ready,
     Evidence { frame: FsEvidenceFrame },
     Chunk { chunk: ByteChunk, eof: bool },
@@ -617,7 +625,7 @@ pub enum FsAgentResponse {
     Review { path: String },
 }
 
-/// A bounded observation from the selected executor. Only the host stages blobs.
+/// A bounded observation from the selected executor. Only the host publishes history.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",

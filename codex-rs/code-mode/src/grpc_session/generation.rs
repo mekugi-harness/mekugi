@@ -40,6 +40,11 @@ impl CodeModeSessionDelegate for GenerationDelegate {
         )
     }
 
+    fn fs_completed(&self, cell_id: &CellId, disposition: codex_code_mode_protocol::FsDisposition) {
+        self.delegate
+            .fs_completed(&public_cell_id(self.generation, cell_id), disposition);
+    }
+
     fn cell_closed(&self, cell_id: &CellId) {
         self.delegate
             .cell_closed(&public_cell_id(self.generation, cell_id));

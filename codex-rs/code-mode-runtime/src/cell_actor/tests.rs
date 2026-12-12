@@ -299,6 +299,7 @@ async fn termination_during_completion_commit_preserves_output_and_discards_losi
             event_tx
                 .blocking_send(RuntimeEvent::Result {
                     stored_value_writes: HashMap::new(),
+                    fs_disposition: codex_code_mode_protocol::FsDisposition::Rollback,
                     error_text: Some("uncommitted error".repeat(128 * 1024)),
                 })
                 .expect("completion");
@@ -408,6 +409,7 @@ async fn queued_termination_preempts_unobserved_runtime_completion() {
         .event_tx
         .blocking_send(RuntimeEvent::Result {
             stored_value_writes: HashMap::new(),
+            fs_disposition: codex_code_mode_protocol::FsDisposition::Commit,
             error_text: None,
         })
         .unwrap();

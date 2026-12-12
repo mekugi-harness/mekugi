@@ -92,6 +92,26 @@ impl SessionInner {
                     .report(&event.observation_id, event.paused);
                 Ok(())
             }
+            grpc::session_event::Event::FsCompleted(event) => {
+                use codex_code_mode_protocol::FsDisposition;
+                let delegate = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .fs_delegate(&event)?;
+                if let Some(delegate) = delegate {
+                    let disposition = if event.commit {
+                        FsDisposition::Commit
+                    } else {
+                        FsDisposition::Rollback
+                    };
+                    delegate.fs_completed(
+                        &codex_code_mode_protocol::CellId::new(event.cell_id),
+                        disposition,
+                    );
+                }
+                Ok(())
+            }
             grpc::session_event::Event::CellClosed(closed) => {
                 let cell = self
                     .state

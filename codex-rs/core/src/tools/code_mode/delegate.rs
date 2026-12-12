@@ -38,6 +38,7 @@ pub(super) struct CodeModeDispatchBroker {
     dispatch_rx: async_channel::Receiver<DispatchMessage>,
     dispatch_gates: Arc<Mutex<HashMap<CellId, CellDispatchGate>>>,
     executed_tool_calls: ExecutedToolCalls,
+    pub(super) fs_receipts: Mutex<HashMap<CellId, super::fs_receipt::CellFsReceipts>>,
 }
 
 /// Retains the step advertised to one execution, including callbacks after it yields.
@@ -63,6 +64,7 @@ impl CodeModeDispatchBroker {
             dispatch_rx,
             dispatch_gates: Arc::new(Mutex::new(HashMap::new())),
             executed_tool_calls,
+            fs_receipts: Mutex::default(),
         }
     }
 
@@ -198,8 +200,27 @@ impl CodeModeDispatchBroker {
                         let dispatch_gates = Arc::clone(&dispatch_gates);
                         let span = dispatch_trace.span.clone();
                         tokio::spawn(async move {
+                            let shell = invocation.tool_name.is_default_namespace()
+                                && matches!(
+                                    invocation.tool_name.name.as_str(),
+                                    "exec_command" | "write_stdin" | "shell" | "shell_command"
+                                );
+                            if shell {
+                                let journal = host.session.services.code_mode_service.fs_journal(
+                                    &cell_id,
+                                    &host.session,
+                                    &step_context.turn,
+                                );
+                                if let Err(error) = journal.before_shell().await {
+                                    let _ = response_tx.send(Err(error));
+                                    return;
+                                }
+                            }
                             let invocation = {
-                                let dispatch_gate = track_completeness.then(|| {
+                                let dispatch_gate = (track_completeness
+                                    || shell
+                                    || invocation.fs_operation().is_some())
+                                .then(|| {
                                     dispatch_gates
                                         .lock()
                                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -398,8 +419,20 @@ impl CodeModeSessionDelegate for CodeModeCellDelegate {
         })
     }
 
+    fn fs_completed(&self, cell_id: &CellId, disposition: codex_code_mode::FsDisposition) {
+        let receipts = self
+            .broker
+            .fs_receipts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(journal) = receipts.get(cell_id).and_then(|r| r.journal.as_ref()) {
+            drop(journal.finish(disposition));
+        }
+    }
+
     fn cell_closed(&self, cell_id: &CellId) {
         self.broker.close_cell(cell_id);
+        self.fs_completed(cell_id, codex_code_mode::FsDisposition::Rollback);
     }
 }
 
@@ -452,6 +485,17 @@ impl CoreTurnHost {
             && invocation.tool_name.name == "call"
         {
             let session = Arc::clone(&self.session);
+            let journal = (!matches!(
+                invocation.fs_operation(),
+                Some("readFile" | "recordUnchanged")
+            ))
+            .then(|| {
+                session.services.code_mode_service.fs_journal(
+                    &invocation.cell_id,
+                    &session,
+                    &step_context.turn,
+                )
+            });
             return futures::future::Either::Left(async move {
                 super::fs_call::execute(
                     session,
@@ -460,6 +504,7 @@ impl CoreTurnHost {
                     call_id,
                     invocation.input,
                     cancellation_token,
+                    journal,
                 )
                 .await
                 .map(CodeModeToolResult::from)

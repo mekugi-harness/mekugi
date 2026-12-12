@@ -36,8 +36,9 @@ const MAX_STALE_DIFF_LINES: usize = 20;
 const MAX_STALE_DIFF_LINE_CHARS: usize = 240;
 const MAX_STALE_DIFF_BYTES: usize = 2048;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct CellFsReceipts {
+    pub(super) journal: Option<std::sync::Arc<super::fs_journal::Journal>>,
     /// `None` represents an explicit no-op `writeFile`; `Some` represents mutations.
     entries: BTreeMap<String, Option<MutatedFileReceipt>>,
     reads: Vec<RecordedFsRead>,

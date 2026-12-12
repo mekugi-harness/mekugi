@@ -5983,7 +5983,7 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
                 ev_custom_tool_call(
                     "call-background",
                     "exec",
-                    "yield_control(); await new Promise(() => {});",
+                    r#"await fs.writeFile("pending", "editing"); yield_control(); await new Promise(() => {});"#,
                 ),
                 ev_completed("resp-background"),
             ]),
@@ -5999,6 +5999,7 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
         .await?;
     test.submit_turn("start a background code-mode cell")
         .await?;
+    assert_eq!(fs::read(test.cwd_path().join("pending"))?, b"editing");
     let background_response = setup
         .last_request()
         .expect("background cell should be returned to the model");
@@ -6013,7 +6014,8 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
             ev_custom_tool_call(
                 "call-interrupted",
                 "exec",
-                "await tools.test_sync_tool({ sleep_after_ms: 60_000 });",
+                r#"await fs.writeFile("active", "editing");
+await tools.test_sync_tool({ sleep_after_ms: 60_000 });"#,
             ),
             ev_completed("resp-interrupted"),
         ]),
@@ -6033,6 +6035,8 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
         matches!(event, EventMsg::TurnAborted(_))
     })
     .await;
+    assert!(!test.cwd_path().join("pending").exists());
+    assert!(!test.cwd_path().join("active").exists());
     let nested_outcome = tokio::time::timeout(Duration::from_secs(10), finished_rx).await??;
     assert_eq!(nested_outcome, ToolCallOutcome::Aborted);
 

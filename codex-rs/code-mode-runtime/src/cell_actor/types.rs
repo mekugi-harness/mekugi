@@ -60,6 +60,8 @@ pub(crate) trait CellHost: Send + Sync + 'static {
         cell_state: Arc<CellState>,
     ) -> impl Future<Output = CompletionCommit> + Send;
 
+    fn fs_completed(&self, _disposition: codex_code_mode_protocol::FsDisposition) {}
+
     fn closed(&self) -> impl Future<Output = ()> + Send;
 }
 

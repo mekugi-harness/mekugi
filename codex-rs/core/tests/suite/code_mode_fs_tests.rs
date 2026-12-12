@@ -746,3 +746,288 @@ async fn mount_code_mode_turn_with_call_id(
     )
     .await
 }
+
+fn saved_edits(test: &TestCodex) -> Result<Vec<codex_change_history::ChangeIndexEntry>> {
+    let dir =
+        codex_protocol::shell_environment::session_tmp_path(test.session_configured.session_id)
+            .join("change-history");
+    Ok(codex_change_history::ChangeHistoryStore::open_existing(dir)?.list_entries()?)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uncaught_error_restores_original_entries_without_publishing() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[])
+        .with_code_mode_host_program(codex_utils_cargo_bin::cargo_bin("codex-code-mode-host")?)
+        .with_workspace_setup(|cwd, _| async move {
+            fs::write(cwd.join("source"), b"\xff\0original")?;
+            fs::set_permissions(cwd.join("source"), fs::Permissions::from_mode(0o751))?;
+            symlink("source", cwd.join("alias"))?;
+            fs::write(cwd.join("dest"), "dirty before this cell")?;
+            fs::create_dir(cwd.join("old"))?;
+            fs::write(cwd.join("old/child"), "keep")?;
+            symlink("../source", cwd.join("old/link"))?;
+            Ok(())
+        });
+    let (test, follow_up) = run_code_mode_turn_with_builder(
+        &server,
+        "Attempt the batch edit.",
+        r#"
+await fs.writeFile("alias", "first");
+await fs.writeFile("source", "second");
+await fs.chmod("source", 0o600);
+await fs.mkdir("new/sub", {recursive: true});
+await fs.copyFile("source", "new/sub/copy");
+await fs.rename("new/sub/copy", "dest");
+await fs.rm("old", {recursive: true});
+await fs.rm("alias");
+throw new Error("replaceText: deliberate exception");
+"#,
+        builder,
+    )
+    .await?;
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    assert!(
+        text_item(&items, 0).starts_with("Script failed\n"),
+        "{items:?}"
+    );
+    assert_eq!(text_item(&items, 1), "Filesystem edits rolled back.");
+    assert!(text_item(&items, 2).contains("deliberate exception"));
+    let root = test.cwd_path();
+    assert_eq!(fs::read(root.join("source"))?, b"\xff\0original");
+    assert_eq!(fs::metadata(root.join("source"))?.mode() & 0o777, 0o751);
+    assert_eq!(fs::read_link(root.join("alias"))?, Path::new("source"));
+    assert_eq!(fs::read(root.join("dest"))?, b"dirty before this cell");
+    assert_eq!(fs::read(root.join("old/child"))?, b"keep");
+    assert_eq!(
+        fs::read_link(root.join("old/link"))?,
+        Path::new("../source")
+    );
+    assert!(!root.join("new").exists());
+    assert!(saved_edits(&test)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_operation_rolls_back_only_when_uncaught() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[]).with_workspace_setup(|cwd, _| async move {
+        fs::write(cwd.join("existing"), "untouched")?;
+        Ok(())
+    });
+    let (test, failed) = run_code_mode_turn_with_builder(
+        &server,
+        "Create both files.",
+        r#"
+await Promise.all([fs.writeFile("one", "a"), fs.writeFile("two", "b")]);
+await fs.writeFile("existing", "rejected", {flag: "wx"});
+"#,
+        builder,
+    )
+    .await?;
+    let items = custom_tool_output_items(&failed.single_request(), "call-1");
+    assert!(text_item(&items, 2).contains("EEXIST"), "{items:?}");
+    assert_eq!(text_item(&items, 1), "Filesystem edits rolled back.");
+    assert!(!test.cwd_path().join("one").exists());
+    assert!(!test.cwd_path().join("two").exists());
+    assert!(saved_edits(&test)?.is_empty());
+
+    let completed = mount_code_mode_turn_with_call_id(
+        &server,
+        "retry",
+        r#"
+await fs.writeFile("one", "a");
+try { await fs.writeFile("existing", "rejected", {flag: "wx"}); }
+catch (error) { if (error.code !== "EEXIST") throw error; }
+await fs.writeFile("two", "b");
+"#,
+    )
+    .await;
+    test.submit_turn("Retry and tolerate the existing file.")
+        .await?;
+    let items = custom_tool_output_items(&completed.single_request(), "retry");
+    assert!(
+        text_item(&items, 0).starts_with("Script completed\n"),
+        "{items:?}"
+    );
+    assert_eq!(fs::read(test.cwd_path().join("one"))?, b"a");
+    assert_eq!(fs::read(test.cwd_path().join("two"))?, b"b");
+    assert_eq!(fs::read(test.cwd_path().join("existing"))?, b"untouched");
+    assert_eq!(saved_edits(&test)?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[test_case::test_case(false; "merge_unrelated_edit")]
+#[test_case::test_case(true; "retain_conflict")]
+async fn terminate_yielded_cell_preserves_other_writers(conflict: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let builder = code_mode_test_builder(&[]).with_workspace_setup(|cwd, _| async move {
+        fs::write(cwd.join("edited"), "original\nmiddle\nlast\n")?;
+        Ok(())
+    });
+    let (test, yielded) = run_code_mode_turn_with_builder(
+        &server,
+        "Start a long-running edit.",
+        r#"
+await fs.writeFile("temporary", "remove me");
+await fs.writeFile("edited", "cell\nmiddle\nlast\n");
+yield_control();
+await new Promise(() => {});
+"#,
+        builder,
+    )
+    .await?;
+    let items = custom_tool_output_items(&yielded.single_request(), "call-1");
+    let cell_id = extract_running_cell_id(text_item(&items, 0));
+    assert!(saved_edits(&test)?.is_empty());
+    let file = test.cwd_path().join("edited");
+    assert_eq!(fs::read(&file)?, b"cell\nmiddle\nlast\n");
+    let other = if conflict {
+        "other\nmiddle\nlast\n"
+    } else {
+        "cell\nmiddle\nother\n"
+    };
+    fs::write(&file, other)?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640))?;
+    let wait = responses::mount_function_call_agent_response(
+        &server,
+        "stop",
+        &serde_json::json!({"cell_id": cell_id, "terminate": true}).to_string(),
+        "wait",
+    )
+    .await;
+    test.submit_turn("Terminate the edit.").await?;
+    let output = wait
+        .completion
+        .single_request()
+        .function_call_output("stop")
+        .to_string();
+    assert!(!test.cwd_path().join("temporary").exists());
+    assert_eq!(fs::metadata(&file)?.mode() & 0o777, 0o640);
+    if conflict {
+        assert!(
+            output.contains("Filesystem rollback incomplete"),
+            "{output}"
+        );
+        assert_eq!(fs::read_to_string(file)?, other);
+        assert_eq!(saved_edits(&test)?.len(), 1);
+    } else {
+        assert!(output.contains("Filesystem edits rolled back."), "{output}");
+        assert_eq!(fs::read(file)?, b"original\nmiddle\nother\n");
+        assert!(saved_edits(&test)?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shell_dispatch_commits_pending_fs_before_running() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let (test, failed) = run_code_mode_turn_with_builder(
+        &server,
+        "Run a shell in the middle of an edit.",
+        r#"
+await fs.writeFile("first", "before");
+await tools.exec_command({cmd:"cat first > shell; printf ' shell' >> first"});
+await fs.writeFile("second", "after");
+throw new Error("after shell");
+"#,
+        code_mode_test_builder(&[]),
+    )
+    .await?;
+    let items = custom_tool_output_items(&failed.single_request(), "call-1");
+    assert!(
+        items.last().unwrap().to_string().contains("after shell"),
+        "{items:?}"
+    );
+    assert_eq!(fs::read(test.cwd_path().join("first"))?, b"before shell");
+    assert_eq!(fs::read(test.cwd_path().join("shell"))?, b"before");
+    assert_eq!(fs::read(test.cwd_path().join("second"))?, b"after");
+    assert!(saved_edits(&test)?.len() >= 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn permission_denial_preserves_the_protected_file_and_undoes_earlier_writes() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let mut builder = code_mode_test_builder(&[]);
+    let test = builder.build(&server).await?;
+    let protected = test.cwd_path().join("protected");
+    fs::write(&protected, "original")?;
+    fs::set_permissions(&protected, fs::Permissions::from_mode(0o444))?;
+    if fs::OpenOptions::new().write(true).open(&protected).is_ok() {
+        eprintln!("Skipping permission denial because this user can write mode 0444");
+        return Ok(());
+    }
+    let follow_up = mount_code_mode_turn(
+        &server,
+        r#"
+await fs.writeFile("first", "new");
+await fs.writeFile("protected", "denied");
+"#,
+    )
+    .await;
+    test.submit_turn("Attempt both writes.").await?;
+    let items = custom_tool_output_items(&follow_up.single_request(), "call-1");
+    assert!(text_item(&items, 2).contains("EACCES"), "{items:?}");
+    assert_eq!(text_item(&items, 1), "Filesystem edits rolled back.");
+    assert_eq!(fs::read(&protected)?, b"original");
+    assert_eq!(fs::metadata(protected)?.mode() & 0o777, 0o444);
+    assert!(!test.cwd_path().join("first").exists());
+    assert!(saved_edits(&test)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[test_case::test_case(false; "buffered_exception")]
+#[test_case::test_case(true; "lost_host")]
+async fn yielded_edits_roll_back_without_a_wait(lose_host: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let recorder = CodeModeHostRecorder::new()?;
+    let builder = code_mode_test_builder(&[])
+        .with_code_mode_host_program(recorder.program())
+        .with_workspace_setup(|cwd, _| async move {
+            fs::write(cwd.join("base"), "baseline")?;
+            Ok(())
+        });
+    let tail = if lose_host {
+        "await new Promise(() => {});"
+    } else {
+        "throw new Error('failed in background');"
+    };
+    let (test, yielded) = run_code_mode_turn_with_builder(
+        &server,
+        "Run an edit in the background.",
+        &format!(
+            r#"await fs.writeFile("base", "edited"); text("written"); yield_control(); {tail}"#
+        ),
+        builder,
+    )
+    .await?;
+    let items = custom_tool_output_items(&yielded.single_request(), "call-1");
+    let _cell_id = extract_running_cell_id(text_item(&items, 0));
+    assert_eq!(text_item(&items, 1), "written");
+    let file = test.cwd_path().join("base");
+    if lose_host {
+        assert_eq!(fs::read(&file)?, b"edited");
+        let pid = recorder.pid()?;
+        // SAFETY: the recorder started this test's dedicated host. The scalar
+        // arguments are its live PID and a valid POSIX signal.
+        assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0);
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while tokio::fs::read(&file).await? != b"baseline" {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, std::io::Error>(())
+    })
+    .await??;
+    assert!(saved_edits(&test)?.is_empty());
+    Ok(())
+}

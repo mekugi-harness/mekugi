@@ -445,13 +445,22 @@ impl ChangeHistoryStore {
         state: &FileState,
         destination: impl Write,
     ) -> Result<(), ChangeHistoryError> {
+        self.copy_endpoint(record_id.as_str(), state, destination)
+    }
+
+    pub(crate) fn copy_endpoint(
+        &self,
+        id: &str,
+        state: &FileState,
+        destination: impl Write,
+    ) -> Result<(), ChangeHistoryError> {
         let blob = state
             .blob()
             .ok_or_else(|| ChangeHistoryError::MissingEvidence {
-                id: record_id.to_string(),
+                id: id.to_owned(),
                 detail: "endpoint has no retained content".into(),
             })?;
-        self.copy_verified_blob(record_id.as_str(), blob, destination)
+        self.copy_verified_blob(id, blob, destination)
     }
 
     fn copy_verified_blob(

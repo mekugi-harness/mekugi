@@ -153,11 +153,25 @@ impl CodeModeWaitHandler {
                             step_context.preempt.clone(),
                         )
                         .await
-                }
-                .map_err(|error| {
-                    telemetry.finish(/*success*/ false);
-                    FunctionCallError::RespondToModel(error)
-                })?;
+                };
+                let wait_response = match wait_response {
+                    Ok(response) => response,
+                    Err(mut error) => {
+                        telemetry.finish(/*success*/ false);
+                        let service = &exec.session.services.code_mode_service;
+                        // A busy wait leaves its cell running. A broken lease
+                        // closes the delegate and starts rollback.
+                        if service
+                            .cell_journal(&cell_id)
+                            .is_some_and(|journal| journal.is_settling())
+                            && let Some(status) = service.clear_cell_fs(&cell_id).await
+                        {
+                            error.push('\n');
+                            error.push_str(&status);
+                        }
+                        return Err(FunctionCallError::RespondToModel(error));
+                    }
+                };
                 if let codex_code_mode::WaitOutcome::LiveCell(response) = &wait_response {
                     // Dispatch already records failed waits. Re-parsing {"cell_id": 5} during
                     // replay used to abort the whole trace, and even a valid string can name

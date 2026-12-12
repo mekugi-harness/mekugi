@@ -500,6 +500,15 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
             .await
     }
 
+    fn fs_completed(
+        &self,
+        cell_id: &runtime::CellId,
+        disposition: codex_code_mode_protocol::FsDisposition,
+    ) {
+        self.delegate
+            .fs_completed(&protocol_cell_id(cell_id), disposition);
+    }
+
     fn cell_closed(&self, cell_id: &runtime::CellId) {
         self.delegate.cell_closed(&protocol_cell_id(cell_id));
     }

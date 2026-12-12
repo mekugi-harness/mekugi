@@ -141,10 +141,16 @@ impl CodeModeExecuteHandler {
         let response = match started_cell.initial_response().await {
             Ok(response) => response,
             Err(error) => {
-                exec.session
+                let status = exec
+                    .session
                     .services
                     .code_mode_service
-                    .clear_cell_fs(&cell_id);
+                    .clear_cell_fs(&cell_id)
+                    .await;
+                let error = match status {
+                    Some(status) => format!("{error}\n{status}"),
+                    None => error,
+                };
                 return Err(FunctionCallError::RespondToModel(error));
             }
         };

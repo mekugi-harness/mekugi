@@ -4,7 +4,6 @@ use std::path::Path;
 
 use crate::ChangeHistoryError;
 use crate::ChangeHistoryStore;
-use crate::ChangeId;
 use crate::EntryKind;
 use crate::FileState;
 
@@ -100,7 +99,7 @@ impl ChangeHistoryStore {
 
     pub(super) fn resolve_entry(
         &self,
-        id: &ChangeId,
+        id: &str,
         path: &Path,
         expected: &FileState,
         desired: &FileState,
@@ -163,7 +162,7 @@ impl ChangeHistoryStore {
         }
         let read_text = |state| {
             let mut bytes = Vec::new();
-            self.copy_file_state(id, state, &mut bytes)?;
+            self.copy_endpoint(id, state, &mut bytes)?;
             String::from_utf8(bytes)
                 .map_err(|_| conflict(path, "non-UTF-8 content cannot be merged"))
         };
@@ -180,7 +179,7 @@ impl ChangeHistoryStore {
     /// with a partial or corrupt blob. Directory removals use rmdir, not a walk.
     pub(super) fn install(
         &self,
-        id: &ChangeId,
+        id: &str,
         path: &Path,
         before: &FileState,
         after: &FileState,
@@ -220,7 +219,7 @@ impl ChangeHistoryStore {
                 use std::ffi::OsStr;
                 use std::os::unix::ffi::OsStrExt;
                 let mut bytes = Vec::new();
-                self.copy_file_state(id, after, &mut bytes)?;
+                self.copy_endpoint(id, after, &mut bytes)?;
                 let dir = tempfile::tempdir_in(parent).map_err(|e| storage(path, e))?;
                 let link = dir.path().join("link");
                 std::os::unix::fs::symlink(OsStr::from_bytes(&bytes), &link)
@@ -244,7 +243,7 @@ impl ChangeHistoryStore {
             }));
         }
         let mut tmp = builder.tempfile_in(parent).map_err(|e| storage(path, e))?;
-        self.copy_file_state(id, after, &mut tmp)?;
+        self.copy_endpoint(id, after, &mut tmp)?;
         if let Some(mode) = after.mode() {
             set_mode(tmp.path(), mode).map_err(|e| storage(path, e))?;
         }

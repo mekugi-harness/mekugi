@@ -2,6 +2,7 @@ mod delegate;
 mod execute_handler;
 pub(crate) mod execute_spec;
 mod fs_call;
+mod fs_journal;
 mod fs_receipt;
 mod fs_review;
 mod live_preview;
@@ -97,7 +98,6 @@ pub(crate) struct CodeModeService {
     session_provider: Arc<dyn CodeModeSessionProvider>,
     availability: Result<(), String>,
     dispatch_broker: Arc<CodeModeDispatchBroker>,
-    fs_receipts: Mutex<HashMap<CellId, fs_receipt::CellFsReceipts>>,
     shell_changes: Mutex<fs_receipt::ShellChangeTracker>,
     default_exec_yield_time_ms: u64,
     heartbeat_interval_s: u32,
@@ -120,7 +120,6 @@ impl CodeModeService {
             session_provider,
             availability,
             dispatch_broker,
-            fs_receipts: Mutex::new(HashMap::new()),
             shell_changes: Mutex::new(fs_receipt::ShellChangeTracker::default()),
             default_exec_yield_time_ms: config.default_exec_yield_time_ms,
             heartbeat_interval_s: config.heartbeat_interval_s,
@@ -216,23 +215,35 @@ impl CodeModeService {
         let Some(session) = self.session.get() else {
             return;
         };
-        let active_cells = self.dispatch_broker.active_cell_ids();
+        let mut active_cells = self.dispatch_broker.active_cell_ids();
+        let pending: Vec<_> = self.lock_fs_receipts().keys().cloned().collect();
         join_all(active_cells.iter().cloned().map(|cell_id| async move {
             if let Err(error) = session.terminate(cell_id.clone().into()).await {
                 tracing::warn!(%cell_id, %error, "failed to terminate interrupted code-mode cell");
             }
         }))
         .await;
-        let mut receipts = self.lock_fs_receipts();
-        for cell_id in &active_cells {
-            receipts.remove(cell_id);
+        for id in pending {
+            if !active_cells.contains(&id) {
+                active_cells.push(id);
+            }
         }
+        join_all(active_cells.iter().map(|id| async move {
+            let journal = self.cell_journal(id);
+            if let Some(status) = self.clear_cell_fs(id).await
+                && let Some(journal) = journal
+            {
+                journal.report_interruption(status).await;
+            }
+        }))
+        .await;
     }
 
     fn lock_fs_receipts(
         &self,
     ) -> std::sync::MutexGuard<'_, HashMap<CellId, fs_receipt::CellFsReceipts>> {
-        self.fs_receipts
+        self.dispatch_broker
+            .fs_receipts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -304,8 +315,39 @@ impl CodeModeService {
         entry.record_unchanged(paths, workspace_root);
     }
 
-    fn clear_cell_fs(&self, cell_id: &CellId) {
+    fn fs_journal(
+        &self,
+        cell_id: &CellId,
+        session: &Arc<Session>,
+        turn: &Arc<TurnContext>,
+    ) -> Arc<fs_journal::Journal> {
+        let mut receipts = self.lock_fs_receipts();
+        let cell = receipts.entry(cell_id.clone()).or_default();
+        Arc::clone(
+            cell.journal
+                .get_or_insert_with(|| Arc::new(fs_journal::Journal::new(cell_id, session, turn))),
+        )
+    }
+
+    fn cell_journal(&self, cell_id: &CellId) -> Option<Arc<fs_journal::Journal>> {
+        self.lock_fs_receipts()
+            .get(cell_id)
+            .and_then(|r| r.journal.clone())
+    }
+
+    #[tracing::instrument(skip_all)]
+    async fn clear_cell_fs(&self, cell_id: &CellId) -> Option<String> {
+        let journal = self.cell_journal(cell_id);
+        let status = match journal {
+            Some(journal) => {
+                journal
+                    .finish(codex_code_mode::FsDisposition::Rollback)
+                    .await
+            }
+            None => None,
+        };
         self.lock_fs_receipts().remove(cell_id);
+        status
     }
 
     async fn finish_cell_fs(
@@ -313,6 +355,7 @@ impl CodeModeService {
         exec: &ExecContext,
         response: &RuntimeResponse,
     ) -> Option<String> {
+        let mut rollback_status = None;
         let mut read_keys = Vec::new();
         let mut read_keys_with_seq = Vec::new();
         let mut unchanged_keys = Vec::new();
@@ -322,6 +365,14 @@ impl CodeModeService {
         let mut receipts = match response {
             RuntimeResponse::Result { cell_id, .. }
             | RuntimeResponse::Terminated { cell_id, .. } => {
+                let journal = self.cell_journal(cell_id);
+                if let Some(journal) = journal {
+                    // Normal completion arrived before closure on the session
+                    // stream. Termination can reach this observer first.
+                    rollback_status = journal
+                        .finish(codex_code_mode::FsDisposition::Rollback)
+                        .await;
+                }
                 let mut cell_receipts = self.lock_fs_receipts().remove(cell_id);
                 if let Some(cell_receipts) = cell_receipts.as_mut() {
                     read_keys = cell_receipts.read_keys();
@@ -394,11 +445,11 @@ impl CodeModeService {
             .is_some_and(fs_receipt::CellFsReceipts::needs_store_reads)
             || fs_receipt::shell_changes_need_store_reads(&pending_shell)
             || fs_receipt::shell_changes_need_store_reads(&stale_hints);
-        let mut render_all = move |store_dir: Option<&Path>| -> Option<String> {
+        let render_all = move |store_dir: Option<&Path>| -> Option<String> {
             let store = store_dir
                 .filter(|_| needs_store)
                 .and_then(|dir| codex_change_history::ChangeHistoryStore::open_existing(dir).ok());
-            let mut sections = Vec::new();
+            let mut sections: Vec<_> = rollback_status.into_iter().collect();
             if let Some(cell_receipts) = receipts.take()
                 && let Some(text) = cell_receipts.render(store_dir)
             {
@@ -425,7 +476,7 @@ impl CodeModeService {
 
     pub(crate) async fn shutdown(&self) -> Result<(), String> {
         self.shutdown_token.cancel();
-        self.lock_fs_receipts().clear();
+        self.interrupt_active_cells().await;
         self.lock_shell_changes().clear();
         // Join any initialization already in progress without initializing an unused service.
         match self

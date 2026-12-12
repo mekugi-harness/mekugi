@@ -345,20 +345,25 @@ await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma"#;
 #[test_case::test_case(
     r#"const path="settings.ini"; const old=await fs.readFile(path,"utf8");
 await fs.writeFile(path, utils.replaceText(old, "mode=off", "mode=$&ma"#,
-    "\"));"; "replace_text"
+    "\"));", "mode=$&manual\nworkers=2\n"; "replace_text"
 )]
 #[test_case::test_case(
     r#"await utils.replaceFile("settings.ini", "mode=off", "mode=$&ma"#,
-    "\");"; "replace_file_literal"
+    "\");", "mode=$&manual\nworkers=2\n"; "replace_file_literal"
 )]
 #[test_case::test_case(
     r#"await utils.replaceFile("settings.ini", s => utils.replaceText(s, "mode=off", "mode=$&ma"#,
-    "\"));"; "replace_file_transform"
+    "\"));", "mode=$&manual\nworkers=2\n"; "replace_file_transform"
+)]
+#[test_case::test_case(
+    r#"await utils.replaceFile("settings.ini", "mode=off", "mode=$&ma"#,
+    "\"); throw new Error('abort');", "mode=off\nworkers=2\n"; "throw_after_write"
 )]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn edit_helpers_stream_live_diff_and_write_literally_on_dispatch(
+async fn edit_helpers_stream_live_diff_and_settle_on_dispatch(
     prefix: &str,
     suffix: &str,
+    expected: &str,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     const CALL: &str = "edit-helper-draft";
@@ -455,11 +460,12 @@ async fn edit_helpers_stream_live_diff_and_write_literally_on_dispatch(
     assert_eq!(fs::read_to_string(&file)?, BASE);
 
     dispatch.send(()).unwrap();
+    assert!(next_frame().await.is_empty());
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    assert_eq!(fs::read_to_string(&file)?, "mode=$&manual\nworkers=2\n");
+    assert_eq!(fs::read_to_string(&file)?, expected);
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
@@ -468,22 +474,23 @@ async fn edit_helpers_stream_live_diff_and_write_literally_on_dispatch(
     r#"try { await utils.replaceFile("malformed.ini", "mode=off", "mode=on"); }
 catch (error) { if (error.code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error; }
 await utils.replaceFile("replacement.ini", "mode=off", "mode=ma"#,
-    "\");"; "complete_malformed_edit"
+    "\");", "mode=manual\n\u{FFFD}\n"; "complete_malformed_edit"
 )]
 #[test_case::test_case(
     r#"await utils.replaceFile("replacement.ini", "mode=off", "mode=manual");
 await utils.replaceFile("malformed.ini", "mode=off", "mode=ma"#,
-    "\");"; "growing_malformed_literal"
+    "\");", "mode=off\n\u{FFFD}\n"; "growing_malformed_literal"
 )]
 #[test_case::test_case(
     r#"await utils.replaceFile("replacement.ini", "mode=off", "mode=manual");
 await utils.replaceFile("malformed.ini", s => utils.replaceText(s, "mode=off", "mode=ma"#,
-    "\"));"; "growing_malformed_transform"
+    "\"));", "mode=off\n\u{FFFD}\n"; "growing_malformed_transform"
 )]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replace_file_previews_no_change_for_invalid_utf8(
     prefix: &str,
     suffix: &str,
+    expected: &str,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     const CALL: &str = "malformed-edit-draft";
@@ -577,7 +584,9 @@ async fn replace_file_previews_no_change_for_invalid_utf8(
     })
     .await;
     assert_eq!(fs::read(&malformed)?, MALFORMED);
-    assert_eq!(fs::read_to_string(&replacement)?, "mode=manual\n\u{FFFD}\n");
+    // A caught malformed edit allows the control write to commit. An
+    // uncaught exception rolls back the earlier control write.
+    assert_eq!(fs::read_to_string(&replacement)?, expected);
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }

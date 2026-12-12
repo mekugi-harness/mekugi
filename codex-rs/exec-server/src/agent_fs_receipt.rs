@@ -43,13 +43,17 @@ impl Receipt {
             .await
             .map_err(|err| err.to_string())
             .and_then(|result| result.map_err(|err| err.to_string()));
-        Some(Self {
+        Some(Self::new(store))
+    }
+
+    pub(crate) fn new(store: Result<ChangeHistoryStore, String>) -> Self {
+        Self {
             store,
             endpoints: BTreeMap::new(),
             writing: None,
             after: false,
             incomplete: None,
-        })
+        }
     }
 
     pub(crate) fn ingest(&mut self, frame: FsEvidenceFrame) {

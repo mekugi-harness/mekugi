@@ -642,6 +642,17 @@ impl Stream for FileSystemReadStream {
     }
 }
 
+/// A connection-bound journal on a remote executor. Only observed calls can
+/// be undone. Dropping the handle discards its private rollback data.
+pub trait RemoteFsJournal: Send + Sync {
+    fn execute(
+        &self,
+        key: String,
+        request: AgentFsRequest,
+    ) -> ExecutorFileSystemFuture<'_, AgentFsResult>;
+    fn rollback(&self, key: String) -> ExecutorFileSystemFuture<'_, ()>;
+}
+
 /// Abstract filesystem access used by components that may operate locally or via
 /// a remote environment.
 pub trait ExecutorFileSystem: Send + Sync {
@@ -656,6 +667,12 @@ pub trait ExecutorFileSystem: Send + Sync {
 
     /// Execute an authored filesystem call with the policy and cwd of its turn.
     fn agent_fs(&self, _request: AgentFsRequest) -> ExecutorFileSystemFuture<'_, AgentFsResult> {
+        Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
+    }
+
+    /// Require executor-side restoration for remote paths. Never interpret a
+    /// remote capture as permission to write the corresponding host path.
+    fn remote_fs_journal(&self) -> ExecutorFileSystemFuture<'_, Box<dyn RemoteFsJournal>> {
         Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
     }
 

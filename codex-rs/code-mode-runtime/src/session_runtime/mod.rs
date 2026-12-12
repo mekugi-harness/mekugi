@@ -329,6 +329,10 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
         })
     }
 
+    fn fs_completed(&self, disposition: codex_code_mode_protocol::FsDisposition) {
+        self.delegate.fs_completed(&self.cell_id, disposition);
+    }
+
     async fn closed(&self) {
         self.inner.cells.lock().await.remove(&self.cell_id);
         self.delegate.cell_closed(&self.cell_id);

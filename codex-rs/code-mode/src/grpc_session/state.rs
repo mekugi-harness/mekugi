@@ -377,6 +377,23 @@ impl SessionState {
         self.invocations.remove(invocation_id);
     }
 
+    pub(super) fn fs_delegate(
+        &self,
+        event: &grpc::FsCompleted,
+    ) -> Result<Option<Arc<dyn CodeModeSessionDelegate>>, String> {
+        let Some(execution) = self.executions.get(&event.execution_id) else {
+            return Ok(None);
+        };
+        if execution
+            .cell_id
+            .as_ref()
+            .is_some_and(|id| id.as_str() != event.cell_id)
+        {
+            return Err("filesystem completion changed cell ID".into());
+        }
+        Ok((!execution.closed).then(|| Arc::clone(&execution.delegate)))
+    }
+
     pub(super) fn close_cell(
         &mut self,
         closed: grpc::CellClosed,

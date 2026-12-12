@@ -146,6 +146,13 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
         cancellation_token: CancellationToken,
     ) -> impl Future<Output = Result<(), String>> + Send;
 
+    fn fs_completed(
+        &self,
+        _cell_id: &CellId,
+        _disposition: codex_code_mode_protocol::FsDisposition,
+    ) {
+    }
+
     fn cell_closed(&self, cell_id: &CellId);
 }
 

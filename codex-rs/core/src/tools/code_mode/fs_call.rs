@@ -7,12 +7,6 @@ use codex_change_history::CapturedEvidence;
 use codex_code_mode::CellId;
 use codex_file_system::AgentFsRequest;
 use codex_file_system::AgentFsResult;
-use codex_protocol::items::FileChangeItem;
-use codex_protocol::items::TurnItem;
-use codex_protocol::protocol::ChangesUpdatedEvent;
-use codex_protocol::protocol::EventMsg;
-use codex_protocol::protocol::ItemCompletedEvent;
-use codex_protocol::protocol::PatchApplyStatus;
 use serde_json::Value;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -30,6 +24,7 @@ pub(super) async fn execute(
     call_id: String,
     input: Option<Value>,
     cancellation: CancellationToken,
+    journal: Option<Arc<super::fs_journal::Journal>>,
 ) -> Result<Value, String> {
     let input = input.unwrap_or(Value::Null);
     let environment =
@@ -118,8 +113,31 @@ pub(super) async fn execute(
     if cancellation.is_cancelled() {
         return Err("fs call cancelled".into());
     }
-    let result = run(&cancellation, filesystem.agent_fs(request)).await;
+    let mut batch = match &journal {
+        Some(journal) => Some(journal.admit().await?),
+        None => None,
+    };
+    if cancellation.is_cancelled() {
+        return Err("fs call cancelled".into());
+    }
+    // Once admitted, wait for both endpoints even if V8 stops observing the
+    // promise. Reads and approval waits can still be abandoned immediately.
+    let result = if let Some(batch) = batch.as_mut() {
+        let remote = if environment.environment().is_remote() {
+            batch.remote(filesystem.as_ref()).await?
+        } else {
+            None
+        };
+        match remote {
+            Some(remote) => remote.execute(call_id.clone(), request).await,
+            None => filesystem.agent_fs(request).await,
+        }
+        .map_err(|err| err.to_string())
+    } else {
+        run(&cancellation, filesystem.agent_fs(request)).await
+    };
     let result = match result {
+        Ok(AgentFsResult::Interruptible { pending }) => run(&cancellation, pending).await,
         Ok(AgentFsResult::Review { path, pending }) => {
             if let Err(message) =
                 approve_external_tree(&session, &step, &call_id, &path, &cancellation).await
@@ -129,7 +147,7 @@ pub(super) async fn execute(
             if cancellation.is_cancelled() {
                 return Err("fs call cancelled".into());
             }
-            run(&cancellation, pending).await
+            pending.await.map_err(|err| err.to_string())
         }
         other => other,
     };
@@ -143,8 +161,7 @@ pub(super) async fn execute(
         (other, _, _) => other,
     };
 
-    // Cancellation drops the helper, not its filesystem effects. Without a
-    // confirmed result, an admitted mutation must not look safe to rewind.
+    // A lost helper cannot establish that an admitted mutation did nothing.
     let (result, evidence) = match result {
         Ok(AgentFsResult::Captured { result, evidence }) => (Ok(*result), Some(evidence)),
         Err(err) => {
@@ -199,102 +216,34 @@ pub(super) async fn execute(
             }
         }
     }
-    if let (Some(receipt), Some(evidence)) = (receipt, evidence) {
-        let workspace_root = receipt.metadata.workspace_root.clone();
-        let unchanged = evidence.unchanged.clone();
-        let unchanged_for_keys = (is_write && is_ok_done).then(|| unchanged.clone());
-        let root_for_keys = workspace_root.clone();
-        let publication = tokio::task::spawn_blocking(move || {
-            receipt.publish(evidence).map(|record| match record {
-                Some(record) => {
-                    let keys = super::fs_receipt::collect_record_mutated_keys(&record);
-                    (Some(record), keys)
-                }
-                None => {
-                    let keys = unchanged_for_keys
-                        .as_deref()
-                        .filter(|paths| !paths.is_empty())
-                        .map(|paths| {
-                            super::fs_receipt::collect_unchanged_mutated_keys(
-                                paths,
-                                Some(&root_for_keys),
-                            )
-                        })
-                        .unwrap_or_default();
-                    (None, keys)
-                }
+    if let (Some(receipt), Some(evidence), Some(batch), Some(journal)) =
+        (receipt, evidence, batch.as_mut(), &journal)
+    {
+        if !evidence.files.is_empty() || evidence.incomplete.is_some() {
+            batch.record(journal, receipt, evidence, is_rename).await;
+        } else if is_write && is_ok_done && !evidence.unchanged.is_empty() {
+            let root = receipt.metadata.workspace_root;
+            let unchanged = evidence.unchanged;
+            let (keys, unchanged, root) = tokio::task::spawn_blocking(move || {
+                let keys =
+                    super::fs_receipt::collect_unchanged_mutated_keys(&unchanged, Some(&root));
+                (keys, unchanged, root)
             })
-        })
-        .await;
-        match publication
-            .map_err(|err| err.to_string())
-            .and_then(|r| r.map_err(|err| err.to_string()))
-        {
-            Ok((Some(record), mutated_keys)) => {
-                session.services.code_mode_service.record_fs_record(
-                    &cell_id,
-                    is_rename,
-                    &record,
-                    mutated_keys,
-                );
-                if record.files.iter().any(|file| file.coverage.is_complete()) {
-                    session
-                        .send_event(
-                            &step.turn,
-                            EventMsg::ItemCompleted(ItemCompletedEvent {
-                                thread_id: session.thread_id,
-                                turn_id: record.metadata.turn_id,
-                                item: TurnItem::FileChange(FileChangeItem {
-                                    id: record.metadata.call_id,
-                                    // Review reads the original capture by this item ID.
-                                    changes: Default::default(),
-                                    status: Some(PatchApplyStatus::Completed),
-                                    auto_approved: None,
-                                    stdout: None,
-                                    stderr: None,
-                                }),
-                                content_token_count: None,
-                                started_at_ms: record.started_at_ms,
-                                completed_at_ms: crate::turn_timing::now_unix_timestamp_ms(),
-                            }),
-                        )
-                        .await;
-                }
-                session
-                    .send_event(
-                        &step.turn,
-                        EventMsg::ChangesUpdated(ChangesUpdatedEvent {
-                            thread_id: session.thread_id,
-                        }),
-                    )
-                    .await;
-            }
-            Ok((None, mutated_keys)) => {
-                if is_write && is_ok_done && !unchanged.is_empty() {
-                    session.services.code_mode_service.record_fs_unchanged(
-                        &cell_id,
-                        &unchanged,
-                        Some(&workspace_root),
-                        mutated_keys,
-                    );
-                }
-            }
-            Err(message) => {
-                session
-                    .send_event(
-                        &step.turn,
-                        EventMsg::Warning(codex_protocol::protocol::WarningEvent {
-                            message: format!("Could not save filesystem evidence: {message}"),
-                        }),
-                    )
-                    .await;
-            }
+            .await
+            .map_err(|err| err.to_string())?;
+            session.services.code_mode_service.record_fs_unchanged(
+                &cell_id,
+                &unchanged,
+                Some(&root),
+                keys,
+            );
         }
     }
     match result? {
         AgentFsResult::Done { value } => Ok(json!({ "value": value })),
         AgentFsResult::Error(error) => Ok(json!({ "error": error })),
         AgentFsResult::Captured { .. }
+        | AgentFsResult::Interruptible { .. }
         | AgentFsResult::MalformedText { .. }
         | AgentFsResult::Review { .. } => Err("invalid terminal fs result".into()),
     }

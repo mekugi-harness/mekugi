@@ -139,15 +139,31 @@ impl FileSystemHandler {
         use crate::protocol::FsAgentResponse;
 
         validate_file_handle_id(&params.handle_id)?;
+        if matches!(params.command, FsAgentCommand::OpenJournal) {
+            self.file_handles
+                .open_journal(params.handle_id)
+                .await
+                .map_err(map_fs_error)?;
+            return Ok(FsAgentResponse::Ready);
+        }
+        if let FsAgentCommand::Rollback { key } = params.command {
+            self.file_handles
+                .rollback(&params.handle_id, &key)
+                .await
+                .map_err(map_fs_error)?;
+            return Ok(FsAgentResponse::Done { value: None });
+        }
         if let FsAgentCommand::Start {
             request,
             stream_write,
+            journal,
         } = params.command
         {
             let local = self.file_system.sandboxed().map_err(map_fs_error)?;
             self.file_handles
                 .open_agent(
                     params.handle_id,
+                    journal,
                     crate::agent_fs_dispatch::AgentPipe::start(local, *request, stream_write),
                 )
                 .await

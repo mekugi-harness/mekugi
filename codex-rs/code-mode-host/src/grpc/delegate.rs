@@ -122,6 +122,12 @@ impl CodeModeSessionDelegate for GrpcDelegate {
         })
     }
 
+    fn fs_completed(&self, cell_id: &CellId, disposition: codex_code_mode_protocol::FsDisposition) {
+        if let Some(session) = self.session.upgrade() {
+            session.fs_completed(cell_id.as_str(), disposition);
+        }
+    }
+
     fn cell_closed(&self, cell_id: &CellId) {
         if let Some(session) = self.session.upgrade() {
             session.close_cell(cell_id.as_str());

@@ -82,6 +82,7 @@ pub(crate) enum RuntimeEvent {
         text: String,
     },
     Result {
+        fs_disposition: codex_code_mode_protocol::FsDisposition,
         stored_value_writes: HashMap<String, Arc<JsonValue>>,
         error_text: Option<String>,
     },
@@ -242,7 +243,12 @@ fn run_runtime(
     });
 
     if let Err(error_text) = globals::install_globals(scope, config.tool_preloads) {
-        send_result(&event_tx, HashMap::new(), Some(error_text));
+        send_result(
+            &event_tx,
+            HashMap::new(),
+            Some(error_text),
+            codex_code_mode_protocol::FsDisposition::Rollback,
+        );
         return;
     }
 
@@ -357,21 +363,33 @@ fn send_scope_result(
             None => (HashMap::new(), false, None),
         };
     let thrown_error = error_text.filter(|_| !exit_requested);
+    let fs_disposition = if thrown_error.is_some() {
+        codex_code_mode_protocol::FsDisposition::Rollback
+    } else {
+        codex_code_mode_protocol::FsDisposition::Commit
+    };
     let combined_error = match (deferred_error, thrown_error) {
         (Some(deferred), Some(thrown)) => Some(format!("{deferred}\n{thrown}")),
         (Some(deferred), None) => Some(deferred),
         (None, Some(thrown)) => Some(thrown),
         (None, None) => None,
     };
-    send_result(event_tx, stored_value_writes, combined_error);
+    send_result(
+        event_tx,
+        stored_value_writes,
+        combined_error,
+        fs_disposition,
+    );
 }
 
 fn send_result(
     event_tx: &RuntimeEventSender,
     stored_value_writes: HashMap<String, Arc<JsonValue>>,
     error_text: Option<String>,
+    fs_disposition: codex_code_mode_protocol::FsDisposition,
 ) {
     let _ = event_tx.blocking_send(RuntimeEvent::Result {
+        fs_disposition,
         stored_value_writes,
         error_text,
     });
