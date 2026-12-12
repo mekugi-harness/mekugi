@@ -13,6 +13,7 @@ use crate::session_prefix::format_guardian_interruption_message;
 use crate::session_prefix::format_inter_agent_completion_message;
 use codex_protocol::AgentPath;
 use codex_protocol::ResponseItemId;
+use codex_protocol::ThreadId;
 use codex_protocol::items::SubAgentActivityItem;
 use codex_protocol::protocol::AgentMailOutcome;
 use codex_protocol::protocol::AgentStatus;
@@ -117,9 +118,11 @@ impl LocalAgentControl {
         context.result_outcome = match (&status, &outcome.error_info) {
             (AgentStatus::Completed(_), _) => Some(AgentMailOutcome::Completed { activity_id }),
             (AgentStatus::Errored(_), Some(CodexErrorInfo::TooManyDenials))
-            | (AgentStatus::Shutdown, _) => Some(AgentMailOutcome::Interrupted),
+            | (AgentStatus::Interrupted | AgentStatus::Shutdown, _) => {
+                Some(AgentMailOutcome::Interrupted)
+            }
             (AgentStatus::Errored(_) | AgentStatus::NotFound, _) => Some(AgentMailOutcome::Failed),
-            (AgentStatus::Interrupted | AgentStatus::PendingInit | AgentStatus::Running, _) => None,
+            (AgentStatus::PendingInit | AgentStatus::Running, _) => None,
         };
         if let AgentStatus::Completed(answer) = &status {
             context.result_operation = Some(outcome.turn_id.clone());
@@ -144,20 +147,13 @@ impl LocalAgentControl {
             }
         }
         let trace_message = trace.is_enabled().then(|| message.clone());
-        let mut communication = InterAgentCommunication::new(
-            child_agent_path.clone(),
-            parent_agent_path,
-            Vec::new(),
-            message,
-            /*trigger_turn*/ false,
-        );
-        communication.id = Some(ResponseItemId::with_suffix("amsg", uuid::Uuid::now_v7()));
         let delivery = self
-            .send_inter_agent_communication(
+            .send_result(
                 parent_thread_id,
-                communication,
+                parent_agent_path,
+                child_agent_path.clone(),
+                message,
                 context,
-                TurnStartOptions::default(),
             )
             .await;
         if let Err(err) = delivery {
@@ -175,5 +171,30 @@ impl LocalAgentControl {
                 },
             );
         }
+    }
+
+    pub(super) async fn send_result(
+        &self,
+        parent: ThreadId,
+        recipient: AgentPath,
+        sender: AgentPath,
+        message: String,
+        context: AgentCommunicationContext,
+    ) -> codex_protocol::error::Result<String> {
+        let mut communication = InterAgentCommunication::new(
+            sender,
+            recipient,
+            Vec::new(),
+            message,
+            /*trigger_turn*/ false,
+        );
+        communication.id = Some(ResponseItemId::with_suffix("amsg", uuid::Uuid::now_v7()));
+        self.send_inter_agent_communication(
+            parent,
+            communication,
+            context,
+            TurnStartOptions::default(),
+        )
+        .await
     }
 }

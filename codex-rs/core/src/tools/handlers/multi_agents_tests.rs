@@ -43,8 +43,6 @@ use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
-use codex_protocol::protocol::TurnAbortReason;
-use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_state::DirectionalThreadSpawnEdgeStatus;
 use codex_user_input::ResolvedUserInput;
@@ -1244,85 +1242,6 @@ async fn multi_agent_v2_followup_task_rejects_legacy_items_field() {
         panic!("legacy items field should surface as a model-facing error");
     };
     assert!(message.contains("unknown field `items`"));
-}
-
-#[tokio::test]
-async fn multi_agent_v2_interrupted_turn_does_not_notify_parent() {
-    let (mut session, mut turn) = make_session_and_context().await;
-    let manager = thread_manager();
-    let root = manager
-        .start_thread(StartThreadOptions::new((*turn.config).clone()))
-        .await
-        .expect("root thread should start");
-    set_agent_control(&mut session, manager.agent_control());
-    session.thread_id = root.thread_id;
-    let mut config = turn.config.as_ref().clone();
-    let _ = config.features.enable(Feature::MultiAgentV2);
-    set_turn_config(&mut turn, config);
-    let session = Arc::new(session);
-    let turn = Arc::new(turn);
-
-    SpawnAgentHandlerV2::default()
-        .handle(invocation(
-            session.clone(),
-            turn.clone(),
-            "spawn_agent",
-            function_payload(json!({
-                "message": "boot worker",
-                "task_name": "worker"
-            })),
-        ))
-        .await
-        .expect("spawn worker");
-    let agent_id = session
-        .services
-        .local_agent_runtime
-        .resolve_agent_reference(session.thread_id, &turn.session_source, "/root/worker")
-        .await
-        .expect("worker should resolve");
-    let thread = manager
-        .get_thread(agent_id)
-        .await
-        .expect("worker thread should exist");
-
-    let aborted_turn = thread.session.new_default_turn().await;
-    thread
-        .session
-        .send_event(
-            aborted_turn.as_ref(),
-            EventMsg::TurnAborted(TurnAbortedEvent {
-                root_turn_id: None,
-                turn_id: Some(aborted_turn.sub_id.clone()),
-                started_at: None,
-                reason: TurnAbortReason::Interrupted,
-                error: None,
-                completed_at: None,
-                duration_ms: None,
-            }),
-        )
-        .await;
-
-    let notifications = manager
-        .captured_ops()
-        .into_iter()
-        .filter_map(|(id, op)| {
-            (id == root.thread_id)
-                .then_some(op)
-                .and_then(|op| match op {
-                    Op::InterAgentCommunication { communication, .. }
-                        if communication.author.as_str() == "/root/worker"
-                            && communication.recipient == AgentPath::root()
-                            && communication.other_recipients.is_empty()
-                            && !communication.trigger_turn =>
-                    {
-                        Some(communication.content)
-                    }
-                    _ => None,
-                })
-        })
-        .collect::<Vec<_>>();
-
-    assert_eq!(notifications, Vec::<String>::new());
 }
 
 #[tokio::test]

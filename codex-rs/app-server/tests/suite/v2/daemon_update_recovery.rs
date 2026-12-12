@@ -754,6 +754,204 @@ async fn managed_restart_preserves_child_result_received_during_drain() -> Resul
     Ok(())
 }
 
+#[test_case::test_case("legacy", false, false; "live worker interrupted during wait")]
+#[test_case::test_case("paginated", true, false; "worker lost during restart")]
+#[test_case::test_case("paginated", false, true; "followup interrupted during wait")]
+#[test_case::test_case("legacy", true, true; "followup lost during restart")]
+#[tokio::test]
+async fn interrupted_assignment_reaches_parent_once(
+    history: &str,
+    lose_worker: bool,
+    followup: bool,
+) -> Result<()> {
+    use app_test_support::MockResponsesConfig;
+    use codex_features::Feature;
+    use core_test_support::responses;
+
+    let home = TempDir::new()?;
+    let (_release, gate) = oneshot::channel();
+    let wait = |id: &str, task: &str| {
+        let script = format!("{task}\ntext(await tools.collaboration__wait_agent({{}}));");
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_custom_tool_call(id, "exec", &script),
+                responses::ev_completed(id),
+            ]),
+        }]
+    };
+    let mut streams = vec![wait(
+        "delegate",
+        r#"await tools.collaboration__spawn_agent({task_name:"worker", message:"Check the report", fork_turns:"none"});"#,
+    )];
+    if followup {
+        streams.push(vec![stream_chunk(None, "Checked")?]);
+        streams.push(wait(
+            "followup",
+            r#"await tools.collaboration__followup_task({target:"worker", message:"Check again"});"#,
+        ));
+    }
+    streams.push(vec![stream_chunk(Some(gate), "Unfinished worker")?]);
+    let blocked = streams.len();
+    // A new user turn samples its prompt first. Wait for the pending
+    // result through the same tool after a cold resume.
+    if lose_worker {
+        streams.push(wait("wait", ""));
+    }
+    streams.push(vec![stream_chunk(None, "Received the interruption")?]);
+    let received = streams.len();
+    streams.push(vec![stream_chunk(None, "Reconnected")?]);
+    let (mock, _completions) = start_streaming_sse_server(streams).await;
+    MockResponsesConfig::new(mock.uri())
+        .with_model("gpt-5.4")
+        .enable_feature(Feature::MultiAgentV2)
+        .enable_feature(Feature::CodeMode)
+        .enable_feature(Feature::CodeModeHost)
+        .enable_feature(Feature::CodeModeOnly)
+        .disable_feature(Feature::WakeOnAgentMessages)
+        .write(home.path())?;
+    app_test_support::write_models_cache(home.path()).await?;
+    let socket = home.path().join("control/server.sock");
+    let mut server = spawn_server(home.path(), &socket)?;
+    let mut client = connect_daemon_client(
+        &socket,
+        InitializeCapabilities {
+            experimental_api: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let parent = start_thread(&mut client, 2, json!({"historyMode":history}))
+        .await?
+        .thread
+        .id;
+    start_turn(&mut client, 3, &parent).await?;
+    wait_for_requests(&mock, blocked).await?;
+    let loaded = request(&mut client, 4, "thread/loaded/list", json!({})).await?;
+    let worker = loaded["data"]
+        .as_array()
+        .context("loaded threads")?
+        .iter()
+        .find(|id| **id != json!(parent))
+        .context("worker")?;
+    let read = request(
+        &mut client,
+        5,
+        "thread/read",
+        json!({"threadId":worker,"includeTurns":true}),
+    )
+    .await?;
+    let turn = read["thread"]["turns"]
+        .as_array()
+        .context("worker turns")?
+        .last()
+        .context("active worker turn")?;
+    assert_eq!(turn["status"], "inProgress");
+
+    if lose_worker {
+        // Make sure the accepted spawn has reached the parent's saved history.
+        let saved = request(
+            &mut client,
+            6,
+            "thread/read",
+            json!({"threadId":parent,"includeTurns":true}),
+        )
+        .await?;
+        assert!(
+            saved["thread"]["turns"]
+                .as_array()
+                .context("parent turns")?
+                .iter()
+                .flat_map(|turn| turn["items"].as_array().into_iter().flatten())
+                .any(|item| if followup {
+                    item["tool"] == "followupTask"
+                        && item["status"] == "completed"
+                        && item["receiverThreadIds"] == json!([worker])
+                } else {
+                    item["type"] == "subAgentActivity"
+                        && item["kind"] == "started"
+                        && item["agentThreadId"] == *worker
+                })
+        );
+        server.kill().await?;
+        server = spawn_server(home.path(), &socket)?;
+        client = connect_default_daemon_client(&socket).await?;
+        request(&mut client, 7, "thread/resume", json!({"threadId":parent})).await?;
+        start_turn(&mut client, 8, &parent).await?;
+    } else {
+        // Reattach while the original wait and the worker are both live.
+        drop(client);
+        client = connect_default_daemon_client(&socket).await?;
+        request(&mut client, 6, "thread/resume", json!({"threadId":parent})).await?;
+        request(
+            &mut client,
+            7,
+            "turn/interrupt",
+            json!({"threadId":worker,"turnId":turn["id"]}),
+        )
+        .await?;
+    }
+    wait_for_requests(&mock, received).await?;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let read = request(
+                &mut client,
+                9,
+                "thread/read",
+                json!({"threadId":parent,"includeTurns":true}),
+            )
+            .await?;
+            if read["thread"]["status"]["type"] == "idle" {
+                let messages: Vec<_> = read["thread"]["turns"]
+                    .as_array()
+                    .context("turns")?
+                    .iter()
+                    .flat_map(|turn| turn["items"].as_array().into_iter().flatten())
+                    .filter(|item| item["type"] == "agentMail" && item["sender"] == "/root/worker")
+                    .map(|item| item["kind"].clone())
+                    .collect();
+                let expected = if followup {
+                    json!(["reply", "interrupted"])
+                } else {
+                    json!(["interrupted"])
+                };
+                assert_eq!(json!(messages), expected);
+                return Ok::<(), anyhow::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+
+    // A second cold resume must reuse the recorded result without another delivery.
+    server.kill().await?;
+    let mut successor = spawn_server(home.path(), &socket)?;
+    let mut client = connect_default_daemon_client(&socket).await?;
+    request(&mut client, 10, "thread/resume", json!({"threadId":parent})).await?;
+    start_turn(&mut client, 11, &parent).await?;
+    wait_for_requests(&mock, received + 1).await?;
+    for body in &mock.requests().await[received - 1..] {
+        let request: serde_json::Value = serde_json::from_slice(body)?;
+        let results: Vec<_> = request["input"]
+            .as_array()
+            .context("model input")?
+            .iter()
+            .filter(|item| item["type"] == "agent_message" && item["author"] == "/root/worker")
+            .map(|item| item["content"][0]["text"].clone())
+            .collect();
+        let envelope =
+            "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/worker\nPayload:\n";
+        let mut expected = Vec::new();
+        if followup {
+            expected.push(json!(format!("{envelope}Checked")));
+        }
+        expected.push(json!(format!("{envelope}Agent interrupted.")));
+        assert_eq!(results, expected);
+    }
+    successor.kill().await?;
+    Ok(())
+}
+
 async fn wait_success(server: &mut Child) -> Result<()> {
     anyhow::ensure!(
         timeout(Duration::from_secs(10), server.wait())

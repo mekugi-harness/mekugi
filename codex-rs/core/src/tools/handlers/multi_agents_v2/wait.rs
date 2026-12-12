@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::api::AgentInfo;
 use crate::session::InputQueueActivity;
 use crate::session::capture_delivery::{ProgressActor, ProgressOutput, interval};
 use crate::session::session::Session;
@@ -112,15 +113,23 @@ impl Handler {
                     .map(|path| path.to_string())
                     .unwrap_or_else(|| id.to_string()),
             });
+            let parent = session.thread_id;
             match control.subscribe_status(id).await {
                 Ok(updates) => statuses.push(
                     updates
                         .map(move |update| {
-                            let status = update
-                                .ok()
-                                .and_then(|info| info.status().cloned())
+                            let info = update.ok();
+                            let status = info
+                                .as_ref()
+                                .and_then(AgentInfo::status)
+                                .cloned()
                                 .unwrap_or(AgentStatus::NotFound);
-                            (id, status)
+                            // Cancellation publishes Interrupted before cleanup finishes.
+                            // Only the direct parent receives the terminal mail.
+                            let awaiting_mail = status == AgentStatus::Interrupted
+                                && matches!(info, Some(AgentInfo::Loaded { config, .. })
+                                    if config.session_source.parent_thread_id() == Some(parent));
+                            (id, status, awaiting_mail)
                         })
                         .boxed(),
                 ),
@@ -201,7 +210,9 @@ impl Handler {
             tokio::pin!(progress);
             loop {
                 let pending = pending_wait_activity(&session, &turn.sub_id).await;
-                completed.extend(pending.results.intersection(&selected).copied());
+                // A worker can stop between the mailbox snapshot and roster
+                // selection. Count its result even if it left the active list.
+                completed.extend(pending.results.iter().copied());
                 if cancellation_token.is_cancelled() || pending.steered {
                     break (
                         Ok(WaitAgentResult::new(
@@ -258,8 +269,8 @@ impl Handler {
                             );
                         }
                     }
-                    Some((id, status)) = statuses.next(), if !statuses.is_empty() => {
-                        if !matches!(status, AgentStatus::PendingInit | AgentStatus::Running) {
+                    Some((id, status, awaiting_mail)) = statuses.next(), if !statuses.is_empty() => {
+                        if !awaiting_mail && !matches!(status, AgentStatus::PendingInit | AgentStatus::Running) {
                             completed.insert(id);
                         }
                         // Do not turn a wait status into another delivery of an agent's answer.

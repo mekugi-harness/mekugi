@@ -2336,13 +2336,13 @@ impl ThreadManagerState {
         }
         if message_delivery
             .as_ref()
-            .is_some_and(|delivery| delivery.result_operation().is_some())
+            .is_some_and(crate::agent_communication::MessageDelivery::awaits_result_write)
             && let Op::InterAgentCommunication {
                 communication,
                 start_options,
             } = op
         {
-            // Completion wakes native waiters. Submit to the receiving mailbox
+            // Terminal outcomes wake native waiters. Submit to the receiving mailbox
             // itself before returning, not merely to the session's op channel.
             let id = crate::session::new_submission_id();
             crate::session::inter_agent_communication(

@@ -1696,6 +1696,17 @@ impl Session {
                         full_history.as_deref().unwrap_or(&rollout_items),
                     );
 
+                if turn_context.multi_agent_version == MultiAgentVersion::V2 {
+                    self.services
+                        .local_agent_runtime
+                        .control(self.session_id())
+                        .restore_missing_results(
+                            self,
+                            full_history.as_deref().unwrap_or(&rollout_items),
+                        )
+                        .await;
+                }
+
                 // If resuming, warn when the last recorded model differs from the current one.
                 let curr: &str = turn_context.model_info().slug.as_str();
                 if let Some(prev) = previous_turn_settings
@@ -2699,8 +2710,7 @@ impl Session {
                     && let Some(error) = &event.error
                     && error.codex_error_info == Some(CodexErrorInfo::TooManyDenials)
                 {
-                    // Report the safety stop to the parent without changing the child's
-                    // interrupted status or notifying for ordinary interruptions.
+                    // Preserve the safety stop's specific instructions for the parent.
                     error_info = error.codex_error_info.clone();
                     AgentStatus::Errored(error.message.clone())
                 } else {
@@ -2711,7 +2721,10 @@ impl Session {
                 }
             }
         };
-        if !is_final(&status) {
+        // Interrupted workers can be reloaded, but the current assignment has stopped.
+        // A suspended turn has no terminal event and remains eligible for recovery.
+        let interrupted = status == AgentStatus::Interrupted;
+        if !(is_final(&status) || notify_native_parent && interrupted) {
             return;
         }
 
@@ -2729,7 +2742,7 @@ impl Session {
         };
         let host_outcome = if notify_native_parent {
             let status = outcome.status.clone();
-            let host_outcome = reporter.is_some().then(|| outcome.clone());
+            let host_outcome = (reporter.is_some() && !interrupted).then(|| outcome.clone());
             self.services
                 .agent_control
                 .turn_finished(outcome, &self.services.rollout_thread_trace)

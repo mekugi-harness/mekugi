@@ -30,7 +30,11 @@ Inherited from [product requirements](../product.md#user-requirements):
   (no `timeout_ms`, `compact`, or `reload` fields). Omitting `yield_time_ms` disables timed yields.
   Accepting a wait does not deliver a descendant's final reply. The parent
   receives that reply separately, whether the outcome was ready before the wait
-  or became ready during it.
+  or became ready during it. An interrupted assignment reports an interrupted
+  result to its parent. On cold resume, the parent checks saved spawns and
+  accepted follow-ups against outcomes. A missing worker with no recorded
+  or queued result reports interruption without starting another worker turn.
+  A queued message alone does not assign work.
   `new_context` owns summary-free reset and source reload separately (wait-specific reset
   composition is deferred; a `new_context` acknowledgement is not completion proof).
 - **Capture-aware progress & final delivery**: no new captured changes means no

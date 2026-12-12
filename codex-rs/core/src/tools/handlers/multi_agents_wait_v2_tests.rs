@@ -3,6 +3,8 @@ use crate::agent_communication::AgentCommunicationContext;
 use crate::agent_communication::AgentCommunicationKind;
 use crate::agent_communication::MessageDelivery;
 use crate::thread_input::pending_wait_activity;
+use codex_protocol::protocol::TurnAbortReason;
+use codex_protocol::protocol::TurnAbortedEvent;
 use pretty_assertions::assert_eq;
 
 async fn fixture() -> (
@@ -162,7 +164,10 @@ async fn any_wait_returns_first_result_and_all_wait_addressed_mail_supersedes() 
 
 #[tokio::test]
 async fn selected_child_interruption_settles_all_slot() {
-    let (manager, session, turn, children) = fixture().await;
+    let (manager, fixture_session, turn, children) = fixture().await;
+    // Run the wait on the registered parent that receives the child's result.
+    let parent = manager.get_thread(fixture_session.thread_id).await.unwrap();
+    let session = &parent.session;
     let handler = WaitAgentHandlerV2::default();
     let mut pending = Box::pin(handler.handle(invocation(
         session.clone(),
@@ -171,7 +176,7 @@ async fn selected_child_interruption_settles_all_slot() {
         function_payload(json!({"wait_mode":"all"})),
     )));
     assert!(futures::poll!(&mut pending).is_pending());
-    mail(&session, children[0], true).await;
+    mail(session, children[0], true).await;
     let child = manager.get_thread(children[1]).await.unwrap();
     let child_turn = child.session.new_default_turn().await;
     child

@@ -310,9 +310,12 @@ git diff rust-v0.173.0 HEAD
   Collaboration items expose accepted plaintext and assignment direction,
   wait modes and wake evidence, passive inspection, and delivered result
   outcomes, including after migration from legacy history. Wait start events
-  report already-ready results in the existing `readyThreadIds` field. Failed
-  or canceled direct and queued resets are retained as outcomes; successful
-  resets continue to use the context compaction item.
+  report already-ready results in the existing `readyThreadIds` field.
+  V2 parents receive interrupted assignments through existing result mail,
+  including work lost across a cold resume. Reporting an interruption does
+  not restart the worker or change the wire format. Failed or canceled direct
+  and queued resets are retained as outcomes. Successful resets use the
+  context compaction item.
 - The [JSON-RPC protocol](codex-rs/app-server-protocol/src/protocol/common.rs)
   adds thread inspection and subtree listing, agent end,
   context-reset cancellation and events, mid-turn `beforeItemId` revert targets
