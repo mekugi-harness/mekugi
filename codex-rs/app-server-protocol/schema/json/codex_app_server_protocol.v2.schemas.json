@@ -21027,6 +21027,16 @@
         }
       ],
       "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SourceContent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "diagnostic": {
           "type": [
             "string",
@@ -21046,9 +21056,108 @@
       ],
       "type": "object"
     },
+    "SourceContent": {
+      "description": "A source belongs to this item only. Output ranges are UTF-8 bytes in the original string (null part) or the indexed input_text part. Image indices address input_image parts, never paths. Mail and reload omit the original output, so they carry a bounded excerpt and the full source byte count.",
+      "oneOf": [
+        {
+          "properties": {
+            "end": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "part": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "start": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "output"
+              ],
+              "title": "OutputSourceContentType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "end",
+            "start",
+            "type"
+          ],
+          "title": "OutputSourceContent",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "part": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": {
+              "enum": [
+                "image"
+              ],
+              "title": "ImageSourceContentType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "part",
+            "type"
+          ],
+          "title": "ImageSourceContent",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "bytes": {
+              "format": "uint",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "preview"
+              ],
+              "title": "PreviewSourceContentType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "bytes",
+            "text",
+            "type"
+          ],
+          "title": "PreviewSourceContent",
+          "type": "object"
+        }
+      ]
+    },
     "SourceReceipt": {
-      "description": "The transcript exposes source names and outcomes, never the framed bodies.",
       "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SourceContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "diagnostic": {
           "type": [
             "string",

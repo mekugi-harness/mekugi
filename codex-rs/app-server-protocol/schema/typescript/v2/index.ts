@@ -531,6 +531,7 @@ export type { SkillsListEntry } from "./SkillsListEntry";
 export type { SkillsListParams } from "./SkillsListParams";
 export type { SkillsListResponse } from "./SkillsListResponse";
 export type { SortDirection } from "./SortDirection";
+export type { SourceContent } from "./SourceContent";
 export type { SourceReceipt } from "./SourceReceipt";
 export type { SpendControlLimitSnapshot } from "./SpendControlLimitSnapshot";
 export type { StartupGatewayOAuthChangedNotification } from "./StartupGatewayOAuthChangedNotification";
