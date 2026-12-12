@@ -39,6 +39,12 @@ git diff rust-v0.173.0 HEAD
   Apps connectors. Configured MCP servers remain available. External
   agent migration and user verification RPCs report unsupported; the
   cross-environment file-copy extension is absent.
+- Native config writers, including plugin and marketplace edits, lock the
+  resolved target across processes using a file such as `config.toml.lock`.
+  A stale `expectedVersion` on `config/value/write` or `config/batchWrite`
+  returns `configVersionConflict`. Lock errors or a five-second wait timeout
+  fail the write. The lock releases on close or exit. The lock file stays in
+  place across atomic replacements.
 - The Amazon Bedrock Mantle and Runtime providers are absent, including
   model catalogs, sign-in, setup and provider configuration RPC variants.
   AWS SigV4 signing, credential export for AWS, workload identity and

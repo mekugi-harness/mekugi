@@ -1,7 +1,7 @@
-use crate::path_utils::resolve_symlink_write_paths;
 use crate::path_utils::write_atomically;
 use anyhow::Context;
 use codex_config::CONFIG_TOML_FILE;
+use codex_config::ConfigWriteLock;
 use codex_config::is_structured_feature_path;
 use codex_config::types::McpServerConfig;
 use codex_config::types::ResumeCwdMode;
@@ -744,6 +744,15 @@ fn write_skill_config_selector(table: &mut TomlTable, selector: &SkillConfigSele
     }
 }
 
+/// Move the lock into the blocking task so cancellation cannot release it
+/// between reading the config and publishing its replacement.
+#[tracing::instrument(skip_all)]
+pub async fn apply_locked(lock: ConfigWriteLock, edits: Vec<ConfigEdit>) -> anyhow::Result<()> {
+    task::spawn_blocking(move || apply_locked_blocking(&lock, &edits))
+        .await
+        .context("config persistence task panicked")?
+}
+
 /// Persist edits using a blocking strategy.
 pub fn apply_blocking(codex_home: &Path, edits: &[ConfigEdit]) -> anyhow::Result<()> {
     let config_path = codex_home.join(CONFIG_TOML_FILE);
@@ -758,9 +767,14 @@ fn apply_blocking_to_resolved_file(
         return Ok(());
     }
 
-    let write_paths = resolve_symlink_write_paths(resolved_config_file)?;
-    let serialized = match write_paths.read_path {
-        Some(path) => match std::fs::read_to_string(&path) {
+    let lock = ConfigWriteLock::acquire_blocking(resolved_config_file)?;
+    apply_locked_blocking(&lock, edits)
+}
+
+fn apply_locked_blocking(lock: &ConfigWriteLock, edits: &[ConfigEdit]) -> anyhow::Result<()> {
+    let write_paths = lock.paths();
+    let serialized = match &write_paths.read_path {
+        Some(path) => match std::fs::read_to_string(path) {
             Ok(contents) => contents,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(err) => return Err(err.into()),

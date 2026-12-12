@@ -66,6 +66,7 @@ impl ConfigManager {
         &self,
         params: ModelProviderDefaultSetParams,
     ) -> Result<ConfigWriteResponse, ConfigManagerError> {
+        let (user_path, lock) = self.lock_user_config(/*file_path*/ None).await?;
         let layers = self
             .load_thread_agnostic_config()
             .await
@@ -90,13 +91,11 @@ impl ConfigManager {
                 format!("Model provider `{provider_id}` is not configured."),
             ));
         }
-        let user_path = self
-            .user_config_path()
-            .map_err(|err| ConfigManagerError::io("failed to resolve user config path", err))?;
         self.persist_user_edits(
             &layers,
             user_layer,
             user_path,
+            lock,
             vec![(
                 "model_provider".into(),
                 provider_id.into(),

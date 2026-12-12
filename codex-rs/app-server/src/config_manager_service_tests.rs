@@ -657,6 +657,48 @@ async fn provider_setup_checks_versions_and_provider_write_uses_last_write_wins(
 }
 
 #[tokio::test]
+async fn config_write_authorizes_before_locking_and_fails_closed_on_lock_error() -> Result<()> {
+    let tmp = tempdir()?;
+    let config = tmp.path().join(CONFIG_TOML_FILE);
+    let other = tmp.path().join("other.config.toml");
+    let original = "model = 'before'\n";
+    std::fs::write(&config, original)?;
+    std::fs::write(&other, original)?;
+    let service = ConfigManager::without_managed_config_for_tests(tmp.path().to_path_buf());
+    let request = ConfigValueWriteParams {
+        file_path: None,
+        key_path: "model".into(),
+        value: serde_json::json!("after"),
+        merge_strategy: MergeStrategy::Replace,
+        expected_version: Some(codex_config::version_for_toml(&toml::from_str(original)?)),
+    };
+    let error = service
+        .write_value(ConfigValueWriteParams {
+            file_path: Some(other.display().to_string()),
+            ..request.clone()
+        })
+        .await
+        .expect_err("a matching version does not authorize another file");
+    assert_eq!(
+        error.write_error_code(),
+        Some(ConfigWriteErrorCode::ConfigLayerReadonly)
+    );
+    assert_eq!(std::fs::read_to_string(&other)?, original);
+    assert!(!other.with_added_extension("lock").try_exists()?);
+    let lock = config.with_added_extension("lock");
+    assert!(!lock.try_exists()?);
+
+    std::fs::create_dir(&lock)?;
+    let error = service
+        .write_value(request)
+        .await
+        .expect_err("cannot open lock");
+    assert!(matches!(error, ConfigManagerError::Io { .. }));
+    assert_eq!(std::fs::read_to_string(&config)?, original);
+    Ok(())
+}
+
+#[tokio::test]
 async fn version_conflict_rejected() {
     let tmp = tempdir().expect("tempdir");
     let user_path = tmp.path().join(CONFIG_TOML_FILE);

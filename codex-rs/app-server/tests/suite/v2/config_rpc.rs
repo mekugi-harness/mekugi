@@ -38,6 +38,7 @@ use codex_app_server_protocol::ConfigWriteResponse;
 use codex_app_server_protocol::ConfiguredHookHandler;
 use codex_app_server_protocol::ForcedChatgptWorkspaceIds;
 use codex_app_server_protocol::JSONRPCError;
+use codex_app_server_protocol::JSONRPCMessage;
 use codex_app_server_protocol::MergeStrategy;
 use codex_app_server_protocol::NetworkDomainPermission;
 use codex_app_server_protocol::NetworkRequirements;
@@ -2531,6 +2532,159 @@ model = "gpt-old"
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(read_id)).await??;
     assert_eq!(read.config.model.as_deref(), Some("gpt-new"));
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_expected_version_serializes_independent_stdio_servers() -> Result<()> {
+    async fn write_reply(
+        server: &mut TestAppServer,
+        id: i64,
+    ) -> Result<Option<ConfigWriteResponse>> {
+        loop {
+            match server.read_next_message().await? {
+                JSONRPCMessage::Notification(_) => continue,
+                JSONRPCMessage::Response(response) => {
+                    assert_eq!(response.id, RequestId::Integer(id));
+                    return Ok(Some(serde_json::from_value(response.result)?));
+                }
+                JSONRPCMessage::Error(error) => {
+                    assert_eq!(error.id, RequestId::Integer(id));
+                    assert_eq!(
+                        error.error.data,
+                        Some(json!({"config_write_error_code": "configVersionConflict"}))
+                    );
+                    return Ok(None);
+                }
+                JSONRPCMessage::Request(request) => {
+                    anyhow::bail!("unexpected request: {request:?}")
+                }
+            }
+        }
+    }
+
+    let temp = TempDir::new()?;
+    let home = temp.path().canonicalize()?;
+    let config = home.join("config.toml");
+    let other = home.join("work.config.toml");
+    let original = "model = \"initial\"\n# keep this setting\napproval_policy = \"on-request\"\n";
+    write_config(&temp, original)?;
+    std::fs::write(&other, original)?;
+    let start = || {
+        TestAppServer::builder()
+            .with_codex_home(&home)
+            .without_auto_env()
+            .without_managed_config()
+            .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+    };
+    let mut first = start().await?;
+    let mut second = start().await?;
+    let read_version = async |server: &mut TestAppServer| -> Result<String> {
+        let id = server
+            .send_config_read_request(ConfigReadParams {
+                thread_id: None,
+                include_layers: false,
+                cwd: None,
+            })
+            .await?;
+        let read: ConfigReadResponse =
+            timeout(DEFAULT_READ_TIMEOUT, server.read_response(id)).await??;
+        Ok(read.origins["model"].version.clone())
+    };
+    let mut version = read_version(&mut first).await?;
+    assert!(!version.is_empty());
+    assert_eq!(version, read_version(&mut second).await?);
+    let mut policy = "on-request";
+
+    // Send both requests before waiting for either reply. Reuse each winning
+    // version across successive atomic replacements and both write methods.
+    for round in 0..6 {
+        let left = format!("left-{round}");
+        let right = format!("right-{round}");
+        let value_write = |model: &str| ConfigValueWriteParams {
+            key_path: "model".into(),
+            value: json!(model),
+            merge_strategy: MergeStrategy::Replace,
+            file_path: None,
+            expected_version: Some(version.clone()),
+        };
+        let batch = round % 2 == 1;
+        let next_policy = if policy == "never" {
+            "on-request"
+        } else {
+            "never"
+        };
+        let send_right = async {
+            if !batch {
+                second
+                    .send_config_value_write_request(value_write(&right))
+                    .await
+            } else {
+                second
+                    .send_config_batch_write_request(ConfigBatchWriteParams {
+                        edits: vec![
+                            ConfigEdit {
+                                key_path: "model".into(),
+                                value: json!(right),
+                                merge_strategy: MergeStrategy::Replace,
+                            },
+                            ConfigEdit {
+                                key_path: "approval_policy".into(),
+                                value: json!(next_policy),
+                                merge_strategy: MergeStrategy::Replace,
+                            },
+                        ],
+                        file_path: Some(config.display().to_string()),
+                        expected_version: Some(version.clone()),
+                        reload_user_config: false,
+                    })
+                    .await
+            }
+        };
+        let (first_id, second_id) = tokio::try_join!(
+            first.send_config_value_write_request(value_write(&left)),
+            send_right
+        )?;
+        let replies = timeout(DEFAULT_READ_TIMEOUT, async {
+            tokio::try_join!(
+                write_reply(&mut first, first_id),
+                write_reply(&mut second, second_id)
+            )
+        })
+        .await??;
+        let (winner, model) = match replies {
+            (Some(write), None) => (write, left),
+            (None, Some(write)) => {
+                if batch {
+                    policy = next_policy;
+                }
+                (write, right)
+            }
+            other => anyhow::bail!("expected one write and one stale rejection, got {other:?}"),
+        };
+        let saved = std::fs::read_to_string(&config)?;
+        assert_eq!(
+            saved,
+            original
+                .replace("initial", &model)
+                .replace("on-request", policy)
+        );
+        assert_eq!(std::fs::read_to_string(&other)?, original);
+        version = read_version(&mut first).await?;
+        assert_eq!(
+            version,
+            codex_config::version_for_toml(&toml::from_str(&saved)?)
+        );
+        assert_eq!(
+            winner,
+            ConfigWriteResponse {
+                status: WriteStatus::Ok,
+                version: version.clone(),
+                file_path: AbsolutePathBuf::try_from(config.clone())?,
+                overridden_metadata: None,
+            }
+        );
+    }
     Ok(())
 }
 

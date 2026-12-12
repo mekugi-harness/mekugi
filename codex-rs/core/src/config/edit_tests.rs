@@ -595,6 +595,81 @@ profiles = { fast = { model = "gpt-4o", sandbox_mode = "strict" } }
     );
 }
 
+#[tokio::test]
+async fn config_writers_preserve_the_file_when_the_shared_lock_cannot_open() -> anyhow::Result<()> {
+    let home = tempdir()?;
+    let config = home.path().join(CONFIG_TOML_FILE);
+    let original =
+        "model = 'before'\n[marketplaces.demo]\nsource_type = 'local'\nsource = '/tmp'\n";
+    std::fs::write(&config, original)?;
+    std::fs::create_dir(config.with_added_extension("lock"))?;
+
+    ConfigEditsBuilder::new(home.path())
+        .set_model(Some("after"), /*effort*/ None)
+        .apply()
+        .await
+        .expect_err("core edit requires the shared lock");
+    codex_config::set_user_plugin_enabled(home.path(), "demo@market".into(), /*enabled*/ true)
+        .await
+        .expect_err("plugin edit requires the shared lock");
+    codex_config::record_user_marketplace(
+        home.path(),
+        "new",
+        &codex_config::MarketplaceConfigUpdate {
+            source_type: "local",
+            source: "/tmp",
+            ref_name: None,
+            sparse_paths: &[],
+        },
+    )
+    .expect_err("marketplace add requires the shared lock");
+    codex_config::remove_user_marketplace(home.path(), "demo")
+        .expect_err("marketplace removal requires the shared lock");
+    assert_eq!(std::fs::read_to_string(&config)?, original);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn config_lock_follows_symlinks_and_survives_replacement() -> anyhow::Result<()> {
+    let tmp = tempdir()?;
+    let alias = tmp.path().join(CONFIG_TOML_FILE);
+    let target = tmp.path().join("settings");
+    std::fs::write(&target, "model = \"initial\"\n")?;
+    symlink("settings", &alias)?;
+    let lock = ConfigWriteLock::acquire(&alias).await?;
+    let witness = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(target.with_added_extension("lock"))?;
+    assert!(matches!(
+        witness.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    assert!(!alias.with_added_extension("lock").try_exists()?);
+    apply_locked(
+        lock,
+        vec![ConfigEdit::SetModel {
+            model: Some("first".into()),
+            effort: None,
+        }],
+    )
+    .await?;
+    witness.try_lock()?;
+    witness.unlock()?;
+
+    let next = ConfigWriteLock::acquire(&target).await?;
+    assert!(matches!(
+        witness.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(next);
+    witness.try_lock()?;
+    assert!(alias.is_symlink());
+    assert_eq!(std::fs::read_to_string(&target)?, "model = \"first\"\n");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn blocking_set_model_writes_through_symlink_chain() {

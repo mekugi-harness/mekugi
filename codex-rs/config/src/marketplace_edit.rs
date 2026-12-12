@@ -10,6 +10,7 @@ use toml_edit::Value as TomlValue;
 use toml_edit::value;
 
 use crate::CONFIG_TOML_FILE;
+use crate::ConfigWriteLock;
 
 pub struct MarketplaceConfigUpdate<'a> {
     pub source_type: &'a str,
@@ -31,6 +32,7 @@ pub fn record_user_marketplace(
     update: &MarketplaceConfigUpdate<'_>,
 ) -> std::io::Result<()> {
     let config_path = codex_home.join(CONFIG_TOML_FILE);
+    let _lock = ConfigWriteLock::acquire_blocking(&config_path)?;
     let mut doc = read_or_create_document(&config_path)?;
     upsert_marketplace(&mut doc, marketplace_name, update);
     fs::create_dir_all(codex_home)?;
@@ -47,6 +49,7 @@ pub fn remove_user_marketplace_config(
     marketplace_name: &str,
 ) -> std::io::Result<RemoveMarketplaceConfigOutcome> {
     let config_path = codex_home.join(CONFIG_TOML_FILE);
+    let _lock = ConfigWriteLock::acquire_blocking(&config_path)?;
     let mut doc = match fs::read_to_string(&config_path) {
         Ok(raw) => raw
             .parse::<DocumentMut>()

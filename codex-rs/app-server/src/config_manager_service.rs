@@ -18,6 +18,7 @@ use codex_config::ConfigLayerMetadata;
 use codex_config::ConfigLayerSource;
 use codex_config::ConfigLayerStack;
 use codex_config::ConfigRequirementsToml;
+use codex_config::ConfigWriteLock;
 use codex_config::ShellEnvironmentPolicyFilterRepresentation;
 use codex_config::config_toml::ConfigToml;
 use codex_config::is_structured_feature_path;
@@ -26,21 +27,16 @@ use codex_config::shell_environment_filter_entry;
 use codex_config::validate_shell_environment_policy_filter_config;
 use codex_core::config::deserialize_config_toml_with_base;
 use codex_core::config::edit::ConfigEdit;
-use codex_core::config::edit::ConfigEditsBuilder;
+use codex_core::config::edit::apply_locked;
 use codex_core::config::validate_feature_requirements_for_config_toml;
 use codex_core::path_utils;
-use codex_core::path_utils::SymlinkWritePaths;
-use codex_core::path_utils::resolve_symlink_write_paths;
-use codex_core::path_utils::write_atomically;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_protocol::protocol::AskForApproval;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::Value as JsonValue;
-use std::borrow::Cow;
 use std::path::Path;
 use std::path::PathBuf;
 use thiserror::Error;
-use tokio::task;
 use toml::Value as TomlValue;
 use toml_edit::Item as TomlItem;
 
@@ -288,12 +284,11 @@ impl ConfigManager {
             .await
     }
 
-    async fn apply_edits(
+    #[tracing::instrument(skip_all)]
+    async fn lock_user_config(
         &self,
         file_path: Option<String>,
-        expected_version: Option<String>,
-        edits: Vec<(String, JsonValue, MergeStrategy)>,
-    ) -> Result<ConfigWriteResponse, ConfigManagerError> {
+    ) -> Result<(AbsolutePathBuf, ConfigWriteLock), ConfigManagerError> {
         let allowed_path = self
             .user_config_path()
             .map_err(|err| ConfigManagerError::io("failed to resolve user config path", err))?;
@@ -310,14 +305,32 @@ impl ConfigManager {
             ));
         }
 
+        // Lock and write through the authorized path, even for an equivalent
+        // caller-supplied alias. Keep the requested path in the response.
+        let lock = ConfigWriteLock::acquire(allowed_path.as_path())
+            .await
+            .map_err(|err| ConfigManagerError::io("failed to lock user config", err))?;
+        Ok((provided_path, lock))
+    }
+
+    async fn apply_edits(
+        &self,
+        file_path: Option<String>,
+        expected_version: Option<String>,
+        edits: Vec<(String, JsonValue, MergeStrategy)>,
+    ) -> Result<ConfigWriteResponse, ConfigManagerError> {
+        let (provided_path, lock) = self.lock_user_config(file_path).await?;
         let layers = self
             .load_thread_agnostic_config()
             .await
             .map_err(|err| ConfigManagerError::io("failed to load configuration", err))?;
-        let user_layer = match layers.get_active_user_layer() {
-            Some(layer) => Cow::Borrowed(layer),
-            None => Cow::Owned(create_empty_user_layer(&allowed_path).await?),
-        };
+        // The loader supplies an empty user layer even for a missing file.
+        let user_layer = layers.get_active_user_layer().ok_or_else(|| {
+            ConfigManagerError::write(
+                ConfigWriteErrorCode::UserLayerNotFound,
+                "user layer not found",
+            )
+        })?;
 
         if let Some(expected) = expected_version.as_deref()
             && expected != user_layer.version
@@ -328,7 +341,7 @@ impl ConfigManager {
             ));
         }
 
-        self.persist_user_edits(&layers, &user_layer, provided_path, edits)
+        self.persist_user_edits(&layers, user_layer, provided_path, lock, edits)
             .await
     }
 
@@ -337,6 +350,7 @@ impl ConfigManager {
         layers: &ConfigLayerStack,
         user_layer: &ConfigLayerEntry,
         provided_path: AbsolutePathBuf,
+        lock: ConfigWriteLock,
         edits: Vec<(String, JsonValue, MergeStrategy)>,
     ) -> Result<ConfigWriteResponse, ConfigManagerError> {
         let mut user_config = user_layer.config.clone();
@@ -500,9 +514,7 @@ impl ConfigManager {
         })?;
 
         if !config_edits.is_empty() {
-            ConfigEditsBuilder::for_config_path(provided_path.as_path())
-                .with_edits(config_edits)
-                .apply()
+            apply_locked(lock, config_edits)
                 .await
                 .map_err(|err| ConfigManagerError::anyhow("failed to persist config.toml", err))?;
         }
@@ -536,51 +548,6 @@ impl ConfigManager {
     async fn load_thread_agnostic_config(&self) -> std::io::Result<ConfigLayerStack> {
         self.load_config_layers(/*cwd*/ None).await
     }
-}
-
-async fn create_empty_user_layer(
-    config_toml: &AbsolutePathBuf,
-) -> Result<ConfigLayerEntry, ConfigManagerError> {
-    let SymlinkWritePaths {
-        read_path,
-        write_path,
-    } = resolve_symlink_write_paths(config_toml.as_path())
-        .map_err(|err| ConfigManagerError::io("failed to resolve user config path", err))?;
-    let toml_value = match read_path {
-        Some(path) => match tokio::fs::read_to_string(&path).await {
-            Ok(contents) => toml::from_str(&contents).map_err(|e| {
-                ConfigManagerError::toml("failed to parse existing user config.toml", e)
-            })?,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                write_empty_user_config(write_path.clone()).await?;
-                TomlValue::Table(toml::map::Map::new())
-            }
-            Err(err) => {
-                return Err(ConfigManagerError::io(
-                    "failed to read user config.toml",
-                    err,
-                ));
-            }
-        },
-        None => {
-            write_empty_user_config(write_path).await?;
-            TomlValue::Table(toml::map::Map::new())
-        }
-    };
-    Ok(ConfigLayerEntry::new(
-        ConfigLayerSource::User {
-            file: config_toml.clone(),
-            profile: None,
-        },
-        toml_value,
-    ))
-}
-
-async fn write_empty_user_config(write_path: PathBuf) -> Result<(), ConfigManagerError> {
-    task::spawn_blocking(move || write_atomically(&write_path, ""))
-        .await
-        .map_err(|err| ConfigManagerError::anyhow("config persistence task panicked", err.into()))?
-        .map_err(|err| ConfigManagerError::io("failed to create empty user config.toml", err))
 }
 
 fn parse_value(value: JsonValue) -> Result<Option<TomlValue>, ConfigManagerError> {
