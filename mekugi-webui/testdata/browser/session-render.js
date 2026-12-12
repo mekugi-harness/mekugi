@@ -98,6 +98,26 @@ async (page) => {
           text_elements: [],
         }],
       },
+      {
+        id: "context",
+        type: "functionCallOutput",
+        namespace: "context",
+        name: "attachments",
+        output: [
+          { type: "input_text", text: "skip café\nReady to ship." },
+          {
+            type: "input_image",
+            image_url: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            detail: "low",
+          },
+          { type: "input_image", file_id: "expired" },
+        ],
+        sourceReceipts: [
+          { reference: "@delivery.txt", content: { type: "output", part: 0, start: 5, end: 25 } },
+          { reference: "Image 2", content: { type: "image", part: 1 } },
+          { reference: "Image 3", content: { type: "image", part: 2 } },
+        ],
+      },
       // Successive writes to one file share a transcript row.
       ...[
         ["src/fs_call.rs", "@@ -1 +1,2 @@\n-old\n+new\n+more"],
@@ -202,6 +222,7 @@ async (page) => {
   const cases = [];
   let metricsBaseline;
   let featuresBaseline;
+  let attachmentBaseline;
   for (const [device, width, height] of [
     ["Desktop", 1280, 900],
     ["Tablet", 820, 900],
@@ -310,12 +331,28 @@ async (page) => {
       );
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "hidden" });
+
+      const attached = page.locator("[data-entry]").filter({ hasText: "@delivery.txt" });
+      await attached.getByRole("button", { name: "Details" }).click();
+      const details = page.locator("#activity-details");
+      await details.getByRole("img", { name: "Image 2" }).evaluate((img) => img.decode());
+      const sources = await details.getByRole("list").evaluate((list) => {
+        const box = list.getBoundingClientRect();
+        if (box.left < 0 || box.right > innerWidth || list.scrollWidth > list.clientWidth)
+          throw new Error("Attachments overflow the Details panel");
+        return list.innerText;
+      });
+      attachmentBaseline ??= sources;
+      if (sources !== attachmentBaseline) throw new Error(`${label}: attachment content changed`);
+      await details.getByRole("button", { name: "Close details" }).click();
+      await details.waitFor({ state: "hidden" });
     }
   }
   return [
     `Session metrics\n${metricsBaseline}`,
     `Features table\n${featuresBaseline}`,
     `Edit rows\n${edits}`,
+    `Attachment Details\n${attachmentBaseline}`,
     cases.join("\n"),
   ].join("\n\n");
 }

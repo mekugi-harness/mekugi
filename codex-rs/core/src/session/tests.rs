@@ -3045,6 +3045,10 @@ async fn assert_reset_publishes_and_retains_source_receipt(partial_changes: bool
         },
         success: true,
         diagnostic: None,
+        content: Some(codex_protocol::source_frame::SourceContent::Preview {
+            text: "SELECTED_FILE_BODY".into(),
+            bytes: "SELECTED_FILE_BODY".len(),
+        }),
     }];
     if let Some(id) = recorded_id {
         expected.push(SourceAcquisitionResult {
@@ -3054,6 +3058,7 @@ async fn assert_reset_publishes_and_retains_source_receipt(partial_changes: bool
             },
             success: false,
             diagnostic: Some("unknown change ID `amber9999`".into()),
+            content: None,
         });
     }
     assert_eq!(receipt.sources, expected);

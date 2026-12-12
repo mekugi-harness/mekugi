@@ -2,6 +2,7 @@ package launch
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,27 +125,11 @@ func (p *imagePreviews) request(ctx context.Context, scope terminalsession.Sourc
 		go func() {
 			defer cancelRead()
 			result := imagePreviewResult{scope: scope, source: path, generation: generation}
-			target := path.Path
-			if !filepath.IsAbs(target) {
-				target = filepath.Join(scope.Workspace, target)
-			}
-			// Live file links and composer attachments follow symlinks; the retained-file
-			// opener still validates the resolved descriptor and rejects special files.
-			if (path.Dialog != 0 || path.Composer) && filepath.IsAbs(target) && readContext.Err() == nil {
-				target, _ = filepath.EvalSymlinks(target)
-			}
-			if !strings.Contains(path.Path, "://") && !strings.HasPrefix(path.Path, "data:") && filepath.IsAbs(target) && readContext.Err() == nil {
-				if file, err := persistence.OpenRetained(target, terminalui.ImageInputLimit); err == nil {
-					stop := context.AfterFunc(readContext, func() { _ = file.Close() })
-					result.preview = terminalui.DecodePreview(file)
-					file.Close()
-					stop()
-					if result.preview != nil && protocol == terminalui.KittyFileImages {
-						if err := result.preview.PrepareFile(); err != nil {
-							result.preview.Close()
-							result.preview = nil
-						}
-					}
+			result.preview = readImagePreview(readContext, scope.Workspace, path)
+			if result.preview != nil && protocol == terminalui.KittyFileImages {
+				if err := result.preview.PrepareFile(); err != nil {
+					result.preview.Close()
+					result.preview = nil
 				}
 			}
 			if readContext.Err() != nil {
@@ -159,6 +144,41 @@ func (p *imagePreviews) request(ctx context.Context, scope terminalsession.Sourc
 		}()
 		return
 	}
+}
+
+func readImagePreview(ctx context.Context, workspace string, source terminalui.ImageSource) *terminalui.ImagePreview {
+	if ctx.Err() != nil {
+		return nil
+	}
+	if source.Inline != nil {
+		return terminalui.DecodePreview(base64.NewDecoder(base64.StdEncoding, strings.NewReader(*source.Inline)))
+	}
+	target := source.Path
+	if strings.Contains(target, "://") || strings.HasPrefix(target, "data:") {
+		return nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(workspace, target)
+	}
+	if !filepath.IsAbs(target) {
+		return nil
+	}
+	// Live file links and composer attachments follow symlinks. OpenRetained
+	// validates the resolved descriptor and rejects special files.
+	if source.Dialog != 0 || source.Composer {
+		target, _ = filepath.EvalSymlinks(target)
+	}
+	if target == "" || ctx.Err() != nil {
+		return nil
+	}
+	file, err := persistence.OpenRetained(target, terminalui.ImageInputLimit)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	stop := context.AfterFunc(ctx, func() { _ = file.Close() })
+	defer stop()
+	return terminalui.DecodePreview(file)
 }
 
 func (p *imagePreviews) finish(result imagePreviewResult) {

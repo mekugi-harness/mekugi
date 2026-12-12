@@ -37,3 +37,13 @@ exports[`native collaboration and reset outcomes render in the transcript 1`] = 
   "◉Context reset failed The selection could not be reloaded.",
 ]
 `;
+
+exports[`attachment Details resolve only the selected item's retained content 1`] = `
+[
+  "attachments @note café@note tailpixel.gif image/gif · low expired Attachment content unavailable. path Attachment content unavailable. remote Attachment content unavailable. split Attachment content unavailable. empty Empty attachment (0 bytes). missing File not found.",
+  "attachments $skill savedlegacy Attachment content unavailable.",
+  "attachments Attachment content unavailable.",
+  "agent See log. Attachments @log Preview · 7 of 42 bytes earlier",
+  "compaction Context reset No summary was generated. Reloaded sources @log Preview · 7 of 42 bytes earlier",
+]
+`;

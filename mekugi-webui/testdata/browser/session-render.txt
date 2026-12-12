@@ -138,6 +138,18 @@ Edit rows
 Edit /workspace/releases/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/delivery-checks/src/fs_call.rs +3 −2 ×2 Source 7 lines
 Edit /workspace/releases/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/customer-notification-rollout/delivery-checks/src/mod.rs +1 −1 Source 3 lines
 
+Attachment Details
+@delivery.txt
+café
+Ready to ship.
+Image 2
+
+image/gif · low
+
+Image 3
+
+Attachment content unavailable.
+
 Desktop, light, 1280×900
   Sidebar: docked
   Transcript: 760px, 3 prose lines; code scrolls locally

@@ -154,6 +154,7 @@ async fn read_sources(
     let mut omitted_change = false;
     let mut output = String::new();
     let mut bodies = Vec::new();
+    let mut previews = framing::SourcePreviews::default();
     // Breadth-first acquisition encounters the shortest reference depth first, so cycles and
     // repeated references need neither rereads nor a second expansion pass.
     while let Some((reference, base, depth)) = pending.pop_front() {
@@ -199,6 +200,7 @@ async fn read_sources(
                     target,
                     success: result.is_ok(),
                     diagnostic: result.err().map(str::to_string),
+                    content: result.ok().and_then(|body| previews.preview(body)),
                 });
             }
             Ok(())

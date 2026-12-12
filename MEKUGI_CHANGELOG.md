@@ -333,6 +333,10 @@ git diff rust-v0.173.0 HEAD
   thread's cumulative usage.
   Context source outputs and delivered agent mail expose source receipts
   separately from model-visible content, including on saved thread reads.
+  Receipts for attachments and preload identify UTF-8 byte ranges or image
+  parts in the same output. Delivered mail and reload results include text
+  previews up to 8 KiB per source and 64 KiB per item. Older records can
+  omit content. No filesystem access is granted by a receipt.
   Received cross-tree messages appear live and on resume, attributed to the
   sending thread even when both agents are named `/root`.
   Per-thread skills used are available on saved reads and via

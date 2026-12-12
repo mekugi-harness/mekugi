@@ -307,13 +307,14 @@ export function itemToEntry(
         item.namespace === "context" &&
         (item.name === "attachments" || item.name === "preload")
       ) {
-        if (!item.sourceReceipts?.length) return;
         return {
           ...base,
           kind: "attachments",
-          values: item.sourceReceipts.map(({ reference, diagnostic }) =>
-            sourceValue(reference, diagnostic),
-          ),
+          values: item.sourceReceipts?.length
+            ? item.sourceReceipts.map(({ reference, diagnostic }) =>
+                sourceValue(reference, diagnostic),
+              )
+            : [{ kind: "op", verb: "Attachment unavailable", failed: true }],
         };
       }
       // Other function outputs are model context, except the canonical exec diagnostic.
@@ -1401,7 +1402,13 @@ export class Stream {
     // Subscribe to the row's updates without storing the full output in the row.
     if (!target || !entries.get(target.seq)) return;
     const item = target.items[target.index];
-    return item.type === "commandExecution" || item.type === "fileChange" ? item : undefined;
+    return item.type === "commandExecution" ||
+      item.type === "fileChange" ||
+      item.type === "agentMail" ||
+      item.type === "contextCompaction" ||
+      (item.type === "functionCallOutput" && item.namespace === "context")
+      ? item
+      : undefined;
   }
 
   connect(

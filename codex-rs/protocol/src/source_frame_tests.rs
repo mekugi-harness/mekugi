@@ -13,6 +13,48 @@ fn frame(reference: &str, body: &str) -> String {
 }
 
 #[test]
+fn receipts_address_only_validated_bodies_in_their_original_output() {
+    let first = frame("@same", "écho");
+    let second = frame("@same", "second");
+    let text = format!("preamble α{first}\n{second}\n{OPEN}bad{second}");
+    let sources = output_receipts(&FunctionCallOutputBody::Text(text.clone()));
+    assert_eq!(sources.len(), 2);
+    for (receipt, expected) in sources.iter().zip(["écho", "second"]) {
+        let Some(SourceContent::Output {
+            part: None,
+            start,
+            end,
+        }) = receipt.content
+        else {
+            panic!("expected an item-scoped text range");
+        };
+        assert_eq!(&text[start..end], expected);
+    }
+}
+
+#[test]
+fn previews_bound_a_delivery_and_preserve_utf8() {
+    let mut previews = SourcePreviews::default();
+    let body = "界".repeat(4096);
+    let Some(SourceContent::Preview { text, bytes }) = previews.preview(&body) else {
+        panic!("expected preview");
+    };
+    assert_eq!(bytes, body.len());
+    assert_eq!(text, "界".repeat(8192 / 3));
+    for _ in 0..7 {
+        assert!(previews.preview(&"x".repeat(8192)).is_some());
+    }
+    assert!(previews.preview("界").is_none());
+    assert_eq!(
+        previews.preview(""),
+        Some(SourceContent::Preview {
+            text: String::new(),
+            bytes: 0
+        })
+    );
+}
+
+#[test]
 fn output_deduplication_projects_structured_bodies_once_and_updates_bounds() {
     let nested = frame("$nested", "nested body");
     let text = format!("before\n{}\nafter", frame("@a.rs#L10-L12", &nested));

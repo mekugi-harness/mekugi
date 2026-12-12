@@ -100,7 +100,8 @@ func Identify(values []Value, source uint64) {
 			values[i].Operation = i + 1
 		}
 		for j := range values[i].Members {
-			if values[i].Members[j].Operation == values[i].Operation {
+			// Attach is a heading, never a replacement for the first source.
+			if values[i].Kind != "attachments" && values[i].Members[j].Operation == values[i].Operation {
 				original := values[i]
 				original.Members = nil
 				values[i].Members[j] = original

@@ -1589,3 +1589,89 @@ test("command step details restore Go-era read lines, search styling, and fallba
   assert.equal(resolveCommandPath("/abs/x.go", "/workspace/pkg", "/workspace"), "/abs/x.go");
   assert.equal(resolveCommandPath("a.go", "/workspace/pkg ", "/workspace"), "/workspace/pkg /a.go");
 });
+
+test("attachment Details resolve only the selected item's retained content", async () => {
+  const { default: DetailsPanel } = await load("$lib/DetailsPanel.svelte");
+  const machine = { id: "fixture" };
+  const old = streams.current;
+  const image = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+  const item = {
+    type: "functionCallOutput",
+    id: "context-1",
+    namespace: "context",
+    name: "attachments",
+    output: [
+      { type: "input_text", text: "skip café-tail" },
+      { type: "input_image", image_url: image, detail: "low" },
+      { type: "input_image", file_id: "expired-file-id" },
+      { type: "input_image", image_url: "/outside/not-a-source" },
+      { type: "input_image", image_url: "https://invalid.example/private" },
+    ],
+    sourceReceipts: [
+      { reference: "@note", content: { type: "output", part: 0, start: 5, end: 10 } },
+      { reference: "@note", content: { type: "output", part: 0, start: 11, end: 15 } },
+      { reference: "pixel.gif", content: { type: "image", part: 1 } },
+      { reference: "expired", content: { type: "image", part: 2 } },
+      { reference: "path", content: { type: "image", part: 3 } },
+      { reference: "remote", content: { type: "image", part: 4 } },
+      { reference: "split", content: { type: "output", part: 0, start: 9, end: 10 } },
+      { reference: "empty", content: { type: "output", part: 0, start: 0, end: 0 } },
+      { reference: "missing", diagnostic: "File not found." },
+    ],
+  };
+  const inspect = (selected, thread = "main") => {
+    const entry = itemToEntry(selected, 1, 1, "turn");
+    streams.current = {
+      threadId: "main",
+      machine,
+      activityDetailsItem(turnId, id) {
+        assert.equal(turnId, "turn");
+        assert.equal(id, selected.id);
+        return selected;
+      },
+    };
+    return render(DetailsPanel, { props: { entry, machine, thread, onclose() {} } }).body;
+  };
+  try {
+    const html = inspect(item);
+    assert.ok(html.includes(image));
+    assert.doesNotMatch(
+      html,
+      /expired-file-id|outside|invalid\.example|skip|image_url|sourceReceipts/,
+    );
+    assert.doesNotMatch(inspect(item, "another-thread"), /pixel.gif|café|base64/);
+    assert.doesNotMatch(JSON.stringify(itemToEntry(item, 1, 1, "turn")), /café|base64/);
+    const preview = { reference: "@log", content: { type: "preview", text: "earlier", bytes: 42 } };
+    expect(
+      [
+        html,
+        inspect({
+          ...item,
+          output: "α saved",
+          sourceReceipts: [
+            { reference: "$skill", content: { type: "output", part: null, start: 3, end: 8 } },
+            { reference: "legacy" },
+          ],
+        }),
+        inspect({ ...item, sourceReceipts: undefined }),
+        inspect({
+          type: "agentMail",
+          id: "mail",
+          sender: "/root/worker",
+          recipient: "/root",
+          kind: "message",
+          text: "See log.",
+          sourceReceipts: [preview],
+        }),
+        inspect({
+          type: "contextCompaction",
+          id: "reset",
+          summaryFree: true,
+          sourceAcquisition: { purpose: "reload", sources: [{ ...preview, success: true }] },
+        }),
+      ].map((body) => text(body).replace(/\s+/g, " ").trim()),
+    ).toMatchSnapshot();
+  } finally {
+    streams.current = old;
+  }
+});

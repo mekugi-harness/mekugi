@@ -76,6 +76,7 @@ type directItemRecord struct {
 	itemType             string
 	seq                  uint64
 	entry                activity.Entry
+	sourceDetails        map[string]directSourceDetail
 	output               string
 	processID            string
 	started              time.Time

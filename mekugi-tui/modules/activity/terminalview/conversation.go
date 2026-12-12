@@ -608,6 +608,13 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 			if v.Visible(v.entries[k]) {
 				for _, block := range v.blocks(k) {
 					block.Source = v.entries[k].Seq
+					// Each row in a reset's Attach group opens its own source.
+					if block.Kind == "attachments" {
+						for i := range block.Members {
+							summaries = append(summaries, block.attachmentMember(i))
+						}
+						continue
+					}
 					summaries = append(summaries, block)
 				}
 			}
@@ -623,8 +630,11 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 			snippet := Snippet{Run: entry.Seq, Block: index}
 			toggle := v.ClickTarget(&block, snippet, width)
 			for _, row := range v.paintBlock(len(out.lines), 0, func() []string {
-				if block.Kind == "attachments" {
+				if block.GroupHeader == "Attach" {
 					rows := p.Block(block, width-2)
+					if !block.GroupStart {
+						return liveActivityIndent(rows, terminalui.Dim+"│ "+terminalui.Undim)
+					}
 					return Tree([][]string{rows, nil})
 				}
 				return p.Block(v.outputContext(block), width)
@@ -742,6 +752,9 @@ func (v *View) conversationItem(first, last, width int, thread ConversationThrea
 		out.hang(gutter, gutter, p.Markdown(entry.Text, width-2, false))
 	default:
 		v.agentItem(&out, entry, blocks, first, width, thread)
+		if len(blocks) > 1 && blocks[1].AttachmentID != "" {
+			laid = blocks
+		}
 		if len(blocks) > 0 && (blocks[0].DetailCode != "" || entry.Kind == "error" && ErrorHasDetails(blocks[0])) {
 			laid = blocks
 			for row := range out.snippets {
@@ -952,7 +965,13 @@ func (v *View) agentItem(out *conversationLines, entry activitypresentation.Entr
 		if i == len(receipts)-1 {
 			lead = receiptTail
 		}
+		start := len(out.lines)
 		out.hang(lead, gutter, p.Block(receipt, body))
+		if receipt.AttachmentID != "" {
+			for row := start; row < len(out.lines); row++ {
+				out.snippets[row] = Snippet{Run: entry.Seq, Block: i + 1}
+			}
+		}
 	}
 }
 

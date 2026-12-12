@@ -298,23 +298,27 @@ func compactCodePreview(code string) (first string, more int) {
 	return "", 0
 }
 
+func (block Block) attachmentMember(index int) Block {
+	child := Block{Value: block.Members[index]}
+	child.Collapsed = !block.Expanded
+	child.Expanded = block.Expanded
+	child.Compact = block.Compact
+	child.VerbColumn = block.VerbColumn
+	child.GroupHeader = "Attach"
+	child.GroupStart = index == 0
+	if child.Verb == "Attach failed" {
+		child.Exited, child.ExitCode = true, 1
+	}
+	return child
+}
+
 // Block renders one parsed block within width columns.
 func (p *Painter) Block(block Block, width int) []string {
 	width = max(8, width)
 	if block.Kind == "attachments" {
 		var rows []string
-		for i, member := range block.Members {
-			child := Block{Value: member}
-			child.Collapsed = !block.Expanded
-			child.Expanded = block.Expanded
-			child.Compact = block.Compact
-			child.VerbColumn = block.VerbColumn
-			child.GroupHeader = "Attach"
-			child.GroupStart = i == 0
-			if member.Verb == "Attach failed" {
-				child.Exited, child.ExitCode = true, 1
-			}
-			rows = append(rows, p.Block(child, width)...)
+		for i := range block.Members {
+			rows = append(rows, p.Block(block.attachmentMember(i), width)...)
 		}
 		return rows
 	}

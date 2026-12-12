@@ -1309,9 +1309,6 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		}
 	case "functionCallOutput":
 		if decodeJSONString(fields["namespace"]) == "context" && slices.Contains([]string{"attachments", "preload"}, decodeJSONString(fields["name"])) {
-			if len(fields["sourceReceipts"]) == 0 {
-				return itemType
-			}
 			kind = "attachments"
 		}
 		if decodeJSONString(fields["namespace"]) == "functions" &&
@@ -1339,8 +1336,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 	}
 
 	if kind == "attachments" {
-		rec.entry.Values = directSourceValues(fields["sourceReceipts"])
-		activity.Identify(rec.entry.Values, rec.seq)
+		rec.entry.Values = rec.projectSources(fields)
 		rec.entry.Revision++
 		return itemType
 	}
@@ -1429,7 +1425,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			ReplySummary: textsanitize.MarkdownSource(decodeJSONString(fields["summary"])),
 			ReplyDetails: textsanitize.MarkdownSource(decodeJSONString(fields["details"])),
 		}}
-		rec.entry.Values = append(rec.entry.Values, directSourceValues(fields["sourceReceipts"])...)
+		rec.entry.Values = append(rec.entry.Values, rec.projectSources(fields)...)
 		activity.Identify(rec.entry.Values, rec.entry.Seq)
 	case "reasoning":
 		var summary []string

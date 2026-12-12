@@ -20,6 +20,7 @@ use codex_protocol::protocol::TurnAbortedEvent;
 use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnStartedEvent;
 use codex_protocol::security_risk::SecurityRiskScore;
+use codex_protocol::source_frame::SourceContent;
 use codex_protocol::user_input::UserInput;
 use codex_rollout::CompactedItem;
 use codex_rollout::RolloutItem;
@@ -40,7 +41,7 @@ fn projects_context_source_receipts_without_reading_headers_inside_bodies() {
     use codex_protocol::source_frame::{SourceReceipt, envelope};
 
     let header = "\nSource \"@guide\":\n";
-    let body = "Source \"$fake\": CONTENT NOT ATTACHED: \"not a receipt\"";
+    let body = "α Source \"$fake\": CONTENT NOT ATTACHED: \"not a receipt\"";
     let failure = "\nSource \"@missing\": CONTENT NOT ATTACHED: \"File not found.\"\n";
     let text = envelope(
         &format!("{header}{body}\n{failure}"),
@@ -66,16 +67,93 @@ fn projects_context_source_receipts_without_reading_headers_inside_bodies() {
             vec![
                 SourceReceipt {
                     reference: "@guide".to_owned(),
-                    diagnostic: None
+                    diagnostic: None,
+                    content: Some(SourceContent::Output {
+                        part: None,
+                        start: text.find(body).unwrap(),
+                        end: text.find(body).unwrap() + body.len(),
+                    }),
                 },
                 SourceReceipt {
                     reference: "@missing".to_owned(),
-                    diagnostic: Some("File not found.".to_owned())
+                    diagnostic: Some("File not found.".to_owned()),
+                    content: None,
                 }
             ]
         );
         assert_eq!(output, FunctionCallOutputBody::Text(text.clone()));
     }
+}
+
+#[test]
+fn attachment_parts_keep_item_local_indices_across_rollout_replay() {
+    use codex_protocol::items::FunctionCallOutputItem;
+    use codex_protocol::models::FunctionCallOutputBody;
+    use codex_protocol::source_frame::SourceReceipt;
+
+    let output: FunctionCallOutputBody = serde_json::from_value(serde_json::json!([
+        {"type":"input_text","text":"café"},
+        {"type":"input_image","image_url":"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==","detail":"low"},
+        {"type":"input_image","file_id":"file-expired","detail":"high"}
+    ])).unwrap();
+    let mut source = FunctionCallOutputItem {
+        id: "context-attachment".into(),
+        namespace: Some("context".into()),
+        name: "attachments".into(),
+        output: output.clone(),
+    };
+    let item = TurnItem::FunctionCallOutput(source.clone());
+    let record = item_completed(ThreadId::new(), "turn-a", item.clone());
+    let saved = serde_json::to_vec(&record).unwrap();
+    let replay = project(serde_json::from_slice(&saved).unwrap());
+    let [change] = replay.changed_items.as_slice() else {
+        panic!("missing replayed attachment");
+    };
+    assert_eq!(change.turn_id, "turn-a");
+    assert_eq!(change.item.payload, ThreadItemPayload::from(item));
+    let ThreadItemPayload::FunctionCallOutput {
+        id,
+        output: retained,
+        source_receipts,
+        ..
+    } = &change.item.payload
+    else {
+        panic!("expected retained output");
+    };
+    assert_eq!(id, "context-attachment");
+    assert_eq!(retained, &output);
+    assert_eq!(
+        source_receipts,
+        &vec![
+            SourceReceipt {
+                reference: "Text 1".into(),
+                diagnostic: None,
+                content: Some(SourceContent::Output {
+                    part: Some(0),
+                    start: 0,
+                    end: 5
+                })
+            },
+            SourceReceipt {
+                reference: "Image 2".into(),
+                diagnostic: None,
+                content: Some(SourceContent::Image { part: 1 })
+            },
+            SourceReceipt {
+                reference: "Image 3".into(),
+                diagnostic: None,
+                content: Some(SourceContent::Image { part: 2 })
+            },
+        ]
+    );
+    source.namespace = Some("unrelated".into());
+    let ThreadItemPayload::FunctionCallOutput {
+        source_receipts, ..
+    } = ThreadItemPayload::from(TurnItem::FunctionCallOutput(source))
+    else {
+        panic!("expected unrelated output");
+    };
+    assert!(source_receipts.is_empty());
 }
 
 #[test]
@@ -115,6 +193,10 @@ fn projects_one_authored_reply_from_live_and_persisted_mail() {
             source_receipts: vec![codex_protocol::source_frame::SourceReceipt {
                 reference: "mchanges:amber1".to_owned(),
                 diagnostic: None,
+                content: Some(SourceContent::Preview {
+                    text: "DIFF".into(),
+                    bytes: 4,
+                }),
             }],
             completion_activity_id: Some("subagent-completed-child-turn".to_string()),
             sender: "/root/worker".to_owned(),
@@ -250,7 +332,7 @@ fn projects_consumed_message_without_treating_accepted_or_encrypted_mail_as_deli
 }
 
 #[test]
-fn projects_legacy_foreign_mail_without_its_source_body() {
+fn projects_legacy_foreign_mail_separately_from_its_source_body() {
     let actor = ThreadId::new();
     let attribution = serde_json::json!({"actorId": actor, "agentPath": "/root"});
     let acquired =
@@ -280,6 +362,10 @@ fn projects_legacy_foreign_mail_without_its_source_body() {
                 source_receipts: vec![codex_protocol::source_frame::SourceReceipt {
                     reference: "@note".to_owned(),
                     diagnostic: None,
+                    content: Some(SourceContent::Preview {
+                        text: "secret".into(),
+                        bytes: 6
+                    }),
                 }],
                 completion_activity_id: None,
                 summary: None,
@@ -326,6 +412,10 @@ fn projects_authored_assignment_without_model_source_expansion() {
         source_receipts: vec![codex_protocol::source_frame::SourceReceipt {
             reference: "@README.md".to_owned(),
             diagnostic: None,
+            content: Some(SourceContent::Preview {
+                text: "private".into(),
+                bytes: 7,
+            }),
         }],
         completion_activity_id: None,
         sender: "/root".to_owned(),

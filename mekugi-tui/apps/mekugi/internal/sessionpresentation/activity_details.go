@@ -34,7 +34,8 @@ type DetailOutputRequest struct {
 
 type DetailOutput struct {
 	DetailOutputRequest
-	View feed.OutputView
+	InlineImage string `json:"-"` // Event-owned base64 raster data, never a path.
+	View        feed.OutputView
 }
 
 type RunOutputRange struct {

@@ -3518,3 +3518,42 @@ test("identical thread ids on different machines keep separate drafts and attach
   assert.equal(control.editor(alpha, "other").text, "");
   assert.equal(control.editor(alpha, "shared"), draft);
 });
+
+test("live and resumed attachment inspection stays scoped to thread and turn", async () => {
+  const item = {
+    type: "functionCallOutput",
+    id: "source",
+    name: "attachments",
+    namespace: "context",
+    output: "saved",
+    sourceReceipts: [
+      { reference: "@same", content: { type: "output", part: null, start: 0, end: 5 } },
+    ],
+  };
+  const machine = fakeMachine({
+    "thread/resume": () =>
+      resumedThread("a", {
+        data: [{ id: "past", status: "completed", items: [item] }],
+        nextCursor: null,
+      }),
+    "thread/subtree/list": () => ({ data: [] }),
+  });
+  const stream = new Stream();
+  stream.connect("a", machine);
+  await new Promise(setImmediate);
+  assert.deepEqual(stream.activityDetailsItem("past", "source"), item);
+  for (const [threadId, output] of [
+    ["a", "fresh"],
+    ["b", "other"],
+  ]) {
+    machine.emitNotification({
+      method: "item/completed",
+      params: { threadId, turnId: "now", item: { ...item, output } },
+    });
+  }
+  assert.equal(stream.activityDetailsItem("now", "source")?.output, "fresh");
+  assert.equal(stream.activityDetailsItem("past", "source")?.output, "saved");
+  assert.equal(stream.activityDetailsItem("missing", "source"), undefined);
+  assert.equal(stream.activityDetailsItem("past", "expired"), undefined);
+  stream.close();
+});

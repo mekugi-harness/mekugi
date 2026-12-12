@@ -409,7 +409,7 @@ func (f *Frame) Render(ctx context.Context, in FrameInput) (out RenderedFrame, e
 	out.PromptVisible = shell.PromptVisible(in.Main.PromptRect, in.Dialog != nil, selected)
 	if in.Dialog != nil && in.Selection == nil {
 		out.Images = in.Dialog.Images()
-		if source := in.Dialog.ImageSource(); source.Path != "" && out.Images.Protocol != terminalui.NoImages && in.Dialog.Selection == nil {
+		if source := in.Dialog.ImageSource(); source != (terminalui.ImageSource{}) && out.Images.Protocol != terminalui.NoImages && in.Dialog.Selection == nil {
 			out.ImageDemands = []terminalui.ImageSource{source}
 		}
 	} else if in.Dialog == nil && in.Selection == nil && view.Panel == nil && view.Resume == nil {

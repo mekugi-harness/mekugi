@@ -2,6 +2,9 @@
 
 use std::ops::Range;
 
+use crate::models::FunctionCallOutputBody;
+use crate::models::FunctionCallOutputContentItem;
+
 const OPEN: &str = "<mekugi-source-v1 bytes=\"";
 const CLOSE: &str = "\n</mekugi-source-v1>";
 
@@ -84,7 +87,62 @@ pub fn contains_envelope(text: &str) -> bool {
         .is_some_and(|start| parse(&text[start..]).is_some())
 }
 
-/// The transcript exposes source names and outcomes, never the framed bodies.
+/// A source belongs to this item only. Output ranges are UTF-8 bytes in the
+/// original string (null part) or the indexed input_text part. Image indices
+/// address input_image parts, never paths. Mail and reload omit the original
+/// output, so they carry a bounded excerpt and the full source byte count.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    ts_rs::TS,
+)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub enum SourceContent {
+    Output {
+        part: Option<usize>,
+        start: usize,
+        end: usize,
+    },
+    Image {
+        part: usize,
+    },
+    Preview {
+        text: String,
+        bytes: usize,
+    },
+}
+
+/// Bound the extra transcript bytes across all sources in one delivery.
+#[derive(Default)]
+pub struct SourcePreviews {
+    used: usize,
+}
+
+impl SourcePreviews {
+    pub fn preview(&mut self, body: &str) -> Option<SourceContent> {
+        let limit = (64 * 1024 - self.used).min(8 * 1024);
+        let end = body.floor_char_boundary(limit);
+        if end == 0 && !body.is_empty() {
+            return None;
+        }
+        self.used += end;
+        Some(SourceContent::Preview {
+            text: body[..end].to_owned(),
+            bytes: body.len(),
+        })
+    }
+
+    pub fn receipts(&mut self, text: &str) -> Vec<SourceReceipt> {
+        receipts(text, |range| self.preview(&text[range]))
+    }
+}
+
 #[derive(
     Debug,
     Clone,
@@ -99,27 +157,78 @@ pub fn contains_envelope(text: &str) -> bool {
 pub struct SourceReceipt {
     pub reference: String,
     pub diagnostic: Option<String>,
+    #[serde(default)]
+    pub content: Option<SourceContent>,
+}
+
+/// Keep large outputs in place, including the original media metadata.
+pub fn output_receipts(output: &FunctionCallOutputBody) -> Vec<SourceReceipt> {
+    let text_receipts = |text: &str, part| {
+        receipts(text, |Range { start, end }| {
+            Some(SourceContent::Output { part, start, end })
+        })
+    };
+    match output {
+        FunctionCallOutputBody::Text(text) => text_receipts(text, None),
+        FunctionCallOutputBody::ContentItems(parts) => {
+            let mut sources = Vec::new();
+            for (part, item) in parts.iter().enumerate() {
+                let (kind, content) = match item {
+                    FunctionCallOutputContentItem::InputText { text } if text.contains(OPEN) => {
+                        sources.extend(text_receipts(text, Some(part)));
+                        continue;
+                    }
+                    FunctionCallOutputContentItem::InputText { text } => (
+                        "Text",
+                        SourceContent::Output {
+                            part: Some(part),
+                            start: 0,
+                            end: text.len(),
+                        },
+                    ),
+                    FunctionCallOutputContentItem::InputImage { .. } => {
+                        ("Image", SourceContent::Image { part })
+                    }
+                    FunctionCallOutputContentItem::EncryptedContent { .. }
+                    | FunctionCallOutputContentItem::InputAudio { .. } => continue,
+                };
+                sources.push(SourceReceipt {
+                    reference: format!("{kind} {}", part + 1),
+                    diagnostic: None,
+                    content: Some(content),
+                });
+            }
+            sources
+        }
+    }
 }
 
 /// Read receipts from host-supplied source context only. Skip each body by
 /// its validated byte range: source files may themselves contain frames.
-pub fn receipts(mut text: &str) -> Vec<SourceReceipt> {
+fn receipts(
+    text: &str,
+    mut content: impl FnMut(Range<usize>) -> Option<SourceContent>,
+) -> Vec<SourceReceipt> {
     let mut receipts = Vec::new();
-    while let Some(start) = text.find(OPEN) {
+    let mut offset = 0;
+    while let Some(relative) = text[offset..].find(OPEN) {
+        let start = offset + relative;
         let Some((payload, bodies, end)) = parse(&text[start..]) else {
             break;
         };
+        let base = start + end - CLOSE.len() - payload.len();
         let mut cursor = 0;
         for body in bodies {
             failed_receipts(&payload[cursor..body.range.start], &mut receipts);
             receipts.push(SourceReceipt {
                 reference: body.reference,
                 diagnostic: None,
+                content: content(base + body.range.start..base + body.range.end),
             });
             cursor = body.range.end;
         }
         failed_receipts(&payload[cursor..], &mut receipts);
-        text = &text[start + end..];
+        offset = start + end;
     }
     receipts
 }
@@ -138,6 +247,7 @@ fn failed_receipts(headers: &str, receipts: &mut Vec<SourceReceipt>) {
             receipts.push(SourceReceipt {
                 reference: name,
                 diagnostic: Some(diagnostic),
+                content: None,
             });
         }
     }

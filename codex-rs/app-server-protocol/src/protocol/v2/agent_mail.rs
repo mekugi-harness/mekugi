@@ -132,10 +132,11 @@ impl ThreadItem {
             .and_then(|metadata| metadata.create_time.as_ref())
             .and_then(serde_json::Number::as_f64)
             .map(|seconds| (seconds * 1000.0) as i64);
-        let mut source_receipts = codex_protocol::source_frame::receipts(acquired);
+        let mut previews = codex_protocol::source_frame::SourcePreviews::default();
+        let mut source_receipts = previews.receipts(acquired);
         for attachment in attachments {
             if let AgentMessageInputContent::InputText { text } = attachment {
-                source_receipts.extend(codex_protocol::source_frame::receipts(text));
+                source_receipts.extend(previews.receipts(text));
             }
         }
         Some((

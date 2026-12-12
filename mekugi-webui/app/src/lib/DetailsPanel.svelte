@@ -15,6 +15,7 @@
   import Markdown from "./Markdown.svelte";
   import { itemApproval, type Entry, type ReviewFile, type ThreadItem } from "./protocol";
   import ReferenceSelection from "./ReferenceSelection.svelte";
+  import SourceDetails from "./SourceDetails.svelte";
   import { mcpToolEnvelope, streams } from "./stream.svelte";
   import { errorText } from "./transport";
   import Button from "./ui/Button.svelte";
@@ -59,8 +60,13 @@
     }
   });
   const hasActivityItem = $derived(activityItem !== undefined);
+  const attachmentDetails = $derived(
+    !link && (entry?.kind === "attachments" || !!entry?.sourceReceipts?.length),
+  );
   const retainedEdit = $derived(!link && entry?.retainedFileChange);
-  const item = $derived(activityItem ?? snapshot);
+  // A receipt can only refer to the entry in this stream. A stale selection
+  // must not fall through to a content read against a different thread.
+  const item = $derived(activityItem ?? (attachmentDetails ? undefined : snapshot));
   const approval = $derived.by(() => {
     if (!item || (item.type !== "commandExecution" && item.type !== "fileChange")) return;
     const stream = streams.current;
@@ -85,7 +91,8 @@
     }
     error = undefined;
     loading = false;
-    if ((!retainedEdit && hasActivityItem) || (!target && !ref?.itemId)) return;
+    if (attachmentDetails || (!retainedEdit && hasActivityItem) || (!target && !ref?.itemId))
+      return;
     if (!keepFile) loading = true;
     const signal = getAbortSignal();
     const request =
@@ -191,7 +198,9 @@
     />
   {/if}
   <div bind:this={content} class="min-h-0 flex-1 overflow-y-auto px-3 py-3 text-small">
-    {#if (!hasActivityItem || retainedEdit) && error}
+    {#if attachmentDetails && !item}
+      <p class="text-muted">Attachment content unavailable.</p>
+    {:else if (!hasActivityItem || retainedEdit) && error}
       <Alert>{error}</Alert>
     {:else if (!hasActivityItem || retainedEdit) && loading}
       <div class="grid gap-2" role="status" aria-busy="true" aria-label="Loading item details">
@@ -247,6 +256,12 @@
             {/if}
           </div>
         {/each}
+      {:else if item.type === "functionCallOutput" && item.namespace === "context" && (item.name === "attachments" || item.name === "preload")}
+        <SourceDetails sources={item.sourceReceipts ?? []} output={item.output} />
+      {:else if item.type === "agentMail" && item.sourceReceipts?.length}
+        <Markdown text={item.text} />
+        <h4 class="mt-3 mb-1 font-medium">Attachments</h4>
+        <SourceDetails sources={item.sourceReceipts} />
       {:else if item.type === "agentMessage"}
         <Markdown text={item.text} />
       {:else if item.type === "mcpToolCall"}
@@ -272,16 +287,7 @@
         {/if}
         {#if item.sourceAcquisition?.sources.length}
           <h4 class="mt-3 mb-1 font-medium">Reloaded sources</h4>
-          <ul class="grid gap-1">
-            {#each item.sourceAcquisition.sources as source}
-              <li>
-                <code class="wrap-anywhere">{source.reference}</code>
-                {#if !source.success}
-                  <span class="text-muted">{source.diagnostic ?? "Unavailable"}</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
+          <SourceDetails sources={item.sourceAcquisition.sources} />
         {/if}
       {:else if item.type === "userMessage"}
         {#each item.content as part}

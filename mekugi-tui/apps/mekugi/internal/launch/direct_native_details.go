@@ -159,7 +159,11 @@ func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessi
 		outputLive := false
 		if rec != nil {
 			outVer = rec.entry.Revision
-			if page.Output != 0 && rec.output != "" || len(page.Tail) > 0 {
+			if page.AttachmentID != "" {
+				page.Output = page.Operation
+				page.Tail = []string{"Loading attachment…"}
+				retained = true
+			} else if page.Output != 0 && rec.output != "" || len(page.Tail) > 0 {
 				retained = true
 			}
 			outputLive = rec.entry.Running && page.Approval != "Pending Approval"
@@ -230,11 +234,6 @@ func (c *directNativeConnection) openEntryDetails(ctx context.Context, req sessi
 }
 
 func (c *directNativeConnection) entryDetailValuesLocked(rec *directItemRecord, combinedRun bool) []activity.Value {
-	// Source receipts accompany these items in the transcript; their named
-	// outcomes have no independent detail page.
-	if (rec.itemType == "agentMail" || rec.itemType == "contextCompaction") && len(rec.entry.Values) > 1 {
-		return activity.CloneValues(rec.entry.Values[:1])
-	}
 	values := activity.CloneValues(rec.entry.Values)
 	if combinedRun && len(values) > 1 && values[len(values)-1].BatchExit {
 		values = values[len(values)-1:]
@@ -711,14 +710,24 @@ func (c *directNativeConnection) setDetailsOutputLocked(details *sessionapi.Nati
 
 func (c *directNativeConnection) buildDetailOutputLocked(id sessionpresentation.DetailID, pageID string, version uint64, rec *directItemRecord, page activity.DetailPage) *sessionpresentation.DetailOutput {
 	var lines []string
+	var inlineImage string
 	done := !page.Running
-	if rec != nil {
+	if page.AttachmentID != "" {
+		lines = []string{"Attachment content unavailable."}
+		if rec != nil {
+			if source, ok := rec.sourceDetails[page.AttachmentID]; ok {
+				lines = strings.Split(textsanitize.Safe(source.text, false), "\n")
+				inlineImage = source.image
+			}
+		}
+	} else if rec != nil {
 		lines = directOutputLines(rec.output)
 	}
 	if len(lines) == 0 && len(page.Tail) > 0 {
 		lines = slices.Clone(page.Tail)
 	}
 	return &sessionpresentation.DetailOutput{
+		InlineImage: inlineImage,
 		DetailOutputRequest: sessionpresentation.DetailOutputRequest{
 			ID:      id,
 			Page:    pageID,

@@ -68,10 +68,16 @@ func (d *ContentDialog) Update(view sessionpresentation.DetailView) {
 		d.updateProcesses(view)
 	}
 	d.Pages, d.Processes, d.Revision = view.Pages, view.Processes, view.Revision
+	attachments := len(d.Pages) > 0 && d.Pages[len(d.Pages)-1].AttachmentID != ""
 	tabs := make([]DialogTab, len(d.Pages))
 	for i, item := range d.Pages {
 		detail := item.DetailPage
 		tab := DialogTab{ID: detail.ID, Name: detail.Verb, Path: detail.Path, Code: detail.Code, Live: detail.Live || detail.Running || item.OutputLive}
+		if attachments && (detail.AttachmentID != "" || detail.Kind == "compaction") {
+			tab.Name = detail.Label
+		} else if attachments {
+			tab.Name = "Message"
+		}
 		if tab.Path == "" && len(detail.Reads) == 1 {
 			tab.Path = detail.Reads[0].Path
 		}
@@ -94,6 +100,9 @@ func (d *ContentDialog) Update(view sessionpresentation.DetailView) {
 		tabs[i] = tab
 	}
 	d.Navigation = "command"
+	if attachments {
+		d.Navigation = "attachment"
+	}
 	if d.Processes {
 		d.Navigation = "process"
 	}
@@ -198,7 +207,7 @@ func (d *ContentDialog) Layout(width int) {
 	key := contentDialogKey{modelVisible: page.ModelVisible, targetIndex: selectedTarget, id: page.ID, revision: page.Revision, width: width, version: page.OutputVersion, retained: page.Retained, theme: d.View.Painter.Theme, file: d.File}
 	key.image = d.Image
 	key.imageColumns, key.imageRows = d.Image.Size(width, d.View.ImageProtocol, d.View.ImageCellWidth, d.View.ImageCellHeight)
-	if d.ImageSource().Path != "" {
+	if d.ImageSource() != (terminalui.ImageSource{}) {
 		switch {
 		case d.View.ImageProtocol == terminalui.NoImages:
 			key.imageMessage = "Image preview unavailable: terminal graphics are unsupported."
@@ -242,8 +251,10 @@ func (d *ContentDialog) Layout(width int) {
 	} else if key.runRange.First != 0 {
 		document.Lines = append([]terminalui.DialogLine{{Text: "Requested output lines are unavailable.", Wrap: true}}, document.Lines...)
 	}
-	if d.ImageSource().Path != "" {
-		document.Text = d.File.Path
+	if d.ImageSource() != (terminalui.ImageSource{}) {
+		if d.File != nil {
+			document.Text = d.File.Path
+		}
 		d.imageLine = len(document.Lines)
 		if key.imageMessage != "" {
 			document.Add(terminalui.DialogLine{Text: key.imageMessage, Wrap: true})
@@ -260,6 +271,10 @@ func (d *ContentDialog) Layout(width int) {
 // ImageSource keeps file previews separate from transcript entries and binds
 // every reopen to its new detail selection within the attachment.
 func (d *ContentDialog) ImageSource() terminalui.ImageSource {
+	if d.Output != nil && d.Output.InlineImage != "" && d.Page >= 0 && d.Page < len(d.Pages) &&
+		d.Output.Page == d.Pages[d.Page].ID && d.Output.Version == d.Pages[d.Page].OutputVersion {
+		return terminalui.ImageSource{Inline: &d.Output.InlineImage, Dialog: d.ID.Selection}
+	}
 	if d.File == nil || d.File.ImagePath == "" {
 		return terminalui.ImageSource{}
 	}

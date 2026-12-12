@@ -196,6 +196,11 @@ Redirected sessions keep Codex input/output. See
 
 ## Output dialog
 
+Click an attachment row to inspect the saved text or image. Tab and Shift+Tab
+switch between sources. The dialog shows up to 1 MiB of text per attachment.
+Agent messages and context resets keep shorter previews. If a preview is
+missing, the dialog reports it without reading the current file.
+
 Click output/errors/excerpts for retained content; `Ctrl-B !` opens the newest error.
 Command output links in replies open the output sheet. Links to retained lines
 jump to those lines. Local file and command output links use `#L12` for one

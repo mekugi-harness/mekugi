@@ -1,0 +1,17 @@
+├ Attached @note
+│          @note
+│          pixel.gif
+│          expired
+│          path
+│          split
+│          empty
+└ Not attached missing · File not found. · failed
+  ── Attached · @note · 1 line ──────────────────────────────────────── 2 / 8 [×] ──  
+   1 @note                    2 @note                    3 pixel.gif                  
+                                                                                      
+  1 ┆ tail                                                                            
+                                                                                      
+                                                                                      
+  tab/⇧tab attachment · ↑↓ scroll · y copy · ← back · esc close                       
+  gpt-5 (medium) · standard | 5h 88% left · Weekly 79% left
+  Main • Direct Session • /tmp/ws • ↓ roster • → diff • ctrl+e view

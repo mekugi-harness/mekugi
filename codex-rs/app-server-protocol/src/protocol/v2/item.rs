@@ -1134,14 +1134,12 @@ impl From<CoreTurnItem> for ThreadItemPayload {
                 }
             }
             CoreTurnItem::FunctionCallOutput(output) => Self::FunctionCallOutput {
-                source_receipts: match &output.output {
-                    FunctionCallOutputBody::Text(text)
-                        if output.namespace.as_deref() == Some("context")
-                            && matches!(output.name.as_str(), "attachments" | "preload") =>
-                    {
-                        codex_protocol::source_frame::receipts(text)
-                    }
-                    _ => Vec::new(),
+                source_receipts: if output.namespace.as_deref() == Some("context")
+                    && matches!(output.name.as_str(), "attachments" | "preload")
+                {
+                    codex_protocol::source_frame::output_receipts(&output.output)
+                } else {
+                    Vec::new()
                 },
                 id: output.id,
                 name: output.name,

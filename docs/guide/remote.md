@@ -110,6 +110,10 @@ are shared with the terminal [composer](terminal-ui.md#composer). Answer secret
 prompts in the native terminal. For questions asked while the agent works,
 you can [answer a subset and return to the rest](terminal-ui.md#answering-questions).
 
+Open **Details** on an attachment row to see the saved text or image, even
+after reopening the thread. Agent messages and context resets can include
+shorter previews. Unavailable attachments stay labeled with their source.
+
 **Live Diff** previews filesystem edits while the agent writes them.
 Turn it off in **Display settings** to hide drafts without hiding
 **Saved Diff**. Use Saved Diff for the net result by captured file, including

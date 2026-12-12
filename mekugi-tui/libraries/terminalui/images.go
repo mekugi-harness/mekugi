@@ -110,6 +110,7 @@ func (p *ImagePreview) Close() {
 // of a replaced file cannot borrow an earlier item's cached pixels.
 type ImageSource struct {
 	Path            string
+	Inline          *string // Immutable base64 data. Cache by identity without hashing the payload.
 	Entry, Revision uint64
 	Dialog          uint64 // Local file selection, distinct from transcript entries.
 	Composer        bool   // Draft attachment preview, distinct from transcript and dialog entries.
