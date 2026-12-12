@@ -3536,6 +3536,24 @@
         },
         {
           "properties": {
+            "contextTokens": {
+              "description": "Tokens in the active context immediately before a completed reset.",
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "contextWindow": {
+              "description": "Effective context window at the time of that measurement.",
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "id": {
               "type": "string"
             },

@@ -188,6 +188,14 @@ text: string, summary: string | null, details: string | null, } | { "type": "web
  */
 summaryFree?: boolean,
 /**
+ * Tokens in the active context immediately before a completed reset.
+ */
+contextTokens: number | null,
+/**
+ * Effective context window at the time of that measurement.
+ */
+contextWindow: number | null,
+/**
  * Elided unless a local compaction produced a plaintext summary.
  */
 summary?: string, sourceAcquisition?: SourceAcquisition, } | { "type": "contextResetOutcome", id: string, status: ContextResetStatus, diagnostic: string | null, });
