@@ -97,6 +97,7 @@ pub(super) async fn remote_process(
     UnifiedExecProcess::from_exec_server_started(
         mock_started_process(write_status, terminate_error),
         OutputDrainPolicy::WaitForOutputClosure,
+        Default::default(),
     )
     .await
     .expect("remote process should start")
@@ -199,6 +200,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
             sandbox_type: None,
         },
         OutputDrainPolicy::WaitForOutputClosure,
+        Default::default(),
     )
     .await
     .expect("remote process should start");
@@ -280,6 +282,7 @@ async fn remote_process_normalizes_reported_sandbox_type_for_host_execution() {
         let process = UnifiedExecProcess::from_exec_server_started(
             started,
             OutputDrainPolicy::WaitForOutputClosure,
+            Default::default(),
         )
         .await
         .expect("remote process should start");

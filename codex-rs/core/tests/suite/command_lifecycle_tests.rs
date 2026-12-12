@@ -176,7 +176,6 @@ async fn command_start_receives_rewritten_command_and_executor_workdir(
     let arguments = json!({
         "cmd": "echo original-command-must-not-run",
         "workdir": "command-workdir",
-        "yield_time_ms": 5_000,
     });
     let call = mode.call(call_id, arguments);
     responses::mount_sse_once(

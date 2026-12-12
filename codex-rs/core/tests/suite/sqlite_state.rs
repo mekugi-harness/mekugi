@@ -957,7 +957,6 @@ async fn tool_call_logs_include_thread_id() -> Result<()> {
     let call_id = "call-1";
     let args = json!({
         "cmd": "echo hello",
-        "yield_time_ms": 1_000,
         "login": false,
     });
     let args_json = serde_json::to_string(&args)?;

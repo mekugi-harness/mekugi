@@ -226,7 +226,6 @@ async fn openai_model_header_mismatch_only_emits_one_warning_per_turn() -> Resul
     let server = start_mock_server().await;
     let tool_args = serde_json::json!({
         "cmd": "echo hello",
-        "yield_time_ms": 1_000
     });
 
     let first_response = sse_response(sse(vec![
@@ -383,7 +382,6 @@ async fn model_verification_only_emits_once_per_turn() -> Result<()> {
     let server = start_mock_server().await;
     let tool_args = serde_json::json!({
         "cmd": "echo hello",
-        "yield_time_ms": 1_000
     });
 
     let first_response = sse_response(sse(vec![

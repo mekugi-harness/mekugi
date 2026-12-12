@@ -210,6 +210,7 @@ impl ExecCommandHandler {
                 let original_token_count =
                     original_token_count.unwrap_or_else(|| approx_token_count(&output_text));
                 Ok(boxed_tool_output(ExecCommandToolOutput {
+                    details: Default::default(),
                     event_call_id: context.call_id.clone(),
                     chunk_id: generate_chunk_id(),
                     wall_time: output.duration,
@@ -252,13 +253,13 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
         unreachable!("exec_command has a function schema");
     };
     spec.description = spec.description.replacen(
-        "Runs a command in a PTY, returning output or a session ID for ongoing interaction.",
+        super::super::shell_spec::EXEC_DESCRIPTION,
         "Runs a command to completion and returns its output. The process is terminated on timeout or cancellation and cannot be resumed.",
         1,
     );
     let properties = spec.parameters.properties.get_or_insert_default();
     properties.remove("tty");
-    properties.remove("yield_time_ms");
+    properties.remove("background");
     properties.insert(
         "timeout_ms".to_string(),
         JsonSchema::number(Some(
@@ -272,6 +273,11 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
             .and_then(serde_json::Value::as_object_mut)
         {
             output_properties.remove("session_id");
+            output_properties.remove("handoff_reason");
+            output_properties.insert(
+                "status".into(),
+                serde_json::json!({"type":"string", "enum":["completed"]}),
+            );
         }
         schema.into()
     });
@@ -279,6 +285,10 @@ fn one_shot_exec_command_spec(spec: ToolSpec) -> ToolSpec {
 }
 
 impl CoreToolRuntime for ExecCommandHandler {
+    fn pauses_cell_deadline(&self) -> bool {
+        true
+    }
+
     fn environments_for_input(
         &self,
         invocation: &ToolInvocation,

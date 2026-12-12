@@ -292,7 +292,7 @@ fn shell_event_with_prefix_rule(
 ) -> Result<Value> {
     let mut args = json!({
         "cmd": command,
-        "yield_time_ms": timeout_ms,
+        "timeout_ms": timeout_ms,
     });
     if sandbox_permissions.requests_sandbox_override() {
         args["sandbox_permissions"] = json!(sandbox_permissions);
@@ -308,15 +308,15 @@ fn shell_event_with_prefix_rule(
 fn exec_command_event(
     call_id: &str,
     cmd: &str,
-    yield_time_ms: Option<u64>,
+    timeout_ms: Option<u64>,
     sandbox_permissions: SandboxPermissions,
     justification: Option<&str>,
 ) -> Result<Value> {
     let mut args = json!({
         "cmd": cmd.to_string(),
     });
-    if let Some(yield_time_ms) = yield_time_ms {
-        args["yield_time_ms"] = json!(yield_time_ms);
+    if let Some(timeout_ms) = timeout_ms {
+        args["timeout_ms"] = json!(timeout_ms);
     }
     if sandbox_permissions.requests_sandbox_override() {
         args["sandbox_permissions"] = json!(sandbox_permissions);
@@ -2248,7 +2248,7 @@ async fn spawned_subagent_execpolicy_amendment_propagates_to_parent_session() ->
 
     let child_cmd_args = serde_json::to_string(&json!({
         "cmd": "touch subagent-allow-prefix.txt",
-        "yield_time_ms": 10_000,
+        "timeout_ms": 10_000,
         "prefix_rule": ["touch", "subagent-allow-prefix.txt"],
     }))?;
     mount_sse_once_match(
@@ -2582,7 +2582,7 @@ ZDOTDIR = "{}"
         ),
         "workdir": workdir,
         "login": login,
-        "yield_time_ms": 10_000,
+        "timeout_ms": 10_000,
     });
     if request_extra_permissions {
         let approved_dir = test.home.path().join("approved-command");

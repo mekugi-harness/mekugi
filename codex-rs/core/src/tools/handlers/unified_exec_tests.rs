@@ -583,6 +583,7 @@ async fn exec_command_post_tool_use_payload_uses_output_for_noninteractive_one_s
         arguments: serde_json::json!({ "cmd": "echo three", "tty": false }).to_string(),
     };
     let output = ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: "call-43".to_string(),
         chunk_id: "chunk-1".to_string(),
         wall_time: std::time::Duration::from_millis(498),
@@ -616,6 +617,7 @@ async fn exec_command_post_tool_use_payload_uses_output_for_interactive_completi
         arguments: serde_json::json!({ "cmd": "echo three", "tty": true }).to_string(),
     };
     let output = ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: "call-44".to_string(),
         chunk_id: "chunk-1".to_string(),
         wall_time: std::time::Duration::from_millis(498),
@@ -650,6 +652,7 @@ async fn exec_command_post_tool_use_payload_skips_running_sessions() {
         arguments: serde_json::json!({ "cmd": "echo three", "tty": false }).to_string(),
     };
     let output = ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: "event-45".to_string(),
         chunk_id: "chunk-1".to_string(),
         wall_time: std::time::Duration::from_millis(498),
@@ -673,11 +676,12 @@ async fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_comman
     let payload = ToolPayload::Function {
         arguments: serde_json::json!({
             "session_id": 45,
-            "chars": "",
+            "chars": "go\n",
         })
         .to_string(),
     };
     let output = ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: "exec-call-45".to_string(),
         chunk_id: "chunk-2".to_string(),
         wall_time: std::time::Duration::from_millis(498),
@@ -692,10 +696,9 @@ async fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_comman
         truncated_output_dir: None,
     };
     let invocation = invocation_for_payload("write_stdin", "write-stdin-call", payload).await;
-    let handler = WriteStdinHandler;
 
     assert_eq!(
-        handler.post_tool_use_payload(&invocation, &output),
+        post_unified_exec_tool_use_payload(&invocation, &output),
         Some(crate::tools::registry::PostToolUsePayload {
             tool_cwd: None,
             tool_name: HookToolName::bash(),
@@ -709,9 +712,10 @@ async fn write_stdin_post_tool_use_payload_uses_original_exec_call_id_and_comman
 #[tokio::test]
 async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separate() {
     let payload = ToolPayload::Function {
-        arguments: serde_json::json!({ "session_id": 45, "chars": "" }).to_string(),
+        arguments: serde_json::json!({ "session_id": 45, "chars": "go\n" }).to_string(),
     };
     let output_a = ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: "exec-call-a".to_string(),
         chunk_id: "chunk-a".to_string(),
         wall_time: std::time::Duration::from_millis(498),
@@ -726,6 +730,7 @@ async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separ
         truncated_output_dir: None,
     };
     let output_b = ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: "exec-call-b".to_string(),
         chunk_id: "chunk-b".to_string(),
         wall_time: std::time::Duration::from_millis(498),
@@ -741,11 +746,10 @@ async fn write_stdin_post_tool_use_payload_keeps_parallel_session_metadata_separ
     };
     let invocation_b = invocation_for_payload("write_stdin", "write-call-b", payload.clone()).await;
     let invocation_a = invocation_for_payload("write_stdin", "write-call-a", payload).await;
-    let handler = WriteStdinHandler;
 
     let payloads = [
-        handler.post_tool_use_payload(&invocation_b, &output_b),
-        handler.post_tool_use_payload(&invocation_a, &output_a),
+        post_unified_exec_tool_use_payload(&invocation_b, &output_b),
+        post_unified_exec_tool_use_payload(&invocation_a, &output_a),
     ];
 
     assert_eq!(

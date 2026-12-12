@@ -44,17 +44,9 @@ const EXEC_DESCRIPTION_TEMPLATE: &str = r#"Run JavaScript code to orchestrate/co
   `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}`.
   These limit the cell wait (default {{ default_exec_yield_time_ms }} ms) and
   direct output (default 10000 tokens), not the nested tools.
-- For tests and builds, prefer a shell `yield_time_ms` covering the known
-  runtime or a safe estimate. For unknown long jobs the initial shell wait
-  supports 30000 ms; an empty `write_stdin` can wait longer. Completion
-  returns early. Shorten waits for other work or input, not for polling.
-  If the default cell wait is too short, headroom over the shell wait can
-  avoid a cell-only yield.
-- Let command stdout/stderr return through `exec_command`/`write_stdin` instead
-  of redirecting to `SESSION_TMP` logs; truncated output already spills to
-  `$SESSION_TMP/truncated_output/{id}`. Redirect to `SESSION_TMP` only for
-  required file inputs (`--body-file`, scripts) or detached daemon
-  logs.
+- Shell waits pause the cell timer. Large commands return a tail,
+  `total_lines` and `log_path` for `rg` and `mcat`. Keep stdout and stderr
+  attached so the runtime can capture them.
 - In JS, select needed fields, lines, or diff hunks before printing large
   results; print each shell result once with its exit code or running session
   ID, and fit total output within the cell budget. Keep short commands inline;
@@ -88,7 +80,7 @@ Use global `fs` instead of shell/Python for edits you author (Node.js `fs/promis
 Use `utils.replaceText(content, oldText, newText, { expected?: number, start?: number, end?: number }?)` for literal replacements; optional 1-based inclusive `start`/`end` lines bound the search window, and on mismatch from `expected` (default 1) or invalid bounds it records an error and returns `content` unchanged so later edits still run.
 `await utils.replaceFile(path, transform)` edits UTF-8 via a sync or async string transform, skipping unchanged writes. Shorthand `await utils.replaceFile(path, oldText, newText, opts?)` uses the same literal checks."#;
 const WAIT_DESCRIPTION_TEMPLATE: &str = r#"- Use `wait` only after `exec` returns `Script running with cell ID ...`.
-  For a shell session ID, poll `tools.write_stdin` with empty `chars` instead.
+  Only pass a JavaScript cell ID.
 - Each wait returns only new output. Reuse the same `cell_id` after another
   yield; completion or termination returns the final result and closes the cell."#;
 // Based off of https://modelcontextprotocol.io/specification/draft/schema#calltoolresult

@@ -3081,7 +3081,6 @@ async fn steered_user_input_waits_when_tool_output_triggers_compact_before_next_
     let large_output_args = json!({
         "cmd": large_output_command,
         "login": false,
-        "yield_time_ms": 2000,
     })
     .to_string();
 

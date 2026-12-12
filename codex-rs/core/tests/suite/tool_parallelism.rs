@@ -116,7 +116,6 @@ async fn shell_tools_run_in_parallel() -> anyhow::Result<()> {
         json!({
             "cmd": format!(": > {call_id}.started; while [ ! -f release ]; do sleep 0.01; done; echo {call_id}"),
             "login": false,
-            "yield_time_ms": 30_000,
         })
         .to_string()
     };
@@ -178,7 +177,6 @@ async fn mixed_parallel_tools_run_in_parallel() -> anyhow::Result<()> {
         "cmd": "sleep 0.25",
         // Avoid user-specific shell startup cost in timing assertions.
         "login": false,
-        "yield_time_ms": 1_000,
     }))?;
 
     let first_response = sse(vec![
@@ -213,7 +211,6 @@ async fn tool_results_grouped() -> anyhow::Result<()> {
 
     let shell_args = serde_json::to_string(&json!({
         "cmd": "echo 'shell output'",
-        "yield_time_ms": 1_000,
     }))?;
 
     mount_sse_once(
@@ -300,7 +297,6 @@ async fn shell_tools_start_before_response_completed_when_stream_delayed() -> an
     let args = json!({
         "cmd": command,
         "login": false,
-        "yield_time_ms": 5_000,
     });
 
     let first_chunk = sse(vec![

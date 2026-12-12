@@ -345,7 +345,7 @@ pub struct ConfigToml {
     /// Token budget applied when storing tool/function outputs in the context manager.
     pub tool_output_token_limit: Option<usize>,
 
-    /// Maximum poll window for background terminal output (`write_stdin`), in milliseconds.
+    /// Foreground shell wait in milliseconds before background handoff (minimum 5000).
     /// Default: `300000` (5 minutes).
     pub background_terminal_max_timeout: Option<u64>,
 

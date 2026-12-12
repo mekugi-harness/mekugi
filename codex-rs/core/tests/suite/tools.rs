@@ -597,13 +597,11 @@ async fn exec_command_escalated_permissions_rejected_then_ok() -> Result<()> {
     let first_args = json!({
         "cmd": command,
         "login": false,
-        "yield_time_ms": 1_000,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
     });
     let second_args = json!({
         "cmd": command,
         "login": false,
-        "yield_time_ms": 10_000,
     });
 
     mount_sse_once(
@@ -691,7 +689,6 @@ async fn sandbox_denied_exec_command_returns_original_output() -> Result<()> {
     let args = json!({
         "cmd": command,
         "login": false,
-        "yield_time_ms": 5_000,
     });
 
     let responses = vec![
@@ -805,7 +802,6 @@ async fn exec_command_enforces_glob_deny_read_policy() -> Result<()> {
     let args = json!({
         "cmd": command,
         "login": false,
-        "yield_time_ms": 10_000,
     });
 
     let responses = vec![

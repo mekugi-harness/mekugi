@@ -6,12 +6,9 @@ use serde_json::Value;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+pub(crate) const EXEC_DESCRIPTION: &str = "Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.";
+
 pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> ToolSpec {
-    let yield_time_ms_description = if cfg!(windows) {
-        "Maximum time to wait before returning a session ID for a still-running command. Commands that finish sooner return immediately. For ordinary commands, omit this parameter to use the 10000 ms default. Effective range on Windows is 10000-30000 ms."
-    } else {
-        "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."
-    };
     let mut properties = BTreeMap::from([
         (
             "cmd".to_string(),
@@ -27,13 +24,17 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
         (
             "tty".to_string(),
             JsonSchema::boolean(Some(
-                "True allocates a PTY for the command; false or omitted uses plain pipes."
+                "True opens an interactive PTY. Send input with write_stdin. Output arrives in batches."
                     .to_string(),
             )),
         ),
         (
-            "yield_time_ms".to_string(),
-            JsonSchema::number(Some(yield_time_ms_description.to_string())),
+            "background".to_string(),
+            JsonSchema::boolean(Some("Return a session_id immediately after launch.".to_string())),
+        ),
+        (
+            "timeout_ms".to_string(),
+            JsonSchema::number(Some("Hard runtime limit in milliseconds. Expiry terminates the process group.".to_string())),
         ),
         (
             "max_output_tokens".to_string(),
@@ -75,13 +76,9 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
     ToolSpec::Function(ResponsesApiTool {
         name: "exec_command".to_string(),
         description: if options.include_windows_shell_guidance {
-            format!(
-                "Runs a command in a PTY, returning output or a session ID for ongoing interaction.\n\n{}",
-                windows_shell_guidance()
-            )
+            format!("{EXEC_DESCRIPTION}\n\n{}", windows_shell_guidance())
         } else {
-            "Runs a command in a PTY, returning output or a session ID for ongoing interaction."
-                .to_string()
+            EXEC_DESCRIPTION.to_string()
         },
         strict: false,
         defer_loading: None,
@@ -90,7 +87,9 @@ pub(crate) fn create_exec_command_tool(options: ExecCommandHandlerOptions) -> To
             Some(vec!["cmd".to_string()]),
             Some(false.into()),
         ),
-        output_schema: Some(unified_exec_output_schema().into()),
+        output_schema: Some(
+            unified_exec_output_schema(&["completed", "backgrounded", "interactive"]).into(),
+        ),
     })
 }
 
@@ -105,13 +104,7 @@ pub fn create_write_stdin_tool() -> ToolSpec {
         (
             "chars".to_string(),
             JsonSchema::string(Some(
-                "Bytes to write to stdin. Defaults to empty, which polls without writing.".to_string(),
-            )),
-        ),
-        (
-            "yield_time_ms".to_string(),
-            JsonSchema::number(Some(
-                "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default.".to_string(),
+                "Nonempty input for the terminal.".to_string(),
             )),
         ),
         (
@@ -131,10 +124,10 @@ pub fn create_write_stdin_tool() -> ToolSpec {
         defer_loading: None,
         parameters: JsonSchema::object(
             properties,
-            Some(vec!["session_id".to_string()]),
+            Some(vec!["session_id".to_string(), "chars".to_string()]),
             Some(false.into()),
         ),
-        output_schema: Some(unified_exec_output_schema().into()),
+        output_schema: Some(unified_exec_output_schema(&["completed", "interactive"]).into()),
     })
 }
 
@@ -175,29 +168,57 @@ pub fn request_permissions_tool_description() -> String {
         .to_string()
 }
 
-fn unified_exec_output_schema() -> Value {
-    json!({
+pub(crate) fn create_wait_command_tool() -> ToolSpec {
+    ToolSpec::Function(ResponsesApiTool {
+        name: "wait_command".into(),
+        description: "Wait for any or all selected sessions or reread retained results. Interrupting a wait leaves commands running.".into(),
+        strict: false,
+        defer_loading: None,
+        parameters: JsonSchema::object(
+            BTreeMap::from([
+                ("session_ids".into(), JsonSchema::array(JsonSchema::number(None), Some("Distinct shell session IDs.".into()))),
+                ("wait_mode".into(), JsonSchema::string_enum(vec![json!("any"), json!("all")], Some("Default any.".into()))),
+                ("max_output_tokens".into(), JsonSchema::number(Some("Combined output budget.".into()))),
+            ]),
+            Some(vec!["session_ids".into()]),
+            Some(false.into()),
+        ),
+        output_schema: Some(json!({
+            "type": "object",
+            "properties": {"results": {"type":"array", "items": unified_exec_output_schema(&["completed"])}},
+            "required": ["results"]
+        }).into()),
+    })
+}
+
+fn unified_exec_output_schema(statuses: &[&str]) -> Value {
+    let mut schema = json!({
         "type": "object",
         "properties": {
+            "status": {"type": "string", "enum": statuses},
+            "total_lines": {"type": "number"},
+            "log_error": {"type": "string"},
+            "log_path": {"type": "string", "description": "Full normalized command log for rg and mcat."},
+            "termination_reason": {"type": "string", "enum": ["timeout", "cancelled", "failed"]},
             "chunk_id": {
                 "type": "string",
                 "description": "Chunk identifier included when the response reports one."
             },
             "event_call_id": {
                 "type": "string",
-                "description": "Command run ID, unchanged across write_stdin calls."
+                "description": "Stable command run ID."
             },
             "wall_time_seconds": {
                 "type": "number",
-                "description": "Elapsed wall time spent waiting for output in seconds."
+                "description": "Elapsed command runtime in seconds."
             },
             "exit_code": {
                 "type": "number",
-                "description": "Process exit code when the command finished during this call."
+                "description": "Exit code of a completed command."
             },
             "session_id": {
                 "type": "number",
-                "description": "Session identifier to pass to write_stdin when the process is still running."
+                "description": "Shell session ID for wait_command or write_stdin."
             },
             "original_token_count": {
                 "type": "number",
@@ -205,12 +226,18 @@ fn unified_exec_output_schema() -> Value {
             },
             "output": {
                 "type": "string",
-                "description": "Command output text, possibly truncated."
+                "description": "Command output or its bounded tail."
             }
         },
-        "required": ["wall_time_seconds", "output"],
+        "required": ["status", "wall_time_seconds", "output"],
         "additionalProperties": false
-    })
+    });
+    if statuses.contains(&"backgrounded") {
+        schema["properties"]["handoff_reason"] = json!({
+            "type": "string", "enum": ["requested", "foreground_wait_elapsed"]
+        });
+    }
+    schema
 }
 
 fn create_approval_parameters(

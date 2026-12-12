@@ -122,10 +122,10 @@ impl ContextualUserFragment for CommandSessionsState {
         // Only harness-assigned IDs and fixed lifecycle labels belong in this
         // developer fragment. At most 16 entries keep it below 2 KiB.
         let mut text = String::from(
-            "Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for write_stdin. In-use sessions are temporarily busy with a tool interaction or result finalization.\n",
+            "Current command sessions for this thread (supersedes earlier snapshots). Exited sessions retain results for wait_command. In-use sessions are temporarily busy with a tool interaction or result finalization.\n",
         );
         if self.polling_unavailable {
-            text.push_str("write_stdin is unavailable with the current tool set.\n");
+            text.push_str("wait_command is unavailable with the current tool set.\n");
         }
         if self.sessions.is_empty() && self.omitted == 0 {
             text.push_str("None.");
@@ -134,7 +134,7 @@ impl ContextualUserFragment for CommandSessionsState {
             let id = session.session_id;
             let status = match session.status {
                 CommandSessionStatus::Running => "running",
-                CommandSessionStatus::Exited => "exited; poll to collect",
+                CommandSessionStatus::Exited => "exited",
             };
             let in_use = if session.in_use { "; in use" } else { "" };
             text.push_str(&format!("{id}: {status}{in_use}\n"));

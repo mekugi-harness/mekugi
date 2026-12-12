@@ -3744,7 +3744,7 @@ async fn command_execution_notifications_include_process_id(
     let launch_failed = launch_failure_args.is_some();
     let command = if let Some(args) = launch_failure_args.or_else(|| {
         stop_background.then(
-            || json!({"cmd": "sleep 60 # Bearer abcdefghijklmnopqrstuvwxyz", "yield_time_ms": 100}),
+            || json!({"cmd": "sleep 60 # Bearer abcdefghijklmnopqrstuvwxyz", "background": true}),
         )
     }) {
         responses::sse(vec![
@@ -3982,7 +3982,7 @@ async fn quiet_delegate_terminal_exit_invalidates_an_unsubscribed_observer() -> 
                 "exec_command",
                 &json!({
                     "cmd": format!("while [ ! -f {EXIT_GATE} ]; do sleep 0.05; done"),
-                    "yield_time_ms": 100,
+                    "background": true,
                 })
                 .to_string(),
             ),

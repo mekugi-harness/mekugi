@@ -43,7 +43,7 @@ async fn exec_command(
     session: &Arc<Session>,
     turn: &Arc<TurnContext>,
     cmd: &str,
-    yield_time_ms: u64,
+    collection_ms: u64,
     workdir: Option<PathBuf>,
 ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
     exec_command_with_tty(
@@ -51,7 +51,7 @@ async fn exec_command(
         turn,
         /*call_id*/ "call",
         cmd,
-        yield_time_ms,
+        collection_ms,
         workdir,
         /*tty*/ true,
     )
@@ -73,7 +73,7 @@ async fn exec_command_with_tty(
     turn: &Arc<TurnContext>,
     call_id: &str,
     cmd: &str,
-    yield_time_ms: u64,
+    collection_ms: u64,
     workdir: Option<PathBuf>,
     tty: bool,
 ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
@@ -93,6 +93,7 @@ async fn exec_command_with_tty(
                 request,
                 /*tool_ctx*/ None,
                 tty,
+                Default::default(),
                 turn.initial_environments
                     .primary()
                     .expect("turn environment")
@@ -140,7 +141,7 @@ async fn exec_command_with_tty(
             .insert(process_id, entry);
     }
 
-    let deadline = started_at + Duration::from_millis(yield_time_ms);
+    let deadline = started_at + Duration::from_millis(collection_ms);
     let collected_output = UnifiedExecProcessManager::collect_output_until_deadline(
         process.output_handles(),
         Some(session.subscribe_elicitation_pause_state()),
@@ -175,6 +176,7 @@ async fn exec_command_with_tty(
     }
 
     Ok(ExecCommandToolOutput {
+        details: Default::default(),
         event_call_id: context.call_id,
         chunk_id: generate_chunk_id(),
         wall_time,
@@ -282,6 +284,7 @@ async fn blocking_terminate_unified_process(
                 sandbox_type: None,
             },
             OutputDrainPolicy::WaitForOutputClosure,
+            Default::default(),
         )
         .await?,
     ))
@@ -292,7 +295,6 @@ async fn write_stdin(
     turn: &Arc<TurnContext>,
     process_id: i32,
     input: &str,
-    yield_time_ms: u64,
 ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
     let manager = &session.services.unified_exec_manager;
     let terminal = manager.resolve_terminal(process_id).await?;
@@ -307,7 +309,6 @@ async fn write_stdin(
             WriteStdinRequest {
                 terminal: &terminal,
                 input,
-                yield_time_ms,
                 max_output_tokens: None,
                 truncation_policy: TruncationPolicy::Tokens(10_000),
                 interaction_event: None,
@@ -325,7 +326,7 @@ async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
     let cwd = turn.cwd.clone();
 
     let open_shell = exec_command(
-        &session, &turn, "bash -i", /*yield_time_ms*/ 2_500, /*workdir*/ None,
+        &session, &turn, "bash -i", /*collection_ms*/ 2_500, /*workdir*/ None,
     )
     .await?;
     let process_id = open_shell.process_id.expect("expected process_id");
@@ -345,7 +346,6 @@ async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
         &turn,
         process_id,
         "export CODEX_INTERACTIVE_SHELL_VAR=codex\n",
-        /*yield_time_ms*/ 2_500,
     )
     .await?;
 
@@ -354,7 +354,6 @@ async fn unified_exec_persists_across_requests() -> anyhow::Result<()> {
         &turn,
         process_id,
         "echo $CODEX_INTERACTIVE_SHELL_VAR\n",
-        /*yield_time_ms*/ 2_500,
     )
     .await?;
     assert!(
@@ -395,7 +394,7 @@ async fn stale_stop_does_not_terminate_a_reused_process_id() -> anyhow::Result<(
         &turn,
         "original-call",
         "cat",
-        /*yield_time_ms*/ 250,
+        /*collection_ms*/ 250,
         /*workdir*/ None,
         /*tty*/ true,
     )
@@ -426,7 +425,7 @@ async fn stale_stop_does_not_terminate_a_reused_process_id() -> anyhow::Result<(
         &turn,
         "replacement-call",
         "while IFS= read -r line; do printf 'replacement:%s\\n' \"$line\"; done",
-        /*yield_time_ms*/ 250,
+        /*collection_ms*/ 250,
         /*workdir*/ None,
         /*tty*/ true,
     )
@@ -438,7 +437,7 @@ async fn stale_stop_does_not_terminate_a_reused_process_id() -> anyhow::Result<(
             .terminate_background_terminal(process_id, old_invocation)
             .await
     );
-    let output = write_stdin(&session, &turn, process_id, "still running\n", 250).await?;
+    let output = write_stdin(&session, &turn, process_id, "still running\n").await?;
     assert!(
         output
             .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
@@ -459,7 +458,7 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
     let (session, turn) = test_session_and_turn().await;
 
     let shell_a = exec_command(
-        &session, &turn, "bash -i", /*yield_time_ms*/ 2_500, /*workdir*/ None,
+        &session, &turn, "bash -i", /*collection_ms*/ 2_500, /*workdir*/ None,
     )
     .await?;
     let session_a = shell_a.process_id.expect("expected process id");
@@ -469,7 +468,6 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
         &turn,
         session_a,
         "export CODEX_INTERACTIVE_SHELL_VAR=codex\n",
-        /*yield_time_ms*/ 2_500,
     )
     .await?;
 
@@ -477,7 +475,7 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
         &session,
         &turn,
         "echo $CODEX_INTERACTIVE_SHELL_VAR",
-        /*yield_time_ms*/ 2_500,
+        /*collection_ms*/ 2_500,
         /*workdir*/ None,
     )
     .await?;
@@ -498,7 +496,6 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
         &turn,
         shell_a.process_id.expect("expected process id"),
         "echo $CODEX_INTERACTIVE_SHELL_VAR\n",
-        /*yield_time_ms*/ 2_500,
     )
     .await?;
     assert!(
@@ -506,58 +503,6 @@ async fn multi_unified_exec_sessions() -> anyhow::Result<()> {
             .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
             .contains("codex"),
         "session should preserve state"
-    );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn unified_exec_timeouts() -> anyhow::Result<()> {
-    skip_if_sandbox!(Ok(()));
-
-    const TEST_VAR_VALUE: &str = "unified_exec_var_123";
-
-    let (session, turn) = test_session_and_turn().await;
-
-    let open_shell = exec_command(
-        &session, &turn, "bash -i", /*yield_time_ms*/ 2_500, /*workdir*/ None,
-    )
-    .await?;
-    let process_id = open_shell.process_id.expect("expected process id");
-
-    write_stdin(
-        &session,
-        &turn,
-        process_id,
-        format!("export CODEX_INTERACTIVE_SHELL_VAR={TEST_VAR_VALUE}\n").as_str(),
-        /*yield_time_ms*/ 2_500,
-    )
-    .await?;
-
-    let out_2 = write_stdin(
-        &session,
-        &turn,
-        process_id,
-        "sleep 5 && echo $CODEX_INTERACTIVE_SHELL_VAR\n",
-        /*yield_time_ms*/ 10,
-    )
-    .await?;
-    assert!(
-        !out_2
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains(TEST_VAR_VALUE),
-        "timeout too short should yield incomplete output"
-    );
-
-    tokio::time::sleep(Duration::from_secs(7)).await;
-
-    let out_3 = write_stdin(&session, &turn, process_id, "", /*yield_time_ms*/ 100).await?;
-
-    assert!(
-        out_3
-            .truncated_output(DEFAULT_MAX_OUTPUT_TOKENS)
-            .contains(TEST_VAR_VALUE),
-        "subsequent poll should retrieve output"
     );
 
     Ok(())
@@ -580,7 +525,7 @@ async fn unified_exec_pause_blocks_yield_timeout() -> anyhow::Result<()> {
         &session,
         &turn,
         "sleep 1 && echo unified-exec-done",
-        /*yield_time_ms*/ 250,
+        /*collection_ms*/ 250,
         /*workdir*/ None,
     )
     .await?;
@@ -610,24 +555,19 @@ async fn reusing_completed_process_returns_unknown_process() -> anyhow::Result<(
     let (session, turn) = test_session_and_turn().await;
 
     let open_shell = exec_command(
-        &session, &turn, "bash -i", /*yield_time_ms*/ 2_500, /*workdir*/ None,
+        &session, &turn, "bash -i", /*collection_ms*/ 2_500, /*workdir*/ None,
     )
     .await?;
     let process_id = open_shell.process_id.expect("expected process id");
 
     tokio::time::timeout(Duration::from_secs(/*secs*/ 10), async {
-        let mut response = write_stdin(
-            &session, &turn, process_id, "exit\n", /*yield_time_ms*/ 2_500,
-        )
-        .await?;
-        while response.process_id.is_some() {
-            response = write_stdin(&session, &turn, process_id, "", /*yield_time_ms*/ 100).await?;
-        }
+        let response = write_stdin(&session, &turn, process_id, "exit\n").await?;
+        assert!(response.process_id.is_none());
         anyhow::Ok(())
     })
     .await??;
 
-    let err = write_stdin(&session, &turn, process_id, "", /*yield_time_ms*/ 100)
+    let err = write_stdin(&session, &turn, process_id, "unavailable")
         .await
         .expect_err("expected unknown process error");
 
@@ -874,118 +814,6 @@ async fn concurrent_terminate_records_single_cancellation_notice() -> anyhow::Re
     Ok(())
 }
 
-#[test_case::test_case(false; "terminal removed")]
-#[test_case::test_case(true; "session id reused")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn terminating_during_stdin_poll_returns_exited_response(
-    reuse_id: bool,
-) -> anyhow::Result<()> {
-    let (session, turn) = test_session_and_turn().await;
-    let manager = &session.services.unified_exec_manager;
-    let process_id = manager.allocate_process_id().await;
-    let (terminate_started_tx, _terminate_started_rx) = watch::channel(false);
-    let allow_terminate = Arc::new(Notify::new());
-    let process = blocking_terminate_unified_process(
-        process_id,
-        terminate_started_tx,
-        Arc::clone(&allow_terminate),
-        /*fail_terminate*/ false,
-    )
-    .await?;
-    #[allow(deprecated)]
-    let cwd = turn.cwd.clone();
-    let last_used = Instant::now() - Duration::from_secs(1);
-    manager.process_store.lock().await.processes.insert(
-        process_id,
-        ProcessEntry {
-            process: Arc::clone(&process),
-            call_id: "call".to_string(),
-            turn_id: turn.sub_id.clone(),
-            process_id,
-            cwd: cwd.into(),
-            initial_exec_command_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            hook_command: "sleep 60".to_string(),
-            tty: true,
-            environment_id: codex_exec_server::LOCAL_ENVIRONMENT_ID.to_string(),
-            permissions: TerminalPermissions::for_launch(
-                turn.initial_environments
-                    .primary()
-                    .expect("turn environment"),
-                TerminalSandboxSource::Native,
-                SandboxPermissions::UseDefault,
-                /*additional_permissions*/ None,
-                /*internal_permissions*/ None,
-            ),
-            session: Arc::downgrade(&session),
-            last_used,
-        },
-    );
-
-    let poll_task = tokio::spawn({
-        let session = Arc::clone(&session);
-        let turn = Arc::clone(&turn);
-        async move {
-            write_stdin(
-                &session, &turn, process_id, "", /*yield_time_ms*/ 60_000,
-            )
-            .await
-        }
-    });
-    tokio::time::timeout(Duration::from_secs(2), async {
-        loop {
-            let poll_started = manager
-                .process_store
-                .lock()
-                .await
-                .processes
-                .get(&process_id)
-                .is_some_and(|entry| entry.last_used != last_used);
-            if poll_started {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("poll should clone process handles");
-
-    if reuse_id {
-        let replacement = super::process_tests::remote_process(
-            WriteStatus::Accepted,
-            /*terminate_error*/ None,
-        )
-        .await;
-        let mut store = manager.process_store.lock().await;
-        let entry = store.processes.get_mut(&process_id).unwrap();
-        entry.process = Arc::new(replacement);
-        entry.call_id = "replacement".into();
-    } else {
-        manager.release_process_id(process_id).await;
-    }
-    allow_terminate.notify_one();
-    process.terminate_confirmed().await?;
-
-    let output = tokio::time::timeout(Duration::from_secs(2), poll_task)
-        .await
-        .expect("poll should finish")
-        .expect("poll task should not panic")?;
-    assert_eq!(
-        (output.process_id, output.event_call_id.as_str()),
-        (None, "call")
-    );
-    assert_eq!(
-        manager
-            .process_store
-            .lock()
-            .await
-            .processes
-            .contains_key(&process_id),
-        reuse_id
-    );
-
-    Ok(())
-}
-
 #[test_case::test_case(false; "pipe")]
 #[cfg_attr(target_os = "linux", test_case::test_case(true; "pty"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1004,6 +832,7 @@ async fn completed_local_commands_preserve_exit_code(tty: bool) -> anyhow::Resul
             request,
             /*tool_ctx*/ None,
             tty,
+            Default::default(),
             &environment,
         )
         .await?;
@@ -1041,6 +870,7 @@ async fn unified_exec_uses_remote_exec_server_when_configured() -> anyhow::Resul
             request,
             /*tool_ctx*/ None,
             /*tty*/ true,
+            Default::default(),
             remote_test_env.environment(),
         )
         .await?;
@@ -1087,7 +917,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
     let manager = &session.services.unified_exec_manager;
     let command = "while IFS= read -r line; do printf 'received:%s\\n' \"$line\"; done";
     let opened = exec_command(
-        &session, &turn, command, /*yield_time_ms*/ 250, /*workdir*/ None,
+        &session, &turn, command, /*collection_ms*/ 250, /*workdir*/ None,
     )
     .await?;
     let process_id = opened.process_id.expect("running terminal");
@@ -1109,18 +939,8 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
     }
     let original = manager.resolve_terminal(process_id).await?;
     assert_eq!(original.environment_id, "unselected-executor");
-    // Empty polling must complete without an approval response.
-    // The test deadline must allow the minimum empty-poll wait.
-    tokio::time::timeout(
-        Duration::from_millis(MIN_EMPTY_YIELD_TIME_MS) + Duration::from_secs(/*secs*/ 5),
-        write_stdin(&session, &turn, process_id, "", /*yield_time_ms*/ 250),
-    )
-    .await??;
     let input = "rejected\n";
-    let denied = write_stdin(
-        &session, &turn, process_id, input, /*yield_time_ms*/ 250,
-    )
-    .await;
+    let denied = write_stdin(&session, &turn, process_id, input).await;
     assert!(
         matches!(denied, Err(UnifiedExecError::StdinApproval(ToolError::Rejected(reason)))
         if reason.contains("select it before retrying"))
@@ -1128,7 +948,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
     Arc::make_mut(&mut Arc::get_mut(&mut turn).unwrap().config).approvals_reviewer =
         ApprovalsReviewer::User;
     assert!(matches!(
-        write_stdin(&session, &turn, process_id, input, /*yield_time_ms*/ 250).await,
+        write_stdin(&session, &turn, process_id, input).await,
         Err(UnifiedExecError::StdinApproval(ToolError::Rejected(reason)))
             if reason.contains("select it before retrying")
     ));
@@ -1185,12 +1005,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
             }
         };
         let (result, reviewed) = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
-            tokio::join!(
-                write_stdin(
-                    &session, &turn, process_id, input, /*yield_time_ms*/ 250
-                ),
-                review
-            )
+            tokio::join!(write_stdin(&session, &turn, process_id, input), review)
         })
         .await?;
         reviewed?;
@@ -1219,8 +1034,7 @@ async fn stdin_approval_preserves_the_reviewed_terminal() -> anyhow::Result<()> 
             &context,
             WriteStdinRequest {
                 terminal: &original,
-                input: "",
-                yield_time_ms: 250,
+                input: "stale\n",
                 max_output_tokens: None,
                 truncation_policy: TruncationPolicy::Tokens(10_000),
                 interaction_event: None,
@@ -1259,7 +1073,7 @@ async fn stdin_approval_observes_strict_review_enabled_while_queued() -> anyhow:
     .await;
     let manager = &session.services.unified_exec_manager;
     let opened = exec_command(
-        &session, &turn, "cat", /*yield_time_ms*/ 250, /*workdir*/ None,
+        &session, &turn, "cat", /*collection_ms*/ 250, /*workdir*/ None,
     )
     .await?;
     let process_id = opened.process_id.expect("running terminal");
@@ -1277,7 +1091,6 @@ async fn stdin_approval_observes_strict_review_enabled_while_queued() -> anyhow:
             terminal: &terminal,
             // NUL input must be rejected when strict review becomes required.
             input: "\0",
-            yield_time_ms: 250,
             max_output_tokens: None,
             truncation_policy: TruncationPolicy::Tokens(10_000),
             interaction_event: None,

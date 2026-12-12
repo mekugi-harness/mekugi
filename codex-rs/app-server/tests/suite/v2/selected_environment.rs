@@ -218,7 +218,6 @@ async fn turn_model_context_uses_selected_environment() -> Result<()> {
 async fn command_execution_notifications_preserve_selected_environment_paths() -> Result<()> {
     let command_arguments = serde_json::to_string(&json!({
         "cmd": "cat main.rs",
-        "yield_time_ms": 10_000,
     }))?;
     let server = create_mock_responses_server_sequence(vec![
         responses::sse(vec![

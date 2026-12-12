@@ -334,8 +334,7 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
     };
     // A cold remote shell can take more than a second to start, especially under Wine.
     // Only the cross-turn cases intentionally return before the command completes.
-    let yield_time_ms = if later_turn { 1000 } else { 30000 };
-    let mut args = json!({"cmd": command, "login": false, "yield_time_ms": yield_time_ms,
+    let mut args = json!({"cmd": command, "login": false, "background": mode == "delayed",
         "sandbox_permissions": "require_escalated"});
     if mode == "stdin" {
         args["tty"] = json!(true);
@@ -366,10 +365,16 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                 ev_response_created("resp-3"),
                 ev_function_call(
                     "poll-cwd",
-                    "write_stdin",
-                    &json!({
-                        "session_id": 1000, "chars": if mode == "stdin" { "go\n" } else { "" }, "yield_time_ms": 5000,
-                    })
+                    if mode == "stdin" {
+                        "write_stdin"
+                    } else {
+                        "wait_command"
+                    },
+                    &if mode == "stdin" {
+                        json!({"session_id":1000,"chars":"go\n"})
+                    } else {
+                        json!({"session_ids":[1000]})
+                    }
                     .to_string(),
                 ),
                 ev_completed("resp-3"),

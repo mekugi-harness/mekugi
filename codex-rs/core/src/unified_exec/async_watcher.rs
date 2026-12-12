@@ -8,17 +8,24 @@ use tokio::time::Duration;
 use tokio::time::Instant;
 use tokio::time::Sleep;
 
+use super::TerminalSession;
 use super::UnifiedExecContext;
+use super::command_log::CommandStatus;
 use super::process::OutputBuffers;
 use super::process::OutputHandles;
 use super::process::UnifiedExecProcess;
+use crate::context::ContextualUserFragment;
+use crate::context::InternalContextSource;
+use crate::context::InternalModelContextFragment;
 use crate::exec::MAX_EXEC_OUTPUT_DELTAS_PER_CALL;
 use crate::session::session::Session;
+use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::events::ToolEmitter;
 use crate::tools::events::ToolEventCtx;
 use crate::tools::events::ToolEventFailure;
 use crate::tools::events::ToolEventStage;
+use crate::tools::handlers::unified_exec::review_completion;
 use codex_core_plugins::PluginCommandAttribution;
 use codex_protocol::exec_output::ExecToolCallOutput;
 use codex_protocol::exec_output::StreamOutput;
@@ -152,6 +159,102 @@ pub(super) fn start_streaming_output(
     });
 }
 
+/// Deliver prompts which arrive after the launch or input batch returned.
+/// The interaction lock lets an active writer collect its own response first.
+#[tracing::instrument(level = "trace", skip_all)]
+async fn deliver_terminal_batches(
+    process: &UnifiedExecProcess,
+    session: &Session,
+    turn: &TurnContext,
+    process_id: i32,
+) {
+    let output = process.output_handles();
+    output.collection_finished.cancelled().await;
+    if !process.interactive || !process.background.load(Ordering::Acquire) {
+        return std::future::pending().await;
+    }
+    loop {
+        let available = output.output_notify.notified();
+        tokio::pin!(available);
+        available.as_mut().enable();
+        if output.output_buffer.lock().await.pending.total_bytes() == 0 {
+            available.await;
+        }
+        tokio::time::sleep(super::INTERACTIVE_BATCH).await;
+        let guard = process.interaction_lock().lock_owned().await;
+        let batch = std::mem::take(&mut output.output_buffer.lock().await.pending);
+        if batch.total_bytes() == 0 {
+            continue;
+        }
+        let mut captured = super::output::CapturedStream::from(&batch);
+        let mut details = process.result_details(&mut captured, Some(1000)).await;
+        details.status = CommandStatus::Interactive;
+        drop(guard);
+        let mut body = serde_json::json!(details);
+        body["session_id"] = process_id.into();
+        body["output"] = captured.text.into();
+        let fragment = command_fragment(body);
+        session
+            .inject_no_new_turn(vec![ContextualUserFragment::into(fragment)], Some(turn))
+            .await;
+    }
+}
+
+// Output is data from the execution host. Keep it out of developer instructions
+// and escape marker boundaries before wrapping it in model context.
+fn command_fragment(body: serde_json::Value) -> InternalModelContextFragment {
+    InternalModelContextFragment::new(
+        InternalContextSource::from_static("command_sessions"),
+        body.to_string().replace('<', "\\u003c"),
+    )
+}
+
+#[tracing::instrument(level = "trace", skip_all)]
+async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal: TerminalSession) {
+    const NOTICE_TOKENS: usize = 512;
+    let process = &terminal.process;
+    let id = terminal.process_id;
+    // Commit readiness before suppressing a preview. A concurrent wait-any
+    // must include this command if its subscription accepted the signal.
+    if process.finished.send(true).is_ok() || process.completion_review.initialized() {
+        let status = process.termination_reason().map_or_else(
+            || format!("exited with code {}", process.exit_code().unwrap_or(-1)),
+            str::to_owned,
+        );
+        session
+            .record_background_terminal_notice(format!("Shell session {id} finished ({status})."))
+            .await;
+        return;
+    }
+
+    let budget = super::resolve_max_tokens(process.max_output_tokens);
+    let mut result = terminal.completed_result(budget).await;
+    let body = if review_completion(session, step, &terminal, &result)
+        .await
+        .is_err()
+    {
+        serde_json::json!({
+            "session_id": id, "status": "completed", "event_call_id": terminal.call_id,
+            "result_blocked": true
+        })
+    } else {
+        if budget > NOTICE_TOKENS
+            && result.raw_output.text.len()
+                > codex_utils_output_truncation::TruncationPolicy::Tokens(NOTICE_TOKENS)
+                    .byte_budget()
+        {
+            result.details = process
+                .result_details(&mut result.raw_output, Some(NOTICE_TOKENS))
+                .await;
+        }
+        result.process_id = Some(id);
+        result.command_value()
+    };
+    session
+        .record_terminal_fragment(command_fragment(body))
+        .await;
+}
+
 /// Spawn a background watcher that waits for the PTY to exit and then emits a
 /// single ExecCommandEnd event with the aggregated transcript.
 #[allow(clippy::too_many_arguments)]
@@ -167,14 +270,42 @@ pub(crate) fn spawn_exit_watcher(
     network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
 ) {
     let session_ref = Arc::clone(&context.session);
-    let turn_ref = Arc::clone(&context.step_context.turn);
+    let step = Arc::clone(&context.step_context);
+    let turn_ref = Arc::clone(&step.turn);
     let call_id = context.call_id.clone();
     let exit_token = process.cancellation_token();
     let output_drained = process.output_drained_notify();
     let interaction_lock = process.interaction_lock();
 
     tokio::spawn(async move {
+        let timeout = async {
+            if let Some(deadline) = process.deadline {
+                tokio::time::sleep_until(deadline).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        let stop = tokio::select! {
+            biased;
+            _ = exit_token.cancelled() => None,
+            _ = process.cancel_foreground.cancelled() => Some("cancelled"),
+            _ = timeout => Some("timeout"),
+            _ = deliver_terminal_batches(&process, &session_ref, &turn_ref, process_id) => unreachable!(),
+        };
+        if let Some(reason) = stop
+            && let Ok(_permit) = process.terminate_gate.acquire().await
+            && !process.has_exited()
+            && !process.termination_requested.load(Ordering::Acquire)
+        {
+            if reason == "timeout" {
+                process.mark_timed_out();
+            }
+            if let Err(err) = process.terminate_confirmed().await {
+                process.fail_and_terminate(err.to_string());
+            }
+        }
         exit_token.cancelled().await;
+        let _ = process.elapsed.set(started_at.elapsed());
         output_drained.notified().await;
         // Deferred network denial deliberately remains observable for a short
         // window after process exit. Do not classify the terminal event until
@@ -192,7 +323,7 @@ pub(crate) fn spawn_exit_watcher(
             process.record_skill_reads();
             emit_failed_exec_end_for_unified_exec(
                 process.sandbox_type(),
-                session_ref,
+                Arc::clone(&session_ref),
                 turn_ref,
                 call_id,
                 command,
@@ -211,7 +342,7 @@ pub(crate) fn spawn_exit_watcher(
             process.record_skill_reads();
             emit_exec_end_for_unified_exec(
                 process.sandbox_type(),
-                session_ref,
+                Arc::clone(&session_ref),
                 turn_ref,
                 call_id,
                 command,
@@ -226,6 +357,47 @@ pub(crate) fn spawn_exit_watcher(
             )
             .await;
         }
+        drop(_interaction_guard);
+        // Handoff and exit can race, even for a command that completed at launch.
+        process
+            .output_handles()
+            .collection_finished
+            .cancelled()
+            .await;
+        let handed_off = process.background.load(Ordering::Acquire);
+        if handed_off || process.cancel_foreground.is_cancelled() {
+            let mut buffers = process.output_handles().output_buffer.lock().await;
+            buffers.log.finish(process.termination_reason()).await;
+            buffers.pending = Default::default();
+        }
+        if !process.termination_requested.load(Ordering::Acquire) {
+            process.close_transport();
+        }
+        if process.cancel_foreground.is_cancelled() {
+            session_ref
+                .services
+                .unified_exec_manager
+                .release_process(process_id, Some(&process))
+                .await;
+        }
+        // Shutdown and eviction remove the handle before stopping the command.
+        // Never advertise a result that a resumed thread cannot retrieve.
+        if handed_off {
+            let terminal = session_ref
+                .services
+                .unified_exec_manager
+                .process_store
+                .lock()
+                .await
+                .processes
+                .get(&process_id)
+                .filter(|entry| Arc::ptr_eq(&entry.process, &process))
+                .map(TerminalSession::from);
+            if let Some(terminal) = terminal {
+                notify_completion(&session_ref, &step, terminal).await;
+            }
+        }
+        process.finished.send_replace(true);
     });
 }
 

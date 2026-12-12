@@ -50,7 +50,8 @@ pub(crate) struct PreparedExecCommand {
     pub(crate) justification: Option<String>,
     pub(crate) prefix_rule: Option<Vec<String>>,
     pub(crate) tty: bool,
-    pub(crate) yield_time_ms: u64,
+    pub(crate) background: bool,
+    pub(crate) timeout: Option<Duration>,
     pub(crate) max_output_tokens: Option<usize>,
     pub(crate) completion_timeout: Option<Duration>,
 }
@@ -220,7 +221,11 @@ impl<'a> ParsedExecCommand<'a> {
         let completion_timeout = match lifetime {
             ExecCommandLifetime::Interactive => None,
             ExecCommandLifetime::OneShot => {
-                args.tty = false;
+                if args.tty || args.background {
+                    return Err(FunctionCallError::RespondToModel(
+                        "Managed commands cannot run in the background or use a terminal.".into(),
+                    ));
+                }
                 Some(Duration::from_millis(
                     args.timeout_ms.unwrap_or(DEFAULT_EXEC_COMMAND_TIMEOUT_MS),
                 ))
@@ -280,7 +285,8 @@ impl<'a> ParsedExecCommand<'a> {
             turn_environment: turn_environment.clone(),
             resolved: resolved_command,
             hook_command: args.cmd,
-            yield_time_ms: args.yield_time_ms,
+            background: args.background,
+            timeout: args.timeout_ms.map(Duration::from_millis),
             max_output_tokens: args.max_output_tokens,
             completion_timeout,
             cwd,

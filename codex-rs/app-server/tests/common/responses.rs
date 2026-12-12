@@ -14,7 +14,7 @@ pub fn create_command_execution_sse_response(
         "workdir": workdir.map(|w| w.to_string_lossy()),
     });
     if let Some(timeout_ms) = timeout_ms {
-        arguments["yield_time_ms"] = json!(timeout_ms);
+        arguments["timeout_ms"] = json!(timeout_ms);
     }
     let tool_call_arguments = serde_json::to_string(&arguments)?;
     Ok(responses::sse(vec![
@@ -34,7 +34,7 @@ pub fn create_escalated_command_execution_sse_response(
     let tool_call_arguments = serde_json::to_string(&json!({
         "cmd": command_str,
         "workdir": workdir.map(|w| w.to_string_lossy()),
-        "yield_time_ms": timeout_ms,
+        "timeout_ms": timeout_ms,
         "sandbox_permissions": "require_escalated",
         "justification": "Test approval request."
     }))?;
@@ -64,7 +64,6 @@ pub fn create_exec_command_sse_response(call_id: &str) -> anyhow::Result<String>
         .collect::<Vec<_>>();
     let tool_call_arguments = serde_json::to_string(&json!({
         "cmd": command.join(" "),
-        "yield_time_ms": 500
     }))?;
     Ok(responses::sse(vec![
         responses::ev_response_created("resp-1"),

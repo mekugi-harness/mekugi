@@ -556,7 +556,7 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -
     };
     let script = format!(
         r#"{fs_step}
-           const run = await tools.exec_command({{cmd:"printf '\\0changed' > shell.bin; printf 'shell-ignored' > private; read answer; exit 7", tty:true, yield_time_ms:1}});
+           const run = await tools.exec_command({{cmd:"printf '\\0changed' > shell.bin; printf 'shell-ignored' > private; read answer; exit 7", tty:true}});
            const during = await tools.exec_command({{cmd:"mchanges --list"}});
            if (!during.output.includes("agent_fs") || during.output.includes("git_shell")) throw Error(during.output);
            const done = await tools.write_stdin({{session_id:run.session_id, chars:"finish\n"}});

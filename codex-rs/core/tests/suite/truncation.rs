@@ -72,7 +72,6 @@ async fn tool_call_output_configured_limit_chars_type() -> Result<()> {
     };
     let args = serde_json::json!({
         "cmd": command,
-        "yield_time_ms": 5_000,
         "max_output_tokens": 100_000,
     });
 
@@ -151,7 +150,6 @@ async fn tool_call_output_exceeds_limit_truncated_chars_limit() -> Result<()> {
     };
     let args = serde_json::json!({
         "cmd": command,
-        "yield_time_ms": 5_000,
     });
 
     // First response: model tells us to run the tool; second: complete the turn.
@@ -227,7 +225,6 @@ async fn tool_call_output_exceeds_limit_truncated_for_model() -> Result<()> {
     };
     let args = serde_json::json!({
         "cmd": command,
-        "yield_time_ms": 5_000,
     });
 
     // First response: model tells us to run the tool; second: complete the turn.
@@ -309,7 +306,6 @@ async fn tool_call_output_truncated_only_once() -> Result<()> {
     };
     let args = serde_json::json!({
         "cmd": command,
-        "yield_time_ms": 5_000,
     });
 
     mount_sse_once(
@@ -596,7 +592,6 @@ async fn token_policy_marker_reports_tokens() -> Result<()> {
     let call_id = "shell-token-marker";
     let args = json!({
         "cmd": "seq 1 150",
-        "yield_time_ms": 5_000,
     });
 
     mount_sse_once(
@@ -649,7 +644,6 @@ async fn byte_policy_marker_reports_bytes() -> Result<()> {
     let call_id = "shell-byte-marker";
     let args = json!({
         "cmd": "seq 1 150",
-        "yield_time_ms": 5_000,
     });
 
     mount_sse_once(
@@ -702,7 +696,6 @@ async fn exec_command_output_not_truncated_with_custom_limit() -> Result<()> {
     let call_id = "shell-no-trunc";
     let args = json!({
         "cmd": "seq 1 1000",
-        "yield_time_ms": 5_000,
     });
     let expected_body: String = (1..=1000).map(|i| format!("{i}\n")).collect();
 

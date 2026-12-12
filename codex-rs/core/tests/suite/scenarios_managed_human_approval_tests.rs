@@ -85,8 +85,7 @@ justification = "A person must approve this command."
                 ev_function_call(
                     &call_id,
                     "exec_command",
-                    &json!({"cmd": "echo checkpoint-ok", "login": false, "yield_time_ms": 10000})
-                        .to_string(),
+                    &json!({"cmd": "echo checkpoint-ok", "login": false}).to_string(),
                 ),
                 ev_completed(&call_id),
             ]),

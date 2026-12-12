@@ -390,7 +390,6 @@ async fn approved_remote_shell_runs_in_remote_cwd() -> Result<()> {
         "cmd": command,
         "shell": shell,
         "login": false,
-        "yield_time_ms": 10_000,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Test target-native command approval cwd.",
     }))?;
@@ -518,7 +517,6 @@ async fn environment_permissions_follow_configuration_ownership() -> Result<()> 
         "cmd": command,
         "shell": shell,
         "login": false,
-        "yield_time_ms": 10_000,
         "sandbox_permissions": SandboxPermissions::UseDefault,
     }))?;
     let response_mock = mount_sse_sequence(
@@ -3767,7 +3765,6 @@ async fn exec_command_routes_to_selected_remote_environment() -> Result<()> {
             "shell": "/bin/sh",
             "cmd": format!("cat {remote_marker_name}"),
             "login": false,
-            "yield_time_ms": 1_000,
             "environment_id": REMOTE_ENVIRONMENT_ID,
         }),
         Some(vec![local_selection, remote_selection]),
@@ -3850,7 +3847,6 @@ async fn remote_exec_materializes_target_roots_before_sandbox_selection() -> Res
                         "shell": "bash",
                         "cmd": format!("cat {SECRET_FILE}"),
                         "login": false,
-                        "yield_time_ms": 1_000,
                         "environment_id": REMOTE_ENVIRONMENT_ID,
                         "sandbox_permissions": SandboxPermissions::RequireEscalated,
                     })
@@ -4044,7 +4040,6 @@ async fn remote_request_permissions_grant_unblocks_later_remote_exec() -> Result
                         "shell": "/bin/sh",
                         "cmd": command,
                         "login": false,
-                        "yield_time_ms": 1_000,
                         "environment_id": REMOTE_ENVIRONMENT_ID,
                     })
                     .to_string(),

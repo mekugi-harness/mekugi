@@ -16,6 +16,8 @@ use uuid::Uuid;
 use super::oneshot::Completion;
 use super::process::OutputDrainPolicy;
 
+use super::command_log::CommandStatus;
+use super::command_log::HandoffReason;
 use crate::codex_thread::BackgroundTerminalInfo;
 use crate::exec_env::CODEX_PERMISSION_PROFILE_ENV_VAR;
 use crate::exec_env::CODEX_THREAD_ID_ENV_VAR;
@@ -41,10 +43,8 @@ use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::ExecCommandRequest;
 use crate::unified_exec::ExecRequest;
 use crate::unified_exec::ExecServerEnvConfig;
+use crate::unified_exec::INTERACTIVE_BATCH;
 use crate::unified_exec::MAX_UNIFIED_EXEC_PROCESSES;
-use crate::unified_exec::MAX_YIELD_TIME_MS;
-use crate::unified_exec::MIN_EMPTY_YIELD_TIME_MS;
-use crate::unified_exec::MIN_YIELD_TIME_MS;
 use crate::unified_exec::ProcessEntry;
 use crate::unified_exec::ProcessStore;
 use crate::unified_exec::TerminalSession;
@@ -57,7 +57,6 @@ use crate::unified_exec::async_watcher::emit_exec_end_for_unified_exec;
 use crate::unified_exec::async_watcher::emit_failed_exec_end_for_unified_exec;
 use crate::unified_exec::async_watcher::spawn_exit_watcher;
 use crate::unified_exec::async_watcher::start_streaming_output;
-use crate::unified_exec::clamp_yield_time;
 use crate::unified_exec::generate_chunk_id;
 use crate::unified_exec::process::OutputBuffers;
 use crate::unified_exec::process::OutputHandles;
@@ -232,7 +231,7 @@ fn exec_server_params_for_request(
     }
 }
 
-/// Borrowed process state prepared for a `write_stdin` or poll operation.
+/// Borrowed process state prepared for a `write_stdin` operation.
 struct PreparedProcessHandles {
     process: Arc<UnifiedExecProcess>,
     output: OutputHandles,
@@ -246,6 +245,7 @@ struct PreparedProcessHandles {
 
 struct InitialExecCommandGuard {
     active: Option<Arc<AtomicBool>>,
+    foreground: Option<Arc<UnifiedExecProcess>>,
     collection_finished: CancellationToken,
 }
 
@@ -253,6 +253,9 @@ impl Drop for InitialExecCommandGuard {
     fn drop(&mut self) {
         if let Some(active) = self.active.as_ref() {
             active.store(false, Ordering::Release);
+        }
+        if let Some(process) = self.foreground.take() {
+            process.cancel_foreground.cancel();
         }
         self.collection_finished.cancel();
     }
@@ -292,6 +295,40 @@ async fn emit_failed_initial_exec_end_if_unstored(
     .await;
 }
 
+impl TerminalSession {
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(super) async fn completed_result(&self, budget: usize) -> ExecCommandToolOutput {
+        let process = &self.process;
+        let buffers = process.output_handles().output_buffer.lock().await;
+        let original_token_count = usize::try_from(approx_tokens_from_byte_count(
+            buffers.transcript.total_bytes(),
+        ))
+        .unwrap_or(usize::MAX);
+        let mut raw_output = CapturedStream::from(&buffers.transcript);
+        drop(buffers);
+        let details = process.result_details(&mut raw_output, Some(budget)).await;
+        ExecCommandToolOutput {
+            details,
+            event_call_id: self.call_id.clone(),
+            chunk_id: generate_chunk_id(),
+            wall_time: process
+                .elapsed
+                .get()
+                .copied()
+                .unwrap_or_else(|| process.started_at.elapsed()),
+            raw_output,
+            truncation_policy: codex_utils_output_truncation::TruncationPolicy::Tokens(budget),
+            max_output_tokens: Some(budget),
+            process_id: None,
+            exit_code: process.exit_code(),
+            original_token_count: Some(original_token_count),
+            hook_command: Some(self.hook_command.clone()),
+            tool_cwd: self.tool_cwd.clone(),
+            truncated_output_dir: None,
+        }
+    }
+}
+
 impl UnifiedExecProcessManager {
     pub(crate) async fn allocate_process_id(&self) -> i32 {
         loop {
@@ -325,7 +362,7 @@ impl UnifiedExecProcessManager {
             .await;
     }
 
-    async fn release_process(
+    pub(super) async fn release_process(
         &self,
         process_id: i32,
         expected_process: Option<&Arc<UnifiedExecProcess>>,
@@ -385,6 +422,15 @@ impl UnifiedExecProcessManager {
         let prepared = &request.prepared;
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
+        if prepared
+            .timeout
+            .is_some_and(|timeout| Instant::now().checked_add(timeout).is_none())
+        {
+            self.release_process_id(request.process_id).await;
+            return Err(UnifiedExecError::process_failed(
+                "timeout_ms is too large".into(),
+            ));
+        }
         let watch = self.shell_roots.watch(&request, context).await;
         let process = self.open_session_with_approval(&request, context).await;
 
@@ -399,6 +445,11 @@ impl UnifiedExecProcessManager {
             mut process,
             permissions,
         } = attempt;
+        // The startup grace honors both deadlines. One-shot execution owns
+        // its own timeout and cancellation after launch.
+        if completion.is_some() {
+            process.deadline = None;
+        }
         process.capture_shell_exit(watch, &self.publications, context);
         let output_receiver = process.take_output_receiver();
         let process = Arc::new(process);
@@ -437,7 +488,7 @@ impl UnifiedExecProcessManager {
             plugin_attribution.clone(),
         );
         emitter.emit(event_ctx, ToolEventStage::Begin).await;
-        // Serialize remote collection with later polls and final transcript publication.
+        // Serialize remote collection with terminal input and final transcript publication.
         let _interaction_guard =
             if process.output_handles().drain_policy == OutputDrainPolicy::WaitForOutputClosure {
                 Some(process.interaction_lock().lock_owned().await)
@@ -445,9 +496,10 @@ impl UnifiedExecProcessManager {
                 None
             };
         start_streaming_output(&process, context, output_receiver);
-        let start = Instant::now();
-        // Persist live sessions and remote output that remains pollable after an early exit.
-        let process_stored = (!process.has_exited() && process.exit_code().is_none())
+        let start = process.started_at;
+        // Persist live sessions and remote output that remains pending after an early exit.
+        let process_stored = prepared.background
+            || (!process.has_exited() && process.exit_code().is_none())
             || (process.output_handles().drain_policy == OutputDrainPolicy::WaitForOutputClosure
                 && !process
                     .output_handles()
@@ -455,6 +507,7 @@ impl UnifiedExecProcessManager {
                     .load(Ordering::Acquire));
         let mut initial_exec_command_guard = InitialExecCommandGuard {
             active: None,
+            foreground: completion.is_none().then(|| Arc::clone(&process)),
             collection_finished: process.output_handles().collection_finished.clone(),
         };
         if process_stored {
@@ -478,23 +531,28 @@ impl UnifiedExecProcessManager {
             )
             .await;
         }
-        let yield_time_ms = clamp_yield_time(prepared.yield_time_ms);
-        // For the initial exec_command call, we both stream output to events
-        // (via start_streaming_output above) and collect a snapshot here for
-        // the tool response body.
-        let wait = completion.as_ref().map_or_else(
-            || Duration::from_millis(yield_time_ms),
-            |completion| completion.timeout,
-        );
+        let wait = if let Some(completion) = completion.as_ref() {
+            completion.timeout
+        } else if prepared.background {
+            Duration::ZERO
+        } else if prepared.tty {
+            INTERACTIVE_BATCH
+        } else {
+            self.foreground_wait
+        };
         let deadline = start
             .checked_add(wait)
             .ok_or_else(|| UnifiedExecError::process_failed("timeout_ms is too large".into()))?;
-        let mut collected_output = Self::collect_output_until_deadline(
-            process.output_handles(),
-            Some(context.session.subscribe_elicitation_pause_state()),
-            deadline,
-        )
-        .await;
+        let mut collected_output = if prepared.background {
+            HeadTailBuffer::default()
+        } else {
+            Self::collect_output_until_deadline(
+                process.output_handles(),
+                Some(context.session.subscribe_elicitation_pause_state()),
+                deadline,
+            )
+            .await
+        };
         let mut original_token_count = usize::try_from(approx_tokens_from_byte_count(
             collected_output.total_bytes(),
         ))
@@ -536,7 +594,9 @@ impl UnifiedExecProcessManager {
             return Err(UnifiedExecError::process_failed(message));
         }
         let process_id = request.process_id;
-        let (response_process_id, exit_code) = if process_stored {
+        let (response_process_id, exit_code) = if prepared.background {
+            (Some(process_id), None)
+        } else if process_stored {
             let retention = if completion.is_some() {
                 OutputRetention::UntilExit
             } else {
@@ -551,8 +611,8 @@ impl UnifiedExecProcessManager {
                     process_id,
                     ..
                 } => (Some(process_id), exit_code),
-                ProcessStatus::Exited { exit_code, entry } => {
-                    entry.process.cancellation_token().cancel();
+                ProcessStatus::Exited { exit_code } => {
+                    process.cancellation_token().cancel();
                     let trailing = std::mem::take(&mut output_buffer.lock().await.pending);
                     if trailing.retained_bytes() > 0 || trailing.omitted_bytes() > 0 {
                         collected_output.push_buffer(trailing);
@@ -578,7 +638,7 @@ impl UnifiedExecProcessManager {
                                 )
                             })?;
                     }
-                    entry.process.record_skill_reads();
+                    process.record_skill_reads();
                     (None, exit_code)
                 }
                 ProcessStatus::Unknown => {
@@ -622,7 +682,26 @@ impl UnifiedExecProcessManager {
         if response_process_id.is_none() {
             process.wait_for_evidence().await;
         }
+        let mut details = if prepared.background {
+            Default::default()
+        } else {
+            process
+                .result_details(&mut collected, prepared.max_output_tokens)
+                .await
+        };
+        if response_process_id.is_some() {
+            details.status = if prepared.background {
+                CommandStatus::Backgrounded(HandoffReason::Requested)
+            } else if prepared.tty {
+                CommandStatus::Interactive
+            } else {
+                CommandStatus::Backgrounded(HandoffReason::ForegroundWaitElapsed)
+            };
+            process.background.store(true, Ordering::Release);
+        }
+        initial_exec_command_guard.foreground = None;
         let response = ExecCommandToolOutput {
+            details,
             event_call_id: context.call_id.clone(),
             chunk_id,
             wall_time,
@@ -658,7 +737,7 @@ impl UnifiedExecProcessManager {
             call_id = trace_id(&context.call_id),
             original_exec_call_id = tracing::field::Empty,
             unified_exec_process_id = request.terminal.process_id,
-            interaction = if request.input.is_empty() { "poll" } else { "write" },
+            interaction = "write",
             outcome = tracing::field::Empty,
         )
     )]
@@ -688,7 +767,12 @@ impl UnifiedExecProcessManager {
         if let Some(call_id) = trace_id(&request.terminal.call_id) {
             tracing::Span::current().record("original_exec_call_id", call_id);
         }
-        // Serialize writes and polls on the original terminal.
+        if request.input.is_empty() {
+            return Err(UnifiedExecError::process_failed(
+                "stdin requires nonempty input".into(),
+            ));
+        }
+        // Serialize writes on the original terminal.
         let _interaction_guard = locked_process.interaction_lock().lock_owned().await;
         // A queued write must observe strict review enabled while it was waiting.
         let strict_auto_review = context.step_context.turn.strict_auto_review_enabled();
@@ -772,7 +856,7 @@ impl UnifiedExecProcessManager {
         let remote_exited =
             process.has_exited() && output.drain_policy == OutputDrainPolicy::WaitForOutputClosure;
         // A write racing with remote exit still collects the final output.
-        if !request.input.is_empty() && !remote_exited {
+        if !remote_exited {
             if !tty {
                 if request.input == INTERRUPT {
                     process.interrupt().await?;
@@ -781,11 +865,7 @@ impl UnifiedExecProcessManager {
                 }
             } else {
                 match process.write(request.input.as_bytes()).await {
-                    Ok(()) => {
-                        // Give the remote process a brief window to react so that we are
-                        // more likely to capture its output in the poll below.
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
+                    Ok(()) => {}
                     Err(err) => {
                         if !process.has_exited() {
                             if matches!(err, UnifiedExecError::ProcessFailed { .. }) {
@@ -799,21 +879,11 @@ impl UnifiedExecProcessManager {
             }
         }
 
-        let yield_time_ms = {
-            // Empty polls use configurable background timeout bounds. Non-empty
-            // writes keep a fixed max cap so interactive stdin remains responsive.
-            let time_ms = request.yield_time_ms.max(MIN_YIELD_TIME_MS);
-            if request.input.is_empty() {
-                time_ms.clamp(MIN_EMPTY_YIELD_TIME_MS, self.max_write_stdin_yield_time_ms)
-            } else {
-                time_ms.min(MAX_YIELD_TIME_MS)
-            }
-        };
         let start = Instant::now();
-        let deadline = start + Duration::from_millis(yield_time_ms);
+        let deadline = start + INTERACTIVE_BATCH;
         let mut collected_output =
             Self::collect_output_until_deadline(&output, pause_state, deadline).await;
-        let wall_time = Instant::now().saturating_duration_since(start);
+        let wall_time = process.started_at.elapsed();
 
         let mut original_token_count = usize::try_from(approx_tokens_from_byte_count(
             collected_output.total_bytes(),
@@ -836,8 +906,8 @@ impl UnifiedExecProcessManager {
                 call_id,
                 process_id,
             } => (Some(process_id), exit_code, call_id),
-            ProcessStatus::Exited { exit_code, entry } => {
-                entry.process.cancellation_token().cancel();
+            ProcessStatus::Exited { exit_code } => {
+                process.cancellation_token().cancel();
                 let trailing = std::mem::take(&mut output.output_buffer.lock().await.pending);
                 if trailing.retained_bytes() > 0 || trailing.omitted_bytes() > 0 {
                     collected_output.push_buffer(trailing);
@@ -847,8 +917,7 @@ impl UnifiedExecProcessManager {
                     .unwrap_or(usize::MAX);
                     collected = CapturedStream::from(&collected_output);
                 }
-                entry.process.record_skill_reads();
-                let call_id = entry.call_id.clone();
+                process.record_skill_reads();
                 (None, exit_code, call_id)
             }
             ProcessStatus::Unknown => {
@@ -864,7 +933,14 @@ impl UnifiedExecProcessManager {
         if process_id.is_none() {
             process.wait_for_evidence().await;
         }
+        let mut details = process
+            .result_details(&mut collected, request.max_output_tokens)
+            .await;
+        if process_id.is_some() {
+            details.status = CommandStatus::Interactive;
+        }
         let response = ExecCommandToolOutput {
+            details,
             event_call_id,
             chunk_id,
             wall_time,
@@ -881,10 +957,7 @@ impl UnifiedExecProcessManager {
             )),
         };
 
-        let should_emit_interaction = !request.input.is_empty() || response.process_id.is_some();
-        if should_emit_interaction
-            && let Some(WriteStdinInteractionEvent { session, turn }) = request.interaction_event
-        {
+        if let Some(WriteStdinInteractionEvent { session, turn }) = request.interaction_event {
             let interaction = TerminalInteractionEvent {
                 call_id: response.event_call_id.clone(),
                 process_id: response
@@ -922,7 +995,7 @@ impl UnifiedExecProcessManager {
         if entry.process.has_exited() {
             let output = entry.process.output_handles();
             // Never wait for output under the shared process-store lock. Retain busy output
-            // for another poll; closed, empty output cannot grow again.
+            // for the exit watcher; closed, empty output cannot grow again.
             if retention == OutputRetention::UntilCollected
                 && output.drain_policy == OutputDrainPolicy::WaitForOutputClosure
                 && !entry.process.termination_requested.load(Ordering::Acquire)
@@ -938,13 +1011,10 @@ impl UnifiedExecProcessManager {
                     process_id,
                 };
             }
-            let Some(entry) = store.remove(process_id) else {
-                return ProcessStatus::Unknown;
-            };
-            ProcessStatus::Exited {
-                exit_code,
-                entry: Box::new(entry),
+            if !entry.process.background.load(Ordering::Acquire) {
+                store.remove(process_id);
             }
+            ProcessStatus::Exited { exit_code }
         } else {
             ProcessStatus::Alive {
                 exit_code,
@@ -1055,15 +1125,23 @@ impl UnifiedExecProcessManager {
         process_id: i32,
         tool_ctx: &UnifiedExecContext,
         request: ExecRequest<'_>,
-        tty: bool,
-        environment: &codex_exec_server::Environment,
+        prepared: &crate::tools::handlers::unified_exec::preparation::PreparedExecCommand,
     ) -> Result<UnifiedExecProcess, ToolError> {
         self.open_session_with_prepared_exec_env(
             process_id,
             request,
             Some(tool_ctx),
-            tty,
-            environment,
+            prepared.tty,
+            super::process::Launch {
+                log_dir: Some(crate::exec_env::session_tmp_path(
+                    tool_ctx.session.session_id(),
+                )),
+                max_output_tokens: prepared.max_output_tokens,
+                timeout: prepared.completion_timeout.or(prepared.timeout),
+                background: prepared.background,
+                interactive: prepared.tty,
+            },
+            prepared.turn_environment.environment().as_ref(),
         )
         .await
         .map_err(|err| match err {
@@ -1082,6 +1160,7 @@ impl UnifiedExecProcessManager {
         request: ExecRequest<'_>,
         tool_ctx: Option<&UnifiedExecContext>,
         tty: bool,
+        launch: super::process::Launch,
         environment: &codex_exec_server::Environment,
     ) -> Result<UnifiedExecProcess, UnifiedExecError> {
         if environment.is_remote() || request.shell_snapshot.is_some() {
@@ -1105,8 +1184,12 @@ impl UnifiedExecProcessManager {
             } else {
                 OutputDrainPolicy::BoundedAfterExit
             };
-            return UnifiedExecProcess::from_exec_server_started(started, output_drain_policy)
-                .await;
+            return UnifiedExecProcess::from_exec_server_started(
+                started,
+                output_drain_policy,
+                launch,
+            )
+            .await;
         }
 
         // TODO(anp): Keep PathUri through the local PTY/process launch boundary.
@@ -1134,7 +1217,7 @@ impl UnifiedExecProcessManager {
         .await;
         let spawned =
             spawn_result.map_err(|err| UnifiedExecError::create_process(err.to_string()))?;
-        UnifiedExecProcess::from_spawned(spawned).await
+        UnifiedExecProcess::from_spawned(spawned, launch).await
     }
 
     #[tracing::instrument(
@@ -1508,6 +1591,62 @@ impl UnifiedExecProcessManager {
         self.publications.wait().await;
     }
 
+    /// Snapshot identities before waiting. Completion stays latched for late and
+    /// concurrent observers, and dropping an observer never signals the process.
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(crate) async fn wait_commands(
+        &self,
+        ids: &[i32],
+        mode: super::WaitMode,
+        max_tokens: Option<usize>,
+    ) -> Result<Vec<(TerminalSession, ExecCommandToolOutput)>, UnifiedExecError> {
+        let selected = {
+            let store = self.process_store.lock().await;
+            ids.iter()
+                .map(|&process_id| {
+                    let entry = store
+                        .processes
+                        .get(&process_id)
+                        .filter(|entry| entry.process.background.load(Ordering::Acquire))
+                        .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
+                    Ok(TerminalSession::from(entry))
+                })
+                .collect::<Result<Vec<_>, UnifiedExecError>>()?
+        };
+        // The receiver lifetime identifies active waits, including cancellation.
+        let mut subscriptions = selected
+            .iter()
+            .map(|terminal| terminal.process.finished.subscribe())
+            .collect::<Vec<_>>();
+        let waits = subscriptions.iter_mut().map(|rx| {
+            Box::pin(async move {
+                let _ = rx.wait_for(|done| *done).await;
+            })
+        });
+        match mode {
+            super::WaitMode::Any => {
+                futures::future::select_all(waits).await;
+            }
+            super::WaitMode::All => {
+                futures::future::join_all(waits).await;
+            }
+        }
+        // Stop accepting signals before choosing results. Later completions
+        // must deliver their own output even while we render this batch.
+        drop(subscriptions);
+        let completed = selected
+            .into_iter()
+            .filter(|terminal| *terminal.process.finished.borrow())
+            .collect::<Vec<_>>();
+        let budget = super::resolve_max_tokens(max_tokens) / completed.len();
+        let mut results = Vec::with_capacity(completed.len());
+        for terminal in completed {
+            let result = terminal.completed_result(budget).await;
+            results.push((terminal, result));
+        }
+        Ok(results)
+    }
+
     pub(crate) async fn resolve_terminal(
         &self,
         process_id: i32,
@@ -1516,13 +1655,12 @@ impl UnifiedExecProcessManager {
         let entry = store
             .processes
             .get(&process_id)
+            .filter(|entry| {
+                !entry.process.has_exited()
+                    && !entry.initial_exec_command_active.load(Ordering::Acquire)
+            })
             .ok_or(UnifiedExecError::UnknownProcessId { process_id })?;
-        Ok(TerminalSession {
-            process_id,
-            process: Arc::clone(&entry.process),
-            call_id: entry.call_id.clone(),
-            environment_id: entry.environment_id.clone(),
-        })
+        Ok(TerminalSession::from(entry))
     }
 
     pub(crate) async fn process_count(&self) -> usize {
@@ -1599,6 +1737,9 @@ impl UnifiedExecProcessManager {
             return Ok(TerminateProcessOutcome::Stale);
         }
 
+        if *process.finished.borrow() {
+            return Ok(TerminateProcessOutcome::Stale);
+        }
         let outcome = if process.has_exited() {
             // Stop the output producer even when only its inherited pipes remain open.
             process.terminate();
@@ -1620,6 +1761,7 @@ impl UnifiedExecProcessManager {
         if store.processes.get(&process_id).is_some_and(|entry| {
             Arc::ptr_eq(&entry.process, &process)
                 && !entry.initial_exec_command_active.load(Ordering::Acquire)
+                && !process.background.load(Ordering::Acquire)
         }) {
             store.remove(process_id);
         }
@@ -1647,7 +1789,6 @@ enum ProcessStatus {
     },
     Exited {
         exit_code: Option<i32>,
-        entry: Box<ProcessEntry>,
     },
     Unknown,
 }

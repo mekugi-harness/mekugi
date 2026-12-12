@@ -22,6 +22,7 @@ use crate::tools::handlers::SendMessageToUserAsyncHandler;
 use crate::tools::handlers::TestSyncHandler;
 use crate::tools::handlers::ToolSearchHandlerCache;
 use crate::tools::handlers::ViewImageHandler;
+use crate::tools::handlers::WaitCommandHandler;
 use crate::tools::handlers::WaitForEnvironmentHandler;
 use crate::tools::handlers::WriteStdinHandler;
 use crate::tools::handlers::extension_tools::ExtensionToolAdapter;
@@ -1250,6 +1251,7 @@ fn add_shell_tools(context: &CoreToolPlanContext<'_>, registry: &mut ToolRegistr
     };
     registry.add(command.with_helper_guidance(helper_guidance));
     if unified_exec {
+        registry.add(WaitCommandHandler);
         registry.add(WriteStdinHandler);
     }
 }

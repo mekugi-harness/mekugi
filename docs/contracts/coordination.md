@@ -6,8 +6,9 @@ Inherited from [product requirements](../product.md#user-requirements):
 - Keep stock Codex V2 as the owner of execution, agent membership, scheduling, messages,
   interruption, completion, restoration, and delivery. Do not maintain a second assignment ledger,
   wait state machine, or conversation store.
-- Preserve one interactive UI, the stock JavaScript execution interface, stock non-wait tool
-  schemas/names, and product-local resume.
+- Preserve one interactive UI, the stock JavaScript execution interface and
+  product-local resume. Keep stock non-wait tool names and schemas except
+  for the completion-driven shell contract below.
 - Fresh delegates can start preloaded with selected sources under their own permissions; assignments
   and messages can snapshot explicit source references at send time.
 - Parents can wait for any or all current descendant outcomes without polling; addressed messages
@@ -37,6 +38,28 @@ Inherited from [product requirements](../product.md#user-requirements):
   A queued message alone does not assign work.
   `new_context` owns summary-free reset and source reload separately (wait-specific reset
   composition is deferred; a `new_context` acknowledgement is not completion proof).
+- **Shell sessions** use `exec_command` as their sole launcher. The default
+  foreground wait pauses the JavaScript cell deadline until exit or a single
+  handoff at the runtime threshold. `background: true` hands off on launch.
+  Background handoffs return a `session_id`, `status: "backgrounded"`
+  and `handoff_reason` of `foreground_wait_elapsed` or `requested`.
+  A live PTY (`tty: true`) returns `status: "interactive"` and a session
+  ID after its first batch unless explicitly backgrounded. It accepts
+  nonempty `write_stdin` input. Neither shell tool accepts
+  `yield_time_ms`. Final results report `completed`, including errors.
+  On background completion the owner receives the reviewed result as data.
+  Output uses up to 512 tokens within the original budget. Longer output
+  includes a tail, line count and log path. An active wait or terminal
+  write can deliver the output directly, leaving only a short notice.
+  Blocked results expose neither output nor the log path.
+  `wait_command({session_ids, wait_mode})` pauses the cell deadline until
+  any (default) or all selected commands finish. Its `results` include
+  already completed commands in selection order. Results remain available
+  until eviction or shutdown. Interrupting this wait leaves commands alive.
+  A hard `timeout_ms` or command cancellation stops the process group and
+  flushes partial output. Large results include a bounded tail, `total_lines`
+  and a session-local `log_path` with ANSI escapes and redraws removed.
+  Managed one-shot execution exposes no handles, waits or stdin.
 - **Capture-aware progress & final delivery**: no new captured changes means no
   progress summary or wake. The native tool-free progress executor receives
   retained change IDs, changed paths, and capture coverage, not diffs. It

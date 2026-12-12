@@ -41,10 +41,20 @@ use crate::shell_snapshot::ShellSnapshotFile;
 const EARLY_EXIT_GRACE_PERIOD: Duration = Duration::from_millis(150);
 const REMOTE_OUTPUT_DRAIN_GRACE: Duration = Duration::from_secs(5);
 
-/// Output pending model polling and the retained completion transcript.
+#[derive(Default)]
+pub(super) struct Launch {
+    pub log_dir: Option<std::path::PathBuf>,
+    pub max_output_tokens: Option<usize>,
+    pub timeout: Option<Duration>,
+    pub background: bool,
+    pub interactive: bool,
+}
+
+/// Output pending delivery and the retained completion transcript.
 /// Append both under the same lock so cancellation cannot split an update.
 #[derive(Default)]
 pub(crate) struct OutputBuffers<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_MAX_BYTES> {
+    pub(super) log: super::command_log::CommandLog,
     pub(super) pending: HeadTailBuffer<MAX_BYTES>,
     pub(super) transcript: HeadTailBuffer<MAX_BYTES>,
 }
@@ -56,7 +66,7 @@ impl<const MAX_BYTES: usize> OutputBuffers<MAX_BYTES> {
     }
 }
 
-/// Shared output state exposed to polling and streaming consumers.
+/// Shared output state for command collection and streaming.
 #[derive(Clone)]
 pub(crate) struct OutputHandles<const MAX_BYTES: usize = UNIFIED_EXEC_OUTPUT_MAX_BYTES> {
     pub(crate) output_buffer: Arc<Mutex<OutputBuffers<MAX_BYTES>>>,
@@ -99,6 +109,15 @@ enum ProcessHandle {
 /// Unified wrapper over directly spawned PTY sessions and exec-server-backed
 /// processes.
 pub(crate) struct UnifiedExecProcess {
+    pub(super) started_at: tokio::time::Instant,
+    pub(super) deadline: Option<tokio::time::Instant>,
+    pub(super) background: AtomicBool,
+    pub(super) interactive: bool,
+    pub(super) max_output_tokens: Option<usize>,
+    pub(super) finished: watch::Sender<bool>,
+    pub(super) completion_review: tokio::sync::OnceCell<Result<(), String>>,
+    pub(super) cancel_foreground: CancellationToken,
+    pub(super) elapsed: std::sync::OnceLock<Duration>,
     process_handle: ProcessHandle,
     output_tx: broadcast::Sender<Vec<u8>>,
     output_rx: Option<broadcast::Receiver<Vec<u8>>>,
@@ -137,9 +156,14 @@ impl UnifiedExecProcess {
         process_handle: ProcessHandle,
         sandbox_type: Option<SandboxType>,
         drain_policy: OutputDrainPolicy,
+        launch: Launch,
     ) -> Self {
+        let started_at = tokio::time::Instant::now();
         let output = OutputHandles {
-            output_buffer: Arc::new(Mutex::new(OutputBuffers::default())),
+            output_buffer: Arc::new(Mutex::new(OutputBuffers {
+                log: super::command_log::CommandLog::new(launch.log_dir),
+                ..Default::default()
+            })),
             output_notify: Arc::new(Notify::new()),
             output_closed: Arc::new(AtomicBool::new(false)),
             output_closed_notify: Arc::new(Notify::new()),
@@ -152,6 +176,17 @@ impl UnifiedExecProcess {
         let (state_tx, state_rx) = watch::channel(ProcessState::default());
 
         Self {
+            started_at,
+            deadline: launch
+                .timeout
+                .and_then(|duration| started_at.checked_add(duration)),
+            background: AtomicBool::new(false),
+            interactive: launch.interactive,
+            max_output_tokens: launch.max_output_tokens,
+            finished: watch::Sender::new(false),
+            completion_review: tokio::sync::OnceCell::new(),
+            cancel_foreground: CancellationToken::new(),
+            elapsed: std::sync::OnceLock::new(),
             process_handle,
             output_tx,
             output_rx: Some(output_rx),
@@ -170,6 +205,54 @@ impl UnifiedExecProcess {
             _shell_snapshot: None,
             skill_read_receipt: StdMutex::new(None),
         }
+    }
+
+    fn startup_grace(&self) -> Duration {
+        self.deadline.map_or(EARLY_EXIT_GRACE_PERIOD, |deadline| {
+            EARLY_EXIT_GRACE_PERIOD
+                .min(deadline.saturating_duration_since(tokio::time::Instant::now()))
+        })
+    }
+
+    pub(super) fn termination_reason(&self) -> Option<&'static str> {
+        if self.timed_out() {
+            Some("timeout")
+        } else if self.failure_message().is_some() {
+            Some("failed")
+        } else if self.termination_requested.load(Ordering::Acquire) {
+            Some("cancelled")
+        } else {
+            None
+        }
+    }
+
+    #[tracing::instrument(level = "trace", skip_all)]
+    pub(super) async fn result_details(
+        &self,
+        output: &mut super::output::CapturedStream,
+        max_tokens: Option<usize>,
+    ) -> super::command_log::CommandDetails {
+        let budget = TruncationPolicy::Tokens(super::resolve_max_tokens(max_tokens))
+            .byte_budget()
+            .min(UNIFIED_EXEC_OUTPUT_MAX_BYTES / 2);
+        let mut buffers = self.output.output_buffer.lock().await;
+        let truncated = output.omitted_bytes != 0 || output.text.len() > budget;
+        let (details, tail) = buffers
+            .log
+            .summary(budget, self.termination_reason(), truncated)
+            .await;
+        if let Some(tail) = tail {
+            output.text = tail;
+            output.omitted_bytes = 0;
+        } else if truncated {
+            // A spill failure must not turn a noisy command into an unbounded result.
+            let start = output
+                .text
+                .ceil_char_boundary(output.text.len().saturating_sub(budget));
+            output.text.drain(..start);
+            output.omitted_bytes = 0;
+        }
+        details
     }
 
     pub(super) async fn write(&self, data: &[u8]) -> Result<(), UnifiedExecError> {
@@ -322,9 +405,6 @@ impl UnifiedExecProcess {
     fn finish_termination(&self) {
         self.termination_requested.store(true, Ordering::Release);
         self.output.cancellation_token.cancel();
-        if let Some(output_task) = &self.output_task {
-            output_task.abort();
-        }
     }
 
     pub(super) fn record_skill_reads(&self) {
@@ -338,7 +418,9 @@ impl UnifiedExecProcess {
         }
     }
 
-    pub(super) fn terminate(&self) {
+    /// Release backend resources after draining a retained command. Its final
+    /// status must remain intact for future waits.
+    pub(super) fn close_transport(&self) {
         match &self.process_handle {
             ProcessHandle::Local(process_handle) => process_handle.terminate(),
             ProcessHandle::ExecServer(process_handle) => {
@@ -348,12 +430,26 @@ impl UnifiedExecProcess {
                 });
             }
         }
-        self.finish_termination();
+        if let Some(output_task) = &self.output_task {
+            output_task.abort();
+        }
+    }
+
+    pub(super) fn terminate(&self) {
+        if !*self.finished.borrow() {
+            self.close_transport();
+            self.finish_termination();
+        }
     }
 
     pub(super) async fn terminate_confirmed(&self) -> Result<(), UnifiedExecError> {
         match &self.process_handle {
-            ProcessHandle::Local(process_handle) => process_handle.terminate(),
+            ProcessHandle::Local(process_handle) => {
+                process_handle.request_terminate();
+                self.termination_requested.store(true, Ordering::Release);
+                self.output.cancellation_token.cancelled().await;
+                return Ok(());
+            }
             ProcessHandle::ExecServer(process_handle) => {
                 process_handle
                     .terminate()
@@ -364,6 +460,9 @@ impl UnifiedExecProcess {
         // Termination confirms exit without reporting a new exit code. Keep any
         // status the output collector published while the request was in flight.
         self.state_tx.send_modify(|state| state.has_exited = true);
+        if let Some(output_task) = &self.output_task {
+            output_task.abort();
+        }
         self.finish_termination();
         Ok(())
     }
@@ -457,17 +556,22 @@ impl UnifiedExecProcess {
         Err(UnifiedExecError::sandbox_denied(message, exec_output))
     }
 
-    pub(super) async fn from_spawned(spawned: SpawnedPty) -> Result<Self, UnifiedExecError> {
+    pub(super) async fn from_spawned(
+        spawned: SpawnedPty,
+        launch: Launch,
+    ) -> Result<Self, UnifiedExecError> {
         let SpawnedPty {
             session: process_handle,
             stdout_rx,
             stderr_rx,
             mut exit_rx,
         } = spawned;
+        let background = launch.background;
         let mut managed = Self::new(
             ProcessHandle::Local(Box::new(process_handle)),
             Some(SandboxType::None),
             OutputDrainPolicy::BoundedAfterExit,
+            launch,
         );
         managed.output_task = Some(Self::spawn_local_output_task(
             stdout_rx,
@@ -490,7 +594,10 @@ impl UnifiedExecProcess {
             Err(TryRecvError::Empty) => {}
         }
 
-        if let Ok(exit_result) = tokio::time::timeout(EARLY_EXIT_GRACE_PERIOD, &mut exit_rx).await {
+        if !background
+            && let Ok(exit_result) =
+                tokio::time::timeout(managed.startup_grace(), &mut exit_rx).await
+        {
             managed.signal_exit(exit_result.ok());
             managed.check_for_sandbox_denial().await?;
             return Ok(managed);
@@ -512,12 +619,14 @@ impl UnifiedExecProcess {
     pub(super) async fn from_exec_server_started(
         started: StartedExecProcess,
         output_drain_policy: OutputDrainPolicy,
+        launch: Launch,
     ) -> Result<Self, UnifiedExecError> {
+        let background = launch.background;
         let process_handle = ProcessHandle::ExecServer(Arc::clone(&started.process));
         // Older peers do not report this field. In that case, skip local
         // classification rather than attributing a violation to a guessed backend.
         let sandbox_type = started.sandbox_type.map(|_| SandboxType::None);
-        let mut managed = Self::new(process_handle, sandbox_type, output_drain_policy);
+        let mut managed = Self::new(process_handle, sandbox_type, output_drain_policy, launch);
         let output_handles = managed.output_handles().clone();
         managed.output_task = Some(Self::spawn_exec_server_output_task(
             started,
@@ -529,22 +638,23 @@ impl UnifiedExecProcess {
         ));
 
         let mut state_rx = managed.state_rx.clone();
-        if tokio::time::timeout(EARLY_EXIT_GRACE_PERIOD, async {
-            loop {
-                let has_exited = {
-                    let state = state_rx.borrow();
-                    state.has_exited || state.failure_message.is_some()
-                };
-                if has_exited {
-                    break;
+        if !background
+            && tokio::time::timeout(managed.startup_grace(), async {
+                loop {
+                    let has_exited = {
+                        let state = state_rx.borrow();
+                        state.has_exited || state.failure_message.is_some()
+                    };
+                    if has_exited {
+                        break;
+                    }
+                    if state_rx.changed().await.is_err() {
+                        break;
+                    }
                 }
-                if state_rx.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
-        .await
-        .is_ok()
+            })
+            .await
+            .is_ok()
         {
             managed.check_for_sandbox_denial().await?;
         }
@@ -581,7 +691,7 @@ impl UnifiedExecProcess {
                 collection_finished.cancelled().await;
                 let _ = state_rx.wait_for(|state| state.has_exited).await;
                 tokio::time::sleep(REMOTE_OUTPUT_DRAIN_GRACE).await;
-                // An active poll keeps its own deadline, including transport recovery.
+                // Finish collection or terminal input before starting the final read.
                 interaction_lock.lock_owned().await
             };
             tokio::pin!(drain);
@@ -592,7 +702,7 @@ impl UnifiedExecProcess {
                     received = events.recv() => Some(received),
                     guard = &mut drain, if output_drain_policy == OutputDrainPolicy::WaitForOutputClosure
                         && !final_drain => {
-                        // Later polls must remain able to collect output while this read recovers.
+                        // Do not hold the terminal lock during transport recovery.
                         drop(guard);
                         final_drain = true;
                         None
@@ -660,6 +770,7 @@ impl UnifiedExecProcess {
                     for chunk in chunks.into_iter().filter(|chunk| chunk.seq > last_seq) {
                         let bytes = chunk.chunk.into_inner();
                         let mut guard = output_buffer.lock().await;
+                        guard.log.append(&bytes).await;
                         guard.push_chunk(chunk.stream, &bytes);
                         drop(guard);
                         let _ = output_tx.send(bytes);
@@ -687,9 +798,9 @@ impl UnifiedExecProcess {
                     if closed || final_drain {
                         output_closed.store(true, Ordering::Release);
                         output_closed_notify.notify_waiters();
-                        cancellation_token.cancel();
-                        // Closed pipes need not mean that the process has exited yet.
+                        // A process can close its pipes before exiting.
                         if state_tx.borrow().has_exited {
+                            cancellation_token.cancel();
                             break;
                         }
                     }
@@ -707,6 +818,7 @@ impl UnifiedExecProcess {
                         last_seq = chunk.seq;
                         let bytes = chunk.chunk.into_inner();
                         let mut guard = output_buffer.lock().await;
+                        guard.log.append(&bytes).await;
                         guard.push_chunk(chunk.stream, &bytes);
                         drop(guard);
                         let _ = output_tx.send(bytes);
@@ -729,6 +841,7 @@ impl UnifiedExecProcess {
                             cancellation_token.cancel();
                         }
                         if output_closed.load(Ordering::Acquire) {
+                            cancellation_token.cancel();
                             break;
                         }
                     }
@@ -739,8 +852,8 @@ impl UnifiedExecProcess {
                         last_seq = seq;
                         output_closed.store(true, Ordering::Release);
                         output_closed_notify.notify_waiters();
-                        cancellation_token.cancel();
                         if state_tx.borrow().has_exited {
+                            cancellation_token.cancel();
                             break;
                         }
                     }
@@ -788,7 +901,10 @@ impl UnifiedExecProcess {
                     chunk = stderr.recv(), if stderr_open => (ExecOutputStream::Stderr, chunk),
                 };
                 if let Some(chunk) = chunk {
-                    output_buffer.lock().await.push_chunk(stream, &chunk);
+                    let mut guard = output_buffer.lock().await;
+                    guard.log.append(&chunk).await;
+                    guard.push_chunk(stream, &chunk);
+                    drop(guard);
                     let _ = output_tx.send(chunk);
                     output_notify.notify_waiters();
                 } else if stream == ExecOutputStream::Stdout {

@@ -199,7 +199,7 @@ impl Session {
                     .await;
             if step_context
                 .tool_router
-                .exposes_tool(&ToolName::plain("write_stdin"))
+                .exposes_tool(&ToolName::plain("wait_command"))
             {
                 world_state.add_section(sessions);
             } else {

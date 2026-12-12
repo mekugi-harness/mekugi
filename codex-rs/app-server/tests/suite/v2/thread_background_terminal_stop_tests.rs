@@ -65,7 +65,7 @@ async fn stop_background_terminal_notifies_model_without_starting_turn(
                 responses::ev_function_call(
                     "background",
                     "exec_command",
-                    &json!({"cmd": "sleep 60", "yield_time_ms": 250}).to_string(),
+                    &json!({"cmd": "sleep 60", "background": true}).to_string(),
                 ),
                 responses::ev_completed("command"),
             ]),

@@ -33,9 +33,9 @@ printf 'piped input\n' | mrun --max-tokens 1024 -- sh -c 'printf "%s|%s|%s|%s|" 
 const first = await tools.exec_command({cmd:%s,shell:%s,login:false,workdir:%s});
 if (first.exit_code !== 0) throw new Error(JSON.stringify(first));
 text(first.output);
-const started = await tools.exec_command({cmd:"IFS= read -r value; printf 'continued:%%s\\n' \"$value\"",shell:%s,login:false,tty:true,yield_time_ms:250});
+const started = await tools.exec_command({cmd:"IFS= read -r value; printf 'continued:%%s\\n' \"$value\"",shell:%s,login:false,tty:true});
 if (typeof started.session_id !== "number") throw new Error("PTY did not yield");
-const completed = await tools.write_stdin({session_id:started.session_id,chars:"codex-input\n",yield_time_ms:5000});
+const completed = await tools.write_stdin({session_id:started.session_id,chars:"codex-input\n"});
 if (completed.exit_code !== 0) throw new Error(JSON.stringify(completed));
 text(completed.output);
 text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(workspace), e2eMustMarshalJSON(bash)),
@@ -114,11 +114,11 @@ for (const [cmd, expected] of [
     throw new Error("unexpected dispatch for " + cmd + ": " + JSON.stringify(result));
   }
 }
-const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true,yield_time_ms:1000});
+const running = await tools.exec_command({cmd:"skills-mgr get interrupted",shell:%s,login:false,tty:true});
 if (typeof running.session_id !== "number" || !running.output.includes("interrupt ready")) {
   throw new Error(JSON.stringify(running));
 }
-const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003",yield_time_ms:5000});
+const stopped = await tools.write_stdin({session_id:running.session_id,chars:"\u0003"});
 if (typeof stopped.session_id === "number" || stopped.exit_code === 0) throw new Error(JSON.stringify(stopped));
 text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(customArgv0),
 			e2eMustMarshalJSON(cleanArgv0), e2eMustMarshalJSON(bash), e2eMustMarshalJSON(bash)),
@@ -144,6 +144,8 @@ text("skill read interrupted");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(c
 		completedText: provider.finalText,
 		afterPrompt: func(t *testing.T, outer io.Writer, await func(string), _ func(func(string) bool), _ *vt.Emulator) {
 			await("2 loaded skills")
+			// The reply can render while the first turn is still finishing.
+			await("Completed in")
 			if _, err := io.WriteString(outer, "Read $typed-fixture/guide.md and $missing-fixture.\r"); err != nil {
 				t.Fatal(err)
 			}
@@ -404,7 +406,7 @@ func hostRowsInOrder(frame string, rows ...string) bool {
 
 func hostShellCommandProbe(shell, command string, exit int) string {
 	return fmt.Sprintf(`// @exec: {"yield_time_ms": 30000}
-const result = await tools.exec_command({cmd:%s,shell:%s,login:false,yield_time_ms:25000});
+const result = await tools.exec_command({cmd:%s,shell:%s,login:false});
 if (result.exit_code !== %d) throw new Error(JSON.stringify(result));
 text(result.output);
 text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(command), e2eMustMarshalJSON(shell), exit)

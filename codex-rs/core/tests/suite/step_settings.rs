@@ -2548,7 +2548,7 @@ async fn captured_step_controls_exec_completion_and_write_stdin_output() -> Resu
                     "exec-b",
                     "exec_command",
                     &json!({
-                        "cmd": command, "tty": true, "yield_time_ms": 10,
+                        "cmd": command, "tty": true,
                     })
                     .to_string(),
                 ),
@@ -2561,7 +2561,7 @@ async fn captured_step_controls_exec_completion_and_write_stdin_output() -> Resu
                     "stdin-c",
                     "write_stdin",
                     &json!({
-                        "session_id": 1000, "chars": "done\n", "yield_time_ms": 1000,
+                        "session_id": 1000, "chars": "done\n",
                     })
                     .to_string(),
                 ),

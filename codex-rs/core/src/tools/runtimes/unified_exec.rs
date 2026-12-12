@@ -364,13 +364,7 @@ impl<'a> ToolRuntime<UnifiedExecRequest<'_>, UnifiedExecAttempt> for UnifiedExec
         };
         let process = self
             .manager
-            .open_session_with_exec_env(
-                req.process_id,
-                ctx,
-                request,
-                prepared.tty,
-                prepared.turn_environment.environment().as_ref(),
-            )
+            .open_session_with_exec_env(req.process_id, ctx, request, prepared)
             .await;
         self.reported_launch_failure = matches!(&process, Err(ToolError::Rejected(_)));
         let mut process = with_launch_failure_events(process, prepared, ctx).await?;
@@ -519,7 +513,8 @@ mod tests {
             justification: None,
             prefix_rule: None,
             tty: false,
-            yield_time_ms: 10_000,
+            background: false,
+            timeout: None,
             max_output_tokens: None,
             completion_timeout: None,
         }

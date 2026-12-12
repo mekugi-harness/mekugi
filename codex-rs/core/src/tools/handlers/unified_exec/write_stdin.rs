@@ -19,15 +19,13 @@ use codex_tools::ToolSpec;
 use serde::Deserialize;
 
 use super::super::shell_spec::create_write_stdin_tool;
-use super::post_unified_exec_tool_use_payload;
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WriteStdinArgs {
-    #[serde(default)]
+    #[serde(rename = "session_id")]
+    _session_id: i32,
     chars: String,
-    #[serde(default = "super::default_write_stdin_yield_time_ms")]
-    yield_time_ms: u64,
-    #[serde(default)]
     max_output_tokens: Option<usize>,
 }
 
@@ -38,7 +36,13 @@ impl WriteStdinArgs {
                 "write_stdin handler received unsupported payload".to_string(),
             ));
         };
-        parse_arguments(arguments)
+        let args: Self = parse_arguments(arguments)?;
+        if args.chars.is_empty() {
+            return Err(FunctionCallError::RespondToModel(
+                "Send nonempty chars or use wait_command for completion.".into(),
+            ));
+        }
+        Ok(args)
     }
 }
 
@@ -79,25 +83,28 @@ impl WriteStdinHandler {
             payload,
             environments,
             ..
-        } = invocation;
+        } = &invocation;
 
         let ToolEnvironments::Terminal(terminal) = environments else {
             return Err(FunctionCallError::Fatal(
                 "write_stdin requires a terminal session".to_string(),
             ));
         };
-        let args = WriteStdinArgs::parse(&payload)?;
-        let context =
-            UnifiedExecContext::new(session.clone(), step_context, cancellation_token, call_id);
+        let args = WriteStdinArgs::parse(payload)?;
+        let context = UnifiedExecContext::new(
+            session.clone(),
+            step_context.clone(),
+            cancellation_token.clone(),
+            call_id.clone(),
+        );
         let response = session
             .services
             .unified_exec_manager
             .write_stdin(
                 &context,
                 WriteStdinRequest {
-                    terminal: &terminal,
+                    terminal,
                     input: &args.chars,
-                    yield_time_ms: args.yield_time_ms,
                     max_output_tokens: args.max_output_tokens,
                     truncation_policy: context
                         .step_context
@@ -105,10 +112,7 @@ impl WriteStdinHandler {
                         .model_info
                         .truncation_policy
                         .into(),
-                    interaction_event: Some(WriteStdinInteractionEvent {
-                        session: &session,
-                        turn: &turn,
-                    }),
+                    interaction_event: Some(WriteStdinInteractionEvent { session, turn }),
                 },
             )
             .await
@@ -125,6 +129,7 @@ impl WriteStdinHandler {
                 FunctionCallError::RespondToModel(message)
             })?;
 
+        super::review_completion(session, step_context, terminal, &response).await?;
         Ok(boxed_tool_output(response))
     }
 }
@@ -139,19 +144,15 @@ impl CoreToolRuntime for WriteStdinHandler {
     }
 
     fn pre_tool_use_payload(&self, _invocation: &ToolInvocation) -> Option<PreToolUsePayload> {
-        // `write_stdin` is transport for an existing exec session. Empty writes
-        // are background polls, and non-empty writes continue a command that
-        // already ran PreToolUse as Bash, so do not emit a second pre hook here.
+        // The original command already ran PreToolUse as Bash.
         None
     }
-
     fn post_tool_use_payload(
         &self,
-        invocation: &ToolInvocation,
-        result: &dyn crate::tools::context::ToolOutput,
+        _invocation: &ToolInvocation,
+        _result: &dyn crate::tools::context::ToolOutput,
     ) -> Option<PostToolUsePayload> {
-        // A `write_stdin` poll can observe final completion for the original
-        // `exec_command`; emit that command's matching Bash PostToolUse.
-        post_unified_exec_tool_use_payload(invocation, result)
+        // review_completion shares the original Bash decision with wait_command.
+        None
     }
 }

@@ -60,7 +60,6 @@ fn request_permissions_tool_event(
 fn exec_command_event(call_id: &str, command: &str) -> Result<Value> {
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 1_000_u64,
     });
     let args_str = serde_json::to_string(&args)?;
     Ok(ev_function_call(call_id, "exec_command", &args_str))

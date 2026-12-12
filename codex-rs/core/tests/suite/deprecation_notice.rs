@@ -193,7 +193,6 @@ unified_exec_zsh_fork = true
         "cmd": "echo migrated-shell",
         "shell": shell,
         "login": false,
-        "yield_time_ms": 10_000,
     });
     let mock = responses::mount_sse_sequence(
         &server,

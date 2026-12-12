@@ -21,7 +21,9 @@ use std::sync::Arc;
 
 mod exec_command;
 pub(crate) mod preparation;
+mod wait_command;
 mod write_stdin;
+pub use wait_command::WaitCommandHandler;
 
 pub use exec_command::ExecCommandHandler;
 pub(crate) use exec_command::ExecCommandHandlerOptions;
@@ -64,7 +66,13 @@ pub(crate) fn terminal_session_for_input(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ExecCommandArgs {
+    // Resolved separately before command preparation.
+    #[serde(rename = "workdir")]
+    _workdir: Option<String>,
+    #[serde(rename = "environment_id")]
+    _environment_id: Option<String>,
     pub(crate) cmd: String,
     #[serde(default)]
     shell: Option<String>,
@@ -72,8 +80,8 @@ pub(crate) struct ExecCommandArgs {
     login: Option<bool>,
     #[serde(default = "default_tty")]
     tty: bool,
-    #[serde(default = "default_exec_yield_time_ms")]
-    yield_time_ms: u64,
+    #[serde(default)]
+    background: bool,
     #[serde(default)]
     timeout_ms: Option<u64>,
     #[serde(default)]
@@ -110,14 +118,6 @@ impl ExecCommandWorkdirArgs {
     }
 }
 
-fn default_exec_yield_time_ms() -> u64 {
-    10_000
-}
-
-fn default_write_stdin_yield_time_ms() -> u64 {
-    250
-}
-
 fn default_tty() -> bool {
     false
 }
@@ -146,6 +146,55 @@ fn post_unified_exec_tool_use_payload(
         tool_input,
         tool_response,
     })
+}
+
+/// Apply the same Bash PostToolUse decision to notifications, stdin and waits.
+#[tracing::instrument(level = "trace", skip_all)]
+pub(crate) async fn review_completion(
+    session: &Arc<crate::session::session::Session>,
+    step_context: &crate::session::step_context::StepContext,
+    terminal: &crate::unified_exec::TerminalSession,
+    output: &crate::tools::context::ExecCommandToolOutput,
+) -> Result<(), FunctionCallError> {
+    if output.process_id.is_some() {
+        return Ok(());
+    }
+    terminal
+        .completion_review()
+        .get_or_init(|| async {
+            let Some(tool_response) = output.completed_command_response() else {
+                return Ok(());
+            };
+            let payload = PostToolUsePayload {
+                tool_cwd: output.tool_cwd.clone(),
+                tool_name: HookToolName::bash(),
+                tool_use_id: output.event_call_id.clone(),
+                tool_input: serde_json::json!({"command": output.hook_command}),
+                tool_response,
+            };
+            let outcome = crate::hook_runtime::run_post_tool_use_hooks(
+                session,
+                step_context,
+                payload,
+                &[&terminal.environment_id],
+            )
+            .await;
+            crate::hook_runtime::record_additional_contexts(
+                session,
+                &step_context.turn,
+                outcome.additional_contexts,
+            )
+            .await;
+            if outcome.should_block {
+                return Err(outcome
+                    .feedback_message
+                    .unwrap_or_else(|| "PostToolUse hook blocked the tool result".into()));
+            }
+            Ok(())
+        })
+        .await
+        .clone()
+        .map_err(FunctionCallError::RespondToModel)
 }
 
 pub(crate) fn get_command(

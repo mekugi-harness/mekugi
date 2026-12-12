@@ -941,7 +941,6 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
     let guardian_tool_args = json!({
         "cmd": "printf guardian-metadata-own-call",
         "login": false,
-        "yield_time_ms": 1000,
     });
     let responses = mount_sse_sequence(
         &server,
@@ -2054,13 +2053,11 @@ async fn guardian_session_is_reused_for_consecutive_tool_reviews_without_prewarm
     let second_command = format!("printf second > {}", second_output_file.display());
     let first_tool_args = json!({
         "cmd": first_command,
-        "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise the first Guardian approval.",
     });
     let second_tool_args = json!({
         "cmd": second_command,
-        "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise the second Guardian approval.",
     });
@@ -2325,7 +2322,6 @@ async fn interrupted_guardian_review_across_model_change_does_not_execute_the_co
     };
     let tool_args = json!({
         "cmd": "printf should-not-run > guardian-interrupted.txt",
-        "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise interrupted Guardian approval.",
     });
@@ -2586,7 +2582,6 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
     let command = format!("printf should-not-run > {}", output_file.display());
     let tool_args = json!({
         "cmd": command,
-        "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise Guardian denial routing.",
     });
@@ -2942,7 +2937,6 @@ async fn cyber_model_guardian_denial_interrupts_turn_immediately(
     let command = format!("printf should-not-run > {}", output_file.display());
     let tool_args = json!({
         "cmd": command,
-        "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise immediate Guardian interruption for cyber models.",
     });
@@ -3106,7 +3100,6 @@ printf '%s\n' "${@: -1}" >> "${payload_path}""#,
     let command = format!("printf guardian-approved > {}", output_file.display());
     let tool_args = json!({
         "cmd": command,
-        "yield_time_ms": 1_000_u64,
         "sandbox_permissions": SandboxPermissions::RequireEscalated,
         "justification": "Exercise Guardian approval routing.",
     });

@@ -198,7 +198,7 @@ allow_local_binding = true
                 "cmd": command,
                 "shell": "/bin/sh",
                 "login": false,
-                "yield_time_ms": probe_timeout.as_millis(),
+                "timeout_ms": probe_timeout.as_millis(),
             });
             responses::mount_sse_once(
                 &server,

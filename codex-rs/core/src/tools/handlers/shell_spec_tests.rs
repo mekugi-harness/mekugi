@@ -2,10 +2,6 @@ use super::*;
 use pretty_assertions::assert_eq;
 use std::collections::BTreeMap;
 
-fn windows_shell_guidance_description() -> String {
-    format!("\n\n{}", windows_shell_guidance())
-}
-
 #[test]
 fn exec_command_tool_matches_expected_spec() {
     let tool = create_exec_command_tool(ExecCommandHandlerOptions {
@@ -15,20 +11,15 @@ fn exec_command_tool_matches_expected_spec() {
         ..Default::default()
     });
 
-    let description = if cfg!(windows) {
-        format!(
-            "Runs a command in a PTY, returning output or a session ID for ongoing interaction.{}",
-            windows_shell_guidance_description()
-        )
-    } else {
-        "Runs a command in a PTY, returning output or a session ID for ongoing interaction."
-            .to_string()
+    let ToolSpec::Function(tool) = tool else {
+        panic!("expected a function tool")
     };
-    let yield_time_ms_description = if cfg!(windows) {
-        "Maximum time to wait before returning a session ID for a still-running command. Commands that finish sooner return immediately. For ordinary commands, omit this parameter to use the 10000 ms default. Effective range on Windows is 10000-30000 ms."
-    } else {
-        "Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms."
-    };
+    assert_eq!(tool.name, "exec_command");
+    assert_eq!((tool.strict, tool.defer_loading), (false, None));
+    assert_eq!(
+        tool.description.contains(windows_shell_guidance()),
+        cfg!(windows)
+    );
 
     let mut properties = BTreeMap::from([
         (
@@ -51,13 +42,17 @@ fn exec_command_tool_matches_expected_spec() {
         (
             "tty".to_string(),
             JsonSchema::boolean(Some(
-                    "True allocates a PTY for the command; false or omitted uses plain pipes."
+                    "True opens an interactive PTY. Send input with write_stdin. Output arrives in batches."
                         .to_string(),
                 )),
         ),
         (
-            "yield_time_ms".to_string(),
-            JsonSchema::number(Some(yield_time_ms_description.to_string())),
+            "background".to_string(),
+            JsonSchema::boolean(Some("Return a session_id immediately after launch.".to_string())),
+        ),
+        (
+            "timeout_ms".to_string(),
+            JsonSchema::number(Some("Hard runtime limit in milliseconds. Expiry terminates the process group.".to_string())),
         ),
         (
             "max_output_tokens".to_string(),
@@ -81,19 +76,28 @@ fn exec_command_tool_matches_expected_spec() {
     ));
 
     assert_eq!(
-        tool,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "exec_command".to_string(),
-            description,
-            strict: false,
-            defer_loading: None,
-            parameters: JsonSchema::object(
-                properties,
-                Some(vec!["cmd".to_string()]),
-                Some(false.into())
-            ),
-            output_schema: Some(unified_exec_output_schema().into()),
-        })
+        tool.parameters,
+        JsonSchema::object(
+            properties,
+            Some(vec!["cmd".to_string()]),
+            Some(false.into())
+        )
+    );
+    let output = tool
+        .output_schema
+        .expect("command output schema")
+        .into_value();
+    assert_eq!(
+        output["required"],
+        json!(["status", "wall_time_seconds", "output"])
+    );
+    assert_eq!(
+        output["properties"]["status"]["enum"],
+        json!(["completed", "backgrounded", "interactive"])
+    );
+    assert_eq!(
+        output["properties"]["handoff_reason"]["enum"],
+        json!(["requested", "foreground_wait_elapsed"])
     );
 }
 
@@ -131,13 +135,7 @@ fn write_stdin_tool_matches_expected_spec() {
         (
             "chars".to_string(),
             JsonSchema::string(Some(
-                "Bytes to write to stdin. Defaults to empty, which polls without writing.".to_string(),
-            )),
-        ),
-        (
-            "yield_time_ms".to_string(),
-            JsonSchema::number(Some(
-                "Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default.".to_string(),
+                "Nonempty input for the terminal.".to_string(),
             )),
         ),
         (
@@ -148,23 +146,28 @@ fn write_stdin_tool_matches_expected_spec() {
         ),
     ]);
 
+    let ToolSpec::Function(tool) = tool else {
+        panic!("expected a function tool")
+    };
+    assert_eq!(tool.name, "write_stdin");
+    assert_eq!((tool.strict, tool.defer_loading), (false, None));
     assert_eq!(
-        tool,
-        ToolSpec::Function(ResponsesApiTool {
-            name: "write_stdin".to_string(),
-            description:
-                "Writes characters to an existing unified exec session and returns recent output."
-                    .to_string(),
-            strict: false,
-            defer_loading: None,
-            parameters: JsonSchema::object(
-                properties,
-                Some(vec!["session_id".to_string()]),
-                Some(false.into())
-            ),
-            output_schema: Some(unified_exec_output_schema().into()),
-        })
+        tool.parameters,
+        JsonSchema::object(
+            properties,
+            Some(vec!["session_id".to_string(), "chars".to_string()]),
+            Some(false.into())
+        )
     );
+    let output = tool
+        .output_schema
+        .expect("stdin output schema")
+        .into_value();
+    assert_eq!(
+        output["properties"]["status"]["enum"],
+        json!(["completed", "interactive"])
+    );
+    assert!(output["properties"].get("handoff_reason").is_none());
 }
 
 #[test]

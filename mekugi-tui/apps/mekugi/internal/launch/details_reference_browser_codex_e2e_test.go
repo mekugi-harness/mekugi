@@ -83,10 +83,10 @@ func TestDetailLinksAndReferenceThroughNativeBrowser(t *testing.T) {
 	oneOffThread := make(chan string, 1)
 	const oneOffTask = "Check the One-off file link."
 	provider := &toolFrontendCodexProvider{
-		program: `const r = await tools.exec_command({cmd:"for i in $(seq 1 160); do printf 'native run line %s\\n' \"$i\"; done; cat notes.md",shell:"/bin/bash",login:false,yield_time_ms:10000});
+		program: `const r = await tools.exec_command({cmd:"for i in $(seq 1 160); do printf 'native run line %s\\n' \"$i\"; done; cat notes.md",shell:"/bin/bash",login:false});
 text(r.event_call_id); text(r.output);
-await tools.exec_command({cmd:"sleep 81",shell:"/bin/bash",login:false,yield_time_ms:100});
-await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,yield_time_ms:100});`,
+await tools.exec_command({cmd:"sleep 81",shell:"/bin/bash",login:false,background:true});
+await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,background:true});`,
 		expected:   []string{"native run line 160"},
 		prediction: "Could you explain the workspace notes?",
 	}

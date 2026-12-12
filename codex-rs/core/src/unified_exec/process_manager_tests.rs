@@ -1,7 +1,6 @@
 use super::*;
 use crate::tools::handlers::unified_exec::preparation::ExecCommandLifetime;
 use crate::tools::handlers::unified_exec::preparation::ParsedExecCommand;
-use crate::unified_exec::clamp_yield_time;
 use codex_exec_server::ExecOutputStream;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
@@ -150,40 +149,6 @@ fn exec_env_policy_excludes_non_inheritable_and_runtime_variables() {
             r#set: HashMap::from([("KEEP".to_string(), "value".to_string())]),
             include_only: Vec::new(),
         }
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn initial_exec_yield_time_uses_windows_floor() {
-    let above_max_yield_time_ms = crate::unified_exec::MAX_YIELD_TIME_MS + 1;
-
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 1_000),
-        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-    );
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 2_000),
-        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-    );
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 5_000),
-        crate::unified_exec::WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS
-    );
-    assert_eq!(clamp_yield_time(/*yield_time_ms*/ 10_000), 10_000);
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ above_max_yield_time_ms),
-        crate::unified_exec::MAX_YIELD_TIME_MS
-    );
-}
-
-#[cfg(not(windows))]
-#[test]
-fn initial_exec_yield_time_has_no_platform_floor() {
-    assert_eq!(clamp_yield_time(/*yield_time_ms*/ 1_000), 1_000);
-    assert_eq!(
-        clamp_yield_time(/*yield_time_ms*/ 1),
-        crate::unified_exec::MIN_YIELD_TIME_MS
     );
 }
 

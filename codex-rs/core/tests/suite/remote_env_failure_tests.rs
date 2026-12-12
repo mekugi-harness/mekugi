@@ -206,7 +206,6 @@ async fn unchanged_next_turn_recovers_from_transient_environment_startup_failure
     let arguments = json!({
         "cmd": format!("echo recovered > {MARKER}"),
         "login": false,
-        "yield_time_ms": 10_000,
         "environment_id": REMOTE_ENVIRONMENT_ID,
     })
     .to_string();

@@ -99,7 +99,7 @@ async fn stdin_reviews_retained_grants_after_turn_permissions_expire() -> Result
     let opened = mount_function_call_agent_response(
         harness.server(),
         "open",
-        &json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200}).to_string(),
+        &json!({"cmd":"/bin/bash --noprofile --norc", "tty":true}).to_string(),
         "exec_command",
     )
     .await;
@@ -141,7 +141,6 @@ async fn stdin_reviews_retained_grants_after_turn_permissions_expire() -> Result
     );
 
     let writes = mount_sse_sequence(harness.server(), vec![
-        tool_response("poll", "write_stdin", json!({"session_id":1000, "chars":"", "yield_time_ms":1000})),
         tool_response("denied", "write_stdin", json!({"session_id":1000, "chars":"REJECTED=1\n"})),
         tool_response("allowed", "write_stdin", json!({"session_id":1000, "chars":"test -z \"${REJECTED-}\" && printf allowed > allowed/result; exit\n"})),
         sse(vec![ev_completed("done")]),
@@ -235,7 +234,7 @@ async fn stdin_reviews_escalated_terminal_with_denied_reads_before_delivering_in
     let _open = mount_function_call_agent_response(
         harness.server(),
         "open",
-        &json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200, "sandbox_permissions":"require_escalated", "justification":"open an escalated terminal"}).to_string(),
+        &json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "sandbox_permissions":"require_escalated", "justification":"open an escalated terminal"}).to_string(),
         "exec_command",
     ).await;
     codex
@@ -350,7 +349,7 @@ async fn strict_stdin_review_reaches_guardian_with_sandbox_prompts_disabled() ->
             tool_response(
                 "open",
                 "exec_command",
-                json!({"cmd":original_command, "tty":true, "yield_time_ms":200}),
+                json!({"cmd":original_command, "tty":true}),
             ),
             tool_response(
                 "baseline",
@@ -373,7 +372,6 @@ async fn strict_stdin_review_reaches_guardian_with_sandbox_prompts_disabled() ->
     };
     let writes = mount_sse_sequence(harness.server(), vec![
         tool_response("strict", "request_permissions", json!({"reason":"review later input", "permissions":{"network":{"enabled":true}}})),
-        tool_response("poll", "write_stdin", json!({"session_id":1000, "chars":"", "yield_time_ms":1000})),
         tool_response("denied", "write_stdin", json!({"session_id":1000, "chars":"REJECTED=1\n"})),
         decision("deny"),
         tool_response("allowed", "write_stdin", json!({"session_id":1000, "chars":"test \"${INITIAL-}\" = 1 && test -z \"${REJECTED-}\" && printf 'STDIN_%s_OK\\n' REVIEW; exit\n"})),
@@ -584,7 +582,7 @@ async fn stdin_reviews_current_grants_with_sandbox_prompts_disabled(
     responses.push(tool_response(
         "open",
         "exec_command",
-        json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200}),
+        json!({"cmd":"/bin/bash --noprofile --norc", "tty":true}),
     ));
     if matches!(reviewer, StdinReviewer::Guardian) {
         responses.push(decision("allow"));

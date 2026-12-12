@@ -209,12 +209,17 @@ impl Session {
             .await
     }
 
+    pub(crate) async fn record_background_terminal_notice(&self, notice: String) {
+        self.record_terminal_fragment(DeveloperInstructions::new(notice))
+            .await;
+    }
+
     #[tracing::instrument(level = "trace", skip_all)]
     #[expect(
         clippy::await_holding_invalid_type,
         reason = "checking the active turn and signaling its input queue must be atomic"
     )]
-    pub(crate) async fn record_background_terminal_notice(&self, notice: String) {
+    pub(crate) async fn record_terminal_fragment(&self, notice: impl ContextualUserFragment) {
         let turn_context = self
             .active_turn
             .lock()
@@ -227,7 +232,7 @@ impl Session {
             None => self.new_inject_items_context().await,
         };
         let notice = ResponseItemEnvelope {
-            item: ContextualUserFragment::into(DeveloperInstructions::new(notice)),
+            item: ContextualUserFragment::into(notice),
             metadata: Some(CodexHarnessMetadata {
                 background_terminal_notice: true,
                 ..Default::default()

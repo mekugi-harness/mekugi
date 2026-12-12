@@ -67,6 +67,16 @@ git diff rust-v0.173.0 HEAD
   `item/approval/updated` and retains them on their transcript item, separate
   from execution results. Older history without a decision remains readable.
 - Unified exec streams startup output after the command-start event.
+  JavaScript `exec_command` waits for exit, supports a hard `timeout_ms`
+  and can hand off to the background automatically or by request.
+  Shell results carry `status` and background handoffs add
+  `handoff_reason`. Completion notices include reviewed output or a tail
+  and log path when no caller is collecting the result. `wait_command`
+  can await or reread any or all selected results.
+  PTYs batch output and accept real `write_stdin`
+  input. Both shell calls reject `yield_time_ms` and stdin must be nonempty.
+  Large results return a tail, line count and normalized session log path.
+  Managed one-shot execution exposes no handles, waits or stdin.
 - `thread/awayMode` shares live Away state across a session family and keeps
   the family available for client reconnects. Prompts stay pending, shell-guard
   deadlines pause, and async questions hold model continuation while Away. A
@@ -151,7 +161,7 @@ git diff rust-v0.173.0 HEAD
   questions; apply outstanding answers before asking dependent questions) to
   both bundled and catalog-supplied descriptions.
 
-- Tool, unified-exec, and code-mode output uses stock upstream middle
+- Other tool and code-mode output uses stock upstream middle
   truncation and spills the omitted portion to
   `$SESSION_TMP/truncated_output/{id}` (created on demand), adding only a short
   `(id: {id})` marker inline. The spill directory enforces a 64 MiB per-session

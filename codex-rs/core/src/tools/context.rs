@@ -460,6 +460,7 @@ impl ToolOutput for AbortedToolOutput {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExecCommandToolOutput {
+    pub(crate) details: crate::unified_exec::command_log::CommandDetails,
     pub event_call_id: String,
     pub chunk_id: String,
     pub wall_time: Duration,
@@ -521,18 +522,29 @@ impl ToolOutput for ExecCommandToolOutput {
     }
 
     fn post_tool_use_response(&self, _call_id: &str, _payload: &ToolPayload) -> Option<JsonValue> {
+        self.completed_command_response()
+    }
+
+    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+        CodeModeToolResult::from(self.command_value())
+    }
+}
+
+impl ExecCommandToolOutput {
+    pub(crate) fn completed_command_response(&self) -> Option<JsonValue> {
         if self.process_id.is_some() || self.hook_command.is_none() {
             return None;
         }
-
         Some(JsonValue::String(
             self.truncated_output_with_policy(self.model_output_policy()),
         ))
     }
 
-    fn code_mode_result(&self, _payload: &ToolPayload) -> CodeModeToolResult {
+    pub(crate) fn command_value(&self) -> JsonValue {
         #[derive(Serialize)]
-        struct UnifiedExecCodeModeResult {
+        struct UnifiedExecCodeModeResult<'a> {
+            #[serde(flatten)]
+            details: &'a crate::unified_exec::command_log::CommandDetails,
             #[serde(skip_serializing_if = "Option::is_none")]
             event_call_id: Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -548,6 +560,7 @@ impl ToolOutput for ExecCommandToolOutput {
         }
 
         let result = UnifiedExecCodeModeResult {
+            details: &self.details,
             event_call_id: (!self.event_call_id.is_empty()).then(|| self.event_call_id.clone()),
             chunk_id: (!self.chunk_id.is_empty()).then(|| self.chunk_id.clone()),
             wall_time_seconds: self.wall_time.as_secs_f64(),
@@ -555,6 +568,7 @@ impl ToolOutput for ExecCommandToolOutput {
             session_id: self.process_id,
             original_token_count: self.original_token_count,
             output: match self.max_output_tokens {
+                _ if self.details.log_path.is_some() => self.raw_output.text.clone(),
                 Some(max_tokens) => self.raw_output.render_with_spill(
                     Some(TruncationPolicy::Tokens(max_tokens)),
                     self.original_token_count,
@@ -564,14 +578,11 @@ impl ToolOutput for ExecCommandToolOutput {
             },
         };
 
-        let value = serde_json::to_value(result).unwrap_or_else(|err| {
+        serde_json::to_value(result).unwrap_or_else(|err| {
             JsonValue::String(format!("failed to serialize exec result: {err}"))
-        });
-        CodeModeToolResult::from(value)
+        })
     }
-}
 
-impl ExecCommandToolOutput {
     fn model_output_policy(&self) -> TruncationPolicy {
         let requested_policy = TruncationPolicy::Tokens(resolve_max_tokens(self.max_output_tokens));
         if requested_policy.byte_budget() < self.truncation_policy.byte_budget() {
@@ -613,6 +624,16 @@ impl ExecCommandToolOutput {
             sections.push(format!("Original token count: {original_token_count}"));
         }
 
+        if let Some(reason) = self.details.termination_reason {
+            sections.push(format!("Termination: {reason}"));
+        }
+        if let Some(path) = &self.details.log_path {
+            sections.push(format!(
+                "Total output lines: {}\nFull log: {}",
+                self.details.total_lines.unwrap_or_default(),
+                path.display()
+            ));
+        }
         sections.push("Output:".to_string());
         sections.join("\n")
     }

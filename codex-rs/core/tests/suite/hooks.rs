@@ -5611,25 +5611,99 @@ async fn post_tool_use_spills_large_feedback_message() -> Result<()> {
 }
 
 #[tokio::test]
+async fn post_tool_use_blocks_repeated_command_waits_once() -> Result<()> {
+    let server = start_mock_server().await;
+    let mut builder = test_codex()
+        .with_pre_build_hook(|home| {
+            write_logging_pre_and_blocking_post_tool_use_hooks(home, "blocked result")
+                .expect("write tool use hook test fixture");
+        })
+        .with_config(|config| {
+            trust_discovered_hooks(config);
+        });
+    let test = builder.build(&server).await?;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                core_test_support::responses::ev_custom_tool_call(
+                    "launch",
+                    "exec",
+                    r#"text((await tools.exec_command({cmd:"printf completed", background:true})).session_id);"#,
+                ),
+                ev_completed("collect"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    test.submit_turn("launch a background command").await?;
+    let id = super::code_mode::custom_tool_output_last_non_empty_text(
+        &responses.last_request().context("launch response")?,
+        "launch",
+    )
+    .context("session id")?
+    .parse::<i32>()?;
+    super::code_mode::wait_for_command_notices(&test, 1).await?;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![
+                core_test_support::responses::ev_custom_tool_call(
+                    "collect",
+                    "exec",
+                    &format!(
+                        r#"
+const wait = () => tools.wait_command({{session_ids:[{id}]}});
+text((await Promise.allSettled([wait(), wait()])).map(r=>r.status));
+"#
+                    ),
+                ),
+                ev_completed("collect"),
+            ]),
+            sse(vec![ev_completed("done")]),
+        ],
+    )
+    .await;
+    test.submit_turn("collect a background result twice")
+        .await?;
+    let result = super::code_mode::custom_tool_output_last_non_empty_text(
+        &responses.last_request().context("wait response")?,
+        "collect",
+    )
+    .context("wait result")?;
+    let notices =
+        super::code_mode::command_notices(&responses.last_request().context("wait request")?);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0]["result_blocked"], true);
+    assert!(notices[0].get("output").is_none());
+    assert!(notices[0].get("log_path").is_none());
+    assert_eq!(result, r#"["rejected","rejected"]"#);
+    let inputs = read_post_tool_use_hook_inputs(test.codex_home_path())?;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["tool_input"]["command"], "printf completed");
+    assert_eq!(inputs[0]["tool_response"], "completed");
+    Ok(())
+}
+
+#[tokio::test]
 async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_host_windows!(Ok(()));
 
     let server = start_mock_server().await;
     let start_call_id = "posttooluse-exec-session-start";
-    let poll_call_id = "posttooluse-exec-session-poll";
-    let command = "sleep 1; printf session-post-hook-output".to_string();
+    let write_call_id = "posttooluse-exec-session-write";
+    let command = "stty -echo; read answer; printf session-post-hook-output".to_string();
     let start_args = serde_json::json!({
         "cmd": command,
         "shell": "/bin/sh",
         "login": false,
-        "tty": false,
-        "yield_time_ms": 250,
+        "tty": true,
     });
-    let poll_args = serde_json::json!({
+    let write_args = serde_json::json!({
         "session_id": 1000,
-        "chars": "",
-        "yield_time_ms": 5_000,
+        "chars": "go\n",
     });
     let feedback = "blocked by session post hook";
     let responses = mount_sse_sequence(
@@ -5647,9 +5721,9 @@ async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> R
             sse(vec![
                 ev_response_created("resp-2"),
                 core_test_support::responses::ev_function_call(
-                    poll_call_id,
+                    write_call_id,
                     "write_stdin",
-                    &serde_json::to_string(&poll_args)?,
+                    &serde_json::to_string(&write_args)?,
                 ),
                 ev_completed("resp-2"),
             ]),
@@ -5677,7 +5751,7 @@ async fn post_tool_use_blocks_when_exec_session_completes_via_write_stdin() -> R
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 3);
-    let output_item = requests[2].function_call_output(poll_call_id);
+    let output_item = requests[2].function_call_output(write_call_id);
     let output = output_item
         .get("output")
         .and_then(Value::as_str)

@@ -105,7 +105,6 @@ async fn build_test(server: &MockServer, system_message: Option<&str>) -> Result
 async fn start_interruptible_turn(test: &TestCodex, server: &MockServer) -> Result<()> {
     let tool_args = json!({
         "cmd": "sleep 60",
-        "yield_time_ms": 60_000,
     })
     .to_string();
     _ = mount_sse_once(

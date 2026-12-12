@@ -163,7 +163,6 @@ async fn run_snapshot_command_with_options(
     let harness = TestCodexHarness::with_builder(builder).await?;
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 1000,
     });
     let call_id = "shell-snapshot-exec";
     let responses = vec![
@@ -399,7 +398,6 @@ async fn shell_snapshot_v2_returns_before_inherited_output_closes() -> Result<()
             "exec_command",
             json!({
                 "cmd": "(read -r release < \"$HOME/output-gate\") & printf 'foreground output'; exit 7",
-                "yield_time_ms": 30_000,
                 "tty": false,
             }),
         ),
@@ -460,7 +458,6 @@ async fn shell_snapshot_v2_warms_after_hooks_without_blocking_the_model() -> Res
         "exec_command",
         json!({
             "cmd": "profile_helper; printf '|%s' \"${PROFILE_SECRET-missing}\"",
-            "yield_time_ms": 1_000,
         }),
     )
     .await?;
@@ -858,7 +855,6 @@ exec /bin/bash --noprofile --norc "$@"
     let args = json!({
         "cmd": format!("printf '%s|%s|%s|%s|%s' \"$PROFILE_ALLOWED\" \"${{PROFILE_TOKEN-missing}}\" \"${{PROFILE_DENIED-missing}}\" \"${{OTHER-missing}}\" \"$PROFILE_SECRET\"; . {snapshot_path}; printf '|%s' \"$PROFILE_SECRET\""),
         "shell": "/bin/bash",
-        "yield_time_ms": 1_000,
     });
     mount_sse_sequence(
         harness.server(),
@@ -937,7 +933,6 @@ async fn shell_snapshot_v2_filters_profile_secrets_without_creating_files() -> R
             json!({
                 "cmd": "profile_helper; case \":$PATH:\" in *\":$HOME/profile-bin:\"*) printf '|path';; *) printf '|missing';; esac; printf '|%s|%s' \"$PROFILE_ALLOWED\" \"${PROFILE_SECRET-missing}\"",
                 "shell": "/bin/bash",
-                "yield_time_ms": 1_000,
             }),
         )
         .await?;
@@ -1036,7 +1031,6 @@ async fn unified_exec_snapshot_preserves_shell_environment_policy_set() -> Resul
         "exec_command",
         json!({
             "cmd": "printf warmup",
-            "yield_time_ms": 1_000,
         }),
     )
     .await?;
@@ -1051,7 +1045,6 @@ async fn unified_exec_snapshot_preserves_shell_environment_policy_set() -> Resul
         "exec_command",
         json!({
             "cmd": command,
-            "yield_time_ms": 1_000,
         }),
     )
     .await?;

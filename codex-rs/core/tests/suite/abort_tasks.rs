@@ -51,7 +51,6 @@ async fn interrupt_long_running_tool_emits_turn_aborted() {
 
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 60_000
     })
     .to_string();
     let body = sse(vec![
@@ -652,7 +651,6 @@ async fn interrupt_tool_records_history_entries() {
 
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 60_000
     })
     .to_string();
     let first_body = sse(vec![
@@ -745,7 +743,6 @@ async fn interrupt_persists_turn_aborted_marker_in_next_request() {
 
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 60_000
     })
     .to_string();
     let first_body = sse(vec![

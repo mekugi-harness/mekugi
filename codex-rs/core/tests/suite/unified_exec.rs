@@ -93,11 +93,13 @@ fn parse_unified_exec_output(raw: &str) -> Result<ParsedUnifiedExecOutput> {
             r#"(?:Process exited with code (?P<exit_code>-?\d+)\n)?"#,
             r#"(?:Process running with session ID (?P<process_id>-?\d+)\n)?"#,
             r#"(?:Original token count: (?P<original_token_count>\d+)\n)?"#,
+            r#"(?:Termination: \w+\n)?(?:Total output lines: \d+\nFull log: [^\n]+\n)?"#,
             r#"Output:\n?(?P<output>.*)$"#,
         ))
         .expect("valid unified exec output regex")
     });
 
+    let raw = raw.strip_prefix("[call c1]\n").unwrap_or(raw);
     let cleaned = raw.trim_matches('\r');
     let captures = regex
         .captures(cleaned)
@@ -406,7 +408,7 @@ async fn exec_command_does_not_expose_configured_noise_auth_token() -> Result<()
         }
     };
     let call_id = "exec-command-noise-auth-token";
-    let arguments = json!({ "cmd": command, "yield_time_ms": 5_000 });
+    let arguments = json!({ "cmd": command });
     mount_sse_sequence(
         harness.server(),
         vec![
@@ -444,17 +446,14 @@ async fn exec_command_exports_originating_call_metadata_across_later_input() -> 
     let input_call_id = "exec-later-input";
     let first_args = json!({
         "cmd": "printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > first-metadata",
-        "yield_time_ms": 5_000,
     });
     let second_args = json!({
         "cmd": "printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > second-before; IFS= read -r _; printf '%s|%s' \"$CODEX_THREAD_ID\" \"$CODEX_TOOL_CALL_ID\" > second-after",
-        "yield_time_ms": 100,
         "tty": true,
     });
     let input_args = json!({
         "chars": "continue\n",
         "session_id": 1001,
-        "yield_time_ms": 5_000,
     });
     let mut responses = Vec::new();
     for (response_id, call_id, tool, args) in [
@@ -556,7 +555,7 @@ async fn session_tmp_matches_world_facts_and_survives_exec_calls() -> Result<()>
             ev_function_call(
                 id,
                 "exec_command",
-                &json!({"cmd": command, "login": true, "yield_time_ms": 5000}).to_string(),
+                &json!({"cmd": command, "login": true}).to_string(),
             ),
             ev_completed(id),
         ])
@@ -689,7 +688,6 @@ async fn exec_command_uses_installed_environment_shell_policy_with_explicit_over
     let arguments = json!({
         "cmd": command,
         "login": false,
-        "yield_time_ms": 5_000,
     });
     mount_sse_sequence(
         harness.server(),
@@ -855,7 +853,6 @@ async fn unified_exec_emits_exec_command_begin_event() -> Result<()> {
     let args = json!({
         "shell": "bash".to_string(),
         "cmd": "/bin/echo hello unified exec".to_string(),
-        "yield_time_ms": 250,
     });
 
     let responses = vec![
@@ -913,7 +910,6 @@ async fn unified_exec_resolves_relative_workdir() -> Result<()> {
     let call_id = "uexec-workdir-relative";
     let args = json!({
         "cmd": "pwd",
-        "yield_time_ms": 250,
         "workdir": workdir_rel.to_string_lossy().to_string(),
     });
 
@@ -976,7 +972,6 @@ async fn unified_exec_respects_workdir_override() -> Result<()> {
     let call_id = "uexec-workdir";
     let args = json!({
         "cmd": "pwd",
-        "yield_time_ms": 250,
         "workdir": workdir.to_string_lossy().to_string(),
     });
 
@@ -1034,13 +1029,6 @@ async fn unified_exec_emits_exec_command_end_event() -> Result<()> {
     let call_id = "uexec-end-event";
     let args = json!({
         "cmd": "/bin/echo END-EVENT".to_string(),
-        "yield_time_ms": 250,
-    });
-    let poll_call_id = "uexec-end-event-poll";
-    let poll_args = json!({
-        "chars": "",
-        "session_id": 1000,
-        "yield_time_ms": 250,
     });
 
     let responses = vec![
@@ -1048,15 +1036,6 @@ async fn unified_exec_emits_exec_command_end_event() -> Result<()> {
             ev_response_created("resp-1"),
             ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
             ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&poll_args)?,
-            ),
-            ev_completed("resp-2"),
         ]),
         sse(vec![
             ev_response_created("resp-3"),
@@ -1110,20 +1089,17 @@ async fn unified_exec_emits_output_delta_for_exec_command() -> Result<()> {
     let call_id = "uexec-delta-1";
     let args = json!({
         "cmd": "stty -echo; read start; printf 'HELLO-UEXEC\\303'; read finish; printf '\\251\\303'",
-        "yield_time_ms": 250,
         "tty": true,
     });
     let start_call_id = "uexec-delta-start";
     let start_args = json!({
         "chars": "start\n",
         "session_id": 1000,
-        "yield_time_ms": 250,
     });
     let finish_call_id = "uexec-delta-finish";
     let finish_args = json!({
         "chars": "finish\n",
         "session_id": 1000,
-        "yield_time_ms": 250,
     });
 
     let responses = vec![
@@ -1219,7 +1195,6 @@ async fn unified_exec_full_lifecycle_with_background_end_event() -> Result<()> {
     // Print before the subscriber attaches, then keep the process alive.
     let args = json!({
         "cmd": "printf 'EARLY-OUTPUT'; sleep 0.5; printf 'HELLO-FULL-LIFECYCLE'",
-        "yield_time_ms": 1000,
     });
 
     let responses = vec![
@@ -1305,7 +1280,6 @@ async fn unified_exec_network_denial_emits_failed_background_end_event() -> Resu
     let call_id = "uexec-network-denied";
     let args = json!({
         "cmd": "python3 -c \"import os, socket, time, urllib.parse; time.sleep(0.3); proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY']); sock = socket.create_connection((proxy.hostname, proxy.port), timeout=2); sock.sendall(b'GET http://codex-network-denied.invalid/ HTTP/1.1\\r\\nHost: codex-network-denied.invalid\\r\\n\\r\\n'); sock.recv(1024); time.sleep(5)\"",
-        "yield_time_ms": 50,
     });
     let response_mock =
         mount_unified_exec_network_denial_responses(&server, call_id, &args).await?;
@@ -1349,7 +1323,6 @@ async fn unified_exec_short_lived_network_denial_emits_failed_end_event() -> Res
     let call_id = "uexec-short-network-denied";
     let args = json!({
         "cmd": "python3 -c \"import os, socket, urllib.parse; proxy = urllib.parse.urlparse(os.environ['HTTP_PROXY']); sock = socket.create_connection((proxy.hostname, proxy.port), timeout=2); sock.sendall(b'GET http://codex-short-network-denied.invalid/ HTTP/1.1\\r\\nHost: codex-short-network-denied.invalid\\r\\n\\r\\n'); sock.recv(1024)\"",
-        "yield_time_ms": 1000,
     });
     let response_mock =
         mount_unified_exec_network_denial_responses(&server, call_id, &args).await?;
@@ -1388,7 +1361,6 @@ async fn unified_exec_rejects_unelevated_windows_sandbox_with_managed_network() 
     let call_id = "uexec-unelevated-managed-network";
     let args = json!({
         "cmd": "echo should not run",
-        "yield_time_ms": 1_000,
     });
     let responses = mount_unified_exec_network_denial_responses(&server, call_id, &args).await?;
 
@@ -1545,7 +1517,6 @@ async fn unified_exec_emits_terminal_interaction_for_write_stdin(
     let open_call_id = "uexec-open";
     let mut open_args = json!({
         "cmd": "/bin/bash -i",
-        "yield_time_ms": 200,
         "tty": true,
     });
     if stdin_approval {
@@ -1556,7 +1527,6 @@ async fn unified_exec_emits_terminal_interaction_for_write_stdin(
     let stdin_args = json!({
         "chars": "echo WSTDIN-MARK\\n",
         "session_id": 1000,
-        "yield_time_ms": 800,
     });
 
     let responses = vec![
@@ -1657,180 +1627,6 @@ async fn unified_exec_emits_terminal_interaction_for_write_stdin(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_terminal_interaction_captures_delayed_output() -> Result<()> {
-    // TODO(anp): Remove after interactive fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "uses a POSIX read/printf fixture");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let open_call_id = "uexec-delayed-open";
-    let open_args = json!({
-        "cmd": r#"/bin/sh -c 'read -r input && read -r input && printf "MARKER1\n" && read -r input && printf "MARKER2\n"'"#,
-        "yield_time_ms": 10,
-        "tty": true,
-    });
-
-    // The second and third input lines produce the markers. Waiting for the third
-    // line keeps the process alive across all three write_stdin calls.
-    let first_poll_call_id = "uexec-delayed-poll-1";
-    let first_poll_args = json!({
-        "chars": "x\n",
-        "session_id": 1000,
-        "yield_time_ms": 10,
-    });
-
-    let second_poll_call_id = "uexec-delayed-poll-2";
-    let second_poll_args = json!({
-        "chars": "x\n",
-        "session_id": 1000,
-        "yield_time_ms": 4000,
-    });
-
-    let third_poll_call_id = "uexec-delayed-poll-3";
-    let third_poll_args = json!({
-        "chars": "x\n",
-        "session_id": 1000,
-        "yield_time_ms": 6000,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                open_call_id,
-                "exec_command",
-                &serde_json::to_string(&open_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                first_poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&first_poll_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_function_call(
-                second_poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&second_poll_args)?,
-            ),
-            ev_completed("resp-3"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-4"),
-            ev_function_call(
-                third_poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&third_poll_args)?,
-            ),
-            ev_completed("resp-4"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-5"),
-            ev_assistant_message("msg-1", "complete"),
-            ev_completed("resp-5"),
-        ]),
-    ];
-    mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(
-        &test,
-        "delayed terminal interaction output",
-        PermissionProfile::Disabled,
-    )
-    .await?;
-
-    let mut begin_event = None;
-    let mut end_event = None;
-    let mut task_completed = false;
-    let mut terminal_events = Vec::new();
-    let mut delta_text = String::new();
-
-    // Consume all events for this turn so we can assert on each stage.
-    loop {
-        let msg = wait_for_event(&test.codex, |_| true).await;
-        match msg {
-            EventMsg::ExecCommandBegin(ev) if ev.call_id == open_call_id => {
-                begin_event = Some(ev);
-            }
-            EventMsg::ExecCommandOutputDelta(ev) if ev.call_id == open_call_id => {
-                delta_text.push_str(&String::from_utf8_lossy(&ev.chunk));
-            }
-            EventMsg::TerminalInteraction(ev) if ev.call_id == open_call_id => {
-                terminal_events.push(ev);
-            }
-            EventMsg::ExecCommandEnd(ev) if ev.call_id == open_call_id => {
-                end_event = Some(ev);
-            }
-            EventMsg::TurnComplete(_) => {
-                task_completed = true;
-            }
-            _ => {}
-        };
-        if task_completed && end_event.is_some() {
-            break;
-        }
-    }
-
-    let begin_event = begin_event.expect("expected ExecCommandBegin event");
-    assert!(
-        begin_event.process_id.is_some(),
-        "begin event should include process_id for a live session"
-    );
-
-    // We expect three terminal interactions matching the three write_stdin calls.
-    assert_eq!(
-        terminal_events.len(),
-        3,
-        "expected three terminal interactions; got {terminal_events:?}"
-    );
-
-    for event in &terminal_events {
-        assert_eq!(event.call_id, open_call_id);
-        assert_eq!(event.process_id, "1000");
-    }
-    assert_eq!(
-        terminal_events
-            .iter()
-            .map(|ev| ev.stdin.as_str())
-            .collect::<Vec<_>>(),
-        vec!["x\n", "x\n", "x\n"],
-        "terminal interactions should reflect the three stdin polls"
-    );
-
-    assert!(
-        delta_text.contains("MARKER1") && delta_text.contains("MARKER2"),
-        "streamed deltas should contain both markers; got {delta_text:?}"
-    );
-
-    let end_event = end_event.expect("expected ExecCommandEnd event");
-    assert_eq!(end_event.call_id, open_call_id);
-    assert_eq!(end_event.exit_code, 0);
-    assert!(
-        end_event.process_id.is_some(),
-        "end event should include the process_id"
-    );
-    assert!(
-        end_event.aggregated_output.contains("MARKER1")
-            && end_event.aggregated_output.contains("MARKER2"),
-        "aggregated output should include both markers in order; got {:?}",
-        end_event.aggregated_output
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
     // TODO(anp): Remove after unified-exec fixtures use target-native commands.
     skip_if_target_windows!(Ok(()), "uses bash and a POSIX sleep command");
@@ -1847,14 +1643,6 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
     let open_args = json!({
         "shell": "bash".to_string(),
         "cmd": "sleep 0.1".to_string(),
-        "yield_time_ms": 10,
-    });
-
-    let poll_call_id = "uexec-poll-empty";
-    let poll_args = json!({
-        "chars": "",
-        "session_id": 1000,
-        "yield_time_ms": 150,
     });
 
     let responses = vec![
@@ -1868,15 +1656,6 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
             ev_completed("resp-1"),
         ]),
         sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                poll_call_id,
-                "write_stdin",
-                &serde_json::to_string(&poll_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
             ev_response_created("resp-3"),
             ev_assistant_message("msg-1", "complete"),
             ev_completed("resp-3"),
@@ -1886,7 +1665,7 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
 
     submit_unified_exec_turn(
         &test,
-        "check poll event behavior",
+        "check command event behavior",
         PermissionProfile::Disabled,
     )
     .await?;
@@ -1923,14 +1702,10 @@ async fn unified_exec_emits_one_begin_and_one_end_event() -> Result<()> {
         "expected begin events for the startup command"
     );
 
-    assert_eq!(
-        end_events.len(),
-        1,
-        "expected end event for the write_stdin call"
-    );
+    assert_eq!(end_events.len(), 1, "expected one end event");
     assert!(
         terminal_interactions.is_empty(),
-        "completed empty polls should not emit terminal interactions: {terminal_interactions:?}"
+        "a noninteractive command should not emit terminal interactions: {terminal_interactions:?}"
     );
 
     let open_event = &begin_events[0];
@@ -1964,7 +1739,6 @@ async fn exec_command_reports_chunk_and_exit_metadata() -> Result<()> {
     let call_id = "uexec-metadata";
     let args = serde_json::json!({
         "cmd": "printf 'token one token two token three token four token five token six token seven'",
-        "yield_time_ms": 500,
         "max_output_tokens": 6,
     });
 
@@ -2055,7 +1829,6 @@ async fn exec_command_clamps_model_requested_max_output_tokens_to_policy() -> Re
     let call_id = "uexec-clamped-max-output";
     let args = serde_json::json!({
         "cmd": "line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'EXEC-LINE-%04d xxxxxxxxxxxxxxxxxxxx\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
-        "yield_time_ms": 3_000,
         "max_output_tokens": 70_000,
     });
 
@@ -2114,7 +1887,6 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
     let start_call_id = "uexec-stdin-clamp-start";
     let start_args = serde_json::json!({
         "cmd": "printf 'READY\\n'; read trigger; line_number=1; while [ \"$line_number\" -le 999 ]; do printf 'STDIN-LINE-%04d yyyyyyyyyyyyyyyyyyyy\\n' \"$line_number\"; line_number=$((line_number + 1)); done",
-        "yield_time_ms": 500,
         "tty": true,
     });
 
@@ -2122,7 +1894,6 @@ async fn write_stdin_clamps_model_requested_max_output_tokens_to_policy() -> Res
     let stdin_args = serde_json::json!({
         "chars": "go\n",
         "session_id": 1000,
-        "yield_time_ms": 3_000,
         "max_output_tokens": 70_000,
     });
 
@@ -2198,7 +1969,6 @@ async fn unified_exec_defaults_to_pipe() -> Result<()> {
     let call_id = "uexec-default-pipe";
     let args = serde_json::json!({
         "cmd": "python3 -c \"import sys; print(sys.stdin.isatty())\"",
-        "yield_time_ms": 1500,
     });
 
     let responses = vec![
@@ -2263,7 +2033,6 @@ async fn unified_exec_can_enable_tty() -> Result<()> {
     let call_id = "uexec-tty-enabled";
     let args = serde_json::json!({
         "cmd": "python3 -c \"import sys; print(sys.stdin.isatty())\"",
-        "yield_time_ms": 1500,
         "tty": true,
     });
 
@@ -2325,7 +2094,6 @@ async fn unified_exec_respects_early_exit_notifications() -> Result<()> {
     let call_id = "uexec-early-exit";
     let args = serde_json::json!({
         "cmd": "sleep 0.05",
-        "yield_time_ms": 31415,
     });
 
     let responses = vec![
@@ -2407,18 +2175,15 @@ async fn write_stdin_returns_exit_metadata_and_clears_session() -> Result<()> {
 
     let start_args = serde_json::json!({
         "cmd": "/bin/cat",
-        "yield_time_ms": 500,
         "tty": true,
     });
     let send_args = serde_json::json!({
         "chars": "hello unified exec\n",
         "session_id": 1000,
-        "yield_time_ms": 500,
     });
     let exit_args = serde_json::json!({
         "chars": "\u{0004}",
         "session_id": 1000,
-        "yield_time_ms": 500,
     });
 
     let responses = vec![
@@ -2614,14 +2379,13 @@ async fn assert_write_stdin_ctrl_c_interrupts_non_tty_session(
 
     let start_args = serde_json::json!({
         "cmd": command,
-        "yield_time_ms": 250,
+        "background": true,
         "tty": false,
         "sandbox_permissions": "require_escalated",
     });
     let interrupt_args = serde_json::json!({
         "chars": "\u{3}",
         "session_id": 1000,
-        "yield_time_ms": 1000,
     });
 
     let responses = vec![
@@ -2759,13 +2523,12 @@ async fn write_stdin_ctrl_c_terminates_non_tty_session_on_windows() -> Result<()
 
     let start_args = serde_json::json!({
         "cmd": "Start-Sleep -Seconds 30",
-        "yield_time_ms": 250,
+        "background": true,
         "tty": false,
     });
     let interrupt_args = serde_json::json!({
         "chars": "\u{3}",
         "session_id": 1000,
-        "yield_time_ms": 1000,
     });
 
     let responses = vec![
@@ -2846,7 +2609,6 @@ async fn unified_exec_emits_end_event_when_session_dies_via_stdin() -> Result<()
     let start_call_id = "uexec-end-on-exit-start";
     let start_args = serde_json::json!({
         "cmd": "/bin/cat",
-        "yield_time_ms": 200,
         "tty": true,
     });
 
@@ -2854,14 +2616,12 @@ async fn unified_exec_emits_end_event_when_session_dies_via_stdin() -> Result<()
     let echo_args = serde_json::json!({
         "chars": "bye-END\n",
         "session_id": 1000,
-        "yield_time_ms": 300,
     });
 
     let exit_call_id = "uexec-end-on-exit";
     let exit_args = serde_json::json!({
         "chars": "\u{0004}",
         "session_id": 1000,
-        "yield_time_ms": 500,
     });
 
     let responses = vec![
@@ -2942,7 +2702,7 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
     let command = format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000");
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 250,
+        "background": true,
     });
 
     let responses = vec![
@@ -3014,89 +2774,6 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_interrupt_preserves_long_running_session() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-    skip_if_host_windows!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let TestCodex {
-        codex,
-        cwd,
-        session_configured,
-        ..
-    } = builder.build(&server).await?;
-
-    let temp_dir = tempfile::tempdir()?;
-    let pid_path = temp_dir.path().join("uexec_pid_interrupt");
-    let pid_path_str = pid_path.to_string_lossy();
-
-    let call_id = "uexec-long-running-interrupt";
-    let command = format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000");
-    let args = json!({
-        "cmd": command,
-        "yield_time_ms": 30000,
-    });
-
-    let responses = vec![sse(vec![
-        ev_response_created("resp-1"),
-        ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-        ev_completed("resp-1"),
-    ])];
-    mount_sse_sequence(&server, responses).await;
-
-    let session_model = session_configured.model.clone();
-    let turn_cwd = cwd.abs();
-    let (sandbox_policy, permission_profile) =
-        turn_permission_fields(PermissionProfile::Disabled, turn_cwd.as_path());
-
-    codex
-        .start_or_steer_turn(
-            TurnInputRequest::user_input(vec![UserInput::Text {
-                text: "interrupt long-running unified exec".into(),
-                text_elements: Vec::new(),
-            }])
-            .with_thread_settings(ThreadSettingsOverrides {
-                environments: Some(local_requests(turn_cwd)),
-                approval_policy: Some(AskForApproval::Never),
-                sandbox_policy: Some(sandbox_policy),
-                permission_profile,
-                model: Some(session_model),
-                effort: Some(None),
-                ..Default::default()
-            }),
-        )
-        .await?;
-
-    let _begin_event = wait_for_event_match(&codex, |msg| match msg {
-        EventMsg::ExecCommandBegin(ev) if ev.call_id == call_id => Some(ev.clone()),
-        _ => None,
-    })
-    .await;
-
-    let pid = wait_for_pid_file(&pid_path).await?;
-    assert!(
-        pid.chars().all(|ch| ch.is_ascii_digit()),
-        "expected numeric pid, got {pid:?}"
-    );
-
-    codex.submit(Op::Interrupt).await?;
-    wait_for_event(&codex, |event| matches!(event, EventMsg::TurnAborted(_))).await;
-
-    assert!(
-        process_is_alive(&pid)?,
-        "expected unified exec process to remain alive after interrupt"
-    );
-
-    codex.submit(Op::CleanBackgroundTerminals).await?;
-    wait_for_process_exit(&pid).await?;
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
     // TODO(anp): Remove after unified-exec interactive fixtures support Windows/ConPTY.
     skip_if_target_windows!(Ok(()), "uses POSIX interactive-process and EOF semantics");
@@ -3111,7 +2788,6 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
     let first_call_id = "uexec-start";
     let first_args = serde_json::json!({
         "cmd": "/bin/cat",
-        "yield_time_ms": 200,
         "tty": true,
     });
 
@@ -3119,7 +2795,6 @@ async fn unified_exec_reuses_session_via_stdin() -> Result<()> {
     let second_args = serde_json::json!({
         "chars": "hello unified exec\n",
         "session_id": 1000,
-        "yield_time_ms": 500,
     });
 
     let responses = vec![
@@ -3224,16 +2899,11 @@ PY
     let first_call_id = "uexec-lag-start";
     let first_args = serde_json::json!({
         "cmd": script,
-        "yield_time_ms": 25,
         "tty": true,
     });
 
-    let second_call_id = "uexec-lag-poll";
-    let second_args = serde_json::json!({
-        "chars": "",
-        "session_id": 1000,
-        "yield_time_ms": 2_000,
-    });
+    let second_call_id = "uexec-lag-wait";
+    let second_args = serde_json::json!({"session_ids": [1000]});
 
     let responses = vec![
         sse(vec![
@@ -3249,7 +2919,7 @@ PY
             ev_response_created("resp-2"),
             ev_function_call(
                 second_call_id,
-                "write_stdin",
+                "wait_command",
                 &serde_json::to_string(&second_args)?,
             ),
             ev_completed("resp-2"),
@@ -3278,7 +2948,8 @@ PY
         .map(|request| request.body_json())
         .collect::<Vec<_>>();
 
-    let outputs = collect_tool_outputs(&bodies)?;
+    // Parse the launch header before the subsequent JSON wait result.
+    let outputs = collect_tool_outputs(&bodies[..2])?;
 
     let start_output = outputs
         .get(first_call_id)
@@ -3289,98 +2960,14 @@ PY
         "expected session id from initial unified_exec response"
     );
 
-    let poll_output = outputs
-        .get(second_call_id)
-        .expect("missing poll unified_exec output");
-    let poll_text = poll_output.output.as_str();
-    assert!(
-        poll_text.contains("TAIL-MARKER"),
-        "expected poll output to contain tail marker, got {poll_text:?}"
-    );
-
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unified_exec_timeout_and_followup_poll() -> Result<()> {
-    // TODO(anp): Remove after unified-exec fixtures use target-native commands.
-    skip_if_target_windows!(Ok(()), "uses a POSIX-only command fixture");
-    skip_if_no_network!(Ok(()));
-    skip_if_sandbox!(Ok(()));
-
-    let server = start_mock_server().await;
-
-    let mut builder = test_codex();
-    let test = builder.build_with_auto_env(&server).await?;
-
-    let first_call_id = "uexec-timeout";
-    let first_args = serde_json::json!({
-        "cmd": "sleep 0.5; echo ready",
-        "yield_time_ms": 10,
-    });
-
-    let second_call_id = "uexec-poll";
-    let second_args = serde_json::json!({
-        "chars": "",
-        "session_id": 1000,
-        "yield_time_ms": 800,
-    });
-
-    let responses = vec![
-        sse(vec![
-            ev_response_created("resp-1"),
-            ev_function_call(
-                first_call_id,
-                "exec_command",
-                &serde_json::to_string(&first_args)?,
-            ),
-            ev_completed("resp-1"),
-        ]),
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_function_call(
-                second_call_id,
-                "write_stdin",
-                &serde_json::to_string(&second_args)?,
-            ),
-            ev_completed("resp-2"),
-        ]),
-        sse(vec![
-            ev_assistant_message("msg-1", "done"),
-            ev_completed("resp-3"),
-        ]),
-    ];
-    let request_log = mount_sse_sequence(&server, responses).await;
-
-    submit_unified_exec_turn(&test, "check timeout", PermissionProfile::Disabled).await?;
-
-    loop {
-        let event = test.codex.next_event().await.expect("event");
-        if matches!(event.msg, EventMsg::TurnComplete(_)) {
-            break;
-        }
-    }
-
-    let requests = request_log.requests();
-    assert!(!requests.is_empty(), "expected at least one POST request");
-    let bodies = requests
-        .into_iter()
-        .map(|request| request.body_json())
-        .collect::<Vec<_>>();
-
-    let outputs = collect_tool_outputs(&bodies)?;
-
-    let first_output = outputs.get(first_call_id).expect("missing timeout output");
-    assert!(first_output.process_id.is_some());
-    assert!(first_output.output.is_empty());
-
-    let poll_output = outputs.get(second_call_id).expect("missing poll output");
-    let output_text = poll_output.output.as_str();
-    assert!(
-        output_text.contains("ready"),
-        "expected ready output, got {output_text:?}"
-    );
-
+    let waited = bodies.last().context("final request")?["input"]
+        .as_array()
+        .context("model input")?
+        .iter()
+        .find(|item| item["call_id"] == second_call_id && item["type"] == "function_call_output")
+        .context("completion result")?["output"]
+        .to_string();
+    assert!(waited.contains("TAIL-MARKER"));
     Ok(())
 }
 
@@ -3547,7 +3134,6 @@ PY
     let args = serde_json::json!({
         "cmd": script,
         "max_output_tokens": 100,
-        "yield_time_ms": 3_000,
     });
 
     let responses = vec![
@@ -3593,11 +3179,6 @@ PY
     let large_output = outputs.get(call_id).expect("missing large output summary");
 
     let output_text = large_output.output.replace("\r\n", "\n");
-    assert!(output_text.starts_with(&format!(
-        "Warning: truncated output (original token count: {expected_original_token_count})\n"
-    )));
-    assert_regex_match(r"\.\.\. \d+ bytes omitted \.\.\.", &output_text);
-    assert!(output_text.contains("HEAD\n"));
     assert!(output_text.contains("TAIL\n"));
     assert_eq!(
         large_output.original_token_count,
@@ -3626,7 +3207,6 @@ async fn unified_exec_runs_under_sandbox() -> Result<()> {
     let call_id = "uexec";
     let args = serde_json::json!({
         "cmd": "echo 'hello'",
-        "yield_time_ms": 500,
     });
 
     let responses = vec![
@@ -3737,7 +3317,6 @@ async fn unified_exec_enforces_glob_deny_read_policy() -> Result<()> {
     );
     let args = serde_json::json!({
         "cmd": cmd,
-        "yield_time_ms": 5_000,
     });
 
     let responses = vec![
@@ -3837,7 +3416,6 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
     let startup_call_id = "uexec-python-seatbelt";
     let startup_args = serde_json::json!({
         "cmd": format!("{} -i", python.display()),
-        "yield_time_ms": 1_500,
         "tty": true,
     });
 
@@ -3845,7 +3423,6 @@ async fn unified_exec_python_prompt_under_seatbelt() -> Result<()> {
     let exit_args = serde_json::json!({
         "chars": "exit()\n",
         "session_id": 1000,
-        "yield_time_ms": 1_500,
     });
 
     let responses = vec![
@@ -4014,17 +3591,14 @@ async fn write_stdin_calls_run_in_parallel_across_sessions() -> Result<()> {
     let start_args = serde_json::to_string(&json!({
         "cmd": "bash --noprofile --norc",
         "tty": true,
-        "yield_time_ms": 250,
     }))?;
     let cross_session_a = serde_json::to_string(&json!({
         "session_id": 1000,
         "chars": ": > .write-stdin-a; while [ ! -e .write-stdin-b ]; do sleep 0.01; done; printf 'alpha-%s\\n' ready; exit\n",
-        "yield_time_ms": 5_000,
     }))?;
     let cross_session_b = serde_json::to_string(&json!({
         "session_id": 1001,
         "chars": ": > .write-stdin-b; while [ ! -e .write-stdin-a ]; do sleep 0.01; done; printf 'beta-%s\\n' ready; exit\n",
-        "yield_time_ms": 5_000,
     }))?;
     let response_mock = mount_sse_sequence(
         &server,

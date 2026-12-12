@@ -287,12 +287,10 @@ async fn user_shell_command_does_not_replace_active_turn() -> anyhow::Result<()>
     let args = if cfg!(windows) {
         serde_json::json!({
             "cmd": "Start-Sleep -Seconds 2; Write-Output model-shell",
-            "yield_time_ms": 10_000,
         })
     } else {
         serde_json::json!({
             "cmd": "sleep 2; echo model-shell",
-            "yield_time_ms": 10_000,
         })
     };
     let first = sse(vec![
@@ -604,12 +602,10 @@ async fn user_shell_command_is_truncated_only_once() -> anyhow::Result<()> {
     let args = if cfg!(windows) {
         serde_json::json!({
             "cmd": "for ($i=1; $i -le 2000; $i++) { Write-Output $i }",
-            "yield_time_ms": 5_000,
         })
     } else {
         serde_json::json!({
             "cmd": "seq 1 2000",
-            "yield_time_ms": 5_000,
         })
     };
 

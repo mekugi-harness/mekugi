@@ -48,7 +48,7 @@ async fn streaming_output_harness() -> anyhow::Result<StreamingOutputHarness> {
         #[cfg(windows)]
         tty: false,
     });
-    let mut process = UnifiedExecProcess::from_spawned(spawned).await?;
+    let mut process = UnifiedExecProcess::from_spawned(spawned, Default::default()).await?;
     let output_receiver = process.take_output_receiver();
     let process = Arc::new(process);
     let (session, turn, rx_event) = make_session_and_context_with_rx().await;

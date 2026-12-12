@@ -583,7 +583,6 @@ async fn guardian_allows_exec_command_additional_permissions_requests_past_polic
     );
     let session = Arc::new(session);
     let turn_context = Arc::new(turn_context_raw);
-    let yield_time_ms: u64 = 10_000;
 
     let handler = crate::tools::handlers::ExecCommandHandler::default();
     #[allow(deprecated)]
@@ -605,7 +604,6 @@ async fn guardian_allows_exec_command_additional_permissions_requests_past_polic
                     "cmd": "echo hi",
                     "login": false,
                     "workdir": workdir,
-                    "yield_time_ms": yield_time_ms,
                     "sandbox_permissions": SandboxPermissions::WithAdditionalPermissions,
                     "additional_permissions": PermissionProfile {
                         network: Some(NetworkPermissions {
@@ -730,7 +728,6 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_exec_command_policy_s
                     "cmd": "echo hi",
                     "login": false,
                     "workdir": workdir,
-                    "yield_time_ms": 10_000_u64,
                 })
                 .to_string(),
             },
@@ -960,7 +957,6 @@ async fn exec_command_allows_sticky_turn_permissions_without_inline_request_perm
                 arguments: serde_json::json!({
                     "cmd": "echo hi",
                     "login": false,
-                    "yield_time_ms": 10_000_u64,
                     "workdir": workdir,
                 })
                 .to_string(),

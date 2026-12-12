@@ -1,5 +1,9 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(unix)]
+#[path = "code_mode_shell_tests.rs"]
+mod shell;
+
 #[path = "code_mode_dynamic_tools_tests.rs"]
 mod dynamic_tools;
 
@@ -261,6 +265,52 @@ pub(super) fn custom_tool_output_last_non_empty_text(
         | Some(Value::Null)
         | None => None,
     }
+}
+
+fn command_notice(text: &str) -> Option<Value> {
+    let body = text
+        .strip_prefix("<codex_internal_context source=\"command_sessions\">\n")?
+        .strip_suffix("\n</codex_internal_context>")?;
+    if body.starts_with("<world_state>") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(body).expect("shell context JSON");
+    (value["status"] == "completed").then_some(value)
+}
+
+pub(super) fn command_notices(request: &ResponsesRequest) -> Vec<Value> {
+    request
+        .message_input_texts("user")
+        .iter()
+        .filter_map(|text| command_notice(text))
+        .collect()
+}
+
+// ExecCommandEnd precedes output review and publication to model history.
+pub(super) async fn wait_for_command_notices(test: &TestCodex, count: usize) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            test.codex.flush_rollout().await?;
+            let history = test.codex.load_history(/*include_archived*/ false).await?;
+            let notices = history
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(item,
+                        RolloutItem::ResponseItem(envelope) if envelope.metadata.as_ref()
+                            .is_some_and(|m| m.background_terminal_notice)
+                    )
+                })
+                .count();
+            if notices >= count {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .context("background command notice")??;
+    Ok(())
 }
 
 async fn run_code_mode_turn(
@@ -3111,7 +3161,6 @@ async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Resu
              do sleep 0.01; attempt=$((attempt + 1)); done; [ -f {quoted_gate} ] && printf B"
         ),
         "login": false,
-        "yield_time_ms": 30_000,
         "max_output_tokens": 1000,
     });
     let code = format!("yield_control(); text((await tools.exec_command({arguments})).output);");
@@ -4149,20 +4198,18 @@ async fn code_mode_write_stdin_calls_run_in_parallel_across_sessions() -> Result
         "write to independent terminal sessions in parallel",
         r#"
 const sessions = await Promise.all([
-  tools.exec_command({ cmd: "bash --noprofile --norc", tty: true, yield_time_ms: 250 }),
-  tools.exec_command({ cmd: "bash --noprofile --norc", tty: true, yield_time_ms: 250 }),
+  tools.exec_command({ cmd: "bash --noprofile --norc", tty: true }),
+  tools.exec_command({ cmd: "bash --noprofile --norc", tty: true }),
 ]);
 
 const results = await Promise.all([
   tools.write_stdin({
     session_id: sessions[0].session_id,
     chars: ": > .code-mode-a; while [ ! -e .code-mode-b ]; do sleep 0.01; done; printf 'code-alpha-%s\\n' ready; exit\n",
-    yield_time_ms: 5000,
   }),
   tools.write_stdin({
     session_id: sessions[1].session_id,
     chars: ": > .code-mode-b; while [ ! -e .code-mode-a ]; do sleep 0.01; done; printf 'code-beta-%s\\n' ready; exit\n",
-    yield_time_ms: 5000,
   }),
 ]);
 
@@ -4200,7 +4247,7 @@ fn assert_spilled_output(actual: &str, expected: &str) {
 // The outer code-mode and history budgets apply after the script calls `text`.
 #[cfg_attr(windows, ignore = "no exec_command on Windows")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_exec_nested_limit_formats_truncated_result_with_warning() -> Result<()> {
+async fn code_mode_exec_nested_limit_returns_tail() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -4217,12 +4264,12 @@ text(result.output);
     )
     .await?;
 
-    assert_spilled_output(
+    assert_eq!(
         text_item(
             &custom_tool_output_items(&second_mock.single_request(), "call-1"),
-            /*index*/ 1,
+            1
         ),
-        "Warning: truncated output (original token count: 10)\nTotal output lines: 1\n\n0123456789…5 tokens truncated…0123456789",
+        "01234567890123456789"
     );
 
     Ok(())
@@ -4250,12 +4297,17 @@ async fn code_mode_exec_nested_result_survives_history_limit(
     if let Some(limit) = nested_limit {
         args["max_output_tokens"] = limit.into();
     }
+    let expected_bytes = if nested_limit.is_some() {
+        50_000
+    } else {
+        40_000
+    };
     // A small history limit can leave only the marker. Check the JS value
     // inside the cell so the assertion survives even a zero-byte preview.
     let code = format!(
         r#"// @exec: {{"max_output_tokens": 20000}}
 const result = await tools.exec_command({args});
-if (result.output !== "x".repeat(50000)) throw Error("incomplete nested output");
+if (result.output !== "x".repeat({expected_bytes})) throw Error("incomplete nested output");
 text(result.output);
 "#
     );
@@ -4275,13 +4327,14 @@ text(result.output);
             .any(|line| line == "Script completed")
     );
     let output = text_item(&items, /*index*/ 1);
+    let tokens = expected_bytes / 4;
     let body = output
-        .strip_prefix(
-            "Warning: truncated output (original token count: 12500)\nTotal output lines: 1\n\n",
-        )
+        .strip_prefix(&format!(
+            "Warning: truncated output (original token count: {tokens})\nTotal output lines: 1\n\n"
+        ))
         .expect("one warning for the entire emitted value");
     if history_limit.is_some() {
-        assert_spilled_output(body, "…12500 tokens truncated…");
+        assert_spilled_output(body, &format!("…{tokens} tokens truncated…"));
     } else {
         assert_regex_match(r"^x+…\d+ tokens truncated \(id: [0-9a-f]{8}\)…x+$", body);
     }
@@ -4307,7 +4360,7 @@ const result = await tools.exec_command({
   cmd: "python3 -c \"import sys; sys.stdout.write('A' * 90000)\"",
   max_output_tokens: 20000
 });
-const resultVariableWasTruncated = /…2500 tokens truncated(?: \(id: [0-9a-f]{8}\))?…/.test(result.output);
+const resultVariableWasTruncated = result.output.length === 80000 && result.total_lines === 1 && !!result.log_path;
 text(`Variable truncated: ${resultVariableWasTruncated ? "True" : "False"}. Variable: ${result.output}`);
 "#,
         TOKEN_POLICY_TEST_MODEL,
@@ -4387,15 +4440,23 @@ const result = await tools.exec_command({{
   cmd: "printf '%05000d' 0",
   max_output_tokens: {nested_limit}
 }});
-if (!result.output.includes("{} tokens truncated")) throw Error("wrong nested limit");
+if (result.output.length !== {nested_limit} * 4 || !result.log_path) throw Error("wrong nested limit");
 text(result.output);
 "#,
-        1250 - nested_limit,
     );
     let (_test, second_mock) = run_code_mode_turn(&server, "emit nested output", &code).await?;
     let items = custom_tool_output_items(&second_mock.single_request(), "call-1");
     let output = text_item(&items, /*index*/ 1);
-    assert!(output.starts_with("Warning: truncated output (original token count: 1250)"));
+    if nested_limit <= cell_limit {
+        assert_eq!(output, "0".repeat(nested_limit * 4));
+        return Ok(());
+    }
+    assert!(
+        output.starts_with(&format!(
+            "Warning: truncated output (original token count: {nested_limit})"
+        )),
+        "{output:?}"
+    );
     assert_eq!(output.matches("Warning: truncated output").count(), 1);
     assert_eq!(output.matches("tokens truncated (id: ").count(), 1);
 
@@ -5898,6 +5959,7 @@ text("after yield");
 }
 
 struct InterruptedNestedToolObserver {
+    tool: &'static str,
     started: Mutex<Option<oneshot::Sender<String>>>,
     finished: Mutex<Option<oneshot::Sender<ToolCallOutcome>>>,
 }
@@ -5908,7 +5970,7 @@ impl ToolLifecycleContributor for InterruptedNestedToolObserver {
             let codex_extension_api::ToolCallSource::CodeMode { cell_id, .. } = input.source else {
                 return;
             };
-            if input.tool_name.name != "test_sync_tool" {
+            if input.tool_name.name != self.tool {
                 return;
             }
             if let Some(started) = self
@@ -5924,7 +5986,7 @@ impl ToolLifecycleContributor for InterruptedNestedToolObserver {
 
     fn on_tool_finish<'a>(&'a self, input: ToolFinishInput<'a>) -> ToolLifecycleFuture<'a> {
         Box::pin(async move {
-            if input.tool_name.name != "test_sync_tool"
+            if input.tool_name.name != self.tool
                 || !matches!(
                     input.source,
                     codex_extension_api::ToolCallSource::CodeMode { .. }
@@ -5952,6 +6014,7 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
     let (finished_tx, finished_rx) = oneshot::channel();
     let mut extensions = ExtensionRegistryBuilder::<Config>::new();
     extensions.tool_lifecycle_contributor(Arc::new(InterruptedNestedToolObserver {
+        tool: "test_sync_tool",
         started: Mutex::new(Some(started_tx)),
         finished: Mutex::new(Some(finished_tx)),
     }));

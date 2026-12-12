@@ -873,7 +873,6 @@ async fn remote_models_remote_model_uses_unified_exec() -> Result<()> {
     let call_id = "call";
     let args = json!({
         "cmd": "/bin/echo call",
-        "yield_time_ms": 250,
     });
     let responses = vec![
         sse(vec![

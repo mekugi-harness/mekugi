@@ -46,7 +46,7 @@ func TestShellGuardBrowserAndTerminalNativeCodex(t *testing.T) {
 	integration := appServerIntegration{controlSocket: socket}
 	codexHome := t.TempDir()
 	provider := &toolFrontendCodexProvider{
-		program:  `const result = await tools.exec_command({cmd:` + strconv.Quote(quoteShellWord(fakeSudo)+" id") + `,shell:"/bin/bash",login:false,yield_time_ms:30000}); text(result.output);`,
+		program:  `const result = await tools.exec_command({cmd:` + strconv.Quote(quoteShellWord(fakeSudo)+" id") + `,shell:"/bin/bash",login:false}); text(result.output);`,
 		expected: []string{"AUTHENTICATED"}, finalText: "Recovered after a retry.",
 		observeRequest: func(body []byte, _ http.Header) error {
 			if bytes.Contains(body, []byte(secret)) {

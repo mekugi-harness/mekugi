@@ -14,7 +14,9 @@ contracts, and `graphify` or source search for file-level lookup. Native Rust ru
   the stock JS `fs` global and isolated V8 replay (`code-mode-runtime`),
   generation-scoped previews and turn-bound dispatch (`core/src/tools/code_mode`),
   executor filesystem observations and effects (`exec-server`),
-  invocation-scoped shell comparison (`core/src/unified_exec`),
+  shell comparison, session waits, PTY batches and full command logs
+  (`core/src/unified_exec`), JS shell schemas and handlers
+  (`core/src/tools/handlers/{shell_spec,unified_exec}.rs`),
   model templates (`models-manager`), helper/child-reply guidance (`core/src/mekugi_guidance`),
   native helper tools (`mcat`, `mchanges`, `mfinspect`, `msymbol`, `mrun`), native shell guard
   (`codex-shell-guard`, `features.shell_guard`, `codex-arg0` guard shims, v2 `shellGuard/*`),

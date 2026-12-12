@@ -53,17 +53,17 @@ async fn unreviewable_stdin_is_rejected_before_approval_or_execution(
         (
             "open",
             "exec_command",
-            json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "yield_time_ms":200, "sandbox_permissions":"require_escalated"}),
+            json!({"cmd":"/bin/bash --noprofile --norc", "tty":true, "sandbox_permissions":"require_escalated"}),
         ),
         (
             "rejected",
             "write_stdin",
-            json!({"session_id":1000, "chars":rejected_input, "yield_time_ms":1000}),
+            json!({"session_id":1000, "chars":rejected_input}),
         ),
         (
             "allowed",
             "write_stdin",
-            json!({"session_id":1000, "chars":"test -z \"${REJECTED-}\" && printf 'STDIN_%s_OK\\n' REVIEW; exit\n", "yield_time_ms":1000}),
+            json!({"session_id":1000, "chars":"test -z \"${REJECTED-}\" && printf 'STDIN_%s_OK\\n' REVIEW; exit\n"}),
         ),
     ] {
         sequence.push(sse(vec![

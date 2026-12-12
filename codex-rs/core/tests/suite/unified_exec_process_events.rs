@@ -54,8 +54,7 @@ use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
 
 const CALL_ID: &str = "pushed-remote-process-events";
-const POLL_CALL_ID: &str = "poll-remote-process-events";
-const DRAIN_POLL_CALL_ID: &str = "poll-during-remote-drain";
+const WAIT_CALL_ID: &str = "wait-remote-process-events";
 const COMPLETE_OUTPUT: &str = "pushed remote output\n";
 const RECOVERED_OUTPUT: &str = "recovered missing output\n";
 const RETAINED_OUTPUT: &str = "retained output\n";
@@ -69,7 +68,6 @@ enum PushedExecScenario {
     OutputAfterExit,
     OutputAfterRecoveredExit,
     OutputOpenAtDeadline,
-    OutputOpenAtFinalPoll,
     OutputOpenWhenCancelled,
     OutputOpenWhenResumableCancelled,
     OutputOpenWhenTerminated,
@@ -206,7 +204,6 @@ async fn serve_exec_with_pushed_events(
     scenario: PushedExecScenario,
     process_started: Arc<AtomicBool>,
     output_ready: Arc<tokio::sync::Notify>,
-    drain_read_ready: Arc<tokio::sync::Notify>,
 ) -> PushedExecServerResult {
     let mut websocket = accept_initialized_exec_server(listener).await;
     send_environment_info(&mut websocket, scenario).await;
@@ -317,7 +314,6 @@ async fn serve_exec_with_pushed_events(
     let output_stays_open = matches!(
         scenario,
         PushedExecScenario::OutputOpenAtDeadline
-            | PushedExecScenario::OutputOpenAtFinalPoll
             | PushedExecScenario::OutputOpenWhenCancelled
             | PushedExecScenario::OutputOpenWhenResumableCancelled
             | PushedExecScenario::OutputOpenWhenTerminated
@@ -331,7 +327,6 @@ async fn serve_exec_with_pushed_events(
         PushedExecScenario::OutputAfterExit
         | PushedExecScenario::OutputAfterRecoveredExit
         | PushedExecScenario::OutputOpenAtDeadline
-        | PushedExecScenario::OutputOpenAtFinalPoll
         | PushedExecScenario::OutputOpenWhenCancelled
         | PushedExecScenario::OutputOpenWhenResumableCancelled
         | PushedExecScenario::OutputOpenWhenTerminated
@@ -383,19 +378,11 @@ async fn serve_exec_with_pushed_events(
                 .await;
             }
             if matches!(scenario, PushedExecScenario::OutputAfterExit) {
-                // Keep the tail in transit until the initial collection yields.
+                // Keep the tail in transit until the initial collection returns.
                 output_ready.notified().await;
             }
             // Model foreground output delayed in transit beyond the local post-exit grace.
-            // An active final poll must also outlive the five-second background drain.
-            tokio::time::sleep(
-                if matches!(scenario, PushedExecScenario::OutputOpenAtFinalPoll) {
-                    Duration::from_secs(6)
-                } else {
-                    Duration::from_millis(250)
-                },
-            )
-            .await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
             if !matches!(scenario, PushedExecScenario::OutputOpenAtDeadline) {
                 send_exec_server_json(
                     &mut websocket,
@@ -411,7 +398,7 @@ async fn serve_exec_with_pushed_events(
                 )
                 .await;
             }
-            if !output_stays_open || matches!(scenario, PushedExecScenario::OutputOpenAtFinalPoll) {
+            if !output_stays_open {
                 send_exec_server_json(
                     &mut websocket,
                     json!({
@@ -503,26 +490,15 @@ async fn serve_exec_with_pushed_events(
         PushedExecScenario::ReplayGap => {}
     }
 
-    let mut pending_drain_response = None;
     loop {
         let wait = if output_stays_open {
             STARTUP_TIMEOUT
         } else {
             Duration::from_secs(/*secs*/ 5)
         };
-        let request = tokio::select! {
-            request = read_exec_server_json(&mut websocket, wait) => request,
-            _ = output_ready.notified(), if pending_drain_response.is_some() => {
-                send_exec_server_json(
-                    &mut websocket,
-                    pending_drain_response.take().expect("pending final read"),
-                ).await;
-                continue;
-            }
-        };
+        let request = read_exec_server_json(&mut websocket, wait).await;
         match request["method"].as_str() {
             Some("fs/getMetadata") => {
-                // Starting the polling turn still needs filesystem metadata while the read waits.
                 send_exec_server_json(
                     &mut websocket,
                     json!({
@@ -537,9 +513,6 @@ async fn serve_exec_with_pushed_events(
                 let result = match scenario {
                     PushedExecScenario::OutputOpenAtDeadline => {
                         assert_eq!(request["params"]["afterSeq"], 2);
-                        // Hold the final read until a later poll yields its buffered output.
-                        // The tail remains recoverable even after that poll's deadline.
-                        drain_read_ready.notify_one();
                         json!({
                             "chunks": [{
                                 "seq": 3,
@@ -565,7 +538,6 @@ async fn serve_exec_with_pushed_events(
                     }),
                     PushedExecScenario::OutputAfterExit
                     | PushedExecScenario::OutputAfterRecoveredExit
-                    | PushedExecScenario::OutputOpenAtFinalPoll
                     | PushedExecScenario::OutputOpenWhenCancelled
                     | PushedExecScenario::OutputOpenWhenTerminated
                     | PushedExecScenario::OutputOpenWhenTerminatedBeforeYield => {
@@ -636,11 +608,7 @@ async fn serve_exec_with_pushed_events(
                     }
                 };
                 let response = json!({ "id": request["id"], "result": result });
-                if matches!(scenario, PushedExecScenario::OutputOpenAtDeadline) {
-                    pending_drain_response = Some(response);
-                } else {
-                    send_exec_server_json(&mut websocket, response).await;
-                }
+                send_exec_server_json(&mut websocket, response).await;
                 if matches!(scenario, PushedExecScenario::ReplayGap) && process_read_requests == 1 {
                     send_exec_server_json(
                         &mut websocket,
@@ -678,7 +646,6 @@ async fn serve_exec_with_pushed_events(
 #[test_case(PushedExecScenario::OutputAfterExit, false ; "output_after_exit")]
 #[test_case(PushedExecScenario::OutputAfterRecoveredExit, false ; "output_after_recovered_exit")]
 #[test_case(PushedExecScenario::OutputOpenAtDeadline, /*foreign_cwd*/ false ; "output_open_at_deadline")]
-#[test_case(PushedExecScenario::OutputOpenAtFinalPoll, /*foreign_cwd*/ false ; "output_open_at_final_poll")]
 #[test_case(PushedExecScenario::OutputOpenWhenCancelled, /*foreign_cwd*/ false ; "output_open_when_cancelled")]
 #[test_case(PushedExecScenario::OutputOpenWhenResumableCancelled, /*foreign_cwd*/ false ; "output_open_when_resumable_cancelled")]
 #[test_case(PushedExecScenario::OutputOpenWhenTerminated, /*foreign_cwd*/ false ; "output_open_when_terminated")]
@@ -702,14 +669,13 @@ async fn exec_command_consumes_pushed_remote_process_events(
     foreign_cwd: bool,
 ) -> Result<()> {
     let finish_at_deadline = matches!(scenario, PushedExecScenario::OutputOpenAtDeadline);
-    let finish_at_final_poll = matches!(scenario, PushedExecScenario::OutputOpenAtFinalPoll);
     let resumable_cancel = matches!(
         scenario,
         PushedExecScenario::OutputOpenWhenResumableCancelled
     );
     let cancel_after_exit =
         resumable_cancel || matches!(scenario, PushedExecScenario::OutputOpenWhenCancelled);
-    let output_after_yield = matches!(scenario, PushedExecScenario::OutputAfterExit);
+    let output_after_handoff = matches!(scenario, PushedExecScenario::OutputAfterExit);
     let terminate_initial_collection = matches!(
         scenario,
         PushedExecScenario::OutputOpenWhenTerminatedBeforeYield
@@ -743,7 +709,6 @@ async fn exec_command_consumes_pushed_remote_process_events(
             &json!({
                 "cmd": "sh -c 'command -v rg'",
                 "login": true,
-                "yield_time_ms": 1_000,
             })
             .to_string(),
         ),
@@ -761,8 +726,8 @@ async fn exec_command_consumes_pushed_remote_process_events(
                     | PushedExecScenario::CodexPathDisabledFeature => "sh -c 'command -v rg'".to_string(),
                     _ => "pwd".to_string(),
                 },
-                "tty": output_after_yield,
-                "yield_time_ms": if resumable_cancel || terminate_initial_collection { 30_000 } else { 1_000 },
+                "tty": output_after_handoff,
+                "background": finish_at_deadline || (terminate_after_exit && !terminate_initial_collection),
             })
             .to_string(),
         ),
@@ -782,56 +747,29 @@ async fn exec_command_consumes_pushed_remote_process_events(
     if cancel_after_exit {
         responses.truncate(/*len*/ 1);
     }
-    if output_after_yield || finish_at_final_poll {
+    if output_after_handoff || finish_at_deadline {
         responses.insert(
-            /*index*/ 1,
+            1,
             sse(vec![
-                ev_response_created("resp-poll"),
+                ev_response_created("resp-wait"),
                 ev_function_call(
-                    POLL_CALL_ID,
-                    "write_stdin",
-                    &json!({
-                        "session_id": 1000,
-                        // Exit is already observed; skip stdin but still collect the tail.
-                        "chars": if output_after_yield { "ignored\n" } else { "" },
-                        // The final poll receives output after the five-second background drain.
-                        "yield_time_ms": if finish_at_final_poll { 10_000 } else { 1_000 },
-                    })
-                    .to_string(),
+                    WAIT_CALL_ID,
+                    "wait_command",
+                    &json!({"session_ids": [1000]}).to_string(),
                 ),
-                ev_completed("resp-poll"),
+                ev_completed("resp-wait"),
             ]),
         );
-    }
-    if finish_at_deadline {
-        for call_id in [DRAIN_POLL_CALL_ID, POLL_CALL_ID] {
-            responses.push(sse(vec![
-                ev_response_created(call_id),
-                ev_function_call(
-                    call_id,
-                    "write_stdin",
-                    &json!({ "session_id": 1000, "chars": "", "yield_time_ms": 1_000 }).to_string(),
-                ),
-                ev_completed(call_id),
-            ]));
-        }
-        responses.push(sse(vec![
-            ev_response_created("resp-drained"),
-            ev_assistant_message("msg-drained", "done"),
-            ev_completed("resp-drained"),
-        ]));
     }
     let response_mock = mount_sse_sequence(&server, responses).await;
     let exec_server_url = format!("ws://{}", listener.local_addr()?);
     let process_started = Arc::new(AtomicBool::new(false));
     let output_ready = Arc::new(tokio::sync::Notify::new());
-    let drain_read_ready = Arc::new(tokio::sync::Notify::new());
     let exec_server = tokio::spawn(serve_exec_with_pushed_events(
         listener,
         scenario,
         Arc::clone(&process_started),
         Arc::clone(&output_ready),
-        Arc::clone(&drain_read_ready),
     ));
     let mut builder = test_codex().with_exec_server_url(exec_server_url);
     if matches!(scenario, PushedExecScenario::OutputOpenWhenCancelled) {
@@ -948,19 +886,13 @@ async fn exec_command_consumes_pushed_remote_process_events(
     let mut command_end = None;
     let mut stopped = false;
     let mut turn_finished = false;
-    let mut drain_poll_started = false;
-    let wait_for_end =
-        finish_at_deadline || finish_at_final_poll || cancel_after_exit || terminate_after_exit;
-    let event_timeout = if finish_at_deadline
-        || finish_at_final_poll
-        || terminate_after_exit
-        || resumable_cancel
-        || output_after_yield
-    {
-        STARTUP_TIMEOUT
-    } else {
-        Duration::from_secs(/*secs*/ 5)
-    };
+    let wait_for_end = finish_at_deadline || cancel_after_exit || terminate_after_exit;
+    let event_timeout =
+        if finish_at_deadline || terminate_after_exit || resumable_cancel || output_after_handoff {
+            STARTUP_TIMEOUT
+        } else {
+            Duration::from_secs(/*secs*/ 5)
+        };
     loop {
         let event = timeout(event_timeout, test.codex.next_event())
             .await
@@ -970,7 +902,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
             EventMsg::ExecCommandBegin(event) if event.call_id == CALL_ID => {
                 saw_exec_command_begin = true;
                 exec_command_begin_command = Some(event.command);
-                if cancel_after_exit || output_after_yield || terminate_initial_collection {
+                if cancel_after_exit || output_after_handoff || terminate_initial_collection {
                     // Storage follows the streaming subscription, so the fixture's
                     // exit and tail cannot race ahead of the cancellation trigger.
                     timeout(STARTUP_TIMEOUT, async {
@@ -1011,19 +943,12 @@ async fn exec_command_consumes_pushed_remote_process_events(
                 stopped = true;
             }
             EventMsg::RawResponseItem(raw)
-                if finish_at_deadline
-                    && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(DRAIN_POLL_CALL_ID)) =>
-            {
-                output_ready.notify_one();
-            }
-            EventMsg::RawResponseItem(raw)
                 if ((terminate_after_exit && !terminate_initial_collection)
                     || finish_at_deadline
-                    || finish_at_final_poll
-                    || output_after_yield)
+                    || output_after_handoff)
                     && matches!(&raw.item, ResponseItem::FunctionCallOutput { call_id, .. } if call_id.as_deref() == Some(CALL_ID)) =>
             {
-                // Release exit/output only after the initial exec_command yielded.
+                // Release exit/output only after the initial exec_command returned.
                 output_ready.notify_one();
             }
             EventMsg::ExecCommandEnd(event) if event.call_id == CALL_ID => {
@@ -1031,16 +956,6 @@ async fn exec_command_consumes_pushed_remote_process_events(
             }
             EventMsg::TurnAborted(_) if cancel_after_exit => {
                 turn_finished = true;
-            }
-            EventMsg::TurnComplete(_) if finish_at_deadline && !drain_poll_started => {
-                timeout(STARTUP_TIMEOUT, drain_read_ready.notified()).await?;
-                test.codex
-                    .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-                        text: "Poll the command.".into(),
-                        text_elements: Vec::new(),
-                    }]))
-                    .await?;
-                drain_poll_started = true;
             }
             EventMsg::TurnComplete(_) if !cancel_after_exit => turn_finished = true,
             _ => {}
@@ -1102,12 +1017,7 @@ async fn exec_command_consumes_pushed_remote_process_events(
     );
     if resumable_cancel {
         assert_eq!(exec_server_result.process_read_requests, 1);
-        // The producer is closed without another poll; its unread output stays collectable.
-        assert!(
-            test.codex
-                .terminate_background_terminal(1000, /*expected_invocation*/ None)
-                .await
-        );
+        assert!(test.codex.list_background_terminals().await.is_empty());
     }
     if cancel_after_exit || terminate_after_exit {
         assert!(stopped);
@@ -1169,13 +1079,13 @@ async fn exec_command_consumes_pushed_remote_process_events(
     let request = response_mock
         .last_request()
         .context("model should receive the exec_command output")?;
-    let output_call_id = if output_after_yield || finish_at_final_poll || finish_at_deadline {
+    let output_call_id = if output_after_handoff || finish_at_deadline {
         let (initial, _) = request
             .function_call_output_content_and_success(CALL_ID)
             .context("initial collection")?;
         let initial = initial.context("initial output")?;
         assert!(initial.contains("Process running with session ID 1000"));
-        if output_after_yield {
+        if output_after_handoff {
             assert!(initial.contains("pushed "));
         }
         assert!(
@@ -1184,18 +1094,10 @@ async fn exec_command_consumes_pushed_remote_process_events(
                 .terminate_background_terminal(1000, /*expected_invocation*/ None)
                 .await
         );
-        POLL_CALL_ID
+        WAIT_CALL_ID
     } else {
         CALL_ID
     };
-    if finish_at_deadline {
-        let (pending, _) = request
-            .function_call_output_content_and_success(DRAIN_POLL_CALL_ID)
-            .context("poll during the final read should yield")?;
-        let pending = pending.context("poll should contain buffered output")?;
-        assert!(pending.contains("Process running with session ID 1000"));
-        assert!(pending.contains("pushed "));
-    }
     let (output, success) = request
         .function_call_output_content_and_success(output_call_id)
         .context("exec_command output should be model visible")?;
@@ -1205,22 +1107,26 @@ async fn exec_command_consumes_pushed_remote_process_events(
         PushedExecScenario::OutputAfterExit
         | PushedExecScenario::OutputAfterRecoveredExit
         | PushedExecScenario::OutputOpenAtDeadline
-        | PushedExecScenario::OutputOpenAtFinalPoll
         | PushedExecScenario::OutputOpenWhenCancelled
         | PushedExecScenario::OutputOpenWhenResumableCancelled
         | PushedExecScenario::OutputOpenWhenTerminated
         | PushedExecScenario::OutputOpenWhenTerminatedBeforeYield => {
             assert_ne!(success, Some(false));
             assert!(saw_exec_command_begin);
-            assert!(output.contains("Process exited with code 0"));
-            assert!(
-                output.contains(if output_after_yield || finish_at_deadline {
-                    "remote output\n"
-                } else {
-                    COMPLETE_OUTPUT
-                }),
-                "missing remote output tail: {output}"
-            );
+            if output_call_id == WAIT_CALL_ID {
+                let raw = output
+                    .lines()
+                    .find(|line| line.starts_with('{'))
+                    .with_context(|| format!("missing wait result in {output:?}"))?;
+                let waited = serde_json::from_str::<Value>(raw)
+                    .with_context(|| format!("invalid wait result in {output:?}"))?;
+                let result = &waited["results"][0];
+                assert_eq!(result["exit_code"], 0);
+                assert_eq!(result["output"], COMPLETE_OUTPUT);
+            } else {
+                assert!(output.contains("Process exited with code 0"));
+                assert!(output.contains(COMPLETE_OUTPUT));
+            }
             assert_eq!(
                 process_read_requests,
                 usize::from(matches!(

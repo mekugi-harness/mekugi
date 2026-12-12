@@ -952,6 +952,44 @@ throw new Error("after shell");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_for_an_existing_command_keeps_fs_edits_rollback_eligible() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let (test, started) = run_code_mode_turn(
+        &server,
+        "Start a background command.",
+        r#"text((await tools.exec_command({cmd: "printf finished", background: true})).session_id);"#,
+    )
+    .await?;
+    let id = custom_tool_output_last_non_empty_text(&started.single_request(), "call-1")
+        .context("missing command session")?
+        .parse::<i32>()?;
+    let failed = mount_code_mode_turn_with_call_id(
+        &server,
+        "observe",
+        &format!(
+            r#"
+await fs.writeFile("pending", "edit");
+const result = await tools.wait_command({{session_ids: [{id}]}});
+throw new Error("after wait: " + result.results[0].output);
+"#
+        ),
+    )
+    .await;
+    test.submit_turn("Edit a file and wait for the result.")
+        .await?;
+    let items = custom_tool_output_items(&failed.single_request(), "observe");
+    assert_eq!(text_item(&items, 1), "Filesystem edits rolled back.");
+    assert!(
+        text_item(&items, 2).contains("after wait: finished"),
+        "{items:?}"
+    );
+    assert!(!test.cwd_path().join("pending").exists());
+    assert!(saved_edits(&test)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn permission_denial_preserves_the_protected_file_and_undoes_earlier_writes() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;

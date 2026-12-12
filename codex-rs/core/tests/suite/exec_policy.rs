@@ -104,7 +104,7 @@ async fn git_status_requires_approval_under_unless_trusted() -> Result<()> {
     });
     let test = builder.build_with_auto_env(&server).await?;
     let call_id = "git-status-approval";
-    let args = json!({"cmd": "git status", "yield_time_ms": 1_000});
+    let args = json!({"cmd": "git status"});
     let initial_mock = mount_sse_once(
         &server,
         sse(vec![
@@ -229,7 +229,6 @@ async fn never_complex_forced_rm_denial_explains_why_the_command_was_rejected() 
     let call_id = "forced-rm-denied";
     let args = json!({
         "cmd": COMPLEX_FORCED_RM_COMMAND,
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -315,7 +314,6 @@ async fn granular_dangerous_command_approval_preserves_permissions(
     let call_id = "forced-rm-approval";
     let args = json!({
         "cmd": command,
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -392,7 +390,6 @@ async fn deeply_nested_forced_rm_is_rejected_before_execution_when_approvals_are
     let call_id = "deeply-nested-forced-rm";
     let args = json!({
         "cmd": "env env env env env env env env env rm -rf forced-rm-sentinel",
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -464,7 +461,6 @@ async fn unified_exec_disabled_windows_sandbox_rejects_managed_read_only_command
     let call_id = "unified-exec-disabled-windows-sandbox-read-only";
     let args = json!({
         "cmd": "cmd.exe /c dir",
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -559,7 +555,7 @@ async fn powershell_independent_literal_commands_preserve_url_launch_checks() ->
             });
         let test = builder.build_with_auto_env(&server).await?;
         let call_id = "powershell-policy";
-        let args = json!({ "cmd": script, "login": false, "yield_time_ms": 10_000 });
+        let args = json!({ "cmd": script, "login": false });
         mount_sse_once(
             &server,
             sse(vec![
@@ -622,7 +618,6 @@ async fn execpolicy_blocks_shell_invocation() -> Result<()> {
     let call_id = "shell-forbidden";
     let args = json!({
         "cmd": "bAſh --version",
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -799,7 +794,6 @@ prefix_rules = [
     let call_id = "managed-shell-forbidden";
     let args = json!({
         "cmd": "echo blocked",
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -922,7 +916,6 @@ async fn environment_command_restrictions_override_saved_prefix_approvals() -> R
     let call_id = "environment-managed-command";
     let args = json!({
         "cmd": "echo blocked",
-        "yield_time_ms": 1_000,
     });
     mount_sse_once(
         &server,
@@ -1028,7 +1021,7 @@ async fn environment_command_policy_changes_invalidate_session_approvals() -> Re
                 .await?;
         }
 
-        let args = json!({ "cmd": "echo approval", "yield_time_ms": 1_000 });
+        let args = json!({ "cmd": "echo approval" });
         mount_sse_once(
             &server,
             sse(vec![
@@ -1092,7 +1085,6 @@ async fn unified_exec_empty_script_does_not_panic() -> Result<()> {
     let call_id = "unified-exec-empty-script-collab";
     let args = json!({
         "cmd": "",
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(
@@ -1145,7 +1137,6 @@ async fn unified_exec_whitespace_script_does_not_panic() -> Result<()> {
     let call_id = "unified-exec-whitespace-script-collab";
     let args = json!({
         "cmd": " \n \t",
-        "yield_time_ms": 1_000,
     });
 
     mount_sse_once(

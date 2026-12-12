@@ -20,6 +20,7 @@ use crate::session::turn_context::TurnContext;
 use crate::tools::handlers::unified_exec::preparation::PreparedExecCommand;
 
 mod async_watcher;
+pub(crate) mod command_log;
 mod command_sessions;
 mod errors;
 mod oneshot;
@@ -44,11 +45,8 @@ pub(crate) use process::UnifiedExecProcess;
 pub(crate) use stdin_approval::TerminalPermissions;
 pub(crate) use stdin_approval::TerminalSandboxSource;
 
-pub(crate) const MIN_YIELD_TIME_MS: u64 = 250;
-pub(crate) const WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS: u64 = 10_000;
-// Minimum yield time for an empty `write_stdin`.
-pub(crate) const MIN_EMPTY_YIELD_TIME_MS: u64 = 5_000;
-pub(crate) const MAX_YIELD_TIME_MS: u64 = 30_000;
+pub(crate) const MIN_FOREGROUND_WAIT_MS: u64 = 5_000;
+const INTERACTIVE_BATCH: tokio::time::Duration = tokio::time::Duration::from_millis(250);
 pub(crate) const DEFAULT_MAX_BACKGROUND_TERMINAL_TIMEOUT_MS: u64 = 300_000;
 pub(crate) const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 pub(crate) const UNIFIED_EXEC_OUTPUT_MAX_BYTES: usize = 1024 * 1024; // 1 MiB
@@ -111,14 +109,35 @@ pub(crate) struct TerminalSession {
     pub(crate) process_id: i32,
     process: Arc<UnifiedExecProcess>,
     call_id: String,
+    hook_command: String,
+    tool_cwd: Option<PathUri>,
     pub(crate) environment_id: String,
+}
+
+impl TerminalSession {
+    pub(crate) fn completion_review(&self) -> &tokio::sync::OnceCell<Result<(), String>> {
+        &self.process.completion_review
+    }
+}
+
+impl From<&ProcessEntry> for TerminalSession {
+    fn from(entry: &ProcessEntry) -> Self {
+        Self {
+            process_id: entry.process_id,
+            process: Arc::clone(&entry.process),
+            call_id: entry.call_id.clone(),
+            hook_command: entry.hook_command.clone(),
+            tool_cwd: (entry.environment_id == codex_exec_server::LOCAL_ENVIRONMENT_ID)
+                .then(|| entry.cwd.clone()),
+            environment_id: entry.environment_id.clone(),
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct WriteStdinRequest<'a> {
     pub terminal: &'a TerminalSession,
     pub input: &'a str,
-    pub yield_time_ms: u64,
     pub max_output_tokens: Option<usize>,
     pub truncation_policy: TruncationPolicy,
     pub interaction_event: Option<WriteStdinInteractionEvent<'a>>,
@@ -133,6 +152,14 @@ impl std::fmt::Debug for WriteStdinInteractionEvent<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("WriteStdinInteractionEvent")
     }
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum WaitMode {
+    #[default]
+    Any,
+    All,
 }
 
 #[derive(Default)]
@@ -152,22 +179,23 @@ impl ProcessStore {
 
 pub(crate) struct UnifiedExecProcessManager {
     process_store: Mutex<ProcessStore>,
-    max_write_stdin_yield_time_ms: u64,
+    foreground_wait: tokio::time::Duration,
     pub(crate) shell_roots: shell_evidence::ShellEvidenceRoots,
     publications: tokio_util::task::TaskTracker,
 }
 
 impl UnifiedExecProcessManager {
     pub(crate) fn new(
-        max_write_stdin_yield_time_ms: u64,
+        foreground_wait_ms: u64,
         shell_roots: shell_evidence::ShellEvidenceRoots,
     ) -> Self {
         Self {
             process_store: Mutex::new(ProcessStore::default()),
             shell_roots,
             publications: tokio_util::task::TaskTracker::new(),
-            max_write_stdin_yield_time_ms: max_write_stdin_yield_time_ms
-                .max(MIN_EMPTY_YIELD_TIME_MS),
+            foreground_wait: tokio::time::Duration::from_millis(
+                foreground_wait_ms.max(MIN_FOREGROUND_WAIT_MS),
+            ),
         }
     }
 }
@@ -194,14 +222,6 @@ struct ProcessEntry {
     permissions: TerminalPermissions,
     session: Weak<Session>,
     last_used: tokio::time::Instant,
-}
-pub(crate) fn clamp_yield_time(yield_time_ms: u64) -> u64 {
-    let yield_time_ms = if cfg!(windows) {
-        yield_time_ms.max(WINDOWS_INITIAL_EXEC_YIELD_TIME_FLOOR_MS)
-    } else {
-        yield_time_ms
-    };
-    yield_time_ms.clamp(MIN_YIELD_TIME_MS, MAX_YIELD_TIME_MS)
 }
 
 pub(crate) fn resolve_max_tokens(max_tokens: Option<usize>) -> usize {

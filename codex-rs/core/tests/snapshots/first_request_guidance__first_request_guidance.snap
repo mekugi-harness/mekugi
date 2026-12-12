@@ -180,17 +180,9 @@ Run JavaScript code to orchestrate/compose tool calls
   `// @exec: {"yield_time_ms": 10000, "max_output_tokens": 1000}`.
   These limit the cell wait (default 30000 ms) and
   direct output (default 10000 tokens), not the nested tools.
-- For tests and builds, prefer a shell `yield_time_ms` covering the known
-  runtime or a safe estimate. For unknown long jobs the initial shell wait
-  supports 30000 ms; an empty `write_stdin` can wait longer. Completion
-  returns early. Shorten waits for other work or input, not for polling.
-  If the default cell wait is too short, headroom over the shell wait can
-  avoid a cell-only yield.
-- Let command stdout/stderr return through `exec_command`/`write_stdin` instead
-  of redirecting to `SESSION_TMP` logs; truncated output already spills to
-  `$SESSION_TMP/truncated_output/{id}`. Redirect to `SESSION_TMP` only for
-  required file inputs (`--body-file`, scripts) or detached daemon
-  logs.
+- Shell waits pause the cell timer. Large commands return a tail,
+  `total_lines` and `log_path` for `rg` and `mcat`. Keep stdout and stderr
+  attached so the runtime can capture them.
 - In JS, select needed fields, lines, or diff hunks before printing large
   results; print each shell result once with its exit code or running session
   ID, and fit total output within the cell budget. Keep short commands inline;
@@ -228,7 +220,7 @@ To find one, filter `ALL_TOOLS` by `name` and `description`.
 Tool availability can change between calls.
 
 ### `exec_command`
-Runs a command in a PTY, returning output or a session ID for ongoing interaction.
+Runs to exit or hands off once. Background completion includes output or a tail and log_path. Use wait_command to synchronize or reread.
 
 ### Session shell helpers
 
@@ -260,6 +252,8 @@ Source references (used in `new_context` `reload.sources`, `spawn_agent` `preloa
 exec tool declaration:
 ```ts
 declare const tools: { exec_command(args: {
+  // Return a session_id immediately after launch.
+  background?: boolean;
   // Shell command to execute.
   cmd: string;
   // User-facing approval question for `require_escalated`; omit otherwise.
@@ -274,26 +268,33 @@ declare const tools: { exec_command(args: {
   sandbox_permissions?: "use_default" | "require_escalated";
   // Shell binary to launch. Defaults to the user's default shell.
   shell?: string;
-  // True allocates a PTY for the command; false or omitted uses plain pipes.
+  // Hard runtime limit in milliseconds. Expiry terminates the process group.
+  timeout_ms?: number;
+  // True opens an interactive PTY. Send input with write_stdin. Output arrives in batches.
   tty?: boolean;
   // Working directory for the command. Defaults to the turn cwd.
   workdir?: string;
-  // Wait before yielding output. Defaults to 10000 ms; effective range is 250-30000 ms.
-  yield_time_ms?: number;
 }): Promise<{
   // Chunk identifier included when the response reports one.
   chunk_id?: string;
-  // Command run ID, unchanged across write_stdin calls.
+  // Stable command run ID.
   event_call_id?: string;
-  // Process exit code when the command finished during this call.
+  // Exit code of a completed command.
   exit_code?: number;
+  handoff_reason?: "requested" | "foreground_wait_elapsed";
+  log_error?: string;
+  // Full normalized command log for rg and mcat.
+  log_path?: string;
   // Approximate token count before output truncation.
   original_token_count?: number;
-  // Command output text, possibly truncated.
+  // Command output or its bounded tail.
   output: string;
-  // Session identifier to pass to write_stdin when the process is still running.
+  // Shell session ID for wait_command or write_stdin.
   session_id?: number;
-  // Elapsed wall time spent waiting for output in seconds.
+  status: "completed" | "backgrounded" | "interactive";
+  termination_reason?: "timeout" | "cancelled" | "failed";
+  total_lines?: number;
+  // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; };
 ```
@@ -323,34 +324,74 @@ declare const tools: { view_image(args: {
 }>; };
 ```
 
+### `wait_command`
+Wait for any or all selected sessions or reread retained results. Interrupting a wait leaves commands running.
+
+exec tool declaration:
+```ts
+declare const tools: { wait_command(args: {
+  // Combined output budget.
+  max_output_tokens?: number;
+  // Distinct shell session IDs.
+  session_ids: Array<number>;
+  // Default any.
+  wait_mode?: "any" | "all";
+}): Promise<{ results: Array<{
+  // Chunk identifier included when the response reports one.
+  chunk_id?: string;
+  // Stable command run ID.
+  event_call_id?: string;
+  // Exit code of a completed command.
+  exit_code?: number;
+  log_error?: string;
+  // Full normalized command log for rg and mcat.
+  log_path?: string;
+  // Approximate token count before output truncation.
+  original_token_count?: number;
+  // Command output or its bounded tail.
+  output: string;
+  // Shell session ID for wait_command or write_stdin.
+  session_id?: number;
+  status: "completed";
+  termination_reason?: "timeout" | "cancelled" | "failed";
+  total_lines?: number;
+  // Elapsed command runtime in seconds.
+  wall_time_seconds: number;
+}>; }>; };
+```
+
 ### `write_stdin`
 Writes characters to an existing unified exec session and returns recent output.
 
 exec tool declaration:
 ```ts
 declare const tools: { write_stdin(args: {
-  // Bytes to write to stdin. Defaults to empty, which polls without writing.
-  chars?: string;
+  // Nonempty input for the terminal.
+  chars: string;
   // Output token budget. Defaults to 10000 tokens; larger requests may be capped by policy.
   max_output_tokens?: number;
   // Identifier of the running unified exec session.
   session_id: number;
-  // Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-300000 ms by default.
-  yield_time_ms?: number;
 }): Promise<{
   // Chunk identifier included when the response reports one.
   chunk_id?: string;
-  // Command run ID, unchanged across write_stdin calls.
+  // Stable command run ID.
   event_call_id?: string;
-  // Process exit code when the command finished during this call.
+  // Exit code of a completed command.
   exit_code?: number;
+  log_error?: string;
+  // Full normalized command log for rg and mcat.
+  log_path?: string;
   // Approximate token count before output truncation.
   original_token_count?: number;
-  // Command output text, possibly truncated.
+  // Command output or its bounded tail.
   output: string;
-  // Session identifier to pass to write_stdin when the process is still running.
+  // Shell session ID for wait_command or write_stdin.
   session_id?: number;
-  // Elapsed wall time spent waiting for output in seconds.
+  status: "completed" | "interactive";
+  termination_reason?: "timeout" | "cancelled" | "failed";
+  total_lines?: number;
+  // Elapsed command runtime in seconds.
   wall_time_seconds: number;
 }>; };
 ```
@@ -382,7 +423,7 @@ declare const tools: { clock__curr_time(args: {}): Promise<{
 # functions.wait
 Waits on a yielded `exec` cell and returns new output or completion.
 - Use `wait` only after `exec` returns `Script running with cell ID ...`.
-  For a shell session ID, poll `tools.write_stdin` with empty `chars` instead.
+  Only pass a JavaScript cell ID.
 - Each wait returns only new output. Reuse the same `cell_id` after another
   yield; completion or termination returns the final result and closes the cell.
 
