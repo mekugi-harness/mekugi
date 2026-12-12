@@ -1,0 +1,67 @@
+Desktop navigation
+- navigation "Threads":
+  - text: Mekugi
+  - button "Hide sidebar"
+  - button "Quick switcher"
+  - heading "Machines" [level=2]
+  - list "Execution machines":
+    - listitem:
+      - button "Studio Connected 1 thread needs attention"
+    - listitem:
+      - button "Runner Connected"
+    - listitem:
+      - button "Archive Offline · retrying"
+  - heading "Workspaces" [level=2]
+  - button "All workspaces 2" [pressed]
+  - button "design 1"
+  - button "data 1"
+  - button "Manage machines"
+  - 'button "Theme: System"'
+
+Studio workbench
+- main "Studio":
+  - heading "Studio" [level=1]
+  - text: Connected
+  - paragraph: <host>/Studio
+  - button "Refresh threads on Studio"
+  - button "New thread"
+  - group "Filter by activity":
+    - button "All threads 2" [pressed]
+    - button "Working 0"
+    - button "Needs attention 1"
+  - searchbox "Filter threads on Studio"
+  - list "Threads on Studio":
+    - listitem:
+      - link "Review keyboard controls design Idle —":
+        - /url: "#machine=<id>&thread=shared"
+    - listitem:
+      - link "Check migration order data Waiting for input —":
+        - /url: "#machine=<id>&thread=wait"
+
+Offline
+- main "Archive":
+  - heading "Archive" [level=1]
+  - text: Offline · retrying
+  - paragraph: <host>/Archive
+  - heading "Connection unavailable" [level=2]
+  - paragraph: Check the connector address and allowed origin. Mekugi will keep trying.
+  - button "Manage machines"
+  - button "Retry now"
+
+Phone
+- main "Runner":
+  - button "Show sidebar"
+  - heading "Runner" [level=1]
+  - text: Connected
+  - button "Refresh threads on Runner"
+  - button "New thread"
+  - paragraph: <host>/Runner
+  - group "Filter by activity":
+    - button "All threads 1" [pressed]
+    - button "Working 0"
+    - button "Needs attention 0"
+  - searchbox "Filter threads on Runner"
+  - list "Threads on Runner":
+    - listitem:
+      - link "Build Linux packages release Idle":
+        - /url: "#machine=<id>&thread=shared"

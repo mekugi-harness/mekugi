@@ -2,10 +2,10 @@ import { parseSelection, selectionHash, type Selection } from "./transport";
 import { streams } from "./stream.svelte";
 
 // Connection, logical thread and agent together identify this viewer's selection.
-export const view = $state<Selection>(parseSelection(location.hash));
+export const view = $state<Selection & { workspace?: string }>(parseSelection(location.hash));
 
 function restore(): void {
-  Object.assign(view, parseSelection(location.hash));
+  Object.assign(view, { workspace: undefined }, parseSelection(location.hash));
 }
 addEventListener("popstate", restore);
 addEventListener("hashchange", restore);
@@ -14,12 +14,33 @@ function go(selection: Selection, replace: boolean): void {
   const url = selectionHash(selection) || location.pathname + location.search;
   if (replace) history.replaceState(null, "", url);
   else history.pushState(null, "", url);
-  Object.assign(view, { machine: undefined, session: undefined, agent: undefined }, selection);
+  Object.assign(
+    view,
+    {
+      workspace: undefined,
+      machine: undefined,
+      newThread: false,
+      session: undefined,
+      agent: undefined,
+    },
+    selection,
+  );
 }
 
-// Without a thread, the main area offers a new thread on the machine.
-export function select(machine: string | undefined): void {
-  if (machine !== view.machine || view.session) go({ machine }, false);
+// Switch both parts of the target in one history entry.
+export function select(machine: string | undefined, session?: string): void {
+  if (machine !== view.machine || session !== view.session || view.agent || view.newThread)
+    go({ machine, session }, false);
+}
+
+export function compose(machine: string): void {
+  if (machine !== view.machine || !view.newThread) {
+    const workspace = machine === view.machine ? view.workspace : undefined;
+    go({ machine, newThread: true }, false);
+    view.workspace = workspace;
+  }
+  if (typeof document !== "undefined")
+    queueMicrotask(() => document.getElementById("new-text")?.focus());
 }
 
 export function show(agent: string | undefined, replace = false): void {

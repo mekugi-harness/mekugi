@@ -25,7 +25,8 @@ import {
   type RequestOptions,
   type ResourceKind,
 } from "./transport";
-import { select, view } from "./view.svelte";
+import type { PendingAttachment } from "./attachments";
+import { compose, select, view } from "./view.svelte";
 
 type SavedMachine = { id: string; label: string; endpoint: string; token: string };
 type ListingChange = Listed | Partial<Pick<Listed, "title" | "status" | "waiting">> | null;
@@ -122,6 +123,16 @@ export class Machine {
   readonly label: string;
   readonly endpoint: string;
   sessions = $state.raw<Listed[] | undefined>();
+  refreshing = $state(false);
+  listError = $state(false);
+  // Unsent first messages, including machine paths, stay on their original target.
+  draft = $state<{
+    text: string;
+    items: PendingAttachment[];
+    workspace?: string;
+    model?: string;
+    effort?: string;
+  }>({ text: "", items: [] });
   connection = $state<Connection>("connecting");
   error = $state<string | undefined>();
   info = $state.raw<InitializeResponse | undefined>();
@@ -186,6 +197,7 @@ export class Machine {
     const controller = new AbortController();
     const changes = new Map<string, ListingChange>();
     this.#threadRefresh = { controller, changes };
+    this.refreshing = true;
     try {
       const all = new Map<string, Listed>();
       let cursor: string | undefined;
@@ -230,6 +242,7 @@ export class Machine {
         }
       } while (cursor);
       this.#hasFullList = true;
+      this.listError = false;
       if (maxUpdatedAt !== undefined) {
         this.#lastUpdatedAt =
           this.#lastUpdatedAt === undefined
@@ -237,10 +250,16 @@ export class Machine {
             : Math.max(this.#lastUpdatedAt, maxUpdatedAt);
       }
     } catch {
-      // Transient refresh failures are surfaced through the connection state.
+      if (!controller.signal.aborted) this.listError = true;
     } finally {
-      if (this.#threadRefresh?.controller === controller) this.#threadRefresh = undefined;
+      this.#finishRefresh(controller);
     }
+  }
+
+  #finishRefresh(controller: AbortController): void {
+    if (this.#threadRefresh?.controller !== controller) return;
+    this.#threadRefresh = undefined;
+    this.refreshing = false;
   }
 
   #recordUpdatedAt(thread: Pick<Thread, "updatedAt">): void {
@@ -253,7 +272,12 @@ export class Machine {
   }
 
   #syncThreadsOnOpen(): Promise<void> {
-    if (!this.#hasFullList || this.#lastUpdatedAt === undefined || !this.sessions?.length) {
+    if (
+      this.listError ||
+      !this.#hasFullList ||
+      this.#lastUpdatedAt === undefined ||
+      !this.sessions?.length
+    ) {
       return this.refreshThreads();
     }
     return this.#syncThreadsIncremental();
@@ -264,6 +288,7 @@ export class Machine {
     const controller = new AbortController();
     const changes = new Map<string, ListingChange>();
     this.#threadRefresh = { controller, changes };
+    this.refreshing = true;
     const watermark = this.#lastUpdatedAt!;
     const activeIds = (this.sessions ?? [])
       .filter((session) => session.status.running || session.waiting)
@@ -383,9 +408,9 @@ export class Machine {
           ? nextUpdatedAt
           : Math.max(this.#lastUpdatedAt, nextUpdatedAt);
     } catch {
-      // Transient refresh failures are surfaced through the connection state.
+      if (!controller.signal.aborted) this.listError = true;
     } finally {
-      if (this.#threadRefresh?.controller === controller) this.#threadRefresh = undefined;
+      this.#finishRefresh(controller);
     }
   }
 
@@ -411,7 +436,7 @@ export class Machine {
       this.#recordUpdatedAt(thread);
       this.#changeListing(thread.id, threadToListed(thread), true);
     } catch {
-      // Transient lookup failures are surfaced through the connection state.
+      if (!controller.signal.aborted) this.listError = true;
     } finally {
       if (this.#unarchiveReads.get(threadId) === controller) this.#unarchiveReads.delete(threadId);
     }
@@ -436,6 +461,17 @@ export class Machine {
         for (const listener of this.#openListeners) listener(info);
       },
     );
+  }
+
+  retry(): void {
+    if (
+      this.connection !== "lost" &&
+      this.connection !== "disconnected" &&
+      this.connection !== "incompatible"
+    )
+      return;
+    this.connection = "connecting";
+    this.start();
   }
 
   #changeListing(threadId: string, change: ListingChange, ordered = false): void {
@@ -505,7 +541,7 @@ export class Machine {
       case "disconnected":
         return { text: "Disconnected", tone: "alert" };
       case "lost":
-        return { text: "Unreachable, retrying", tone: "warn" };
+        return { text: "Offline · retrying", tone: "warn" };
       case "required":
         return { text: "Token rejected", tone: "alert" };
       case "incompatible":
@@ -593,6 +629,10 @@ class Hub {
       : this.#restoreError;
   }
 
+  ambiguous(machine: Machine): boolean {
+    return this.machines.some((other) => other !== machine && other.label === machine.label);
+  }
+
   get selected(): Machine | undefined {
     return this.machines.find((machine) => machine.id === view.machine);
   }
@@ -603,7 +643,8 @@ class Hub {
       this.machines = [...this.machines, machine];
       this.#save(machine.id, machine);
       machine.start();
-      if (!view.session) select(machine.id);
+      if (this.machines.length === 1) compose(machine.id);
+      else if (!view.session) select(machine.id);
       return undefined;
     } catch (error) {
       return error instanceof Error ? error.message : "Could not add this machine.";

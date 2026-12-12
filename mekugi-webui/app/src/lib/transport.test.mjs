@@ -104,15 +104,35 @@ test("endpointURL normalizes valid HTTP/HTTPS URLs and rejects invalid ones", ()
 
 test("selectionHash and parseSelection round-trip machine, thread, and agent", () => {
   const hash = selectionHash({ machine: "m1", session: "t1", agent: "/root/helper" });
-  assert.deepEqual(parseSelection(hash), { machine: "m1", session: "t1", agent: "/root/helper" });
+  assert.deepEqual(parseSelection(hash), {
+    machine: "m1",
+    newThread: false,
+    session: "t1",
+    agent: "/root/helper",
+  });
   assert.deepEqual(
     parseSelection(selectionHash({ machine: "m1", session: "t1", agent: "/root" })),
     {
       machine: "m1",
+      newThread: false,
       session: "t1",
       agent: undefined,
     },
   );
+});
+
+test("workbench and composition routes never infer a target", () => {
+  const machine = "a&b";
+  assert.equal(parseSelection(selectionHash({ machine })).newThread, false);
+  assert.deepEqual(parseSelection(selectionHash({ machine, newThread: true })), {
+    machine,
+    newThread: true,
+    session: undefined,
+    agent: undefined,
+  });
+  assert.equal(parseSelection("#machine=a&thread=b&new=1").newThread, false);
+  assert.equal(parseSelection("#new=1").newThread, false);
+  assert.equal(parseSelection("#thread=b").session, undefined);
 });
 
 test("native handshake sends initialize with token + capabilities and follows with initialized notification", async () => {

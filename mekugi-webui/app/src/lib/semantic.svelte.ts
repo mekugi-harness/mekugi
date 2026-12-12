@@ -463,15 +463,16 @@ export function serverRequestToPrompt(
 }
 
 export class ThreadControl {
-  #id?: string;
+  // A warm stream can be open before controls attach to its machine.
+  #id = $state<string>();
   #main?: string;
-  #machine?: Machine;
+  #machine = $state.raw<Machine>();
   #stopRequests?: () => void;
   #stopNotifications?: () => void;
   #stopOpen?: () => void;
   #queueRead = 0;
   #awayState = $state.raw<ThreadAwayModeState>();
-  #editors = new Map<string, Editor>();
+  #editors = new WeakMap<Machine, Map<string, Editor>>();
   #nextPromptView = 0;
   #promptLifetimes = new WeakMap<ServerRequest, PromptLifetime>();
   #visiblePrompts = new Map<string, PromptLifetime>();
@@ -621,11 +622,13 @@ export class ThreadControl {
     }
   }
 
-  editor(key = this.#id ?? "default"): Editor {
-    let entry = this.#editors.get(key);
+  editor(machine: Machine, thread: string): Editor {
+    let editors = this.#editors.get(machine);
+    if (!editors) this.#editors.set(machine, (editors = new Map()));
+    let entry = editors.get(thread);
     if (!entry) {
       entry = { text: "", items: [], skills: [], revision: 0 };
-      this.#editors.set(key, entry);
+      editors.set(thread, entry);
     }
     return entry;
   }

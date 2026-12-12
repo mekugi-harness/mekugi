@@ -1,14 +1,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { basename, statusText } from "./format";
-  import { hub, type Machine } from "./hub.svelte";
-  import type { Listed } from "./protocol";
+  import { hub } from "./hub.svelte";
+  import { threadName } from "./listings";
   import { appearance, themes } from "./theme.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon, { type IconName } from "./ui/Icon.svelte";
   import { floating, kbd } from "./ui/styles";
   import Tag from "./ui/Tag.svelte";
-  import { open, select, view } from "./view.svelte";
+  import { compose, select, view } from "./view.svelte";
 
   // Keyboard-first thread and action switcher (Cmd/Ctrl+K), inspired by
   // Codex Desktop and T3 Code for jumping across machines and threads.
@@ -32,7 +32,7 @@
 
   type Entry = {
     id: string;
-    group: "Threads" | "Actions";
+    group: "Machines" | "Threads" | "Actions";
     title: string;
     subtitle?: string;
     machine?: string;
@@ -43,24 +43,29 @@
     run: () => void;
   };
 
-  const threadName = (s: Listed) =>
-    s.title || (s.workspace ? basename(s.workspace) : undefined) || s.id || "New thread";
-
-  function startMachine(machine?: Machine) {
-    select(
-      machine?.id ??
-        view.machine ??
-        hub.machines.find((m) => m.connection === "open")?.id ??
-        hub.machines[0]?.id,
-    );
-    onclose();
-    queueMicrotask(() => document.getElementById("new-text")?.focus());
-  }
-
   const items = $derived.by((): Entry[] => {
     const q = query.trim().toLowerCase();
+    const machines: Entry[] = [];
     const threads: Entry[] = [];
     for (const machine of hub.machines) {
+      if (!q || machine.label.toLowerCase().includes(q)) {
+        machines.push({
+          id: "machine:" + machine.id,
+          group: "Machines",
+          title: machine.label,
+          subtitle: machine.state.text + " · " + machine.endpoint,
+          icon: "server",
+          current: machine === hub.selected,
+          run: () => {
+            select(machine.id);
+            onclose();
+          },
+        });
+      }
+      if (machine.connection !== "open") continue;
+      const label = hub.ambiguous(machine)
+        ? machine.label + " · " + machine.endpoint
+        : machine.label;
       for (const s of machine.sessions ?? []) {
         const title = threadName(s);
         const workspace = s.workspace ? basename(s.workspace) : undefined;
@@ -73,13 +78,12 @@
           group: "Threads",
           title,
           subtitle: workspace,
-          machine: machine.label,
+          machine: label,
           tone: s.status.alert ? "alert" : s.status.running ? "running" : "none",
           waiting: s.waiting,
           current: view.machine === machine.id && view.session === s.id,
           run: () => {
-            select(machine.id);
-            open(s.id);
+            select(machine.id, s.id);
             onclose();
           },
         });
@@ -87,15 +91,23 @@
     }
 
     const nextTheme = themes[(themes.indexOf(appearance.choice) + 1) % themes.length];
+    const target = hub.selected;
     const allActions: Entry[] = [
-      {
-        id: "action:new-thread",
-        group: "Actions",
-        title: "New thread",
-        subtitle: "Start a fresh conversation",
-        icon: "compose",
-        run: () => startMachine(),
-      },
+      ...(target?.connection === "open"
+        ? [
+            {
+              id: "action:new-thread",
+              group: "Actions" as const,
+              title: "New thread on " + target.label,
+              subtitle: target.endpoint,
+              icon: "compose" as const,
+              run: () => {
+                compose(target.id);
+                onclose();
+              },
+            },
+          ]
+        : []),
       {
         id: "action:machines",
         group: "Actions",
@@ -134,7 +146,7 @@
       (item) => !q || `${item.title} ${item.subtitle ?? ""}`.toLowerCase().includes(q),
     );
 
-    return [...threads, ...actions];
+    return [...machines, ...threads, ...actions];
   });
 
   $effect(() => {
@@ -147,6 +159,11 @@
   });
 
   function onkeydown(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === "Tab") {
+      event.preventDefault();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       onclose();
@@ -184,14 +201,15 @@
       <input
         bind:this={field}
         bind:value={query}
+        oninput={() => (active = 0)}
         {onkeydown}
         type="text"
         role="combobox"
         aria-expanded="true"
         aria-controls="quick-switcher-list"
         aria-activedescendant={items.length ? `quick-item-${active}` : undefined}
-        aria-label="Search threads and actions"
-        placeholder="Jump to a thread, workspace, or action…"
+        aria-label="Search machines, threads and actions"
+        placeholder="Jump to a machine, thread, or action…"
         class="min-w-0 flex-1 bg-transparent text-body text-ink focus:outline-none max-sm:text-base"
         autocomplete="off"
         spellcheck="false"
@@ -202,7 +220,7 @@
     <div
       id="quick-switcher-list"
       role="listbox"
-      aria-label="Threads and actions"
+      aria-label="Machines, threads and actions"
       class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
     >
       {#if items.length}
@@ -218,6 +236,7 @@
             id="quick-item-{index}"
             type="button"
             role="option"
+            tabindex="-1"
             aria-selected={index === active}
             class="flex min-h-10 w-full items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left transition-colors aria-selected:bg-active max-sm:min-h-11"
             onpointerenter={() => (active = index)}
@@ -246,12 +265,14 @@
               >
             {/if}
             {#if item.machine}
-              <span class="flex-none text-tiny text-muted">{item.machine}</span>
+              <span class="max-w-[40%] truncate text-small text-muted">{item.machine}</span>
             {/if}
           </button>
         {/each}
       {:else}
-        <p class="px-3 py-6 text-center text-small text-muted">No matching threads or actions.</p>
+        <p class="px-3 py-6 text-center text-small text-muted">
+          No matching machines, threads or actions.
+        </p>
       {/if}
     </div>
 

@@ -50,6 +50,11 @@
   let submittedWithFocus = false;
   let hovered = $state<Record<string, number | undefined>>({});
   let focused = $state<Record<string, number | undefined>>({});
+  // A preview can resize this bottom-anchored picker under a stationary pointer.
+  // Only actual pointer movement should switch the preview.
+  function previewOption(event: PointerEvent, question: string, index: number) {
+    if (event.pointerType !== "touch") hovered[question] = index;
+  }
   function pasteAnswerImages(event: ClipboardEvent) {
     if (!tray) return;
     const files = Array.from(event.clipboardData?.files ?? []).filter(
@@ -262,8 +267,8 @@
                 {#each question.options ?? [] as option_, index}
                   <label
                     class={option}
-                    onmouseenter={() => (hovered[question.id] = index)}
-                    onmouseleave={() => (hovered[question.id] = undefined)}
+                    onpointermove={(event) => previewOption(event, question.id, index)}
+                    onpointerleave={() => (hovered[question.id] = undefined)}
                   >
                     <input
                       class={radio}
@@ -290,8 +295,9 @@
                 {/each}
                 <label
                   class={option}
-                  onmouseenter={() => (hovered[question.id] = question.options?.length ?? 0)}
-                  onmouseleave={() => (hovered[question.id] = undefined)}
+                  onpointermove={(event) =>
+                    previewOption(event, question.id, question.options?.length ?? 0)}
+                  onpointerleave={() => (hovered[question.id] = undefined)}
                 >
                   <input
                     class={radio}

@@ -3505,3 +3505,16 @@ test("Saved Diff refresh coalescing survives turn/completed and stale reconnect 
   assert.equal(s.review?.fileCount, 5);
   await s.close();
 });
+
+test("identical thread ids on different machines keep separate drafts and attachments", () => {
+  const control = new ThreadControl();
+  const alpha = fakeMachine();
+  const beta = fakeMachine();
+  const draft = control.editor(alpha, "shared");
+  draft.text = "For Alpha";
+  draft.items.push({ id: "local", path: "/workspace/alpha" });
+  assert.equal(control.editor(beta, "shared").text, "");
+  assert.deepEqual(control.editor(beta, "shared").items, []);
+  assert.equal(control.editor(alpha, "other").text, "");
+  assert.equal(control.editor(alpha, "shared"), draft);
+});

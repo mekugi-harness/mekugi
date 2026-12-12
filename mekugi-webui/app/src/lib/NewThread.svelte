@@ -23,7 +23,7 @@
   import MenuItem from "./ui/MenuItem.svelte";
   import Picker from "./ui/Picker.svelte";
   import { chip, composerText, composerTools } from "./ui/styles";
-  import { open, select } from "./view.svelte";
+  import { compose, select, view } from "./view.svelte";
 
   // A new thread starts from its first message. The toolbar picks where it
   // runs and with which model.
@@ -47,19 +47,22 @@
     }
     return [...paths];
   });
-  let selectedWorkspace = $state<string>();
+  const owner = untrack(() => machine);
+  const savedDraft = owner.draft;
+  let selectedWorkspace = $state(savedDraft.workspace ?? untrack(() => view.workspace));
   const workspace = $derived(selectedWorkspace ?? workspaces[0] ?? "");
   const workspaceAdmitted = $derived(workspaces.includes(workspace));
-  let model = $state("");
-  let effort = $state("");
-  let text = $state("");
-  let items = $state<PendingAttachment[]>([]);
+  let model = $state(savedDraft.model ?? "");
+  let effort = $state(savedDraft.effort ?? "");
+  let text = $state(savedDraft.text);
+  let items = $state<PendingAttachment[]>(savedDraft.items);
   let pathing = $state(false);
   let error = $state<string>();
   let progress = $state("");
   let controller = $state<AbortController>();
   let tray = $state<ReturnType<typeof Attachments>>();
   let disposed = false;
+  let opened = false;
   const touch = matchMedia("(pointer: coarse)").matches;
   const modelId = (m: Model) => m.id || m.model;
   const modelLabel = (m: Model) => m.displayName || m.model || m.id;
@@ -72,18 +75,23 @@
   const activeItems = $derived(activeAttachments(text, items));
   onDestroy(() => {
     disposed = true;
+    owner.draft =
+      opened || (!text && !items.length)
+        ? { text: "", items: [] }
+        : {
+            text,
+            items,
+            workspace: workspace || undefined,
+            model: models ? model : savedDraft.model,
+            effort,
+          };
     controller?.abort();
   });
 
-  // Models are loaded once per machine; workspace choices follow its thread list.
+  // A new listing must not move an in-progress draft to another workspace.
   $effect(() => {
-    const target = machine;
-    if (acquired?.machine !== target.id) {
-      acquired = undefined;
-      selectedWorkspace = undefined;
-    }
-    if (target.connection !== "open" || acquired) return;
-    untrack(() => load(target));
+    if (selectedWorkspace === undefined && workspaces[0]) selectedWorkspace = workspaces[0];
+    if (owner.connection === "open" && !acquired) untrack(() => load(owner));
   });
   async function load(target: Machine) {
     const acquisition = { machine: target.id };
@@ -95,12 +103,13 @@
       return;
     }
     acquired = { ...acquisition, models: result.models };
+    if (model && result.models.some((candidate) => modelId(candidate) === model)) return;
     model = result.defaultModel;
     effort = "";
   }
 
   async function start() {
-    if (controller || !connected || tray?.checkingPath()) return;
+    if (controller || !connected || !workspace.trim() || tray?.checkingPath()) return;
     const pending = new AbortController();
     controller = pending;
     error = undefined;
@@ -121,8 +130,8 @@
         draft: Omit<InitialInput, "started">,
       ) => {
         onopened(target.id, { started, ...draft });
-        select(target.id);
-        open(started.thread.id);
+        opened = true;
+        select(target.id, started.thread.id);
       };
       const draftFailureMessage = (failure: unknown, fallback: string) =>
         pending.signal.aborted
@@ -312,12 +321,15 @@
               choices: hub.machines.map((candidate) => ({
                 value: candidate.id,
                 label: candidate.label,
+                detail: candidate.endpoint,
+                disabled: candidate.connection !== "open",
                 tone: candidate.state.tone || "idle",
               })),
             },
           ]}
           disabled={busy}
-          onchange={select}
+          confirmed
+          onchange={compose}
         />
         {#if models}
           <!-- A path shows its folder name; the list and title show it whole. -->

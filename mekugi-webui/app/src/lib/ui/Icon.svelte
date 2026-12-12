@@ -1,6 +1,9 @@
 <script lang="ts" module>
   // 16px outline icons at a 1.5px stroke, drawn on a 24px grid.
   const paths = {
+    grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+    bell: "M5 10a7 7 0 0 1 14 0c0 3 1 5 2 7H3c1-2 2-4 2-7M10 20a2.5 2.5 0 0 0 4 0",
+    activity: "M2 12h5l3-9 4 18 3-9h5",
     play: "M7 5v14l11-7z",
     pause: "M8 5v14M16 5v14",
     back: "M11 17l-5-5 5-5M18 17l-5-5 5-5",

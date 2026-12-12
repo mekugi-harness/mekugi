@@ -72,7 +72,13 @@
   } = $props();
 
   const stream = $derived(streams.current);
-  let editor = $derived(semantic.editor(thread));
+  const attached = $derived(
+    semantic.machine === machine &&
+      semantic.threadId === thread &&
+      stream.machine === machine &&
+      stream.threadId === thread,
+  );
+  let editor = $derived(semantic.editor(machine, thread));
   let text = $state("");
   let items = $state<PendingAttachment[]>([]);
   let pathing = $state(false);
@@ -133,7 +139,7 @@
       fileRequest ||
       target !== thread ||
       stream.session?.thread !== target ||
-      semantic.threadId !== target ||
+      !attached ||
       semantic.connection !== "open" ||
       semantic.awaitingHookReview ||
       unavailable
@@ -159,7 +165,11 @@
   });
 
   const disabled = $derived(
-    !!unavailable || sending || semantic.connection !== "open" || semantic.awaitingHookReview,
+    !attached ||
+      !!unavailable ||
+      sending ||
+      semantic.connection !== "open" ||
+      semantic.awaitingHookReview,
   );
   const stoppable = $derived(!!input?.stoppable || !!stream.activeTurnId);
   const notice = $derived(unavailable ? undefined : (stream.retryNotice ?? stream.notice));
@@ -510,7 +520,7 @@
     replace = false,
     onStarted?: InitialInput["onstarted"],
   ) {
-    if (controller || fileRequest || tray?.checkingPath()) return;
+    if (controller || fileRequest || tray?.checkingPath() || !attached) return;
     let bodyText = text;
     const itemCount = prepared?.length ?? activeItems.length;
     if (!bodyText.trim() && !itemCount) return;
@@ -981,6 +991,7 @@
 
 {#if archiveTarget?.thread === thread}
   <Dialog title="Archive thread?" onclose={() => (archiveTarget = undefined)}>
+    <p class="mb-2 font-medium wrap-anywhere">{machine.label}</p>
     <p>
       {stoppable
         ? "This will stop the current turn and archive the thread."

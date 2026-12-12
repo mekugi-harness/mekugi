@@ -57,7 +57,7 @@ its active work; saved threads remain resumable. If the server connection drops,
 the browser shows “Reconnecting…” and tries to resume the selected thread.
 The connector can relaunch its configured server on the execution machine.
 A socket-only container needs the host to bring the server back. If recovery
-ends at “Disconnected”, bring the server up and reload the page.
+ends at “Disconnected”, bring the server up, select the machine and choose **Retry now**.
 Restart never automatically replays requests or restarts work. See the
 [connector contract](../../mekugi-tui/apps/mekugi/internal/connector/SPEC.md)
 for admission and deployment details.
@@ -71,14 +71,14 @@ mekugi web --listen 127.0.0.1:7777
 ```
 
 Open that address and connect the execution machine with a name, its connector
-URL and its access token; later machines are added under **Machines** at the foot
+URL and its access token. Add more under **Manage machines** at the foot
 of the sidebar. There is no default connection.
 Configure the connector's allowed origin to match the page's exact origin, for
 example `mekugi connector --origin http://127.0.0.1:7777` for local use. For remote
 use, serve the page over HTTPS and the connector through a WSS reverse proxy.
 Machines and access tokens are saved in this browser for the page's origin, so
 reload reconnects them and restores the thread selected in the page address. Use
-a trusted browser. Removing a machine under **Machines** deletes its saved token;
+a trusted browser. Removing a machine under **Manage machines** deletes its saved token;
 clearing this site's browser data forgets all machines. Browser storage failures
 show a warning while connections remain usable for the current page.
 
@@ -87,9 +87,21 @@ Install Mekugi using your browser's **Install app**, **Add to Dock** or
 a localhost/loopback address. The installed app still needs the UI host and its
 execution-machine connectors online.
 
-The sidebar lists each machine's threads. **New thread** starts one from its
-first message. Workspaces, models and attachment paths refer to the chosen
-machine.
+Select a machine in the sidebar to see its threads. Filter by workspace, search
+for a title or path, or use **Working** and **Needs attention** to find active
+work, pending approvals, questions and errors. The last known list stays visible
+if a connection drops. **Retry now** reconnects without replaying requests.
+If the connector rejects a token, select **Replace token**.
+
+Open a thread to continue it. Select the machine name above the conversation
+to return to its workbench. **Ctrl+K** (**Cmd+K** on Mac) searches machines,
+threads and actions. On a phone, open the sidebar to switch machines.
+If a link names a machine this browser doesn’t have, choose a machine explicitly.
+
+**New thread** starts one from its first message. Check the target above the
+composer before sending. Workspaces, models and attachment paths belong to
+that machine. Unsent drafts stay on their original machine and thread in this
+tab until you reload or close it.
 Upload files from the browser or attach host paths in order, up to 32 MiB of
 decoded uploads per message. As in the terminal, `/`, `@` and `$` complete
 commands, files and skills, and a leading `!` runs shell input; Enter sends or

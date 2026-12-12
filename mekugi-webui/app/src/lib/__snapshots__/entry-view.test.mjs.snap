@@ -19,8 +19,8 @@ exports[`roster renders the current action and edit counts for each agent 1`] = 
 
 exports[`sidebar shows machine restart and exhausted recovery states 1`] = `
 [
-  "<p class="mt-0.5 px-3 py-1 text-small text-warning-ink">Reconnecting…</p>",
-  "<p class="mt-0.5 px-3 py-1 text-small text-negative">Disconnected</p>",
+  "Build machine Reconnecting…",
+  "Build machine Disconnected",
 ]
 `;
 

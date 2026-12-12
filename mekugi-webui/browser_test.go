@@ -94,3 +94,7 @@ func TestBrowserHookTrust(t *testing.T) {
 func TestBrowserLiveDiff(t *testing.T) {
 	runBrowserFixture(t, "live-diff")
 }
+
+func TestBrowserFleet(t *testing.T) {
+	compareBrowserBaseline(t, "fleet")
+}

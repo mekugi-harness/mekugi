@@ -1,0 +1,232 @@
+async (page) => {
+  // Separate connector paths, deliberately colliding thread IDs. No live server or credentials.
+  const peers = ["Studio", "Runner", "Archive"];
+  const messages = [];
+  const notify = [];
+  const failures = [];
+  const threads = [
+    [
+      { id: "shared", name: "Review keyboard controls", cwd: "/src/design", status: { type: "idle" } },
+      { id: "wait", name: "Check migration order", cwd: "/src/data",
+        status: { type: "active", activeFlags: ["waitingOnUserInput"] } },
+    ],
+    [{ id: "shared", name: "Build Linux packages", cwd: "/src/release", status: { type: "idle" } }],
+    [],
+  ];
+  let offline = true;
+  let failList = false;
+  let acceptStart = false;
+  const firstTurn = Promise.withResolvers();
+  let delayed;
+  const check = (condition, reason) => { if (!condition) throw new Error(reason); };
+  page.on("pageerror", (e) => failures.push(e.message));
+  await page.routeWebSocket("**/api/control", (socket) => {
+    const url = new URL(socket.url());
+    const target = peers.findIndex((peer) => url.pathname === "/" + peer + "/api/control");
+    let ready = false;
+    socket.onMessage((raw) => {
+      const { id, method, params } = JSON.parse(raw);
+      const send = (result) => socket.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      const fail = (status) => socket.send(JSON.stringify({
+        jsonrpc: "2.0", id, error: { code: -32000, message: "Fixture refusal", data: { status } },
+      }));
+      if (target < 0 || url.search || url.username || url.password) {
+        failures.push("Unexpected connector URL");
+        return;
+      }
+      if (method === "initialize") {
+        if (target === 2 && !offline && params.token === "fixture-2") return fail(401);
+        const expected = target === 2 && !offline ? "fixture-replaced" : "fixture-" + target;
+        if (params.token !== expected) failures.push("Credential crossed machines");
+        if (target === 2 && offline) return fail(502);
+        ready = true;
+        notify[target] = (method, params) =>
+          socket.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
+        return send({ userAgent: "Fleet fixture" });
+      }
+      if (!ready || params?.token) failures.push("Unexpected authentication sequence");
+      if (id === undefined) return;
+      messages.push([target, method, params?.threadId, params?.cwd]);
+      switch (method) {
+        case "thread/list":
+          if (failList && target === 0) return fail(503);
+          if (delayed && target === 0) return delayed(() => send({ data: threads[0] }));
+          return send({ data: params.archived || params.parentThreadId ? [] : threads[target] });
+        case "thread/resume":
+          return send({ thread: threads[target].find((t) => t.id === params.threadId),
+            model: "fixture", initialTurnsPage: { data: [] } });
+        case "thread/subtree/list":
+          return send({ data: [threads[target][0]] });
+        case "thread/start":
+          if (!acceptStart) return fail(400);
+          return send({ thread: { ...threads[target][0], id: "created", name: "New package" },
+            model: "fixture" });
+        case "turn/start":
+          firstTurn.resolve({ target, params });
+          return send({ turn: { id: "first" } });
+        default:
+          send({ data: [] });
+      }
+    });
+  });
+  const button = (name, scope = page) =>
+    scope.getByRole("button", { name, exact: typeof name === "string" });
+  const nav = page.getByRole("navigation", { name: "Threads" });
+  const target = (i) => button(new RegExp("^" + peers[i] + " "), nav);
+  const title = (name) => page.getByRole("heading", { name, exact: true });
+  const workbench = page.getByRole("main");
+  const open = async (i) => {
+    await target(i).click();
+    await title(peers[i]).waitFor();
+    check(await target(i).getAttribute("aria-current") === "location", "Wrong machine selected");
+  };
+  const filter = (name) => button(new RegExp("^" + name), workbench);
+  const thread = (name) => workbench.getByRole("link", { name: new RegExp(name) });
+  const assertList = async (expected) => {
+    const names = await workbench.getByRole("link").allTextContents();
+    check(names.length === expected.length && expected.every((t, i) => names[i].includes(t.name)),
+      "Unexpected threads: " + JSON.stringify(names));
+  };
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const base = new URL(page.url()).origin;
+  for (const [i, name] of peers.entries()) {
+    if (i) {
+      await button("Manage machines", nav).click();
+      await button("Add machine").click();
+    }
+    await page.getByLabel("Machine name").fill(name);
+    await page.getByLabel("Connector URL").fill(base + "/" + name);
+    await page.getByLabel("Access token").fill("fixture-" + i);
+    await button("Connect").click();
+    await button(new RegExp(name + ".*" + (i === 2 ? "Offline" : "Connected")), nav).waitFor();
+  }
+  await open(0);
+  await thread("Check migration").waitFor();
+  const snapshots = [];
+  const capture = async (label, area) => {
+    const snapshot = await area.ariaSnapshot();
+    snapshots.push(label + "\n" + snapshot.replaceAll(base, "<host>")
+      .replace(/#machine=[^&\s"]+/g, "#machine=<id>"));
+  };
+  await capture("Desktop navigation", nav);
+  await capture("Studio workbench", workbench);
+  await assertList(threads[0]);
+  await filter("Needs attention").click();
+  await assertList([threads[0][1]]);
+  await filter("All threads").click();
+  await button(/^design/, nav).click();
+  await assertList([threads[0][0]]);
+  await button("Clear workspace filter").click();
+  const search = workbench.getByRole("searchbox");
+  await search.fill("data");
+  await assertList([threads[0][1]]);
+  await search.clear();
+  await search.press("Control+k");
+  const switcher = page.getByRole("combobox", { name: "Search machines, threads and actions" });
+  await switcher.press("Escape");
+  check(await search.evaluate((e) => e === document.activeElement), "Quick switcher lost focus");
+
+  failList = true;
+  await button("Refresh threads on Studio").click();
+  await workbench.getByRole("alert").waitFor();
+  await assertList(threads[0]);
+  failList = false;
+  await button("Retry").click();
+  await workbench.getByRole("alert").waitFor({ state: "hidden" });
+
+  const pending = new Promise((resolve) => { delayed = resolve; });
+  await button("Refresh threads on Studio").click();
+  const deliver = await pending;
+  await assertList(threads[0]);
+  await page.keyboard.press("Control+k");
+  await switcher.fill("Runner");
+  await switcher.press("Enter");
+  await title("Runner").waitFor();
+  delayed = undefined;
+  deliver();
+  notify[0]("thread/status/changed", {
+    threadId: "shared", status: { type: "active", activeFlags: [] },
+  });
+  await button(/Studio.*1 working/, nav).waitFor();
+  await filter("Working 0").waitFor();
+  await assertList(threads[1]);
+  await button("New thread", workbench).click();
+  await page.getByLabel("First message").fill("Only on Runner");
+  await button("Start thread").click();
+  await page.getByText("Fixture refusal", { exact: true }).waitFor();
+  check(JSON.stringify(messages.filter((m) => m[1] === "thread/start")) ===
+    JSON.stringify([[1, "thread/start", undefined, "/src/release"]]), "Wrong startup target");
+
+  await open(0);
+  await button("New thread", workbench).click();
+  check(await page.locator("#new-text").inputValue() === "", "First draft crossed machines");
+  await open(1);
+  await button("New thread", workbench).click();
+  check(await page.locator("#new-text").inputValue() === "Only on Runner", "First draft lost");
+  acceptStart = true;
+  await button("Start thread").click();
+  await title("New package").waitFor();
+  const first = await firstTurn.promise;
+  check(first.target === 1 && first.params.threadId === "created" &&
+    first.params.input[0].text === "Only on Runner", "First message crossed machines");
+  await open(0);
+  await thread("Review keyboard").click();
+  await title("Review keyboard controls").waitFor();
+  await page.locator("#composer-text").fill("Studio draft");
+  await open(1);
+  await thread("Build Linux").click();
+  await title("Build Linux packages").waitFor();
+  check(await page.locator("#composer-text").inputValue() === "", "Chat draft crossed machines");
+  check(JSON.stringify(messages.filter((m) => m[1] === "thread/resume").map((m) => m.slice(0, 3))) ===
+    JSON.stringify([[0, "thread/resume", "shared"], [1, "thread/resume", "shared"]]),
+    "Wrong resume target");
+  await open(0);
+  await thread("Review keyboard").click();
+  await title("Review keyboard controls").waitFor();
+  check(await page.locator("#composer-text").inputValue() === "Studio draft", "Chat draft lost");
+
+  await open(2);
+  await title("Connection unavailable").waitFor();
+  check(await workbench.getByRole("link").count() === 0 && await button("New thread").count() === 0,
+    "Offline machine offered another target");
+  await capture("Offline", workbench);
+  offline = false;
+  await button("Retry now").click();
+  await button("Replace token", workbench).click();
+  await page.getByLabel("Access token").fill("fixture-replaced");
+  await button("Reconnect").click();
+  await button("Close dialog").click();
+  await title("No open threads").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Show sidebar").click();
+  check(await target(2).evaluate((b) => document.activeElement === b), "Drawer missed current machine");
+  await target(1).press("Enter");
+  await title("Runner").waitFor();
+  await assertList(threads[1]);
+  check(await nav.count() === 0, "Drawer stayed open");
+  check(await workbench.evaluate((e) => e.scrollWidth <= e.clientWidth), "Phone workbench overflow");
+  await capture("Phone", workbench);
+  await thread("Build Linux").click();
+  await title("Build Linux packages").waitFor();
+  const longName = "Check packaging and distribution for " + "release".repeat(40);
+  notify[1]("thread/name/updated", { threadId: "shared", threadName: longName });
+  await title(longName).waitFor();
+  for (const width of [320, 640, 900, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await nav.waitFor({ state: width >= 900 ? "visible" : "hidden" });
+    const visible = await button(/^View threads on Runner,/).evaluate((b) => {
+      const label = b.querySelector(".truncate");
+      const header = b.closest("header");
+      return label.clientWidth >= label.scrollWidth && header.clientWidth >= header.scrollWidth;
+    });
+    check(visible, "Long title hid target at " + width);
+  }
+  await page.evaluate(() => { location.hash = "machine=missing&thread=shared"; });
+  await title("Choose a machine").waitFor();
+  check(await page.locator("#composer-text, #new-text").count() === 0, "Unknown link opened a draft");
+  check(messages.filter((m) => m[1] === "turn/start").length === 1, "First message replayed");
+  check(!page.url().includes("fixture-") && !(await page.locator("body").innerText()).includes("fixture-"),
+    "Credential visible");
+  check(!failures.length, failures.join("\n"));
+  return snapshots.join("\n\n") + "\n";
+}

@@ -26,6 +26,10 @@ across coordinated updates while preserving those requirements.
   unrelated machines). Removing a machine deletes its token and closes/cancels its connections;
   rotating a token retires active connections and cancels in-flight resource reads. Unreadable or
   failed storage shows a persistent warning while keeping current-page connections usable.
+- **Target selection**: `#machine=<id>` opens the machine workbench. Add `&new=1` for the
+  composer or `&thread=<id>` for a thread. A thread takes precedence over `new`. Missing,
+  removed and unknown machine IDs never route to another machine. Drafts and attachments
+  stay in memory on their originating machine and thread. Offline lists are last-known data.
 - **Delivery & navigation**: session state/snapshots always load fresh from the server (never
   restored from browser storage). Transport loss leaves unresolved mutations `unknown` with no
   automatic retry. A connector close with status 1012 means the previously

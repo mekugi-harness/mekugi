@@ -49,7 +49,12 @@ beforeEach(() => {
   values.clear();
   blockedRead = blockedWrite = false;
   started.length = 0;
-  Object.assign(view, { machine: undefined, session: undefined, agent: undefined });
+  Object.assign(view, {
+    machine: undefined,
+    newThread: false,
+    session: undefined,
+    agent: undefined,
+  });
   location.hash = "";
 });
 afterEach(() => {
@@ -486,4 +491,46 @@ test("reconnect syncs changed and archived threads without rescanning unchanged 
   } finally {
     machine.close();
   }
+});
+
+test("only current list failures mark a machine stale until a successful retry", async () => {
+  const machine = new Machine("Alpha", "https://alpha.example", "fixture");
+  try {
+    machine.request = async () => ({ data: [thread("saved")] });
+    await machine.refreshThreads();
+    machine.request = async () => {
+      throw new Error("list failed");
+    };
+    await machine.refreshThreads();
+    assert.equal(machine.listError, true);
+    assert.equal(machine.refreshing, false);
+    assert.equal(machine.sessions[0].id, "saved");
+    const old = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    machine.request = () => old.promise;
+    const stale = machine.refreshThreads();
+    machine.request = () => next.promise;
+    const newest = machine.refreshThreads();
+    old.reject(new Error("superseded"));
+    await stale;
+    assert.equal(machine.refreshing, true);
+    next.resolve({ data: [] });
+    await newest;
+    assert.equal(machine.listError, false);
+    assert.equal(machine.refreshing, false);
+    assert.deepEqual(machine.sessions, []);
+  } finally {
+    machine.close();
+  }
+});
+
+test("removing a selected machine never redirects to another saved machine", async () => {
+  const owner = restore();
+  await owner.add("Alpha", "https://alpha.example", "fixture");
+  await owner.add("Beta", "https://beta.example", "fixture");
+  owner.remove(owner.selected.id);
+  assert.equal(owner.machines.length, 1);
+  assert.equal(owner.selected, undefined);
+  assert.equal(view.machine, undefined);
+  assert.equal(view.newThread, false);
 });

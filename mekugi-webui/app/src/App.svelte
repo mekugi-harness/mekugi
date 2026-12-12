@@ -3,6 +3,9 @@
   import type { InitialInput } from "./lib/attachments";
   import { hub, type Machine } from "./lib/hub.svelte";
   import MachineForm from "./lib/MachineForm.svelte";
+  import MachineList from "./lib/MachineList.svelte";
+  import MachineTarget from "./lib/MachineTarget.svelte";
+  import Workbench from "./lib/Workbench.svelte";
   import Mark from "./lib/Mark.svelte";
   import MachineSettings from "./lib/MachineSettings.svelte";
   import NewThread from "./lib/NewThread.svelte";
@@ -27,22 +30,48 @@
 
   let settings = $state<{ focus?: Machine }>();
   let switcher = $state(false);
+  let switcherTrigger: HTMLElement | null;
   let firstInput = $state.raw<{ machine: string; input: InitialInput }>();
 
-  // A link to a thread on a machine this page has not connected opens a new
-  // thread on a connected machine instead.
-  const machine = $derived(hub.selected ?? hub.machines[0]);
-  const thread = $derived(hub.selected && view.session ? view.session : undefined);
+  const machine = $derived(hub.selected);
+  const thread = $derived(view.session);
+  function manage(focus?: Machine) {
+    hide();
+    settings = { focus };
+  }
   const hide = () => {
     if (!wide) sidebar = false;
   };
+  function openSwitcher() {
+    switcherTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    hide();
+    switcher = true;
+  }
+  function closeSwitcher() {
+    switcher = false;
+    void tick().then(() => {
+      if (settings || document.activeElement !== document.body) return;
+      if (switcherTrigger?.isConnected && switcherTrigger !== document.body)
+        switcherTrigger.focus();
+      else
+        document
+          .querySelector<HTMLElement>(
+            '[aria-current="location"], button[aria-label="Show sidebar"]',
+          )
+          ?.focus();
+    });
+  }
   // Below the breakpoint the sidebar is a modal drawer: it takes focus, the
   // sheet behind it is inert, and Escape or the scrim closes it, returning
   // focus to the button that opened it.
   const modal = $derived(sidebar && !wide);
   let drawer = $state<HTMLElement>();
   $effect(() => {
-    if (modal) drawer?.querySelector<HTMLElement>("[aria-current=page], a, button")?.focus();
+    if (modal && drawer)
+      (
+        drawer.querySelector<HTMLElement>("[aria-current=location]") ??
+        drawer.querySelector<HTMLElement>("button")
+      )?.focus();
   });
   function closeDrawer() {
     sidebar = false;
@@ -51,7 +80,7 @@
     );
   }
   function onkeydown(event: KeyboardEvent) {
-    if (modal && event.key === "Escape" && !event.defaultPrevented) {
+    if (modal && !switcher && !settings && event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault();
       closeDrawer();
       return;
@@ -59,7 +88,8 @@
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
       if (event.key.toLowerCase() === "k" && !settings) {
         event.preventDefault();
-        switcher = !switcher;
+        if (switcher) closeSwitcher();
+        else openSwitcher();
         return;
       }
       if (event.key === "\\" && !settings && !switcher) {
@@ -72,9 +102,10 @@
 </script>
 
 <svelte:window {onkeydown} />
+<svelte:head><title>{machine ? machine.label + " · Mekugi" : "Mekugi"}</title></svelte:head>
 
 <Tooltip.Provider delayDuration={300}>
-  <div class="relative flex h-dvh bg-surface">
+  <div class="relative flex h-dvh bg-surface" inert={switcher}>
     {#if sidebar}
       <div
         bind:this={drawer}
@@ -84,14 +115,8 @@
       >
         <Sidebar
           onhide={() => (modal ? closeDrawer() : (sidebar = false))}
-          onmachines={(focus) => {
-            hide();
-            settings = { focus };
-          }}
-          onswitcher={() => {
-            hide();
-            switcher = true;
-          }}
+          onmachines={manage}
+          onswitcher={openSwitcher}
           onnavigate={hide}
         />
       </div>
@@ -120,6 +145,10 @@
             oninitial={() => (firstInput = undefined)}
           />
         {/key}
+      {:else if machine && !view.newThread}
+        {#key machine}
+          <Workbench {machine} {sidebar} onsidebar={() => (sidebar = true)} onmachines={manage} />
+        {/key}
       {:else}
         <header class="flex h-bar flex-none items-center gap-1 px-2 pt-safe">
           {#if !sidebar}<Button
@@ -129,20 +158,37 @@
               tooltip
               onclick={() => (sidebar = true)}
             />{/if}
+          {#if machine}
+            <MachineTarget {machine} />
+            <span class="text-small text-muted">{machine.state.text}</span>
+          {/if}
         </header>
         {#if machine}
-          {#if view.session && !hub.selected}<Notice
-              class="mx-auto w-[calc(100%-2rem)] max-w-column"
+          {#key machine}
+            <NewThread
+              {machine}
+              onopened={(machine, input) => {
+                firstInput = { machine, input };
+              }}
+            />
+          {/key}
+        {:else if hub.machines.length}
+          <main
+            class="mx-auto grid min-h-0 w-full max-w-[500px] gap-5 overflow-y-auto px-5 pt-[10dvh] pb-8"
+            aria-labelledby="choose-heading"
+          >
+            <h1 id="choose-heading" class="text-heading font-semibold tracking-tight">
+              Choose a machine
+            </h1>
+            {#if view.machine}<Notice role="alert"
+                >This link’s machine isn’t configured in this browser. Select a machine to view its
+                own threads.</Notice
+              >{/if}
+            <MachineList details onnavigate={hide} />
+            <Button class="justify-self-start" icon="sliders" onclick={() => manage()}
+              >Manage machines</Button
             >
-              That thread's machine is not connected in this page. Add it under Machines to open the
-              thread.
-            </Notice>{/if}
-          <NewThread
-            {machine}
-            onopened={(machine, input) => {
-              firstInput = { machine, input };
-            }}
-          />
+          </main>
         {:else}
           <section
             class="grid min-h-0 flex-1 items-start justify-items-center overflow-y-auto px-4 pt-[11dvh] pb-8"
@@ -164,6 +210,9 @@
                   a thread or follow work already running there.
                 </p>
               </header>
+              {#if view.machine}<Notice role="alert"
+                  >This link’s machine isn’t configured in this browser.</Notice
+                >{/if}
               <MachineForm />
             </div>
           </section>
@@ -175,7 +224,7 @@
 
 {#if switcher}
   <QuickSwitcher
-    onclose={() => (switcher = false)}
+    onclose={closeSwitcher}
     onmachines={() => (settings = {})}
     ontogglesidebar={() => (sidebar = !sidebar)}
   />

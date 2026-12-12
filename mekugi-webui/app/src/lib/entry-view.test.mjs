@@ -77,7 +77,9 @@ test("sidebar shows machine restart and exhausted recovery states", async () => 
       const sidebar = render(App)
         .body.split("</nav>", 1)[0]
         .replace(/<!--[^]*?-->/g, "");
-      return sidebar.match(/<p[^>]*>[^<]*<\/p>/)?.[0];
+      return text(sidebar.match(/<ul aria-label="Execution machines"[^>]*>([^]*?)<\/ul>/)[1])
+        .replace(/\s+/g, " ")
+        .trim();
     });
     expect(rendered).toMatchSnapshot();
   } finally {

@@ -10,6 +10,7 @@
   import DiffPanel from "./DiffPanel.svelte";
   import DisplayPopover from "./DisplayPopover.svelte";
   import { basename, statusText } from "./format";
+  import MachineTarget from "./MachineTarget.svelte";
   import type { Machine } from "./hub.svelte";
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
@@ -354,7 +355,8 @@
     forking = true;
     forkError = undefined;
     const res = await semantic.fork();
-    if (source !== id || owner !== machine) return;
+    if (source !== view.session || owner.id !== view.machine || source !== id || owner !== machine)
+      return;
     forking = false;
     if ("id" in res) open(res.id);
     else forkError = res.error;
@@ -468,44 +470,51 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <header
-    class="flex h-13 flex-none items-center gap-2 border-b border-rule/70 px-4 max-sm:gap-1 max-sm:px-2"
+    class="@container/chrome flex h-13 flex-none items-center gap-2 border-b border-rule/70 px-4 max-sm:h-auto max-sm:flex-wrap max-sm:gap-x-1 max-sm:gap-y-0 max-sm:px-2"
   >
     {#if !sidebar}
       <Button variant="quiet" icon="sidebar" label="Show sidebar" onclick={onsidebar} />
     {/if}
     <div class="flex min-w-0 flex-1 items-center gap-2">
-      <h1 class="truncate text-body font-semibold tracking-[-0.01em]">{title}</h1>
+      <div class="max-w-[50%] min-w-0 flex-none"><MachineTarget {machine} /></div>
+      <span class="text-control" aria-hidden="true">/</span>
+      <h1 class="min-w-0 truncate text-body font-semibold tracking-[-0.01em]" {title}>
+        {title}
+      </h1>
       {#if session?.workspace}
-        <span class="hidden truncate font-mono text-small text-muted md:inline">
+        <span
+          class="hidden max-w-[25%] truncate font-mono text-small text-muted @min-[820px]/chrome:inline"
+        >
           <Path path={basename(session.workspace)} title={session.workspace} />
         </span>
       {/if}
     </div>
-    <div class="flex flex-none items-center gap-1">
+    <div class="flex min-w-0 flex-none items-center gap-1 max-sm:basis-full max-sm:justify-end">
       {#if session}
         <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
       {/if}
-      <span class="flex flex-none items-center gap-1.5 px-1 text-small text-muted max-sm:hidden">
-        {#if stream.connection === "open"}
-          <span class="inline-flex items-center gap-1.5 font-medium text-live-ink">
-            <Dot tone="open" size={6} />Live
-          </span>
-          <span aria-hidden="true" class="text-control">·</span>
-          <span class="flex-none">{machine.label}</span>
-        {:else}
-          <Badge size="chrome">{machine.state.text}</Badge>
-        {/if}
-      </span>
-      {#if session && status}
-        {@const tone = stream.status.alert ? "alert" : stream.status.running ? "running" : "idle"}
-        <Badge
-          variant={tone === "alert" ? "destructive" : tone === "running" ? "working" : "quiet"}
-          size="chrome"
-          class="max-w-52 min-w-0 flex-initial max-sm:hidden"
-          title={status}
-        >
-          <Dot {tone} /><span class="truncate">{status}</span>
-        </Badge>
+      {#if machine.connection !== "open" || (session && status)}
+        <div class="flex min-w-0 max-w-52 max-sm:mr-auto">
+          {#if machine.connection !== "open"}
+            <Badge size="chrome" class="max-w-full" title={machine.state.text}>
+              <span class="truncate">{machine.state.text}</span>
+            </Badge>
+          {:else}
+            {@const tone = stream.status.alert
+              ? "alert"
+              : stream.status.running
+                ? "running"
+                : "idle"}
+            <Badge
+              variant={tone === "alert" ? "destructive" : tone === "running" ? "working" : "quiet"}
+              size="chrome"
+              class="max-w-full"
+              title={status}
+            >
+              <Dot {tone} /><span class="truncate">{status}</span>
+            </Badge>
+          {/if}
+        </div>
       {/if}
       <Separator orientation="vertical" class="mx-0.5 h-4 bg-rule max-sm:hidden" />
       <Button
@@ -838,7 +847,7 @@
 </div>
 
 {#if renameOpen}
-  <Dialog title="Rename thread" onclose={() => (renameOpen = false)}>
+  <Dialog title="Rename thread on {machine.label}" onclose={() => (renameOpen = false)}>
     <form
       onsubmit={(event) => {
         event.preventDefault();
