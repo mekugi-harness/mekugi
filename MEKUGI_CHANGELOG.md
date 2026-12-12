@@ -15,6 +15,12 @@ git diff rust-v0.173.0 HEAD
 
 ## Runtime and distribution
 
+- The native workspace targets the 0.177.1 model client contract for GPT-6.3
+  Astra. This version drives catalog discovery, cache compatibility and request
+  metadata; it is distinct from the full source import baseline above.
+  The runtime recognizes the stream's buffering-release event and estimates
+  inline audio in history by recovered PCM duration or a bounded fallback,
+  independently of tool-output admission and replay.
 - The native binaries are `mekugi-app-server` and `codex-code-mode-host`.
   Mekugi does not ship the stock CLI, TUI, standalone exec client, SDKs,
   or Linux `bwrap`. The stock daemon and remote client are absent; Mekugi
@@ -158,6 +164,9 @@ git diff rust-v0.173.0 HEAD
   `request_user_input_async` is always registered for unrestricted root threads
   regardless of model catalog capabilities (subject to
   `experimental_request_user_input_enabled`). Codex feedback operations are unsupported.
+- Bundled GPT-6.3 Astra uses the [upstream catalog and instructions](https://github.com/openai/codex/blob/219674a394f68f29af6b2a10225c5bd176c9b74c/codex-rs/models-manager/models.json)
+  adapted to Mekugi's tools, commentary, summary-free reset and native agent roles.
+  Sol remains the bundled default. Provider catalogs still control availability.
 - The fork owns default model instructions even when capabilities come from a
   remote catalog; the bundled fallback prompt (`models-manager/prompt.md`) is
   minimal Mekugi-only harness guidance omitting stock task-execution,

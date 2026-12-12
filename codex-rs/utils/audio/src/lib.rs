@@ -33,12 +33,30 @@ const MAX_PROMPT_AUDIO_BASE64_BYTES: usize = MAX_PROMPT_AUDIO_INPUT_BYTES.div_ce
 const AUDIO_TOKEN_ESTIMATE_CACHE_SIZE: usize = 32;
 const AUDIO_TOKENS_PER_SECOND: u32 = 10;
 
-static AUDIO_TOKEN_ESTIMATE_CACHE: LazyLock<BlockingLruCache<[u8; 20], Arc<OnceLock<usize>>>> =
-    LazyLock::new(|| {
-        BlockingLruCache::new(
-            NonZeroUsize::new(AUDIO_TOKEN_ESTIMATE_CACHE_SIZE).unwrap_or(NonZeroUsize::MIN),
-        )
-    });
+// A recovered duration is useful for context accounting, but must not
+// change which audio survives tool truncation on replay.
+#[derive(Clone, Copy)]
+struct AudioTokenEstimate {
+    context: usize,
+    tool: usize,
+}
+
+impl AudioTokenEstimate {
+    fn fallback(audio_url: &str) -> Self {
+        let tool = approx_token_count(audio_url);
+        Self {
+            context: tool.min(estimate_file_audio_tokens(/*duration*/ None)),
+            tool,
+        }
+    }
+}
+
+type AudioTokenCache = BlockingLruCache<[u8; 20], Arc<OnceLock<AudioTokenEstimate>>>;
+static AUDIO_TOKEN_ESTIMATE_CACHE: LazyLock<AudioTokenCache> = LazyLock::new(|| {
+    BlockingLruCache::new(
+        NonZeroUsize::new(AUDIO_TOKEN_ESTIMATE_CACHE_SIZE).unwrap_or(NonZeroUsize::MIN),
+    )
+});
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioPreparationError {
@@ -164,12 +182,12 @@ pub fn estimate_file_audio_tokens(duration: Option<std::time::Duration>) -> usiz
 
 /// Estimate tool audio on Core's multi-threaded runtime.
 pub fn estimate_tool_audio_tokens(audio: &AudioReference) -> usize {
-    estimate_tool_audio_tokens_with(audio, estimate_audio_token_count)
+    estimate_tool_audio_tokens_with(audio, |url| cached_estimate(url).tool)
 }
 
 /// Code Mode can render on a single thread, where blocking cache access is unavailable.
 pub fn estimate_tool_audio_tokens_without_cache(audio: &AudioReference) -> usize {
-    estimate_tool_audio_tokens_with(audio, estimate_audio_token_count_without_cache)
+    estimate_tool_audio_tokens_with(audio, |url| estimate_without_cache(url).tool)
 }
 
 fn estimate_tool_audio_tokens_with(
@@ -182,36 +200,81 @@ fn estimate_tool_audio_tokens_with(
     }
 }
 
-/// Estimates audio tokens from decoded duration, falling back to the data URL size.
-fn estimate_audio_token_count(audio_url: &str) -> usize {
-    let key = sha1_digest(audio_url.as_bytes());
-    AUDIO_TOKEN_ESTIMATE_CACHE
-        .get_or_init(key, || estimate_audio_token_count_without_cache(audio_url))
+/// Estimate inline audio already in history, independently of tool admission.
+pub fn estimate_inline_audio_context_tokens(audio_url: &str) -> usize {
+    cached_estimate(audio_url).context
 }
 
-/// The same duration-based estimate without accessing the Tokio-dependent cache.
-/// Suitable for bounded output rendered on a current-thread runtime.
-fn estimate_audio_token_count_without_cache(audio_url: &str) -> usize {
+fn cached_estimate(audio_url: &str) -> AudioTokenEstimate {
+    AUDIO_TOKEN_ESTIMATE_CACHE.get_or_init(sha1_digest(audio_url.as_bytes()), || {
+        estimate_without_cache(audio_url)
+    })
+}
+
+fn estimate_without_cache(audio_url: &str) -> AudioTokenEstimate {
     let Ok((mime, bytes)) = decode_audio(audio_url) else {
-        return approx_token_count(audio_url);
+        return AudioTokenEstimate::fallback(audio_url);
     };
-    decoded_audio_token_count(mime, bytes, audio_url)
+    decoded_audio_estimate(mime, &bytes, audio_url)
 }
 
-fn decoded_audio_token_count(mime: &str, bytes: Vec<u8>, audio_url: &str) -> usize {
-    let Some(duration_seconds) = audio_duration_seconds(mime, bytes) else {
-        return approx_token_count(audio_url);
-    };
-    let token_count = (duration_seconds * f64::from(AUDIO_TOKENS_PER_SECOND)).ceil();
-    if token_count >= usize::MAX as f64 {
-        usize::MAX
-    } else {
-        token_count as usize
+fn decoded_audio_estimate(mime: &str, bytes: &[u8], audio_url: &str) -> AudioTokenEstimate {
+    if let Some(seconds) = audio_duration_seconds(mime, bytes) {
+        let tokens = (seconds * f64::from(AUDIO_TOKENS_PER_SECOND)).ceil() as usize;
+        return AudioTokenEstimate {
+            context: tokens,
+            tool: tokens,
+        };
     }
+    let mut estimate = AudioTokenEstimate::fallback(audio_url);
+    if mime == "audio/wav"
+        && let Some(tokens) = short_pcm16_riff_tokens(bytes)
+    {
+        estimate.context = tokens;
+    }
+    estimate
 }
 
-fn audio_duration_seconds(canonical_mime: &str, bytes: Vec<u8>) -> Option<f64> {
-    let media_source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+// Some PCM16 writers omit the four-byte WAVE tag from the RIFF length.
+// Restrict recovery to a canonical header with internally consistent frame
+// metadata and exactly the declared data payload. Never infer missing samples.
+fn short_pcm16_riff_tokens(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() <= 44
+        || &bytes[..4] != b"RIFF"
+        || &bytes[8..16] != b"WAVEfmt "
+        || &bytes[36..40] != b"data"
+    {
+        return None;
+    }
+    let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
+    let u32_at =
+        |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let channels = u16_at(22);
+    let rate = u32_at(24);
+    let stride = u16_at(32);
+    let data_len = u32_at(40);
+    let size = u32::try_from(bytes.len() - 8).ok()?;
+    if u32_at(4) != size - 4
+        || u32_at(16) != 16
+        || u16_at(20) != 1
+        || u16_at(34) != 16
+        || channels == 0
+        || channels.checked_mul(2) != Some(stride)
+        || rate == 0
+        || rate.checked_mul(u32::from(stride)) != Some(u32_at(28))
+        || data_len != size - 36
+        || !data_len.is_multiple_of(u32::from(stride))
+    {
+        return None;
+    }
+    let frames = data_len / u32::from(stride);
+    let tokens = u64::from(frames) * u64::from(AUDIO_TOKENS_PER_SECOND);
+    usize::try_from(tokens.div_ceil(u64::from(rate))).ok()
+}
+
+fn audio_duration_seconds(canonical_mime: &str, bytes: &[u8]) -> Option<f64> {
+    let media_source: MediaSourceStream<'_> =
+        MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
     let mut hint = Hint::new();
     hint.mime_type(canonical_mime);
     let format = match symphonia::default::get_probe().probe(
@@ -245,7 +308,7 @@ pub fn prepare_and_measure_inline_audio(
 ) -> Result<usize, AudioPreparationError> {
     let (mime, bytes) = decode_audio(audio_url)?;
     normalize_validated_header(audio_url, mime);
-    Ok(decoded_audio_token_count(mime, bytes, audio_url))
+    Ok(decoded_audio_estimate(mime, &bytes, audio_url).tool)
 }
 
 fn prepare_audio(audio_url: &mut String) -> Result<(), AudioPreparationError> {

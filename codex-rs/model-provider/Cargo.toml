@@ -42,6 +42,7 @@ codex-utils-rustls-provider = { workspace = true }
 pretty_assertions = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
+semver = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 wiremock = { workspace = true }

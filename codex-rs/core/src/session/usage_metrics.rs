@@ -58,7 +58,7 @@ impl TokenPrice {
 /// Reference list API prices in USD per million tokens (standard tier).
 fn standard_reference_price(model: &str) -> Option<TokenPrice> {
     match model {
-        "gpt-6.2-astra" => Some(TokenPrice::new(8.0, 0.4, 40.0, 16.0, 0.8, 60.0)),
+        "gpt-6.3-astra" | "gpt-6.2-astra" => Some(TokenPrice::new(8.0, 0.4, 40.0, 16.0, 0.8, 60.0)),
         "gpt-6.2-sol" => Some(TokenPrice::new(2.0, 0.1, 10.0, 4.0, 0.2, 15.0)),
         "gpt-6-astra" | "gpt-6-astra-pro" => {
             Some(TokenPrice::new(10.0, 1.0, 50.0, 20.0, 2.0, 75.0))
@@ -81,7 +81,9 @@ fn standard_reference_price(model: &str) -> Option<TokenPrice> {
 /// Reference list API prices in USD per million tokens (fast / priority tier).
 fn fast_reference_price(model: &str) -> Option<TokenPrice> {
     match model {
-        "gpt-6.2-astra" => Some(TokenPrice::new(16.0, 0.8, 80.0, 32.0, 1.6, 120.0)),
+        "gpt-6.3-astra" | "gpt-6.2-astra" => {
+            Some(TokenPrice::new(16.0, 0.8, 80.0, 32.0, 1.6, 120.0))
+        }
         "gpt-6.2-sol" => Some(TokenPrice::new(4.0, 0.2, 20.0, 8.0, 0.4, 30.0)),
         "gpt-6-astra" => Some(TokenPrice::new(20.0, 2.0, 100.0, 40.0, 4.0, 150.0)),
         "gpt-6.1-sol" => Some(TokenPrice::new(4.0, 0.2, 20.0, 8.0, 0.4, 30.0)),
@@ -101,7 +103,8 @@ fn fast_reference_price(model: &str) -> Option<TokenPrice> {
 fn supports_cache_write_premium(model: &str) -> bool {
     matches!(
         model,
-        "gpt-6.2-astra"
+        "gpt-6.3-astra"
+            | "gpt-6.2-astra"
             | "gpt-6.2-sol"
             | "gpt-6-astra"
             | "gpt-6.1-sol"
@@ -462,6 +465,20 @@ mod tests {
             last_completed_at: None,
             work_started_at: None,
         }
+    }
+
+    #[test]
+    fn astra_63_prices_cache_writes_and_long_context_priority() {
+        let mut usage = sample_usage(100_000, 50_000, 1_000);
+        usage.cache_write_input_tokens = 10_000;
+        let standard = estimate_response_cost_usd("gpt-6.3-astra", None, &usage).unwrap();
+        assert!((standard - 0.48).abs() < 1e-9);
+
+        let mut usage = sample_usage(300_000, 100_000, 10_000);
+        usage.cache_write_input_tokens = 100_000;
+        let priority =
+            estimate_response_cost_usd("openai/gpt-6.3-astra", Some("priority"), &usage).unwrap();
+        assert!((priority - 8.56).abs() < 1e-9);
     }
 
     #[test]

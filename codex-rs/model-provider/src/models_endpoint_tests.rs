@@ -483,6 +483,69 @@ async fn command_auth_refresh_fetches_a_catalog_for_the_current_credentials() {
 }
 
 #[tokio::test]
+async fn chatgpt_discovers_astra_63_with_provider_capabilities_and_mekugi_instructions() {
+    let mut astra = codex_models_manager::bundled_models_response()
+        .unwrap()
+        .models
+        .into_iter()
+        .find(|model| model.slug == "gpt-6.3-astra")
+        .expect("bundled Astra 6.3");
+    assert!(astra.model_messages.is_some());
+    astra.context_window = Some(256_000);
+    let mut remote = astra.clone();
+    remote.model_messages = None;
+    remote
+        .experimental_supported_tools
+        .push("send_message_to_user_async".into());
+
+    let server = MockServer::start().await;
+    // Despite the bundled 0.177.0 floor, ChatGPT first returned Astra 6.3
+    // to the 0.177.1 client in a same-account comparison.
+    Mock::given(method("GET"))
+        .and(path("/backend-api/codex/models"))
+        .and(header("version", env!("CARGO_PKG_VERSION")))
+        .and(|request: &wiremock::Request| {
+            request.url.query_pairs().any(|(name, value)| {
+                name == "client_version"
+                    && semver::Version::parse(&value)
+                        .is_ok_and(|version| version >= semver::Version::new(0, 177, 1))
+            })
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(ModelsResponse {
+            models: vec![remote],
+        }))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth =
+        AuthManager::from_auth_for_testing(CodexAuth::create_dummy_chatgpt_auth_for_testing());
+    let mut provider = ModelProviderInfo::create_openai_provider(Some(format!(
+        "{}/backend-api/codex",
+        server.uri()
+    )));
+    // Keep the mock identity stable while the residency test runs in parallel.
+    provider
+        .http_headers
+        .get_or_insert_default()
+        .insert(RESIDENCY_HEADER_NAME.into(), "us".into());
+    let manager = OpenAiModelsManager::new_without_cache(
+        Arc::new(OpenAiModelsEndpoint::new(
+            provider,
+            Some(auth.clone()),
+            /*gateway_auth_manager*/ None,
+        )),
+        Some(auth),
+    );
+    let catalog = manager
+        .raw_model_catalog(
+            RefreshStrategy::Online,
+            HttpClientFactory::new(OutboundProxyPolicy::ReqwestDefault),
+        )
+        .await;
+    assert_eq!(catalog.models, vec![astra]);
+}
+
+#[tokio::test]
 async fn explicit_catalog_reuses_auth_headers_and_query_parameters() {
     for auth in [
         CodexAuth::create_dummy_chatgpt_auth_for_testing(),

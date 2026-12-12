@@ -70,6 +70,7 @@ use codex_protocol::protocol::TurnCompleteEvent;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::WorldStateItem;
 use codex_thread_context_ids::ThreadContextIds;
+use codex_utils_audio::estimate_inline_audio_context_tokens;
 use codex_utils_audio::estimate_tool_audio_tokens;
 use codex_utils_cache::BlockingLruCache;
 use codex_utils_cache::sha1_digest;
@@ -1676,7 +1677,7 @@ fn estimate_audio_reference_bytes(
     audio_durations: &FileAudioDurations,
 ) -> i64 {
     let tokens = match audio {
-        AudioReference::Inline { .. } => estimate_tool_audio_tokens(audio),
+        AudioReference::Inline { audio_url } => estimate_inline_audio_context_tokens(audio_url),
         AudioReference::File { file_id } => audio_durations.tokens(file_id),
     };
     i64::try_from(approx_bytes_for_tokens(tokens)).unwrap_or(i64::MAX)
