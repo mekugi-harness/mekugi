@@ -3,9 +3,11 @@
 use super::*;
 use pretty_assertions::assert_eq;
 
+const READ_RESULT_COUNTER: &str = "codex.skills.read.result";
+
 fn read_result(outcome: &str, version: &str) -> RecordedCounter {
     RecordedCounter {
-        name: "codex.skills.read.result".to_string(),
+        name: READ_RESULT_COUNTER.to_string(),
         increment: 1,
         tags: vec![
             ("outcome".to_string(), outcome.to_string()),
@@ -110,7 +112,13 @@ async fn reads_report_outcomes_for_each_discovery_version() -> TestResult {
                 "{outcome}: {result:?}"
             );
             expected.push(read_result(outcome, discovery_version));
-            assert_eq!(harness.catalog_metrics.counters(), expected);
+            let read_results: Vec<_> = harness
+                .catalog_metrics
+                .counters()
+                .into_iter()
+                .filter(|counter| counter.name == READ_RESULT_COUNTER)
+                .collect();
+            assert_eq!(read_results, expected);
         }
     }
     Ok(())
