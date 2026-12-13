@@ -741,6 +741,7 @@ impl UnifiedExecProcessManager {
     ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
         let result = self.write_stdin_inner(context, request).await;
         let outcome = match &result {
+            Err(UnifiedExecError::Cancelled) => "cancelled",
             Ok(output) if output.process_id.is_some() => "yielded",
             Ok(_) => "exited",
             Err(_) if context.cancellation_token.is_cancelled() => "cancelled",
@@ -846,6 +847,13 @@ impl UnifiedExecProcessManager {
                 &context.call_id,
                 &call_id,
             );
+        // Approval can outlive the originating turn. Do not write to the terminal or
+        // consume pending remote output on behalf of an interrupted call.
+        if context.cancellation_token.is_cancelled()
+            || context.step_context.turn_cancellation.is_cancelled()
+        {
+            return Err(UnifiedExecError::Cancelled);
+        }
         let remote_exited =
             process.has_exited() && output.drain_policy == OutputDrainPolicy::WaitForOutputClosure;
         // A write racing with remote exit still collects the final output.

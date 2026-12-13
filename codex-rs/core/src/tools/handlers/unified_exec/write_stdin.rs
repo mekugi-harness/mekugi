@@ -1,4 +1,5 @@
 use crate::function_tool::FunctionCallError;
+use crate::tools::context::AbortedToolOutput;
 use crate::tools::context::ToolEnvironments;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
@@ -97,7 +98,8 @@ impl WriteStdinHandler {
             cancellation_token.clone(),
             call_id.clone(),
         );
-        let response = session
+        let started = std::time::Instant::now();
+        let result = session
             .services
             .unified_exec_manager
             .write_stdin(
@@ -115,8 +117,14 @@ impl WriteStdinHandler {
                     interaction_event: Some(WriteStdinInteractionEvent { session, turn }),
                 },
             )
-            .await
-            .map_err(|err| {
+            .await;
+        let response = match result {
+            Ok(response) => response,
+            Err(UnifiedExecError::Cancelled) => {
+                let secs = started.elapsed().as_secs_f32().max(0.1);
+                return Ok(boxed_tool_output(AbortedToolOutput::user(secs)));
+            }
+            Err(err) => {
                 let message = match err {
                     UnifiedExecError::StdinApproval(ToolError::Rejected(reason)) => {
                         format!("write_stdin rejected: {reason}")
@@ -126,8 +134,9 @@ impl WriteStdinHandler {
                     }
                     err => format!("write_stdin failed: {err}"),
                 };
-                FunctionCallError::RespondToModel(message)
-            })?;
+                return Err(FunctionCallError::RespondToModel(message));
+            }
+        };
 
         super::review_completion(session, step_context, terminal, &response).await?;
         Ok(boxed_tool_output(response))

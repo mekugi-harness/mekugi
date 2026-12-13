@@ -16,6 +16,8 @@ pub(crate) enum UnifiedExecError {
     UnknownProcessId { process_id: i32 },
     #[error("stdin approval failed: {0:?}")]
     StdinApproval(crate::tools::sandboxing::ToolError),
+    #[error("command cancelled")]
+    Cancelled,
     #[error("failed to write to stdin")]
     WriteToStdin,
     #[error(
