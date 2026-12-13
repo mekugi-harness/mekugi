@@ -112,7 +112,7 @@ type ResizeFn = Box<dyn FnMut(TerminalSize) -> anyhow::Result<()> + Send>;
 pub struct ProcessHandle {
     writer_tx: StdMutex<Option<mpsc::Sender<Vec<u8>>>>,
     killer: StdMutex<Option<Box<dyn ChildTerminator>>>,
-    graceful_termination: Semaphore,
+    graceful_termination: Arc<Semaphore>,
     stdout_reader: Option<JoinHandle<()>>,
     stderr_reader: Option<JoinHandle<()>>,
     writer_handle: StdMutex<Option<JoinHandle<()>>>,
@@ -148,7 +148,7 @@ impl ProcessHandle {
         Self {
             writer_tx: StdMutex::new(Some(writer_tx)),
             killer: StdMutex::new(Some(killer)),
-            graceful_termination: Semaphore::new(/*permits*/ 1),
+            graceful_termination: Arc::new(Semaphore::new(/*permits*/ 1)),
             stdout_reader,
             stderr_reader,
             writer_handle: StdMutex::new(Some(writer_handle)),
@@ -263,13 +263,16 @@ impl ProcessHandle {
         if sent {
             tokio::time::sleep(CANCELLATION_TERMINATION_GRACE_PERIOD).await;
         }
-        self.terminate();
+        // Preserve the readers until they drain the group's final output.
+        self.request_terminate();
         self.graceful_termination.close();
     }
 
     /// The leader can exit on TERM. Wait for the final group signal before reporting completion.
-    pub async fn wait_for_graceful_termination(&self) {
-        drop(self.graceful_termination.acquire().await);
+    pub fn wait_for_graceful_termination(&self) -> impl Future<Output = ()> + use<> {
+        // Waiting for exit must not keep the process handle itself alive.
+        let group = Arc::clone(&self.graceful_termination);
+        async move { drop(group.acquire().await) }
     }
 
     /// Attempts to kill the child and abort I/O helper tasks.

@@ -442,16 +442,21 @@ impl UnifiedExecProcess {
                 }
             }
         }
-        if let Some(task) = &self.output_task {
-            task.abort();
-        }
-        self.finish_termination();
-    }
-
-    pub(super) async fn wait_for_graceful_termination(&self) {
-        // The exec server delays its own exit notification until the group is stopped.
-        if let ProcessHandle::Local(handle) = &self.process_handle {
-            handle.wait_for_graceful_termination().await;
+        // A stop reply is not an exit event. Keep the collector alive through both
+        // notifications, including when output closes before status arrives.
+        let drain = async {
+            self.output.cancellation_token.cancelled().await;
+            self.output.output_closed.cancelled().await;
+        };
+        if tokio::time::timeout(REMOTE_OUTPUT_DRAIN_GRACE, drain)
+            .await
+            .is_err()
+        {
+            if self.has_exited() {
+                self.terminate();
+            } else {
+                self.fail_and_terminate("terminal cleanup did not receive exit status".into());
+            }
         }
     }
 
@@ -569,6 +574,7 @@ impl UnifiedExecProcess {
             mut exit_rx,
         } = spawned;
         let background = launch.background;
+        let group_stopped = process_handle.wait_for_graceful_termination();
         let mut managed = Self::new(
             ProcessHandle::Local(Box::new(process_handle)),
             Some(SandboxType::None),
@@ -610,6 +616,9 @@ impl UnifiedExecProcess {
             let cancellation_token = managed.output.cancellation_token.clone();
             async move {
                 let exit_code = exit_rx.await.ok();
+                // Both the shell evidence snapshot and the terminal watcher observe
+                // this exit. A leader can exit before its group's TERM handlers finish.
+                group_stopped.await;
                 state_tx.send_modify(|state| state.exited(exit_code));
                 cancellation_token.cancel();
             }
