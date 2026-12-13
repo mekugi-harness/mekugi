@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
+use codex_context_fragments::AnnotatedContent;
+use codex_context_fragments::message_from_parts;
 use codex_core::CodexThread;
 use codex_core::ForkSnapshot;
 use codex_core::RestrictRootCapabilities;
@@ -22,6 +24,8 @@ use codex_extension_api::ToolLifecycleContributor;
 use codex_extension_api::ToolLifecycleFuture;
 use codex_extension_api::ToolStartInput;
 use codex_features::Feature;
+use codex_guardian_context::MANUAL_APPROVAL_CONTENT_KIND;
+use codex_guardian_context::MANUAL_APPROVAL_DEVELOPER_PREFIX;
 use codex_history::CodexHarnessMetadata;
 use codex_history::GuardianHistoryCheckpoint;
 use codex_history::InitialHistory;
@@ -37,6 +41,8 @@ use codex_history::VerifiedQuestionAnswer;
 use codex_protocol::ResponseItemId;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::ContentItemKind;
+use codex_protocol::models::ContentItemMetadata;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
@@ -1066,9 +1072,14 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
     .await;
     wait_for_thread_idle(&test.codex).await;
     let [parent_approval, child_approval] = ["parent action", "child action"].map(|action| {
-        serde_json::from_value::<ResponseItem>(json!({"type": "message", "role": "developer",
-            "content": [{"type": "input_text", "text": format!("{}\nApproved action: {action}", codex_guardian_context::MANUAL_APPROVAL_DEVELOPER_PREFIX)}]
-        })).expect("approval message")
+        message_from_parts(
+            "developer",
+            vec![AnnotatedContent::text(
+                format!("{MANUAL_APPROVAL_DEVELOPER_PREFIX}\nApproved action: {action}"),
+                ContentItemKind(MANUAL_APPROVAL_CONTENT_KIND.to_owned()),
+                ContentItemMetadata::harness(),
+            )],
+        )
     });
     if compact_parent {
         test.codex.submit(Op::Compact { reload: None }).await?;
