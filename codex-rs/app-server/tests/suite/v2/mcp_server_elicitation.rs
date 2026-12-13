@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
+use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::to_response;
 use app_test_support::write_chatgpt_auth;
@@ -222,6 +223,7 @@ async fn mcp_server_legacy_sep1034_elicitation_defaults_round_trip() -> Result<(
     let mut fixture =
         ElicitationRoundTripFixture::start(ElicitationScenario::LegacySep1034Defaults).await?;
     let (request_id, params) = fixture.read_elicitation().await?;
+    assert_eq!(params.server_name, "sep1034");
     let McpServerElicitationRequest::Form {
         message,
         requested_schema,
@@ -544,6 +546,10 @@ async fn start_elicitation_services(
     scenario: ElicitationScenario,
 ) -> Result<(wiremock::MockServer, ResponseMock, String, JoinHandle<()>)> {
     let responses_server = responses::start_mock_server().await;
+    let (namespace, callable) = match scenario {
+        ElicitationScenario::LegacySep1034Defaults => ("mcp__sep1034", TOOL_NAME),
+        _ => (TOOL_NAMESPACE, CALLABLE_TOOL_NAME),
+    };
     let tool_call_arguments = serde_json::to_string(&json!({}))?;
     let response_mock = responses::mount_sse_sequence(&responses_server, {
         let mut streams = vec![
@@ -556,8 +562,8 @@ async fn start_elicitation_services(
                 responses::ev_response_created("resp-1"),
                 responses::ev_function_call_with_namespace(
                     TOOL_CALL_ID,
-                    TOOL_NAMESPACE,
-                    CALLABLE_TOOL_NAME,
+                    namespace,
+                    callable,
                     &tool_call_arguments,
                 ),
                 responses::ev_completed("resp-1"),
@@ -691,7 +697,32 @@ impl ElicitationRoundTripFixture {
         let (responses_server, response_mock, apps_server_url, apps_server_handle) =
             start_elicitation_services(scenario).await?;
         let codex_home = TempDir::new()?;
-        write_config_toml(codex_home.path(), &responses_server.uri(), &apps_server_url)?;
+        let legacy = matches!(scenario, ElicitationScenario::LegacySep1034Defaults);
+        // Legacy form elicitations are plain MCP. Register the loopback server directly:
+        // Mekugi has no Apps connector to discover it through a calendar link.
+        if legacy {
+            MockResponsesConfig::new(&responses_server.uri())
+                .with_model("mock-model")
+                .with_approval_policy("on-request")
+                .with_sandbox_mode("read-only")
+                .with_provider_config("supports_websockets = false")
+                .with_extra_config(&format!(
+                    r#"[mcp_servers.sep1034]
+url = "{apps_server_url}/api/codex/ps/mcp"
+required = true"#
+                ))
+                .write(codex_home.path())?;
+        } else {
+            write_config_toml(codex_home.path(), &responses_server.uri(), &apps_server_url)?;
+            write_chatgpt_auth(
+                codex_home.path(),
+                ChatGptAuthFixture::new("chatgpt-token")
+                    .account_id("account-123")
+                    .chatgpt_user_id("user-123")
+                    .chatgpt_account_id("account-123"),
+                AuthCredentialsStoreMode::File,
+            )?;
+        }
         let strict = if let ElicitationScenario::Strict(strict) = scenario {
             Some(strict)
         } else {
@@ -705,14 +736,6 @@ impl ElicitationRoundTripFixture {
         if !requirements.is_empty() {
             std::fs::write(codex_home.path().join("requirements.toml"), requirements)?;
         }
-        write_chatgpt_auth(
-            codex_home.path(),
-            ChatGptAuthFixture::new("chatgpt-token")
-                .account_id("account-123")
-                .chatgpt_user_id("user-123")
-                .chatgpt_account_id("account-123"),
-            AuthCredentialsStoreMode::File,
-        )?;
 
         let mut mcp = TestAppServer::builder()
             .with_codex_home(codex_home.path())
@@ -793,7 +816,11 @@ impl ElicitationRoundTripFixture {
                 thread_id: thread.id.clone(),
                 client_user_message_id: None,
                 input: vec![V2UserInput::Text {
-                    text: "Use [$calendar](app://calendar) to run the calendar tool.".to_string(),
+                    text: if legacy {
+                        "Run the SEP-1034 form test.".to_string()
+                    } else {
+                        "Use [$calendar](app://calendar) to run the calendar tool.".to_string()
+                    },
                     text_elements: Vec::new(),
                 }],
                 model: Some("mock-model".to_string()),
@@ -1092,6 +1119,10 @@ impl ServerHandler for ElicitationAppsMcpServer {
                 .destructive(false)
                 .open_world(false),
         );
+
+        if matches!(self.scenario, ElicitationScenario::LegacySep1034Defaults) {
+            return Ok(ListToolsResult::with_all_items(vec![tool]));
+        }
 
         let mut meta = MetaObject::new();
         meta.0
