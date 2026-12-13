@@ -729,9 +729,10 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         Ok(turn_id)
     };
     let first = start(&test.codex, "first").await?;
+    // Mekugi normalizes V2 on even when the fixture requests disabled agents.
     assert_eq!(
         test.codex.multi_agent_version(),
-        Some(MultiAgentVersion::Disabled)
+        Some(MultiAgentVersion::V2)
     );
     gate.entered.notified().await;
     assert!(matches!(observed_rx.recv().await,
@@ -821,6 +822,10 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     ));
     let replacement = test.thread_manager.get_thread(thread_id).await?;
     assert!(!Arc::ptr_eq(&test.codex, &replacement));
+    assert_eq!(
+        replacement.multi_agent_version(),
+        Some(MultiAgentVersion::V2)
+    );
     let settings = replacement.thread_settings_snapshot().await;
     assert_eq!(
         (
