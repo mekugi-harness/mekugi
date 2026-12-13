@@ -301,8 +301,10 @@ async fn history_injection_skips_skill_discovery_after_initial_context() -> Resu
     Ok(())
 }
 
+#[test_case::test_case(false; "direct link")]
+#[test_case::test_case(true; "managed typed selection")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Result<()> {
+async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path(typed: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_remote!(
         Ok(()),
@@ -358,19 +360,20 @@ async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Res
     )
     .await;
 
+    let mut content = vec![UserInput::Text {
+        text: format!("please use [$linked-demo]({discovery_path_display})"),
+        text_elements: Vec::new(),
+    }];
+    if typed {
+        content.push(UserInput::Skill {
+            name: "linked-demo".to_string(),
+            path: discovery_path.to_path_buf(),
+        });
+    }
     let submission = test
         .codex
         .start_turn_if_idle(TurnInputRequest::new(TurnInput::UserInput {
-            content: vec![
-                UserInput::Text {
-                    text: format!("please use [$linked-demo]({discovery_path_display})"),
-                    text_elements: Vec::new(),
-                },
-                UserInput::Skill {
-                    name: "linked-demo".to_string(),
-                    path: discovery_path.to_path_buf(),
-                },
-            ],
+            content,
             client_id: Some("linked-skill-user-message".to_string()),
         }))
         .await?;
@@ -401,6 +404,16 @@ async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Res
     );
 
     let user_texts = request.message_input_texts("user");
+    if typed {
+        // skills-mgr owns typed selections: record identity without repeating its body.
+        assert!(
+            user_texts
+                .iter()
+                .any(|text| text == r#"<skill name="linked-demo"/>"#)
+        );
+        assert!(!user_texts.iter().any(|text| text.contains(skill_body)));
+        return Ok(());
+    }
     let canonical_identity = format!("<path>{canonical_path_display}</path>");
     assert!(
         user_texts.iter().any(|text| {
