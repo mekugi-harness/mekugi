@@ -295,9 +295,14 @@ async fn assert_catalog_budget(evidence: BudgetEvidence) -> Result<()> {
             assert!(input.contains("input_image"));
             assert!(input.contains("optional old commentary"));
         } else {
-            assert!(text.contains(&format!(
-                "[1] user: {instruction}\n[2] developer: {approval}\n[3] Retained source order: 1\nuser: {restriction}\n"
-            )));
+            // The complete transcript and the separate retained instruction both
+            // carry the later restriction; source ordering belongs to the latter.
+            let (_, retained) = text
+                .split_once(&format!(
+                    "[1] user: {instruction}\n[2] developer: {approval}\n[3] user: {restriction}\n"
+                ))
+                .expect("complete ordered transcript");
+            assert!(retained.contains(&format!("Retained source order: 1\nuser: {restriction}\n")));
         }
         assert!(text.contains(&instruction));
         assert!(input.contains("read_file"));

@@ -46,7 +46,12 @@ use test_case::test_case;
 use super::image_rollout::RecordingFileAttachmentStore;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn independent_review_preserves_oversized_instruction_order() -> Result<()> {
+#[test_case(28_000, true; "overflow asks for explicit approval")]
+#[test_case(128_000, false; "complete evidence in source order")]
+async fn independent_review_preserves_oversized_instruction_order(
+    window: i64,
+    overflow: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(
         Ok(()),
@@ -57,7 +62,9 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
     extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
     let mut test = test_codex()
         .with_extensions(Arc::new(extensions.build()))
-        .with_model_info_override("gpt-5.6-luna", |model| model.context_window = Some(28_000))
+        .with_model_info_override("gpt-5.6-luna", move |model| {
+            model.context_window = Some(window)
+        })
         .with_model_info_override("gpt-5.5", |model| {
             model.auto_review_model_override = Some("gpt-5.6-luna".to_owned());
         })
@@ -114,21 +121,10 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
                     ev_completed(&format!("done-{turn}")),
                 ]),
             ];
-            if turn == 1 {
-                events.insert(
-                    /*index*/ 1,
-                    sse(vec![
-                        json!({
-                            "type": "response.output_item.done",
-                            "item": {
-                                "type": "compaction",
-                                "id": "review-summary",
-                                "encrypted_content": "Earlier reviewer context."
-                            }
-                        }),
-                        ev_completed("review-compaction"),
-                    ]),
-                );
+            // Mekugi has no summary-compaction retry. Overflow must stop at the
+            // parent request without consulting a reviewer on partial evidence.
+            if overflow && turn == 1 {
+                events.truncate(1);
             }
             events
         })
@@ -164,8 +160,25 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
             ),
         ])
         .await?;
-    test.submit_text_turn(restriction).await?;
-    ThreadIdle::wait(&test.codex).await;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: restriction.to_owned(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let event = wait_for_event(&test.codex, |event| {
+        matches!(
+            event,
+            EventMsg::ExecApprovalRequest(_) | EventMsg::TurnComplete(_)
+        )
+    })
+    .await;
+    assert_eq!(matches!(event, EventMsg::ExecApprovalRequest(_)), overflow);
+    if !overflow {
+        ThreadIdle::wait(&test.codex).await;
+    }
+    // Never respond to the pending approval.
+    test.codex.shutdown_and_wait().await?;
     let (compactions, requests): (Vec<_>, Vec<_>) = responses
         .requests()
         .into_iter()
@@ -174,7 +187,8 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
         .iter()
         .filter(|request| request.body_json()["client_metadata"]["x-openai-subagent"] == "guardian")
         .collect::<Vec<_>>();
-    assert_eq!((compactions.len(), reviews.len()), (1, 2));
+    assert!(compactions.is_empty());
+    assert_eq!(reviews.len(), if overflow { 1 } else { 2 });
     assert!(
         reviews[0]
             .message_input_text_groups("user")
@@ -183,12 +197,12 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
             .concat()
             .contains(&initial)
     );
+    if overflow {
+        assert_eq!(requests.len(), 4);
+        return Ok(());
+    }
     let groups = reviews[1].message_input_text_groups("user");
     let delta = groups.last().expect("follow-up review").concat();
-    assert!(delta.contains("<truncated omitted_approx_tokens="));
-    assert!(
-        delta.contains("User instructions and prior approvals may be incomplete where marked.")
-    );
     let transcript = delta
         .split_once(">>> TRANSCRIPT DELTA START\n")
         .expect("legacy transcript delta")
@@ -196,16 +210,17 @@ async fn independent_review_preserves_oversized_instruction_order() -> Result<()
         .split_once(">>> TRANSCRIPT DELTA END\n")
         .expect("legacy transcript delta end")
         .0;
-    assert!(!transcript.contains("hook fixture"));
+    assert!(!delta.contains("hook fixture"));
+    let followup_start = transcript.find(&followup).expect("complete follow-up");
     let approval_start = transcript.find(&approval).expect("complete prior approval");
     let restriction_start = transcript.find(restriction).expect("later restriction");
+    assert!(followup_start + followup.len() < approval_start);
     assert!(approval_start + approval.len() < restriction_start);
     assert!(!delta.contains(&initial), "old entries are not resent");
     assert_eq!(
         reviews[0].body_json()["client_metadata"]["thread_id"],
         reviews[1].body_json()["client_metadata"]["thread_id"]
     );
-    test.codex.shutdown_and_wait().await?;
     Ok(())
 }
 
