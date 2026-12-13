@@ -253,14 +253,31 @@ async fn interrupt_during_extension_setup_preserves_prompt_on_resume() -> Result
         .await?;
     let follow_up = "Just explain the cause";
     resumed.submit_text_turn(follow_up).await?;
-    let messages = response.single_request().message_input_texts("user");
-    let expected = [prompt, "<turn_aborted>", follow_up];
-    let history = messages
-        .iter()
-        .filter_map(|text| text.lines().next())
-        .filter(|line| expected.contains(line))
-        .collect::<Vec<_>>();
-    assert_eq!(history, expected);
+    // V2 places the interruption marker in developer context, between user inputs.
+    let messages = response.single_request().inputs_of_type("message");
+    let mut history = Vec::new();
+    for message in &messages {
+        let role = message["role"].as_str().expect("message role");
+        for item in message["content"].as_array().expect("message content") {
+            let Some(text) = item["text"].as_str() else {
+                continue;
+            };
+            if text == prompt || text == follow_up {
+                history.push((role, text));
+            } else if text.starts_with("<turn_aborted>") {
+                assert!(text.trim_end().ends_with("</turn_aborted>"));
+                history.push((role, "<turn_aborted>"));
+            }
+        }
+    }
+    assert_eq!(
+        history,
+        [
+            ("user", prompt),
+            ("developer", "<turn_aborted>"),
+            ("user", follow_up)
+        ]
+    );
     Ok(())
 }
 
