@@ -19,15 +19,16 @@ use codex_protocol::error::SandboxErr;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::PROTECTED_METADATA_PATH_NAMES;
 use codex_protocol::permissions::file_system_root;
+use codex_protocol::protocol::ExecCommandStatus;
 
 pub(crate) struct ToolOrchestrator {
-    pub(crate) command_request_failed: bool,
+    pub(crate) command_rejection: Option<ExecCommandStatus>,
 }
 
 impl ToolOrchestrator {
     pub fn new() -> Self {
         Self {
-            command_request_failed: false,
+            command_rejection: None,
         }
     }
 
@@ -86,7 +87,7 @@ impl ToolOrchestrator {
                         .session
                         .request_approval(action, approval_ctx)
                         .await;
-                    self.command_request_failed = approval.command_request_failed;
+                    self.command_rejection = approval.command_rejection;
                     approval.result?;
                     initial_approval_source = approval.source;
                 }
@@ -115,7 +116,7 @@ impl ToolOrchestrator {
                     .session
                     .request_approval(action, approval_ctx)
                     .await;
-                self.command_request_failed = approval.command_request_failed;
+                self.command_rejection = approval.command_rejection;
                 approval.result?;
                 initial_approval_source = approval.source;
             }
@@ -240,7 +241,7 @@ impl ToolOrchestrator {
                         .session
                         .request_approval(action, approval_ctx)
                         .await;
-                    self.command_request_failed = approval.command_request_failed;
+                    self.command_rejection = approval.command_rejection;
                     approval.result?;
                 }
 

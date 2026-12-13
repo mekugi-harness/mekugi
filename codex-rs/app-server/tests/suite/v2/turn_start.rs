@@ -4172,6 +4172,7 @@ async fn background_terminal_list_distinguishes_unloaded_threads_from_invalid_id
 #[cfg_attr(windows, ignore = "plugin attribution fixture is Unix-only")]
 #[test_case(CommandExecutionStatus::Completed; "completed")]
 #[test_case(CommandExecutionStatus::Failed; "launch_failure")]
+#[test_case(CommandExecutionStatus::Declined; "declined")]
 #[tokio::test]
 async fn command_execution_notifications_include_trusted_plugin_id(
     expected_status: CommandExecutionStatus,
@@ -4182,6 +4183,7 @@ async fn command_execution_notifications_include_trusted_plugin_id(
     let codex_home = TempDir::new()?;
     let missing_cwd = codex_home.path().join("missing-work-directory");
     let launch_failed = expected_status == CommandExecutionStatus::Failed;
+    let declined = expected_status == CommandExecutionStatus::Declined;
     let curated_sha = "0123456789abcdef0123456789abcdef01234567";
     let plugin_root = codex_home
         .path()
@@ -4217,8 +4219,13 @@ async fn command_execution_notifications_include_trusted_plugin_id(
   }]
 }"#,
     )?;
+    let command_response = if declined {
+        create_escalated_command_execution_sse_response
+    } else {
+        create_command_execution_sse_response
+    };
     let responses = vec![
-        create_command_execution_sse_response(
+        command_response(
             vec![
                 "/bin/sh".to_string(),
                 script_path.to_string_lossy().into_owned(),
@@ -4232,7 +4239,11 @@ async fn command_execution_notifications_include_trusted_plugin_id(
     let server = create_mock_responses_server_sequence(responses).await;
     MockResponsesConfig::new(&server.uri())
         .with_approval_policy("on-request")
-        .with_sandbox_mode("danger-full-access")
+        .with_sandbox_mode(if declined {
+            "read-only"
+        } else {
+            "danger-full-access"
+        })
         .enable_feature(Feature::Plugins)
         .enable_feature(Feature::UnifiedExec)
         .disable_feature(Feature::RemotePlugin)
@@ -4254,16 +4265,31 @@ async fn command_execution_notifications_include_trusted_plugin_id(
         .request(|request_id| ClientRequest::TurnStart {
             request_id,
             params: TurnStartParams {
-                thread_id: thread.id,
+                thread_id: thread.id.clone(),
                 input: vec![V2UserInput::Text {
                     text: "run a plugin command".to_string(),
                     text_elements: Vec::new(),
                 }],
-                sandbox_policy: Some(codex_app_server_protocol::SandboxPolicy::DangerFullAccess),
+                sandbox_policy: (!declined)
+                    .then_some(codex_app_server_protocol::SandboxPolicy::DangerFullAccess),
                 ..Default::default()
             },
         })
         .await?;
+
+    if declined {
+        let request = timeout(
+            DEFAULT_READ_TIMEOUT,
+            mcp.read_stream_until_request_message(),
+        )
+        .await??;
+        let ServerRequest::CommandExecutionRequestApproval { request_id, params } = request else {
+            anyhow::bail!("expected a plugin command approval");
+        };
+        assert_eq!(params.item_id, "plugin-command");
+        mcp.send_response(request_id, json!({"decision":"decline"}))
+            .await?;
+    }
 
     for method in ["item/started", "item/completed"] {
         let status = timeout(DEFAULT_READ_TIMEOUT, async {
@@ -4272,7 +4298,8 @@ async fn command_execution_notifications_include_trusted_plugin_id(
                 let params = notification.params.expect("item notification params");
                 let item_json = params.get("item").expect("item notification item").clone();
                 let item = serde_json::from_value::<ThreadItemPayload>(item_json.clone())?;
-                if let ThreadItemPayload::CommandExecution { status, .. } = item {
+                if let ThreadItemPayload::CommandExecution { id, status, .. } = item {
+                    assert_eq!(id, "plugin-command");
                     let emitted_script_path = item_json
                         .get("scriptPath")
                         .and_then(serde_json::Value::as_str)
@@ -4301,12 +4328,69 @@ async fn command_execution_notifications_include_trusted_plugin_id(
         }
     }
 
-    timeout(
+    let next = timeout(
         DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
+        mcp.read_stream_until_matching_notification(
+            "terminal turn without duplicate plugin completion",
+            |n| {
+                n.method == "turn/completed"
+                    || (n.method == "item/completed"
+                        && n.params
+                            .as_ref()
+                            .and_then(|params| params.pointer("/item/id"))
+                            .and_then(Value::as_str)
+                            == Some("plugin-command"))
+            },
+        ),
     )
     .await??;
-
+    assert_eq!(next.method, "turn/completed");
+    if declined {
+        timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
+        drop(mcp);
+        let mut cold = TestAppServer::builder()
+            .with_codex_home(codex_home.path())
+            .build_initialized()
+            .await?;
+        let read: ThreadReadResponse = cold
+            .request(|request_id| ClientRequest::ThreadRead {
+                request_id,
+                params: ThreadReadParams {
+                    thread_id: thread.id,
+                    include_turns: true,
+                },
+            })
+            .await?;
+        let saved = read
+            .thread
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.items)
+            .filter(|item| item.id() == "plugin-command")
+            .collect::<Vec<_>>();
+        let [item] = saved.as_slice() else {
+            anyhow::bail!(
+                "expected exactly one saved plugin command, got {}",
+                saved.len()
+            );
+        };
+        assert_eq!(item.approval, Some(ItemApproval::Denied));
+        let ThreadItemPayload::CommandExecution {
+            plugin_id,
+            script_path,
+            status,
+            ..
+        } = &item.payload
+        else {
+            anyhow::bail!("expected a restored plugin command");
+        };
+        assert_eq!(status, &expected_status);
+        assert_eq!(
+            plugin_id.as_deref(),
+            Some("google-calendar@openai-api-curated")
+        );
+        assert_eq!(script_path.as_deref(), Some("scripts/run.sh"));
+    }
     Ok(())
 }
 
