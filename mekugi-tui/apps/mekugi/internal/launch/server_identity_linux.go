@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 func readProcessIdentity(pid int) (daemonProcessIdentity, bool, error) {
@@ -15,7 +16,7 @@ func readProcessIdentity(pid int) (daemonProcessIdentity, bool, error) {
 		return daemonProcessIdentity{}, false, nil
 	}
 	statData, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if errors.Is(err, os.ErrNotExist) {
+	if linuxProcessStatGone(err) {
 		return daemonProcessIdentity{}, false, nil
 	}
 	if err != nil {
@@ -36,6 +37,12 @@ func readProcessIdentity(pid int) (daemonProcessIdentity, bool, error) {
 		BootID:     strings.TrimSpace(string(bootIDBytes)),
 		StartTicks: startTicks,
 	}, true, nil
+}
+
+func linuxProcessStatGone(err error) bool {
+	// A process reaped before open gives ENOENT; one reaped between open
+	// and read can give ESRCH on the already-open /proc/<pid>/stat.
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
 // parseLinuxProcStat parses state and starttime (field 22) after the last ')'.
