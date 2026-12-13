@@ -1,12 +1,14 @@
 //! Request-history coverage for incremental tools on Responses and Responses Lite.
 
 use anyhow::Result;
+use codex_config::types::McpServerConfig;
 use codex_core::AutoCompactionDisabled;
 use codex_core::ForkSnapshot;
 use codex_core::McpServersDisabled;
 use codex_features::Feature;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
+use codex_protocol::config_types::ToolExposureSurface;
 use codex_protocol::openai_models::CodeModeToolMessages;
 use codex_protocol::openai_models::IncrementalToolMessages;
 use codex_protocol::openai_models::ToolMessage;
@@ -31,22 +33,38 @@ use super::super::rmcp_client::remote_aware_stdio_server_bin;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn prediction_fork_keeps_inherited_tools() -> Result<()> {
+    check_prediction_fork(/*with_deferred_tools*/ false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prediction_fork_keeps_inherited_deferred_tools() -> Result<()> {
+    check_prediction_fork(/*with_deferred_tools*/ true).await
+}
+
+async fn check_prediction_fork(with_deferred_tools: bool) -> Result<()> {
     skip_if_wine_exec!(
         Ok(()),
         "requires a Windows test_stdio_server in the Wine-exec environment"
     );
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
-    let mcp = serde_json::from_value(json!({
+    let mcp: McpServerConfig = serde_json::from_value(json!({
         "command": remote_aware_stdio_server_bin()?,
         "environment_id": remote_aware_environment_id(),
         "enabled_tools": ["echo"],
         "required": true,
     }))?;
+    let mut servers = std::collections::HashMap::new();
+    let mut inline = mcp;
+    if with_deferred_tools {
+        servers.insert("deferred_echo".into(), inline.clone());
+        inline.omit_tools_from = Some(vec![ToolExposureSurface::Deferred]);
+    }
+    servers.insert("echo_service".into(), inline);
     let mut test = test_codex()
-        .with_model_info_override("gpt-5.4", |model| {
+        .with_model_info_override("gpt-5.4", move |model| {
             model.use_responses_lite = true;
-            model.supports_search_tool = false;
+            model.supports_search_tool = with_deferred_tools;
             model.tool_mode = Some(ToolMode::CodeModeOnly);
         })
         .with_config(move |config| {
@@ -56,17 +74,17 @@ async fn prediction_fork_keeps_inherited_tools() -> Result<()> {
                 .features
                 .enable(Feature::IncrementalTools)
                 .expect("enable incremental tools");
-            config
-                .mcp_servers
-                .set(std::collections::HashMap::from([(
-                    "echo_service".into(),
-                    mcp,
-                )]))
-                .expect("set MCP server");
+            config.mcp_servers.set(servers).expect("set MCP server");
         })
         .build_with_auto_env(&server)
         .await?;
-    wait_for_mcp_server(&test.codex, "echo_service").await?;
+    // Startup emits one summary for all servers. The assertions below check both catalogs.
+    let server_name = if with_deferred_tools {
+        "deferred_echo"
+    } else {
+        "echo_service"
+    };
+    wait_for_mcp_server(&test.codex, server_name).await?;
     let mock = responses::mount_sse_sequence(
         &server,
         ["parent", "prediction", "continued-parent"]
@@ -127,6 +145,24 @@ async fn prediction_fork_keeps_inherited_tools() -> Result<()> {
         &child["input"].as_array().expect("child input")[..prefix.len()],
         prefix
     );
+    if with_deferred_tools {
+        let tool_lists = |request: &responses::ResponsesRequest| {
+            request
+                .message_input_texts("developer")
+                .into_iter()
+                .filter(|text| text.starts_with("<tools>"))
+                .collect::<Vec<_>>()
+        };
+        let parent_lists = tool_lists(&requests[0]);
+        assert!(
+            parent_lists
+                .iter()
+                .any(|text| text.contains("mcp__deferred_echo"))
+        );
+        assert_eq!(tool_lists(&requests[1]), parent_lists);
+        assert_eq!(tool_lists(&requests[2]), parent_lists);
+        return Ok(());
+    }
     insta::assert_snapshot!(
         "prediction_fork_inherited_tools",
         context_snapshot::format_request_history_snapshot(
