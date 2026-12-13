@@ -266,6 +266,23 @@ impl ProcessHandle {
         // Preserve the readers until they drain the group's final output.
         self.request_terminate();
         self.graceful_termination.close();
+
+        // An unrelated process may hold either inherited pipe indefinitely.
+        // Bound only our reader tasks, never signal a reaped group again.
+        let readers = [&self.stdout_reader, &self.stderr_reader]
+            .into_iter()
+            .flatten()
+            .filter(|reader| !reader.is_finished())
+            .map(JoinHandle::abort_handle)
+            .collect::<Vec<_>>();
+        if !readers.is_empty() {
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                for reader in readers {
+                    reader.abort();
+                }
+            });
+        }
     }
 
     /// The leader can exit on TERM. Wait for the final group signal before reporting completion.

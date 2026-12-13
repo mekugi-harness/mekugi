@@ -1478,6 +1478,60 @@ mod tests {
         backend.shutdown().await;
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn graceful_cleanup_bounds_inherited_readers_and_evicts_the_record() {
+        let backend = LocalProcess::default();
+        let process_id = ProcessId::from("inherited-pipes");
+        let (writer_tx, _writer_rx) = mpsc::channel(1);
+        let (stdout, stdout_rx) = tokio::sync::broadcast::channel(4);
+        let (stderr, stderr_rx) = tokio::sync::broadcast::channel(4);
+        let (exit, exit_rx) = oneshot::channel();
+        let spawned = codex_utils_pty::spawn_from_driver(ProcessDriver {
+            writer_tx,
+            stdout_rx,
+            stderr_rx: Some(stderr_rx),
+            exit_rx,
+            terminator: None,
+            writer_handle: None,
+            resizer: None,
+            #[cfg(windows)]
+            tty: false,
+        });
+        register_test_process(&backend, process_id.clone(), spawned).await;
+        backend
+            .terminate(&process_id, /*graceful*/ true)
+            .await
+            .expect("cleanup");
+
+        // Both senders outlive the leader, modelling inherited descriptors. The
+        // executor must retain buffered output but not require the holders to exit.
+        exit.send(7).expect("leader exit");
+        stdout
+            .send(b"tail".to_vec())
+            .expect("reader still draining");
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while stdout.receiver_count() != 0 || stderr.receiver_count() != 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("readers bounded while writers are still open");
+        let response = read_process_until_change(&backend, &process_id, None).await;
+        assert!(response.closed);
+        assert_eq!(response.exit_code, Some(7));
+        assert_eq!(response.chunks[0].chunk.as_ref(), b"tail");
+        tokio::time::sleep(EXITED_PROCESS_RETENTION + Duration::from_millis(5)).await;
+        assert!(
+            !backend
+                .inner
+                .processes
+                .lock()
+                .await
+                .contains_key(&process_id)
+        );
+    }
+
     #[tokio::test]
     async fn closed_process_is_evicted_after_retention() {
         let backend = LocalProcess::default();
@@ -1534,6 +1588,36 @@ mod tests {
         let (stdout_tx, stdout_rx) = mpsc::channel(16);
         let (stderr_tx, stderr_rx) = mpsc::channel(16);
         let (exit_tx, exit_rx) = oneshot::channel();
+        register_test_process(
+            backend,
+            process_id.clone(),
+            codex_utils_pty::SpawnedProcess {
+                session: dummy_session(),
+                stdout_rx,
+                stderr_rx,
+                exit_rx,
+            },
+        )
+        .await;
+        TestProcess {
+            process_id,
+            stdout_tx,
+            stderr_tx,
+            exit_tx: Some(exit_tx),
+        }
+    }
+
+    async fn register_test_process(
+        backend: &LocalProcess,
+        process_id: ProcessId,
+        spawned: codex_utils_pty::SpawnedProcess,
+    ) {
+        let codex_utils_pty::SpawnedProcess {
+            session,
+            stdout_rx,
+            stderr_rx,
+            exit_rx,
+        } = spawned;
         let output_notify = Arc::new(Notify::new());
         let (wake_tx, _wake_rx) = watch::channel(0);
         let events = ExecProcessEventLog::new(
@@ -1545,7 +1629,7 @@ mod tests {
         let previous = processes.insert(
             process_id.clone(),
             ProcessEntry::Running(Box::new(RunningProcess {
-                session: Arc::new(dummy_session()),
+                session: Arc::new(session),
                 tty: false,
                 pipe_stdin: false,
                 accepted_stdin_write_ids: Arc::new(Mutex::new(AcceptedStdinWriteIds::default())),
@@ -1585,13 +1669,6 @@ mod tests {
             output_notify,
             ProcessTelemetry::default(),
         ));
-
-        TestProcess {
-            process_id,
-            stdout_tx,
-            stderr_tx,
-            exit_tx: Some(exit_tx),
-        }
     }
 
     fn dummy_session() -> ExecCommandSession {
