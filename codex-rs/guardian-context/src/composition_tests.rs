@@ -60,6 +60,7 @@ fn elastic_mcp_action_bounds_escaped_unicode_and_marks_pending_review() {
         ComposedContext::for_pending_action(action, None, crate::ContextBudgeting::Elastic)
             .unwrap();
     assert!(context.planned_action_truncated);
+    assert!(!context.retained_instructions().planned_action_truncated);
 }
 
 #[test]
