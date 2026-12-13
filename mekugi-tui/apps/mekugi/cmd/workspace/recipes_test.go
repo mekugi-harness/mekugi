@@ -336,7 +336,7 @@ printf 'staged\n' > bin/native/mekugi-app-server
 		t.Fatal(err)
 	}
 
-	// Wrap the fixture go binary to record PATH and emit passing browser test lines.
+	// Record PATH and simulate passing the browser tests selected by the recipe.
 	realFakeGo, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +346,14 @@ printf 'staged\n' > bin/native/mekugi-app-server
 case "$*" in
 *" -tags=codex_e2e "*)
     printf '%s\n' "$PATH" >> "$FAKE_PATH_LOG"
-    for name in TestBrowserAsyncQuestions TestBrowserCommandTargetNavigation TestBrowserLiveDiff TestBrowserSessionRenderMatrix TestDetailLinksAndReferenceThroughNativeBrowser TestWaitingEditsAndPermissionsThroughNativeBrowser TestShellGuardBrowserAndTerminalNativeCodex TestAsyncQuestionOptionThroughNativeBrowser; do
+    while [ "$#" -gt 1 ] && [ "$1" != -run ]; do
+        shift
+    done
+    case "${2-}" in
+    '^('*')$') names=${2#'^('}; names=${names%')$'} ;;
+    *) printf 'Expected an anchored browser test list after -run\n' >&2; exit 1 ;;
+    esac
+    printf '%s\n' "$names" | tr '|' '\n' | while IFS= read -r name; do
         printf -- '--- PASS: %s (0.00s)\n' "$name"
     done
     exit 0
