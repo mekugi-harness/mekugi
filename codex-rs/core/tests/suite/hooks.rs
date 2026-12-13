@@ -1566,7 +1566,13 @@ print(json.dumps({{"continue": False}}))
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     let texts = requests[0].message_input_texts("user");
-    assert!(texts.iter().any(|text| text == "queued steer"));
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|text| text.as_str() == "queued steer")
+            .count(),
+        1
+    );
     assert!(!texts.iter().any(|text| text == "stopped prompt"));
     assert!(!texts.iter().any(|text| text == "interrupted prompt"));
     assert!(!requests[0].has_content_kinds(&["additional_content.continuation"]));

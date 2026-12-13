@@ -77,6 +77,7 @@ pub use events::pre_tool_use::PreToolUseRequest;
 pub use events::session_end::SessionEndOutcome;
 pub use events::session_end::SessionEndRequest;
 pub use events::session_start::SessionStartOutcome;
+pub use events::session_start::SessionStartProgress;
 pub use events::session_start::SessionStartRequest;
 pub use events::session_start::SessionStartSource;
 pub use events::session_start::StartHookTarget;

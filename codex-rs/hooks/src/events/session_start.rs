@@ -1,4 +1,7 @@
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+use futures::future::join_all;
 
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::HookCompletedEvent;
@@ -87,16 +90,38 @@ pub struct SessionStartOutcome {
     pub additional_contexts: Vec<crate::HookContext>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SessionStartHandlerData {
     should_stop: bool,
     stop_reason: Option<String>,
     additional_contexts_for_model: Vec<AdditionalContext>,
 }
 
+type StartResults = Vec<dispatcher::ParsedHandler<SessionStartHandlerData>>;
+
+/// Belongs to one queued startup event, not to a source kind or a particular turn.
+/// A dispatched asynchronous handler has an empty result; an interrupted synchronous
+/// handler has no entry. Keep the original result for the final ordered decision.
+#[derive(Default)]
+pub struct SessionStartProgress {
+    finished: Mutex<Vec<(ConfiguredHandler, StartResults)>>,
+}
+
+impl SessionStartProgress {
+    fn result(&self, handler: &ConfiguredHandler) -> Option<StartResults> {
+        self.finished
+            .lock()
+            .expect("session start progress")
+            .iter()
+            .find(|(completed, _)| completed == handler)
+            .map(|(_, results)| results.clone())
+    }
+}
+
 pub(crate) fn preview(
     handlers: &[ConfiguredHandler],
     request: &SessionStartRequest,
+    progress: Option<&SessionStartProgress>,
 ) -> Vec<HookRunSummary> {
     dispatcher::select_handlers(
         handlers,
@@ -104,6 +129,7 @@ pub(crate) fn preview(
         Some(request.target.matcher_input()),
     )
     .into_iter()
+    .filter(|handler| !progress.is_some_and(|state| state.result(handler).is_some()))
     .map(|handler| dispatcher::running_summary(&handler))
     .collect()
 }
@@ -112,6 +138,7 @@ pub(crate) async fn run(
     engine: &ClaudeHooksEngine,
     request: SessionStartRequest,
     turn_id: Option<String>,
+    progress: Option<&SessionStartProgress>,
 ) -> SessionStartOutcome {
     let matched = dispatcher::select_handlers(
         &engine.handlers,
@@ -182,15 +209,50 @@ pub(crate) async fn run(
         }
     };
 
-    let results = dispatcher::execute_handlers(
-        engine,
-        matched,
-        &input,
-        request.cwd.as_path(),
-        turn_id,
-        parse_completed,
-    )
-    .await;
+    let results = if let Some(progress) = progress {
+        // Keep the dispatcher responsible for running and scheduling handlers.
+        // join_all polls concurrently but returns configuration order. Save each
+        // receipt before yielding so cancellation only retries unfinished work.
+        let cwd = request.cwd.as_path();
+        let input = &input;
+        join_all(matched.iter().map(|handler| {
+            let turn_id = turn_id.clone();
+            async move {
+                if let Some(results) = progress.result(handler) {
+                    return results;
+                }
+                let results = dispatcher::execute_handlers(
+                    engine,
+                    vec![handler.clone()],
+                    input,
+                    cwd,
+                    turn_id,
+                    parse_completed,
+                )
+                .await;
+                progress
+                    .finished
+                    .lock()
+                    .expect("session start progress")
+                    .push((handler.clone(), results.clone()));
+                results
+            }
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        dispatcher::execute_handlers(
+            engine,
+            matched,
+            &input,
+            request.cwd.as_path(),
+            turn_id,
+            parse_completed,
+        )
+        .await
+    };
 
     let should_stop = results.iter().any(|result| result.data.should_stop);
     let stop_reason = results

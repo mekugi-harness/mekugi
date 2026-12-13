@@ -297,6 +297,23 @@ impl Hooks {
         self.engine.preview_post_tool_use(request)
     }
 
+    pub fn preview_pending_session_start(
+        &self,
+        request: &SessionStartRequest,
+        progress: &crate::SessionStartProgress,
+    ) -> Vec<codex_protocol::protocol::HookRunSummary> {
+        crate::events::session_start::preview(&self.engine.handlers, request, Some(progress))
+    }
+
+    pub async fn run_pending_session_start(
+        &self,
+        request: SessionStartRequest,
+        turn_id: Option<String>,
+        progress: &crate::SessionStartProgress,
+    ) -> SessionStartOutcome {
+        crate::events::session_start::run(&self.engine, request, turn_id, Some(progress)).await
+    }
+
     pub async fn run_session_start(
         &self,
         request: SessionStartRequest,

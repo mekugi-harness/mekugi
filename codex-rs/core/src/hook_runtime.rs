@@ -129,7 +129,7 @@ pub(crate) async fn run_pending_session_start_hooks(
     turn_context: &Arc<TurnContext>,
     cancellation_token: &CancellationToken,
 ) -> bool {
-    while let Some(session_start_source) = sess.pending_session_start_source().await {
+    while let Some((session_start_source, progress)) = sess.pending_session_start_source().await {
         // Spawned subagents can start fresh or fork their parent's history, so both
         // sources dispatch SubagentStart. Internal/system subagents skip start hooks.
         let target = match &turn_context.session_source {
@@ -166,7 +166,7 @@ pub(crate) async fn run_pending_session_start_hooks(
         };
         let hooks =
             with_environment_hooks(sess, &turn_context.initial_environments.refresh_readiness());
-        let preview_runs = hooks.preview_session_start(&request);
+        let preview_runs = hooks.preview_pending_session_start(&request, &progress);
         if cancellation_token.is_cancelled()
             && preview_runs
                 .iter()
@@ -180,7 +180,7 @@ pub(crate) async fn run_pending_session_start_hooks(
             sess,
             turn_context,
             preview_runs,
-            hooks.run_session_start(request, Some(turn_context.sub_id.clone())),
+            hooks.run_pending_session_start(request, Some(turn_context.sub_id.clone()), &progress),
         )
         .await
         .record_additional_contexts(sess, turn_context)
