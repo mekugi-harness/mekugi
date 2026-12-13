@@ -2030,6 +2030,11 @@ async fn publish_catalog_changes_without_invalidating_the_installed_runtime() {
         )
         .unwrap();
     assert!(initial.metadata_change_id.is_some());
+    assert_eq!(
+        manager.take_pending_runtime_change(),
+        initial.metadata_change_id
+    );
+    assert!(manager.take_pending_runtime_change().is_none());
 
     plugin.version = Some("2.0.0".into());
     plugin.installed_at = chrono::DateTime::from_timestamp(/*secs*/ 1, /*nsecs*/ 0);
@@ -2043,6 +2048,7 @@ async fn publish_catalog_changes_without_invalidating_the_installed_runtime() {
         )
         .unwrap();
     assert!(update.metadata_change_id.is_none());
+    assert!(manager.take_pending_runtime_change().is_none());
     assert_eq!(
         manager.build_remote_installed_plugin_marketplaces_from_cache(&[
             REMOTE_GLOBAL_MARKETPLACE_NAME

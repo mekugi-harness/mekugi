@@ -85,6 +85,11 @@ const RENDER_CASES: &[RenderCase] = &[
     RenderCase::renders_lossily("file:///C:/Project", PathConvention::Posix, "/C:/Project"),
     RenderCase::renders_lossily("file:///C:", PathConvention::Posix, "/C:"),
     RenderCase::round_trips("file:///tmp/%E2%98%83", PathConvention::Posix, "/tmp/☃"),
+    RenderCase::round_trips(
+        "file:///tmp/.%09./line%0D%0A%5C%2509",
+        PathConvention::Posix,
+        "/tmp/.\t./line\r\n\\%09",
+    ),
     RenderCase::round_trips("file:///tmp/a%5Cb", PathConvention::Posix, "/tmp/a\\b"),
     RenderCase::round_trips(
         "file:///tmp/100%25/file",
@@ -449,6 +454,11 @@ fn converts_absolute_api_paths_using_the_inferred_convention() {
             "/workspace/file.rs",
             PathConvention::Posix,
             "file:///workspace/file.rs",
+        ),
+        (
+            "/workspace/.\t./logo\r\n%09.png",
+            PathConvention::Posix,
+            "file:///workspace/.%09./logo%0D%0A%2509.png",
         ),
     ] {
         let path = serde_json::from_value::<LegacyAppPathString>(serde_json::json!(raw_path))

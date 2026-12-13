@@ -148,6 +148,17 @@ pub fn extract_tool_mentions_with_sigil(text: &str, sigil: char) -> ToolMentions
     }
 }
 
+/// Return the skill name and byte length of a linked skill at the start of the text.
+pub fn linked_skill_mention(text: &str) -> Option<(&str, usize)> {
+    if !text.starts_with('[') {
+        return None;
+    }
+    let (name, path, end) =
+        parse_linked_tool_mention(text, text.as_bytes(), 0, TOOL_MENTION_SIGIL)?;
+    (tool_kind_for_path(path) == ToolMentionKind::Skill && !is_common_env_var(name))
+        .then_some((name, end))
+}
+
 fn parse_linked_tool_mention<'a>(
     text: &'a str,
     text_bytes: &[u8],

@@ -587,7 +587,9 @@ impl Inner {
                             EXEC_TERMINATE_METHOD,
                             &TerminateParams {
                                 process_id: process_id.clone(),
+                                graceful: false,
                             },
+                            crate::rpc::RpcCallTimeout::None,
                         )
                         .await
                         .map_err(ExecServerError::from);

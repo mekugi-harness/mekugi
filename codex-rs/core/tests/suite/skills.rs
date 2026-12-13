@@ -4,6 +4,7 @@ use anyhow::Result;
 use codex_core::StartIfIdleSubmission;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
+use codex_core::TurnInputSubmission;
 use codex_core::config::Config;
 use codex_exec_server::CreateDirectoryOptions;
 use codex_exec_server::ExecutorFileSystem;
@@ -13,6 +14,7 @@ use codex_extension_api::SkillInvocationContributor;
 use codex_extension_api::SkillInvocationInput;
 use codex_extension_api::SkillInvocationKind;
 use codex_protocol::models::ContentItem;
+use codex_protocol::models::ImageReference;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::AskForApproval;
@@ -301,8 +303,14 @@ async fn history_injection_skips_skill_discovery_after_initial_context() -> Resu
     Ok(())
 }
 
+#[test_case::test_case(false, false; "direct link")]
+#[test_case::test_case(true, false; "managed typed selection")]
+#[test_case::test_case(false, true; "bare mention across an image")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Result<()> {
+async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path(
+    typed: bool,
+    mixed: bool,
+) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_remote!(
         Ok(()),
@@ -358,19 +366,34 @@ async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Res
     )
     .await;
 
+    let mut content = vec![UserInput::Text {
+        text: format!("please use [$linked-demo]({discovery_path_display})"),
+        text_elements: Vec::new(),
+    }];
+    if typed {
+        content.push(UserInput::Skill {
+            name: "linked-demo".to_string(),
+            path: discovery_path.to_path_buf(),
+        });
+    }
+    if mixed {
+        content.extend([
+            UserInput::Image {
+                image: ImageReference::Inline {
+                    image_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==".to_string(),
+                },
+                detail: None,
+            },
+            UserInput::Text {
+                text: "and $linked-demo".to_string(),
+                text_elements: Vec::new(),
+            },
+        ]);
+    }
     let submission = test
         .codex
         .start_turn_if_idle(TurnInputRequest::new(TurnInput::UserInput {
-            content: vec![
-                UserInput::Text {
-                    text: format!("please use [$linked-demo]({discovery_path_display})"),
-                    text_elements: Vec::new(),
-                },
-                UserInput::Skill {
-                    name: "linked-demo".to_string(),
-                    path: discovery_path.to_path_buf(),
-                },
-            ],
+            content,
             client_id: Some("linked-skill-user-message".to_string()),
         }))
         .await?;
@@ -401,6 +424,20 @@ async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Res
     );
 
     let user_texts = request.message_input_texts("user");
+    if typed {
+        // skills-mgr owns typed selections: record identity without repeating its body.
+        assert!(
+            user_texts
+                .iter()
+                .any(|text| text == r#"<skill name="linked-demo"/>"#)
+        );
+        assert!(!user_texts.iter().any(|text| text.contains(skill_body)));
+        return Ok(());
+    }
+    assert_eq!(
+        request.body_json().to_string().matches(skill_body).count(),
+        1
+    );
     let canonical_identity = format!("<path>{canonical_path_display}</path>");
     assert!(
         user_texts.iter().any(|text| {
@@ -411,6 +448,82 @@ async fn user_turn_selects_symlinked_skill_by_advertised_discovery_path() -> Res
         "expected canonical skill instructions selected by discovery path, got {user_texts:?}"
     );
 
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_steer_keeps_the_linked_native_skill_source() -> Result<()> {
+    use core_test_support::streaming_sse::StreamingSseChunk;
+    use core_test_support::streaming_sse::start_streaming_sse_server;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    skip_if_no_network!(Ok(()));
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (server, _completions) = start_streaming_sse_server(vec![
+        vec![
+            StreamingSseChunk {
+                gate: None,
+                body: sse(vec![ev_response_created("initial")]),
+            },
+            StreamingSseChunk {
+                gate: Some(gate),
+                body: sse(vec![ev_completed("initial")]),
+            },
+        ],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: sse(vec![
+                ev_response_created("followup"),
+                ev_completed("followup"),
+            ]),
+        }],
+    ])
+    .await;
+    let body = "unique instructions for the steered skill";
+    let test = test_codex()
+        .with_workspace_setup(move |cwd, fs| async move {
+            write_repo_skill(cwd, fs, "steer-demo", "steered skill", body).await
+        })
+        .build_with_streaming_server(&server)
+        .await?;
+    let submit = |text| {
+        TurnInputRequest::user_input(vec![UserInput::Text {
+            text,
+            text_elements: Vec::new(),
+        }])
+    };
+    test.codex
+        .start_or_steer_turn(submit("begin".to_string()))
+        .await?;
+    timeout(Duration::from_secs(10), server.wait_for_request_count(1)).await?;
+    let path = test.config.cwd.join(".agents/skills/steer-demo/SKILL.md");
+    let prompt = format!("use [$steer-demo]({})", path.display());
+    let submission = test
+        .codex
+        .start_or_steer_turn(submit(prompt.clone()))
+        .await?;
+    assert!(matches!(submission, TurnInputSubmission::Steered { .. }));
+    let _ = release.send(());
+    core_test_support::wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    let requests = server.requests().await;
+    assert_eq!(requests.len(), 2);
+    let followup: serde_json::Value = serde_json::from_slice(&requests[1])?;
+    let input = followup["input"].as_array().expect("steered request input");
+    assert!(
+        input
+            .iter()
+            .any(|item| item["role"] == "user" && item["content"][0]["text"] == prompt)
+    );
+    assert!(
+        input
+            .iter()
+            .any(|item| item["role"] == "assistant" && item["content"].to_string().contains(body))
+    );
+    server.shutdown().await;
     Ok(())
 }
 

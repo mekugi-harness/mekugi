@@ -203,6 +203,10 @@ pub trait ExecProcess: Send + Sync {
     }
 
     fn terminate(&self) -> ExecProcessFuture<'_, ()>;
+
+    fn terminate_gracefully(&self) -> ExecProcessFuture<'_, ()> {
+        self.terminate()
+    }
 }
 
 pub type ExecProcessFuture<'a, T> =

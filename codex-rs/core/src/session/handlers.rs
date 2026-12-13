@@ -454,7 +454,7 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     command_writes.close();
     sess.services
         .unified_exec_manager
-        .terminate_all_processes()
+        .terminate_all_processes(/*graceful*/ false)
         .await;
     if let Err(err) = sess.services.code_mode_service.shutdown().await {
         sess.services.local_agent_runtime.record_shutdown_failure(
