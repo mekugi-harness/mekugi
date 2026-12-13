@@ -513,7 +513,7 @@ fn configured_plugins_from_stack_merges_enabled_effective_layers() {
     let project_mcp_servers = HashMap::from([(
         "example".to_string(),
         PluginMcpServerConfig {
-            enabled: false,
+            enabled: Some(false),
             ..PluginMcpServerConfig::default()
         },
     )]);
@@ -562,6 +562,38 @@ fn configured_plugins_from_stack_merges_enabled_effective_layers() {
         config.plugins.plugins["profile"].mcp_servers,
         project_mcp_servers
     );
+}
+
+#[test]
+fn bundled_mcp_server_enablement_requires_an_explicit_override() {
+    for (bundled, policy, expected) in [
+        (false, "codex_app.enabled = true", true),
+        (true, "codex_app.enabled = false", false),
+        (
+            false,
+            "codex_app.tools.read.approval_mode = 'approve'",
+            false,
+        ),
+        (true, "codex_app = {}", true),
+        (false, "", false),
+        (true, "", true),
+    ] {
+        let policies: HashMap<String, PluginMcpServerConfig> = toml::from_str(policy).unwrap();
+        let mut installed: McpServerConfig = serde_json::from_value(serde_json::json!({
+            "command": "node", "enabled": bundled
+        }))
+        .unwrap();
+        let mut selected = HashMap::from([("codex_app".to_string(), installed.clone())]);
+        if let Some(overlay) = policies.get("codex_app") {
+            apply_plugin_mcp_server_policy(&mut installed, overlay);
+        }
+        apply_configured_plugin_mcp_server_policies(&policies, &mut selected);
+        assert_eq!(installed.enabled, expected, "installed: {policy}");
+        assert_eq!(
+            selected["codex_app"].enabled, expected,
+            "selected: {policy}"
+        );
+    }
 }
 
 #[tokio::test]
