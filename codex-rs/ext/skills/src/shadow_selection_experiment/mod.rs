@@ -22,6 +22,7 @@ use tokio::sync::Semaphore;
 use crate::catalog::SkillCatalog;
 use crate::catalog::SkillCatalogEntry;
 use crate::catalog::SkillSourceKind;
+use crate::catalog::SkillSourceLocation;
 use crate::dynamic_skill_selector::CharacterNgramSkillSelector;
 use crate::dynamic_skill_selector::CharacterRoutingCardSkillSelector;
 use crate::dynamic_skill_selector::CheapSkillSelection;
@@ -68,7 +69,7 @@ impl ShadowSelectionExperiment {
         self: &Arc<Self>,
         input: &TurnInputContext<'_>,
         catalog: SkillCatalog,
-        explicitly_selected: &[SkillCatalogEntry],
+        explicitly_selected: &[(SkillCatalogEntry, SkillSourceLocation)],
         host_snapshot: Option<Arc<HostSkillsSnapshot>>,
         recent_skill_invocations: Arc<RecentSkillInvocations>,
         task_context: Arc<ShadowTaskContext>,
@@ -78,7 +79,7 @@ impl ShadowSelectionExperiment {
         let recent_skill_resources = recent_skill_invocations.snapshot();
         let explicitly_selected_skill_resources = explicitly_selected
             .iter()
-            .map(|entry| normalize_skill_resource(entry.main_prompt.as_str()))
+            .map(|(entry, _)| normalize_skill_resource(entry.main_prompt.as_str()))
             .collect::<HashSet<_>>();
         let mut eligible_ids = HashSet::new();
         let mut eligible_skill_resources = HashSet::new();
@@ -108,16 +109,17 @@ impl ShadowSelectionExperiment {
 
         // Explicit intent is a relevance signal even if the subsequent prompt read fails.
         // It can update future turns now that this turn's prediction inputs are frozen.
-        for entry in explicitly_selected.iter().filter(|entry| {
-            entry.is_model_visible()
+        for (_, source) in explicitly_selected.iter().filter(|(_, source)| {
+            source.enabled
+                && source.prompt_visible
                 && matches!(
-                    &entry.authority.kind,
+                    &source.authority.kind,
                     SkillSourceKind::Host | SkillSourceKind::Cloud
                 )
         }) {
             task_context.record(
                 &input.turn_id,
-                normalize_skill_resource(entry.main_prompt.as_str()),
+                normalize_skill_resource(source.main_prompt.as_str()),
             );
         }
 

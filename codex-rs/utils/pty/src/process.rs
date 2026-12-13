@@ -15,12 +15,15 @@ use portable_pty::MasterPty;
 use portable_pty::PtySize;
 #[cfg(windows)]
 use portable_pty::SlavePty;
+use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use tokio::task::JoinHandle;
+
+use crate::process_group::CANCELLATION_TERMINATION_GRACE_PERIOD;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProcessSignal {
@@ -54,6 +57,11 @@ pub(crate) fn exit_code_from_status(status: ExitStatus) -> i32 {
 
 pub(crate) trait ChildTerminator: Send + Sync {
     fn signal(&mut self, signal: ProcessSignal) -> io::Result<()>;
+
+    /// Return true if the child was asked to exit and needs time to clean up.
+    fn request_exit(&self) -> bool {
+        false
+    }
 
     fn kill(&mut self) -> io::Result<()>;
 }
@@ -104,6 +112,7 @@ type ResizeFn = Box<dyn FnMut(TerminalSize) -> anyhow::Result<()> + Send>;
 pub struct ProcessHandle {
     writer_tx: StdMutex<Option<mpsc::Sender<Vec<u8>>>>,
     killer: StdMutex<Option<Box<dyn ChildTerminator>>>,
+    graceful_termination: Arc<Semaphore>,
     stdout_reader: Option<JoinHandle<()>>,
     stderr_reader: Option<JoinHandle<()>>,
     writer_handle: StdMutex<Option<JoinHandle<()>>>,
@@ -139,6 +148,7 @@ impl ProcessHandle {
         Self {
             writer_tx: StdMutex::new(Some(writer_tx)),
             killer: StdMutex::new(Some(killer)),
+            graceful_termination: Arc::new(Semaphore::new(/*permits*/ 1)),
             stdout_reader,
             stderr_reader,
             writer_handle: StdMutex::new(Some(writer_handle)),
@@ -237,6 +247,49 @@ impl ProcessHandle {
             killer_opt.take();
         }
         result
+    }
+
+    /// Give the whole group time to handle TERM, even if its leader exits first.
+    /// The first stop holds the only permit and closes the semaphore when done.
+    pub async fn terminate_gracefully(&self) {
+        let Ok(_permit) = self.graceful_termination.acquire().await else {
+            return;
+        };
+        let sent = !self.has_exited()
+            && self
+                .killer
+                .lock()
+                .is_ok_and(|killer| killer.as_deref().is_some_and(ChildTerminator::request_exit));
+        if sent {
+            tokio::time::sleep(CANCELLATION_TERMINATION_GRACE_PERIOD).await;
+        }
+        // Preserve the readers until they drain the group's final output.
+        self.request_terminate();
+        self.graceful_termination.close();
+
+        // An unrelated process may hold either inherited pipe indefinitely.
+        // Bound only our reader tasks, never signal a reaped group again.
+        let readers = [&self.stdout_reader, &self.stderr_reader]
+            .into_iter()
+            .flatten()
+            .filter(|reader| !reader.is_finished())
+            .map(JoinHandle::abort_handle)
+            .collect::<Vec<_>>();
+        if !readers.is_empty() {
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                for reader in readers {
+                    reader.abort();
+                }
+            });
+        }
+    }
+
+    /// The leader can exit on TERM. Wait for the final group signal before reporting completion.
+    pub fn wait_for_graceful_termination(&self) -> impl Future<Output = ()> + use<> {
+        // Waiting for exit must not keep the process handle itself alive.
+        let group = Arc::clone(&self.graceful_termination);
+        async move { drop(group.acquire().await) }
     }
 
     /// Attempts to kill the child and abort I/O helper tasks.

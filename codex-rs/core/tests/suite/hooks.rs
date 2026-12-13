@@ -8,7 +8,10 @@ use codex_config::HookStateToml;
 use codex_config::McpServerConfig;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::AgentRuntimeOwnership;
+use codex_core::AgentTurnAdmission;
 use codex_core::ForkSnapshot;
+use codex_core::InheritedSessionId;
+use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
@@ -21,6 +24,7 @@ use codex_history::RolloutItem;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::built_in_model_providers;
 use codex_models_manager::bundled_models_response;
+use codex_protocol::SessionId;
 use codex_protocol::items::parse_hook_prompt_fragment;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ContentItem;
@@ -35,12 +39,14 @@ use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookEventName;
+use codex_protocol::protocol::HookOutputEntryKind;
 use codex_protocol::protocol::HookRunStatus;
 use codex_protocol::protocol::InternalSessionSource;
 use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::request_permissions::PermissionGrantScope;
@@ -234,9 +240,9 @@ from pathlib import Path
 import sys
 
 payload = json.load(sys.stdin)
-transcript = Path(payload["transcript_path"])
-payload["transcript_exists"] = transcript.exists()
-payload["transcript_text"] = transcript.read_text(encoding="utf-8") if transcript.exists() else ""
+transcript = Path(payload["transcript_path"]) if payload["transcript_path"] else None
+payload["transcript_exists"] = transcript is not None and transcript.exists()
+payload["transcript_text"] = transcript.read_text(encoding="utf-8") if payload["transcript_exists"] else ""
 with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
     handle.write(json.dumps(payload) + "\n")
 print(json.dumps({{"continue": False, "decision": "block", "reason": "ignored"}}))
@@ -332,6 +338,16 @@ if payload.get("prompt") == {blocked_prompt_json}:
             "additionalContext": {additional_context_json}
         }}
     }}))
+elif payload.get("prompt") == "allowed with feedback":
+    print(json.dumps({{
+        "continue": True,
+        "reason": "display-only lighthouse reason",
+        "systemMessage": "lighthouse warning",
+        "hookSpecificOutput": {{
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": {additional_context_json}
+        }}
+    }}))
 "#,
     );
     let hooks = serde_json::json!({
@@ -351,7 +367,7 @@ if payload.get("prompt") == {blocked_prompt_json}:
     Ok(())
 }
 
-fn write_async_user_prompt_submit_hook(home: &Path, gated: bool) -> Result<()> {
+fn write_async_user_prompt_submit_hook(home: &Path, gated: bool, allow: bool) -> Result<()> {
     let script_path = home.join("async_user_prompt_submit_hook.py");
     let started_path = home.join("async_user_prompt_submit_started");
     let finished_path = home.join("async_user_prompt_submit_finished");
@@ -366,10 +382,13 @@ prompt = json.load(sys.stdin).get("prompt")
 Path(r"{started_path}").write_text(prompt, encoding="utf-8")
 while {gated} and not Path(r"{release_path}").exists():
     time.sleep(0.01)
-print(json.dumps({{
+reply = {{"continue": True, "reason": "async display-only approval"}} if {allow} else {{
     "continue": False,
     "decision": "block",
     "reason": "an async hook cannot block its launching operation",
+}}
+print(json.dumps({{
+    **reply,
     "systemMessage": f"async warning for {{prompt}}",
     "hookSpecificOutput": {{
         "hookEventName": "UserPromptSubmit",
@@ -382,6 +401,7 @@ Path(r"{finished_path}").write_text(prompt, encoding="utf-8")
         finished_path = finished_path.display(),
         release_path = release_path.display(),
         gated = if gated { "True" } else { "False" },
+        allow = if allow { "True" } else { "False" },
     );
     let hooks = serde_json::json!({
         "hooks": {
@@ -1560,14 +1580,33 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
     let test = builder.build(&server).await?;
 
     test.submit_turn("persist this before shutdown").await?;
-    test.codex.shutdown_and_wait().await?;
+    let root_id = test.session_configured.session_id;
+    let log = test.codex_home_path().join("session_end_hook_log.jsonl");
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::Custom("host".into()));
+    options.thread_source = Some(ThreadSource::Subagent);
+    options
+        .thread_extension_init
+        .insert(AgentRuntimeOwnership::Host);
+    options
+        .thread_extension_init
+        .insert(Arc::new(super::agent_control::HostRuntime) as Arc<dyn AgentTurnAdmission>);
+    options
+        .thread_extension_init
+        .insert(RestrictRootCapabilities);
+    options
+        .thread_extension_init
+        .insert(InheritedSessionId(root_id));
+    let child = test.thread_manager.start_thread(options).await?;
+    assert_eq!(child.session_configured.session_id, root_id);
+    assert_ne!(SessionId::from(child.thread_id), root_id);
+    child.thread.shutdown_and_wait().await?;
+    assert!(!log.exists(), "hosted child ended the live root session");
 
-    let inputs = read_hook_inputs_from_log(
-        test.codex_home_path()
-            .join("session_end_hook_log.jsonl")
-            .as_path(),
-    )?;
+    test.codex.shutdown_and_wait().await?;
+    let inputs = read_hook_inputs_from_log(&log)?;
     assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["session_id"], root_id.to_string());
     assert_eq!(inputs[0]["hook_event_name"], "SessionEnd");
     assert_eq!(inputs[0]["reason"], "other");
     assert_eq!(inputs[0]["transcript_exists"], true);
@@ -1576,6 +1615,40 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
         .expect("session end transcript text");
     assert!(transcript.contains("persist this before shutdown"));
     assert!(transcript.contains("persisted answer"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_end_runs_for_an_independently_owned_attached_fork() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            write_session_end_hook(home).expect("write session end hook fixture");
+        })
+        .with_config(trust_discovered_hooks)
+        .build(&server)
+        .await?;
+    test.codex.ensure_rollout_materialized().await;
+    test.codex.flush_rollout().await?;
+    let mut options = test.start_thread_options().await;
+    options.attached_thread = true;
+    let fork = test
+        .thread_manager
+        .fork_legacy_thread(
+            ForkSnapshot::Interrupted,
+            options,
+            test.codex.rollout_path().expect("parent rollout path"),
+        )
+        .await?;
+    let fork_id = fork.session_configured.session_id;
+    assert_eq!(fork_id, SessionId::from(fork.thread_id));
+    assert_ne!(fork_id, test.session_configured.session_id);
+    fork.thread.shutdown_and_wait().await?;
+    let inputs =
+        read_hook_inputs_from_log(&test.codex_home_path().join("session_end_hook_log.jsonl"))?;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["session_id"], fork_id.to_string());
     Ok(())
 }
 
@@ -1590,6 +1663,18 @@ async fn session_end_skips_subagents() -> Result<()> {
         })
         .with_config(trust_discovered_hooks);
     let test = builder.build(&server).await?;
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::Internal(
+        InternalSessionSource::MemoryConsolidation,
+    ));
+    options.thread_source = Some(ThreadSource::MemoryConsolidation);
+    options.config.ephemeral = true;
+    let worker = test.thread_manager.start_thread(options).await?;
+    assert_ne!(
+        worker.session_configured.session_id,
+        SessionId::from(worker.thread_id)
+    );
+    worker.thread.shutdown_and_wait().await?;
     for source in [
         SubAgentSource::Review,
         SubAgentSource::ThreadSpawn {
@@ -1819,8 +1904,10 @@ async fn explicit_history_runs_resume_session_start_hook() -> Result<()> {
     Ok(())
 }
 
+#[test_case::test_case(/*allow*/ false; "ignored denial")]
+#[test_case::test_case(/*allow*/ true; "allowed feedback")]
 #[tokio::test]
-async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
+async fn async_hook_context_is_injected_into_the_active_turn(allow: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -1851,8 +1938,8 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
     .await;
 
     let test = test_codex()
-        .with_pre_build_hook(|home| {
-            write_async_user_prompt_submit_hook(home, /*gated*/ false)
+        .with_pre_build_hook(move |home| {
+            write_async_user_prompt_submit_hook(home, /*gated*/ false, allow)
                 .expect("write immediate async user prompt submit hook");
         })
         .with_config(trust_discovered_hooks)
@@ -1884,16 +1971,30 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
     fs_wait::wait_for_path_exists(finished_path, Duration::from_secs(5))
         .await
         .context("timed out waiting for the async hook to finish")?;
+    let mut completions = Vec::new();
+    let mut observe_prompt = |event: &EventMsg| match event {
+        EventMsg::HookStarted(event) if event.run.event_name == HookEventName::UserPromptSubmit => {
+            panic!("async prompt hooks must not emit a start notification")
+        }
+        EventMsg::HookCompleted(event)
+            if event.run.event_name == HookEventName::UserPromptSubmit =>
+        {
+            completions.push(event.run.clone());
+        }
+        _ => {}
+    };
+    let mut is_warning = |event: &EventMsg| {
+        observe_prompt(event);
+        matches!(
+            event,
+            EventMsg::Warning(warning)
+                if warning.message == "async warning for observe async context immediately"
+        )
+    };
     assert!(
         timeout(
             Duration::from_millis(150),
-            wait_for_event(&test.codex, |event| {
-                matches!(
-                    event,
-                    EventMsg::Warning(warning)
-                        if warning.message == "async warning for observe async context immediately"
-                )
-            }),
+            wait_for_event(&test.codex, &mut is_warning),
         )
         .await
         .is_err(),
@@ -1902,23 +2003,36 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
     fs::write(release_path, "ready").context("release gated shell command")?;
     timeout(
         Duration::from_secs(5),
-        wait_for_event(&test.codex, |event| {
-            matches!(
-                event,
-                EventMsg::Warning(warning)
-                    if warning.message == "async warning for observe async context immediately"
-            )
-        }),
+        wait_for_event(&test.codex, is_warning),
     )
     .await
     .context("timed out waiting for the async hook warning after sampling")?;
     wait_for_event(&test.codex, |event| {
+        observe_prompt(event);
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    assert_eq!(completions.len(), usize::from(allow));
+    if allow {
+        assert_eq!(completions[0].status, HookRunStatus::Completed);
+        assert_eq!(
+            completions[0]
+                .entries
+                .iter()
+                .filter(|entry| entry.kind == HookOutputEntryKind::Feedback)
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>(),
+            ["async display-only approval"]
+        );
+    }
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let body = request.body_json().to_string();
+        assert!(!body.contains("async display-only approval"));
+        assert!(!body.contains("an async hook cannot block its launching operation"));
+    }
     let first_request = requests[0].body_json();
     let turn_id = first_request["client_metadata"]["turn_id"]
         .as_str()
@@ -1962,7 +2076,7 @@ async fn async_hook_finishing_while_idle_waits_for_the_next_turn(
 
     let test = test_codex()
         .with_pre_build_hook(|home| {
-            write_async_user_prompt_submit_hook(home, /*gated*/ true)
+            write_async_user_prompt_submit_hook(home, /*gated*/ true, /*allow*/ false)
                 .expect("write gated async user prompt submit hook");
         })
         .with_config(trust_discovered_hooks)
@@ -2785,6 +2899,95 @@ async fn multiple_blocking_stop_hooks_persist_multiple_hook_prompt_fragments() -
     Ok(())
 }
 
+#[tokio::test]
+async fn allowed_user_prompt_submit_feedback_stays_out_of_model_history() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![ev_completed("resp-1")]),
+            sse(vec![ev_completed("resp-2")]),
+        ],
+    )
+    .await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            write_user_prompt_submit_hook(home, "blocked prompt", "lighthouse context")
+                .expect("write user prompt submit hook");
+        })
+        .with_config(trust_discovered_hooks)
+        .build(&server)
+        .await?;
+
+    test.codex
+        .start_turn_if_idle(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "allowed with feedback".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let run = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::HookCompleted(event)
+            if event.run.event_name == HookEventName::UserPromptSubmit =>
+        {
+            Some(event.run.clone())
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(run.status, HookRunStatus::Completed);
+    assert_eq!(
+        run.entries
+            .iter()
+            .map(|entry| (&entry.kind, entry.text.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            (&HookOutputEntryKind::Warning, "lighthouse warning"),
+            (&HookOutputEntryKind::Context, "lighthouse context"),
+            (
+                &HookOutputEntryKind::Feedback,
+                "display-only lighthouse reason"
+            ),
+        ]
+    );
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+    test.submit_turn("follow-up").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert!(
+            request
+                .message_input_texts("developer")
+                .contains(&"lighthouse context".to_string())
+        );
+        assert!(
+            !request
+                .body_json()
+                .to_string()
+                .contains("display-only lighthouse reason")
+        );
+    }
+    Ok(())
+}
+
+// MEKUGI-924 removed prompt telemetry. Neither accepted nor blocked input
+// should be exported; the rollout and model requests below verify acceptance.
+fn no_prompt_telemetry(lines: &[&str]) -> std::result::Result<(), String> {
+    if lines
+        .iter()
+        .any(|line| line.contains("codex.user_prompt") && line.contains(" prompt="))
+    {
+        Err("unexpected user prompt in telemetry".to_string())
+    } else {
+        Ok(())
+    }
+}
+
 /// A blocked prompt keeps hook context but never reaches prompt telemetry, the rollout, or the model.
 #[tokio::test]
 #[traced_test]
@@ -2824,24 +3027,13 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
     .await;
     test.submit_turn("second prompt").await?;
 
-    logs_assert(|lines| {
-        let prompts: Vec<_> = lines
-            .iter()
-            .filter(|line| line.contains("codex.user_prompt") && line.contains(" prompt="))
-            .collect();
-        if prompts.len() == 1 && prompts[0].contains("prompt=second prompt") {
-            Ok(())
-        } else {
-            Err(format!(
-                "expected only the accepted prompt in telemetry: {prompts:?}"
-            ))
-        }
-    });
+    logs_assert(no_prompt_telemetry);
     let rollout = fs::read_to_string(test.codex.rollout_path().expect("rollout path"))?;
     assert!(!rollout.contains("blocked first prompt"));
     assert!(rollout.contains("second prompt"));
 
     let request = response.single_request();
+    assert!(!request.body_json().to_string().contains("blocked by hook"));
     assert!(
         request
             .message_input_texts("developer")
@@ -2890,7 +3082,7 @@ async fn blocked_user_prompt_submit_persists_additional_context_for_next_turn() 
     Ok(())
 }
 
-/// Queued input is logged exactly once after acceptance; a later blocked prompt cannot leak or strand it.
+/// A later blocked prompt cannot leak or strand an earlier accepted queued prompt.
 #[tokio::test]
 #[traced_test]
 async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Result<()> {
@@ -2996,22 +3188,7 @@ async fn blocked_queued_prompt_does_not_strand_earlier_accepted_prompt() -> Resu
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
 
-    logs_assert(|lines| {
-        let prompts: Vec<_> = lines
-            .iter()
-            .filter(|line| line.contains("codex.user_prompt") && line.contains(" prompt="))
-            .collect();
-        if prompts.len() == 2
-            && prompts[0].contains("prompt=initial prompt")
-            && prompts[1].contains("prompt=accepted queued prompt")
-        {
-            Ok(())
-        } else {
-            Err(format!(
-                "expected only accepted prompts in telemetry: {prompts:?}"
-            ))
-        }
-    });
+    logs_assert(no_prompt_telemetry);
     let rollout = fs::read_to_string(test.codex.rollout_path().expect("rollout path"))?;
     assert!(!rollout.contains("blocked queued prompt"));
     assert!(!rollout.contains("blocked-context-value"));

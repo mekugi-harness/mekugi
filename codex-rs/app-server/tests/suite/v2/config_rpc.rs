@@ -81,7 +81,12 @@ async fn composer_presets_write_only_current_slots_in_the_active_user_config() -
     let codex_home = TempDir::new()?;
     let workspace = TempDir::new()?;
     let mock = create_mock_responses_server_repeating_assistant("Done").await;
+    std::fs::write(
+        codex_home.path().join("requirements.toml"),
+        "[features]\nin_app_updates = true\n",
+    )?;
     MockResponsesConfig::new(&mock.uri())
+        .disable_feature(codex_features::Feature::InAppUpdates)
         .with_extra_config(
             "[tui.presets.2]\ninput = 'existing user override'\n[tui.presets.4]\ninput = 'untouched'\n",
         )
@@ -123,6 +128,21 @@ async fn composer_presets_write_only_current_slots_in_the_active_user_config() -
     assert_eq!(response, json!({ "preset": saved }));
     let user_config = codex_home.path().join("config.toml");
     let written = std::fs::read(&user_config)?;
+    let persisted: toml::Value = toml::from_str(std::str::from_utf8(&written)?)?;
+    assert_eq!(
+        persisted["features"]["in_app_updates"].as_bool(),
+        Some(false)
+    );
+    let request = server.send_config_requirements_read_request().await?;
+    let policy: ConfigRequirementsReadResponse =
+        timeout(DEFAULT_READ_TIMEOUT, server.read_response(request)).await??;
+    assert_eq!(
+        policy
+            .requirements
+            .and_then(|requirements| requirements.feature_requirements)
+            .and_then(|features| features.get("in_app_updates").copied()),
+        Some(true),
+    );
 
     for invalid in [
         create,

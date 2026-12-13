@@ -22,6 +22,7 @@ use codex_hooks::StopOutcome;
 use codex_hooks::SubagentHookContext;
 use codex_hooks::UserPromptSubmitOutcome;
 use codex_hooks::UserPromptSubmitRequest;
+use codex_protocol::SessionId;
 use codex_protocol::items::FunctionCallOutputItem;
 use codex_protocol::items::TurnItem;
 use codex_protocol::models::ContentItem;
@@ -31,6 +32,7 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookCompletedEvent;
+use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookExecutionMode;
 use codex_protocol::protocol::HookHandlerType;
 use codex_protocol::protocol::HookOutputEntryKind;
@@ -426,6 +428,11 @@ pub(crate) async fn run_turn_stop_hooks(
 
 #[instrument(level = "trace", skip_all)]
 pub(crate) async fn run_session_end_hooks(sess: &Arc<Session>) {
+    // A hosted child can share the root's session ID without a SubAgent session source.
+    if sess.session_id() != SessionId::from(sess.thread_id()) {
+        return;
+    }
+
     // Building a turn can read plugins and skills from a remote executor. Check
     // the captured hook declarations before spending any of the shutdown deadline.
     let environments = sess.services.turn_environments.snapshot_now();
@@ -929,7 +936,18 @@ pub(crate) async fn emit_hook_completed_events(
     }
 
     for completed in completed_events {
-        if should_emit_hook_notification(&completed.run) {
+        // Background hooks normally have no visible lifecycle. Only expose the
+        // completed prompt approval that carries display-only feedback.
+        let run = &completed.run;
+        let async_approval = !run.builtin
+            && run.execution_mode == HookExecutionMode::Async
+            && run.event_name == HookEventName::UserPromptSubmit
+            && run.status == HookRunStatus::Completed
+            && run
+                .entries
+                .iter()
+                .any(|entry| entry.kind == HookOutputEntryKind::Feedback);
+        if should_emit_hook_notification(run) || async_approval {
             sess.send_event(turn_context, EventMsg::HookCompleted(completed))
                 .await;
         }
