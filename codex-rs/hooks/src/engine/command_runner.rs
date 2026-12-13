@@ -47,6 +47,7 @@ use super::dispatcher::scope_for_event;
 use crate::output_spill::HookOutputSpiller;
 use codex_protocol::ThreadId;
 use codex_protocol::protocol::HookCompletedEvent;
+use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookHandlerType;
 use codex_protocol::protocol::HookOutputEntry;
 use codex_protocol::protocol::HookOutputEntryKind;
@@ -163,6 +164,11 @@ impl CommandHookRuntime {
                     }
                     HookOutputEntryKind::Warning => warnings.push(entry),
                     HookOutputEntryKind::Error => entries.push(entry),
+                    HookOutputEntryKind::Feedback
+                        if hook_result.run.event_name == HookEventName::UserPromptSubmit =>
+                    {
+                        entries.push(entry)
+                    }
                     HookOutputEntryKind::Stop | HookOutputEntryKind::Feedback => {}
                 }
             }

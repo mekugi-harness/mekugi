@@ -545,6 +545,42 @@ async fn schedule(runtime: &CommandHookRuntime, handler: ConfiguredHandler, cwd:
 }
 
 #[tokio::test]
+async fn async_user_prompt_submit_only_displays_explicit_approval_feedback() {
+    let temp = TempDir::new().expect("async test directory");
+    let (runtime, results) = runtime();
+    for (stdout, expected) in [
+        (r#"{"continue":true,"reason":"approval"}"#, Some("approval")),
+        (r#"{"reason":"implicit"}"#, None),
+        (
+            r#"{"continue":true,"decision":"block","reason":"denied"}"#,
+            None,
+        ),
+        (r#"{"continue":true,"decision":"block","reason":" "}"#, None),
+        (r#"{"continue":false,"stopReason":"stop"}"#, None),
+    ] {
+        let handler = write_handler(
+            &temp,
+            &format!("import sys\nsys.stdin.read()\nprint('{stdout}')"),
+        );
+        schedule(&runtime, handler, temp.path()).await;
+        let result = timeout(ASYNC_HOOK_TEST_TIMEOUT, results.recv())
+            .await
+            .expect("async prompt hook completed")
+            .expect("result receiver should remain open");
+        assert_eq!(result.run.status, HookRunStatus::Completed);
+        let entries: Vec<_> = expected
+            .into_iter()
+            .map(|text| HookOutputEntry {
+                kind: HookOutputEntryKind::Feedback,
+                text: text.to_string(),
+            })
+            .collect();
+        assert_eq!(result.run.entries, entries, "{stdout}");
+    }
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
 async fn async_hook_marks_invalid_structured_output_as_failed() {
     let temp = TempDir::new().expect("async test directory");
     let (runtime, results) = runtime();

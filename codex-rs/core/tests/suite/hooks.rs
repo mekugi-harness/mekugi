@@ -362,7 +362,7 @@ elif payload.get("prompt") == "allowed with feedback":
     Ok(())
 }
 
-fn write_async_user_prompt_submit_hook(home: &Path, gated: bool) -> Result<()> {
+fn write_async_user_prompt_submit_hook(home: &Path, gated: bool, allow: bool) -> Result<()> {
     let script_path = home.join("async_user_prompt_submit_hook.py");
     let started_path = home.join("async_user_prompt_submit_started");
     let finished_path = home.join("async_user_prompt_submit_finished");
@@ -377,10 +377,13 @@ prompt = json.load(sys.stdin).get("prompt")
 Path(r"{started_path}").write_text(prompt, encoding="utf-8")
 while {gated} and not Path(r"{release_path}").exists():
     time.sleep(0.01)
-print(json.dumps({{
+reply = {{"continue": True, "reason": "async display-only approval"}} if {allow} else {{
     "continue": False,
     "decision": "block",
     "reason": "an async hook cannot block its launching operation",
+}}
+print(json.dumps({{
+    **reply,
     "systemMessage": f"async warning for {{prompt}}",
     "hookSpecificOutput": {{
         "hookEventName": "UserPromptSubmit",
@@ -393,6 +396,7 @@ Path(r"{finished_path}").write_text(prompt, encoding="utf-8")
         finished_path = finished_path.display(),
         release_path = release_path.display(),
         gated = if gated { "True" } else { "False" },
+        allow = if allow { "True" } else { "False" },
     );
     let hooks = serde_json::json!({
         "hooks": {
@@ -1830,8 +1834,10 @@ async fn explicit_history_runs_resume_session_start_hook() -> Result<()> {
     Ok(())
 }
 
+#[test_case::test_case(/*allow*/ false; "ignored denial")]
+#[test_case::test_case(/*allow*/ true; "allowed feedback")]
 #[tokio::test]
-async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
+async fn async_hook_context_is_injected_into_the_active_turn(allow: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -1862,8 +1868,8 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
     .await;
 
     let test = test_codex()
-        .with_pre_build_hook(|home| {
-            write_async_user_prompt_submit_hook(home, /*gated*/ false)
+        .with_pre_build_hook(move |home| {
+            write_async_user_prompt_submit_hook(home, /*gated*/ false, allow)
                 .expect("write immediate async user prompt submit hook");
         })
         .with_config(trust_discovered_hooks)
@@ -1923,6 +1929,27 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
     )
     .await
     .context("timed out waiting for the async hook warning after sampling")?;
+    let run = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::HookCompleted(event)
+            if event.run.event_name == HookEventName::UserPromptSubmit =>
+        {
+            Some(event.run.clone())
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(run.status, HookRunStatus::Completed);
+    assert_eq!(
+        run.entries
+            .iter()
+            .filter(|entry| entry.kind == HookOutputEntryKind::Feedback)
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>(),
+        allow
+            .then_some("async display-only approval")
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
@@ -1930,6 +1957,11 @@ async fn async_hook_context_is_injected_into_the_active_turn() -> Result<()> {
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let body = request.body_json().to_string();
+        assert!(!body.contains("async display-only approval"));
+        assert!(!body.contains("an async hook cannot block its launching operation"));
+    }
     let first_request = requests[0].body_json();
     let turn_id = first_request["client_metadata"]["turn_id"]
         .as_str()
@@ -1973,7 +2005,7 @@ async fn async_hook_finishing_while_idle_waits_for_the_next_turn(
 
     let test = test_codex()
         .with_pre_build_hook(|home| {
-            write_async_user_prompt_submit_hook(home, /*gated*/ true)
+            write_async_user_prompt_submit_hook(home, /*gated*/ true, /*allow*/ false)
                 .expect("write gated async user prompt submit hook");
         })
         .with_config(trust_discovered_hooks)

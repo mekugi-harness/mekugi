@@ -167,8 +167,8 @@ fn parse_completed(
                             text: system_message,
                         });
                     }
-                    if (!handler.can_apply_control_effects()
-                        || parsed.invalid_block_reason.is_none())
+                    let can_control = handler.can_apply_control_effects();
+                    if (!can_control || parsed.invalid_block_reason.is_none())
                         && let Some(additional_context) = parsed.additional_context
                     {
                         common::append_additional_context(
@@ -180,34 +180,36 @@ fn parse_completed(
                         );
                     }
                     let _ = parsed.universal.suppress_output;
-                    if handler.can_apply_control_effects() {
-                        if !parsed.universal.continue_processing {
-                            status = HookRunStatus::Stopped;
-                            should_stop = true;
-                            stop_reason = parsed.universal.stop_reason.clone();
-                            if let Some(stop_reason_text) = parsed.universal.stop_reason {
-                                entries.push(HookOutputEntry {
-                                    kind: HookOutputEntryKind::Stop,
-                                    text: stop_reason_text,
-                                });
-                            }
-                        } else if let Some(invalid_block_reason) = parsed.invalid_block_reason {
-                            status = HookRunStatus::Failed;
+                    if can_control && !parsed.universal.continue_processing {
+                        status = HookRunStatus::Stopped;
+                        should_stop = true;
+                        stop_reason = parsed.universal.stop_reason.clone();
+                        if let Some(stop_reason_text) = parsed.universal.stop_reason {
                             entries.push(HookOutputEntry {
-                                kind: HookOutputEntryKind::Error,
-                                text: invalid_block_reason,
-                            });
-                        } else if let Some(reason) = parsed.reason {
-                            if parsed.should_block {
-                                status = HookRunStatus::Blocked;
-                                should_stop = true;
-                                stop_reason = Some(reason.clone());
-                            }
-                            entries.push(HookOutputEntry {
-                                kind: HookOutputEntryKind::Feedback,
-                                text: reason,
+                                kind: HookOutputEntryKind::Stop,
+                                text: stop_reason_text,
                             });
                         }
+                    } else if can_control
+                        && let Some(invalid_block_reason) = parsed.invalid_block_reason
+                    {
+                        status = HookRunStatus::Failed;
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Error,
+                            text: invalid_block_reason,
+                        });
+                    } else if (can_control || !parsed.should_block)
+                        && let Some(reason) = parsed.reason
+                    {
+                        if parsed.should_block {
+                            status = HookRunStatus::Blocked;
+                            should_stop = true;
+                            stop_reason = Some(reason.clone());
+                        }
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Feedback,
+                            text: reason,
+                        });
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {
                     status = HookRunStatus::Failed;
