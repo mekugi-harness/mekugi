@@ -178,6 +178,8 @@ impl ProcessStore {
 }
 
 pub(crate) struct UnifiedExecProcessManager {
+    // Cleanup of background terminals is not a permanent session shutdown.
+    pub(crate) command_writes: tokio_util::task::TaskTracker,
     process_store: Mutex<ProcessStore>,
     foreground_wait: tokio::time::Duration,
     pub(crate) shell_roots: shell_evidence::ShellEvidenceRoots,
@@ -191,6 +193,7 @@ impl UnifiedExecProcessManager {
         shell_roots: shell_evidence::ShellEvidenceRoots,
     ) -> Self {
         Self {
+            command_writes: tokio_util::task::TaskTracker::new(),
             process_store: Mutex::new(ProcessStore::default()),
             shell_roots,
             publications: tokio_util::task::TaskTracker::new(),

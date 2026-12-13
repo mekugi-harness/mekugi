@@ -108,6 +108,13 @@ impl ExecProcess for RemoteExecProcess {
         Box::pin(RemoteExecProcess::signal(self, signal))
     }
 
+    fn abandon_start(&self) -> ExecProcessFuture<'_, ()> {
+        Box::pin(async {
+            self.session.abandon_start().await;
+            Ok(())
+        })
+    }
+
     fn terminate(&self) -> ExecProcessFuture<'_, ()> {
         Box::pin(RemoteExecProcess::terminate(self))
     }

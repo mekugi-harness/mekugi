@@ -27,6 +27,7 @@ struct MockExecProcess {
     read_responses: Mutex<VecDeque<ReadResponse>>,
     terminate_error: Option<String>,
     wake_tx: watch::Sender<u64>,
+    cleanup: Option<tokio::sync::mpsc::UnboundedSender<&'static str>>,
 }
 
 impl MockExecProcess {
@@ -48,6 +49,9 @@ impl MockExecProcess {
     }
 
     async fn terminate(&self) -> Result<(), ExecServerError> {
+        if let Some(cleanup) = &self.cleanup {
+            let _ = cleanup.send("terminate");
+        }
         if let Some(message) = &self.terminate_error {
             return Err(ExecServerError::Protocol(message.clone()));
         }
@@ -88,6 +92,15 @@ impl ExecProcess for MockExecProcess {
     fn terminate(&self) -> ExecProcessFuture<'_, ()> {
         Box::pin(MockExecProcess::terminate(self))
     }
+
+    fn abandon_start(&self) -> ExecProcessFuture<'_, ()> {
+        Box::pin(async {
+            if let Some(cleanup) = &self.cleanup {
+                let _ = cleanup.send("abandon");
+            }
+            Ok(())
+        })
+    }
 }
 
 pub(super) async fn remote_process(
@@ -107,6 +120,14 @@ fn mock_started_process(
     write_status: WriteStatus,
     terminate_error: Option<String>,
 ) -> StartedExecProcess {
+    tracked_start(write_status, terminate_error, None)
+}
+
+fn tracked_start(
+    write_status: WriteStatus,
+    terminate_error: Option<String>,
+    cleanup: Option<tokio::sync::mpsc::UnboundedSender<&'static str>>,
+) -> StartedExecProcess {
     let (wake_tx, _wake_rx) = watch::channel(0);
     StartedExecProcess {
         process: Arc::new(MockExecProcess {
@@ -117,6 +138,7 @@ fn mock_started_process(
             read_responses: Mutex::new(VecDeque::new()),
             terminate_error,
             wake_tx,
+            cleanup,
         }),
         sandbox_type: None,
     }
@@ -196,6 +218,7 @@ async fn remote_lifecycle_updates_preserve_recovered_exit_state(write_status: Wr
                 }])),
                 terminate_error: None,
                 wake_tx,
+                cleanup: None,
             }),
             sandbox_type: None,
         },
@@ -339,4 +362,30 @@ async fn open_output_preserves_denial_context_timeout() {
         .await
         .expect("running process is not a sandbox denial");
     assert_eq!(start.elapsed(), std::time::Duration::from_millis(20));
+}
+
+#[test_case::test_case(false, "abandon"; "cancel_during_grace")]
+#[test_case::test_case(true, "terminate"; "managed_after_grace")]
+#[tokio::test(start_paused = true)]
+async fn remote_startup_cleanup_runs_once(managed: bool, expected: &str) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut launch = Box::pin(UnifiedExecProcess::from_exec_server_started(
+        tracked_start(WriteStatus::Accepted, None, Some(tx)),
+        OutputDrainPolicy::WaitForOutputClosure,
+        Default::default(),
+    ));
+    assert!(futures::poll!(launch.as_mut()).is_pending());
+    if managed {
+        let mut process = launch.await.expect("remote process should start");
+        process.mark_managed();
+        drop(process);
+    } else {
+        drop(launch);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        assert_eq!(rx.recv().await, Some(expected));
+        assert_eq!(rx.recv().await, None);
+    })
+    .await
+    .expect("cleanup must finish and release the process");
 }

@@ -107,6 +107,8 @@ pub(crate) struct UnifiedExecProcess {
     pub(super) cancel_foreground: CancellationToken,
     pub(super) elapsed: std::sync::OnceLock<Duration>,
     process_handle: ProcessHandle,
+    // Only the startup future owns the process until the tracked command task takes it.
+    starting: bool,
     output_tx: broadcast::Sender<Vec<u8>>,
     output_rx: Option<broadcast::Receiver<Vec<u8>>>,
     output: OutputHandles,
@@ -175,6 +177,7 @@ impl UnifiedExecProcess {
             cancel_foreground: CancellationToken::new(),
             elapsed: std::sync::OnceLock::new(),
             process_handle,
+            starting: true,
             output_tx,
             output_rx: Some(output_rx),
             output,
@@ -192,6 +195,10 @@ impl UnifiedExecProcess {
             _shell_snapshot: None,
             skill_read_receipt: StdMutex::new(None),
         }
+    }
+
+    pub(super) fn mark_managed(&mut self) {
+        self.starting = false;
     }
 
     fn startup_grace(&self) -> Duration {
@@ -880,6 +887,19 @@ impl UnifiedExecProcess {
 
 impl Drop for UnifiedExecProcess {
     fn drop(&mut self) {
+        if self.starting
+            && !self.has_exited()
+            && let ProcessHandle::ExecServer(handle) = &self.process_handle
+        {
+            if let Some(task) = &self.output_task {
+                task.abort();
+            }
+            let handle = Arc::clone(handle);
+            tokio::spawn(async move {
+                let _ = handle.abandon_start().await;
+            });
+            return;
+        }
         self.terminate();
     }
 }
