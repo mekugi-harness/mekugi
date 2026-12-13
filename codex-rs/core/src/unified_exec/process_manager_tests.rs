@@ -553,3 +553,64 @@ async fn cancelled_stdin_wait_preserves_remote_output() {
         b"final output"
     );
 }
+
+#[test_case::test_case(false, false; "dropped_during_details")]
+#[test_case::test_case(true, true; "cancelled_before_acceptance")]
+#[test_case::test_case(true, false; "accepted")]
+#[tokio::test]
+async fn foreground_handoff_requires_a_live_caller(received: bool, cancelled: bool) {
+    let process = Arc::new(
+        crate::unified_exec::process_tests::remote_process(
+            codex_exec_server::WriteStatus::Accepted,
+            None,
+        )
+        .await,
+    );
+    let token = CancellationToken::new();
+    let output = process.output_handles();
+    let lock = output.output_buffer.lock().await;
+    let active = Arc::new(AtomicBool::new(true));
+    let guard = InitialExecCommandGuard {
+        active: Some(Arc::clone(&active)),
+        foreground: Some(Arc::clone(&process)),
+        collection_finished: output.collection_finished.clone(),
+    };
+    let building = Arc::clone(&process);
+    let (ready, waiting) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        ready.send(()).expect("caller");
+        building
+            .result_details(&mut CapturedStream::default(), None)
+            .await;
+        guard
+    });
+    waiting.await.expect("building output");
+    if received {
+        drop(lock);
+        let guard = task.await.expect("foreground result");
+        assert!(!process.background.load(Ordering::Acquire));
+        if cancelled {
+            token.cancel();
+            assert!(matches!(
+                guard.accept(&token),
+                Err(UnifiedExecError::Cancelled)
+            ));
+        } else {
+            guard.accept(&token).expect("accept handoff");
+            token.cancel();
+        }
+    } else {
+        drop(task);
+        drop(lock);
+    }
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        output.collection_finished.cancelled(),
+    )
+    .await
+    .expect("foreground guard released");
+    let accepted = received && !cancelled;
+    assert!(!active.load(Ordering::Acquire));
+    assert_eq!(process.background.load(Ordering::Acquire), accepted);
+    assert_eq!(process.cancel_foreground.is_cancelled(), !accepted);
+}

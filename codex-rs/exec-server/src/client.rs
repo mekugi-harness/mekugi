@@ -1141,6 +1141,11 @@ impl ExecServerClient {
             let (result_received_tx, result_received_rx) = tokio::sync::oneshot::channel();
             let process_start_task = async move {
                 let _active_start = active_start;
+                // The caller can vanish between scheduling this task and sending the RPC.
+                // After dispatch, keep the existing response-and-cleanup handshake.
+                if result_tx.is_closed() {
+                    return;
+                }
                 match client
                     .call_rpc::<_, ExecResponse>(&rpc_client, EXEC_METHOD, &params)
                     .await
@@ -1705,6 +1710,11 @@ impl Session {
 
     pub(crate) async fn signal(&self, signal: ProcessSignal) -> Result<(), ExecServerError> {
         self.client.signal(&self.process_id, signal).await
+    }
+
+    pub(crate) async fn abandon_start(&self) {
+        self.state.recoverable.store(false, Ordering::Release);
+        cleanup_process_start(&self.client, &self.process_id, &self.state).await;
     }
 
     pub(crate) async fn terminate(&self) -> Result<(), ExecServerError> {

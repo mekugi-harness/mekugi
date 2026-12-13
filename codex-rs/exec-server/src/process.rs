@@ -197,6 +197,11 @@ pub trait ExecProcess: Send + Sync {
 
     fn signal(&self, signal: ProcessSignal) -> ExecProcessFuture<'_, ()>;
 
+    /// Release a process that never left startup. Remote sessions must also stop recovery.
+    fn abandon_start(&self) -> ExecProcessFuture<'_, ()> {
+        self.terminate()
+    }
+
     fn terminate(&self) -> ExecProcessFuture<'_, ()>;
 }
 

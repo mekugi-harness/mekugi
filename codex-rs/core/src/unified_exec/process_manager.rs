@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use tokio::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 use uuid::Uuid;
 
 use super::oneshot::Completion;
@@ -243,10 +244,23 @@ struct PreparedProcessHandles {
     tty: bool,
 }
 
-struct InitialExecCommandGuard {
+pub(super) struct InitialExecCommandGuard {
     active: Option<Arc<AtomicBool>>,
     foreground: Option<Arc<UnifiedExecProcess>>,
     collection_finished: CancellationToken,
+}
+
+impl InitialExecCommandGuard {
+    fn accept(mut self, token: &CancellationToken) -> Result<(), UnifiedExecError> {
+        if let Some(process) = &self.foreground {
+            if token.is_cancelled() {
+                return Err(UnifiedExecError::Cancelled);
+            }
+            process.background.store(true, Ordering::Release);
+            self.foreground = None;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for InitialExecCommandGuard {
@@ -400,9 +414,34 @@ impl UnifiedExecProcessManager {
         request: ExecCommandRequest,
         context: &UnifiedExecContext,
     ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
+        // The dispatcher may disappear halfway through publishing an item.
+        // Cancellation stops startup or collection, never a partial history write.
+        let child = UnifiedExecContext::new(
+            Arc::clone(&context.session),
+            Arc::clone(&context.step_context),
+            context.cancellation_token.child_token(),
+            context.call_id.clone(),
+        );
+        let _cancel_on_drop = child.cancellation_token.clone().drop_guard();
+        let task = async move {
+            child
+                .session
+                .services
+                .unified_exec_manager
+                .exec_command_inner(request, &child, /*completion*/ None)
+                .await
+        };
         let result = self
-            .exec_command_inner(request, context, /*completion*/ None)
-            .await;
+            .command_writes
+            .spawn(task.in_current_span())
+            .await
+            .map_err(|err| UnifiedExecError::process_failed(err.to_string()))?
+            .and_then(|(output, guard)| {
+                // A detached task may finish building details after its caller is gone.
+                // Only the caller receiving the ID may release foreground ownership.
+                guard.accept(&context.cancellation_token)?;
+                Ok(output)
+            });
         let outcome = match &result {
             Ok(output) if output.process_id.is_some() => "yielded",
             Ok(_) => "exited",
@@ -418,7 +457,7 @@ impl UnifiedExecProcessManager {
         request: ExecCommandRequest,
         context: &UnifiedExecContext,
         mut completion: Option<&mut Completion<'_>>,
-    ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
+    ) -> Result<(ExecCommandToolOutput, InitialExecCommandGuard), UnifiedExecError> {
         let prepared = &request.prepared;
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
@@ -431,9 +470,25 @@ impl UnifiedExecProcessManager {
                 "timeout_ms is too large".into(),
             ));
         }
-        let watch = self.shell_roots.watch(&request, context).await;
-        let process = self.open_session_with_approval(&request, context).await;
-
+        if self.command_writes.is_closed() {
+            self.release_process_id(request.process_id).await;
+            return Err(UnifiedExecError::process_failed(
+                "session shutting down".into(),
+            ));
+        }
+        let start = async {
+            let watch = self.shell_roots.watch(&request, context).await;
+            let process = self.open_session_with_approval(&request, context).await;
+            (watch, process)
+        };
+        let (watch, process) = tokio::select! {
+            biased;
+            _ = context.cancellation_token.cancelled(), if completion.is_none() => {
+                self.release_process_id(request.process_id).await;
+                return Err(UnifiedExecError::process_failed("command cancelled".into()));
+            }
+            result = start => result,
+        };
         let attempt = match process {
             Ok(attempt) => attempt,
             Err(err) => {
@@ -450,6 +505,8 @@ impl UnifiedExecProcessManager {
         if completion.is_some() {
             process.deadline = None;
         }
+        // From here the tracked task completes publication even if its caller drops.
+        process.mark_managed();
         process.capture_shell_exit(watch, &self.publications, context);
         let output_receiver = process.take_output_receiver();
         let process = Arc::new(process);
@@ -467,11 +524,12 @@ impl UnifiedExecProcessManager {
         event_ctx.model_context = Some(&model_context);
         let plugin_attribution = if prepared.turn_environment.environment().is_remote() {
             let file_system = prepared.turn_environment.environment().get_filesystem();
-            context
-                .step_context
-                .turn
-                .plugin_attribution_for_executor_command(command, &cwd, file_system.as_ref())
-                .await
+            tokio::select! {
+                biased;
+                _ = context.cancellation_token.cancelled() => None,
+                attribution = context.step_context.turn
+                    .plugin_attribution_for_executor_command(command, &cwd, file_system.as_ref()) => attribution,
+            }
         } else {
             cwd.to_abs_path().ok().and_then(|cwd| {
                 context
@@ -526,7 +584,7 @@ impl UnifiedExecProcessManager {
                 Arc::clone(&output_buffer),
                 Arc::clone(&initial_exec_command_active),
             )
-            .await;
+            .await?;
         }
         let wait = if let Some(completion) = completion.as_ref() {
             completion.timeout
@@ -540,15 +598,23 @@ impl UnifiedExecProcessManager {
         let deadline = start
             .checked_add(wait)
             .ok_or_else(|| UnifiedExecError::process_failed("timeout_ms is too large".into()))?;
-        let mut collected_output = if prepared.background {
-            HeadTailBuffer::default()
-        } else {
-            Self::collect_output_until_deadline(
+        let mut collected_output = tokio::select! {
+            biased;
+            _ = context.cancellation_token.cancelled() => {
+                if process_stored && completion.is_none() {
+                    // The watcher now owns terminal publication. Dropping the initial
+                    // guard stops only this still-foreground command, not an earlier handoff.
+                    return Err(UnifiedExecError::process_failed("command cancelled".into()));
+                }
+                // Do not wait on another tool's approval to persist an interrupted command.
+                HeadTailBuffer::default()
+            }
+            _ = std::future::ready(()), if prepared.background => HeadTailBuffer::default(),
+            output = Self::collect_output_until_deadline(
                 process.output_handles(),
                 Some(context.session.subscribe_elicitation_pause_state()),
                 deadline,
-            )
-            .await
+            ) => output,
         };
         let mut original_token_count = usize::try_from(approx_tokens_from_byte_count(
             collected_output.total_bytes(),
@@ -690,9 +756,9 @@ impl UnifiedExecProcessManager {
             } else {
                 CommandStatus::Backgrounded(HandoffReason::ForegroundWaitElapsed)
             };
-            process.background.store(true, Ordering::Release);
+        } else {
+            initial_exec_command_guard.foreground = None;
         }
-        initial_exec_command_guard.foreground = None;
         let response = ExecCommandToolOutput {
             details,
             event_call_id: context.call_id.clone(),
@@ -717,7 +783,7 @@ impl UnifiedExecProcessManager {
             )),
         };
 
-        Ok(response)
+        Ok((response, initial_exec_command_guard))
     }
 
     #[tracing::instrument(
@@ -1073,7 +1139,7 @@ impl UnifiedExecProcessManager {
         network_denial_monitor: Option<tokio::task::JoinHandle<()>>,
         output_buffer: Arc<tokio::sync::Mutex<OutputBuffers>>,
         initial_exec_command_active: Arc<AtomicBool>,
-    ) {
+    ) -> Result<(), UnifiedExecError> {
         let entry = ProcessEntry {
             process: Arc::clone(&process),
             call_id: context.call_id.clone(),
@@ -1088,11 +1154,16 @@ impl UnifiedExecProcessManager {
             session: Arc::downgrade(&context.session),
             last_used: started_at,
         };
-        let pruned_entry = {
+        let (registered, pruned_entry) = {
             let mut store = self.process_store.lock().await;
-            let pruned_entry = Self::prune_processes_if_needed(&mut store);
-            store.processes.insert(process_id, entry);
-            pruned_entry
+            // Shutdown closes admission before taking this same lock to drain the store.
+            if self.command_writes.is_closed() {
+                (false, None)
+            } else {
+                let pruned_entry = Self::prune_processes_if_needed(&mut store);
+                store.processes.insert(process_id, entry);
+                (true, pruned_entry)
+            }
         };
         spawn_exit_watcher(
             Arc::clone(&process),
@@ -1105,6 +1176,12 @@ impl UnifiedExecProcessManager {
             started_at,
             network_denial_monitor,
         );
+        if !registered {
+            process.terminate();
+            return Err(UnifiedExecError::process_failed(
+                "session shutting down".into(),
+            ));
+        }
         // Install the watcher before cancellable cleanup, and outside the process-store lock.
         if let Some(pruned_entry) = pruned_entry {
             pruned_entry.process.terminate();
@@ -1116,6 +1193,7 @@ impl UnifiedExecProcessManager {
                 EventMsg::BackgroundTerminalRegistered,
             )
             .await;
+        Ok(())
     }
 
     pub(crate) async fn open_session_with_exec_env(
