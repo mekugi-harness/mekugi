@@ -73,6 +73,7 @@ use codex_protocol::error::CodexErrorDetails;
 use codex_protocol::error::SandboxErr;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::ExecCommandSource;
+use codex_protocol::protocol::ExecCommandStatus;
 use codex_protocol::protocol::TerminalInteractionEvent;
 use codex_protocol::shell_environment::is_non_inheritable_tool_env_var;
 use codex_utils_head_tail_buffer::HeadTailBuffer;
@@ -1376,16 +1377,30 @@ impl UnifiedExecProcessManager {
             );
             let model_context = context.step_context.model_context();
             event_ctx.model_context = Some(&model_context);
+            // Match the prompt's trusted roots, never metadata from the reply.
+            let plugin_attribution = orchestrator.command_rejection.as_ref().and_then(|_| {
+                let cwd = prepared.cwd.to_abs_path().ok()?;
+                context
+                    .step_context
+                    .turn
+                    .plugin_attribution_for_command(&prepared.resolved.command, &cwd)
+            });
             ToolEmitter::unified_exec(
                 &prepared.resolved.command,
                 prepared.cwd.clone(),
                 ExecCommandSource::UnifiedExecStartup,
                 /*process_id*/ None,
-                /*plugin_attribution*/ None,
+                plugin_attribution,
             )
             .emit(
                 event_ctx,
-                ToolEventStage::Failure(ToolEventFailure::Rejected(reason.clone())),
+                ToolEventStage::Failure(
+                    if orchestrator.command_rejection == Some(ExecCommandStatus::Failed) {
+                        ToolEventFailure::Message(reason.clone())
+                    } else {
+                        ToolEventFailure::Rejected(reason.clone())
+                    },
+                ),
             )
             .await;
         }

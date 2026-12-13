@@ -33,6 +33,7 @@ use codex_protocol::mcp_approval_meta::McpApprovalCancellationReason;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::AskForApproval;
+use codex_protocol::protocol::ExecCommandStatus;
 use codex_protocol::protocol::NetworkPolicyRuleAction;
 use codex_protocol::protocol::ReviewDecision;
 use codex_protocol::request_permissions::RequestPermissionProfile;
@@ -327,6 +328,8 @@ pub(crate) enum ApprovalResolutionSource {
 /// The source identifies the reviewer, not the actor that caused cancellation.
 #[must_use]
 pub(crate) struct ApprovalResult {
+    /// Native terminal status for an ordinary command prompt that did not approve.
+    pub(crate) command_rejection: Option<ExecCommandStatus>,
     pub(crate) result: Result<ReviewDecision, ToolError>,
     pub(crate) source: Option<ApprovalResolutionSource>,
     pub(crate) cancellation_reason: Option<McpApprovalCancellationReason>,
@@ -428,6 +431,7 @@ impl Session {
     ) -> ApprovalResult {
         if let Err(err) = self.check_approval_requirement(ctx).await {
             return ApprovalResult {
+                command_rejection: None,
                 result: Err(err),
                 source: None,
                 cancellation_reason: None,
@@ -444,6 +448,7 @@ impl Session {
                 prompt_is_rejected_by_policy(policy, /*prompt_is_rule*/ false)
         {
             return ApprovalResult {
+                command_rejection: None,
                 result: Err(ToolError::Rejected(reason.to_string())),
                 source: None,
                 cancellation_reason: None,
@@ -484,6 +489,22 @@ impl Session {
                     .await
             }
         };
+        // An ordinary manual prompt maps bad replies and delivery errors to an
+        // implicit denial. Classify it before a policy recheck can reject an accept.
+        let command_rejection = if matches!(action, ApprovalAction::ExecCommand { .. })
+            && !ctx.requires_human_approval()
+            && ctx.network_approval_context.is_none()
+            && resolution.source == ApprovalResolutionSource::User
+            && let ReviewDecision::Denied { explicit, .. } = &resolution.decision
+        {
+            Some(if *explicit {
+                ExecCommandStatus::Declined
+            } else {
+                ExecCommandStatus::Failed
+            })
+        } else {
+            None
+        };
         if resolution.decision == ReviewDecision::Approved {
             if let Err(ToolError::Rejected(reason)) = self.check_approval_requirement(ctx).await {
                 resolution.decision = ReviewDecision::denied(reason);
@@ -501,12 +522,14 @@ impl Session {
         let cancellation_reason = resolution.cancellation_reason;
         if is_mcp_tool_call && resolution.decision == ReviewDecision::ApprovedMcpPolicyAmendment {
             return ApprovalResult {
+                command_rejection: None,
                 result: Ok(resolution.decision),
                 source,
                 cancellation_reason,
             };
         }
         ApprovalResult {
+            command_rejection,
             result: resolution.into_tool_result(ctx.review_context.turn().model_info()),
             source,
             cancellation_reason,
