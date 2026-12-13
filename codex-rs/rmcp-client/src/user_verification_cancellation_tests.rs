@@ -8,6 +8,7 @@ use super::ReadySession;
 use super::RmcpClient;
 use crate::InProcessTransportFactory;
 use crate::McpProtocolMode;
+use crate::http_client_adapter::StreamableHttpClientAdapterError;
 use crate::oauth::OAuthPersistor;
 use crate::oauth::OAuthRuntime;
 use crate::oauth::ResolvedOAuthCredentialStore;
@@ -41,10 +42,13 @@ use rmcp::service::PeerRequestOptions;
 use rmcp::service::QuitReason;
 use rmcp::service::RunningService;
 use rmcp::service::serve_directly;
+use rmcp::transport::DynamicTransportError;
 use rmcp::transport::IntoTransport;
 use rmcp::transport::Transport;
 use rmcp::transport::auth::AuthorizationManager;
+use rmcp::transport::streamable_http_client::StreamableHttpError;
 use serde_json::json;
+use std::any::TypeId;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -670,6 +674,67 @@ async fn lifecycle_client() -> anyhow::Result<(
     .await?;
     initialized?;
     Ok((client, server?))
+}
+
+#[tokio::test]
+async fn request_404_retries_only_if_its_generation_was_not_retired() -> anyhow::Result<()> {
+    enum Retire {
+        BeforeError,
+        WhileWaiting,
+        Never,
+    }
+    for retire in [Retire::BeforeError, Retire::WhileWaiting, Retire::Never] {
+        let (client, _server) = lifecycle_client().await?;
+        let original = client.current_session().await?;
+        let (next, _next_server) = lifecycle_client().await?;
+        let replacement = next.current_session().await?;
+        let permit = client.session_recovery_lock.acquire().await?;
+        let mut request = Box::pin(client.run_service_operation("tools/call", None, |service| {
+            if Arc::ptr_eq(&service, &original.service) {
+                if matches!(retire, Retire::BeforeError) {
+                    original.expire();
+                }
+                std::future::ready(Err(rmcp::service::ServiceError::TransportSend(
+                    DynamicTransportError::from_parts(
+                        "streamable_http",
+                        TypeId::of::<()>(),
+                        Box::new(StreamableHttpError::Client(
+                            StreamableHttpClientAdapterError::SessionExpired404,
+                        )),
+                    ),
+                )))
+            } else {
+                std::future::ready(Ok("retried"))
+            }
+        }));
+        let result = if matches!(retire, Retire::BeforeError) {
+            // An already-retired request cannot even queue for recovery.
+            let result = timeout(LIFECYCLE_TIMEOUT, request).await?;
+            client.install_ready_session(replacement).await?;
+            drop(permit);
+            result
+        } else {
+            assert!(futures::poll!(request.as_mut()).is_pending());
+            if matches!(retire, Retire::WhileWaiting) {
+                original.expire();
+            }
+            client.install_ready_session(replacement).await?;
+            drop(permit);
+            timeout(LIFECYCLE_TIMEOUT, request).await?
+        };
+        if matches!(retire, Retire::Never) {
+            assert_eq!(result?, "retried");
+        } else {
+            let error = result.expect_err("retired call must not be replayed");
+            assert_eq!(crate::request_error_code(&error), Some("transport_closed"));
+        }
+        assert!(Arc::ptr_eq(
+            &client.service().await?,
+            &next.service().await?
+        ));
+        client.shutdown().await;
+    }
+    Ok(())
 }
 
 #[tokio::test]

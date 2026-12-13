@@ -192,6 +192,15 @@ impl ReadySession {
         self.session_expired.is_cancelled()
     }
 
+    fn ensure_active(&self) -> Result<(), ClientOperationError> {
+        if self.is_expired() {
+            return Err(ClientOperationError::Service(
+                rmcp::service::ServiceError::TransportClosed,
+            ));
+        }
+        Ok(())
+    }
+
     fn expire(&self) {
         self.session_expired.cancel();
         self.service.cancellation_token().cancel();
@@ -1403,12 +1412,7 @@ impl RmcpClient {
             return Ok(Arc::clone(&session.service));
         }
         let session = self.reinitialize_after_session_expiry(&session).await?;
-        if session.is_expired() {
-            return Err(ClientOperationError::Service(
-                rmcp::service::ServiceError::TransportClosed,
-            )
-            .into());
-        }
+        session.ensure_active()?;
         Ok(Arc::clone(&session.service))
     }
 
@@ -1992,12 +1996,7 @@ impl RmcpClient {
                     return Err(error);
                 }
             };
-            if recovered.is_expired() {
-                return Err(ClientOperationError::Service(
-                    rmcp::service::ServiceError::TransportClosed,
-                )
-                .into());
-            }
+            recovered.ensure_active()?;
             session = recovered;
             remaining_operation_timeout(label, timeout, deadline)?
         } else {
@@ -2015,11 +2014,17 @@ impl RmcpClient {
         {
             Ok(result) => Ok(result),
             Err(error) if Self::is_session_expired_404(&error) => {
+                // A reply may retire this generation while the SDK is delivering
+                // a concurrent request's own 404. Only fresh work may cross that boundary.
+                session.ensure_active()?;
                 if reply_expired {
                     session.expire();
                     return Err(error.into());
                 }
                 let recovered = self.reinitialize_after_session_expiry(&session).await?;
+                // Recovery can wait behind another operation that installed a replacement.
+                session.ensure_active()?;
+                recovered.ensure_active()?;
                 Self::run_service_operation_with_transient_retries(
                     Arc::clone(&recovered.service),
                     label,
