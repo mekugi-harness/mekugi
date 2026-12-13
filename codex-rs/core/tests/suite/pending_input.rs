@@ -2245,88 +2245,75 @@ async fn steers_yield_exec_and_wait_without_stopping_the_cell(instant_interrupt:
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn steer_during_compaction_is_sent_after_compaction() {
-    let (release_compact, compact_gate) = oneshot::channel();
-    let (server, _) = start_streaming_sse_server(vec![
+async fn steer_during_reset_reaches_the_first_follow_up_once() -> anyhow::Result<()> {
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = gate.local_addr()?.port();
+    let server = responses::start_mock_server().await;
+    let responses = responses::mount_sse_sequence(
+        &server,
         vec![
-            chunk(ev_response_created("resp-first")),
-            chunk(ev_function_call("call-1", "test_tool", "{}")),
-            chunk(ev_completed_with_tokens(
-                "resp-first",
-                /*total_tokens*/ 500,
-            )),
+            responses::sse(vec![
+                ev_response_created("before-reset"),
+                ev_function_call("reset", "new_context", "{}"),
+                ev_completed("before-reset"),
+            ]),
+            responses::sse(vec![
+                ev_response_created("after-reset"),
+                ev_assistant_message("answer", "done"),
+                ev_completed("after-reset"),
+            ]),
         ],
-        vec![
-            chunk(ev_response_created("resp-compact")),
-            gated_chunk(
-                compact_gate,
-                vec![
-                    ev_message_item_done("msg-compact", "AUTO_COMPACT_SUMMARY"),
-                    ev_completed_with_tokens("resp-compact", /*total_tokens*/ 50),
-                ],
-            ),
-        ],
-        response_completed_chunks("resp-follow-up"),
-        response_completed_chunks("resp-extra-compaction"),
-        response_completed_chunks("resp-steered"),
-    ])
+    )
     .await;
     let test = test_codex()
-        .with_model("gpt-5.4")
+        .with_pre_build_hook(move |home| {
+            // Mekugi resets locally. Hold a real hook instead of expecting a
+            // provider compaction request that this runtime never makes.
+            let script = home.join("hold_reset.py");
+            std::fs::write(
+                &script,
+                format!(
+                    r#"import socket
+with socket.create_connection(("127.0.0.1", {port}), timeout=20) as gate:
+    gate.recv(1)
+"#
+                ),
+            )
+            .expect("write hook script");
+            let hooks = json!({"hooks": {"PostCompact": [{"hooks": [{
+                "type": "command", "command": format!("python3 \"{}\"", script.display())
+            }]}]}});
+            std::fs::write(home.join("hooks.json"), hooks.to_string()).expect("write hooks");
+        })
         .with_config(|config| {
-            config.model_provider.name = "OpenAI (test)".into();
-            config.model_provider.supports_websockets = false;
-            config.model_auto_compact_token_limit = Some(200);
+            core_test_support::hooks::trust_discovered_hooks(config);
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("enable reset");
             config
                 .features
                 .enable(Feature::InstantInterrupt)
-                .expect("enable InstantInterrupt feature");
-            config
-                .features
-                .disable(Feature::EnableRequestCompression)
-                .expect("disable request compression");
+                .expect("enable instant steering");
         })
-        .build_with_streaming_server(&server)
-        .await
-        .expect("build Codex test session");
-    let codex = test.codex.clone();
+        .build(&server)
+        .await?;
 
-    submit_user_input(&codex, "first prompt").await;
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        server.wait_for_request_count(/*count*/ 2),
-    )
-    .await
-    .expect("compaction request should begin");
-    steer_user_input(&codex, "old steer").await;
-    release_compact.send(()).expect("finish compaction");
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        wait_for_successful_turn(&codex),
-    )
-    .await
-    .expect("turn should complete after the steer");
+    submit_user_input(&test.codex, "first prompt").await;
+    let (held_hook, _) = tokio::time::timeout(Duration::from_secs(10), gate.accept()).await??;
+    steer_user_input(&test.codex, "queued during reset").await;
+    drop(held_hook);
+    wait_for_successful_turn(&test.codex).await;
 
-    let requests = server.requests().await;
-    let steer_counts = requests
-        .iter()
-        .skip(2)
-        .map(|request| {
-            let body: Value = from_slice(request).expect("parse follow-up request");
-            message_input_texts(&body, "user")
-                .into_iter()
-                .filter(|text| text == "old steer")
-                .count()
-        })
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let prompts = requests[1]
+        .message_input_texts("user")
+        .into_iter()
+        .filter(|text| matches!(text.as_str(), "first prompt" | "queued during reset"))
         .collect::<Vec<_>>();
-    assert!(steer_counts.contains(&1), "steer counts: {steer_counts:?}");
-    assert!(steer_counts.iter().all(|count| *count <= 1));
-
-    codex
-        .shutdown_and_wait()
-        .await
-        .expect("shut down test session");
-    server.shutdown().await;
+    assert_eq!(prompts, vec!["first prompt", "queued during reset"]);
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
