@@ -297,11 +297,7 @@ async fn should_install_mcp_dependencies(
     let response = tokio::select! {
         biased;
         _ = cancellation_token.cancelled() => {
-            let empty = RequestUserInputResponse {
-                answers: Vec::new(),
-            };
-            sess.notify_user_input_response(sub_id, empty.clone()).await;
-            empty
+            RequestUserInputResponse { answers: Vec::new() }
         }
         response = response_fut => response.map(|accepted| accepted.response).unwrap_or_else(|| RequestUserInputResponse {
             answers: Vec::new(),

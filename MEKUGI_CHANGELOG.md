@@ -375,6 +375,8 @@ git diff rust-v0.173.0 HEAD
   opening child transcripts. Hooks do not replace the current action.
   Memory-only V2 children publish activity without a transcript subscriber
   and remain available for follow-up across the idle-unload deadline.
+  V2 delivery during startup uses the worker's existing residency reservation.
+  Cancelled spawns retain that slot until cleanup finishes.
 - `thread/files/search` returns fuzzy matches in the selected thread's
   workspace without traversing directory symlinks. VCS metadata is
   excluded even when ignored files are requested. The explicit-root fuzzy

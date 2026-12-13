@@ -743,6 +743,7 @@ fn submit_nested_tool(
         encrypted_function_args: None,
         native_call: None,
     };
+    let is_stdin = call.tool_name.is_default_namespace() && call.tool_name.name == "write_stdin";
     let dedup_mcp_result = step_context
         .turn
         .config
@@ -760,6 +761,11 @@ fn submit_nested_tool(
     );
     Ok(async move {
         let output = result.await?;
+        if is_stdin && output.result.was_aborted() {
+            return Err(FunctionCallError::RespondToModel(
+                output.result.log_output(),
+            ));
+        }
         Ok(match output.code_mode_result() {
             CodeModeToolResult::McpCallToolResult(value) if !dedup_mcp_result => {
                 CodeModeToolResult::Json(value)

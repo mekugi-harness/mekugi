@@ -14,6 +14,7 @@ use tokio::sync::oneshot;
 /// Turn input crosses this queue only after the submitting host has resolved its attachments.
 pub(crate) enum SubmissionOp {
     Protocol(Box<Op>),
+    Answer(Box<super::prompts::QueuedAnswer>),
     InterruptTurn {
         turn_id: String,
     },
@@ -48,7 +49,8 @@ impl SubmissionOp {
     pub(crate) fn as_protocol(&self) -> Option<&Op> {
         match self {
             Self::Protocol(op) => Some(op),
-            Self::InterruptTurn { .. }
+            Self::Answer(_)
+            | Self::InterruptTurn { .. }
             | Self::TurnInput { .. }
             | Self::ShellIfIdle { .. }
             | Self::Compact { .. } => None,
@@ -58,6 +60,7 @@ impl SubmissionOp {
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Protocol(op) => op.kind(),
+            Self::Answer(answer) => answer.kind(),
             Self::InterruptTurn { .. } => "interrupt",
             Self::TurnInput { .. } => "turn_input",
             Self::ShellIfIdle { .. } => "shell_if_idle",
@@ -70,6 +73,7 @@ impl std::fmt::Debug for SubmissionOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Protocol(op) => std::fmt::Debug::fmt(op, f),
+            Self::Answer(answer) => f.write_str(answer.kind()),
             Self::InterruptTurn { turn_id } => {
                 f.debug_tuple("InterruptTurn").field(turn_id).finish()
             }

@@ -258,6 +258,17 @@ impl Hooks {
         self.engine.preview_session_start(request)
     }
 
+    /// Whether a matching hook can deny or rewrite an attempted call.
+    pub fn has_blocking_pre_tool_use(&self, names: &[&str]) -> bool {
+        crate::engine::dispatcher::select_handlers_for_matcher_inputs(
+            &self.engine.handlers,
+            HookEventName::PreToolUse,
+            names,
+        )
+        .iter()
+        .any(ConfiguredHandler::can_apply_control_effects)
+    }
+
     pub fn preview_pre_tool_use(
         &self,
         request: &PreToolUseRequest,

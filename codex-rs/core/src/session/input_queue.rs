@@ -443,6 +443,7 @@ impl InputQueue {
 
     /// Clear any pending waiters and input buffered for the current turn.
     pub(crate) async fn clear_pending(&self, active_turn: &ActiveTurn) {
+        active_turn.prompts.clear();
         // Pending mail can own extension attachments whose destructors need the lock released.
         let pending_input = {
             let mut turn_state = active_turn.turn_state.lock().await;

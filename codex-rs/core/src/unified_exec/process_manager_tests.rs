@@ -152,61 +152,49 @@ fn exec_env_policy_excludes_non_inheritable_and_runtime_variables() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn output_collection_stays_bounded_across_repeated_drains() {
-    let chunks: [&[u8]; 4] = [b"01234567", b"89ABCDEF", b"ghijklmnopq", b"rs"];
-    let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::<10>::default()));
-    let output_notify = Arc::new(Notify::new());
-    let output_closed = Arc::new(AtomicBool::new(false));
-    let output_closed_notify = Arc::new(Notify::new());
-    let cancellation_token = CancellationToken::new();
     let output = OutputHandles {
-        output_buffer: Arc::clone(&output_buffer),
-        output_notify: Arc::clone(&output_notify),
-        output_closed: Arc::clone(&output_closed),
-        output_closed_notify: Arc::clone(&output_closed_notify),
-        cancellation_token: cancellation_token.clone(),
+        output_buffer: Arc::new(tokio::sync::Mutex::new(OutputBuffers::<10>::default())),
+        output_notify: Arc::new(Notify::new()),
+        output_closed: CancellationToken::new(),
+        cancellation_token: CancellationToken::new(),
         collection_finished: CancellationToken::new(),
         drain_policy: OutputDrainPolicy::BoundedAfterExit,
     };
-
     let collect = UnifiedExecProcessManager::collect_output_until_deadline(
         &output,
         /*pause_state*/ None,
         Instant::now() + Duration::from_secs(5),
     );
-    let produce = async {
-        for chunk in chunks {
-            output_buffer
-                .lock()
-                .await
-                .push_chunk(ExecOutputStream::Stdout, chunk);
-            output_notify.notify_one();
-            tokio::time::timeout(Duration::from_secs(1), async {
-                loop {
-                    if output_buffer.lock().await.pending.retained_bytes() == 0 {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("collector should drain each chunk");
-        }
+    tokio::pin!(collect);
 
-        output_closed.store(true, Ordering::Release);
-        cancellation_token.cancel();
-        output_closed_notify.notify_waiters();
-        output_notify.notify_waiters();
-    };
-
-    let (collected, ()) = tokio::join!(collect, produce);
-    let mut expected = HeadTailBuffer::<10>::default();
+    let chunks: [&[u8]; 3] = [b"01234567", b"89ABCDEF", b"ghijklmnopq"];
     for chunk in chunks {
-        expected.push_chunk(chunk);
+        output
+            .output_buffer
+            .lock()
+            .await
+            .push_chunk(ExecOutputStream::Stdout, chunk);
+        output.output_notify.notify_waiters();
+        assert!(futures::poll!(collect.as_mut()).is_pending());
+        assert_eq!(output.output_buffer.lock().await.pending.total_bytes(), 0);
     }
-    assert_eq!(collected, expected);
-    assert_eq!(output_buffer.lock().await.transcript, expected);
+
+    // Closure alone must wake the post-exit wait and drain the last bytes.
+    output.cancellation_token.cancel();
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    output
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"rs");
+    output.output_closed.cancel();
+
+    let mut expected = HeadTailBuffer::<10>::default();
+    expected.push_chunk(b"0123456789ABCDEFghijklmnopqrs");
+    assert_eq!(collect.await, expected);
+    assert_eq!(output.output_buffer.lock().await.transcript, expected);
 }
 
 #[tokio::test]
@@ -219,20 +207,17 @@ async fn output_collection_preserves_omissions_from_drained_buffer() {
     expected.push_chunk(b"overflow");
     let output_buffer = Arc::new(tokio::sync::Mutex::new(buffered_output));
     let output_notify = Arc::new(Notify::new());
-    let output_closed = Arc::new(AtomicBool::new(true));
-    let output_closed_notify = Arc::new(Notify::new());
-    let cancellation_token = CancellationToken::new();
-    cancellation_token.cancel();
     let output = OutputHandles {
         output_buffer,
         output_notify,
-        output_closed,
-        output_closed_notify,
-        cancellation_token,
+        output_closed: CancellationToken::new(),
+        cancellation_token: CancellationToken::new(),
         collection_finished: CancellationToken::new(),
         drain_policy: OutputDrainPolicy::BoundedAfterExit,
     };
 
+    output.output_closed.cancel();
+    output.cancellation_token.cancel();
     let collected = UnifiedExecProcessManager::collect_output_until_deadline(
         &output,
         /*pause_state*/ None,
@@ -243,18 +228,15 @@ async fn output_collection_preserves_omissions_from_drained_buffer() {
     assert_eq!(collected, expected);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn output_collection_drains_final_chunk_arriving_before_exit_and_closure() {
     let output_buffer = Arc::new(tokio::sync::Mutex::new(OutputBuffers::<64>::default()));
     let output_notify = Arc::new(Notify::new());
-    let output_closed = Arc::new(AtomicBool::new(false));
-    let output_closed_notify = Arc::new(Notify::new());
     let cancellation_token = CancellationToken::new();
     let output = OutputHandles {
         output_buffer: Arc::clone(&output_buffer),
         output_notify: Arc::clone(&output_notify),
-        output_closed: Arc::clone(&output_closed),
-        output_closed_notify: Arc::clone(&output_closed_notify),
+        output_closed: CancellationToken::new(),
         cancellation_token: cancellation_token.clone(),
         collection_finished: CancellationToken::new(),
         drain_policy: OutputDrainPolicy::BoundedAfterExit,
@@ -274,8 +256,7 @@ async fn output_collection_drains_final_chunk_arriving_before_exit_and_closure()
             .lock()
             .await
             .push_chunk(ExecOutputStream::Stdout, b"final-chunk");
-        output_closed.store(true, Ordering::Release);
-        output_closed_notify.notify_waiters();
+        output.output_closed.cancel();
     };
 
     let (collected, ()) = tokio::join!(collect, produce);
@@ -486,5 +467,89 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
     assert_eq!(
         (pruned.map(|entry| entry.process_id), store.processes.len()),
         (None, MAX_UNIFIED_EXEC_PROCESSES)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_stdin_wait_preserves_remote_output() {
+    let (session, turn, _events) = crate::session::tests::make_session_and_context_with_rx().await;
+    let manager = &session.services.unified_exec_manager;
+    let step = crate::session::step_context::StepContext::for_test(Arc::clone(&turn));
+    let context = UnifiedExecContext::new(
+        Arc::clone(&session),
+        Arc::clone(&step),
+        CancellationToken::new(),
+        "write".into(),
+    );
+    let process = Arc::new(
+        crate::unified_exec::process_tests::remote_process(
+            codex_exec_server::WriteStatus::StdinClosed,
+            /*terminate_error*/ None,
+        )
+        .await,
+    );
+    let environment = turn
+        .initial_environments
+        .primary()
+        .expect("turn environment");
+    let entry = ProcessEntry {
+        process: Arc::clone(&process),
+        process_id: 1,
+        call_id: "launch".into(),
+        turn_id: turn.sub_id.clone(),
+        cwd: environment.selection.cwd.clone(),
+        initial_exec_command_active: Arc::new(AtomicBool::new(false)),
+        hook_command: "echo".into(),
+        tty: true,
+        environment_id: environment.selection.environment_id.clone(),
+        permissions: super::super::TerminalPermissions::for_launch(
+            environment,
+            super::super::TerminalSandboxSource::Native,
+            crate::sandboxing::SandboxPermissions::UseDefault,
+            None,
+            None,
+        ),
+        session: Arc::downgrade(&session),
+        last_used: Instant::now(),
+    };
+    manager
+        .process_store
+        .lock()
+        .await
+        .processes
+        .insert(1, entry);
+    let terminal = manager.resolve_terminal(1).await.expect("live terminal");
+    let lock = process.interaction_lock().lock_owned().await;
+    let write = manager.write_stdin(
+        &context,
+        WriteStdinRequest {
+            terminal: &terminal,
+            input: "stale",
+            max_output_tokens: None,
+            truncation_policy: step.settings.model_info.truncation_policy.into(),
+            interaction_event: None,
+        },
+    );
+    tokio::pin!(write);
+    assert!(futures::poll!(write.as_mut()).is_pending());
+
+    // The turn is cancelled while the callback still has a live invocation token.
+    step.turn_cancellation.cancel();
+    assert!(!context.cancellation_token.is_cancelled());
+    assert!(matches!(
+        process.write(b"previous").await,
+        Err(UnifiedExecError::WriteToStdin)
+    ));
+    let output = process.output_handles();
+    output
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"final output");
+    drop(lock);
+    assert!(matches!(write.await, Err(UnifiedExecError::Cancelled)));
+    assert_eq!(
+        output.output_buffer.lock().await.pending.to_bytes(),
+        b"final output"
     );
 }

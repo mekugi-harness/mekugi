@@ -3756,10 +3756,7 @@ async fn pre_tool_use_json_deny_blocks_exec_command_before_execution() -> Result
         output.contains("Command blocked by PreToolUse hook: blocked by pre hook"),
         "blocked tool output should surface the hook reason",
     );
-    assert!(
-        output.contains(&format!("Command: {command}")),
-        "blocked tool output should surface the blocked command",
-    );
+    assert!(!output.contains(&command));
     assert!(
         !marker.join(".git").is_dir(),
         "blocked command should not initialize the marker repository"
@@ -4336,6 +4333,10 @@ text(output.output);
         })
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .expect("enable metadata");
             trust_discovered_hooks(config);
         });
     let test = builder.build(&server).await?;
@@ -4349,6 +4350,12 @@ text(output.output);
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     let output_item = requests[1].custom_tool_call_output(call_id);
+    let calls = &output_item["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
+    assert_eq!(calls[0]["name"], "exec_command");
+    assert_eq!(
+        calls[0]["arguments"]["_codex_executed_tool_call_truncated"]["max_bytes"],
+        0
+    );
     let output = code_mode_custom_tool_output_text(&output_item);
     assert!(
         output.contains("git version"),
@@ -4416,6 +4423,10 @@ try {{
         })
         .with_config(|config| {
             let _ = config.features.enable(Feature::CodeMode);
+            config
+                .features
+                .enable(Feature::ExecutedToolCallMetadata)
+                .expect("enable metadata");
             trust_discovered_hooks(config);
         });
     let test = builder.build(&server).await?;
@@ -4429,9 +4440,16 @@ try {{
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
     let output_item = requests[1].custom_tool_call_output(call_id);
+    let calls = &output_item["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
+    assert_eq!(calls[0]["name"], "exec_command");
+    assert_eq!(
+        calls[0]["arguments"]["_codex_executed_tool_call_truncated"]["max_bytes"],
+        0
+    );
     let output = code_mode_custom_tool_output_text(&output_item);
     assert!(output.contains(r#""kind":"caught""#));
     assert!(output.contains(reason));
+    assert!(!output.contains(&command));
     assert!(!output.contains("unexpected-success"));
     assert!(
         !marker.exists(),
@@ -5241,10 +5259,7 @@ async fn pre_tool_use_blocks_exec_command_before_execution() -> Result<()> {
         output.contains("Command blocked by PreToolUse hook: blocked exec command"),
         "blocked exec command output should surface the hook reason",
     );
-    assert!(
-        output.contains(&format!("Command: {command}")),
-        "blocked exec command output should surface the blocked command",
-    );
+    assert!(!output.contains(&command));
     assert!(!marker.exists(), "blocked exec command should not execute");
 
     let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
