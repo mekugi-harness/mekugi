@@ -212,6 +212,7 @@ impl Session {
             world_state
                 .add_section(crate::context::world_state::DisabledCommandSessionsState::default());
         }
+        // Prediction forks inherit both tool lists and announce disabled MCP separately.
         let preserve_parent_tool_declarations =
             !new_window && self.preserve_parent_tool_declarations();
         if incremental_tools && !preserve_parent_tool_declarations {
@@ -465,6 +466,7 @@ impl Session {
             .config
             .features
             .enabled(Feature::DeferredToolWorldState)
+            && !preserve_parent_tool_declarations
         {
             let format = if turn_context
                 .config
