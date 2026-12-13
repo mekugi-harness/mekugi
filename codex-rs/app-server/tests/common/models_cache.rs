@@ -34,6 +34,7 @@ fn preset_to_info(preset: &ModelPreset, priority: i32) -> ModelInfo {
             apps: None,
             plugins: None,
             content_filter_guidance: None,
+            persistent_turn_budget: None,
             persistent_instructions: None,
             tools: None,
             instructions_template: Some("base instructions".to_string()),

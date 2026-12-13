@@ -47,6 +47,7 @@ use codex_protocol::openai_models::MultiAgentMessages;
 use codex_protocol::openai_models::MultiAgentModeMessages;
 use codex_protocol::openai_models::MultiAgentRoleMessages;
 use codex_protocol::openai_models::MultiAgentToolMessages;
+use codex_protocol::openai_models::PersistentTurnBudget;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::openai_models::ToolMessage;
@@ -2277,16 +2278,28 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let response_mock = mount_sse_sequence(
-        &server,
-        vec![
-            paused_response("resp-1", "pause-before-persistent-model-change"),
-            sse_completed("resp-2"),
-        ],
-    )
+    // Hold A's response while updating the live turn. The fork only offers
+    // asynchronous user questions, which cannot act as a sampling barrier.
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let (stream, _) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: Some(gate),
+            body: sse(vec![
+                ev_response_created("resp-1"),
+                ev_function_call_with_namespace("read-time", "clock", "curr_time", "{}"),
+                ev_completed("resp-1"),
+            ]),
+        }],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: sse_completed("resp-2"),
+        }],
+    ])
     .await;
+    let model_api_url = format!("{}/v1", stream.uri());
     let test = step_settings_test()
-        .with_config(|config| {
+        .with_config(move |config| {
+            config.model_provider.base_url = Some(model_api_url);
             config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
             for model in &mut config
                 .model_catalog
@@ -2300,27 +2313,49 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
                         effort: ReasoningEffort::Persistent,
                         description: ReasoningEffort::Persistent.to_string(),
                     });
-                model
+                let messages = model
                     .model_messages
                     .as_mut()
-                    .expect("model instruction metadata")
-                    .persistent_instructions =
+                    .expect("model instruction metadata");
+                messages.persistent_instructions =
                     Some(format!("Persistent instructions for {}.", model.slug));
+                messages.persistent_turn_budget =
+                    (model.slug == MODEL_A).then(|| PersistentTurnBudget {
+                        instructions: "Check the report.".into(),
+                        deadline_template: "Finish by {{ deadline }}.".into(),
+                        budget_seconds: 3600,
+                        refresh_interval_seconds: None,
+                    });
             }
         })
         .build_with_auto_env(&server)
         .await?;
-    let paused = start_paused_turn(&test.codex).await?;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "check the time".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    let turn_id = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::TurnStarted(event) => Some(event.turn_id.clone()),
+        _ => None,
+    })
+    .await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream.wait_for_request_count(1),
+    )
+    .await?;
     apply_turn_settings(
         &test.codex,
-        &paused.turn_id,
+        &turn_id,
         TurnSettingsUpdate {
             model: Some(MODEL_B.to_string()),
             ..Default::default()
         },
     )
     .await?;
-    answer_paused_turn(&test.codex, &paused).await?;
+    release.send(()).expect("release first model response");
     wait_for_event(&test.codex, |event| match event {
         EventMsg::Error(error) => panic!("model activation failed: {}", error.message),
         EventMsg::TurnComplete(_) => true,
@@ -2333,23 +2368,53 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
     let update = format!(
         "<persistent_mode>\nThese persistent-mode instructions replace all previously provided persistent-mode instructions.\n\nPersistent instructions for {MODEL_B}.\n</persistent_mode>"
     );
-    let requests = response_mock.requests();
+    let requests = stream
+        .requests()
+        .await
+        .iter()
+        .map(|body| serde_json::from_slice::<Value>(body))
+        .collect::<Result<Vec<_>, _>>()?;
+    stream.shutdown().await;
+    let developer_texts = |request: &Value| {
+        request["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "message" && item["role"] == "developer")
+            .flat_map(|item| item["content"].as_array().unwrap())
+            .filter(|part| part["type"] == "input_text")
+            .map(|part| part["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         requests
             .iter()
             .map(|request| {
-                let instructions = request
-                    .message_input_texts("developer")
+                let instructions = developer_texts(request)
                     .into_iter()
                     .filter(|text| text.starts_with("<persistent_mode>"))
                     .collect::<Vec<_>>();
-                json!({"model": request.body_json()["model"], "instructions": instructions})
+                json!({"model": request["model"], "instructions": instructions})
             })
             .collect::<Vec<_>>(),
         vec![
             json!({"model": MODEL_A, "instructions": [initial]}),
             json!({"model": MODEL_B, "instructions": [initial, update]}),
         ]
+    );
+    let retirement = "The previous reasoning budget and deadline no longer apply.";
+    let first = developer_texts(&requests[0]);
+    let second = developer_texts(&requests[1]);
+    assert!(first.iter().any(|text| text.starts_with(
+        "<developer_instructions>Check the report.</developer_instructions>\n\nFinish by "
+    )));
+    assert!(!first.iter().any(|text| text == retirement));
+    assert_eq!(
+        second
+            .iter()
+            .filter(|text| text.as_str() == retirement)
+            .count(),
+        1
     );
     Ok(())
 }

@@ -2,9 +2,11 @@ use chrono::DateTime;
 use chrono::Utc;
 use codex_features::CurrentTimeReminderDeliveryMode;
 use codex_features::Feature;
+use codex_prompts::ResolvedModelMessages;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::ResponseItem;
+use codex_protocol::openai_models::PersistentTurnBudget;
 
 use super::session::Session;
 use super::turn_context::TurnContext;
@@ -96,7 +98,80 @@ impl CurrentTimeReminderState {
     }
 }
 
+// Only a model-sampling turn owns an anchor. Standalone resets have task timing too,
+// but must not publish a deadline into the new window.
+struct PersistentClockStart(anyhow::Result<DateTime<Utc>>);
+
+// Only the model-visible budget moves. Elapsed time and runtime limits keep the real turn start.
+struct PersistentRenewal(DateTime<Utc>);
+
+fn uses_external_clock(turn: &TurnContext) -> bool {
+    turn.config
+        .current_time_reminder
+        .is_some_and(|config| config.clock_source == codex_features::CurrentTimeSource::External)
+}
+
 impl Session {
+    pub(crate) fn capture_persistent_clock_start(&self, turn: &TurnContext, started_at_ms: i64) {
+        if turn.root_capabilities_restricted {
+            return;
+        }
+        // Capture before hooks, even if Persistent is selected later by a steer.
+        let start = if uses_external_clock(turn) {
+            if ResolvedModelMessages::from_model(turn.model_info())
+                .persistent_turn_budget()
+                .is_none()
+            {
+                return;
+            }
+            self.services.time_provider.current_time(self.thread_id)
+        } else {
+            DateTime::from_timestamp_secs(started_at_ms / 1000)
+                .ok_or_else(|| anyhow::anyhow!("turn start is out of range"))
+        };
+        turn.extension_data.insert(PersistentClockStart(start));
+    }
+
+    async fn persistent_budget_start(
+        &self,
+        turn: &TurnContext,
+        budget: &PersistentTurnBudget,
+    ) -> CodexResult<Option<DateTime<Utc>>> {
+        if budget.effective_refresh_interval_seconds().is_some()
+            && let Some(renewal) = turn.extension_data.get::<PersistentRenewal>()
+        {
+            return Ok(Some(renewal.0));
+        }
+        let Some(anchor) = turn.extension_data.get::<PersistentClockStart>() else {
+            return Ok(None);
+        };
+        match &anchor.0 {
+            Ok(start) => Ok(Some(*start)),
+            Err(error) => {
+                self.report_clock_error(turn, "persistent_turn_start", error)
+                    .await?;
+                turn.extension_data.remove::<PersistentClockStart>();
+                Ok(None)
+            }
+        }
+    }
+
+    pub(super) async fn persistent_deadline(
+        &self,
+        turn: &TurnContext,
+        budget: &PersistentTurnBudget,
+    ) -> CodexResult<Option<String>> {
+        let Some(start) = self.persistent_budget_start(turn, budget).await? else {
+            return Ok(None);
+        };
+        let deadline = start
+            .checked_add_signed(chrono::TimeDelta::seconds(i64::from(budget.budget_seconds)))
+            .ok_or_else(|| CodexErr::Fatal("persistent deadline is out of range".into()))?;
+        Ok(Some(
+            crate::context::CurrentTimeReminder::new(deadline).formatted_time(),
+        ))
+    }
+
     pub(super) async fn read_clock_for_context(
         &self,
         turn_context: &TurnContext,
@@ -110,6 +185,16 @@ impl Session {
             }
             Err(error) => error,
         };
+        self.report_clock_error(turn_context, clock_read, &error)
+            .await
+    }
+
+    async fn report_clock_error(
+        &self,
+        turn_context: &TurnContext,
+        clock_read: &'static str,
+        error: &anyhow::Error,
+    ) -> CodexResult<Option<DateTime<Utc>>> {
         if !turn_context
             .config
             .features
@@ -148,29 +233,54 @@ impl Session {
     }
 }
 
-pub(super) async fn maybe_record_current_time_reminder(
+/// Returns whether a new deadline must be published before taking the request snapshot.
+/// A transport retry can cross a renewal boundary but is not a new reminder opportunity.
+pub(super) async fn refresh_sampling_clock(
     sess: &Session,
     turn_context: &TurnContext,
-    window_id: &str,
-) -> CodexResult<()> {
-    if !turn_context
-        .config
-        .features
-        .enabled(Feature::CurrentTimeReminder)
-    {
-        return Ok(());
+    reminder_window: Option<&str>,
+    budget: Option<&PersistentTurnBudget>,
+) -> CodexResult<bool> {
+    let reminder = reminder_window
+        .zip(turn_context.config.current_time_reminder)
+        .filter(|_| {
+            turn_context
+                .config
+                .features
+                .enabled(Feature::CurrentTimeReminder)
+        });
+    let renewal = budget.and_then(|budget| {
+        budget
+            .effective_refresh_interval_seconds()
+            .map(|seconds| (budget, seconds))
+    });
+    if reminder.is_none() && renewal.is_none() {
+        return Ok(false);
     }
-    let Some(config) = turn_context.config.current_time_reminder else {
-        return Ok(());
-    };
 
     let Some(current_time) = sess
         .read_clock_for_context(turn_context, "reminder")
         .await?
     else {
-        return Ok(());
+        return Ok(false);
     };
 
+    // Use the same clock reading even when the ordinary reminder is suppressed. After a
+    // long sleep, issue one fresh budget from now instead of replaying missed intervals.
+    let renewed = if let Some((budget, seconds)) = renewal
+        && let Some(start) = sess.persistent_budget_start(turn_context, budget).await?
+        && current_time.signed_duration_since(start).num_seconds() >= i64::from(seconds)
+    {
+        turn_context
+            .extension_data
+            .insert(PersistentRenewal(current_time));
+        true
+    } else {
+        false
+    };
+    let Some((window_id, config)) = reminder else {
+        return Ok(renewed);
+    };
     let reminder_is_due = {
         let mut state = sess.state.lock().await;
         state.current_time_reminder.take_reminder_due(
@@ -181,7 +291,7 @@ pub(super) async fn maybe_record_current_time_reminder(
         )
     };
     if !reminder_is_due {
-        return Ok(());
+        return Ok(renewed);
     }
 
     let response_item =
@@ -193,5 +303,5 @@ pub(super) async fn maybe_record_current_time_reminder(
     )
     .await;
 
-    Ok(())
+    Ok(renewed)
 }
