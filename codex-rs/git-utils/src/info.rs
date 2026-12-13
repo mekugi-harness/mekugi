@@ -472,6 +472,7 @@ async fn branch_remote_and_distance(
     cwd: &Path,
     branch: &str,
     remotes: &[String],
+    head: &GitSha,
 ) -> Option<(GitSha, usize)> {
     // The caller orders remotes with origin first.
     for remote in remotes {
@@ -484,9 +485,14 @@ async fn branch_remote_and_distance(
         }
         let sha = String::from_utf8(verify.stdout).ok()?;
         let sha = sha.trim();
-        let count =
-            run_git_command_with_timeout(&["rev-list", "--count", &format!("{sha}..HEAD")], cwd)
-                .await?;
+        if sha == head.0 {
+            return Some((head.clone(), 0));
+        }
+        let count = run_git_command_with_timeout(
+            &["rev-list", "--count", &format!("{sha}..{}", head.0)],
+            cwd,
+        )
+        .await?;
         if !count.status.success() {
             return None;
         }
@@ -498,14 +504,16 @@ async fn branch_remote_and_distance(
 
 // Finds the closest sha that exist on any of branches and also exists on any of the remotes.
 async fn find_closest_sha(cwd: &Path, branches: &[String], remotes: &[String]) -> Option<GitSha> {
-    // A sha and how many commits away from HEAD it is.
+    let head = get_head_commit_hash(cwd).await?;
     let mut closest_sha: Option<(GitSha, usize)> = None;
     for branch in branches {
-        let Some((remote_sha, distance)) = branch_remote_and_distance(cwd, branch, remotes).await
+        let Some((remote_sha, distance)) =
+            branch_remote_and_distance(cwd, branch, remotes, &head).await
         else {
             continue;
         };
-        if distance == 0 {
+        // A descendant also scores zero. Only the exact tip can end the search early.
+        if remote_sha == head {
             return Some(remote_sha);
         }
         match &closest_sha {

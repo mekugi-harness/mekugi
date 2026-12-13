@@ -70,6 +70,49 @@ async fn remote_diff_scores_the_remote_tip_not_the_local_default() {
 }
 
 #[tokio::test]
+async fn remote_diff_prefers_an_exact_topic_over_an_advanced_default() {
+    let (repo, _) = repo_with_slash_default_branch().await;
+    let cwd = repo.path();
+    let topic = super::get_head_commit_hash(cwd).await.expect("topic SHA");
+    git(cwd, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    git(cwd, &["checkout", "-b", "later"]);
+    std::fs::write(cwd.join("later.txt"), "later\n").expect("write later file");
+    git(cwd, &["add", "later.txt"]);
+    git(cwd, &["commit", "-m", "advance default"]);
+    git(
+        cwd,
+        &["update-ref", "refs/remotes/origin/release/stable", "HEAD"],
+    );
+    git(cwd, &["checkout", "feature"]);
+
+    let diff = super::git_diff_to_remote(cwd).await.expect("remote diff");
+    assert_eq!(diff.sha, topic);
+    assert!(diff.diff.is_empty());
+}
+
+#[tokio::test]
+async fn remote_diff_keeps_origin_and_first_candidate_on_nonexact_ties() {
+    let (repo, _) = repo_with_slash_default_branch().await;
+    let cwd = repo.path();
+    git(cwd, &["remote", "add", "alternate", "."]);
+    git(
+        cwd,
+        &["update-ref", "refs/remotes/alternate/feature", "HEAD^"],
+    );
+    git(cwd, &["checkout", "-b", "other", "HEAD^"]);
+    git(cwd, &["commit", "--allow-empty", "-m", "other"]);
+    git(cwd, &["update-ref", "refs/remotes/origin/feature", "HEAD"]);
+    let expected = super::get_head_commit_hash(cwd)
+        .await
+        .expect("origin feature SHA");
+    git(cwd, &["checkout", "feature"]);
+
+    // Both origin/feature and the default lack exactly the local feature commit.
+    let diff = super::git_diff_to_remote(cwd).await.expect("remote diff");
+    assert_eq!(diff.sha, expected);
+}
+
+#[tokio::test]
 async fn tracked_and_untracked_patches_preserve_order_and_apply() {
     let repo = tempfile::tempdir().expect("create repository");
     git(repo.path(), &["init", "-q"]);
