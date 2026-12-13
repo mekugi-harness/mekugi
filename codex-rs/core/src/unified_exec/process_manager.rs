@@ -244,10 +244,23 @@ struct PreparedProcessHandles {
     tty: bool,
 }
 
-struct InitialExecCommandGuard {
+pub(super) struct InitialExecCommandGuard {
     active: Option<Arc<AtomicBool>>,
     foreground: Option<Arc<UnifiedExecProcess>>,
     collection_finished: CancellationToken,
+}
+
+impl InitialExecCommandGuard {
+    fn accept(mut self, token: &CancellationToken) -> Result<(), UnifiedExecError> {
+        if let Some(process) = &self.foreground {
+            if token.is_cancelled() {
+                return Err(UnifiedExecError::Cancelled);
+            }
+            process.background.store(true, Ordering::Release);
+            self.foreground = None;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for InitialExecCommandGuard {
@@ -422,7 +435,13 @@ impl UnifiedExecProcessManager {
             .command_writes
             .spawn(task.in_current_span())
             .await
-            .map_err(|err| UnifiedExecError::process_failed(err.to_string()))?;
+            .map_err(|err| UnifiedExecError::process_failed(err.to_string()))?
+            .and_then(|(output, guard)| {
+                // A detached task may finish building details after its caller is gone.
+                // Only the caller receiving the ID may release foreground ownership.
+                guard.accept(&context.cancellation_token)?;
+                Ok(output)
+            });
         let outcome = match &result {
             Ok(output) if output.process_id.is_some() => "yielded",
             Ok(_) => "exited",
@@ -438,7 +457,7 @@ impl UnifiedExecProcessManager {
         request: ExecCommandRequest,
         context: &UnifiedExecContext,
         mut completion: Option<&mut Completion<'_>>,
-    ) -> Result<ExecCommandToolOutput, UnifiedExecError> {
+    ) -> Result<(ExecCommandToolOutput, InitialExecCommandGuard), UnifiedExecError> {
         let prepared = &request.prepared;
         let command = &prepared.resolved.command;
         let cwd = prepared.cwd.clone();
@@ -737,9 +756,9 @@ impl UnifiedExecProcessManager {
             } else {
                 CommandStatus::Backgrounded(HandoffReason::ForegroundWaitElapsed)
             };
-            process.background.store(true, Ordering::Release);
+        } else {
+            initial_exec_command_guard.foreground = None;
         }
-        initial_exec_command_guard.foreground = None;
         let response = ExecCommandToolOutput {
             details,
             event_call_id: context.call_id.clone(),
@@ -764,7 +783,7 @@ impl UnifiedExecProcessManager {
             )),
         };
 
-        Ok(response)
+        Ok((response, initial_exec_command_guard))
     }
 
     #[tracing::instrument(

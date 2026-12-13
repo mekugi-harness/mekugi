@@ -110,7 +110,7 @@ impl UnifiedExecProcessManager {
             } else {
                 "failed"
             };
-            let result = result.map(|mut output| {
+            let result = result.map(|(mut output, _guard)| {
                 if completion.timed_out {
                     output.process_id = None;
                 }
