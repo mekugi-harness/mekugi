@@ -305,6 +305,10 @@ impl ThreadScopedOutgoingMessageSender {
             .await;
     }
 
+    pub(crate) async fn withdraw_prompt(&self, request_id: &RequestId) {
+        self.outgoing.cancel_request(request_id).await;
+    }
+
     pub(crate) async fn resolve_server_request(&self, request_id: RequestId) {
         self.outgoing.cancel_request(&request_id).await;
         self.send_server_notification(ServerNotification::ServerRequestResolved(

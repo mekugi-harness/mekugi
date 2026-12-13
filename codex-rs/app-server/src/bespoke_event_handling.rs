@@ -7,6 +7,7 @@ use crate::thread_state::PendingApprovalPrompt;
 use crate::thread_state::PendingShellGuardRequest;
 use crate::thread_state::ThreadListenerCommand;
 use crate::thread_state::ThreadState;
+use crate::thread_state::finish_prompt;
 use crate::thread_state::resolve_server_request_on_thread_listener;
 use crate::thread_status::ThreadWatchActiveGuard;
 use crate::thread_status::ThreadWatchManager;
@@ -995,6 +996,9 @@ pub(crate) async fn apply_bespoke_event_handling(
             }
         }
         EventMsg::RequestUserInput(request) => {
+            let Some(reply) = conversation.question_reply(&request).await else {
+                return;
+            };
             let user_input_guard = thread_watch_manager
                 .note_user_input_requested(&conversation_id.to_string())
                 .await;
@@ -1023,10 +1027,10 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .await;
             tokio::spawn(async move {
                 on_request_user_input_response(
-                    event_turn_id,
+                    outgoing,
+                    reply,
                     pending_request_id,
                     rx,
-                    conversation,
                     thread_state,
                     user_input_guard,
                 )
@@ -1101,6 +1105,9 @@ pub(crate) async fn apply_bespoke_event_handling(
             });
         }
         EventMsg::RequestPermissions(request) => {
+            let Some(reply) = conversation.permissions_reply(&request).await else {
+                return;
+            };
             let permission_guard = thread_watch_manager
                 .note_permission_requested(&conversation_id.to_string())
                 .await;
@@ -1112,9 +1119,9 @@ pub(crate) async fn apply_bespoke_event_handling(
             };
             let params = PermissionsRequestApprovalParams {
                 thread_id: conversation_id.to_string(),
-                turn_id: request.turn_id.clone(),
-                item_id: request.call_id.clone(),
-                environment_id: request.environment_id.clone(),
+                turn_id: request.turn_id,
+                item_id: request.call_id,
+                environment_id: request.environment_id,
                 started_at_ms: request.started_at_ms,
                 cwd: request_cwd,
                 reason: request.reason,
@@ -1124,16 +1131,14 @@ pub(crate) async fn apply_bespoke_event_handling(
                 .send_request(ServerRequestPayload::PermissionsRequestApproval(params))
                 .await;
             let pending_response = PendingRequestPermissionsResponse {
-                call_id: request.call_id,
-                conversation_id,
-                turn_id: request.turn_id,
+                reply,
                 pending_request_id,
                 outgoing,
                 receiver: rx,
                 request_permissions_guard: permission_guard,
             };
             tokio::spawn(async move {
-                on_request_permissions_response(pending_response, conversation, thread_state).await;
+                on_request_permissions_response(pending_response, thread_state).await;
             });
         }
         EventMsg::DynamicToolCallRequest(_)
@@ -1915,71 +1920,45 @@ async fn handle_error_notification(
 }
 
 async fn on_request_user_input_response(
-    event_turn_id: String,
+    outgoing: ThreadScopedOutgoingMessageSender,
+    reply: codex_core::ReplyTo<CoreRequestUserInputResponse>,
     pending_request_id: RequestId,
     receiver: oneshot::Receiver<ClientRequestResult>,
-    conversation: Arc<CodexThread>,
     thread_state: Arc<Mutex<ThreadState>>,
     user_input_guard: ThreadWatchActiveGuard,
 ) {
-    let response = receiver.await;
-    resolve_server_request_on_thread_listener(&thread_state, pending_request_id).await;
-    drop(user_input_guard);
-    let value = match response {
-        Ok(Ok(value)) => value,
+    let Some(response) = finish_prompt(
+        &outgoing,
+        reply.closed(),
+        pending_request_id,
+        receiver,
+        &thread_state,
+        user_input_guard,
+    )
+    .await
+    else {
+        return;
+    };
+    let answers = match response {
+        Ok(Ok(value)) => serde_json::from_value::<ToolRequestUserInputResponse>(value)
+            .map(|answer| answer.answers)
+            .unwrap_or_else(|_| {
+                error!("failed to deserialize ToolRequestUserInputResponse");
+                Vec::new()
+            }),
         Ok(Err(err)) if is_turn_transition_server_request_error(&err) => return,
         Ok(Err(err)) => {
-            error!("request failed with client error: {err:?}");
-            let empty = CoreRequestUserInputResponse {
-                answers: Vec::new(),
-            };
-            if let Err(err) = conversation
-                .submit(Op::UserInputAnswer {
-                    id: event_turn_id,
-                    response: empty,
-                })
-                .await
-            {
-                error!("failed to submit UserInputAnswer: {err}");
-            }
-            return;
+            error!(code = err.code, "client rejected user input request");
+            Vec::new()
         }
         Err(err) => {
             error!("request failed: {err:?}");
-            let empty = CoreRequestUserInputResponse {
-                answers: Vec::new(),
-            };
-            if let Err(err) = conversation
-                .submit(Op::UserInputAnswer {
-                    id: event_turn_id,
-                    response: empty,
-                })
-                .await
-            {
-                error!("failed to submit UserInputAnswer: {err}");
-            }
-            return;
+            Vec::new()
         }
     };
+    let response = CoreRequestUserInputResponse { answers };
 
-    let response =
-        serde_json::from_value::<ToolRequestUserInputResponse>(value).unwrap_or_else(|err| {
-            error!("failed to deserialize ToolRequestUserInputResponse: {err}");
-            ToolRequestUserInputResponse {
-                answers: Vec::new(),
-            }
-        });
-    let response = CoreRequestUserInputResponse {
-        answers: response.answers,
-    };
-
-    if let Err(err) = conversation
-        .submit(Op::UserInputAnswer {
-            id: event_turn_id,
-            response,
-        })
-        .await
-    {
+    if let Err(err) = reply.send(response).await {
         error!("failed to submit UserInputAnswer: {err}");
     }
 }
@@ -2076,21 +2055,27 @@ fn mcp_server_elicitation_response_from_client_result(
 
 async fn on_request_permissions_response(
     pending_response: PendingRequestPermissionsResponse,
-    conversation: Arc<CodexThread>,
     thread_state: Arc<Mutex<ThreadState>>,
 ) {
     let PendingRequestPermissionsResponse {
-        call_id,
-        conversation_id,
-        turn_id,
+        reply,
         pending_request_id,
         outgoing,
         receiver,
         request_permissions_guard,
     } = pending_response;
-    let response = receiver.await;
-    resolve_server_request_on_thread_listener(&thread_state, pending_request_id.clone()).await;
-    drop(request_permissions_guard);
+    let Some(response) = finish_prompt(
+        &outgoing,
+        reply.closed(),
+        pending_request_id,
+        receiver,
+        &thread_state,
+        request_permissions_guard,
+    )
+    .await
+    else {
+        return;
+    };
     let response = match request_permissions_response_from_client_result(response) {
         Ok(Some(response)) => response,
         Ok(None) => return,
@@ -2098,40 +2083,20 @@ async fn on_request_permissions_response(
         // remain PathUri after crossing the app-server boundary.
         Err(err) => {
             let message = format!("failed to localize granted filesystem paths: {err}");
-            handle_error_notification(
-                conversation_id,
-                &turn_id,
-                TurnError {
-                    misalignment: None,
-                    message,
-                    codex_error_info: None,
-                    additional_details: None,
-                },
-                &outgoing,
-                &thread_state,
-            )
-            .await;
-            if let Err(err) = conversation.submit(Op::Interrupt).await {
+            if let Err(err) = reply.invalid_paths(message).await {
                 error!("failed to interrupt turn after invalid permission paths: {err}");
             }
             return;
         }
     };
-    if let Err(err) = conversation
-        .submit(Op::RequestPermissionsResponse {
-            id: call_id,
-            response,
-        })
-        .await
-    {
+
+    if let Err(err) = reply.send(response).await {
         error!("failed to submit RequestPermissionsResponse: {err}");
     }
 }
 
 struct PendingRequestPermissionsResponse {
-    call_id: String,
-    conversation_id: ThreadId,
-    turn_id: String,
+    reply: codex_core::ReplyTo<CoreRequestPermissionsResponse>,
     pending_request_id: RequestId,
     outgoing: ThreadScopedOutgoingMessageSender,
     receiver: oneshot::Receiver<ClientRequestResult>,
