@@ -7,9 +7,11 @@ use codex_extension_api::ContextContributor;
 use codex_extension_api::ExtensionData;
 use codex_extension_api::ExtensionFuture;
 use codex_extension_api::ExtensionRegistryBuilder;
-use codex_extension_api::ThreadLifecycleContributor;
-use codex_extension_api::ThreadStartInput;
-use codex_extension_api::ThreadStopInput;
+use codex_extension_api::TurnAbortInput;
+use codex_extension_api::TurnLifecycleContributor;
+use codex_extension_api::TurnStartInput;
+use codex_extension_api::TurnStartPhase;
+use codex_extension_api::TurnStopInput;
 use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_http_client::HttpClientFactory;
@@ -18,6 +20,9 @@ use codex_model_provider::ProviderAuthContext;
 use tokio_util::task::AbortOnDropHandle;
 
 use crate::policy::GitAttributionPolicy;
+use crate::policy::GitAttributionPrewarm;
+use crate::policy::POLICY_RESOLUTION_TIMEOUT;
+use crate::policy::SettingsRead;
 use crate::policy::auth_generation;
 use crate::policy::cached_attribution_policy;
 use crate::policy::resolve_attribution_policy;
@@ -44,12 +49,6 @@ impl GitAttributionExtension {
     }
 }
 
-// The first turn or thread shutdown takes sole ownership by removing this attachment.
-struct GitAttributionPrewarm {
-    auth_generation: u64,
-    task: AbortOnDropHandle<Option<GitAttributionPolicy>>,
-}
-
 impl ContextContributor for GitAttributionExtension {
     fn contribute_world_state<'a>(
         &'a self,
@@ -72,24 +71,17 @@ impl ContextContributor for GitAttributionExtension {
                 }
 
                 let prewarm = input
-                    .thread_store
+                    .turn_store
                     .remove::<GitAttributionPrewarm>()
-                    .and_then(Arc::into_inner)
-                    .filter(|prewarm| prewarm.auth_generation == current_auth_generation);
-                let policy = if let Some(prewarm) = prewarm
-                    && let Ok(policy) = prewarm.task.await
-                    && policy.as_ref().is_none_or(GitAttributionPolicy::is_fresh)
-                {
-                    policy
-                } else {
-                    resolve_attribution_policy(
-                        auth_manager,
-                        &self.base_url,
-                        &self.http_client_factory,
-                        auth.runtime_auth.as_ref(),
-                    )
-                    .await
-                };
+                    .and_then(Arc::into_inner);
+                let policy = resolve_attribution_policy(
+                    auth_manager,
+                    &self.base_url,
+                    &self.http_client_factory,
+                    auth.runtime_auth.as_ref(),
+                    prewarm,
+                )
+                .await;
                 let Some(policy) = policy else {
                     input.turn_store.insert(GitAttributionPolicy {
                         auth_generation: current_auth_generation,
@@ -122,44 +114,68 @@ impl ContextContributor for GitAttributionExtension {
     }
 }
 
-impl<C: Sync> ThreadLifecycleContributor<C> for GitAttributionExtension {
-    fn on_thread_start<'a>(&'a self, input: ThreadStartInput<'a, C>) -> ExtensionFuture<'a, ()> {
+impl TurnLifecycleContributor for GitAttributionExtension {
+    fn turn_start_phase(&self, _thread_store: &ExtensionData) -> TurnStartPhase {
+        TurnStartPhase::RegularTaskStart
+    }
+
+    fn on_turn_start<'a>(&'a self, input: TurnStartInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
             let auth = self.thread_auth(input.thread_store);
-            if !auth.credentials.current_auth_uses_codex_backend() {
+            let generation = auth_generation(&auth.credentials);
+            if cached_attribution_policy(input.thread_store, input.turn_store, generation).is_some()
+            {
                 return;
             }
-
-            // Overlap the settings request with MCP startup.
-            let auth_generation = auth_generation(&auth.credentials);
+            // Overlap real turn setup, never an idle thread. Cached auth avoids triggering
+            // proactive recovery in a task that can be dropped on turn cancellation.
+            let Some(cached) = auth
+                .credentials
+                .auth_cached()
+                .filter(|auth| auth.uses_codex_backend())
+            else {
+                return;
+            };
+            let captured_factory = auth.credentials.http_client_factory();
             let extension = self.clone();
             let task = AbortOnDropHandle::new(tokio::spawn(async move {
-                resolve_attribution_policy(
-                    &auth.credentials,
-                    &extension.base_url,
-                    &extension.http_client_factory,
-                    auth.runtime_auth.as_ref(),
+                tokio::time::timeout(
+                    POLICY_RESOLUTION_TIMEOUT,
+                    policy::read_settings(
+                        &auth.credentials,
+                        generation,
+                        (cached, captured_factory),
+                        &extension.base_url,
+                        &extension.http_client_factory,
+                        auth.runtime_auth.as_ref(),
+                    ),
                 )
                 .await
+                .unwrap_or(SettingsRead::TimedOut)
             }));
-            input.thread_store.insert(GitAttributionPrewarm {
-                auth_generation,
+            input.turn_store.insert(GitAttributionPrewarm {
+                auth_generation: generation,
                 task,
             });
         })
     }
 
-    fn on_thread_stop<'a>(&'a self, input: ThreadStopInput<'a>) -> ExtensionFuture<'a, ()> {
-        Box::pin(async move {
-            if let Some(prewarm) = input
-                .thread_store
-                .remove::<GitAttributionPrewarm>()
-                .and_then(Arc::into_inner)
-            {
-                prewarm.task.abort();
-                let _ = prewarm.task.await;
-            }
-        })
+    fn on_turn_stop<'a>(&'a self, input: TurnStopInput<'a>) -> ExtensionFuture<'a, ()> {
+        Box::pin(cancel_prefetch(input.turn_store))
+    }
+
+    fn on_turn_abort<'a>(&'a self, input: TurnAbortInput<'a>) -> ExtensionFuture<'a, ()> {
+        Box::pin(cancel_prefetch(input.turn_store))
+    }
+}
+
+async fn cancel_prefetch(store: &ExtensionData) {
+    if let Some(prewarm) = store
+        .remove::<GitAttributionPrewarm>()
+        .and_then(Arc::into_inner)
+    {
+        prewarm.task.abort();
+        let _ = prewarm.task.await;
     }
 }
 
@@ -175,7 +191,7 @@ pub fn install<C: Sync>(
         base_url,
         http_client_factory,
     });
-    registry.thread_lifecycle_contributor(extension.clone());
+    registry.turn_lifecycle_contributor(extension.clone());
     registry.prompt_contributor(extension);
 }
 
