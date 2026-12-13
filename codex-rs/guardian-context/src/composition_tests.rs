@@ -4,6 +4,65 @@ use codex_protocol::models::ImageReference;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn elastic_mcp_action_keeps_all_arguments_when_compact_json_fits() {
+    let source = serde_json::json!({
+        "tool": "mcp_tool_call", "server": "fixture", "tool_name": "read",
+        "arguments": {"rows": [1, 2, 3, 4, 5, 6, 7, 8]},
+    });
+    let compact = source.to_string();
+    let cap = crate::budget::content_tokens(&ContentItem::InputText {
+        text: format!("{compact}\n"),
+    }) + crate::budget::content_framing_tokens(1);
+    let action =
+        crate::PlannedAction::for_mcp(source.clone(), None, None, None, Some(cap)).unwrap();
+    let crate::PlannedActionKind::Command { json } = action.kind else {
+        panic!("expected standalone review");
+    };
+    assert!(!action.arguments_truncated);
+    assert!(!json.contains('\n'));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn elastic_mcp_action_bounds_escaped_unicode_and_marks_pending_review() {
+    let cap = 128;
+    let source = serde_json::json!({
+        "tool": "mcp_tool_call", "server": "fixture", "tool_name": "read",
+        "arguments": {"text": format!("start{}end", "字段\\\"\n".repeat(256))},
+    });
+    let action =
+        crate::PlannedAction::for_mcp(source, None, Some("parent"), None, Some(cap)).unwrap();
+    let crate::PlannedActionKind::Nested {
+        json,
+        enclosing_invocation_id,
+        ..
+    } = &action.kind
+    else {
+        panic!("expected nested review");
+    };
+    assert_eq!(enclosing_invocation_id, "parent");
+    let tokens = crate::budget::content_tokens(&ContentItem::InputText {
+        text: format!("{json}\n"),
+    }) + crate::budget::content_framing_tokens(1);
+    assert!(tokens <= cap);
+    let value = serde_json::from_str::<serde_json::Value>(json).unwrap();
+    assert_eq!(value["server"], "fixture");
+    assert_eq!(value["tool_name"], "read");
+    assert!(value.get("arguments").is_none());
+    let preview = value["arguments_preview"].as_str().unwrap();
+    assert!(preview.starts_with(r#"{"text":"start"#));
+    assert!(preview.contains("<truncated />"));
+    assert!(preview.ends_with(r#"end"}"#));
+    let context =
+        ComposedContext::for_pending_action(action, None, crate::ContextBudgeting::Elastic)
+            .unwrap();
+    assert!(context.planned_action_truncated);
+}
+
+#[test]
 fn pending_action_replays_the_encrypted_call_with_its_evidence_output() {
     let call: ResponseItem = serde_json::from_value(serde_json::json!({
         "type": "function_call",
@@ -16,6 +75,7 @@ fn pending_action_replays_the_encrypted_call_with_its_evidence_output() {
     }))
     .unwrap();
     let action = crate::PlannedAction {
+        arguments_truncated: false,
         kind: crate::PlannedActionKind::ToolCall(Box::new(call.clone())),
         reason: None,
         tool_descriptions: None,
@@ -49,6 +109,7 @@ fn elastic_pending_action_defers_the_exact_call_to_final_admission() {
     }))
     .unwrap();
     let action = crate::PlannedAction {
+        arguments_truncated: false,
         kind: crate::PlannedActionKind::ToolCall(Box::new(call.clone())),
         reason: None,
         tool_descriptions: None,
@@ -126,6 +187,7 @@ fn delivery_preserves_arbitrary_message_boundaries_and_rejects_them_for_sync() {
         ComposedContext {
             sections: sections(),
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         }
         .into_messages(),
@@ -148,6 +210,7 @@ fn delivery_preserves_arbitrary_message_boundaries_and_rejects_them_for_sync() {
         ComposedContext {
             sections: sections(),
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         }
         .into_user_inputs(),
@@ -175,6 +238,7 @@ fn long_text_and_file_image_delivery_is_lossless_bounded_and_fully_budgeted() {
             ]),
         }],
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     let estimated = context.estimated_tokens();

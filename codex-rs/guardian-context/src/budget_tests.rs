@@ -101,6 +101,7 @@ fn section_costs_keep_multimodal_payloads_separate() {
             },
         ],
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     assert_eq!(
@@ -185,6 +186,7 @@ fn section_estimate_bounds_the_delivered_message() {
                         ]),
                     }],
                     truncations: Vec::new(),
+                    planned_action_truncated: false,
                     enclosing_call: None,
                 };
                 assert_eq!(

@@ -111,10 +111,8 @@ pub(super) async fn collect_guardian_prompt_items_with_parent_turn(
         .get_guardian_package(session.thread_id)
         .await
         .and_then(|snapshot| snapshot.request_candidates);
-    let budgeting = parent_context.map_or_else(
-        || config.guardian_context_budgeting(),
-        |context| context.turn().config.guardian_context_budgeting(),
-    );
+    let budget_config = parent_context.map_or(&config, |context| &context.turn().config);
+    let budgeting = budget_config.guardian_context_budgeting();
     let retained_context = history
         .retained_context()
         .map(|context| budgeting.retained_message_view(context));
@@ -126,6 +124,7 @@ pub(super) async fn collect_guardian_prompt_items_with_parent_turn(
         &request,
         reasons.retry.or(reasons.approval),
         parent_context.and_then(|context| context.enclosing_invocation_id.as_deref()),
+        budget_config.guardian_sync_elastic_budget.as_ref(),
     )?;
     let permissions = super::permissions::for_request(&request, parent_context)?;
     let node_repl_snapshot = if node_repl_transcripts_enabled {

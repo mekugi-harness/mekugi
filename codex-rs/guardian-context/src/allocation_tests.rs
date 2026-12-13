@@ -48,6 +48,7 @@ fn reserves_ids_for_user_messages_and_native_call_outputs() {
         context: ComposedContext {
             sections: sections.to_vec(),
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         },
         config: &ElasticBudgetConfig::default(),
@@ -232,6 +233,7 @@ fn whole_images_use_defaults_and_charge_shared_framing_once() {
         })
         .into(),
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     {
