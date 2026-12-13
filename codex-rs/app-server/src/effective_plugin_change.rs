@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use codex_app_server_protocol::ConfigBatchWriteParams;
+use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::SkillsChangedNotification;
 use codex_core::ThreadManager;
 use codex_core_plugins::EffectivePluginsChange;
 use codex_core_plugins::remote::RemotePluginMaterialization;
@@ -13,6 +15,7 @@ use tracing::warn;
 
 use crate::config_manager::ConfigManager;
 use crate::config_manager_service::hook_trusted_hash_edit;
+use crate::outgoing_message::OutgoingMessageSender;
 use crate::request_processors::ConfigRequestProcessor;
 use crate::request_serialization::RequestSerializationAccess;
 use crate::request_serialization::RequestSerializationQueueKey;
@@ -22,6 +25,7 @@ use crate::request_serialization::RequestSerializationQueues;
 pub(crate) fn effective_plugins_changed_callback(
     auth_manager: Arc<AuthManager>,
     thread_manager: Arc<ThreadManager>,
+    outgoing: Arc<OutgoingMessageSender>,
     config_manager: ConfigManager,
     config_processor: ConfigRequestProcessor,
     request_serialization_queues: RequestSerializationQueues,
@@ -29,6 +33,16 @@ pub(crate) fn effective_plugins_changed_callback(
     Arc::new(move |change| {
         thread_manager.plugins_manager().clear_cache();
         thread_manager.skills_service().clear_cache();
+
+        // Installed metadata can expose cached skills outside the watched roots.
+        let outgoing = Arc::clone(&outgoing);
+        tokio::spawn(async move {
+            outgoing
+                .send_server_notification(ServerNotification::SkillsChanged(
+                    SkillsChangedNotification {},
+                ))
+                .await;
+        });
 
         let refresh_thread_manager = Arc::clone(&thread_manager);
         let reason = change.metadata_change_id.map_or(
