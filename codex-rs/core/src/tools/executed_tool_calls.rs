@@ -38,7 +38,7 @@ use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
-use crate::hook_environment_executor::with_environment_hooks;
+use crate::hook_environment_executor::with_tool_environment_hooks;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
@@ -46,6 +46,8 @@ use crate::tools::context::CaptureDeliveryCandidate;
 use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
+use crate::tools::handlers::ToolEnvironmentArgs;
+use crate::tools::handlers::function_tool_executor;
 use crate::tools::hook_names::HookToolName;
 use crate::tools::router::ToolCall;
 use crate::turn_metadata::TurnMetadataState;
@@ -849,8 +851,17 @@ impl ExecutedToolCalls {
                 // a synchronous shell hook may subsequently deny or rewrite.
                 if call.tool_name.is_default_namespace()
                     && call.tool_name.name == "exec_command"
-                    && with_environment_hooks(session, &step_context.environments)
-                        .has_blocking_pre_tool_use(&[HookToolName::bash().name()])
+                    && let Ok(owner) = function_tool_executor(
+                        &call.payload,
+                        &step_context.environments,
+                        |args: ToolEnvironmentArgs| args.environment_id,
+                    )
+                    && with_tool_environment_hooks(
+                        session,
+                        &step_context.environments,
+                        &[&owner.selection.environment_id],
+                    )
+                    .has_blocking_pre_tool_use(&[HookToolName::bash().name()])
                 {
                     recorded_call = ExecutedToolCall::truncated(
                         recorded_call.name,

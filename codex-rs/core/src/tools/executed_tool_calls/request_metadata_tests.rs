@@ -109,6 +109,75 @@ fn tool_calls_complete(item: &ResponseItem) -> Option<bool> {
         .and_then(|metadata| metadata.tool_calls_complete)
 }
 
+#[tokio::test]
+async fn nested_shell_metadata_only_considers_the_selected_executors_hooks() {
+    use crate::environment_selection::TurnEnvironmentState;
+    use crate::session::tests::make_session_and_context;
+
+    let (session, mut turn) = make_session_and_context().await;
+    let session = Arc::new(session);
+    let hooks = session.hooks().reconfigured(codex_hooks::HooksConfig {
+        feature_enabled: true,
+        ..Default::default()
+    });
+    session.services.hooks.store(Arc::new(hooks));
+
+    let mut other = turn.initial_environments.environments[0].clone();
+    let TurnEnvironmentState::Ready(environment) = &mut other else {
+        panic!("expected a ready executor");
+    };
+    environment.selection.environment_id = "other".to_string();
+    environment.config_mut().environment_hooks = serde_json::from_value(json!({
+        "PreToolUse": [{"matcher": "^Bash$", "hooks": [{"type":"command", "command":"echo reviewed"}]}]
+    })).expect("synthetic Bash hook");
+    turn.initial_environments.environments.push(other);
+    let step = StepContext::for_test(Arc::new(turn));
+    let primary = &step
+        .environments
+        .primary()
+        .expect("primary")
+        .selection
+        .environment_id;
+    for (arguments, redacted) in [
+        (json!({"cmd":"echo primary"}), false),
+        (
+            json!({"cmd":"echo primary", "environment_id": primary}),
+            false,
+        ),
+        (json!({"cmd":"echo other", "environment_id": "other"}), true),
+    ] {
+        let recorder = new_recorder(InitialHistory::New);
+        let cell = CellId::new("cell".to_string());
+        recorder.start_cell(&cell, "exec");
+        let call = ToolCall {
+            tool_name: codex_tools::ToolName::plain("exec_command"),
+            call_id: "nested".to_string(),
+            payload: ToolPayload::Function {
+                arguments: arguments.to_string(),
+            },
+            encrypted_function_args: None,
+            native_call: None,
+        };
+        recorder.record_tool_call(
+            &session,
+            &call,
+            &ToolCallSource::CodeMode {
+                cell_id: cell.as_str().to_string(),
+                runtime_tool_call_id: "nested".to_string(),
+            },
+            &step,
+        );
+        let state = recorder.lock_state();
+        let recorded = &state.cells[&cell].pending_calls["nested"];
+        let expected = if redacted {
+            ExecutedToolCall::truncated("exec_command".to_string(), arguments.to_string().len(), 0)
+        } else {
+            ExecutedToolCall::new("exec_command".to_string(), arguments)
+        };
+        assert_eq!(recorded, &expected);
+    }
+}
+
 #[test]
 fn selected_exec_result_uses_only_the_retained_wrapper_inventory() {
     let recorder = new_recorder(InitialHistory::New);
