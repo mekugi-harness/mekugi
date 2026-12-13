@@ -15,8 +15,7 @@ fn git(cwd: &Path, args: &[&str]) {
     assert!(output.status.success(), "Git {args:?} failed: {output:?}");
 }
 
-#[tokio::test]
-async fn remote_diff_preserves_slashes_in_the_default_branch_name() {
+async fn repo_with_slash_default_branch() -> (tempfile::TempDir, GitSha) {
     let repo = tempfile::tempdir().expect("create repository");
     let cwd = repo.path();
     git(cwd, &["init", "-b", "feature"]);
@@ -43,10 +42,31 @@ async fn remote_diff_preserves_slashes_in_the_default_branch_name() {
     git(cwd, &["add", "feature.txt"]);
     git(cwd, &["commit", "-m", "unpushed"]);
 
-    let diff = super::git_diff_to_remote(cwd).await.expect("remote diff");
+    (repo, release)
+}
+
+#[tokio::test]
+async fn remote_diff_preserves_slashes_in_the_default_branch_name() {
+    let (repo, release) = repo_with_slash_default_branch().await;
+    let diff = super::git_diff_to_remote(repo.path())
+        .await
+        .expect("remote diff");
     assert_eq!(diff.sha, release);
     assert!(diff.diff.contains("feature.txt"));
     assert!(!diff.diff.contains("release.txt"));
+}
+
+#[tokio::test]
+async fn remote_diff_scores_the_remote_tip_not_the_local_default() {
+    let (repo, _) = repo_with_slash_default_branch().await;
+    let cwd = repo.path();
+    // The local default moved to HEAD, but only the remote topic contains that commit.
+    git(cwd, &["branch", "release/stable"]);
+    git(cwd, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    let head = super::get_head_commit_hash(cwd).await.expect("topic SHA");
+    let diff = super::git_diff_to_remote(cwd).await.expect("remote diff");
+    assert_eq!(diff.sha, head);
+    assert!(diff.diff.is_empty());
 }
 
 #[tokio::test]
