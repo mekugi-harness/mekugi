@@ -108,22 +108,28 @@ async fn vertex_requests_use_command_auth_and_discover_namespaced_tools(
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
+    let discover = |response_id: &str, call_id: &str| {
+        responses::sse(vec![
+            responses::ev_response_created(response_id),
+            responses::ev_custom_tool_call(
+                call_id,
+                "exec",
+                r#"
+const names = ALL_TOOLS.map(({ name }) => name).filter(name =>
+    name.startsWith("records__") || name === "collaboration__spawn_agent");
+text(JSON.stringify(names.sort()));
+"#,
+            ),
+            responses::ev_completed(response_id),
+        ])
+    };
     let response = responses::mount_sse_sequence(
         &server,
         vec![
-            responses::sse(vec![
-                responses::ev_response_created("resp-1"),
-                responses::ev_custom_tool_call(
-                    "catalog-call",
-                    "exec",
-                    r#"
-const records = ALL_TOOLS.filter(({ name }) => name.startsWith("records__"));
-text(JSON.stringify(records.map(({ name }) => name).sort()));
-"#,
-                ),
-                responses::ev_completed("resp-1"),
-            ]),
+            discover("resp-1", "catalog-call"),
             responses::sse(vec![responses::ev_completed("resp-2")]),
+            discover("resp-3", "updated-catalog-call"),
+            responses::sse(vec![responses::ev_completed("resp-4")]),
         ],
     )
     .await;
@@ -151,6 +157,7 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
             config.model_provider_id = GCP_PROVIDER_ID.to_string();
             config.model_provider = provider;
             config.base_instructions = Some("Vertex test instructions".to_string());
+            config.allow_persistent_dynamic_tool_updates = true;
             config
                 .features
                 .set_enabled(
@@ -170,7 +177,7 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
         "properties": {},
         "additionalProperties": false,
     });
-    let dynamic_tool = DynamicToolSpec::Namespace(DynamicToolNamespaceSpec {
+    let mut records = DynamicToolNamespaceSpec {
         name: "records".to_string(),
         description: "Record tools.".to_string(),
         tools: vec![
@@ -187,11 +194,11 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
                 defer_loading: true,
             }),
         ],
-    });
+    };
     let thread = test
         .thread_manager
         .start_thread(StartThreadOptions {
-            dynamic_tools: vec![dynamic_tool],
+            dynamic_tools: vec![DynamicToolSpec::Namespace(records.clone())],
             ..test.start_thread_options().await
         })
         .await?;
@@ -199,10 +206,16 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
     test.session_configured = thread.session_configured;
 
     test.submit_turn("Look up a record").await?;
+    let DynamicToolNamespaceTool::Function(status) = &mut records.tools[0];
+    status.name = "updated_status".to_string();
+    test.codex
+        .replace_dynamic_tools(vec![DynamicToolSpec::Namespace(records)])
+        .await?;
+    test.submit_turn("Refresh the record status").await?;
 
     let requests = response.requests();
-    let [request, continuation] = requests.as_slice() else {
-        anyhow::bail!("expected a Vertex request and JavaScript continuation");
+    let [request, continuation, updated, updated_continuation] = requests.as_slice() else {
+        anyhow::bail!("expected two Vertex turns with JavaScript continuations");
     };
     assert_eq!(
         request.path(),
@@ -248,15 +261,28 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
         Some(MultiAgentVersion::V2)
     );
     let description = exec["description"].as_str().context("exec description")?;
-    assert!(description.contains("collaboration__spawn_agent"));
+    // Collaboration is deferred, not duplicated in the inline tool declarations.
+    assert!(!description.contains("### `collaboration__spawn_agent`"));
     assert!(description.contains("exec_command"));
-    let output =
-        super::code_mode::custom_tool_output_last_non_empty_text(continuation, "catalog-call")
-            .context("JavaScript should return the discovered tool names")?;
     assert_eq!(
-        serde_json::from_str::<Vec<String>>(&output)?,
-        ["records__lookup", "records__status"],
+        updated.header("x-openai-internal-codex-responses-lite"),
+        request.header("x-openai-internal-codex-responses-lite"),
     );
+    for (reply, call, status) in [
+        (continuation, "catalog-call", "records__status"),
+        (
+            updated_continuation,
+            "updated-catalog-call",
+            "records__updated_status",
+        ),
+    ] {
+        let output = super::code_mode::custom_tool_output_last_non_empty_text(reply, call)
+            .context("JavaScript should return the discovered tool names")?;
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&output)?,
+            ["collaboration__spawn_agent", "records__lookup", status],
+        );
+    }
     Ok(())
 }
 
