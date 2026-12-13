@@ -8,7 +8,10 @@ use codex_config::HookStateToml;
 use codex_config::McpServerConfig;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::AgentRuntimeOwnership;
+use codex_core::AgentTurnAdmission;
 use codex_core::ForkSnapshot;
+use codex_core::InheritedSessionId;
+use codex_core::RestrictRootCapabilities;
 use codex_core::StartThreadOptions;
 use codex_core::TurnInput;
 use codex_core::TurnInputRequest;
@@ -21,6 +24,7 @@ use codex_history::RolloutItem;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::built_in_model_providers;
 use codex_models_manager::bundled_models_response;
+use codex_protocol::SessionId;
 use codex_protocol::items::parse_hook_prompt_fragment;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ContentItem;
@@ -42,6 +46,7 @@ use codex_protocol::protocol::Op;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSettingsOverrides;
+use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::request_permissions::PermissionGrantScope;
@@ -235,9 +240,9 @@ from pathlib import Path
 import sys
 
 payload = json.load(sys.stdin)
-transcript = Path(payload["transcript_path"])
-payload["transcript_exists"] = transcript.exists()
-payload["transcript_text"] = transcript.read_text(encoding="utf-8") if transcript.exists() else ""
+transcript = Path(payload["transcript_path"]) if payload["transcript_path"] else None
+payload["transcript_exists"] = transcript is not None and transcript.exists()
+payload["transcript_text"] = transcript.read_text(encoding="utf-8") if payload["transcript_exists"] else ""
 with Path(r"{log_path}").open("a", encoding="utf-8") as handle:
     handle.write(json.dumps(payload) + "\n")
 print(json.dumps({{"continue": False, "decision": "block", "reason": "ignored"}}))
@@ -1575,14 +1580,33 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
     let test = builder.build(&server).await?;
 
     test.submit_turn("persist this before shutdown").await?;
-    test.codex.shutdown_and_wait().await?;
+    let root_id = test.session_configured.session_id;
+    let log = test.codex_home_path().join("session_end_hook_log.jsonl");
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::Custom("host".into()));
+    options.thread_source = Some(ThreadSource::Subagent);
+    options
+        .thread_extension_init
+        .insert(AgentRuntimeOwnership::Host);
+    options
+        .thread_extension_init
+        .insert(Arc::new(super::agent_control::HostRuntime) as Arc<dyn AgentTurnAdmission>);
+    options
+        .thread_extension_init
+        .insert(RestrictRootCapabilities);
+    options
+        .thread_extension_init
+        .insert(InheritedSessionId(root_id));
+    let child = test.thread_manager.start_thread(options).await?;
+    assert_eq!(child.session_configured.session_id, root_id);
+    assert_ne!(SessionId::from(child.thread_id), root_id);
+    child.thread.shutdown_and_wait().await?;
+    assert!(!log.exists(), "hosted child ended the live root session");
 
-    let inputs = read_hook_inputs_from_log(
-        test.codex_home_path()
-            .join("session_end_hook_log.jsonl")
-            .as_path(),
-    )?;
+    test.codex.shutdown_and_wait().await?;
+    let inputs = read_hook_inputs_from_log(&log)?;
     assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["session_id"], root_id.to_string());
     assert_eq!(inputs[0]["hook_event_name"], "SessionEnd");
     assert_eq!(inputs[0]["reason"], "other");
     assert_eq!(inputs[0]["transcript_exists"], true);
@@ -1591,6 +1615,40 @@ async fn session_end_flushes_transcript_and_ignores_control_output() -> Result<(
         .expect("session end transcript text");
     assert!(transcript.contains("persist this before shutdown"));
     assert!(transcript.contains("persisted answer"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_end_runs_for_an_independently_owned_attached_fork() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let test = test_codex()
+        .with_pre_build_hook(|home| {
+            write_session_end_hook(home).expect("write session end hook fixture");
+        })
+        .with_config(trust_discovered_hooks)
+        .build(&server)
+        .await?;
+    test.codex.ensure_rollout_materialized().await;
+    test.codex.flush_rollout().await?;
+    let mut options = test.start_thread_options().await;
+    options.attached_thread = true;
+    let fork = test
+        .thread_manager
+        .fork_legacy_thread(
+            ForkSnapshot::Interrupted,
+            options,
+            test.codex.rollout_path().expect("parent rollout path"),
+        )
+        .await?;
+    let fork_id = fork.session_configured.session_id;
+    assert_eq!(fork_id, SessionId::from(fork.thread_id));
+    assert_ne!(fork_id, test.session_configured.session_id);
+    fork.thread.shutdown_and_wait().await?;
+    let inputs =
+        read_hook_inputs_from_log(&test.codex_home_path().join("session_end_hook_log.jsonl"))?;
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["session_id"], fork_id.to_string());
     Ok(())
 }
 
@@ -1605,6 +1663,18 @@ async fn session_end_skips_subagents() -> Result<()> {
         })
         .with_config(trust_discovered_hooks);
     let test = builder.build(&server).await?;
+    let mut options = test.start_thread_options().await;
+    options.session_source = Some(SessionSource::Internal(
+        InternalSessionSource::MemoryConsolidation,
+    ));
+    options.thread_source = Some(ThreadSource::MemoryConsolidation);
+    options.config.ephemeral = true;
+    let worker = test.thread_manager.start_thread(options).await?;
+    assert_ne!(
+        worker.session_configured.session_id,
+        SessionId::from(worker.thread_id)
+    );
+    worker.thread.shutdown_and_wait().await?;
     for source in [
         SubAgentSource::Review,
         SubAgentSource::ThreadSpawn {
