@@ -27,6 +27,9 @@ use crate::shell::ShellType;
 use crate::tools::sandboxing::ToolError;
 use crate::unified_exec::exec_env_policy_from_shell_policy;
 
+// Each write costs a round trip. 10 MiB fits below both the 16 MiB WebSocket frame
+// limit and the 64 MiB Noise message limit after Base64 encoding.
+const HOOK_INPUT_CHUNK_BYTES: usize = 10 * 1024 * 1024;
 const MAX_HOOK_OUTPUT_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn with_environment_hooks(
@@ -123,7 +126,7 @@ impl HookEnvironmentExecutor for EnvironmentCommandExecutor {
         let environment_id = environment_id.to_owned();
         let command = command.to_owned();
         let env = env.clone();
-        let input_json = input_json.to_owned();
+        let input_json = hook_input(input_json);
         async move {
             let environment = self
                 .environments
@@ -137,7 +140,6 @@ impl HookEnvironmentExecutor for EnvironmentCommandExecutor {
 
             // Exec-server keeps pipe stdin open and older executors have no close-stdin RPC.
             // JSON is one line: read precisely that line, then give the hook a pipe that reaches EOF.
-            let input_json = format!("{input_json}\n").into_bytes();
             let script = match shell.shell_type {
                 // Start the hook on a new line so a leading `(` doesn't become Bash's arithmetic `((`.
                 ShellType::Sh | ShellType::Bash | ShellType::Zsh => format!(
@@ -169,27 +171,45 @@ impl HookEnvironmentExecutor for EnvironmentCommandExecutor {
                 .await
                 .context("environment command hook timed out during launch")??
                 .process;
-            let mut guard = HookProcessGuard(Some(Arc::clone(&process)));
-            let events = process.subscribe_events();
-            let output = tokio::time::timeout_at(deadline, async {
-                let written = process.write(input_json).await?;
-                if written.status != codex_exec_server::WriteStatus::Accepted {
-                    bail!("hook process did not accept its input: {:?}", written.status);
-                }
-                // A finished hook can deliver its decision while the read RPC is still queued.
-                tokio::select! {
-                    biased;
-                    Some(output) = pushed_hook_output(events) => Ok(output),
-                    result = read_hook_output(process.as_ref()) => result,
-                }
-            })
-            .await
-            .context("environment command hook timed out")??;
-            guard.0 = None;
-            Ok(output)
+            complete_hook(process, input_json, deadline).await
         }
         .boxed()
     }
+}
+
+fn hook_input(input_json: &str) -> Vec<u8> {
+    format!("{input_json}\n").into_bytes()
+}
+
+async fn complete_hook(
+    process: Arc<dyn ExecProcess>,
+    input_json: Vec<u8>,
+    deadline: tokio::time::Instant,
+) -> anyhow::Result<EnvironmentHookOutput> {
+    let mut guard = HookProcessGuard(Some(Arc::clone(&process)));
+    let events = process.subscribe_events();
+    let output = tokio::time::timeout_at(deadline, async {
+        for chunk in input_json.chunks(HOOK_INPUT_CHUNK_BYTES) {
+            let written = process.write(chunk.to_vec()).await?;
+            if written.status != codex_exec_server::WriteStatus::Accepted {
+                bail!(
+                    "hook process did not accept its input: {:?}",
+                    written.status
+                );
+            }
+        }
+        drop(input_json);
+        // A finished hook can deliver its decision while the read RPC is still queued.
+        tokio::select! {
+            biased;
+            Some(output) = pushed_hook_output(events) => Ok(output),
+            result = read_hook_output(process.as_ref()) => result,
+        }
+    })
+    .await
+    .context("environment command hook timed out")??;
+    guard.0 = None;
+    Ok(output)
 }
 
 async fn pushed_hook_output(mut events: ExecProcessEventReceiver) -> Option<EnvironmentHookOutput> {
@@ -265,3 +285,7 @@ impl HookOutputBuffer {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hook_environment_executor_tests.rs"]
+mod tests;
