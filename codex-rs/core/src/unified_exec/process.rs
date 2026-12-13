@@ -468,20 +468,26 @@ impl UnifiedExecProcess {
     }
 
     pub(super) async fn terminate_confirmed(&self) -> Result<(), UnifiedExecError> {
-        match &self.process_handle {
+        let result = match &self.process_handle {
             ProcessHandle::Local(process_handle) => {
                 process_handle.request_terminate();
                 self.termination_requested.store(true, Ordering::Release);
                 self.output.cancellation_token.cancelled().await;
                 return Ok(());
             }
-            ProcessHandle::ExecServer(process_handle) => {
-                process_handle
-                    .terminate()
-                    .await
-                    .map_err(|err| UnifiedExecError::process_failed(err.to_string()))?;
-            }
-        }
+            ProcessHandle::ExecServer(process_handle) => process_handle.terminate().await,
+        };
+        // A runtime timeout can race a log append while result delivery is paused.
+        // Stop the command first, then let the current capture publish its chunk
+        // before aborting the reader. A stalled log must not prevent shutdown.
+        let _capture = if self.timed_out() {
+            tokio::time::timeout(REMOTE_OUTPUT_DRAIN_GRACE, self.output.output_buffer.lock())
+                .await
+                .ok()
+        } else {
+            None
+        };
+        result.map_err(|err| UnifiedExecError::process_failed(err.to_string()))?;
         // Termination confirms exit without reporting a new exit code. Keep any
         // status the output collector published while the request was in flight.
         self.state_tx.send_modify(|state| state.has_exited = true);

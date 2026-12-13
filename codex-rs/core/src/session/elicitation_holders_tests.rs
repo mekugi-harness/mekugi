@@ -69,11 +69,16 @@ async fn wait_until_released(pause_state: &mut watch::Receiver<bool>) {
         .expect("elicitation service should remain available");
 }
 
-#[test_case::test_case(true, "call-1"; "capture_on")]
-#[test_case::test_case(false, "call-1"; "capture_off")]
-#[test_case::test_case(true, "network-prompt"; "distinct_network_prompt_identity")]
+#[test_case::test_case(true, "call-1", false; "capture_on")]
+#[test_case::test_case(false, "call-1", false; "capture_off")]
+#[test_case::test_case(true, "network-prompt", false; "distinct_network_prompt_identity")]
+#[test_case::test_case(false, "cancelled", true; "cancelled_before_claim")]
 #[tokio::test]
-async fn command_approval_holds_an_elicitation_until_response(capture: bool, prompt_id: &str) {
+async fn command_approval_holds_an_elicitation_until_response(
+    capture: bool,
+    prompt_id: &str,
+    cancel: bool,
+) {
     let (session, mut turn_context, events) = make_session_and_context_with_rx().await;
     let (timing, timing_start) = start_timing(&mut turn_context, capture);
     *session.active_turn.lock().await = Some(ActiveTurn::default());
@@ -120,9 +125,26 @@ async fn command_approval_holds_an_elicitation_until_response(capture: bool, pro
     assert_eq!(event.plugin_id.as_deref(), Some("sample@openai-curated"));
     assert_eq!(event.script_path.as_deref(), Some("scripts/run.py"));
     wait_until_held(&mut pause_state).await;
-    session
-        .notify_approval(prompt_id, ReviewDecision::Approved)
-        .await;
+    let timeouts = session.services.elicitations.command_timeouts.subscribe();
+    assert!(*timeouts.borrow());
+    if cancel {
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(!*timeouts.borrow());
+        assert!(!*pause_state.borrow());
+        return;
+    }
+    let (pending, _) = session
+        .take_pending_approval(prompt_id, None)
+        .await
+        .expect("pending command");
+    // Simulate persistence after claiming the decision but before the waiter receives it.
+    assert!(!*timeouts.borrow());
+    assert!(*pause_state.borrow());
+    pending
+        .sender
+        .send(ReviewDecision::Approved)
+        .expect("live request");
     request.await.expect("approval task");
     wait_until_released(&mut pause_state).await;
     assert_user_wait(&timing, timing_start, capture);

@@ -19,6 +19,7 @@ use rmcp::model::RequestId;
 use tokio::sync::oneshot;
 
 use crate::agent::types::AgentExecutionGuard;
+use crate::elicitation::PauseGuard;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInput;
 use crate::session::TurnInputQueue;
@@ -158,12 +159,18 @@ pub(crate) struct AcceptedUserInputResponse {
     pub(crate) response: RequestUserInputResponse,
 }
 
-type PendingApprovals = SyncMutex<HashMap<String, PendingApproval>>;
+// Claiming a decision releases the timeout pause before policy persistence or delivery.
+struct RegisteredApproval {
+    approval: PendingApproval,
+    _timeout_pause: Option<PauseGuard>,
+}
+
+type PendingApprovals = SyncMutex<HashMap<String, RegisteredApproval>>;
 
 /// The originating turn and its unique prompt ID stay valid even if the active turn changes.
 pub(crate) struct ApprovalPromptGuard<'a> {
     approvals: Weak<PendingApprovals>,
-    events: &'a async_channel::Sender<Event>,
+    events: Option<&'a async_channel::Sender<Event>>,
     turn_id: &'a str,
     approval_id: &'a str,
 }
@@ -171,13 +178,19 @@ pub(crate) struct ApprovalPromptGuard<'a> {
 impl Drop for ApprovalPromptGuard<'_> {
     fn drop(&mut self) {
         if let Some(approvals) = self.approvals.upgrade() {
-            approvals
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(self.approval_id);
+            let mut approvals = approvals.lock().unwrap_or_else(PoisonError::into_inner);
+            // Ordinary command prompts may reuse a call ID. Never remove a live replacement.
+            if self.events.is_some()
+                || approvals
+                    .get(self.approval_id)
+                    .is_some_and(|entry| entry.approval.sender.is_closed())
+            {
+                approvals.remove(self.approval_id);
+            }
         }
+        let Some(events) = self.events else { return };
         // The session channel is unbounded. Enqueue resolution before a same-host waiter can prompt.
-        let _ = self.events.try_send(Event {
+        let _ = events.try_send(Event {
             id: self.turn_id.to_owned(),
             msg: EventMsg::ApprovalPromptResolved {
                 approval_id: self.approval_id.to_owned(),
@@ -189,7 +202,7 @@ impl Drop for ApprovalPromptGuard<'_> {
 impl TurnState {
     pub(crate) fn track_approval_prompt<'a>(
         &self,
-        events: &'a async_channel::Sender<Event>,
+        events: Option<&'a async_channel::Sender<Event>>,
         turn_id: &'a str,
         approval_id: &'a str,
     ) -> ApprovalPromptGuard<'a> {
@@ -207,18 +220,23 @@ impl TurnState {
         tx: oneshot::Sender<ReviewDecision>,
         kind: PendingApprovalKind,
         turn_id: String,
+        timeout_pause: Option<PauseGuard>,
     ) -> Option<PendingApproval> {
         self.pending_approvals
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(
                 key,
-                PendingApproval {
-                    sender: tx,
-                    kind,
-                    turn_id,
+                RegisteredApproval {
+                    approval: PendingApproval {
+                        sender: tx,
+                        kind,
+                        turn_id,
+                    },
+                    _timeout_pause: timeout_pause,
                 },
             )
+            .map(|entry| entry.approval)
     }
 
     pub(crate) fn remove_pending_approval(
@@ -231,11 +249,11 @@ impl TurnState {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(expected) = expected_turn_id
-            && approvals.get(key)?.turn_id != expected
+            && approvals.get(key)?.approval.turn_id != expected
         {
             return None;
         }
-        approvals.remove(key)
+        approvals.remove(key).map(|entry| entry.approval)
     }
 
     pub(crate) fn clear_pending_waiters(&mut self) {

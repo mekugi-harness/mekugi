@@ -396,6 +396,103 @@ fn pruning_protects_recent_processes_even_if_exited() {
     assert_eq!(candidate, Some(1));
 }
 
+#[test_case::test_case(false; "running")]
+#[test_case::test_case(true; "already_exited")]
+#[tokio::test(start_paused = true)]
+async fn one_shot_runtime_resumes_before_result_delivery(exited: bool) {
+    let process = crate::unified_exec::process_tests::remote_process(
+        codex_exec_server::WriteStatus::Accepted,
+        None,
+    )
+    .await;
+    let service = crate::elicitation::ElicitationService::new();
+    let delivery = service.tool_results.register();
+    let prompt = service.command_timeouts.register();
+    let timeout = Duration::from_secs(2);
+    let mut completion = Completion {
+        timeout,
+        timed_out: false,
+        process: &std::sync::OnceLock::new(),
+    };
+    let mut collect = Box::pin(UnifiedExecProcessManager::collect_one_shot_output(
+        &process,
+        &service,
+        Instant::now() + timeout,
+        &mut completion,
+    ));
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    tokio::time::advance(timeout * 3).await;
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    assert!(!process.timed_out());
+    drop(prompt);
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    if exited {
+        process.terminate_confirmed().await.expect("remote exit");
+    }
+    tokio::time::advance(timeout).await;
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    assert_eq!(process.timed_out(), !exited);
+    assert!(process.has_exited());
+    drop(delivery);
+    let _output = collect.await;
+    assert_eq!(completion.timed_out, !exited);
+    assert_eq!(process.exit_code(), if exited { None } else { Some(124) });
+}
+
+#[test_case::test_case(false; "in_flight")]
+#[test_case::test_case(true; "stalled")]
+#[tokio::test(start_paused = true)]
+async fn one_shot_timeout_waits_for_in_flight_capture(stalled: bool) {
+    let process = crate::unified_exec::process_tests::remote_process(
+        codex_exec_server::WriteStatus::Accepted,
+        None,
+    )
+    .await;
+    let service = crate::elicitation::ElicitationService::new();
+    let delivery = service.tool_results.register();
+    let timeout = Duration::from_secs(2);
+    let mut completion = Completion {
+        timeout,
+        timed_out: false,
+        process: &std::sync::OnceLock::new(),
+    };
+    let mut collect = Box::pin(UnifiedExecProcessManager::collect_one_shot_output(
+        &process,
+        &service,
+        Instant::now() + timeout,
+        &mut completion,
+    ));
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    // Simulate the remote reader holding the buffer across a log append.
+    let mut capture = process.output_handles().output_buffer.lock().await;
+    tokio::time::advance(timeout).await;
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    assert!(process.timed_out());
+    assert!(!process.cancellation_token().is_cancelled());
+    if stalled {
+        tokio::time::advance(Duration::from_secs(6)).await;
+        assert!(futures::poll!(collect.as_mut()).is_pending());
+        assert!(process.cancellation_token().is_cancelled());
+    } else {
+        capture.push_chunk(ExecOutputStream::Stdout, b"tail");
+    }
+    drop(capture);
+    assert!(futures::poll!(collect.as_mut()).is_pending());
+    assert!(process.cancellation_token().is_cancelled());
+    drop(delivery);
+    let output = collect.await;
+    assert_eq!(
+        output.to_bytes(),
+        if stalled {
+            b"".as_slice()
+        } else {
+            b"tail".as_slice()
+        }
+    );
+    assert!(completion.timed_out);
+    assert_eq!(process.exit_code(), Some(124));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing() {

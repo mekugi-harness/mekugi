@@ -3202,8 +3202,9 @@ impl Session {
                 sender,
                 crate::state::PendingApprovalKind::FileChange,
                 turn.sub_id.clone(),
+                /*timeout_pause*/ None,
             );
-            state.track_approval_prompt(&self.tx_event, &turn.sub_id, &approval_id)
+            state.track_approval_prompt(Some(&self.tx_event), &turn.sub_id, &approval_id)
         };
         let _elicitation = self.services.elicitations.register();
         let timing_owner = self.user_wait_timing_owner(turn, Some(call_id));
@@ -3264,13 +3265,17 @@ impl Session {
     ) -> ReviewDecision {
         let (network_approval_context, turn_binding) = network_approval.unzip();
         let user_wait_owner = self.user_wait_timing_owner(turn_context, timing_call_id);
-        let _elicitation = self.services.elicitations.register();
+        let elicitations = &self.services.elicitations;
+        let _delivery = elicitations.tool_results.register();
+        // Writes and network callbacks can block a running command throughout the request.
+        let proposed = network_approval_context.is_none() && kind != ExecApprovalKind::WriteStdin;
+        let _running = (!proposed).then(|| elicitations.command_timeouts.register());
         //  command-level approvals use `call_id`.
         // `approval_id` identifies subcommand callbacks and stdin writes.
         let effective_approval_id = approval_id.clone().unwrap_or_else(|| call_id.clone());
         // Add the tx_approve callback to the map before sending the request.
         let (tx_approve, rx_approve) = oneshot::channel();
-        let (prev_entry, _network_prompt) = {
+        let (prev_entry, _prompt) = {
             let mut active = self.active_turn.lock().await;
             // The proxy reviews with the active turn's settings. A sandbox retry
             // keeps its originating step's settings even after a background cell yields.
@@ -3293,10 +3298,11 @@ impl Session {
                         tx_approve,
                         crate::state::PendingApprovalKind::Command(kind),
                         turn_context.sub_id.clone(),
+                        proposed.then(|| elicitations.command_timeouts.register()),
                     );
-                    let prompt = network_approval_context.as_ref().map(|_| {
+                    let prompt = (proposed || network_approval_context.is_some()).then(|| {
                         ts.track_approval_prompt(
-                            &self.tx_event,
+                            network_approval_context.as_ref().map(|_| &self.tx_event),
                             &turn_context.sub_id,
                             &effective_approval_id,
                         )
@@ -3306,6 +3312,8 @@ impl Session {
                 None => (None, None),
             }
         };
+        // Cancel the receiver before the prompt guard checks for an abandoned request.
+        let response = rx_approve;
         if prev_entry.is_some() {
             warn!("Overwriting existing pending approval for call_id: {effective_approval_id}");
         }
@@ -3363,7 +3371,7 @@ impl Session {
         });
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;
-        let decision = rx_approve.await.unwrap_or(ReviewDecision::Abort);
+        let decision = response.await.unwrap_or(ReviewDecision::Abort);
         if let Some(approval) = ItemApproval::from_review_decision(&decision) {
             self.record_item_approval(&turn_context.sub_id, item_id, approval)
                 .await;
