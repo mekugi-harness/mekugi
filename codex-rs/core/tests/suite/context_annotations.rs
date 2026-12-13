@@ -77,7 +77,6 @@ async fn selected_skill_identities_are_native_and_not_duplicated() -> Result<()>
                     max_context_tokens: None,
                     bundled_skills_enabled: false,
                     cloud_skill_enabled: false,
-                    shadow_selection_enabled: false,
                 });
                 builder = builder.with_extensions(Arc::new(extensions.build()));
             }
@@ -299,7 +298,6 @@ async fn check_managed_skill_catalog(
         max_context_tokens,
         bundled_skills_enabled: false,
         cloud_skill_enabled: false,
-        shadow_selection_enabled: false,
     });
     let test = test_codex()
         .with_model("gpt-6.2-sol")

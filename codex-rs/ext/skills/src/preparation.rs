@@ -27,7 +27,7 @@ pub(crate) async fn prepare_catalogs(
         .flatten();
     let (mut executor, host_catalog) = futures::join!(
         discover_executor_catalog(thread_state, providers, input, &config, cloud_enabled),
-        discover_host_catalog(providers, input, &config),
+        discover_host_catalog(providers, input),
     );
     if discovery_v2 {
         apply_plugin_denials(&mut executor, input.selected_plugins);
@@ -85,13 +85,10 @@ async fn discover_executor_catalog(
 async fn discover_host_catalog(
     providers: &SkillProviders,
     input: &StepPreparationInput<'_>,
-    config: &SkillsExtensionConfig,
 ) -> Option<SkillCatalog> {
     let host_snapshot = HostSkillsSnapshot::for_step(input.step_store, input.turn_store)
         .filter(|_| providers.has_host_provider())?;
-    if !config.include_instructions && !config.shadow_selection_enabled {
-        return Some(SkillCatalog::default());
-    }
+    // Explicit host mentions still need a catalog when automatic listing is disabled.
     Some(
         providers
             .list_host_for_turn(SkillListQuery {
