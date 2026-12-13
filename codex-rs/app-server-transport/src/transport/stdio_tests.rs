@@ -35,3 +35,29 @@ fn file_read_writes_the_same_json_line_directly() {
         assert_eq!(output.get_ref(), &expected);
     }
 }
+
+#[test]
+fn initialize_name_leaves_the_request_intact_for_dispatch() {
+    let line = r#"{"id":7,"method":"initialize","params":{"clientInfo":{"name":"mekugi","version":"1"},"capabilities":{"experimentalApi":true}}}"#;
+    let message = parse_incoming_message(line).expect("valid initialize request");
+    assert_eq!(
+        stdio_initialize_client_name(&message).as_deref(),
+        Some("mekugi")
+    );
+    assert_eq!(
+        serde_json::to_value(message).expect("serialize request"),
+        serde_json::from_str::<serde_json::Value>(line).expect("parse fixture")
+    );
+}
+
+#[test]
+fn invalid_input_and_unrelated_requests_do_not_identify_a_client() {
+    assert!(parse_incoming_message("{").is_none());
+    for line in [
+        r#"{"id":1,"method":"initialize","params":{}}"#,
+        r#"{"id":2,"method":"thread/list","params":{"clientInfo":{"name":"other","version":"1"}}}"#,
+    ] {
+        let message = parse_incoming_message(line).expect("valid request envelope");
+        assert_eq!(stdio_initialize_client_name(&message), None);
+    }
+}
