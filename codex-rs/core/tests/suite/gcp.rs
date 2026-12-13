@@ -92,14 +92,17 @@ async fn vertex_credential_file_is_retained_when_refreshing_after_401() -> Resul
     Ok(())
 }
 
-#[test_case("gpt-6.1-sol", false; "sol")]
-#[test_case("gpt-6.1-terra", false; "terra")]
-#[test_case("gpt-6.2-astra", false; "astra_62")]
-#[test_case("gpt-6.2-sol", false; "sol_62")]
-#[test_case("gpt-6.1-sol", true; "sol_incremental")]
+#[test_case("gpt-6.1-sol", false, false; "sol")]
+#[test_case("gpt-6.1-terra", false, false; "terra")]
+#[test_case("gpt-6.2-astra", false, false; "astra_62")]
+#[test_case("gpt-6.2-sol", false, false; "sol_62")]
+#[test_case("gpt-6.1-sol", false, true; "sol_incremental")]
+#[test_case("gpt-6.1-sol", true, false; "sol_lite")]
+#[test_case("gpt-6.1-terra", true, true; "terra_lite_incremental")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vertex_requests_use_command_auth_and_discover_namespaced_tools(
     model: &str,
+    responses_lite: bool,
     incremental_tools: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -133,9 +136,13 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
     provider.auth = Some(auth_fixture.auth());
 
     let mut test = test_codex()
-        .with_model_info_override(model, |model| {
-            model.use_responses_lite = true;
-            model.tool_mode = Some(ToolMode::CodeModeOnly);
+        .with_model_info_override(model, move |model| {
+            model.use_responses_lite = responses_lite;
+            model.tool_mode = Some(if responses_lite {
+                ToolMode::CodeModeOnly
+            } else {
+                ToolMode::Direct
+            });
             model.supports_search_tool = true;
             model.multi_agent_version = Some(MultiAgentVersion::V2);
         })
@@ -146,7 +153,14 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
             config.base_instructions = Some("Vertex test instructions".to_string());
             config
                 .features
-                .set_enabled(Feature::IncrementalToolsLegacyGcp, incremental_tools)
+                .set_enabled(
+                    if responses_lite {
+                        Feature::IncrementalTools
+                    } else {
+                        Feature::IncrementalToolsLegacyGcp
+                    },
+                    incremental_tools,
+                )
                 .expect("configure incremental tools on Vertex");
         })
         .build_with_auto_env(&server)
@@ -199,24 +213,34 @@ text(JSON.stringify(records.map(({ name }) => name).sort()));
         Some("Bearer vertex-access-token")
     );
     assert_eq!(
-        request.header("x-openai-internal-codex-responses-lite"),
-        None
+        request
+            .header("x-openai-internal-codex-responses-lite")
+            .as_deref(),
+        responses_lite.then_some("true")
     );
     let additional_tools = request.inputs_of_type("additional_tools");
-    assert_eq!(additional_tools.len(), usize::from(incremental_tools));
     let body = request.body_json();
     assert_eq!(body["model"], model);
     assert_eq!(request.instructions_text(), "Vertex test instructions");
-    let top_level_tools = body["tools"]
-        .as_array()
-        .context("Vertex request should include model tools")?;
-    let exec = if incremental_tools {
-        assert!(top_level_tools.is_empty());
-        responses::namespace_child_tool(&additional_tools[0], "functions", "exec")
-    } else {
-        top_level_tools
+    let exec = if responses_lite {
+        assert_eq!(body.get("tools"), None);
+        assert_eq!(body["parallel_tool_calls"], false);
+        additional_tools
             .iter()
-            .find(|tool| tool["type"] == "custom" && tool["name"] == "exec")
+            .find_map(|item| responses::namespace_child_tool(item, "functions", "exec"))
+    } else {
+        assert_eq!(additional_tools.len(), usize::from(incremental_tools));
+        let top_level_tools = body["tools"]
+            .as_array()
+            .context("Vertex request should include model tools")?;
+        if incremental_tools {
+            assert!(top_level_tools.is_empty());
+            responses::namespace_child_tool(&additional_tools[0], "functions", "exec")
+        } else {
+            top_level_tools
+                .iter()
+                .find(|tool| tool["type"] == "custom" && tool["name"] == "exec")
+        }
     }
     .context("Vertex request should expose JavaScript execution")?;
     assert_eq!(
@@ -293,7 +317,12 @@ async fn vertex_requests_omit_reasoning_summaries(model: &str) -> Result<()> {
 
     let body = response.single_request().body_json();
     assert_eq!(body["model"], model);
-    assert_eq!(body["reasoning"], json!({"effort": "high"}));
+    let expected_reasoning = if model == "gpt-6.1-sol" {
+        json!({"effort": "high", "context": "all_turns"})
+    } else {
+        json!({"effort": "high"})
+    };
+    assert_eq!(body["reasoning"], expected_reasoning);
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
     assert_eq!(body.get("stream_options"), None);
 
@@ -362,10 +391,11 @@ async fn vertex_guardian_requests_use_luna() -> Result<()> {
         vec![
             responses::sse(vec![
                 responses::ev_response_created("parent-tool"),
-                responses::ev_function_call(
+                responses::ev_custom_tool_call_with_namespace(
                     "reviewed-tool",
-                    "exec_command",
-                    r#"{"cmd":"true","sandbox_permissions":"require_escalated","justification":"test"}"#,
+                    "functions",
+                    "exec",
+                    r#"text(await tools.exec_command({cmd: "true", sandbox_permissions: "require_escalated", justification: "test"}));"#,
                 ),
                 responses::ev_completed("parent-tool"),
             ]),
