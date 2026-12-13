@@ -346,7 +346,7 @@ async fn get_default_branch(cwd: &Path) -> Option<String> {
             && let Ok(sym) = String::from_utf8(symref_output.stdout)
         {
             let trimmed = sym.trim();
-            if let Some((_, name)) = trimmed.rsplit_once('/') {
+            if let Some(name) = trimmed.strip_prefix(&format!("refs/remotes/{remote}/")) {
                 return Some(name.to_string());
             }
         }
@@ -466,103 +466,54 @@ async fn branch_ancestry(cwd: &Path) -> Option<Vec<String>> {
     Some(ancestry)
 }
 
-// Helper for a single branch: return the remote SHA if present on any remote
-// and the distance (commits ahead of HEAD) for that branch. The first item is
-// None if the branch is not present on any remote. Returns None if distance
-// could not be computed due to git errors/timeouts.
+// Score the same remote commit that the diff will use. A local branch with the
+// same name may already contain HEAD even when its remote is behind.
 async fn branch_remote_and_distance(
     cwd: &Path,
     branch: &str,
     remotes: &[String],
-) -> Option<(Option<GitSha>, usize)> {
-    // Try to find the first remote ref that exists for this branch (origin prioritized by caller).
-    let mut found_remote_sha: Option<GitSha> = None;
-    let mut found_remote_ref: Option<String> = None;
+    head: &GitSha,
+) -> Option<(GitSha, usize)> {
+    // The caller orders remotes with origin first.
     for remote in remotes {
         let remote_ref = format!("refs/remotes/{remote}/{branch}");
-        let Some(verify_output) =
+        let verify =
             run_git_command_with_timeout(&["rev-parse", "--verify", "--quiet", &remote_ref], cwd)
-                .await
-        else {
-            // Mirror previous behavior: if the verify call times out/fails at the process level,
-            // treat the entire branch as unusable.
-            return None;
-        };
-        if !verify_output.status.success() {
+                .await?;
+        if !verify.status.success() {
             continue;
         }
-        let Ok(sha) = String::from_utf8(verify_output.stdout) else {
-            // Mirror previous behavior and skip the entire branch on parse failure.
-            return None;
-        };
-        found_remote_sha = Some(GitSha::new(sha.trim()));
-        found_remote_ref = Some(remote_ref);
-        break;
-    }
-
-    // Compute distance as the number of commits HEAD is ahead of the branch.
-    // Prefer local branch name if it exists; otherwise fall back to the remote ref (if any).
-    let count_output = if let Some(local_count) =
-        run_git_command_with_timeout(&["rev-list", "--count", &format!("{branch}..HEAD")], cwd)
-            .await
-    {
-        if local_count.status.success() {
-            local_count
-        } else if let Some(remote_ref) = &found_remote_ref {
-            match run_git_command_with_timeout(
-                &["rev-list", "--count", &format!("{remote_ref}..HEAD")],
-                cwd,
-            )
-            .await
-            {
-                Some(remote_count) => remote_count,
-                None => return None,
-            }
-        } else {
-            return None;
+        let sha = String::from_utf8(verify.stdout).ok()?;
+        let sha = sha.trim();
+        if sha == head.0 {
+            return Some((head.clone(), 0));
         }
-    } else if let Some(remote_ref) = &found_remote_ref {
-        match run_git_command_with_timeout(
-            &["rev-list", "--count", &format!("{remote_ref}..HEAD")],
+        let count = run_git_command_with_timeout(
+            &["rev-list", "--count", &format!("{sha}..{}", head.0)],
             cwd,
         )
-        .await
-        {
-            Some(remote_count) => remote_count,
-            None => return None,
+        .await?;
+        if !count.status.success() {
+            return None;
         }
-    } else {
-        return None;
-    };
-
-    if !count_output.status.success() {
-        return None;
+        let distance = String::from_utf8(count.stdout).ok()?.trim().parse().ok()?;
+        return Some((GitSha::new(sha), distance));
     }
-    let Ok(distance_str) = String::from_utf8(count_output.stdout) else {
-        return None;
-    };
-    let Ok(distance) = distance_str.trim().parse::<usize>() else {
-        return None;
-    };
-
-    Some((found_remote_sha, distance))
+    None
 }
 
 // Finds the closest sha that exist on any of branches and also exists on any of the remotes.
 async fn find_closest_sha(cwd: &Path, branches: &[String], remotes: &[String]) -> Option<GitSha> {
-    // A sha and how many commits away from HEAD it is.
+    let head = get_head_commit_hash(cwd).await?;
     let mut closest_sha: Option<(GitSha, usize)> = None;
     for branch in branches {
-        let Some((maybe_remote_sha, distance)) =
-            branch_remote_and_distance(cwd, branch, remotes).await
+        let Some((remote_sha, distance)) =
+            branch_remote_and_distance(cwd, branch, remotes, &head).await
         else {
             continue;
         };
-        let Some(remote_sha) = maybe_remote_sha else {
-            // Preserve existing behavior: skip branches that are not present on a remote.
-            continue;
-        };
-        if distance == 0 {
+        // A descendant also scores zero. Only the exact tip can end the search early.
+        if remote_sha == head {
             return Some(remote_sha);
         }
         match &closest_sha {
