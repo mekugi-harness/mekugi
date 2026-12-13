@@ -113,3 +113,25 @@ fn explicit_skill_sources_replace_only_the_matching_stock_prompt() {
         ["review", "review/references/a.md"]
     );
 }
+
+#[test]
+fn linked_skill_selection_does_not_acquire_the_label_as_a_source() {
+    for link in [
+        "[$deploy](skill://executor-04/deploy/SKILL.md)",
+        "[$deploy] (/workspace/skills/deploy/SKILL.md)",
+    ] {
+        assert!(user_references(link).is_empty());
+        for prompt in [format!("$deploy {link}"), format!("{link} $deploy")] {
+            assert!(message_skill_sources(&prompt).next().is_none());
+        }
+        assert_eq!(
+            user_references(&format!("{link} $deploy/guide.md $review @notes.md")),
+            ["$deploy/guide.md", "$review", "@notes.md"]
+        );
+    }
+    assert_eq!(
+        user_references("Use $deploy and $deploy/guide.md"),
+        ["$deploy", "$deploy/guide.md"]
+    );
+    assert_eq!(user_references("[$deploy](not-a-skill)"), ["$deploy"]);
+}

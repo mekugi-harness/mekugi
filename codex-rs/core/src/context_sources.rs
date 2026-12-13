@@ -654,11 +654,30 @@ fn is_environment_reference(reference: &str) -> bool {
 
 /// Recognize source references in text, not bare paths, escaped markers, email addresses or shell vars.
 fn references(text: &str) -> Vec<String> {
+    scan_references(text, /*select_linked_skills*/ false)
+}
+
+// User turns have a separate installation-aware skill selector. Do not acquire
+// a link label as a bare source or suppress that selector by the same name.
+fn user_references(text: &str) -> Vec<String> {
+    scan_references(text, /*select_linked_skills*/ true)
+}
+
+fn scan_references(text: &str, select_linked_skills: bool) -> Vec<String> {
+    let mut linked_skills = HashSet::new();
     let mut found = Vec::new();
     let mut index = 0;
     while index < text.len() {
         let tail = &text[index..];
         let marker = text.as_bytes()[index];
+        if select_linked_skills
+            && marker == b'['
+            && let Some((name, length)) = codex_skills::linked_skill_mention(tail)
+        {
+            linked_skills.insert(name);
+            index += length;
+            continue;
+        }
         let changes = tail.starts_with("mchanges:");
         if !matches!(marker, b'@' | b'$') && !changes {
             index += tail.chars().next().map_or(1, char::len_utf8);
@@ -736,6 +755,13 @@ fn references(text: &str) -> Vec<String> {
             found.push(text[start..end].to_string());
         }
     }
+    if !linked_skills.is_empty() {
+        found.retain(|source| {
+            !source
+                .strip_prefix('$')
+                .is_some_and(|name| linked_skills.contains(name))
+        });
+    }
     found
 }
 
@@ -788,12 +814,12 @@ pub(crate) fn has_message_sources(message: &str) -> bool {
 }
 
 pub(crate) fn message_skill_sources(message: &str) -> impl Iterator<Item = String> {
-    references(message).into_iter().filter_map(|reference| {
-        match parse_reference(&reference).ok()?.target {
+    user_references(message)
+        .into_iter()
+        .filter_map(|reference| match parse_reference(&reference).ok()?.target {
             Target::Skill(skill) => Some(skill),
             Target::File(_) | Target::Changes(_) => None,
-        }
-    })
+        })
 }
 
 /// Acquire sources at accepted user-input recording, separately from user-authored text.
@@ -804,14 +830,16 @@ pub(crate) fn record_user_sources<'a>(
     message: &'a str,
 ) -> futures::future::BoxFuture<'a, CodexResult<()>> {
     Box::pin(async move {
+        let sources = user_references(message);
+        if sources.is_empty() {
+            return Ok(());
+        }
         let cancellation = CancellationToken::new();
         let _cancel_on_drop = cancellation.clone().drop_guard();
         let step = session
             .capture_speculative_step_context(Arc::clone(turn), &cancellation)
             .await?;
-        let selection = ReloadSelection {
-            sources: references(message),
-        };
+        let selection = ReloadSelection { sources };
         let mut acquisitions = Vec::new();
         if let Some(body) = acquire_selection(
             session,
