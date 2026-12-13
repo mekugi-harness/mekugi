@@ -279,6 +279,7 @@ pub(crate) fn spawn_exit_watcher(
             }
         }
         exit_token.cancelled().await;
+        process.wait_for_graceful_termination().await;
         let _ = process.elapsed.set(started_at.elapsed());
         output_drained.notified().await;
         // Deferred network denial deliberately remains observable for a short

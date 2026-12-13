@@ -1741,3 +1741,64 @@ async fn pipe_spawn_no_stdin_can_preserve_inherited_fds() -> anyhow::Result<()> 
 #[cfg(target_os = "linux")]
 #[path = "spawn_helper_tests.rs"]
 pub(crate) mod spawn_helper_tests;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn graceful_group_cleanup_finishes_after_the_leader_exits() -> anyhow::Result<()> {
+    let python = find_python().ok_or_else(|| anyhow::anyhow!("python required"))?;
+    let script = r#"
+import os, signal, sys, time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+if not os.fork():
+    def handle_term(*_):
+        with open(sys.argv[1], 'w') as f:
+            f.write('handled')
+    signal.signal(signal.SIGTERM, handle_term)
+    print('worker:', os.getpid(), sep='', flush=True)
+time.sleep(10)
+"#;
+    let env = std::env::vars().collect();
+    for tty in [false, true] {
+        let root = tempfile::tempdir()?;
+        let marker = root.path().join("term");
+        let args = vec![
+            "-c".to_owned(),
+            script.to_owned(),
+            marker.display().to_string(),
+        ];
+        let spawned = if tty {
+            spawn_pty_process(
+                &python,
+                &args,
+                root.path(),
+                &env,
+                &None,
+                TerminalSize::default(),
+                crate::ChildFds::Inherited(&[]),
+            )
+            .await?
+        } else {
+            spawn_pipe_process(&python, &args, root.path(), &env, &None, &[]).await?
+        };
+        let (session, mut output, exit) = combine_spawned_output(spawned);
+        let pid = wait_for_marker_pid(&mut output, "worker:", 3_000).await?;
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            session.terminate_gracefully(),
+        )
+        .await?;
+        assert!(started.elapsed() >= crate::process_group::CANCELLATION_TERMINATION_GRACE_PERIOD);
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), exit).await??,
+            0
+        );
+        assert_eq!(std::fs::read_to_string(&marker)?, "handled");
+        assert!(
+            wait_for_process_exit(pid, 3_000).await?,
+            "worker survived cleanup"
+        );
+    }
+    Ok(())
+}

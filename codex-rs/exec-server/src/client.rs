@@ -138,6 +138,7 @@ use crate::protocol::WireFsWriteFileParams;
 use crate::protocol::WriteParams;
 use crate::protocol::WriteResponse;
 use crate::rpc::RpcCallError;
+use crate::rpc::RpcCallTimeout;
 use crate::rpc::RpcClient;
 use codex_http_client::HttpClientFactory;
 
@@ -926,7 +927,9 @@ impl ExecServerClient {
             EXEC_TERMINATE_METHOD,
             &TerminateParams {
                 process_id: process_id.clone(),
+                graceful: false,
             },
+            RpcCallTimeout::None,
         )
         .await
     }
@@ -1004,7 +1007,8 @@ impl ExecServerClient {
         &self,
         params: FsCloseParams,
     ) -> Result<FsCloseResponse, ExecServerError> {
-        self.call_for_cleanup(FS_CLOSE_METHOD, &params).await
+        self.call_for_cleanup(FS_CLOSE_METHOD, &params, RpcCallTimeout::None)
+            .await
     }
 
     pub async fn fs_write_file(
@@ -1376,13 +1380,18 @@ impl ExecServerClient {
         self.map_rpc_call_result(rpc_client.call(method, params).await)
     }
 
-    async fn call_for_cleanup<P, T>(&self, method: &str, params: &P) -> Result<T, ExecServerError>
+    async fn call_for_cleanup<P, T>(
+        &self,
+        method: &str,
+        params: &P,
+        timeout: RpcCallTimeout,
+    ) -> Result<T, ExecServerError>
     where
         P: serde::Serialize,
         T: serde::de::DeserializeOwned,
     {
         let rpc_client = self.inner.rpc_client().await?;
-        self.map_rpc_call_result(rpc_client.call_for_cleanup(method, params).await)
+        self.map_rpc_call_result(rpc_client.call_for_cleanup(method, params, timeout).await)
     }
 
     fn map_rpc_call_result<T>(
@@ -1709,6 +1718,25 @@ impl Session {
 
     pub(crate) async fn terminate(&self) -> Result<(), ExecServerError> {
         self.client.terminate(&self.process_id).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn terminate_gracefully(&self) -> Result<(), ExecServerError> {
+        let params = TerminateParams {
+            process_id: self.process_id.clone(),
+            graceful: true,
+        };
+        // Time out only the reply, never abandon a stop waiting for outbound capacity.
+        let stop = || {
+            self.client.call_for_cleanup::<_, TerminateResponse>(
+                EXEC_TERMINATE_METHOD,
+                &params,
+                RpcCallTimeout::After(Duration::from_secs(10)),
+            )
+        };
+        if stop().await.is_err() {
+            stop().await?;
+        }
         Ok(())
     }
 

@@ -429,6 +429,32 @@ impl UnifiedExecProcess {
         }
     }
 
+    pub(super) async fn terminate_gracefully(self: Arc<Self>) {
+        if *self.finished.borrow() || self.termination_requested.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        match &self.process_handle {
+            ProcessHandle::Local(handle) => handle.terminate_gracefully().await,
+            ProcessHandle::ExecServer(handle) => {
+                if let Err(err) = handle.terminate_gracefully().await {
+                    self.fail_and_terminate(err.to_string());
+                    return;
+                }
+            }
+        }
+        if let Some(task) = &self.output_task {
+            task.abort();
+        }
+        self.finish_termination();
+    }
+
+    pub(super) async fn wait_for_graceful_termination(&self) {
+        // The exec server delays its own exit notification until the group is stopped.
+        if let ProcessHandle::Local(handle) = &self.process_handle {
+            handle.wait_for_graceful_termination().await;
+        }
+    }
+
     pub(super) async fn terminate_confirmed(&self) -> Result<(), UnifiedExecError> {
         match &self.process_handle {
             ProcessHandle::Local(process_handle) => {

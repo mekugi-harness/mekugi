@@ -79,7 +79,7 @@ const EXITED_PROCESS_RETENTION: Duration = Duration::from_millis(25);
 const EXITED_PROCESS_RETENTION: Duration = Duration::from_secs(30);
 
 struct RunningProcess {
-    session: ExecCommandSession,
+    session: Arc<ExecCommandSession>,
     tty: bool,
     pipe_stdin: bool,
     accepted_stdin_write_ids: Arc<Mutex<AcceptedStdinWriteIds>>,
@@ -131,6 +131,12 @@ struct ProcessStart;
 enum ProcessEntry {
     Starting(Arc<ProcessStart>),
     Running(Box<RunningProcess>),
+}
+
+#[must_use]
+pub(crate) enum Termination {
+    Complete(TerminateResponse),
+    Graceful(Arc<ExecCommandSession>),
 }
 
 struct Inner {
@@ -326,7 +332,7 @@ impl LocalProcess {
             process_map.insert(
                 process_id.clone(),
                 ProcessEntry::Running(Box::new(RunningProcess {
-                    session: spawned.session,
+                    session: Arc::new(spawned.session),
                     tty: params.tty,
                     pipe_stdin: params.pipe_stdin,
                     accepted_stdin_write_ids: Arc::new(
@@ -563,30 +569,24 @@ impl LocalProcess {
         Ok(SignalResponse {})
     }
 
-    pub(crate) async fn terminate_process(
-        &self,
-        params: TerminateParams,
-    ) -> Result<TerminateResponse, JSONRPCErrorError> {
-        let running = {
-            let mut process_map = self.inner.processes.lock().await;
-            match process_map.get_mut(&params.process_id) {
-                Some(ProcessEntry::Running(process)) => {
-                    if process.exit_code.is_some() {
-                        return Ok(TerminateResponse { running: false });
-                    }
-                    process.termination_requested = true;
-                    process.session.terminate();
-                    true
+    pub(crate) async fn begin_termination(&self, params: TerminateParams) -> Termination {
+        let mut processes = self.inner.processes.lock().await;
+        let running = match processes.get_mut(&params.process_id) {
+            Some(ProcessEntry::Running(process)) if process.exit_code.is_none() => {
+                process.termination_requested = true;
+                if params.graceful {
+                    return Termination::Graceful(Arc::clone(&process.session));
                 }
-                Some(ProcessEntry::Starting(_)) => {
-                    process_map.remove(&params.process_id);
-                    true
-                }
-                None => false,
+                process.session.terminate();
+                true
             }
+            Some(ProcessEntry::Starting(_)) => {
+                processes.remove(&params.process_id);
+                true
+            }
+            _ => false,
         };
-
-        Ok(TerminateResponse { running })
+        Termination::Complete(TerminateResponse { running })
     }
 }
 
@@ -716,10 +716,6 @@ impl LocalExecProcess {
     async fn signal(&self, signal: ProcessSignal) -> Result<(), ExecServerError> {
         self.backend.signal(&self.process_id, signal).await
     }
-
-    async fn terminate(&self) -> Result<(), ExecServerError> {
-        self.backend.terminate(&self.process_id).await
-    }
 }
 
 impl ExecProcess for LocalExecProcess {
@@ -753,7 +749,11 @@ impl ExecProcess for LocalExecProcess {
     }
 
     fn terminate(&self) -> ExecProcessFuture<'_, ()> {
-        Box::pin(LocalExecProcess::terminate(self))
+        Box::pin(self.backend.terminate(&self.process_id, /*graceful*/ false))
+    }
+
+    fn terminate_gracefully(&self) -> ExecProcessFuture<'_, ()> {
+        Box::pin(self.backend.terminate(&self.process_id, /*graceful*/ true))
     }
 }
 
@@ -806,12 +806,24 @@ impl LocalProcess {
         Ok(())
     }
 
-    async fn terminate(&self, process_id: &ProcessId) -> Result<(), ExecServerError> {
-        self.terminate_process(TerminateParams {
-            process_id: process_id.clone(),
-        })
-        .await
-        .map_err(map_handler_error)?;
+    async fn terminate(
+        &self,
+        process_id: &ProcessId,
+        graceful: bool,
+    ) -> Result<(), ExecServerError> {
+        let stop = self
+            .begin_termination(TerminateParams {
+                process_id: process_id.clone(),
+                graceful,
+            })
+            .await;
+        if let Termination::Graceful(session) = stop {
+            tokio::spawn(async move { session.terminate_gracefully().await })
+                .await
+                .map_err(|err| {
+                    ExecServerError::Protocol(format!("failed to stop process: {err}"))
+                })?;
+        }
         Ok(())
     }
 }
@@ -894,6 +906,16 @@ fn watch_exit(
     let process_span = tracing::info_span!(parent: None, "codex.exec_server.process");
     async move {
         let exit_code = exit_rx.await.unwrap_or(-1);
+        // Keep the map usable and do not let an early leader exit acknowledge a
+        // repeated cleanup before the remaining process group has been stopped.
+        let session = {
+            let processes = inner.processes.lock().await;
+            let Some(ProcessEntry::Running(process)) = processes.get(&process_id) else {
+                return;
+            };
+            Arc::clone(&process.session)
+        };
+        session.wait_for_graceful_termination().await;
         let notification = {
             let mut processes = inner.processes.lock().await;
             if let Some(ProcessEntry::Running(process)) = processes.get_mut(&process_id) {
@@ -1063,6 +1085,43 @@ mod tests {
             arg0: None,
             sandbox: None,
         }
+    }
+
+    #[test]
+    fn omitted_graceful_flag_preserves_immediate_termination_on_the_wire() {
+        let wire = serde_json::json!({"processId": "proc-1"});
+        let params: TerminateParams = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!params.graceful);
+        assert_eq!(serde_json::to_value(params).unwrap(), wire);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn graceful_cleanup_does_not_hold_the_process_map() {
+        let backend = LocalProcess::default();
+        let mut params = test_exec_params(HashMap::new());
+        params.argv = vec!["/bin/sleep".into(), "5".into()];
+        let process_id = params.process_id.clone();
+        backend
+            .start_process(params, ProcessTelemetry::default())
+            .await
+            .expect("test process");
+        let Termination::Graceful(session) = backend
+            .begin_termination(TerminateParams {
+                process_id,
+                graceful: true,
+            })
+            .await
+        else {
+            panic!("expected a live process")
+        };
+        let grace = session.terminate_gracefully();
+        tokio::pin!(grace);
+        assert!(futures::poll!(grace.as_mut()).is_pending());
+        assert!(backend.inner.processes.try_lock().is_ok());
+        timeout(Duration::from_secs(2), grace)
+            .await
+            .expect("bounded grace");
     }
 
     #[tokio::test]
@@ -1486,7 +1545,7 @@ mod tests {
         let previous = processes.insert(
             process_id.clone(),
             ProcessEntry::Running(Box::new(RunningProcess {
-                session: dummy_session(),
+                session: Arc::new(dummy_session()),
                 tty: false,
                 pipe_stdin: false,
                 accepted_stdin_write_ids: Arc::new(Mutex::new(AcceptedStdinWriteIds::default())),
