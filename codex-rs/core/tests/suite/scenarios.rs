@@ -2294,7 +2294,7 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
         )?;
     let cwd = PathUri::from_host_native_path(&workspace_path)?;
     test.submit_turn_with_environments(
-        "Read the review and deployment instructions, find all deployment installations, then read the instructions from env-04.",
+        "Follow [$deploy](skill://executor-04/deploy/SKILL.md). Read the review and deployment instructions, find all deployment installations, then read the instructions from env-04.",
         Some(vec![TurnEnvironmentSelection {
             selected_capability_roots: Default::default(),
             environment_id: "env-04".to_string(),
@@ -2306,10 +2306,17 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
     .await?;
     let requests = mock.requests();
     assert_eq!(requests.len(), 5);
+    let selected = format!(
+        "<skill>\n<name>deploy</name>\n<path>skill://executor-04/deploy/SKILL.md</path>\n{executor_contents}\n</skill>"
+    );
+    assert!(requests[0].message_input_texts("user").contains(&selected));
+    // Mekugi adds stable call anchors to long tool outputs before model projection.
+    let read = mock
+        .function_call_output_text("read-env-04")
+        .expect("executor read output");
     let recovered: serde_json::Value = serde_json::from_str(
-        &mock
-            .function_call_output_text("read-env-04")
-            .expect("executor read output"),
+        read.strip_prefix("[call c4]\n")
+            .expect("fourth tool output anchor"),
     )?;
     assert_eq!(recovered["contents"], executor_contents);
     assert_eq!(recovered["resource"], "skill://executor-04/deploy/SKILL.md");
@@ -2320,10 +2327,17 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
         .map(core_test_support::responses::ResponsesRequest::body_json)
         .collect::<Vec<_>>();
     for body in &mut bodies {
+        let mut call = 0;
         for item in body["input"].as_array_mut().expect("request input") {
             if item["type"] == "function_call_output" {
-                let mut output: serde_json::Value =
-                    serde_json::from_str(item["output"].as_str().expect("tool output"))?;
+                call += 1;
+                let label = format!("[call c{call}]\n");
+                let json = item["output"]
+                    .as_str()
+                    .expect("tool output")
+                    .strip_prefix(&label)
+                    .expect("stable tool output anchor");
+                let mut output: serde_json::Value = serde_json::from_str(json)?;
                 for location in output["installations"].as_array_mut().into_iter().flatten() {
                     if location["skill_root"] == deployment_path.inferred_native_path_string() {
                         location["skill_root"] = json!("<ENV_04_SKILL_ROOT>");
@@ -2337,7 +2351,7 @@ async fn skill_read_recovers_omitted_installation_and_reads_selected_environment
     insta::assert_snapshot!(
         "skill_read_installation_recovery_request_history",
         context_snapshot::format_context_snapshot(
-            "Astra reads Cloud instructions, discovers an omitted deployment installation, and reads its instructions from env-04.",
+            "Astra loads the explicitly selected env-04 skill, reads Cloud instructions, discovers an omitted installation, and reads env-04 again.",
             &bodies.iter().map(SnapshotEntry::body).collect::<Vec<_>>(),
             &ContextSnapshotOptions::default().rewrite_known_segments(),
         )

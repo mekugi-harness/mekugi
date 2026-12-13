@@ -996,20 +996,22 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             if let Some(context) = additional_context {
                 record_delivered_additional_context(sess, turn_context, model_info, context).await;
             }
-            let source_message = match input_item.as_ref() {
+            let sources = match input_item.as_ref() {
                 TurnInput::UserInput { content, .. } => {
-                    let text: Vec<_> = content
-                        .iter()
-                        .filter_map(|part| match part {
-                            ResolvedUserInput::Text { text, .. } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect();
-                    text.iter()
-                        .any(|text| crate::context_sources::has_message_sources(text))
-                        .then(|| text.join("\n"))
+                    let texts = content.iter().filter_map(|part| match part {
+                        ResolvedUserInput::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    });
+                    // Steers do not run build_skills_and_plugins. Their linked
+                    // labels still need the ordinary source acquisition route.
+                    let select_linked_skills = persist_context == PersistContext::TurnStart
+                        && turn_context
+                            .extension_data
+                            .get::<SelectedSkillContext>()
+                            .is_some();
+                    crate::context_sources::user_references(texts, select_linked_skills)
                 }
-                _ => None,
+                _ => Vec::new(),
             };
             // Tool outputs retain their durability barrier, including in mixed input batches.
             let input_persist_context = if persist_context == PersistContext::SteeredUserInput
@@ -1036,8 +1038,8 @@ pub(crate) async fn run_hooks_and_record_input_entries(
                 if is_user_input {
                     accepted_user_input = true;
                 }
-                if let Some(message) = source_message {
-                    crate::context_sources::record_user_sources(sess, turn_context, &message)
+                if !sources.is_empty() {
+                    crate::context_sources::record_user_sources(sess, turn_context, sources)
                         .await?;
                 }
             }
@@ -1257,14 +1259,12 @@ async fn build_skills_and_plugins(
         HostSkillsSnapshot::for_step(&step_context.extension_data, &turn_context.extension_data)?;
     let skills_outcome = skills_snapshot.outcome();
     let connector_slug_counts = HashMap::new();
-    let references: HashSet<String> = user_input
-        .iter()
-        .filter_map(|input| match input {
-            UserInput::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .flat_map(crate::context_sources::message_skill_sources)
-        .collect();
+    let texts = user_input.iter().filter_map(|input| match input {
+        UserInput::Text { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    let references: HashSet<String> =
+        crate::context_sources::message_skill_sources(texts).collect();
     let typed_names = user_input
         .iter()
         .filter_map(|input| match input {
