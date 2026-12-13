@@ -316,6 +316,15 @@ async fn refresh_registered_catalogs_for_step(
 
 #[tokio::test]
 async fn installed_extension_uses_host_service_snapshot() -> TestResult {
+    check_host_mention(/*include_instructions*/ true).await
+}
+
+#[tokio::test]
+async fn explicit_host_mention_resolves_without_automatic_listing() -> TestResult {
+    check_host_mention(/*include_instructions*/ false).await
+}
+
+async fn check_host_mention(include_instructions: bool) -> TestResult {
     let codex_home = test_codex_home();
     let skill_path = codex_home.join("skills").join("demo").join("SKILL.md");
     std::fs::create_dir_all(
@@ -324,8 +333,10 @@ async fn installed_extension_uses_host_service_snapshot() -> TestResult {
             .ok_or("skill path should have a parent")?,
     )?;
     std::fs::write(&skill_path, DEMO_SKILL_CONTENTS)?;
-    let mut config = default_config();
-    config.shadow_selection_enabled = true;
+    let config = TestConfig {
+        include_instructions,
+        ..default_config()
+    };
 
     let mut builder = ExtensionRegistryBuilder::new();
     install(&mut builder, skills_extension_config);
@@ -390,8 +401,13 @@ async fn installed_extension_uses_host_service_snapshot() -> TestResult {
     let expected_skill = format!(
         "<skill>\n<name>demo</name>\n<path>{skill_prompt_path}</path>\n{DEMO_SKILL_CONTENTS}\n</skill>"
     );
+    let mut expected = Vec::new();
+    if include_instructions {
+        expected.push(("developer", expected_catalog));
+    }
+    expected.push(("user", expected_skill));
     assert_eq!(
-        vec![("developer", expected_catalog), ("user", expected_skill),],
+        expected,
         fragments
             .iter()
             .map(|fragment| (fragment.role(), fragment.render().expect_text()))
@@ -3286,7 +3302,6 @@ struct TestConfig {
     omit_descriptions: bool,
     bundled_skills_enabled: bool,
     cloud_skill_enabled: bool,
-    shadow_selection_enabled: bool,
 }
 
 fn default_config() -> TestConfig {
@@ -3296,7 +3311,6 @@ fn default_config() -> TestConfig {
         omit_descriptions: false,
         bundled_skills_enabled: true,
         cloud_skill_enabled: true,
-        shadow_selection_enabled: false,
     }
 }
 
@@ -3308,7 +3322,6 @@ fn skills_extension_config(config: &TestConfig) -> SkillsExtensionConfig {
         max_context_tokens: None,
         bundled_skills_enabled: config.bundled_skills_enabled,
         cloud_skill_enabled: config.cloud_skill_enabled,
-        shadow_selection_enabled: config.shadow_selection_enabled,
     }
 }
 
