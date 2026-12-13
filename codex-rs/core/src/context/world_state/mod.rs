@@ -63,6 +63,7 @@ pub(crate) use multi_agent_usage_hint::MultiAgentUsageHintState;
 pub(crate) use permissions::PermissionDescription;
 pub(crate) use permissions::PermissionsState;
 pub(crate) use persistent_mode::PersistentModeState;
+pub(crate) use persistent_mode::PersistentTurnBudgetState;
 pub(crate) use plugins_instructions::PluginsInstructionsState;
 pub(crate) use realtime::RealtimeState;
 pub(crate) use tools::NamespaceFormat;
@@ -131,6 +132,13 @@ impl WorldStateUpdate {
     pub(crate) fn standalone(mut self) -> Self {
         self.placement = Placement::Standalone;
         self
+    }
+
+    pub(crate) fn item(item: ResponseItem) -> Self {
+        Self {
+            placement: Placement::Standalone,
+            content: WorldStateUpdateContent::Item(Box::new(item)),
+        }
     }
 
     pub(crate) fn prefix_item(item: ResponseItem) -> Self {

@@ -47,6 +47,7 @@ use codex_protocol::openai_models::MultiAgentMessages;
 use codex_protocol::openai_models::MultiAgentModeMessages;
 use codex_protocol::openai_models::MultiAgentRoleMessages;
 use codex_protocol::openai_models::MultiAgentToolMessages;
+use codex_protocol::openai_models::PersistentTurnBudget;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::openai_models::ReasoningEffortPreset;
 use codex_protocol::openai_models::ToolMessage;
@@ -2300,12 +2301,19 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
                         effort: ReasoningEffort::Persistent,
                         description: ReasoningEffort::Persistent.to_string(),
                     });
-                model
+                let messages = model
                     .model_messages
                     .as_mut()
-                    .expect("model instruction metadata")
-                    .persistent_instructions =
+                    .expect("model instruction metadata");
+                messages.persistent_instructions =
                     Some(format!("Persistent instructions for {}.", model.slug));
+                messages.persistent_turn_budget =
+                    (model.slug == MODEL_A).then(|| PersistentTurnBudget {
+                        instructions: "Check the report.".into(),
+                        deadline_template: "Finish by {{ deadline }}.".into(),
+                        budget_seconds: 3600,
+                        refresh_interval_seconds: None,
+                    });
             }
         })
         .build_with_auto_env(&server)
@@ -2350,6 +2358,20 @@ async fn persistent_instructions_follow_mid_turn_model_changes() -> Result<()> {
             json!({"model": MODEL_A, "instructions": [initial]}),
             json!({"model": MODEL_B, "instructions": [initial, update]}),
         ]
+    );
+    let retirement = "The previous reasoning budget and deadline no longer apply.";
+    let first = requests[0].message_input_texts("developer");
+    let second = requests[1].message_input_texts("developer");
+    assert!(first.iter().any(|text| text.starts_with(
+        "<developer_instructions>Check the report.</developer_instructions>\n\nFinish by "
+    )));
+    assert!(!first.iter().any(|text| text == retirement));
+    assert_eq!(
+        second
+            .iter()
+            .filter(|text| text.as_str() == retirement)
+            .count(),
+        1
     );
     Ok(())
 }
