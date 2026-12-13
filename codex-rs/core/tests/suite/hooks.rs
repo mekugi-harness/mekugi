@@ -1901,16 +1901,30 @@ async fn async_hook_context_is_injected_into_the_active_turn(allow: bool) -> Res
     fs_wait::wait_for_path_exists(finished_path, Duration::from_secs(5))
         .await
         .context("timed out waiting for the async hook to finish")?;
+    let mut completions = Vec::new();
+    let mut observe_prompt = |event: &EventMsg| match event {
+        EventMsg::HookStarted(event) if event.run.event_name == HookEventName::UserPromptSubmit => {
+            panic!("async prompt hooks must not emit a start notification")
+        }
+        EventMsg::HookCompleted(event)
+            if event.run.event_name == HookEventName::UserPromptSubmit =>
+        {
+            completions.push(event.run.clone());
+        }
+        _ => {}
+    };
+    let mut is_warning = |event: &EventMsg| {
+        observe_prompt(event);
+        matches!(
+            event,
+            EventMsg::Warning(warning)
+                if warning.message == "async warning for observe async context immediately"
+        )
+    };
     assert!(
         timeout(
             Duration::from_millis(150),
-            wait_for_event(&test.codex, |event| {
-                matches!(
-                    event,
-                    EventMsg::Warning(warning)
-                        if warning.message == "async warning for observe async context immediately"
-                )
-            }),
+            wait_for_event(&test.codex, &mut is_warning),
         )
         .await
         .is_err(),
@@ -1919,41 +1933,28 @@ async fn async_hook_context_is_injected_into_the_active_turn(allow: bool) -> Res
     fs::write(release_path, "ready").context("release gated shell command")?;
     timeout(
         Duration::from_secs(5),
-        wait_for_event(&test.codex, |event| {
-            matches!(
-                event,
-                EventMsg::Warning(warning)
-                    if warning.message == "async warning for observe async context immediately"
-            )
-        }),
+        wait_for_event(&test.codex, is_warning),
     )
     .await
     .context("timed out waiting for the async hook warning after sampling")?;
-    let run = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::HookCompleted(event)
-            if event.run.event_name == HookEventName::UserPromptSubmit =>
-        {
-            Some(event.run.clone())
-        }
-        _ => None,
-    })
-    .await;
-    assert_eq!(run.status, HookRunStatus::Completed);
-    assert_eq!(
-        run.entries
-            .iter()
-            .filter(|entry| entry.kind == HookOutputEntryKind::Feedback)
-            .map(|entry| entry.text.as_str())
-            .collect::<Vec<_>>(),
-        allow
-            .then_some("async display-only approval")
-            .into_iter()
-            .collect::<Vec<_>>()
-    );
     wait_for_event(&test.codex, |event| {
+        observe_prompt(event);
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    assert_eq!(completions.len(), usize::from(allow));
+    if allow {
+        assert_eq!(completions[0].status, HookRunStatus::Completed);
+        assert_eq!(
+            completions[0]
+                .entries
+                .iter()
+                .filter(|entry| entry.kind == HookOutputEntryKind::Feedback)
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>(),
+            ["async display-only approval"]
+        );
+    }
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2);
