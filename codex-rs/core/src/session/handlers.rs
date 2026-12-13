@@ -690,6 +690,10 @@ pub(super) async fn submission_loop(
         )]
         let should_exit = async {
             let op = match sub.op {
+                SubmissionOp::Answer(answer) => {
+                    answer.dispatch(&sess).await;
+                    return false;
+                }
                 SubmissionOp::InterruptTurn { turn_id } => {
                     let active = sess.active_turn.lock().await;
                     // The finishing turn owns its terminal event and next-work wakeup.
