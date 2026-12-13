@@ -167,7 +167,11 @@ impl CommandHookRuntime {
                     HookOutputEntryKind::Feedback
                         if hook_result.run.event_name == HookEventName::UserPromptSubmit =>
                     {
-                        entries.push(entry)
+                        // Async approvals have no paired start. A stable handler ID alone
+                        // would overwrite earlier approvals in clients keyed by run ID.
+                        hook_result.run.id =
+                            format!("{}:{}", hook_result.run.id, uuid::Uuid::new_v4());
+                        entries.push(entry);
                     }
                     HookOutputEntryKind::Stop | HookOutputEntryKind::Feedback => {}
                 }
