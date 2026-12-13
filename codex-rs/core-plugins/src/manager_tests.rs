@@ -1361,9 +1361,6 @@ async fn remote_installed_plugin_preserves_configured_mcp_server_policy() {
         r#"[features]
 plugins = true
 
-[plugins."linear@openai-curated-remote"]
-enabled = false
-
 [plugins."linear@openai-curated-remote".mcp_servers.linear]
 enabled = false
 default_tools_approval_mode = "approve"
@@ -3368,8 +3365,8 @@ async fn plugin_defaults_resolve_remote_enablement_and_separate_cache_entries() 
     for name in ["sample", "other"] {
         write_plugin(&cache_root, &format!("{name}/local"), name);
         write_file(
-            &cache_root.join(format!("{name}/local/.app.json")),
-            &format!(r#"{{"apps":{{"{name}":{{"id":"connector_{name}"}}}}}}"#),
+            &cache_root.join(format!("{name}/local/.mcp.json")),
+            &serde_json::json!({"mcpServers": {(name): {"command": "example"}}}).to_string(),
         );
     }
     let config_path = codex_home.path().join(CONFIG_TOML_FILE);
@@ -3396,7 +3393,13 @@ async fn plugin_defaults_resolve_remote_enablement_and_separate_cache_entries() 
             loaded.effective_plugin_skill_roots().len(),
             expected_names.len()
         );
-        assert_eq!(loaded.effective_apps().len(), expected_names.len());
+        assert_eq!(
+            sorted_effective_mcp_server_names(loaded),
+            expected_names
+                .iter()
+                .map(|name| name.split_once('@').unwrap().0)
+                .collect::<Vec<_>>(),
+        );
         assert!(loaded.plugins().iter().all(|plugin| plugin.error.is_none()));
     };
 
@@ -3417,11 +3420,11 @@ async fn plugin_defaults_resolve_remote_enablement_and_separate_cache_entries() 
             "[plugins._default]\nenabled = false\n[plugins.\"sample@openai-curated-remote\".mcp_servers.example]\ndefault_tools_approval_mode = 'approve'",
             Vec::new(),
         ),
-        // Without the new default, legacy remote account enablement still wins.
         (
             "[plugins.\"sample@openai-curated-remote\"]\nenabled = false",
-            vec![other, sample],
+            vec![other],
         ),
+        ("", vec![other, sample]),
     ] {
         write_file(&config_path, policy);
         let config = load_config(codex_home.path(), codex_home.path()).await;
