@@ -1762,9 +1762,7 @@ impl ThreadManager {
                 "live internal threads can only be removed by their owner".to_owned(),
             ));
         }
-        Ok(threads.remove(thread_id).inspect(|thread| {
-            thread.session.services.mcp_runtime.revoke_ema();
-        }))
+        Ok(ThreadRegistry::remove(&mut threads, thread_id))
     }
 
     /// Removes a thread only if `thread_id` still maps to `expected`.
@@ -1781,9 +1779,7 @@ impl ThreadManager {
             .get(thread_id)
             .is_some_and(|thread| Arc::ptr_eq(thread, expected))
         {
-            threads.remove(thread_id).inspect(|thread| {
-                thread.session.services.mcp_runtime.revoke_ema();
-            })
+            ThreadRegistry::remove(&mut threads, thread_id)
         } else {
             None
         }
@@ -1825,9 +1821,7 @@ impl ThreadManager {
 
         let mut tracked_threads = self.state.threads.write().await;
         for thread_id in &report.completed {
-            if let Some(thread) = tracked_threads.remove(thread_id) {
-                thread.session.services.mcp_runtime.revoke_ema();
-            }
+            ThreadRegistry::remove(&mut tracked_threads, thread_id);
         }
 
         report
@@ -2368,13 +2362,8 @@ impl ThreadManagerState {
 
     /// Remove a thread from the manager by ID, returning it when present.
     pub(crate) async fn remove_thread(&self, thread_id: &ThreadId) -> Option<Arc<CodexThread>> {
-        self.threads
-            .write()
-            .await
-            .remove(thread_id)
-            .inspect(|thread| {
-                thread.session.services.mcp_runtime.revoke_ema();
-            })
+        let mut threads = self.threads.write().await;
+        ThreadRegistry::remove(&mut threads, thread_id)
     }
 
     pub(crate) async fn effective_multi_agent_version_for_spawn(
@@ -2875,8 +2864,7 @@ impl ThreadManagerState {
                         thread,
                     });
                 }
-                threads.remove(&resumed.conversation_id);
-                thread.session.services.mcp_runtime.revoke_ema();
+                ThreadRegistry::remove(&mut threads, &resumed.conversation_id);
             }
         }
         if !session_source.is_internal()

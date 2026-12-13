@@ -232,12 +232,8 @@ pub(crate) async fn run_pre_tool_use_hooks(
 
     let reason = reason.trim_end_matches('.');
 
-    if tool_name.name() == "Bash"
-        && let Some(command) = tool_input.get("command").and_then(Value::as_str)
-    {
-        PreToolUseHookResult::Blocked(format!(
-            "Command blocked by PreToolUse hook: {reason}. Command: {command}"
-        ))
+    if tool_name.name() == "Bash" {
+        PreToolUseHookResult::Blocked(format!("Command blocked by PreToolUse hook: {reason}"))
     } else {
         PreToolUseHookResult::Blocked(format!(
             "Tool call blocked by PreToolUse hook: {reason}. Tool: {}",

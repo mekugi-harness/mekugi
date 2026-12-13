@@ -568,8 +568,7 @@ impl LocalAgentControl {
         };
         // Reserving a slot can evict an idle nested parent. Capture its instructions and
         // analytics metadata alongside its authority before the live parent can disappear.
-        let reserve =
-            || self.reserve_v2_residency_slot(&state, &config, &membership, Some(thread_id));
+        let reserve = || self.reserve_v2_residency_slot(&state, &config, &membership, thread_id);
         let residency_slot = match reserve().await {
             Err(limit)
                 if matches!(limit.details(), CodexErrorDetails::AgentLimitReached { .. }) =>
@@ -620,7 +619,7 @@ impl LocalAgentControl {
                     let _membership = membership;
                     let residency_pin = runtime.pin_v2_residency(&reloaded_thread.thread).await?;
                     runtime.registry.clear_evicted_environments(thread_id);
-                    residency_slot.commit(reloaded_thread.thread_id);
+                    residency_slot.commit();
                     // Register before listeners can forward events from the resumed thread.
                     state.notify_thread_created(reloaded_thread.thread_id);
                     Ok(residency_pin)
@@ -673,6 +672,7 @@ impl LocalAgentControl {
         if let Some(session_source) = session_source.as_ref() {
             self.ensure_execution_capacity(multi_agent_version, session_source)?;
         }
+        let child_thread_id = self.runtime.generate_thread_id();
         let agent_max_threads = config.effective_agent_max_threads(multi_agent_version);
         let spawn_uses_v2_residency = multi_agent_version == MultiAgentVersion::V2
             && session_source
@@ -680,12 +680,7 @@ impl LocalAgentControl {
                 .is_some_and(is_v2_resident_session_source);
         let residency_slot = if spawn_uses_v2_residency {
             let residency_slot = self
-                .reserve_v2_residency_slot(
-                    &state,
-                    &config,
-                    &membership,
-                    /*protected_thread_id*/ None,
-                )
+                .reserve_v2_residency_slot(&state, &config, &membership, child_thread_id)
                 .await?;
             Some(residency_slot)
         } else {
@@ -870,7 +865,6 @@ impl LocalAgentControl {
         }
         // Fork startup can persist copied history before returning a live child.
         // Publish its deletion relationship before any child storage is created.
-        let child_thread_id = self.runtime.generate_thread_id();
         if state.threads.read().await.contains_key(&child_thread_id) {
             return Err(CodexErr::InvalidRequest(format!(
                 "thread {child_thread_id} is already running",
@@ -882,7 +876,7 @@ impl LocalAgentControl {
             Arc::clone(&state),
             child_thread_id,
             membership,
-            SpawnOwner::Local,
+            SpawnOwner::Local(residency_slot),
         );
         let control = self.clone();
         let source = notification_source.clone();
@@ -1003,9 +997,6 @@ impl LocalAgentControl {
             None => new_thread.thread.config_snapshot().await,
         };
         reservation.commit(agent_metadata.clone());
-        if let Some(residency_slot) = residency_slot {
-            residency_slot.commit(new_thread.thread_id);
-        }
         let _membership = pending_spawn.disarm();
         if let Some(parent) = parent_thread_id {
             self.runtime.record_feature_use(

@@ -182,6 +182,7 @@ pub(crate) struct UnifiedExecProcessManager {
     foreground_wait: tokio::time::Duration,
     pub(crate) shell_roots: shell_evidence::ShellEvidenceRoots,
     publications: tokio_util::task::TaskTracker,
+    pub(crate) launch_failure_writes: tokio_util::task::TaskTracker,
 }
 
 impl UnifiedExecProcessManager {
@@ -193,6 +194,7 @@ impl UnifiedExecProcessManager {
             process_store: Mutex::new(ProcessStore::default()),
             shell_roots,
             publications: tokio_util::task::TaskTracker::new(),
+            launch_failure_writes: tokio_util::task::TaskTracker::new(),
             foreground_wait: tokio::time::Duration::from_millis(
                 foreground_wait_ms.max(MIN_FOREGROUND_WAIT_MS),
             ),

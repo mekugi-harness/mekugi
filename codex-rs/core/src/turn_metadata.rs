@@ -303,7 +303,11 @@ impl TurnMetadataState {
         window_id: String,
         request_kind: CodexResponsesRequestKind,
     ) -> CodexResponsesMetadata {
-        let metadata = self.responses_metadata_template();
+        let mut metadata = self.responses_metadata_template();
+        // Only ordinary turns may refresh the initial snapshot after connection setup.
+        if !matches!(request_kind, CodexResponsesRequestKind::Turn) {
+            metadata.workspace_updates = None;
+        }
         CodexResponsesMetadata {
             installation_id,
             window_id,
@@ -457,6 +461,11 @@ impl TurnMetadataState {
         {
             extra.remove(key);
         }
+        let mut workspace_updates = self.workspace_updates();
+        let workspaces = workspace_updates
+            .as_mut()
+            .map(|updates| updates.borrow_and_update().clone())
+            .unwrap_or_default();
         let mut metadata = CodexResponsesMetadata {
             parent_response_id,
             turn_id: Some(self.turn_id.clone()),
@@ -472,7 +481,8 @@ impl TurnMetadataState {
             auto_review_enabled: Some(self.auto_review_enabled),
             node_repl_auto_review_required: Some(self.node_repl_auto_review_required),
             node_repl_disabled: Some(self.node_repl_disabled),
-            workspaces: self.current_workspaces(),
+            workspaces,
+            workspace_updates,
             tool_namespaces_info: None,
             turn_started_at_unix_ms: self.current_turn_started_at_unix_ms(),
             extra,
@@ -487,14 +497,14 @@ impl TurnMetadataState {
         metadata
     }
 
-    fn current_workspaces(&self) -> BTreeMap<String, TurnMetadataWorkspace> {
+    fn workspace_updates(
+        &self,
+    ) -> Option<watch::Receiver<BTreeMap<String, TurnMetadataWorkspace>>> {
         self.git_enrichment
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .workspaces
-            .as_ref()
-            .map(|workspaces| workspaces.borrow().clone())
-            .unwrap_or_default()
+            .clone()
     }
 
     fn current_turn_started_at_unix_ms(&self) -> Option<i64> {
@@ -529,13 +539,7 @@ impl TurnMetadataState {
     }
 
     pub(crate) async fn wait_for_git_enrichment(&self) {
-        let workspaces = self
-            .git_enrichment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .workspaces
-            .clone();
-        if let Some(mut workspaces) = workspaces {
+        if let Some(mut workspaces) = self.workspace_updates() {
             // Only the collector owns a sender. Completion and cancellation both close it.
             while workspaces.changed().await.is_ok() {}
         }

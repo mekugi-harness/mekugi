@@ -1199,6 +1199,41 @@ async fn preparing_model_request_metadata_does_not_wait_for_pending_git_enrichme
 }
 
 #[tokio::test]
+async fn only_turn_requests_refresh_their_initial_git_snapshot() {
+    let (_session, turn) = make_session_and_context().await;
+    let state = &turn.turn_metadata_state;
+    let workspace = TurnMetadataWorkspace {
+        latest_git_commit_hash: Some("abc123".into()),
+        ..Default::default()
+    };
+    let (sender, receiver) = watch::channel(BTreeMap::from([("/repo".into(), workspace)]));
+    state.set_git_enrichment(TurnGitEnrichment {
+        workspaces: Some(receiver),
+        ..Default::default()
+    });
+    let kinds = [
+        CodexResponsesRequestKind::Turn,
+        CodexResponsesRequestKind::Prewarm,
+        CodexResponsesRequestKind::Memory,
+    ];
+    let snapshots =
+        kinds.map(|kind| state.to_responses_metadata("install".into(), "window".into(), kind));
+    sender.send_modify(|workspaces| workspaces.get_mut("/repo").unwrap().has_changes = Some(false));
+    for mut metadata in snapshots {
+        let mut expected = metadata.turn_metadata_value().unwrap();
+        assert_eq!(
+            expected["workspaces"]["/repo"]["latest_git_commit_hash"],
+            "abc123"
+        );
+        if matches!(metadata.request_kind, Some(CodexResponsesRequestKind::Turn)) {
+            expected["workspaces"]["/repo"]["has_changes"] = serde_json::json!(false);
+        }
+        metadata.refresh_websocket_workspaces();
+        assert_eq!(metadata.turn_metadata_value().unwrap(), expected);
+    }
+}
+
+#[tokio::test]
 async fn turn_git_status_waits_for_admission() {
     let (admission, request) = oneshot::channel();
     let started = AtomicBool::new(false);
@@ -1690,7 +1725,7 @@ async fn turn_metadata_state_git_enrichment_cancellation_is_retryable_and_errors
     tokio::time::timeout(Duration::from_secs(2), state.wait_for_git_enrichment())
         .await
         .expect("cancelled git enrichment should unblock waiters");
-    assert!(state.current_workspaces().is_empty());
+    assert!(state.responses_metadata_template().workspaces.is_empty());
 
     state.spawn_git_enrichment_task(git_root_discovery);
     let json = wait_for_git_enrichment(&state).await;
@@ -1727,5 +1762,10 @@ async fn turn_metadata_state_git_enrichment_cancellation_is_retryable_and_errors
     )
     .await
     .expect("failed git enrichment should complete");
-    assert!(invalid_state.current_workspaces().is_empty());
+    assert!(
+        invalid_state
+            .responses_metadata_template()
+            .workspaces
+            .is_empty()
+    );
 }
