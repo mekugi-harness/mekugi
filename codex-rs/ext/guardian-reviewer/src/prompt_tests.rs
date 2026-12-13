@@ -105,6 +105,40 @@ fn guardian_mcp_request(server: &str, tool_name: &str) -> GuardianApprovalReques
     }
 }
 
+#[test]
+fn elastic_mcp_action_limits_only_the_review_copy_and_rejects_tiny_caps() {
+    use codex_guardian_context::ElasticBudgetConfig;
+    use codex_guardian_context::ElasticSection;
+    use codex_guardian_context::ElasticSectionLimits;
+    use codex_guardian_context::PlannedActionKind;
+    use codex_guardian_context::SectionError;
+
+    let mut request = guardian_mcp_request("fixture", "read");
+    let GuardianApprovalRequest::McpToolCall { arguments, .. } = &mut request else {
+        unreachable!();
+    };
+    *arguments = Some(serde_json::json!({"note": "sample".repeat(1024)}));
+    let original = crate::format_guardian_action_pretty(&request).unwrap();
+    let review = |tokens: usize| {
+        let mut budget = ElasticBudgetConfig::default();
+        budget.sections.insert(
+            ElasticSection::PlannedAction,
+            ElasticSectionLimits::new(tokens, tokens).unwrap(),
+        );
+        build_guardian_planned_action(&request, None, None, Some(&budget))
+    };
+    assert!(review(256).unwrap().arguments_truncated);
+    assert_eq!(
+        review(1).unwrap_err().downcast_ref::<SectionError>(),
+        Some(&SectionError::EvidenceLimitExceeded {
+            section: "planned_action"
+        })
+    );
+    let fixed = build_guardian_planned_action(&request, None, None, None).unwrap();
+    assert!(!fixed.arguments_truncated);
+    assert_eq!(fixed.kind, PlannedActionKind::Command { json: original });
+}
+
 fn guardian_prompt_text(items: &[codex_protocol::user_input::UserInput]) -> String {
     items
         .iter()
@@ -123,6 +157,7 @@ fn build_guardian_prompt_items(
     let profile = ContextProfile::synchronous();
     let action = build_guardian_planned_action(
         &request, /*reason*/ None, /*enclosing_invocation_id*/ None,
+        /*elastic*/ None,
     )?;
     let sections = default_registry().prepare(&SectionInput {
         target: profile.target,

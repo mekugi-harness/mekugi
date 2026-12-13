@@ -14,6 +14,7 @@ use test_case::test_case;
 
 fn required_context(text: String) -> ComposedContext {
     let action = PlannedAction {
+        arguments_truncated: false,
         tool_descriptions: None,
         kind: PlannedActionKind::Command { json: text },
         reason: None,

@@ -30,6 +30,8 @@ pub(crate) struct StepContext {
     /// Existing serving review flag, retained only for shadow logging.
     pub(crate) guardian_probe: Option<bool>,
     pub(crate) turn: Arc<TurnContext>,
+    /// The originating turn can be interrupted while a Code Mode cell is still alive.
+    pub(crate) turn_cancellation: CancellationToken,
     /// Preempts this request and yields its code-mode observations when user input arrives.
     pub(crate) preempt: Option<CancellationToken>,
     /// Realtime call activity and instructions captured for this sampling request.
