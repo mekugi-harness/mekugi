@@ -450,9 +450,11 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     sess.hooks().shutdown().await;
     sess.async_hook_results.close();
     while sess.async_hook_results.try_recv().is_ok() {}
+    let command_writes = &sess.services.unified_exec_manager.command_writes;
+    command_writes.close();
     sess.services
         .unified_exec_manager
-        .terminate_all_processes()
+        .terminate_all_processes(/*graceful*/ false)
         .await;
     if let Err(err) = sess.services.code_mode_service.shutdown().await {
         sess.services.local_agent_runtime.record_shutdown_failure(
@@ -473,6 +475,7 @@ pub(super) async fn shutdown_session_runtime(sess: &Arc<Session>) {
     sess.wait_for_apps_tool_refresh().await;
     sess.services.mcp_runtime.shutdown().await;
 
+    command_writes.wait().await;
     sess.drain_code_mode_messages().await;
 
     let writes = &sess.services.unified_exec_manager.launch_failure_writes;

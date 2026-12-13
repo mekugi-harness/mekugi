@@ -369,6 +369,9 @@ impl Session {
             .turn_timing_state
             .mark_turn_started(started_at)
             .await;
+        if task_kind == TaskKind::Regular {
+            self.capture_persistent_clock_start(&turn_context, turn_started_at_unix_ms);
+        }
         turn_context
             .turn_metadata_state
             .set_turn_started_at_unix_ms(turn_started_at_unix_ms);
@@ -1126,7 +1129,7 @@ impl Session {
     pub(crate) async fn close_unified_exec_processes(&self) {
         self.services
             .unified_exec_manager
-            .terminate_all_processes()
+            .terminate_all_processes(/*graceful*/ true)
             .await;
     }
 

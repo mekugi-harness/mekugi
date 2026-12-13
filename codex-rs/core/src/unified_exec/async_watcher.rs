@@ -250,6 +250,11 @@ pub(crate) fn spawn_exit_watcher(
     let exit_token = process.cancellation_token();
     let output_drained = process.output_drained_notify();
     let interaction_lock = process.interaction_lock();
+    let publication = session_ref
+        .services
+        .unified_exec_manager
+        .command_writes
+        .token();
 
     tokio::spawn(async move {
         let timeout = async {
@@ -331,6 +336,7 @@ pub(crate) fn spawn_exit_watcher(
             )
             .await;
         }
+        drop(publication);
         drop(_interaction_guard);
         // Handoff and exit can race, even for a command that completed at launch.
         process

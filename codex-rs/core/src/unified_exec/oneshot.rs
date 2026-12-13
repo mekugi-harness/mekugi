@@ -50,6 +50,12 @@ impl UnifiedExecProcessManager {
             context.call_id.clone(),
         );
         let _cancel_on_drop = context.cancellation_token.clone().drop_guard();
+        let writes = context
+            .session
+            .services
+            .unified_exec_manager
+            .command_writes
+            .clone();
         let task = async move {
             let manager = &context.session.services.unified_exec_manager;
             let process_id = request.process_id;
@@ -104,7 +110,7 @@ impl UnifiedExecProcessManager {
             } else {
                 "failed"
             };
-            let result = result.map(|mut output| {
+            let result = result.map(|(mut output, _guard)| {
                 if completion.timed_out {
                     output.process_id = None;
                 }
@@ -112,7 +118,7 @@ impl UnifiedExecProcessManager {
             });
             (result, outcome)
         };
-        let (result, outcome) = match tokio::spawn(task.in_current_span()).await {
+        let (result, outcome) = match writes.spawn(task.in_current_span()).await {
             Ok(result) => result,
             Err(err) => (
                 Err(UnifiedExecError::process_failed(err.to_string())),

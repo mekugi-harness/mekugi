@@ -1028,16 +1028,13 @@ pub struct PluginsConfigToml {
 
 impl PluginsConfigToml {
     /// Whether configuration permits a source-enabled plugin to remain active.
-    /// Without `_default`, preserve legacy source and account enablement.
-    /// Otherwise, an explicit enablement setting overrides the configured default.
+    /// Only plugins without an explicit `enabled` setting inherit `_default`.
     pub fn allows_plugin(&self, plugin_id: &str) -> bool {
-        let Some(default) = &self.default else {
-            return true;
-        };
         self.plugins
             .get(plugin_id)
             .and_then(|plugin| plugin.enabled)
-            .unwrap_or(default.enabled)
+            .or(self.default.as_ref().map(|default| default.enabled))
+            .unwrap_or(true)
     }
 }
 
@@ -1082,12 +1079,14 @@ pub struct PluginConfig {
 ///
 /// This intentionally excludes transport settings: plugin manifests own how the
 /// MCP server is launched, while host config owns enablement, auth, and tool policy.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct PluginMcpServerConfig {
-    /// When `false`, Codex skips initializing this plugin MCP server.
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
+    /// For an enabled plugin, `true` turns on the server even if the plugin's
+    /// `.mcp.json` disables it. `false` turns it off. Omission preserves the
+    /// bundled value. Auth and tool restrictions still apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 
     /// Retired EMA overlays must disable the server instead of losing their auth policy.
     #[serde(
@@ -1114,19 +1113,6 @@ pub struct PluginMcpServerConfig {
     /// Per-tool policy settings keyed by tool name.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub tools: HashMap<String, McpServerToolConfig>,
-}
-
-impl Default for PluginMcpServerConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            has_unsupported_ema_auth: false,
-            default_tools_approval_mode: None,
-            enabled_tools: None,
-            disabled_tools: None,
-            tools: HashMap::new(),
-        }
-    }
 }
 
 fn unsupported_plugin_ema_auth<'de, D>(deserializer: D) -> Result<bool, D::Error>

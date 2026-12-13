@@ -1178,3 +1178,50 @@ async fn late_recovery_callback_cannot_overwrite_retirement() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn cancelled_start_before_dispatch_does_not_send_process_request() -> Result<()> {
+    let mut rpc = controlled_rpc().await?;
+    let process_id = ProcessId::from("cancelled-before-dispatch");
+    let mut start = Box::pin(rpc.client.start_process(crate::protocol::ExecParams {
+        metadata: Default::default(),
+        process_id: process_id.clone(),
+        argv: vec!["unused".into()],
+        cwd: "file:///".parse()?,
+        shell_snapshot: None,
+        env_policy: None,
+        env: Default::default(),
+        tty: false,
+        pipe_stdin: false,
+        arg0: None,
+        sandbox: None,
+    }));
+    // A current-thread runtime cannot poll the spawned sender until we yield.
+    assert!(futures::poll!(start.as_mut()).is_pending());
+    assert!(rpc.client.inner.get_session(&process_id).is_some());
+    drop(start);
+    assert!(rpc.client.inner.get_session(&process_id).is_none());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while rpc
+            .client
+            .inner
+            .connection
+            .lock()
+            .unwrap()
+            .active_process_starts
+            != 0
+        {
+            tokio::select! {
+                request = rpc.requests.recv() => anyhow::bail!("unexpected RPC: {request:?}"),
+                _ = tokio::task::yield_now() => {}
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await??;
+    assert!(matches!(
+        rpc.requests.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    Ok(())
+}

@@ -240,3 +240,96 @@ async fn check_interrupted_failure(shutdown_while_paused: bool) -> Result<()> {
     request.single_request();
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_resumable_command_preserves_completed_item_through_shutdown() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = responses::start_mock_server().await;
+    let gate = Arc::new(PauseCommandCompletion::default());
+    let mut extensions = ExtensionRegistryBuilder::<Config>::new();
+    extensions.turn_lifecycle_contributor(gate.clone());
+    let test = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_history_mode(ThreadHistoryMode::Paginated)
+        .with_config(|config| {
+            config.features.disable(Feature::ShellSnapshot).unwrap();
+            config.permissions.approval_policy = Constrained::allow_any(AskForApproval::Never);
+            config
+                .permissions
+                .set_permission_profile(PermissionProfile::Disabled)
+                .unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let request = responses::mount_sse_once(
+        &server,
+        responses::sse(vec![
+            responses::ev_response_created("launch"),
+            responses::ev_function_call(
+                CALL_ID,
+                "exec_command",
+                &json!({"cmd": "echo completed", "login": false}).to_string(),
+            ),
+            responses::ev_completed("launch"),
+        ]),
+    )
+    .await;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Run the command.".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+
+    // Hold the completion after exit, interrupt the dispatcher, then close the session.
+    timeout(Duration::from_secs(30), gate.entered.notified()).await?;
+    test.codex.submit(Op::Interrupt).await?;
+    // Starts are live-only; the completed item is persisted.
+    let mut starts = Vec::new();
+    wait_for_event(&test.codex, |event| {
+        if let EventMsg::ItemStarted(start) = event
+            && start.item.id() == CALL_ID
+        {
+            starts.push(start.item.clone());
+        }
+        matches!(event, EventMsg::TurnAborted(_))
+    })
+    .await;
+    test.codex.submit(Op::Shutdown).await?;
+    let early = timeout(Duration::from_secs(1), test.codex.wait_until_terminated()).await;
+    gate.release.notify_one();
+    assert!(
+        early.is_err(),
+        "session closed while command completion was paused"
+    );
+    timeout(Duration::from_secs(30), test.codex.wait_until_terminated()).await?;
+
+    let path = test.codex.rollout_path().context("rollout path")?;
+    let (items, _, errors) = RolloutRecorder::load_rollout_items(&path).await?;
+    assert_eq!(errors, 0);
+    let ends = items
+        .iter()
+        .filter_map(|item| match item {
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(event)) if event.item.id() == CALL_ID => {
+                Some(&event.item)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!((starts.len(), ends.len()), (1, 1));
+    let (TurnItem::CommandExecution(start), TurnItem::CommandExecution(end)) =
+        (&starts[0], ends[0])
+    else {
+        anyhow::bail!("expected a command start and completion");
+    };
+    assert!(start.process_id.is_some());
+    assert_eq!(start.process_id, end.process_id);
+    assert_eq!(end.status, CommandExecutionStatus::Completed);
+    assert_eq!(end.exit_code, Some(0));
+    assert_eq!(
+        end.aggregated_output.as_deref().map(str::trim),
+        Some("completed")
+    );
+    request.single_request();
+    Ok(())
+}

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::OsString;
 #[cfg(windows)]
 use std::fs;
@@ -542,6 +543,55 @@ async fn schedule(runtime: &CommandHookRuntime, handler: ConfiguredHandler, cwd:
             prompt: "test prompt".to_string(),
         })
         .await;
+}
+
+#[tokio::test]
+async fn async_user_prompt_submit_only_displays_explicit_approval_feedback() {
+    let temp = TempDir::new().expect("async test directory");
+    let (runtime, results) = runtime();
+    let mut approval_ids = HashSet::new();
+    for (stdout, expected) in [
+        (r#"{"continue":true,"reason":"approval"}"#, Some("approval")),
+        (
+            r#"{"continue":true,"reason":"second approval"}"#,
+            Some("second approval"),
+        ),
+        (r#"{"reason":"implicit"}"#, None),
+        (
+            r#"{"continue":true,"decision":"block","reason":"denied"}"#,
+            None,
+        ),
+        (r#"{"continue":true,"decision":"block","reason":" "}"#, None),
+        (r#"{"continue":false,"stopReason":"stop"}"#, None),
+    ] {
+        let handler = write_handler(
+            &temp,
+            &format!("import sys\nsys.stdin.read()\nprint('{stdout}')"),
+        );
+        let handler_id = handler.run_id();
+        schedule(&runtime, handler, temp.path()).await;
+        let result = timeout(ASYNC_HOOK_TEST_TIMEOUT, results.recv())
+            .await
+            .expect("async prompt hook completed")
+            .expect("result receiver should remain open");
+        assert_eq!(result.run.status, HookRunStatus::Completed);
+        if expected.is_some() {
+            assert!(result.run.id.starts_with(&format!("{handler_id}:")));
+            assert!(approval_ids.insert(result.run.id), "reused approval run ID");
+        } else {
+            assert_eq!(result.run.id, handler_id);
+        }
+        let entries: Vec<_> = expected
+            .into_iter()
+            .map(|text| HookOutputEntry {
+                kind: HookOutputEntryKind::Feedback,
+                text: text.to_string(),
+            })
+            .collect();
+        assert_eq!(result.run.entries, entries, "{stdout}");
+    }
+    assert_eq!(approval_ids.len(), 2);
+    runtime.shutdown().await;
 }
 
 #[tokio::test]

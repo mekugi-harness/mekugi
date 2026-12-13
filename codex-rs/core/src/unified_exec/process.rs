@@ -107,6 +107,8 @@ pub(crate) struct UnifiedExecProcess {
     pub(super) cancel_foreground: CancellationToken,
     pub(super) elapsed: std::sync::OnceLock<Duration>,
     process_handle: ProcessHandle,
+    // Only the startup future owns the process until the tracked command task takes it.
+    starting: bool,
     output_tx: broadcast::Sender<Vec<u8>>,
     output_rx: Option<broadcast::Receiver<Vec<u8>>>,
     output: OutputHandles,
@@ -175,6 +177,7 @@ impl UnifiedExecProcess {
             cancel_foreground: CancellationToken::new(),
             elapsed: std::sync::OnceLock::new(),
             process_handle,
+            starting: true,
             output_tx,
             output_rx: Some(output_rx),
             output,
@@ -192,6 +195,10 @@ impl UnifiedExecProcess {
             _shell_snapshot: None,
             skill_read_receipt: StdMutex::new(None),
         }
+    }
+
+    pub(super) fn mark_managed(&mut self) {
+        self.starting = false;
     }
 
     fn startup_grace(&self) -> Duration {
@@ -429,6 +436,37 @@ impl UnifiedExecProcess {
         }
     }
 
+    pub(super) async fn terminate_gracefully(self: Arc<Self>) {
+        if *self.finished.borrow() || self.termination_requested.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        match &self.process_handle {
+            ProcessHandle::Local(handle) => handle.terminate_gracefully().await,
+            ProcessHandle::ExecServer(handle) => {
+                if let Err(err) = handle.terminate_gracefully().await {
+                    self.fail_and_terminate(err.to_string());
+                    return;
+                }
+            }
+        }
+        // A stop reply is not an exit event. Keep the collector alive through both
+        // notifications, including when output closes before status arrives.
+        let drain = async {
+            self.output.cancellation_token.cancelled().await;
+            self.output.output_closed.cancelled().await;
+        };
+        if tokio::time::timeout(REMOTE_OUTPUT_DRAIN_GRACE, drain)
+            .await
+            .is_err()
+        {
+            if self.has_exited() {
+                self.terminate();
+            } else {
+                self.fail_and_terminate("terminal cleanup did not receive exit status".into());
+            }
+        }
+    }
+
     pub(super) async fn terminate_confirmed(&self) -> Result<(), UnifiedExecError> {
         match &self.process_handle {
             ProcessHandle::Local(process_handle) => {
@@ -543,6 +581,7 @@ impl UnifiedExecProcess {
             mut exit_rx,
         } = spawned;
         let background = launch.background;
+        let group_stopped = process_handle.wait_for_graceful_termination();
         let mut managed = Self::new(
             ProcessHandle::Local(Box::new(process_handle)),
             Some(SandboxType::None),
@@ -584,6 +623,9 @@ impl UnifiedExecProcess {
             let cancellation_token = managed.output.cancellation_token.clone();
             async move {
                 let exit_code = exit_rx.await.ok();
+                // Both the shell evidence snapshot and the terminal watcher observe
+                // this exit. A leader can exit before its group's TERM handlers finish.
+                group_stopped.await;
                 state_tx.send_modify(|state| state.exited(exit_code));
                 cancellation_token.cancel();
             }
@@ -880,6 +922,19 @@ impl UnifiedExecProcess {
 
 impl Drop for UnifiedExecProcess {
     fn drop(&mut self) {
+        if self.starting
+            && !self.has_exited()
+            && let ProcessHandle::ExecServer(handle) = &self.process_handle
+        {
+            if let Some(task) = &self.output_task {
+                task.abort();
+            }
+            let handle = Arc::clone(handle);
+            tokio::spawn(async move {
+                let _ = handle.abandon_start().await;
+            });
+            return;
+        }
         self.terminate();
     }
 }

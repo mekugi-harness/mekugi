@@ -91,6 +91,7 @@ fn base_instruction_override_is_literal_and_preserves_catalog_messages() {
         }),
         plugins: None,
         content_filter_guidance: None,
+        persistent_turn_budget: None,
         persistent_instructions: Some(persistent_instructions.to_string()),
         tools: Some(ToolMessages {
             send_user_message_async: Some(ToolMessage {

@@ -574,15 +574,18 @@ async fn project_diagnostic_uses_the_current_file_and_ignores_its_provider() -> 
         },
         TomlValue::Table(Default::default()),
     );
-    std::fs::write(
-        &path,
-        "[tui]\nstatus_line_provider = 42\nvim_mode_default = 43\n",
-    )?;
-    let error = first_layer_config_error_from_entries(&[layer])
-        .await
-        .expect("invalid vim setting");
-    assert_eq!((error.path, error.range.start.line), (path, 3));
-    assert!(error.message.contains("43"), "{}", error.message);
+    for (prefix, line) in [("", 3), ("ignored_setting = true\n", 4)] {
+        std::fs::write(
+            &path,
+            format!("{prefix}[tui]\nstatus_line_provider = 42\nvim_mode_default = 43\n"),
+        )?;
+        let error = first_layer_config_error_from_entries(std::slice::from_ref(&layer))
+            .await
+            .expect("invalid vim setting");
+        assert_eq!(error.path, path);
+        assert_eq!(error.range.start.line, line);
+        assert!(error.message.contains("43"), "{}", error.message);
+    }
     Ok(())
 }
 
