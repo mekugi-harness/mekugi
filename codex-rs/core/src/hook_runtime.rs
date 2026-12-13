@@ -31,6 +31,7 @@ use codex_protocol::protocol::AskForApproval;
 use codex_protocol::protocol::CodexErrorInfo;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::HookCompletedEvent;
+use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookExecutionMode;
 use codex_protocol::protocol::HookHandlerType;
 use codex_protocol::protocol::HookOutputEntryKind;
@@ -929,7 +930,18 @@ pub(crate) async fn emit_hook_completed_events(
     }
 
     for completed in completed_events {
-        if should_emit_hook_notification(&completed.run) {
+        // Background hooks normally have no visible lifecycle. Only expose the
+        // completed prompt approval that carries display-only feedback.
+        let run = &completed.run;
+        let async_approval = !run.builtin
+            && run.execution_mode == HookExecutionMode::Async
+            && run.event_name == HookEventName::UserPromptSubmit
+            && run.status == HookRunStatus::Completed
+            && run
+                .entries
+                .iter()
+                .any(|entry| entry.kind == HookOutputEntryKind::Feedback);
+        if should_emit_hook_notification(run) || async_approval {
             sess.send_event(turn_context, EventMsg::HookCompleted(completed))
                 .await;
         }

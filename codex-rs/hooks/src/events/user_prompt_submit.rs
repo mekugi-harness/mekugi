@@ -167,8 +167,8 @@ fn parse_completed(
                             text: system_message,
                         });
                     }
-                    if (!handler.can_apply_control_effects()
-                        || parsed.invalid_block_reason.is_none())
+                    let can_control = handler.can_apply_control_effects();
+                    if (!can_control || parsed.invalid_block_reason.is_none())
                         && let Some(additional_context) = parsed.additional_context
                     {
                         common::append_additional_context(
@@ -180,34 +180,36 @@ fn parse_completed(
                         );
                     }
                     let _ = parsed.universal.suppress_output;
-                    if handler.can_apply_control_effects() {
-                        if !parsed.universal.continue_processing {
-                            status = HookRunStatus::Stopped;
-                            should_stop = true;
-                            stop_reason = parsed.universal.stop_reason.clone();
-                            if let Some(stop_reason_text) = parsed.universal.stop_reason {
-                                entries.push(HookOutputEntry {
-                                    kind: HookOutputEntryKind::Stop,
-                                    text: stop_reason_text,
-                                });
-                            }
-                        } else if let Some(invalid_block_reason) = parsed.invalid_block_reason {
-                            status = HookRunStatus::Failed;
+                    if can_control && !parsed.universal.continue_processing {
+                        status = HookRunStatus::Stopped;
+                        should_stop = true;
+                        stop_reason = parsed.universal.stop_reason.clone();
+                        if let Some(stop_reason_text) = parsed.universal.stop_reason {
                             entries.push(HookOutputEntry {
-                                kind: HookOutputEntryKind::Error,
-                                text: invalid_block_reason,
+                                kind: HookOutputEntryKind::Stop,
+                                text: stop_reason_text,
                             });
-                        } else if parsed.should_block {
+                        }
+                    } else if can_control
+                        && let Some(invalid_block_reason) = parsed.invalid_block_reason
+                    {
+                        status = HookRunStatus::Failed;
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Error,
+                            text: invalid_block_reason,
+                        });
+                    } else if (can_control || !parsed.should_block)
+                        && let Some(reason) = parsed.reason
+                    {
+                        if parsed.should_block {
                             status = HookRunStatus::Blocked;
                             should_stop = true;
-                            stop_reason = parsed.reason.clone();
-                            if let Some(reason) = parsed.reason {
-                                entries.push(HookOutputEntry {
-                                    kind: HookOutputEntryKind::Feedback,
-                                    text: reason,
-                                });
-                            }
+                            stop_reason = Some(reason.clone());
                         }
+                        entries.push(HookOutputEntry {
+                            kind: HookOutputEntryKind::Feedback,
+                            text: reason,
+                        });
                     }
                 } else if output_parser::looks_like_json(&run_result.stdout) {
                     status = HookRunStatus::Failed;
@@ -308,12 +310,48 @@ mod tests {
     use crate::output_spill::AdditionalContext;
 
     #[test]
+    fn allowed_feedback_requires_explicit_continue_and_nonblank_reason() {
+        for (stdout, feedback) in [
+            (
+                r#"{"continue":true,"reason":"display only"}"#,
+                Some("display only"),
+            ),
+            (r#"{"reason":"ignored"}"#, None),
+            (r#"{"continue":true,"reason":"  "}"#, None),
+            (r#"{"continue":true}"#, None),
+        ] {
+            let parsed = parse_completed(
+                &handler(),
+                run_result(Some(0), stdout, ""),
+                /*turn_id*/ None,
+            );
+            assert_eq!(
+                parsed.data,
+                UserPromptSubmitHandlerData {
+                    should_stop: false,
+                    stop_reason: None,
+                    additional_contexts_for_model: Vec::new(),
+                }
+            );
+            assert_eq!(parsed.completed.run.status, HookRunStatus::Completed);
+            let expected: Vec<_> = feedback
+                .into_iter()
+                .map(|text| HookOutputEntry {
+                    kind: HookOutputEntryKind::Feedback,
+                    text: text.to_string(),
+                })
+                .collect();
+            assert_eq!(parsed.completed.run.entries, expected, "{stdout}");
+        }
+    }
+
+    #[test]
     fn continue_false_preserves_context_for_later_turns() {
         let parsed = parse_completed(
             &handler(),
             run_result(
                 Some(0),
-                r#"{"continue":false,"stopReason":"pause","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"do not inject"}}"#,
+                r#"{"continue":false,"stopReason":"pause","decision":"block","reason":"ignored","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"do not inject"}}"#,
                 "",
             ),
             Some("turn-1".to_string()),
@@ -352,7 +390,7 @@ mod tests {
             &handler(),
             run_result(
                 Some(0),
-                r#"{"decision":"block","reason":"slow down","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"do not inject"}}"#,
+                r#"{"continue":true,"decision":"block","reason":"slow down","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"do not inject"}}"#,
                 "",
             ),
             Some("turn-1".to_string()),
