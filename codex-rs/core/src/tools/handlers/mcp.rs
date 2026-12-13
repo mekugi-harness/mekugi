@@ -904,6 +904,7 @@ mod tests {
         output.result.meta = Some(json!({ "provider/custom": { "items": [1, null] } }));
         output.result_metadata_capture_allowed = true;
         recorder.record_tool_call(
+            &invocation.session,
             &crate::tools::router::ToolCall {
                 tool_name: invocation.tool_name.clone(),
                 call_id: invocation.call_id.clone(),
@@ -912,6 +913,7 @@ mod tests {
                 native_call: None,
             },
             &invocation.source,
+            &invocation.step_context,
         );
         handler.on_tool_result_accepted(&invocation, &output);
         let mut items = [serde_json::from_value(json!({
