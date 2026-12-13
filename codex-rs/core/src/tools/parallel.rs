@@ -209,10 +209,12 @@ impl ToolCallRuntime {
         }
         let message_admission =
             super::user_messaging::admit_code_mode_send(&self.session, &source, &call.tool_name);
-        self.session
-            .services
-            .executed_tool_calls
-            .record_tool_call(&call, &source);
+        self.session.services.executed_tool_calls.record_tool_call(
+            &self.session,
+            &call,
+            &source,
+            &step_context,
+        );
         let router = &step_context.tool_router;
         let supports_parallel = router.tool_supports_parallel(&call);
         let registered_tool = router.registered_tool(&call.tool_name);
@@ -527,7 +529,7 @@ impl ToolCallRuntime {
             {
                 format!("Wall time: {secs:.1} seconds\naborted by user")
             }
-            ToolAbort::User(secs) => format!("aborted by user after {secs:.1}s"),
+            ToolAbort::User(secs) => AbortedToolOutput::user(secs).message,
         };
         AnyToolResult {
             call_id: call.call_id.clone(),

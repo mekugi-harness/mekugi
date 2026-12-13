@@ -425,6 +425,14 @@ pub struct AbortedToolOutput {
     pub message: String,
 }
 
+impl AbortedToolOutput {
+    pub(crate) fn user(secs: f32) -> Self {
+        Self {
+            message: format!("aborted by user after {secs:.1}s"),
+        }
+    }
+}
+
 impl ToolOutput for AbortedToolOutput {
     fn was_aborted(&self) -> bool {
         true

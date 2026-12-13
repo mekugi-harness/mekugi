@@ -171,17 +171,26 @@ fn function_tool_environment<T: serde::de::DeserializeOwned>(
     invocation: &ToolInvocation,
     environment_id: impl FnOnce(T) -> Option<String>,
 ) -> Result<ToolEnvironments, FunctionCallError> {
-    let ToolPayload::Function { arguments } = &invocation.payload else {
+    function_tool_executor(
+        &invocation.payload,
+        &invocation.step_context.environments,
+        environment_id,
+    )
+    .map(ToolEnvironments::single_executor)
+}
+
+pub(crate) fn function_tool_executor<'a, T: serde::de::DeserializeOwned>(
+    payload: &ToolPayload,
+    environments: &'a TurnEnvironmentSnapshot,
+    environment_id: impl FnOnce(T) -> Option<String>,
+) -> Result<&'a TurnEnvironment, FunctionCallError> {
+    let ToolPayload::Function { arguments } = payload else {
         return Err(FunctionCallError::Fatal(
             "expected function arguments for environment selection".to_string(),
         ));
     };
     let environment_id = environment_id(parse_arguments(arguments)?);
-    resolve_tool_environment(
-        &invocation.step_context.environments,
-        environment_id.as_deref(),
-    )
-    .map(ToolEnvironments::single_executor)
+    resolve_tool_environment(environments, environment_id.as_deref())
 }
 
 pub(crate) fn selected_executor<'a>(

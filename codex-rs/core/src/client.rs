@@ -2411,8 +2411,13 @@ impl ModelClientSession {
                 }
             }
 
+            // Pick up Git results published during connection setup without waiting.
+            // A generate=false prewarm keeps the snapshot used for its handshake.
+            if !warmup {
+                websocket_metadata.refresh_websocket_workspaces();
+            }
             let mut client_metadata = self.client.build_ws_client_metadata(
-                responses_metadata,
+                &websocket_metadata,
                 include_internal,
                 model_info.use_responses_lite,
             );

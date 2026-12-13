@@ -97,6 +97,12 @@ async (page) => {
     await page.getByLabel("Machine name").fill(name);
     await page.getByLabel("Connector URL").fill(base + "/" + name);
     await page.getByLabel("Access token").fill("fixture-" + i);
+    if (i === 2) {
+      // Hold Archive's automatic backoff so only "Retry now" can observe the 401.
+      const now = Date.now();
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(now + 60_000);
+    }
     await button("Connect").click();
     await button(new RegExp(name + ".*" + (i === 2 ? "Offline" : "Connected")), nav).waitFor();
   }
@@ -193,6 +199,7 @@ async (page) => {
   offline = false;
   await button("Retry now").click();
   await button("Replace token", workbench).click();
+  await page.clock.resume();
   await page.getByLabel("Access token").fill("fixture-replaced");
   await button("Reconnect").click();
   await button("Close dialog").click();
