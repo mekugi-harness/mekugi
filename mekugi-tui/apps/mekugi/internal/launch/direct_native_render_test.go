@@ -157,9 +157,14 @@ func TestDirectNativeProjectsIntoTerminalSessionFrame(t *testing.T) {
 			}
 		}`),
 	})
+	// The main cost can arrive before the worker cost used in the family total.
 	ev := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		main := ev.Frame.Main
 		return len(ev.Frame.View.Caption.Limits) == 2 && ev.Frame.View.Caption.CostKnown &&
-			ev.Frame.Family != nil && ev.Frame.Review != nil && len(ev.Frame.Main.Entries) > 0
+			ev.Frame.Family != nil && ev.Frame.Review != nil && main != nil && len(main.Entries) > 0 &&
+			slices.ContainsFunc(main.Roster, func(row activity.AgentRow) bool {
+				return row.Agent.Thread == "thr-worker" && row.Agent.CostKnown
+			})
 	})
 
 	// Feed the projected NativeFrame through the real nativeClientRenderer + terminalsession.Frame.Render pipeline.
@@ -301,11 +306,15 @@ func TestDirectNativeProjectsIntoTerminalSessionFrame(t *testing.T) {
 	if ev.Frame.View.Panel == nil || len(ev.Frame.View.Panel.Fields) == 0 {
 		t.Fatalf("expected /status PanelView to open immediately, got nil")
 	}
-	ev = awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+	// The initial drain may already have consumed the account refresh.
+	hasAccount := func(ev sessionapi.NativeEvent) bool {
 		return ev.Frame.View.Panel != nil && slices.ContainsFunc(ev.Frame.View.Panel.Fields, func(row sessionpresentation.StatusField) bool {
 			return row.Label == "Email" && row.Value == "dev@example.com"
 		})
-	})
+	}
+	if !hasAccount(ev) {
+		ev = awaitDirectEvent(t, conn, hasAccount)
+	}
 	statusScreen := renderText(ev.Frame)
 	for _, want := range []string{"gpt-5", "dev@example.com", "https://chatgpt.com/codex/settings/usage", "96.0 tok/s", "$0.12"} {
 		if !strings.Contains(statusScreen, want) {
