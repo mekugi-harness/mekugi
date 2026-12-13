@@ -2647,7 +2647,6 @@ async fn resumed_thread_runs_resume_then_compact_session_start_hooks() -> Result
     let server = start_mock_server().await;
     let limit = 200_000;
     let over_limit_tokens = 250_000;
-    let remote_summary = "remote compact summary";
     let resume_context = "remember the resumed reef";
     let compact_context = "remember the compacted reef";
     let responses_mock = mount_sse_sequence(
@@ -2657,16 +2656,6 @@ async fn resumed_thread_runs_resume_then_compact_session_start_hooks() -> Result
                 ev_response_created("resp-1"),
                 ev_assistant_message("msg-1", "hello before resume"),
                 ev_completed_with_tokens("resp-1", over_limit_tokens),
-            ]),
-            sse(vec![
-                serde_json::json!({
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "compaction",
-                        "encrypted_content": remote_summary,
-                    }
-                }),
-                ev_completed("resp-compact"),
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
@@ -2703,19 +2692,36 @@ async fn resumed_thread_runs_resume_then_compact_session_start_hooks() -> Result
     resumed.submit_turn("hello after resume").await?;
 
     let requests = responses_mock.requests();
-    assert_eq!(requests.len(), 3);
-    let developer_messages = requests[2].message_input_texts("developer");
-    assert!(
-        developer_messages
-            .iter()
-            .any(|message| message == resume_context),
-        "resume matcher should inject additional context before the next model turn",
-    );
-    assert!(
-        developer_messages
-            .iter()
-            .any(|message| message == compact_context),
-        "compact matcher should inject additional context before the next model turn",
+    // The local reset keeps prior user turns without a separate provider request.
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1].inputs_of_type("message");
+    let mut delivered = Vec::new();
+    for message in &messages {
+        let role = message["role"].as_str().context("missing message role")?;
+        for part in message["content"]
+            .as_array()
+            .context("missing message content")?
+        {
+            if part["type"] != "input_text" {
+                continue;
+            }
+            let text = part["text"].as_str().context("missing input text")?;
+            if text.contains("<prior_user_turns>") {
+                assert!(text.contains("Prior user message:\nhello before resume"));
+                delivered.push((role, "<prior_user_turns>"));
+            } else if [resume_context, compact_context, "hello after resume"].contains(&text) {
+                delivered.push((role, text));
+            }
+        }
+    }
+    assert_eq!(
+        delivered,
+        vec![
+            ("user", "<prior_user_turns>"),
+            ("developer", resume_context),
+            ("developer", compact_context),
+            ("user", "hello after resume"),
+        ],
     );
 
     let hook_inputs = read_session_start_hook_inputs(resumed.codex_home_path())?;
