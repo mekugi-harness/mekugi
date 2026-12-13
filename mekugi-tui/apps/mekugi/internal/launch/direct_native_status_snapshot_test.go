@@ -92,6 +92,10 @@ func TestUISnapshotNativeComposerCustomProviderQuota(t *testing.T) {
 		return jsontext.Value(`{"thread":{"id":"` + id + `","cwd":"/tmp/ws"},
 			"model":"custom/vendor-model","modelProvider":"custom"}`)
 	}
+	// The default subtree belongs to thr-main and includes an active worker.
+	f.server.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"data":[{"id":"` + id + `","agentRole":"root","status":{"type":"idle"}}]}`)
+	}
 	f.server.overrides["account/rateLimits/read"] = func(jsontext.Value) any {
 		return jsontext.Value(`{"rateLimits":{"primary":null,"secondary":null}}`)
 	}
@@ -103,7 +107,8 @@ func TestUISnapshotNativeComposerCustomProviderQuota(t *testing.T) {
 		"total":{"totalTokens":1200,"inputTokens":1000,"outputTokens":200},
 		"last":{"totalTokens":1200},"modelContextWindow":64000}}`)
 	ev := f.await(func(ev sessionapi.NativeEvent) bool {
-		return ev.Frame.View.Main.ID == id && ev.Frame.View.Caption.ContextWindow == 64000
+		return ev.Frame.View.Main.ID == id && ev.Frame.View.Caption.ContextWindow == 64000 &&
+			ev.Frame.Family != nil && ev.Frame.Family.Root == id
 	})
 	if len(ev.Frame.View.Caption.Limits) != 0 {
 		t.Fatalf("custom provider displayed Codex quotas: %+v", ev.Frame.View.Caption.Limits)
