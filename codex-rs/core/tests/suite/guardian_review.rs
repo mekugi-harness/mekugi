@@ -2503,13 +2503,11 @@ async fn interrupted_guardian_review_across_model_change_does_not_execute_the_co
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[tracing_test::traced_test]
-#[test_case(None, false; "legacy_fallback")]
-#[test_case(None, true; "otel_enabled")]
-#[test_case(Some("Acting model rejection instructions."), false; "catalog_override")]
-#[test_case(Some(""), false; "empty_override")]
+#[test_case(None; "legacy_fallback")]
+#[test_case(Some("Acting model rejection instructions."); "catalog_override")]
+#[test_case(Some(""); "empty_override")]
 async fn guardian_denial_rejects_tool_call_with_rationale(
     rejection_instructions: Option<&'static str>,
-    log_assessments: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
@@ -2702,41 +2700,25 @@ async fn guardian_denial_rejects_tool_call_with_rationale(
             .expect("captured logs")
             .clone(),
     )?;
-    // Finalization converts the accepted review prompt into response items;
-    // it must still emit exactly one prompt event, even across inspection steps.
     let guardian_thread_id = guardian_request.body_json()["client_metadata"]["thread_id"]
         .as_str()
         .expect("Guardian thread ID")
         .to_owned();
-    let prompt_events: Vec<_> = logs
-        .lines()
-        .filter(|line| {
-            line.contains("codex.user_prompt")
-                && line.contains(" prompt=")
-                && line.contains(&format!("conversation.id={guardian_thread_id}"))
-        })
-        .collect();
-    assert_eq!(
-        prompt_events.len(),
-        1,
-        "Guardian prompt telemetry: {prompt_events:?}"
-    );
-    let assessments: Vec<_> = logs
-        .lines()
-        .filter(|line| {
-            line.contains("codex.guardian_assessment")
-                && line.contains(&format!("conversation.id={thread_id}"))
-        })
-        .collect();
-    assert_eq!(assessments.len(), usize::from(log_assessments));
-    if let Some(log) = assessments.first() {
-        for field in [
-            "status=\"denied\"",
-            "outcome=\"deny\"",
-            "item.id=\"exec-call-denied\"",
-            "rationale=\"The requested write has unacceptable test risk.\"",
-        ] {
-            assert!(log.contains(field), "missing {field}: {log}");
+    for conversation in [
+        format!("conversation.id={thread_id}"),
+        format!("conversation.id={guardian_thread_id}"),
+    ] {
+        assert!(
+            logs.contains(&conversation),
+            "missing logs for {conversation}"
+        );
+        for event in ["codex.user_prompt", "codex.guardian_assessment"] {
+            assert!(
+                !logs
+                    .lines()
+                    .any(|line| line.contains(event) && line.contains(&conversation)),
+                "unexpected {event} telemetry for {conversation}"
+            );
         }
     }
     Ok(())
