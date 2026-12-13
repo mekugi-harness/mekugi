@@ -126,7 +126,10 @@ pub(crate) struct SessionState {
     pub(crate) shell_snapshot_prewarm: Option<AbortOnDropHandle<()>>,
     pub(crate) current_time_reminder: CurrentTimeReminderState,
     pub(crate) active_connector_selection: HashSet<String>,
-    pub(crate) pending_session_start_sources: VecDeque<codex_hooks::SessionStartSource>,
+    pub(crate) pending_session_start_sources: VecDeque<(
+        codex_hooks::SessionStartSource,
+        Arc<codex_hooks::SessionStartProgress>,
+    )>,
     initial_settings_pending: bool,
 }
 
@@ -461,13 +464,16 @@ impl SessionState {
         &mut self,
         value: codex_hooks::SessionStartSource,
     ) {
-        self.pending_session_start_sources.push_back(value);
+        self.pending_session_start_sources
+            .push_back((value, Arc::default()));
     }
 
     pub(crate) fn take_pending_session_start_source(
         &mut self,
     ) -> Option<codex_hooks::SessionStartSource> {
-        self.pending_session_start_sources.pop_front()
+        self.pending_session_start_sources
+            .pop_front()
+            .map(|(source, _)| source)
     }
 }
 

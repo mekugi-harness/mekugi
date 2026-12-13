@@ -954,6 +954,145 @@ async fn reload_user_config_layer_updates_base_and_selected_profile_layers() {
     );
 }
 
+#[test_case("startup", true; "sync and async hooks match")]
+#[test_case("resume", false; "only async hook matches")]
+#[tokio::test]
+async fn cancelled_turn_defers_only_blocking_session_start_hooks(
+    sync_matcher: &str,
+    deferred: bool,
+) -> anyhow::Result<()> {
+    let session = make_session_with_config(|config| {
+        config.bypass_hook_trust = true;
+        config.features.enable(Feature::CodexHooks).unwrap();
+        config.config_layer_stack = config
+            .config_layer_stack
+            .with_user_config(
+                &config.codex_home.join(CONFIG_TOML_FILE),
+                toml::from_str(&format!(
+                    r#"[[hooks.SessionStart]]
+matcher = "startup"
+hooks = [{{ type = "command", command = "echo async", async = true }}]
+
+[[hooks.SessionStart]]
+matcher = "{sync_matcher}"
+hooks = [{{ type = "command", command = "echo startup" }}]
+"#
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+    })
+    .await?;
+    let turn = session.new_default_turn().await;
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    assert_eq!(
+        crate::hook_runtime::run_pending_session_start_hooks(&session, &turn, &cancellation).await,
+        deferred
+    );
+    assert_eq!(
+        session.pending_session_start_source().await.is_some(),
+        deferred
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_start_retry_preserves_finished_siblings() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let script = dir.path().join("start.py");
+    std::fs::write(
+        &script,
+        r#"import json, pathlib, sys, time
+name = sys.argv[1]
+log = pathlib.Path(__file__).with_name(name)
+with log.open("a") as out:
+    out.write("called\n")
+if name == "slow" and log.read_text().count("called") == 1:
+    time.sleep(20)
+if name == "fast":
+    print(json.dumps({"continue": False}))
+"#,
+    )?;
+    let session = make_session_with_config(|config| {
+        config.bypass_hook_trust = true;
+        config.features.enable(Feature::CodexHooks).unwrap();
+        config.config_layer_stack = config
+            .config_layer_stack
+            .with_user_config(
+                &config.codex_home.join(CONFIG_TOML_FILE),
+                toml::from_str(&format!(
+                    r#"[[hooks.SessionStart]]
+matcher = "startup"
+hooks = [
+    {{ type = "command", command = "python3 '{0}' fast" }},
+    {{ type = "command", command = "python3 '{0}' background", async = true }},
+    {{ type = "command", command = "python3 '{0}' slow" }},
+]
+"#,
+                    script.display()
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+    })
+    .await?;
+    let turn = session.new_default_turn().await;
+    let token = tokio_util::sync::CancellationToken::new();
+    let request = codex_hooks::SessionStartRequest {
+        session_id: session.thread_id,
+        cwd: session.get_config().await.cwd.clone(),
+        transcript_path: None,
+        model: "gpt-5.2".to_string(),
+        permission_mode: "default".to_string(),
+        target: codex_hooks::StartHookTarget::SessionStart {
+            source: codex_hooks::SessionStartSource::Startup,
+        },
+    };
+    let (_, progress) = session.pending_session_start_source().await.unwrap();
+    let hooks = session.hooks();
+    let pending = || hooks.preview_pending_session_start(&request, &progress);
+    let initial = pending();
+    assert_eq!(initial.len(), 3);
+    let calls = |name| {
+        std::fs::read_to_string(dir.path().join(name))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            _ = crate::hook_runtime::run_pending_session_start_hooks(&session, &turn, &token) => panic!("slow hook finished before interruption"),
+            () = async {
+                loop {
+                    let runs = pending();
+                    if runs.len() == 1 && runs[0].id == initial[2].id && calls("slow") == 1 && calls("background") == 1 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+    }).await?;
+    // Dropping the first run simulates forced teardown. The fast sibling's
+    // stop decision must survive, even though its command is not run again.
+    let retry = session.new_default_turn().await;
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            crate::hook_runtime::run_pending_session_start_hooks(&session, &retry, &token)
+        )
+        .await?
+    );
+    assert_eq!(
+        (calls("fast"), calls("background"), calls("slow")),
+        (1, 1, 2)
+    );
+    assert!(session.pending_session_start_source().await.is_none());
+    Ok(())
+}
+
 #[tokio::test]
 async fn reload_user_config_layer_refreshes_hooks() -> anyhow::Result<()> {
     let session = make_session_with_config(|config| {

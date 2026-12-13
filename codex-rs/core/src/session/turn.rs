@@ -203,9 +203,7 @@ pub(crate) async fn run_turn(
     cancellation_token: CancellationToken,
 ) -> CodexResult<Option<String>> {
     let model_info = turn_context.capture_current_model_info();
-    if !model_info.input_modalities.contains(&InputModality::Audio)
-        && input.iter().any(turn_input_has_uploaded_audio_file)
-    {
+    if rejects_uploaded_audio(&model_info, input.iter()) {
         let result = run_hooks_and_record_input_entries(
             &sess,
             &turn_context,
@@ -343,19 +341,7 @@ pub(crate) async fn run_turn(
     )
     .await??;
 
-    let Some((injection_items, explicitly_enabled_connectors)) = build_skills_and_plugins(
-        &sess,
-        first_step_context.as_ref(),
-        &user_input,
-        &mentioned_plugins,
-        &cancellation_token,
-    )
-    .await
-    else {
-        return Ok(None);
-    };
-
-    if run_pending_session_start_hooks(&sess, &turn_context).await {
+    if run_pending_session_start_hooks(&sess, &turn_context, &cancellation_token).await {
         // A queued steer can reuse this turn context after the initial input is discarded.
         turn_context
             .extension_data
@@ -384,6 +370,19 @@ pub(crate) async fn run_turn(
     {
         return Ok(None);
     }
+
+    // A cancelled contributor must not erase the accepted input from resumed history.
+    let Some((injection_items, explicitly_enabled_connectors)) = build_skills_and_plugins(
+        &sess,
+        first_step_context.as_ref(),
+        &user_input,
+        &mentioned_plugins,
+        &cancellation_token,
+    )
+    .await
+    else {
+        return Ok(None);
+    };
 
     // Only speculate after hooks accept the turn, using its finalized tools and permissions.
     {
@@ -704,7 +703,13 @@ pub(crate) async fn run_turn(
                     }
                     match compacted {
                         Ok(true) => {
-                            if run_pending_session_start_hooks(&sess, &turn_context).await {
+                            if run_pending_session_start_hooks(
+                                &sess,
+                                &turn_context,
+                                &cancellation_token,
+                            )
+                            .await
+                            {
                                 return Ok(None);
                             }
                             // The sampling watcher stops before reset. A steer can arrive
@@ -970,6 +975,11 @@ pub(crate) async fn run_hooks_and_record_input_entries(
         record_delivered_additional_context(sess, turn_context, model_info, context).await;
     }
     let initial_input = initial_input.unwrap_or_default();
+    // Selection runs after recording now. Only a regular first step will
+    // resolve linked skill paths; steers still need ordinary source acquisition.
+    let select_linked_skills = persist_context == PersistContext::TurnStart
+        && !crate::guardian::is_basic_session_source(&turn_context.session_source)
+        && !rejects_uploaded_audio(model_info, initial_input.iter());
     let mut blocked_input = false;
     let mut accepted_user_input = false;
     let mut input_error = None;
@@ -1002,13 +1012,6 @@ pub(crate) async fn run_hooks_and_record_input_entries(
                         ResolvedUserInput::Text { text, .. } => Some(text.as_str()),
                         _ => None,
                     });
-                    // Steers do not run build_skills_and_plugins. Their linked
-                    // labels still need the ordinary source acquisition route.
-                    let select_linked_skills = persist_context == PersistContext::TurnStart
-                        && turn_context
-                            .extension_data
-                            .get::<SelectedSkillContext>()
-                            .is_some();
                     crate::context_sources::user_references(texts, select_linked_skills)
                 }
                 _ => Vec::new(),
@@ -1099,10 +1102,7 @@ pub(crate) fn recordable_inputs<'a>(
         .enumerate()
         .map(move |(index, item)| (item, initial_context.filter(|_| index == 0)))
         .chain(pending_input.iter().map(InputQueueEntry::input_and_context));
-    let rejected_audio = !model_info.input_modalities.contains(&InputModality::Audio)
-        && input
-            .clone()
-            .any(|(item, _)| turn_input_has_uploaded_audio_file(item));
+    let rejected_audio = rejects_uploaded_audio(model_info, input.clone().map(|(item, _)| item));
     let can_record = can_record_input(sess);
     input
         .filter_map(move |(item, context)| {
@@ -1130,6 +1130,14 @@ fn can_record_input(sess: &Session) -> bool {
         .thread_extension_data
         .get::<crate::guardian::PendingReviewContext>()
         .is_none()
+}
+
+fn rejects_uploaded_audio<'a>(
+    model_info: &ModelInfo,
+    mut input: impl Iterator<Item = &'a TurnInput>,
+) -> bool {
+    !model_info.input_modalities.contains(&InputModality::Audio)
+        && input.any(turn_input_has_uploaded_audio_file)
 }
 
 fn turn_input_has_uploaded_audio_file(input: &TurnInput) -> bool {

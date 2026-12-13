@@ -466,7 +466,7 @@ impl ClaudeHooksEngine {
         &self,
         request: &SessionStartRequest,
     ) -> Vec<HookRunSummary> {
-        crate::events::session_start::preview(&self.handlers, request)
+        crate::events::session_start::preview(&self.handlers, request, /*progress*/ None)
     }
 
     pub(crate) fn preview_pre_tool_use(&self, request: &PreToolUseRequest) -> Vec<HookRunSummary> {
@@ -506,7 +506,7 @@ impl ClaudeHooksEngine {
         request: SessionStartRequest,
         turn_id: Option<String>,
     ) -> SessionStartOutcome {
-        crate::events::session_start::run(self, request, turn_id).await
+        crate::events::session_start::run(self, request, turn_id, /*progress*/ None).await
     }
 
     pub(crate) async fn run_pre_tool_use(&self, request: PreToolUseRequest) -> PreToolUseOutcome {
