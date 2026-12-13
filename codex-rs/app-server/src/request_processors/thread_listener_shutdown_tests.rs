@@ -593,19 +593,16 @@ async fn resume_preserves_recovery_turn_before_status_publication() -> Result<()
 }
 
 #[tokio::test]
-async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
-    use super::super::turn_processor::TurnRequestProcessor;
-    use crate::outgoing_message::OutgoingError;
+async fn revert_resolves_the_saved_reviewer_request_under_current_policy() -> Result<()> {
     use codex_app_server_protocol::ThreadRevertParams;
-    use codex_app_server_protocol::TurnInterruptParams;
     use codex_config::CloudConfigBundleLoader;
     use codex_config::LoaderOverrides;
     use codex_core::TurnInputRequest;
     use codex_core::TurnInputSubmission;
     use codex_extension_api::ExtensionFuture;
     use codex_extension_api::ExtensionRegistryBuilder;
-    use codex_extension_api::TurnLifecycleContributor;
-    use codex_extension_api::TurnStopInput;
+    use codex_extension_api::ThreadLifecycleContributor;
+    use codex_extension_api::ThreadStopInput;
     use codex_protocol::config_types::ApprovalsReviewer;
     use codex_protocol::protocol::MultiAgentVersion;
     use codex_protocol::protocol::ThreadHistoryMode;
@@ -614,21 +611,22 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     #[derive(Default)]
     struct StopGate {
         entered: Notify,
-        release: Notify,
+        release: CancellationToken,
     }
 
-    impl TurnLifecycleContributor for StopGate {
-        fn on_turn_stop<'a>(&'a self, _: TurnStopInput<'a>) -> ExtensionFuture<'a, ()> {
+    impl ThreadLifecycleContributor<Config> for StopGate {
+        fn on_thread_stop<'a>(&'a self, _: ThreadStopInput<'a>) -> ExtensionFuture<'a, ()> {
             Box::pin(async {
                 self.entered.notify_one();
-                self.release.notified().await;
+                self.release.cancelled().await;
             })
         }
     }
 
     let gate = Arc::new(StopGate::default());
+    let _release_on_error = gate.release.clone().drop_guard();
     let mut extensions = ExtensionRegistryBuilder::new();
-    extensions.turn_lifecycle_contributor(gate.clone());
+    extensions.thread_lifecycle_contributor(gate.clone());
     let server = responses::start_mock_server().await;
     responses::mount_sse_once(&server, responses::sse_completed("first")).await;
     let home = Arc::new(tempfile::tempdir()?);
@@ -654,6 +652,132 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         .with_config(|config| {
             config.agents_enabled = false;
             config.requested_approvals_reviewer = Some(ApprovalsReviewer::User);
+            config
+                .features
+                .disable(codex_features::Feature::MultiAgentV2)
+                .unwrap();
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    let thread_id = test.session_configured.thread_id;
+    let TurnInputSubmission::Started { turn_id, .. } = test
+        .codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "first".into(),
+            text_elements: vec![],
+        }]))
+        .await?
+    else {
+        anyhow::bail!("expected a new turn")
+    };
+    core_test_support::wait_for_successful_turn(&test.codex).await;
+    // Mekugi normalizes V2 on even when the fixture requests disabled agents.
+    assert_eq!(
+        test.codex.multi_agent_version(),
+        Some(MultiAgentVersion::V2)
+    );
+    let (processor, _outgoing) = test_processor(&test).await?;
+    let connection_id = ConnectionId(1);
+    processor
+        .connection_initialized(connection_id, ConnectionCapabilities::default())
+        .await;
+    let revert = processor.thread_revert(
+        ConnectionRequestId {
+            connection_id,
+            request_id: RequestId::Integer(100),
+        },
+        ThreadRevertParams {
+            thread_id: thread_id.to_string(),
+            before_turn_id: turn_id,
+            before_item_id: None,
+            expected_change_ids: None,
+        },
+        /*app_server_client_name*/ None,
+        /*app_server_client_version*/ None,
+    );
+    tokio::pin!(revert);
+    // Thread shutdown follows the settings snapshot and precedes replacement startup.
+    tokio::select! {
+        () = gate.entered.notified() => {}
+        result = &mut revert => anyhow::bail!("revert did not reach thread stop: {result:?}"),
+    }
+    let settings = test.codex.thread_settings_snapshot().await;
+    assert_eq!(
+        (
+            settings.approvals_reviewer,
+            settings.requested_approvals_reviewer
+        ),
+        (ApprovalsReviewer::AutoReview, Some(ApprovalsReviewer::User))
+    );
+    std::fs::write(&requirements, "allowed_approvals_reviewers = ['user']")?;
+    test.thread_manager.refresh_guardian_policy().await?;
+
+    gate.release.cancel();
+    revert
+        .await
+        .expect("revert under refreshed reviewer policy");
+    let replacement = test.thread_manager.get_thread(thread_id).await?;
+    assert!(!Arc::ptr_eq(&test.codex, &replacement));
+    assert_eq!(
+        replacement.multi_agent_version(),
+        Some(MultiAgentVersion::V2)
+    );
+    let settings = replacement.thread_settings_snapshot().await;
+    assert_eq!(
+        (
+            settings.approvals_reviewer,
+            settings.requested_approvals_reviewer
+        ),
+        (ApprovalsReviewer::User, Some(ApprovalsReviewer::User))
+    );
+
+    replacement.shutdown_and_wait().await?;
+    processor.thread_state_manager.clear_all_listeners().await;
+    processor.skills_watcher.shutdown();
+    Ok(())
+}
+
+#[tokio::test]
+async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
+    use super::super::turn_processor::TurnRequestProcessor;
+    use crate::outgoing_message::OutgoingError;
+    use codex_app_server_protocol::ThreadRevertParams;
+    use codex_app_server_protocol::TurnInterruptParams;
+    use codex_core::TurnInputRequest;
+    use codex_core::TurnInputSubmission;
+    use codex_extension_api::ExtensionFuture;
+    use codex_extension_api::ExtensionRegistryBuilder;
+    use codex_extension_api::TurnLifecycleContributor;
+    use codex_extension_api::TurnStopInput;
+    use codex_protocol::protocol::MultiAgentVersion;
+    use codex_protocol::protocol::ThreadHistoryMode;
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct StopGate {
+        entered: Notify,
+        release: Notify,
+    }
+
+    impl TurnLifecycleContributor for StopGate {
+        fn on_turn_stop<'a>(&'a self, _: TurnStopInput<'a>) -> ExtensionFuture<'a, ()> {
+            Box::pin(async {
+                self.entered.notify_one();
+                self.release.notified().await;
+            })
+        }
+    }
+
+    let gate = Arc::new(StopGate::default());
+    let mut extensions = ExtensionRegistryBuilder::new();
+    extensions.turn_lifecycle_contributor(gate.clone());
+    let server = responses::start_mock_server().await;
+    responses::mount_sse_once(&server, responses::sse_completed("first")).await;
+    let test = test_codex()
+        .with_extensions(Arc::new(extensions.build()))
+        .with_history_mode(ThreadHistoryMode::Paginated)
+        .with_config(|config| {
+            config.agents_enabled = false;
             config
                 .features
                 .disable(codex_features::Feature::MultiAgentV2)
@@ -729,10 +853,9 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         Ok(turn_id)
     };
     let first = start(&test.codex, "first").await?;
-    // Mekugi normalizes V2 on even when the fixture requests disabled agents.
     assert_eq!(
         test.codex.multi_agent_version(),
-        Some(MultiAgentVersion::V2)
+        Some(MultiAgentVersion::Disabled)
     );
     gate.entered.notified().await;
     assert!(matches!(observed_rx.recv().await,
@@ -792,18 +915,6 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
         invalid_request("thread runtime is no longer accepting interrupts")
     );
 
-    // Revert has captured the old settings. Its replacement must use the new allowlist.
-    let settings = test.codex.thread_settings_snapshot().await;
-    assert_eq!(
-        (
-            settings.approvals_reviewer,
-            settings.requested_approvals_reviewer
-        ),
-        (ApprovalsReviewer::AutoReview, Some(ApprovalsReviewer::User))
-    );
-    std::fs::write(&requirements, "allowed_approvals_reviewers = ['user']")?;
-    test.thread_manager.refresh_guardian_policy().await?;
-
     gate.release.notify_one();
     wait_for_event(
         &test.codex,
@@ -822,18 +933,6 @@ async fn revert_settles_interrupts_before_replacing_a_runtime() -> Result<()> {
     ));
     let replacement = test.thread_manager.get_thread(thread_id).await?;
     assert!(!Arc::ptr_eq(&test.codex, &replacement));
-    assert_eq!(
-        replacement.multi_agent_version(),
-        Some(MultiAgentVersion::V2)
-    );
-    let settings = replacement.thread_settings_snapshot().await;
-    assert_eq!(
-        (
-            settings.approvals_reviewer,
-            settings.requested_approvals_reviewer
-        ),
-        (ApprovalsReviewer::User, Some(ApprovalsReviewer::User))
-    );
 
     responses::mount_sse_once(&server, responses::sse_completed("second")).await;
     let second = start(&replacement, "second").await?;
