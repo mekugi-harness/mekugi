@@ -570,7 +570,7 @@ fn executed_tool_call_recorder_bounds_pending_calls_and_preserves_overflow() {
     let recorder = new_recorder(InitialHistory::Forked(Vec::new()));
 
     for index in 0..MAX_PENDING_EXECUTED_TOOL_CALLS + 2 {
-        recorder.record_call(
+        recorder.record_direct_call(
             &ToolCall {
                 tool_name: codex_tools::ToolName::plain(crate::tools::code_mode::PUBLIC_TOOL_NAME),
                 call_id: format!("failed-wrapper-{index}"),
@@ -837,7 +837,7 @@ fn tool_call_completeness_survives_waits_without_changing_deltas() {
             .enumerate()
         {
             if index > 0 {
-                recorder.record_call(
+                recorder.record_direct_call(
                     &ToolCall {
                         tool_name: codex_tools::ToolName::plain(
                             crate::tools::code_mode::WAIT_TOOL_NAME,
@@ -1105,7 +1105,7 @@ fn completeness_rejects_direct_id_collision_and_late_calls() {
     let recorder = new_recorder(InitialHistory::New);
     let cell = CellId::new("collision-runtime".to_string());
     recorder.start_cell(&cell, "exec-collision");
-    recorder.record_call(
+    recorder.record_direct_call(
         &ToolCall {
             tool_name: codex_tools::ToolName::plain("direct_tool"),
             call_id: "exec-collision".to_string(),

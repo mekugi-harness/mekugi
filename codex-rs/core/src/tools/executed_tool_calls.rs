@@ -38,11 +38,15 @@ use indexmap::IndexMap;
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
+use crate::hook_environment_executor::with_environment_hooks;
+use crate::session::session::Session;
+use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::tools::context::CaptureDeliveryCandidate;
 use crate::tools::context::ToolCallSource;
 use crate::tools::context::ToolOutput;
 use crate::tools::context::ToolPayload;
+use crate::tools::hook_names::HookToolName;
 use crate::tools::router::ToolCall;
 use crate::turn_metadata::TurnMetadataState;
 use codex_utils_string::serialized_json_bytes;
@@ -678,10 +682,6 @@ impl ExecutedToolCalls {
             || features.enabled(Feature::ConnectorToolResultPassthrough)
     }
 
-    pub(crate) fn record_tool_call(&self, call: &ToolCall, source: &ToolCallSource) {
-        self.record_call(call, source);
-    }
-
     /// Keep a Direct record with its invocation so it can be attached to that invocation's output.
     pub(crate) fn prepare_direct_call(
         &self,
@@ -829,29 +829,35 @@ impl ExecutedToolCalls {
         }
     }
 
-    fn record_call(&self, call: &ToolCall, source: &ToolCallSource) {
-        if !self.lock_state().enabled {
-            return;
-        }
+    pub(crate) fn record_tool_call(
+        &self,
+        session: &Arc<Session>,
+        call: &ToolCall,
+        source: &ToolCallSource,
+        step_context: &StepContext,
+    ) {
         match source {
             ToolCallSource::Direct | ToolCallSource::DirectPlaintextMessage => {
-                let mut state = self.lock_state();
-                if !state.enabled {
-                    return;
-                }
-                let fresh = state.seen_ids.observe_call_id(&call.call_id);
-                if !fresh {
-                    state.invalidate_origin(&call.call_id);
-                }
-                if fresh
-                    && is_code_mode_wrapper(call, source)
-                    && state.pending_wrapper_origins.len() < MAX_PENDING_EXECUTED_TOOL_CALLS
-                {
-                    state.pending_wrapper_origins.insert(call.call_id.clone());
-                }
+                self.record_direct_call(call, source);
             }
             ToolCallSource::CodeMode { cell_id, .. } => {
-                let (recorded_call, original_bytes) = recorded_call(call);
+                if !self.lock_state().enabled {
+                    return;
+                }
+                let (mut recorded_call, original_bytes) = recorded_call(call);
+                // Metadata is recorded before hooks run, so don't retain arguments
+                // a synchronous shell hook may subsequently deny or rewrite.
+                if call.tool_name.is_default_namespace()
+                    && call.tool_name.name == "exec_command"
+                    && with_environment_hooks(session, &step_context.environments)
+                        .has_blocking_pre_tool_use(&[HookToolName::bash().name()])
+                {
+                    recorded_call = ExecutedToolCall::truncated(
+                        recorded_call.name,
+                        original_bytes,
+                        /*max_bytes*/ 0,
+                    );
+                }
                 self.record_nested_tool_call(
                     CellId::new(cell_id.clone()),
                     call.call_id.clone(),
@@ -859,6 +865,23 @@ impl ExecutedToolCalls {
                     original_bytes,
                 );
             }
+        }
+    }
+
+    fn record_direct_call(&self, call: &ToolCall, source: &ToolCallSource) {
+        let mut state = self.lock_state();
+        if !state.enabled {
+            return;
+        }
+        let fresh = state.seen_ids.observe_call_id(&call.call_id);
+        if !fresh {
+            state.invalidate_origin(&call.call_id);
+        }
+        if fresh
+            && is_code_mode_wrapper(call, source)
+            && state.pending_wrapper_origins.len() < MAX_PENDING_EXECUTED_TOOL_CALLS
+        {
+            state.pending_wrapper_origins.insert(call.call_id.clone());
         }
     }
 
