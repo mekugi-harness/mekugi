@@ -782,6 +782,7 @@ impl GuardianReviewSession {
         {
             store.insert(codex_guardian_reviewer::DenialResample::default());
         }
+        analytics.reviewed_action_truncated |= turn.evidence.context.planned_action_truncated;
         store.insert(turn.evidence);
         store.insert(super::PendingReviewRouting(context.parent_response.clone()));
         let mut observation =

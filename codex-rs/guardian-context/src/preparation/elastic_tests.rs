@@ -75,6 +75,7 @@ fn entry_caps_bound_required_and_optional_text_preserving_metadata_and_opaque_pa
             },
         ],
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     assert!(
@@ -163,6 +164,7 @@ fn exact_actions_and_permissions_stay_whole_while_supporting_context_is_capped()
                     items: vec![supporting.clone()],
                 },
                 crate::ContextSection::PlannedAction(crate::PlannedAction {
+                    arguments_truncated: false,
                     kind,
                     reason: Some(supporting.clone()),
                     tool_descriptions: crate::GuardianToolDescriptions::new(

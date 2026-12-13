@@ -210,7 +210,10 @@ async fn stale_authorization_uses_the_shared_attempt_budget(
                     } else {
                         GuardianReviewOutcome::Error(GuardianReviewError::StaleAuthorization)
                     },
-                    GuardianReviewAnalyticsResult::without_session(),
+                    GuardianReviewAnalyticsResult {
+                        reviewed_action_truncated: attempt == 1,
+                        ..GuardianReviewAnalyticsResult::without_session()
+                    },
                     Some(attempt),
                 )
             }
@@ -230,6 +233,7 @@ async fn stale_authorization_uses_the_shared_attempt_budget(
             GuardianReviewOutcome::Error(GuardianReviewError::StaleAuthorization)
         ));
     }
+    assert!(analytics.reviewed_action_truncated);
     let expected_attempts = success_on_attempt.min(3);
     assert_eq!(
         (attempts, analytics.attempt_count, evidence),

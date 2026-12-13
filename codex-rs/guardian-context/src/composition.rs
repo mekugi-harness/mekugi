@@ -177,6 +177,8 @@ pub(crate) struct PendingEnclosingCall {
 pub struct ComposedContext {
     pub(crate) sections: Vec<SectionOutput>,
     pub truncations: Vec<TruncationObservation>,
+    /// The planned-action section contains a preview of the MCP arguments.
+    pub planned_action_truncated: bool,
     /// Deferred until screenshots and ordinary evidence have been admitted.
     pub(crate) enclosing_call: Option<PendingEnclosingCall>,
 }
@@ -295,6 +297,7 @@ impl CollectedContext {
         mut transcript: Option<FramedTranscript<'_>>,
     ) -> Result<ComposedContext, SectionError> {
         let mut sections = Vec::new();
+        let mut planned_action_truncated = false;
         let (session_id, mut truncations) = match &mut transcript {
             Some(frame) => (
                 frame.session_id,
@@ -559,6 +562,7 @@ impl CollectedContext {
                     )
                 }
                 ContextSection::PlannedAction(planned) => {
+                    planned_action_truncated |= planned.arguments_truncated;
                     if let crate::PlannedActionKind::ToolCall(call) = &planned.kind {
                         sections.push((
                             11,
@@ -613,6 +617,7 @@ impl CollectedContext {
         Ok(ComposedContext {
             sections: sections.into_iter().map(|(_, section)| section).collect(),
             truncations,
+            planned_action_truncated,
             enclosing_call,
         })
     }
@@ -628,7 +633,7 @@ fn text_content(items: Vec<String>) -> SectionDelivery {
 }
 
 impl ComposedContext {
-    /// Prepare the exact action and permissions using the caller's budgeting policy.
+    /// Prepare the action evidence and permissions using the caller's budgeting policy.
     /// The reviewer already has its evidence, so this adds no transcript.
     pub fn for_pending_action(
         action: crate::PlannedAction,
