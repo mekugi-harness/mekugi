@@ -4581,6 +4581,7 @@ impl Session {
         let (executor_hook_sources, mcp, tool_router, extension_data) = prepared_tools??;
         Ok(Arc::new(StepContext {
             sampled_through_sequence: None,
+            turn_cancellation: cancellation_token.clone(),
             serving_assessment: None,
             guardian_probe: None,
             preempt: turn_context

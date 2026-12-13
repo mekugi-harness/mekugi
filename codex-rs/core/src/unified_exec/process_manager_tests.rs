@@ -488,3 +488,87 @@ async fn pruning_does_not_evict_live_process_while_exited_process_is_finalizing(
         (None, MAX_UNIFIED_EXEC_PROCESSES)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_stdin_wait_preserves_remote_output() {
+    let (session, turn, _events) = crate::session::tests::make_session_and_context_with_rx().await;
+    let manager = &session.services.unified_exec_manager;
+    let step = crate::session::step_context::StepContext::for_test(Arc::clone(&turn));
+    let context = UnifiedExecContext::new(
+        Arc::clone(&session),
+        Arc::clone(&step),
+        CancellationToken::new(),
+        "write".into(),
+    );
+    let process = Arc::new(
+        crate::unified_exec::process_tests::remote_process(
+            codex_exec_server::WriteStatus::StdinClosed,
+            /*terminate_error*/ None,
+        )
+        .await,
+    );
+    let environment = turn
+        .initial_environments
+        .primary()
+        .expect("turn environment");
+    let entry = ProcessEntry {
+        process: Arc::clone(&process),
+        process_id: 1,
+        call_id: "launch".into(),
+        turn_id: turn.sub_id.clone(),
+        cwd: environment.selection.cwd.clone(),
+        initial_exec_command_active: Arc::new(AtomicBool::new(false)),
+        hook_command: "echo".into(),
+        tty: true,
+        environment_id: environment.selection.environment_id.clone(),
+        permissions: super::super::TerminalPermissions::for_launch(
+            environment,
+            super::super::TerminalSandboxSource::Native,
+            crate::sandboxing::SandboxPermissions::UseDefault,
+            None,
+            None,
+        ),
+        session: Arc::downgrade(&session),
+        last_used: Instant::now(),
+    };
+    manager
+        .process_store
+        .lock()
+        .await
+        .processes
+        .insert(1, entry);
+    let terminal = manager.resolve_terminal(1).await.expect("live terminal");
+    let lock = process.interaction_lock().lock_owned().await;
+    let write = manager.write_stdin(
+        &context,
+        WriteStdinRequest {
+            terminal: &terminal,
+            input: "stale",
+            max_output_tokens: None,
+            truncation_policy: step.settings.model_info.truncation_policy.into(),
+            interaction_event: None,
+        },
+    );
+    tokio::pin!(write);
+    assert!(futures::poll!(write.as_mut()).is_pending());
+
+    // The turn is cancelled while the callback still has a live invocation token.
+    step.turn_cancellation.cancel();
+    assert!(!context.cancellation_token.is_cancelled());
+    assert!(matches!(
+        process.write(b"previous").await,
+        Err(UnifiedExecError::WriteToStdin)
+    ));
+    let output = process.output_handles();
+    output
+        .output_buffer
+        .lock()
+        .await
+        .push_chunk(ExecOutputStream::Stdout, b"final output");
+    drop(lock);
+    assert!(matches!(write.await, Err(UnifiedExecError::Cancelled)));
+    assert_eq!(
+        output.output_buffer.lock().await.pending.to_bytes(),
+        b"final output"
+    );
+}

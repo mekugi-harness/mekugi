@@ -527,7 +527,7 @@ impl ToolCallRuntime {
             {
                 format!("Wall time: {secs:.1} seconds\naborted by user")
             }
-            ToolAbort::User(secs) => format!("aborted by user after {secs:.1}s"),
+            ToolAbort::User(secs) => AbortedToolOutput::user(secs).message,
         };
         AnyToolResult {
             call_id: call.call_id.clone(),
