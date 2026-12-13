@@ -65,6 +65,15 @@ impl TurnLifecycleContributor for PauseCommandCompletion {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupted_one_shot_launch_failure_completes_and_persists() -> Result<()> {
+    check_interrupted_failure(/*shutdown_while_paused*/ false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_during_launch_failure_preserves_the_failed_command() -> Result<()> {
+    check_interrupted_failure(/*shutdown_while_paused*/ true).await
+}
+
+async fn check_interrupted_failure(shutdown_while_paused: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -125,13 +134,25 @@ async fn interrupted_one_shot_launch_failure_completes_and_persists() -> Result<
 
     // One-shot cancellation drops execution when there is no process handle. Release only
     // after the turn is aborted, so publishing inline would lose this completion.
-    gate.release.notify_one();
+    if shutdown_while_paused {
+        test.codex.submit(Op::Shutdown).await?;
+        let shutdown = timeout(Duration::from_secs(1), test.codex.wait_until_terminated()).await;
+        gate.release.notify_one();
+        assert!(
+            shutdown.is_err(),
+            "session closed while command publication was paused"
+        );
+    } else {
+        gate.release.notify_one();
+    }
     wait_for_event(&test.codex, |event| {
         events.push(event.clone());
         matches!(event, EventMsg::ExecCommandEnd(event) if event.call_id == CALL_ID)
     })
     .await;
-    test.codex.submit(Op::Shutdown).await?;
+    if !shutdown_while_paused {
+        test.codex.submit(Op::Shutdown).await?;
+    }
     wait_for_event(&test.codex, |event| {
         events.push(event.clone());
         matches!(event, EventMsg::ShutdownComplete)
