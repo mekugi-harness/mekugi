@@ -2680,6 +2680,15 @@ async fn unified_exec_emits_end_event_when_session_dies_via_stdin() -> Result<()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> {
+    check_background_cleanup(/*graceful*/ false).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_terminal_cleanup_allows_a_background_signal_handler() -> Result<()> {
+    check_background_cleanup(/*graceful*/ true).await
+}
+
+async fn check_background_cleanup(graceful: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_sandbox!(Ok(()));
     skip_if_host_windows!(Ok(()));
@@ -2699,7 +2708,15 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
     let pid_path_str = pid_path.to_string_lossy();
 
     let call_id = "uexec-long-running";
-    let command = format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000");
+    let marker = temp_dir.path().join("handled");
+    let command = if graceful {
+        format!(
+            r#"trap "printf handled > '{}'" TERM; printf '%s' $$ > '{pid_path_str}'; sleep 10; sleep 10"#,
+            marker.display()
+        )
+    } else {
+        format!("printf '%s' $$ > '{pid_path_str}' && exec sleep 3000")
+    };
     let args = json!({
         "cmd": command,
         "background": true,
@@ -2766,6 +2783,12 @@ async fn unified_exec_keeps_long_running_session_after_turn_end() -> Result<()> 
         "expected unified exec process to remain alive after turn completion"
     );
 
+    if graceful {
+        codex.submit(Op::CleanBackgroundTerminals).await?;
+        wait_for_process_exit(&pid).await?;
+        assert_eq!(std::fs::read_to_string(marker)?, "handled");
+        assert!(codex.list_background_terminals().await.is_empty());
+    }
     codex.submit(Op::Shutdown).await?;
     wait_for_event(&codex, |event| matches!(event, EventMsg::ShutdownComplete)).await;
     wait_for_process_exit(&pid).await?;

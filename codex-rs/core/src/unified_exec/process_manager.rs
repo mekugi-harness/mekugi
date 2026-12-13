@@ -1626,7 +1626,7 @@ impl UnifiedExecProcessManager {
             .map(|(process_id, _, _)| process_id)
     }
 
-    pub(crate) async fn terminate_all_processes(&self) {
+    pub(crate) async fn terminate_all_processes(&self, graceful: bool) {
         let entries: Vec<ProcessEntry> = {
             let mut processes = self.process_store.lock().await;
             let entries: Vec<ProcessEntry> = processes
@@ -1638,8 +1638,22 @@ impl UnifiedExecProcessManager {
             entries
         };
 
+        // Select under the store lock, then run all grace periods concurrently.
+        let mut stops = Vec::new();
         for entry in entries {
-            entry.process.terminate();
+            if graceful && entry.process.background.load(Ordering::Acquire) {
+                let process = entry.process;
+                stops.push(tokio::spawn(
+                    async move { process.terminate_gracefully().await },
+                ));
+            } else {
+                entry.process.terminate();
+            }
+        }
+        for stop in stops {
+            if let Err(err) = stop.await {
+                tracing::warn!(%err, "background terminal cleanup failed");
+            }
         }
         self.publications.close();
         self.publications.wait().await;
