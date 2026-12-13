@@ -2718,10 +2718,15 @@ impl ThreadRequestProcessor {
     ) -> Result<ThreadRevertResponse, JSONRPCErrorError> {
         let ThreadRevertRuntimeSnapshot {
             mut config,
-            settings,
+            mut settings,
             client_mcp_extensions,
             thread,
         } = runtime_snapshot;
+        // Resolve the saved reviewer request against the replacement's Guardian policy at startup.
+        config.requested_approvals_reviewer = settings
+            .requested_approvals_reviewer
+            .or(settings.approvals_reviewer);
+        settings.approvals_reviewer = None;
         if let Some(model) = settings.model.as_ref() {
             config.model = Some(model.clone());
         }
