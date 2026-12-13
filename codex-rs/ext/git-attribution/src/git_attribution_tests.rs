@@ -129,6 +129,44 @@ async fn world_state_honors_auth_generation_and_retry_deadline_across_turns() {
 }
 
 #[tokio::test]
+async fn runtime_auth_remains_on_demand_without_starting_a_prefetch() {
+    use codex_features::RuntimeAuthMode;
+    use codex_model_provider::ProviderAuthContext;
+    use codex_runtime_agent_instance::RuntimeAuthManager;
+    use codex_runtime_agent_instance::RuntimeRegistrationMetadata;
+    use codex_runtime_agent_instance::RuntimeRole;
+
+    let server = MockServer::start().await;
+    let credentials = enterprise_auth_manager();
+    let extension = super::GitAttributionExtension {
+        auth_manager: Arc::clone(&credentials),
+        base_url: format!("{}/backend-api", server.uri()),
+        http_client_factory: http_client_factory(),
+    };
+    let runtime = Arc::new(RuntimeAuthManager::for_chatgpt(
+        Arc::clone(&credentials),
+        "00000000-0000-0000-0000-000000000000".to_string(),
+        extension.base_url.clone(),
+        RuntimeRegistrationMetadata {
+            harness: None,
+            harness_version: None,
+            role: RuntimeRole::Orchestrator,
+        },
+    ));
+    for mode in [RuntimeAuthMode::DualHeader, RuntimeAuthMode::AssertionOnly] {
+        let thread = ExtensionData::new("thread");
+        let turn = ExtensionData::new("turn");
+        thread.insert(ProviderAuthContext {
+            credentials: Arc::clone(&credentials),
+            runtime_auth: Some((Arc::clone(&runtime), mode)),
+        });
+        start_turn(&extension, &thread, &turn).await;
+        assert!(turn.get::<super::GitAttributionPrewarm>().is_none());
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn turn_stop_cancels_the_in_flight_settings_prefetch() {
     let server = MockServer::start().await;
     let requested = Arc::new(Notify::new());

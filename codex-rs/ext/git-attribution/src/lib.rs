@@ -122,6 +122,11 @@ impl TurnLifecycleContributor for GitAttributionExtension {
     fn on_turn_start<'a>(&'a self, input: TurnStartInput<'a>) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
             let auth = self.thread_auth(input.thread_store);
+            // Runtime selection can start registration or credential rotation that must
+            // outlive cancellation. Leave that route entirely to on-demand resolution.
+            if auth.runtime_auth.is_some() {
+                return;
+            }
             let generation = auth_generation(&auth.credentials);
             if cached_attribution_policy(input.thread_store, input.turn_store, generation).is_some()
             {
@@ -147,7 +152,7 @@ impl TurnLifecycleContributor for GitAttributionExtension {
                         (cached, captured_factory),
                         &extension.base_url,
                         &extension.http_client_factory,
-                        auth.runtime_auth.as_ref(),
+                        /*runtime_auth*/ None,
                     ),
                 )
                 .await
