@@ -598,10 +598,31 @@ impl UnifiedExecProcessManager {
         let deadline = start
             .checked_add(wait)
             .ok_or_else(|| UnifiedExecError::process_failed("timeout_ms is too large".into()))?;
+        let resumable = completion.is_none();
+        let collect = async {
+            if let Some(completion) = completion.as_mut() {
+                Self::collect_one_shot_output(
+                    &process,
+                    &context.session.services.elicitations,
+                    deadline,
+                    completion,
+                )
+                .await
+            } else if prepared.background {
+                HeadTailBuffer::default()
+            } else {
+                Self::collect_output_until_deadline(
+                    process.output_handles(),
+                    Some(context.session.subscribe_elicitation_pause_state()),
+                    deadline,
+                )
+                .await
+            }
+        };
         let mut collected_output = tokio::select! {
             biased;
             _ = context.cancellation_token.cancelled() => {
-                if process_stored && completion.is_none() {
+                if process_stored && resumable {
                     // The watcher now owns terminal publication. Dropping the initial
                     // guard stops only this still-foreground command, not an earlier handoff.
                     return Err(UnifiedExecError::process_failed("command cancelled".into()));
@@ -609,12 +630,7 @@ impl UnifiedExecProcessManager {
                 // Do not wait on another tool's approval to persist an interrupted command.
                 HeadTailBuffer::default()
             }
-            _ = std::future::ready(()), if prepared.background => HeadTailBuffer::default(),
-            output = Self::collect_output_until_deadline(
-                process.output_handles(),
-                Some(context.session.subscribe_elicitation_pause_state()),
-                deadline,
-            ) => output,
+            output = collect => output,
         };
         let mut original_token_count = usize::try_from(approx_tokens_from_byte_count(
             collected_output.total_bytes(),
@@ -622,15 +638,6 @@ impl UnifiedExecProcessManager {
         .unwrap_or(usize::MAX);
         let mut output_omitted_bytes = NonZeroUsize::new(collected_output.omitted_bytes());
         let mut collected = CapturedStream::from(&collected_output);
-        if let Some(completion) = completion.as_mut()
-            && !process.has_exited()
-        {
-            completion.timed_out = true;
-            process.mark_timed_out();
-            if let Err(err) = process.terminate_confirmed().await {
-                process.fail_and_terminate(err.to_string());
-            }
-        }
         let wall_time = Instant::now().saturating_duration_since(start);
         if !process_stored {
             // Without an exit watcher, this call owns terminal publication.
@@ -1517,6 +1524,51 @@ impl UnifiedExecProcessManager {
         collected
     }
 
+    async fn collect_one_shot_output(
+        process: &UnifiedExecProcess,
+        elicitations: &crate::elicitation::ElicitationService,
+        deadline: Instant,
+        completion: &mut Completion<'_>,
+    ) -> HeadTailBuffer<{ super::UNIFIED_EXEC_OUTPUT_MAX_BYTES }> {
+        // Result delivery can stay blocked after a decision. Keep the same collector
+        // and terminal alive, but enforce runtime limits independently of that hold.
+        let collect = Self::collect_output_until_deadline(
+            process.output_handles(),
+            Some(elicitations.subscribe()),
+            deadline,
+        );
+        let runtime_limit = async {
+            let mut deadline = deadline;
+            let mut pause = Some(elicitations.command_timeouts.subscribe());
+            loop {
+                Self::extend_deadlines_while_paused(&mut pause, &mut deadline, &mut None).await;
+                tokio::select! {
+                    biased;
+                    _ = Self::wait_for_pause_change(pause.as_ref()) => {}
+                    _ = tokio::time::sleep_until(deadline) => break,
+                }
+            }
+        };
+        tokio::pin!(collect);
+        let output = tokio::select! {
+            biased;
+            output = &mut collect => Some(output),
+            _ = runtime_limit => None,
+        };
+        // A remote shell may exit before retained output finishes replaying.
+        if !process.has_exited() && process.exit_code().is_none() {
+            completion.timed_out = true;
+            process.mark_timed_out();
+            if let Err(err) = process.terminate_confirmed().await {
+                process.fail_and_terminate(err.to_string());
+            }
+        }
+        match output {
+            Some(output) => output,
+            None => collect.await,
+        }
+    }
+
     async fn extend_deadlines_while_paused(
         pause_state: &mut Option<watch::Receiver<bool>>,
         deadline: &mut Instant,
@@ -1525,7 +1577,7 @@ impl UnifiedExecProcessManager {
         let Some(receiver) = pause_state.as_mut() else {
             return;
         };
-        if !*receiver.borrow() {
+        if !*receiver.borrow_and_update() {
             return;
         }
 
