@@ -509,10 +509,10 @@ pub(crate) async fn run_turn(
             }
         };
         let sampling_request_result: CodexResult<_> = async {
-            super::time_reminder::maybe_record_current_time_reminder(
+            super::time_reminder::refresh_sampling_clock(
                 sess.as_ref(),
                 turn_context.as_ref(),
-                &window_id,
+                Some(&window_id),
                 step_context.persistent_turn_budget(),
             )
             .await?;
@@ -1708,6 +1708,18 @@ async fn run_sampling_request(
         let history = if let Some(input) = initial_input.take() {
             input
         } else {
+            // Quota recovery can resume this step hours later without returning to run_turn.
+            if super::time_reminder::refresh_sampling_clock(
+                &sess,
+                &turn_context,
+                /*reminder_window*/ None,
+                step_context.persistent_turn_budget(),
+            )
+            .await?
+            {
+                sess.record_step_world_state_if_changed(&step_context)
+                    .await?;
+            }
             sess.clone_history().await
         };
         let input_item_count = history.raw_items().len();
