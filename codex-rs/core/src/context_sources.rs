@@ -654,24 +654,41 @@ fn is_environment_reference(reference: &str) -> bool {
 
 /// Recognize source references in text, not bare paths, escaped markers, email addresses or shell vars.
 fn references(text: &str) -> Vec<String> {
-    scan_references(text, /*select_linked_skills*/ false)
+    scan_references(text, None)
 }
 
-// User turns have a separate installation-aware skill selector. Do not acquire
-// a link label as a bare source or suppress that selector by the same name.
-fn user_references(text: &str) -> Vec<String> {
-    scan_references(text, /*select_linked_skills*/ true)
-}
-
-fn scan_references(text: &str, select_linked_skills: bool) -> Vec<String> {
+// Only turn-start selection owns explicit links. Compare names across all
+// text parts without allowing a link to span an intervening image.
+pub(crate) fn user_references<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    select_linked_skills: bool,
+) -> Vec<String> {
     let mut linked_skills = HashSet::new();
+    let mut found = Vec::new();
+    for text in texts {
+        found.extend(scan_references(
+            text,
+            select_linked_skills.then_some(&mut linked_skills),
+        ));
+    }
+    if !linked_skills.is_empty() {
+        found.retain(|source| {
+            !source
+                .strip_prefix('$')
+                .is_some_and(|name| linked_skills.contains(name))
+        });
+    }
+    found
+}
+
+fn scan_references<'a>(text: &'a str, mut linked: Option<&mut HashSet<&'a str>>) -> Vec<String> {
     let mut found = Vec::new();
     let mut index = 0;
     while index < text.len() {
         let tail = &text[index..];
         let marker = text.as_bytes()[index];
-        if select_linked_skills
-            && marker == b'['
+        if marker == b'['
+            && let Some(linked_skills) = linked.as_deref_mut()
             && let Some((name, length)) = codex_skills::linked_skill_mention(tail)
         {
             linked_skills.insert(name);
@@ -755,13 +772,6 @@ fn scan_references(text: &str, select_linked_skills: bool) -> Vec<String> {
             found.push(text[start..end].to_string());
         }
     }
-    if !linked_skills.is_empty() {
-        found.retain(|source| {
-            !source
-                .strip_prefix('$')
-                .is_some_and(|name| linked_skills.contains(name))
-        });
-    }
     found
 }
 
@@ -813,8 +823,10 @@ pub(crate) fn has_message_sources(message: &str) -> bool {
     !references(message).is_empty()
 }
 
-pub(crate) fn message_skill_sources(message: &str) -> impl Iterator<Item = String> {
-    user_references(message)
+pub(crate) fn message_skill_sources<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+) -> impl Iterator<Item = String> {
+    user_references(texts, /*select_linked_skills*/ true)
         .into_iter()
         .filter_map(|reference| match parse_reference(&reference).ok()?.target {
             Target::Skill(skill) => Some(skill),
@@ -827,13 +839,9 @@ pub(crate) fn message_skill_sources(message: &str) -> impl Iterator<Item = Strin
 pub(crate) fn record_user_sources<'a>(
     session: &'a Arc<Session>,
     turn: &'a Arc<crate::session::turn_context::TurnContext>,
-    message: &'a str,
+    sources: Vec<String>,
 ) -> futures::future::BoxFuture<'a, CodexResult<()>> {
     Box::pin(async move {
-        let sources = user_references(message);
-        if sources.is_empty() {
-            return Ok(());
-        }
         let cancellation = CancellationToken::new();
         let _cancel_on_drop = cancellation.clone().drop_guard();
         let step = session

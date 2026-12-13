@@ -72,15 +72,15 @@ pub(crate) fn collect_explicit_skill_mentions(
     }
 
     // Only use a skill's default if no mention chose a specific copy, regardless of order.
-    let mut chosen_skills: HashSet<_> = choices
+    let explicit_names: HashSet<_> = choices
         .iter()
         .filter(|(_, source)| source.is_some())
-        .map(|(entry, _)| (&entry.authority, &entry.id))
+        .map(|(entry, _)| entry.name.as_str())
         .collect();
     let mut seen = HashSet::new();
     let mut selected = Vec::new();
     for (entry, source) in choices {
-        if source.is_none() && !chosen_skills.insert((&entry.authority, &entry.id)) {
+        if source.is_none() && explicit_names.contains(entry.name.as_str()) {
             continue;
         }
         let source = source.unwrap_or_else(|| entry.primary_source());
@@ -157,3 +157,7 @@ impl From<&SkillSourceLocation> for SkillCatalogEntryKey {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "selection_tests.rs"]
+mod tests;

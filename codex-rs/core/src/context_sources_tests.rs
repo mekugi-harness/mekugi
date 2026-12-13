@@ -108,7 +108,7 @@ async fn directories_keep_ignored_depth_bounded_name_trees() {
 #[test]
 fn explicit_skill_sources_replace_only_the_matching_stock_prompt() {
     assert_eq!(
-        message_skill_sources(r"Use $review and $review/references/a.md, not \$ignored")
+        message_skill_sources([r"Use $review and $review/references/a.md, not \$ignored"])
             .collect::<Vec<_>>(),
         ["review", "review/references/a.md"]
     );
@@ -116,13 +116,22 @@ fn explicit_skill_sources_replace_only_the_matching_stock_prompt() {
 
 #[test]
 fn linked_skill_selection_does_not_acquire_the_label_as_a_source() {
+    let user_references =
+        |text: &str| super::user_references([text], /*select_linked_skills*/ true);
     for link in [
         "[$deploy](skill://executor-04/deploy/SKILL.md)",
         "[$deploy] (/workspace/skills/deploy/SKILL.md)",
     ] {
         assert!(user_references(link).is_empty());
+        for parts in [["$deploy", link], [link, "$deploy"]] {
+            assert!(message_skill_sources(parts).next().is_none());
+        }
+        assert_eq!(
+            super::user_references([link], /*select_linked_skills*/ false),
+            ["$deploy"]
+        );
         for prompt in [format!("$deploy {link}"), format!("{link} $deploy")] {
-            assert!(message_skill_sources(&prompt).next().is_none());
+            assert!(message_skill_sources([prompt.as_str()]).next().is_none());
         }
         assert_eq!(
             user_references(&format!("{link} $deploy/guide.md $review @notes.md")),
