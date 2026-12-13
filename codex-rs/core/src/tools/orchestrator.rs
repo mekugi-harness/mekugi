@@ -20,11 +20,15 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::permissions::PROTECTED_METADATA_PATH_NAMES;
 use codex_protocol::permissions::file_system_root;
 
-pub(crate) struct ToolOrchestrator;
+pub(crate) struct ToolOrchestrator {
+    pub(crate) command_request_failed: bool,
+}
 
 impl ToolOrchestrator {
     pub fn new() -> Self {
-        Self
+        Self {
+            command_request_failed: false,
+        }
     }
 
     pub async fn run<Rq, Out, T>(
@@ -82,6 +86,7 @@ impl ToolOrchestrator {
                         .session
                         .request_approval(action, approval_ctx)
                         .await;
+                    self.command_request_failed = approval.command_request_failed;
                     approval.result?;
                     initial_approval_source = approval.source;
                 }
@@ -110,6 +115,7 @@ impl ToolOrchestrator {
                     .session
                     .request_approval(action, approval_ctx)
                     .await;
+                self.command_request_failed = approval.command_request_failed;
                 approval.result?;
                 initial_approval_source = approval.source;
             }
@@ -230,11 +236,12 @@ impl ToolOrchestrator {
                         network_approval_context: None,
                     };
 
-                    tool_ctx
+                    let approval = tool_ctx
                         .session
                         .request_approval(action, approval_ctx)
-                        .await
-                        .result?;
+                        .await;
+                    self.command_request_failed = approval.command_request_failed;
+                    approval.result?;
                 }
 
                 tool.run(req, launch_permissions, tool_ctx).await

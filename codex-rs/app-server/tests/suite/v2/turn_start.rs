@@ -2168,9 +2168,11 @@ async fn turn_start_exec_approval_toggle_v2() -> Result<()> {
 #[tokio::test]
 async fn turn_start_exec_approval_decline_v2() -> Result<()> {
     run_turn_start_exec_approval_rejection_v2(
-        serde_json::to_value(CommandExecutionRequestApprovalResponse {
-            decision: CommandExecutionApprovalDecision::Decline,
-        })?,
+        Ok(serde_json::to_value(
+            CommandExecutionRequestApprovalResponse {
+                decision: CommandExecutionApprovalDecision::Decline,
+            },
+        )?),
         CommandExecutionStatus::Declined,
         "rejected by user",
         Some(ItemApproval::Denied),
@@ -2181,7 +2183,23 @@ async fn turn_start_exec_approval_decline_v2() -> Result<()> {
 #[tokio::test]
 async fn turn_start_exec_approval_invalid_response_v2() -> Result<()> {
     run_turn_start_exec_approval_rejection_v2(
-        json!({ "unexpected": "response" }),
+        Ok(json!({ "unexpected": "response", "explicit": true, "status": "declined" })),
+        CommandExecutionStatus::Failed,
+        "approval request failed",
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn turn_start_exec_approval_transport_error_v2() -> Result<()> {
+    // Client error text is not an explicit user decision.
+    run_turn_start_exec_approval_rejection_v2(
+        Err(codex_app_server_protocol::JSONRPCErrorError {
+            code: -32_000,
+            message: "rejected by user".to_string(),
+            data: None,
+        }),
         CommandExecutionStatus::Failed,
         "approval request failed",
         None,
@@ -2190,7 +2208,7 @@ async fn turn_start_exec_approval_invalid_response_v2() -> Result<()> {
 }
 
 async fn run_turn_start_exec_approval_rejection_v2(
-    approval_response: Value,
+    approval_response: Result<Value, codex_app_server_protocol::JSONRPCErrorError>,
     expected_status: CommandExecutionStatus,
     expected_rejection: &str,
     expected_approval: Option<ItemApproval>,
@@ -2302,18 +2320,44 @@ async fn run_turn_start_exec_approval_rejection_v2(
     let approval_actions = serde_json::to_string(&params.command_actions)?;
     assert!(approval_actions.contains(bearer_token));
 
-    mcp.send_response(request_id, approval_response).await?;
+    match approval_response {
+        Ok(response) => mcp.send_response(request_id, response).await?,
+        Err(error) => mcp.send_error(request_id, error).await?,
+    }
 
-    let completed_command_execution = timeout(DEFAULT_READ_TIMEOUT, async {
+    // A provisional app-server completion followed by a different native
+    // completion used to make live status depend on which event a client read.
+    let mut completions = Vec::new();
+    let terminal = timeout(DEFAULT_READ_TIMEOUT, async {
         loop {
-            let completed: ItemCompletedNotification =
-                mcp.read_notification("item/completed").await?;
-            if let ThreadItemPayload::CommandExecution { .. } = completed.item.payload {
-                return Ok::<ThreadItemPayload, anyhow::Error>(completed.item.payload);
+            let notification = mcp
+                .read_stream_until_matching_notification(
+                    "command completion or terminal turn",
+                    |n| matches!(n.method.as_str(), "item/completed" | "turn/completed"),
+                )
+                .await?;
+            let params = notification.params.context("notification params")?;
+            if notification.method == "turn/completed" {
+                return Ok::<_, anyhow::Error>(
+                    serde_json::from_value::<TurnCompletedNotification>(params)?,
+                );
+            }
+            let completed: ItemCompletedNotification = serde_json::from_value(params)?;
+            if completed.item.id() == "call-decline" {
+                assert_eq!(completed.turn_id, turn.id);
+                completions.push(completed.item.payload);
             }
         }
     })
     .await??;
+    assert_eq!(terminal.turn.id, turn.id);
+    assert_eq!(terminal.turn.status, TurnStatus::Completed);
+    let [completed_command_execution] = completions.as_slice() else {
+        anyhow::bail!(
+            "expected exactly one command completion, got {}",
+            completions.len()
+        );
+    };
     let ThreadItemPayload::CommandExecution {
         id,
         status,
@@ -2327,38 +2371,13 @@ async fn run_turn_start_exec_approval_rejection_v2(
         unreachable!("loop ensures we break on command execution items");
     };
     assert_eq!(id, "call-decline");
-    assert_eq!(status, expected_status);
-    assert_eq!(command, expected_display_command);
-    let displayed_actions = serde_json::to_string(&command_actions)?;
+    assert_eq!(status, &expected_status);
+    assert_eq!(command, &expected_display_command);
+    let displayed_actions = serde_json::to_string(command_actions)?;
     assert!(displayed_actions.contains("[REDACTED_SECRET]"));
     assert!(!displayed_actions.contains(bearer_token));
-    assert!(exit_code.is_none());
-    assert!(aggregated_output.is_none());
-
-    let native_result = timeout(DEFAULT_READ_TIMEOUT, async {
-        loop {
-            let completed: ItemCompletedNotification =
-                mcp.read_notification("item/completed").await?;
-            if let ThreadItemPayload::CommandExecution {
-                id,
-                exit_code: Some(exit_code),
-                ..
-            } = completed.item.payload
-                && id == "call-decline"
-            {
-                return Ok::<i32, anyhow::Error>(exit_code);
-            }
-        }
-    })
-    .await??;
-    assert_eq!(native_result, -1);
-
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
+    assert_eq!(*exit_code, Some(-1));
+    assert_eq!(aggregated_output.as_deref(), Some(expected_rejection));
     let requests = server
         .received_requests()
         .await
@@ -2369,6 +2388,13 @@ async fn run_turn_start_exec_approval_rejection_v2(
         }),
         "model request should include approval rejection: {expected_rejection}"
     );
+
+    timeout(DEFAULT_READ_TIMEOUT, mcp.shutdown_gracefully()).await??;
+    drop(mcp);
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.as_path())
+        .build_initialized()
+        .await?;
     let read: ThreadReadResponse = mcp
         .request(|request_id| ClientRequest::ThreadRead {
             request_id,
@@ -2378,14 +2404,28 @@ async fn run_turn_start_exec_approval_rejection_v2(
             },
         })
         .await?;
-    let saved_command = read
+    let saved = read
         .thread
         .turns
         .iter()
-        .flat_map(|turn| &turn.items)
-        .find(|item| item.id() == "call-decline")
-        .context("missing saved command")?;
+        .filter(|saved_turn| saved_turn.id == turn.id)
+        .flat_map(|saved_turn| &saved_turn.items)
+        .filter(|item| item.id() == "call-decline")
+        .collect::<Vec<_>>();
+    let [saved_command] = saved.as_slice() else {
+        anyhow::bail!("expected exactly one saved command, got {}", saved.len());
+    };
     assert_eq!(saved_command.approval, expected_approval);
+    let ThreadItemPayload::CommandExecution {
+        status: saved_status,
+        exit_code: saved_exit,
+        ..
+    } = &saved_command.payload
+    else {
+        anyhow::bail!("restored command item has the wrong type");
+    };
+    assert_eq!(saved_status, status);
+    assert_eq!(saved_exit, exit_code);
 
     Ok(())
 }

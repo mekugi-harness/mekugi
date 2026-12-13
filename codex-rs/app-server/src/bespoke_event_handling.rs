@@ -2348,7 +2348,12 @@ async fn on_command_execution_request_approval_response(
         }
     };
 
+    // Ordinary denials and request failures already publish a canonical
+    // command result in core. Cancel and subcommand callbacks are separate.
+    let native_rejection =
+        approval_id.is_none() && matches!(decision, ReviewDecision::Denied { .. });
     if let Some(status) = completion_status
+        && !native_rejection
         && !suppress_subcommand_completion_item
         && let Some(completion_item) = completion_item
     {

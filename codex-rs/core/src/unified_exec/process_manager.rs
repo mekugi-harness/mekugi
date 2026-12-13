@@ -1378,7 +1378,11 @@ impl UnifiedExecProcessManager {
             )
             .emit(
                 event_ctx,
-                ToolEventStage::Failure(ToolEventFailure::Rejected(reason.clone())),
+                ToolEventStage::Failure(if orchestrator.command_request_failed {
+                    ToolEventFailure::Message(reason.clone())
+                } else {
+                    ToolEventFailure::Rejected(reason.clone())
+                }),
             )
             .await;
         }
