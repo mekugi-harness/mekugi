@@ -1,0 +1,74 @@
+//! Headless reads must never ask the OS to display an unlock dialog.
+
+use keyring::secret_service::SsCredential;
+use keyring::secret_service::decode_error;
+use secret_service::blocking;
+use std::collections::HashMap;
+use std::ffi::OsString;
+
+fn headless_default(
+    entry: &keyring::Entry,
+    displays: [Option<OsString>; 2],
+) -> Option<&SsCredential> {
+    if displays.iter().flatten().any(|value| !value.is_empty()) {
+        return None;
+    }
+    let credential = entry.get_credential().downcast_ref::<SsCredential>()?;
+    (credential.attributes.get("target").map(String::as_str) == Some("default"))
+        .then_some(credential)
+}
+
+fn read_if_unlocked(
+    status: Result<(), secret_service::Error>,
+    read: impl FnOnce() -> keyring::Result<String>,
+) -> keyring::Result<String> {
+    status.map_err(decode_error)?;
+    read()
+}
+
+pub(super) fn get_password(
+    entry: &keyring::Entry,
+    service: &str,
+    account: &str,
+) -> keyring::Result<String> {
+    let displays = ["DISPLAY", "WAYLAND_DISPLAY"].map(std::env::var_os);
+    let Some(credential) = headless_default(entry, displays) else {
+        return entry.get_password();
+    };
+
+    let store = blocking::SecretService::connect(secret_service::EncryptionType::Dh)
+        .map_err(|error| keyring::Error::PlatformFailure(Box::new(error)))?;
+    let search = store
+        .search_items(HashMap::from([
+            ("service", service),
+            ("username", account),
+            ("target", "default"),
+        ]))
+        .map_err(decode_error)?;
+    let mut items = search.unlocked;
+    items.extend(search.locked);
+    let read = |item: &blocking::Item<'_>| {
+        read_if_unlocked(item.ensure_unlocked(), || {
+            keyring::secret_service::get_item_password(item)
+        })
+    };
+    match items.as_slice() {
+        // keyring's legacy lookup already reads without opening an unlock dialog.
+        [] => credential
+            .map_matching_legacy_items(&store, read, true)?
+            .pop()
+            .ok_or(keyring::Error::NoEntry),
+        [item] => read(item),
+        items => {
+            let mut matches: Vec<Box<keyring::credential::Credential>> = Vec::new();
+            for item in items {
+                matches.push(Box::new(SsCredential::new_from_item(item)?));
+            }
+            Err(keyring::Error::Ambiguous(matches))
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "secret_service_read_tests.rs"]
+mod tests;
