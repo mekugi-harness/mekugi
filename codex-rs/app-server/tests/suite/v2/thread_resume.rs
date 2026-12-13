@@ -89,6 +89,7 @@ use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionMeta;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_protocol::protocol::SessionSource as RolloutSessionSource;
+use codex_protocol::protocol::ThreadRolledBackEvent;
 use codex_protocol::protocol::ThreadSettingsAppliedEvent;
 use codex_protocol::protocol::TokenCountEvent;
 use codex_protocol::protocol::TokenUsage;
@@ -2915,8 +2916,27 @@ async fn thread_resume_emits_restored_token_usage_before_next_turn() -> Result<(
     Ok(())
 }
 
+async fn append_compaction_with_context(path: &Path, cwd: &Path, turn_id: &str) -> Result<()> {
+    let checkpoint = serde_json::from_value(json!({
+        "message": "summary", "replacement_history": [], "window_number": 1,
+    }))?;
+    append_rollout_item_to_path(path, &RolloutItem::Compacted(checkpoint)).await?;
+    let context = serde_json::from_value(json!({
+        "turn_id": turn_id,
+        "cwd": cwd,
+        "approval_policy": "never",
+        "sandbox_policy": {"type": "read-only"},
+        "model": "gpt-5.4",
+        "summary": "auto",
+    }))?;
+    append_rollout_item_to_path(path, &RolloutItem::TurnContext(context)).await?;
+    Ok(())
+}
+
+#[test_case(false; "explicit turn start")]
+#[test_case(true; "compaction inside the last turn")]
 #[tokio::test]
-async fn cold_paginated_resume_restores_usage_without_loading_turns() -> Result<()> {
+async fn cold_paginated_resume_restores_usage_without_loading_turns(compacted: bool) -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
     mock_responses_config(&server.uri()).write(codex_home.path())?;
@@ -2952,6 +2972,9 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns() -> Result<
         })),
     )
     .await?;
+    if compacted {
+        append_compaction_with_context(&path, codex_home.path(), canonical_turn_id).await?;
+    }
     append_rollout_item_to_path(
         &path,
         &RolloutItem::EventMsg(EventMsg::RawResponseCompleted(
@@ -3027,8 +3050,14 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns() -> Result<
     assert_eq!(notification.thread_id, thread.id);
     assert_eq!(notification.turn_id, canonical_turn_id);
     assert_eq!(notification.token_usage.total.total_tokens, 150);
-    assert!(!notification.token_usage.usage_partial);
-    assert!(!notification.token_usage.cost_partial);
+    assert_eq!(notification.token_usage.last.total_tokens, 90);
+    assert_eq!(notification.token_usage.model_context_window, Some(200_000));
+    // A paginated checkpoint omits the earlier turn start and skill use.
+    // The local store cannot hydrate legacy history for a paginated thread,
+    // so attribution must not imply that prior accounting is complete.
+    assert_eq!(notification.token_usage.usage_partial, compacted);
+    assert_eq!(notification.token_usage.cost_partial, compacted);
+    assert_eq!(notification.token_usage.roundtrips_partial, compacted);
     assert_eq!(notification.token_usage.estimated_cost_usd, Some(0.125));
     assert_eq!(
         notification.token_usage.output_tokens_per_second,
@@ -3039,12 +3068,19 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns() -> Result<
         Some(1_736_078_410)
     );
     assert_eq!(notification.token_usage.roundtrips, Some(1));
-    assert_eq!(notification.token_usage.turns, Some(1));
+    assert_eq!(
+        notification.token_usage.turns,
+        Some(if compacted { 0 } else { 1 })
+    );
     assert_eq!(thread.token_usage, Some(notification.token_usage.clone()));
     assert_eq!(
         thread.extra,
         Some(codex_app_server_protocol::ThreadExtra {
-            skills: vec!["retained-skill".into()],
+            skills: if compacted {
+                Vec::new()
+            } else {
+                vec!["retained-skill".into()]
+            },
             activity: None,
             background_terminal_count: Some(0),
         })
@@ -3098,8 +3134,12 @@ async fn cold_paginated_resume_restores_usage_without_loading_turns() -> Result<
     Ok(())
 }
 
+#[test_case(false; "implicit turn")]
+#[test_case(true; "rolled back compacted turn")]
 #[tokio::test]
-async fn cold_paginated_resume_omits_usage_when_its_turn_is_ambiguous() -> Result<()> {
+async fn cold_paginated_resume_omits_usage_when_its_turn_is_ambiguous(
+    rolled_back: bool,
+) -> Result<()> {
     let server = create_mock_responses_server_repeating_assistant("Done").await;
     let codex_home = TempDir::new()?;
     mock_responses_config(&server.uri()).write(codex_home.path())?;
@@ -3113,6 +3153,16 @@ async fn cold_paginated_resume_omits_usage_when_its_turn_is_ambiguous() -> Resul
         /*git_info*/ None,
     )?;
     let path = rollout_path(codex_home.path(), filename_ts, &conversation_id);
+    if rolled_back {
+        append_compaction_with_context(&path, codex_home.path(), "rolled-back-turn").await?;
+        append_rollout_item_to_path(
+            &path,
+            &RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
+                num_turns: 1,
+            })),
+        )
+        .await?;
+    }
     append_rollout_item_to_path(
         &path,
         &RolloutItem::EventMsg(EventMsg::TokenCount(TokenCountEvent {
