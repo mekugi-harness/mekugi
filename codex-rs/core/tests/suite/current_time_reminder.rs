@@ -105,12 +105,6 @@ impl TimeProvider for TestTimeProvider {
     }
 
     fn sleep(&self, _thread_id: ThreadId, duration: Duration) -> SleepFuture<'_> {
-        if self.step_seconds == 0 {
-            self.current_time.fetch_add(
-                i64::try_from(duration.as_secs()).unwrap(),
-                Ordering::Relaxed,
-            );
-        }
         self.sleep_seconds
             .store(duration.as_secs(), Ordering::Relaxed);
         Box::pin(async { Ok(()) })
@@ -910,38 +904,45 @@ async fn persistent_turn_budget_survives_summary_free_reset(
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
+    use core_test_support::responses::mount_response_handler;
+    use core_test_support::responses::sse_response;
+    use std::sync::atomic::AtomicUsize;
+
     let server = start_mock_server().await;
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-1"),
-                ev_function_call_with_namespace(
-                    "wait",
-                    "clock",
-                    "sleep",
-                    &json!({"duration_ms": elapsed * 1_000}).to_string(),
-                ),
-                ev_completed("resp-1"),
-            ]),
-            sse(vec![
+    let clock = Arc::new(TestTimeProvider {
+        step_seconds: 0,
+        ..TestTimeProvider::default()
+    });
+    let requests_seen = AtomicUsize::new(0);
+    let response_clock = Arc::clone(&clock);
+    let responses = mount_response_handler(&server, move |_| {
+        let events = match requests_seen.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                // Advance only after the first request. Mekugi has no clock.sleep tool.
+                response_clock
+                    .current_time
+                    .fetch_add(elapsed, Ordering::SeqCst);
+                vec![
+                    ev_response_created("resp-1"),
+                    ev_function_call_with_namespace("read-time", "clock", "curr_time", "{}"),
+                    ev_completed("resp-1"),
+                ]
+            }
+            1 => vec![
                 ev_response_created("resp-2"),
                 ev_function_call("reset", "new_context", "{}"),
                 ev_completed("resp-2"),
-            ]),
-            sse(vec![
+            ],
+            2 => vec![
                 ev_response_created("resp-3"),
                 ev_assistant_message("answer", "done"),
                 ev_completed("resp-3"),
-            ]),
-        ],
-    )
+            ],
+            _ => panic!("unexpected extra model request"),
+        };
+        sse_response(sse(events))
+    })
     .await;
-    let clock = TestTimeProvider {
-        // Only the simulated sleep moves this clock, never an incidental read.
-        step_seconds: 0,
-        ..TestTimeProvider::default()
-    };
     let test = test_codex()
         .with_model_info_override("gpt-6.3-astra", |model| {
             let budget = model
@@ -963,11 +964,10 @@ async fn persistent_turn_budget_survives_summary_free_reset(
                 /*interval*/ 86_400,
                 CurrentTimeSource::External,
             );
-            config.current_time_reminder.as_mut().unwrap().sleep_tool = true;
             config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
             config.features.enable(Feature::TokenBudget).unwrap();
         })
-        .with_external_time_provider(Arc::new(clock))
+        .with_external_time_provider(clock)
         .build_with_auto_env(&server)
         .await?;
     test.submit_text_turn("check the report").await?;
