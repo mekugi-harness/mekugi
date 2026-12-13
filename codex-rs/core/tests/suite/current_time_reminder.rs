@@ -70,6 +70,7 @@ enum ClockSetup {
 
 struct TestTimeProvider {
     current_time: AtomicI64,
+    step_seconds: i64,
     sleep_seconds: AtomicU64,
     scripted_current_time: Option<Mutex<VecDeque<Result<i64, &'static str>>>>,
 }
@@ -78,6 +79,7 @@ impl Default for TestTimeProvider {
     fn default() -> Self {
         Self {
             current_time: AtomicI64::new(FIRST_TIME_UNIX_SECONDS),
+            step_seconds: 60,
             sleep_seconds: AtomicU64::new(0),
             scripted_current_time: None,
         }
@@ -93,7 +95,9 @@ impl TimeProvider for TestTimeProvider {
                 .pop_front()
                 .expect("unexpected test clock read")
         } else {
-            Ok(self.current_time.fetch_add(60, Ordering::Relaxed))
+            Ok(self
+                .current_time
+                .fetch_add(self.step_seconds, Ordering::Relaxed))
         };
 
         let timestamp = timestamp.map_err(anyhow::Error::msg)?;
@@ -888,6 +892,273 @@ async fn current_time_tool_returns_the_latest_time() -> Result<()> {
         Some("It is 2026-06-17 17:35:15 UTC.".to_string())
     );
 
+    Ok(())
+}
+
+fn persistent_clock_fixture(
+    clock: Arc<TestTimeProvider>,
+) -> core_test_support::test_codex::TestCodexBuilder {
+    test_codex()
+        .with_model_info_override("gpt-6.3-astra", |model| {
+            let budget = model
+                .model_messages
+                .as_mut()
+                .unwrap()
+                .persistent_turn_budget
+                .as_mut()
+                .unwrap();
+            assert_eq!(
+                (budget.budget_seconds, budget.refresh_interval_seconds),
+                (86_400, Some(43_200))
+            );
+            budget.instructions = "Check the report.".into();
+        })
+        .with_config(|config| {
+            enable_current_time_reminder(
+                config,
+                /*interval*/ 86_400,
+                CurrentTimeSource::External,
+            );
+            config.model_reasoning_effort = Some(ReasoningEffort::Persistent);
+            config.features.enable(Feature::TokenBudget).unwrap();
+        })
+        .with_external_time_provider(clock)
+}
+
+fn budgets(request: &ResponsesRequest) -> Vec<String> {
+    request
+        .message_input_texts("developer")
+        .into_iter()
+        .filter(|text| text.contains("The task deadline is "))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_turn_budget_renews_on_first_post_quota_retry() -> Result<()> {
+    use core_test_support::responses::mount_response_handler;
+    use core_test_support::responses::sse_response;
+    use std::sync::atomic::AtomicBool;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let clock = Arc::new(TestTimeProvider {
+        step_seconds: 0,
+        ..Default::default()
+    });
+    let response_clock = Arc::clone(&clock);
+    let first = AtomicBool::new(true);
+    let responses = mount_response_handler(&server, move |_| {
+        if first.swap(false, Ordering::SeqCst) {
+            // The provider wait is short; the mock turn clock crosses two intervals.
+            response_clock
+                .current_time
+                .fetch_add(27 * 3600, Ordering::SeqCst);
+            return sse_response(sse(vec![json!({
+                "type": "response.failed",
+                "response": {"error": {
+                    "code": "usage_limit_reached", "headers": {"Retry-After": "1"}
+                }}
+            })]));
+        }
+        sse_response(sse(vec![
+            ev_response_created("retry"),
+            ev_completed("retry"),
+        ]))
+    })
+    .await;
+    let test = persistent_clock_fixture(clock)
+        .with_config(|config| {
+            config.model_provider.request_max_retries = Some(0);
+            config.model_provider.stream_max_retries = Some(0);
+        })
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_text_turn("check the report").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    let original = "<developer_instructions>Check the report.</developer_instructions>\n\nThe task deadline is 2026-06-18 17:34:15 UTC.";
+    assert_eq!(budgets(&requests[0]), vec![original]);
+    assert_eq!(
+        budgets(&requests[1]),
+        vec![
+            original,
+            "<developer_instructions>The task deadline is 2026-06-19 20:34:15 UTC. This replaces the previous task deadline.</developer_instructions>"
+        ]
+    );
+    assert_eq!(current_time_reminders(&requests[1]), vec![FIRST_REMINDER]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_turn_budget_ignores_standalone_idle_reset() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = mount_sse_sequence(
+        &server,
+        vec![
+            sse(vec![ev_response_created("before"), ev_completed("before")]),
+            sse(vec![ev_response_created("after"), ev_completed("after")]),
+        ],
+    )
+    .await;
+    let clock = Arc::new(TestTimeProvider {
+        step_seconds: 0,
+        ..Default::default()
+    });
+    let test = persistent_clock_fixture(Arc::clone(&clock))
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_text_turn("before reset").await?;
+    clock.current_time.fetch_add(3600, Ordering::SeqCst);
+    test.codex.submit(Op::Compact { reload: None }).await?;
+    wait_for_event(&test.codex, |event| match event {
+        EventMsg::Error(error) => panic!("manual reset failed: {}", error.message),
+        EventMsg::TurnComplete(_) => true,
+        _ => false,
+    })
+    .await;
+    assert_eq!(responses.requests().len(), 1);
+    clock.current_time.fetch_add(3600, Ordering::SeqCst);
+    test.submit_text_turn("after reset").await?;
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        budgets(&requests[1]),
+        vec![
+            "<developer_instructions>Check the report.</developer_instructions>\n\nThe task deadline is 2026-06-18 19:34:15 UTC."
+        ]
+    );
+    Ok(())
+}
+
+#[test_case(43_199, false; "before_refresh")]
+#[test_case(43_200, true; "at_refresh")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_turn_budget_survives_summary_free_reset(
+    elapsed: i64,
+    renew: bool,
+) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    use core_test_support::responses::mount_response_handler;
+    use core_test_support::responses::sse_response;
+    use std::sync::atomic::AtomicUsize;
+
+    let server = start_mock_server().await;
+    let clock = Arc::new(TestTimeProvider {
+        step_seconds: 0,
+        ..TestTimeProvider::default()
+    });
+    let requests_seen = AtomicUsize::new(0);
+    let response_clock = Arc::clone(&clock);
+    let responses = mount_response_handler(&server, move |_| {
+        let events = match requests_seen.fetch_add(1, Ordering::SeqCst) {
+            0 => {
+                // Advance only after the first request. Mekugi has no clock.sleep tool.
+                response_clock
+                    .current_time
+                    .fetch_add(elapsed, Ordering::SeqCst);
+                vec![
+                    ev_response_created("resp-1"),
+                    ev_function_call_with_namespace("read-time", "clock", "curr_time", "{}"),
+                    ev_completed("resp-1"),
+                ]
+            }
+            1 => vec![
+                ev_response_created("resp-2"),
+                ev_function_call("reset", "new_context", "{}"),
+                ev_completed("resp-2"),
+            ],
+            2 => vec![
+                ev_response_created("resp-3"),
+                ev_assistant_message("answer", "done"),
+                ev_completed("resp-3"),
+            ],
+            _ => panic!("unexpected extra model request"),
+        };
+        sse_response(sse(events))
+    })
+    .await;
+    let test = persistent_clock_fixture(clock)
+        .build_with_auto_env(&server)
+        .await?;
+    test.submit_text_turn("check the report").await?;
+
+    let requests = responses.requests();
+    assert_eq!(requests.len(), 3);
+    let initial = "<developer_instructions>Check the report.</developer_instructions>\n\nThe task deadline is 2026-06-18 17:34:15 UTC.";
+    assert_eq!(budgets(&requests[0]), vec![initial]);
+    if renew {
+        assert_eq!(
+            budgets(&requests[1]),
+            vec![
+                initial,
+                "<developer_instructions>The task deadline is 2026-06-19 05:34:15 UTC. This replaces the previous task deadline.</developer_instructions>"
+            ]
+        );
+        assert_eq!(
+            budgets(&requests[2]),
+            vec![
+                "<developer_instructions>Check the report.</developer_instructions>\n\nThe task deadline is 2026-06-19 05:34:15 UTC."
+            ]
+        );
+    } else {
+        assert_eq!(budgets(&requests[1]), vec![initial]);
+        assert_eq!(budgets(&requests[2]), vec![initial]);
+    }
+    Ok(())
+}
+
+#[test_case(ReasoningEffort::High, false; "ordinary_effort")]
+#[test_case(ReasoningEffort::Persistent, true; "child")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persistent_turn_budget_requires_unrestricted_root_persistent_effort(
+    effort: ReasoningEffort,
+    child: bool,
+) -> Result<()> {
+    use codex_core::StartThreadOptions;
+    use codex_protocol::protocol::SessionSource;
+    use codex_protocol::protocol::SubAgentSource;
+
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let responses = mount_sse_once(
+        &server,
+        sse(vec![ev_response_created("resp-1"), ev_completed("resp-1")]),
+    )
+    .await;
+    let test = test_codex()
+        .with_model_info_override("gpt-6.3-astra", |_| {})
+        .with_config(move |config| config.model_reasoning_effort = Some(effort))
+        .build_with_auto_env(&server)
+        .await?;
+    let source = if child {
+        SessionSource::SubAgent(SubAgentSource::Other("test".into()))
+    } else {
+        SessionSource::Exec
+    };
+    let thread = test
+        .thread_manager
+        .start_thread(StartThreadOptions {
+            session_source: Some(source),
+            ..StartThreadOptions::new(test.config.clone())
+        })
+        .await?
+        .thread;
+    thread
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "Check the report.".into(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    wait_for_event(&thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
+    assert!(
+        !responses
+            .single_request()
+            .message_input_texts("developer")
+            .iter()
+            .any(|text| text.contains("The task deadline is "))
+    );
     Ok(())
 }
 

@@ -184,8 +184,13 @@ git diff rust-v0.173.0 HEAD
   `request_user_input_async` is always registered for unrestricted root threads
   regardless of model catalog capabilities (subject to
   `experimental_request_user_input_enabled`). Codex feedback operations are unsupported.
+- Explicit synchronous Guardian elastic budgets cap MCP review JSON. Oversized
+  arguments use a marked preview; reviews fail before submission if mandatory
+  metadata cannot fit. Fixed budgets and the actual tool arguments are unchanged.
 - Bundled GPT-6.3 Astra uses the [upstream catalog and instructions](https://github.com/openai/codex/blob/219674a394f68f29af6b2a10225c5bd176c9b74c/codex-rs/models-manager/models.json)
   adapted to Mekugi's tools, commentary, summary-free reset and native agent roles.
+  Root Persistent turns honor catalog deadline guidance. Bundled Astra renews its
+  24-hour deadline after 12 hours without changing execution or cancellation limits.
   Sol remains the bundled default. Provider catalogs still control availability.
 - The fork owns default model instructions even when capabilities come from a
   remote catalog; the bundled fallback prompt (`models-manager/prompt.md`) is

@@ -297,6 +297,7 @@ fn fixed_screenshot_admission_precedes_optional_enclosing_call() {
                     omitted_bytes: 0,
                 }),
                 ContextSection::PlannedAction(PlannedAction {
+                    arguments_truncated: false,
                     kind: PlannedActionKind::Nested {
                         json: r#"{"tool_name":"submit_order","arguments":{}}"#.into(),
                         enclosing_invocation_id: "active-wrapper".into(),

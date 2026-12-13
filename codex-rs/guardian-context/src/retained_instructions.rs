@@ -232,6 +232,7 @@ impl ComposedContext {
                 .cloned()
                 .collect(),
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         }
     }

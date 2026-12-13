@@ -16,7 +16,10 @@ use codex_file_system::EnvironmentAccess;
 use codex_mcp::McpBinding;
 use codex_model_provider_info::GCP_PROVIDER_ID;
 use codex_plugin::ExecutorPluginHookSource;
+use codex_prompts::ResolvedModelMessages;
 use codex_protocol::items::ModelInvocationContext;
+use codex_protocol::openai_models::PersistentTurnBudget;
+use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::TurnContextItem;
 use tokio_util::sync::CancellationToken;
 
@@ -56,6 +59,15 @@ pub(crate) struct StepContext {
 }
 
 impl StepContext {
+    pub(super) fn persistent_turn_budget(&self) -> Option<&PersistentTurnBudget> {
+        if self.turn.root_capabilities_restricted
+            || self.settings.effective_reasoning_effort() != Some(ReasoningEffort::Persistent)
+        {
+            return None;
+        }
+        ResolvedModelMessages::from_model(&self.settings.model_info).persistent_turn_budget()
+    }
+
     /// Feature that selects the tool layout of new windows on this route.
     pub(crate) fn incremental_tools_feature(&self) -> Option<Feature> {
         if self.settings.model_info.use_responses_lite {

@@ -15,7 +15,6 @@ use codex_protocol::error::CodexErr;
 use codex_protocol::error::EnvVarError;
 use codex_protocol::error::Result;
 use codex_protocol::openai_models::ModelsResponse;
-use codex_protocol::openai_models::ToolMode;
 
 use crate::ProviderCapabilities;
 use crate::RemoteCompactionSupport;
@@ -174,12 +173,6 @@ impl ModelProvider for GcpModelProvider {
                     | "gpt-6.2-sol"
             )
         });
-        // Vertex supports function tools, namespaces, and client-side tool search, but not
-        // Responses Lite or custom tools.
-        for model in &mut model_catalog.models {
-            model.use_responses_lite = false;
-            model.tool_mode = Some(ToolMode::Direct);
-        }
         Arc::new(StaticModelsManager::new(
             self.auth_manager.clone(),
             model_catalog,

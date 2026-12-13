@@ -43,6 +43,7 @@ async fn catalog_permission_message_loaded_from_remote_models_is_sent(
         apps: None,
         plugins: None,
         content_filter_guidance: None,
+        persistent_turn_budget: None,
         persistent_instructions: None,
         tools: None,
         instructions_template: None,

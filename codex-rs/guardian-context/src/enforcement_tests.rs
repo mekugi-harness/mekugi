@@ -54,6 +54,7 @@ fn native_agent_admission_uses_current_history_and_preserves_identity() {
         })
         .collect(),
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     let mut delivered = original.clone();
@@ -113,6 +114,7 @@ fn native_agent_admission_uses_current_history_and_preserves_identity() {
                 },
             ],
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         };
         let exact_budget = section_tokens(&pending.sections[1]);
@@ -224,6 +226,7 @@ fn recovery_shortens_older_history_only_after_optional_evidence() {
                 ]),
             }],
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         };
         let mut reductions = vec![0, 4_000];
@@ -326,6 +329,7 @@ fn recovery_shortens_older_history_only_after_optional_evidence() {
 fn planned_action_budget_omits_descriptions_without_changing_arguments() {
     let reason = format!("reason-start {} reason-end", "x".repeat(/*n*/ 10_000));
     let action = crate::PlannedAction {
+        arguments_truncated: false,
         kind: crate::PlannedActionKind::Command {
             json: r#"{"tool":"write_record","arguments":{"description":"required payload"}}"#
                 .to_owned(),
@@ -446,6 +450,7 @@ fn budget_reserves_existing_context_and_preserves_required_messages() {
             },
         ],
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     let notice = SectionOutput {
@@ -528,6 +533,7 @@ fn image_accounting_preserves_later_eviction_policy() {
             ]),
         }],
         truncations: Vec::new(),
+        planned_action_truncated: false,
         enclosing_call: None,
     };
     let without_oversized_image = context
@@ -659,6 +665,7 @@ fn image_accounting_preserves_later_eviction_policy() {
         let context = ComposedContext {
             sections,
             truncations: Vec::new(),
+            planned_action_truncated: false,
             enclosing_call: None,
         }
         .enforce_budget(
