@@ -1163,10 +1163,9 @@ async fn forked_parent_instructions_do_not_become_local_authorization(
         .find(|request| request.body_json()["client_metadata"]["thread_id"] == child_id)
         .context("child model request")?;
     assert!(serde_json::to_string(&child_request.input())?.contains(PARENT_GRANT));
-    assert_eq!(
-        child_request.body_contains_text("Approved action: parent action"),
-        preserve_fork_prefix
-    );
+    // Explicit V2 full-history forks preserve the model prefix even if the configured
+    // preference is false. The inherited approval must still stay out of reviewer history.
+    assert!(child_request.body_contains_text("Approved action: parent action"));
     child.inject_response_items(vec![child_approval]).await?;
     let history = child.conversation_history_snapshot().await;
     assert_eq!(
