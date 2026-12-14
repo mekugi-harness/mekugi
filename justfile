@@ -229,6 +229,7 @@ test-browser: test-browser-renders
         TestDetailLinksAndReferenceThroughNativeBrowser \
         TestContextResetThroughNativeBrowser \
         TestWaitingEditsAndPermissionsThroughNativeBrowser \
+        TestNestedNativeToolsExecuteWithoutChangeCapture \
         TestShellGuardBrowserAndTerminalNativeCodex \
         TestAsyncQuestionOptionThroughNativeBrowser
 
