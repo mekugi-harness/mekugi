@@ -237,6 +237,7 @@ test-browser-renders:
     MEKUGI_TEST_WEBUI_BROWSER=1 {{ just }} _test-browser-pass ./mekugi-webui \
         TestBrowserAsyncQuestions \
         TestBrowserCommandTargetNavigation \
+        TestBrowserEditReceipts \
         TestBrowserFleet \
         TestBrowserHookTrust \
         TestBrowserLiveDiff \

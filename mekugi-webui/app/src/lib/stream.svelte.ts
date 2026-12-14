@@ -402,7 +402,10 @@ export function itemToEntry(
               failed,
             };
           })
-        : [{ kind: "op", verb: "Edit", running, failed }];
+        : // A completed code-mode edit carries its files only in a change receipt.
+          retainedFileChange(item)
+          ? []
+          : [{ kind: "op", verb: "Edit", running, failed }];
       return {
         ...base,
         kind: "tool",

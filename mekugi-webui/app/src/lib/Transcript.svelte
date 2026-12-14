@@ -80,6 +80,8 @@
       edits?: Entry[];
     }[] = [];
     for (const entry of entries) {
+      // A code-mode edit appears once its receipt names the files, as in the terminal.
+      if (entry.retainedFileChange && !currentEntry(entry).values?.length) continue;
       if (isHiddenHook(entry)) {
         hiddenHooks++;
         continue;
