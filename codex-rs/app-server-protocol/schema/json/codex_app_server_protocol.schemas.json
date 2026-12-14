@@ -29686,6 +29686,10 @@
       },
       "ThreadTokenUsage": {
         "properties": {
+          "contextEstimated": {
+            "description": "Whether the last context count is a local post-reset estimate rather than provider-reported usage.",
+            "type": "boolean"
+          },
           "costPartial": {
             "type": "boolean"
           },

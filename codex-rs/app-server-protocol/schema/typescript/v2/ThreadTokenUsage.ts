@@ -13,6 +13,10 @@ usagePartial?: boolean,
  */
 usageUnavailable?: boolean, roundtripsPartial?: boolean,
 /**
+ * Whether the last context count is a local post-reset estimate rather than provider-reported usage.
+ */
+contextEstimated?: boolean,
+/**
  * Number of native turns started by this thread, independent of transcript paging.
  */
 turns: number | null,
