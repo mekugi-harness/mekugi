@@ -18,7 +18,14 @@ import (
 	conversation "github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/presentation"
 )
 
-var directSlashCommands = []completion.Choice{
+// directSlashCommand is a slash completion. Commands are thread-scoped unless
+// withoutThread is set; completion offers thread-scoped ones only once Main exists.
+type directSlashCommand struct {
+	completion.Choice
+	withoutThread bool
+}
+
+var directSlashCommands = []directSlashCommand{
 	{Name: "/model", Description: "Choose the model"},
 	{Name: "/effort", Description: "Choose the reasoning effort"},
 	{Name: "/reasoning", Description: "Choose the reasoning effort"},
@@ -26,26 +33,37 @@ var directSlashCommands = []completion.Choice{
 	{Name: "/presets", Description: "Recall or edit a numbered prompt preset"},
 	{Name: "/live", Description: "Show or hide Live edits for this session"},
 	{Name: "/tier", Description: "Choose the service tier"},
-	{Name: "/skills", Description: "List or manage skills"},
+	{Name: "/skills", Description: "List or manage skills", withoutThread: true},
 	{Name: "/oneoff", Description: "Run a task in an isolated work-capable fork"},
 	{Name: "/btw", Description: "Ask a side question without changing Main"},
 	{Name: "/ps", Description: "Show running processes"},
 	{Name: "/predictions", Description: "Toggle next-message suggestions"},
-	{Name: "/session", Description: "Show session usage and metrics"},
+	{Name: "/session", Description: "Show session usage and metrics", withoutThread: true},
 	{Name: "/title", Description: "Rename this session"},
-	{Name: "/status", Description: "Show session settings and usage limits"},
+	{Name: "/status", Description: "Show session settings and usage limits", withoutThread: true},
 	{Name: "/copy", Description: "Copy the last response"},
 	{Name: "/rewind", Description: "Rewind before a user turn"},
 	{Name: "/fork", Description: "Fork this conversation, optionally with a prompt"},
-	{Name: "/resume", Description: "Resume a saved session"},
+	{Name: "/resume", Description: "Resume a saved session", withoutThread: true},
 	{Name: "/archive", Description: "Archive this session"},
 	{Name: "/compact", Description: "Compact context now; Tab queues while busy"},
 	{Name: "/away", Description: "Toggle waiting indefinitely at approvals and questions"},
 	{Name: "/clear", Description: "Clear the transcript and start a new thread"},
 	{Name: "/lock", Description: "Prevent accidental keyboard interruption"},
 	{Name: "/unlock", Description: "Allow keyboard interruption again"},
-	{Name: "/quit", Description: "Quit the session"},
+	{Name: "/quit", Description: "Quit the session", withoutThread: true},
 	{Name: "/detach", Description: "Leave the terminal; keep the session running"},
+}
+
+// slashCommandsFor returns the commands completion offers for mainThread.
+func slashCommandsFor(mainThread string) []completion.Choice {
+	choices := make([]completion.Choice, 0, len(directSlashCommands))
+	for _, command := range directSlashCommands {
+		if mainThread != "" || command.withoutThread {
+			choices = append(choices, command.Choice)
+		}
+	}
+	return choices
 }
 
 func directCompletionTarget(draft composer.Draft) (completion.Target, bool) {
@@ -102,9 +120,9 @@ func directCompletionTarget(draft composer.Draft) (completion.Target, bool) {
 	}, true
 }
 
-func matchDirectSlashCommands(query string) []completion.Choice {
+func matchDirectSlashCommands(commands []completion.Choice, query string) []completion.Choice {
 	if query == "" {
-		return slices.Clone(directSlashCommands)
+		return commands
 	}
 	needle := []rune(strings.ToLower(query))
 	type match struct {
@@ -112,7 +130,7 @@ func matchDirectSlashCommands(query string) []completion.Choice {
 		score  int
 	}
 	var matches []match
-	for _, cmd := range directSlashCommands {
+	for _, cmd := range commands {
 		first, matched := -1, 0
 		for i, letter := range cmd.Name[1:] {
 			if letter != needle[matched] {
@@ -292,12 +310,13 @@ func (c *directNativeConnection) handleCompletion(ctx context.Context, in sessio
 	c.dismissedComp = completion.Target{}
 	cwd := c.workspace
 	threadID := cmp.Or(c.inputThread, c.mainThread)
+	mainThread := c.mainThread
 	c.mu.Unlock()
 
 	var choices []completion.Choice
 	switch target.Kind {
 	case '/':
-		choices = matchDirectSlashCommands(target.Query)
+		choices = matchDirectSlashCommands(slashCommandsFor(mainThread), target.Query)
 	case '$':
 		choices = matchSkillChoices(c.loadSkills(ctx, cwd), target.Query)
 		if in.Target.Call == "" && in.Target.Request == "" {

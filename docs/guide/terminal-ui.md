@@ -55,6 +55,9 @@ native session naming, and
 - Enter steers; Tab queues. A shell-mode command queued while work is busy runs
   after that work settles rather than injecting its result into the active turn.
   Type `?` in an empty draft for shortcuts.
+- Typing `/` lists slash commands. Until the session has a thread (while
+  connecting or in the startup resume picker), the list offers only `/status`,
+  `/session`, `/skills`, `/resume` and `/quit`.
 - `/predictions` toggles next-message suggestions in the empty Main composer.
   Tab accepts a suggestion for editing; typing dismisses it. Suggestions are
   on by default for sessions using ChatGPT sign-in with the OpenAI provider.
