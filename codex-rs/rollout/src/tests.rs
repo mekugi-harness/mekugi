@@ -1191,7 +1191,7 @@ async fn test_list_threads_scans_past_head_for_user_event() {
     for event in [
         user_event.to_owned(),
         user_event.replace(r#""event_msg""#, r#""event\u005fmsg""#),
-        user_event.replace(r#""user_message""#, "20"),
+        user_event.replace(r#""user_message""#, "21"),
     ] {
         fs::write(
             &path,

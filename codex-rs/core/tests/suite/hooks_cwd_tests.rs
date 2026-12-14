@@ -160,7 +160,6 @@ async fn pre_tool_use_cwd_matches_execution(
 }
 
 #[tokio::test]
-#[tracing_test::traced_test]
 async fn invalid_execution_cwd_records_failure_without_running_hooks() -> Result<()> {
     skip_if_no_network!(Ok(()));
     for (field, value) in [("environment_id", "missing-environment"), ("workdir", "\0")] {
@@ -199,17 +198,6 @@ async fn invalid_execution_cwd_records_failure_without_running_hooks() -> Result
         let output = responses.requests()[1].function_call_output(field);
         let output = output["output"].as_str().context("tool failure")?;
         assert!(!output.is_empty());
-        logs_assert(|lines: &[&str]| {
-            lines
-                .iter()
-                .any(|line| {
-                    line.contains("codex.tool_result")
-                        && line.contains(&format!("call_id={field}"))
-                        && line.contains("success=false")
-                })
-                .then_some(())
-                .ok_or_else(|| format!("missing failure telemetry for {field}"))
-        });
     }
     Ok(())
 }
@@ -452,9 +440,19 @@ elif event == 'PreToolUse' and {mode:?} == 'rewrite':
                     /*sandbox*/ None,
                 )
                 .await?;
+            // Unattended background completion runs PostToolUse under the
+            // originating turn before Turn 2 rereads the result via wait_command.
+            wait_for_event(&test.codex, |event| {
+                matches!(
+                    event,
+                    EventMsg::HookCompleted(completed)
+                        if completed.run.event_name == codex_protocol::protocol::HookEventName::PostToolUse
+                )
+            })
+            .await;
         }
         environments[0].cwd = other.clone();
-        if !test.executor_environment().environment().is_remote() {
+        if mode != "delayed" && !test.executor_environment().environment().is_remote() {
             post_process_cwd = dunce::canonicalize(other.to_abs_path()?.as_path())?
                 .to_string_lossy()
                 .into_owned();

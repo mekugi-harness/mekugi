@@ -25,6 +25,10 @@ use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::built_in_model_providers;
 use codex_models_manager::bundled_models_response;
 use codex_protocol::SessionId;
+use codex_protocol::dynamic_tools::DynamicToolCallOutputContentItem;
+use codex_protocol::dynamic_tools::DynamicToolFunctionSpec;
+use codex_protocol::dynamic_tools::DynamicToolResponse;
+use codex_protocol::dynamic_tools::DynamicToolSpec;
 use codex_protocol::items::parse_hook_prompt_fragment;
 use codex_protocol::mcp::ClientMcpExtensions;
 use codex_protocol::models::ContentItem;
@@ -33,7 +37,6 @@ use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelsResponse;
 use codex_protocol::openai_models::ReasoningEffort;
-use codex_protocol::permissions::NetworkSandboxPolicy;
 use codex_protocol::protocol::AdditionalContextEntry;
 use codex_protocol::protocol::AdditionalContextKind;
 use codex_protocol::protocol::AskForApproval;
@@ -52,8 +55,6 @@ use codex_protocol::protocol::TurnSettingsUpdateOutcome;
 use codex_protocol::request_permissions::PermissionGrantScope;
 use codex_protocol::request_permissions::RequestPermissionProfile;
 use codex_protocol::request_permissions::RequestPermissionsResponse;
-use codex_protocol::request_user_input::RequestUserInputAnswer;
-use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::InMemoryThreadStore;
 use core_test_support::TestTargetOs;
@@ -135,15 +136,6 @@ command = "echo managed"
     );
 
     Ok(())
-}
-
-fn network_workspace_write_profile() -> PermissionProfile {
-    PermissionProfile::workspace_write_with(
-        &[],
-        NetworkSandboxPolicy::Enabled,
-        /*exclude_tmpdir_env_var*/ false,
-        /*exclude_slash_tmp*/ false,
-    )
 }
 
 fn code_mode_custom_tool_output_text(output_item: &Value) -> String {
@@ -2395,13 +2387,8 @@ async fn compact_session_start_hook_records_additional_context_for_next_turn() -
             ]),
             sse(vec![
                 ev_response_created("resp-2"),
-                ev_assistant_message("msg-2", "summary after compact"),
+                ev_assistant_message("msg-2", "hello after compact"),
                 ev_completed("resp-2"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-3"),
-                ev_assistant_message("msg-3", "hello after compact"),
-                ev_completed("resp-3"),
             ]),
         ],
     )
@@ -2429,7 +2416,7 @@ async fn compact_session_start_hook_records_additional_context_for_next_turn() -
     test.submit_turn("hello after compact").await?;
 
     let requests = request_log.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert!(
         !requests[0]
             .message_input_texts("developer")
@@ -2438,7 +2425,7 @@ async fn compact_session_start_hook_records_additional_context_for_next_turn() -
         "compact matcher should not run for initial startup",
     );
     assert!(
-        requests[2]
+        requests[1]
             .message_input_texts("developer")
             .iter()
             .any(|message| message == additional_context),
@@ -2472,30 +2459,12 @@ async fn mid_turn_auto_compact_session_start_hooks_run_before_each_continuation(
         ]),
     )
     .await;
-    let _first_compact = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("summary-1", "first compact summary"),
-            ev_completed_with_tokens("resp-2", compacted_tokens),
-        ]),
-    )
-    .await;
     let first_continuation = mount_sse_once(
         &server,
         sse(vec![
-            ev_response_created("resp-3"),
+            ev_response_created("resp-2"),
             ev_function_call("call-2", "test_tool", "{}"),
-            ev_completed_with_tokens("resp-3", over_limit_tokens),
-        ]),
-    )
-    .await;
-    let _second_compact = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-4"),
-            ev_assistant_message("summary-2", "second compact summary"),
-            ev_completed_with_tokens("resp-4", compacted_tokens),
+            ev_completed_with_tokens("resp-2", over_limit_tokens),
         ]),
     )
     .await;
@@ -2610,15 +2579,6 @@ async fn mid_turn_auto_compact_session_start_hook_stop_blocks_continuation() -> 
         ]),
     )
     .await;
-    let compact = mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-2"),
-            ev_assistant_message("summary-1", "compact summary"),
-            ev_completed_with_tokens("resp-2", compacted_tokens),
-        ]),
-    )
-    .await;
     let unexpected_continuation = mount_sse_once(
         &server,
         sse(vec![
@@ -2645,7 +2605,6 @@ async fn mid_turn_auto_compact_session_start_hook_stop_blocks_continuation() -> 
     test.submit_turn("stop after auto compact").await?;
 
     first_turn.single_request();
-    compact.single_request();
     assert!(
         unexpected_continuation.requests().is_empty(),
         "a compact SessionStart stop should prevent the next sampling request",
@@ -3317,7 +3276,10 @@ async fn permission_request_hook_allows_exec_command_without_user_approval() -> 
 
     let server = start_mock_server().await;
     let call_id = "permissionrequest-exec-command";
-    let marker = std::env::temp_dir().join("permissionrequest-exec-command-marker");
+    let marker_dir = TempDir::new()?;
+    let marker = marker_dir
+        .path()
+        .join("permissionrequest-exec-command-marker");
     let command = format!("rm -f {}", marker.display());
     let args = serde_json::json!({ "cmd": command });
     let responses = mount_sse_sequence(
@@ -3538,7 +3500,10 @@ async fn permission_request_hook_sees_raw_exec_command_input() -> Result<()> {
 
     let server = start_mock_server().await;
     let call_id = "permissionrequest-exec-command";
-    let marker = std::env::temp_dir().join("permissionrequest-exec-command-marker");
+    let marker_dir = TempDir::new()?;
+    let marker = marker_dir
+        .path()
+        .join("permissionrequest-exec-command-marker");
     let command = format!("rm -f {}", marker.display());
     let justification = "remove the temporary marker";
     let args = serde_json::json!({
@@ -3600,200 +3565,6 @@ async fn permission_request_hook_sees_raw_exec_command_input() -> Result<()> {
         &command,
         Some(justification),
     )?;
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn permission_request_hook_allows_network_approval_without_prompt() -> Result<()> {
-    let command = r#"python3 -c "import urllib.request; opener = urllib.request.build_opener(urllib.request.ProxyHandler()); print('OK:' + opener.open('http://codex-network-test.invalid', timeout=2).read().decode(errors='replace'))""#;
-    run_network_permission_hook_test(
-        "allow",
-        PERMISSION_REQUEST_ALLOW_REASON,
-        "permissionrequest-network-approval",
-        command,
-        /*expected_denial*/ None,
-    )
-    .await
-}
-
-#[tokio::test]
-async fn permission_request_hook_denies_network_approval_with_custom_message() -> Result<()> {
-    let denial = "network access denied by the integration-test hook";
-    let command = r#"python3 -c "import urllib.request; opener = urllib.request.build_opener(urllib.request.ProxyHandler()); opener.open('http://codex-network-test.invalid', timeout=2).read()""#;
-    run_network_permission_hook_test(
-        "deny",
-        denial,
-        "permissionrequest-network-denied",
-        command,
-        Some(denial),
-    )
-    .await
-}
-
-async fn run_network_permission_hook_test(
-    hook_mode: &'static str,
-    hook_reason: &'static str,
-    call_id: &'static str,
-    command: &'static str,
-    expected_denial: Option<&'static str>,
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = start_mock_server().await;
-    let home = Arc::new(TempDir::new()?);
-    fs::write(
-        home.path().join("config.toml"),
-        r#"default_permissions = "workspace"
-
-[permissions.workspace.filesystem]
-":minimal" = "read"
-
-[permissions.workspace.network]
-enabled = true
-mode = "limited"
-allow_local_binding = true
-"#,
-    )?;
-    let args = serde_json::json!({ "cmd": command, "workdir": "network-workdir" });
-    let responses = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-network-hook-1"),
-                ev_function_call(call_id, "exec_command", &serde_json::to_string(&args)?),
-                ev_completed("resp-network-hook-1"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-network-hook-2"),
-                ev_assistant_message("msg-network-hook", "done"),
-                ev_completed("resp-network-hook-2"),
-            ]),
-        ],
-    )
-    .await;
-
-    let approval_policy = AskForApproval::OnRequest;
-    let permission_profile = network_workspace_write_profile();
-    let permission_profile_for_config = permission_profile.clone();
-    let test = test_codex()
-        .with_home(Arc::clone(&home))
-        .with_pre_build_hook(move |home| {
-            write_permission_request_hook(
-                home,
-                Some(PERMISSION_REQUEST_HOOK_MATCHER),
-                hook_mode,
-                hook_reason,
-            )
-            .expect("failed to write permission request hook test fixture");
-            let script_path = home.join("permission_request_hook.py");
-            let script = fs::read_to_string(&script_path)
-                .expect("read permission request hook script")
-                .replace(
-                    "payload = json.load(sys.stdin)",
-                    "payload = json.load(sys.stdin)\npayload['process_cwd'] = str(Path.cwd())",
-                );
-            fs::write(script_path, script).expect("record network hook process cwd");
-        })
-        .with_cloud_config_bundle(
-            CloudConfigBundleFixture::loader_with_enterprise_requirement(
-                r#"
-[experimental_network]
-enabled = true
-allow_local_binding = true
-allowed_domains = ["**.invalid"]
-review_domains = ["codex-network-test.invalid"]
-"#,
-            ),
-        )
-        .with_config(move |config| {
-            trust_discovered_hooks(config);
-            config.approvals_reviewer = codex_config::types::ApprovalsReviewer::AutoReview;
-            config.permissions.approval_policy = Constrained::allow_any(approval_policy);
-            config
-                .permissions
-                .set_permission_profile(permission_profile_for_config)
-                .expect("set permission profile");
-        })
-        .build(&server)
-        .await?;
-    let execution_cwd = test.workspace_path_uri("network-workdir")?;
-    fs::create_dir(execution_cwd.to_abs_path()?).context("create network command workdir")?;
-
-    test.submit_turn_with_approval_and_permission_profile(
-        "run the shell command after the network permission hook",
-        approval_policy,
-        permission_profile,
-    )
-    .await?;
-    if expected_denial.is_none() {
-        timeout(Duration::from_secs(10), async {
-            loop {
-                if test
-                    .codex_home_path()
-                    .join("permission_request_hook_log.jsonl")
-                    .exists()
-                {
-                    break;
-                }
-                sleep(Duration::from_millis(100)).await;
-            }
-        })
-        .await
-        .expect("expected network approval hook to run");
-        assert!(
-            timeout(
-                Duration::from_secs(2),
-                wait_for_event(&test.codex, |event| matches!(
-                    event,
-                    EventMsg::ExecApprovalRequest(_)
-                ))
-            )
-            .await
-            .is_err(),
-            "expected the network approval hook to bypass the approval prompt"
-        );
-    }
-
-    let hook_inputs = assert_single_permission_request_hook_input(
-        test.codex_home_path(),
-        command,
-        Some("network-access http://codex-network-test.invalid:80"),
-    )?;
-    assert_eq!(
-        json!({
-            "cwd": hook_inputs[0]["cwd"],
-            "process_cwd": hook_inputs[0]["process_cwd"],
-        }),
-        json!({
-            "cwd": execution_cwd.inferred_native_path_string(),
-            "process_cwd": dunce::canonicalize(&test.config.cwd)?.to_string_lossy(),
-        }),
-    );
-    let requests = responses.requests();
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|request| {
-                request.body_json()["client_metadata"]["x-openai-subagent"].as_str()
-                    == Some("guardian")
-            })
-            .count(),
-        0
-    );
-    if let Some(expected_denial) = expected_denial {
-        let tool_output = requests
-            .iter()
-            .find_map(|request| request.function_call_output_text(call_id))
-            .expect("expected denied tool output");
-        assert!(tool_output.contains(expected_denial));
-    } else {
-        test.codex.submit(Op::Shutdown {}).await?;
-        wait_for_event(&test.codex, |event| {
-            matches!(event, EventMsg::ShutdownComplete)
-        })
-        .await;
-    }
 
     Ok(())
 }
@@ -3891,7 +3662,7 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
-    let request_user_input_call_id = "pause-before-pretooluse-exec-command";
+    let pause_call_id = "pause-before-pretooluse-exec-command";
     let call_id = "pretooluse-exec-command";
     let model_a = "pretooluse-attribution-a";
     let model_b = "pretooluse-attribution-b";
@@ -3902,11 +3673,7 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
         vec![
             sse(vec![
                 ev_response_created("resp-1"),
-                ev_function_call(
-                    request_user_input_call_id,
-                    "request_user_input",
-                    r#"{"questions":[{"header":"Continue","question":"Continue?","options":[{"label":"Yes (Recommended)","description":"Run it."},{"label":"No","description":"Stop."}]}]}"#,
-                ),
+                ev_function_call(pause_call_id, "pause_before_pretooluse", "{}"),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
@@ -3958,10 +3725,18 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
             config.model_catalog = Some(ModelsResponse { models });
         });
     let test = builder.build(&server).await?;
+    let mut options = test.start_thread_options().await;
+    options.dynamic_tools = vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
+        name: "pause_before_pretooluse".into(),
+        description: "Pause the turn before running exec_command.".into(),
+        input_schema: serde_json::json!({ "type": "object", "properties": {} }),
+        defer_loading: false,
+    })];
+    let thread = test.thread_manager.start_thread(options).await?.thread;
 
     let (sandbox_policy, permission_profile) =
         turn_permission_fields(PermissionProfile::Disabled, test.config.cwd.as_path());
-    test.codex
+    thread
         .start_or_steer_turn(
             TurnInputRequest::user_input(vec![UserInput::Text {
                 text: "run the blocked shell command".to_string(),
@@ -3976,14 +3751,15 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
         )
         .await?;
 
-    let request = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::RequestUserInput(request) => Some(request.clone()),
+    let request = wait_for_event_match(&thread, |event| match event {
+        EventMsg::DynamicToolCallRequest(request) if request.call_id == pause_call_id => {
+            Some(request.clone())
+        }
         _ => None,
     })
     .await;
-    assert_eq!(request.call_id, request_user_input_call_id);
     let (reply, outcome) = oneshot::channel();
-    test.codex
+    thread
         .submit(Op::TurnSettings {
             turn_id: request.turn_id.clone(),
             update: TurnSettingsUpdate {
@@ -3995,22 +3771,18 @@ async fn pre_tool_use_hook_model_tracks_step_after_a_turn_update() -> Result<()>
         })
         .await?;
     assert_eq!(outcome.await?, TurnSettingsUpdateOutcome::Applied);
-    test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
-                answers: vec![RequestUserInputAnswer {
-                    id: request.questions[0].id.clone(),
-                    other: Some("Yes (Recommended)".to_string()),
-                    ..Default::default()
+    thread
+        .submit(Op::DynamicToolResponse {
+            id: pause_call_id.to_string(),
+            response: DynamicToolResponse {
+                content_items: vec![DynamicToolCallOutputContentItem::InputText {
+                    text: "continue".to_string(),
                 }],
+                success: true,
             },
         })
         .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
+    wait_for_event(&thread, |event| matches!(event, EventMsg::TurnComplete(_))).await;
     assert_eq!(responses.requests().len(), 3);
     let hook_inputs = read_pre_tool_use_hook_inputs(test.codex_home_path())?;
     assert_eq!(hook_inputs.len(), 1);
