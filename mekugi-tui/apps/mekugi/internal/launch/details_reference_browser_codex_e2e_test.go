@@ -78,7 +78,7 @@ func TestDetailLinksAndReferenceThroughNativeBrowser(t *testing.T) {
 	}
 	quoted := make(chan struct{}, 1)
 	created := make(chan string, 1)
-	sessionRoot := shortTempDir(t)
+	codexHome := shortTempDir(t)
 	var native *nativeAppServerWire
 	oneOffThread := make(chan string, 1)
 	const oneOffTask = "Check the One-off file link."
@@ -123,7 +123,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 	runAppServerPreviewWith(t, provider, nil, appServerPreview{
 		managedRuntime: true, integration: &integration, workspace: workspace,
 		completedText: "Reference me.", saveBeforePrompt: true,
-		environment: []string{"SHELL=/bin/bash", "CODEX_HOME=" + t.TempDir(), "TMPDIR=" + sessionRoot},
+		environment: []string{"SHELL=/bin/bash", "CODEX_HOME=" + codexHome, "TMPDIR=" + shortTempDir(t)},
 		beforePrompt: func(t *testing.T, _ io.Writer, _ func(string), _ func(func(string) bool), _ *vt.Emulator) {
 			socket := <-connect
 			var err error
@@ -406,7 +406,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 					}
 				}
 				turn, item := browserCompletedShell(ctx, t, native, manualThread, test.path)
-				retainedIndex = seedBrowserSavedDiff(t, sessionRoot, manualThread, manualWorkspace,
+				retainedIndex = seedBrowserSavedDiff(t, codexHome, manualThread, manualWorkspace,
 					test.path, "captured", turn, item, retainedIndex)
 				browser.steps(func(steps *browserSteps) {
 					if test.action == "Keep edits" {
@@ -628,10 +628,10 @@ func browserCompletedShell(ctx context.Context, t *testing.T, native *nativeAppS
 }
 
 // Append a retained fixture record without relying on a runtime capture producer.
-func seedBrowserSavedDiff(t *testing.T, sessionRoot, thread, workspace, name, contents, turn, item string, entries []map[string]any) []map[string]any {
+func seedBrowserSavedDiff(t *testing.T, codexHome, thread, workspace, name, contents, turn, item string, entries []map[string]any) []map[string]any {
 	t.Helper()
 	now := time.Now()
-	dir := filepath.Join(sessionRoot, "mekugi-session-"+thread, "change-history")
+	dir := filepath.Join(codexHome, "change-history", thread)
 	for _, sub := range []string{"blobs", "records"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0700); err != nil {
 			t.Fatal(err)

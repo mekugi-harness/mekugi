@@ -6,14 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestNestedNativeToolsExecuteWithoutChangeCapture(t *testing.T) {
-	workspace, sessionRoot := t.TempDir(), shortTempDir(t)
+	workspace, codexHome := t.TempDir(), shortTempDir(t)
 	bash := hostFixtureShellExecutable(t, "bash")
-	const shellWrite = "printf 'command-result\\n' >nested-command.txt"
+	const shellWrite = "printf '%s' \"$MEKUGI_CHANGE_HISTORY_DIR\" >nested-store.txt && printf 'command-result\\n' >nested-command.txt"
 	const partialWrite = "printf 'partial-result\\n' >nested-partial.txt; exit 7"
 	const yieldedWrite = "printf 'yielded-result\\n' >nested-yielded.txt; IFS= read -r continue"
 	var threadID string
@@ -52,7 +53,7 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(she
 	if !t.Run("managed runtime", func(t *testing.T) {
 		runAppServerPreviewWith(t, provider, nil, appServerPreview{
 			managedRuntime: true, workspace: workspace,
-			environment:   []string{"SHELL=" + bash, "TMPDIR=" + sessionRoot},
+			environment:   []string{"SHELL=" + bash, "CODEX_HOME=" + codexHome, "TMPDIR=" + shortTempDir(t)},
 			codexArgs:     []string{"-c", `sandbox_mode="danger-full-access"`},
 			completedText: provider.finalText,
 		})
@@ -62,8 +63,9 @@ text("HOST_RESULT_VERIFIED");`, e2eMustMarshalJSON(bash), e2eMustMarshalJSON(she
 	assertHostFile(t, filepath.Join(workspace, "nested-command.txt"), "command-result\n")
 	assertHostFile(t, filepath.Join(workspace, "nested-partial.txt"), "partial-result\n")
 	assertHostFile(t, filepath.Join(workspace, "nested-yielded.txt"), "yielded-result\n")
-	stores, err := filepath.Glob(filepath.Join(sessionRoot, "mekugi-session-*", "change-history"))
-	if err != nil || len(stores) != 0 {
-		t.Fatalf("nested tools created a capture store: %v: %v", stores, err)
+	store := filepath.Join(codexHome, "change-history", threadID)
+	assertHostFile(t, filepath.Join(workspace, "nested-store.txt"), store)
+	if _, err := os.Lstat(store); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected no capture store at %s, got %v", store, err)
 	}
 }
