@@ -7,6 +7,7 @@ import {
   inline,
   isMarkdownPreview,
   referenceContext,
+  toolLabel,
 } from "./markdown.ts";
 
 test("automatic and Markdown web links navigate safely", () => {
@@ -95,7 +96,11 @@ test("reply sections retain original-document reference links", () => {
 test("question and preview Markdown renders inline code, fences, and line breaks safely", () => {
   assert.equal(
     inline("Render `Prompt.svelte` with **Markdown**"),
-    "Render <code>Prompt.svelte</code> with <strong>Markdown</strong>",
+    'Render <span class="file-candidate" data-file-candidate="Prompt.svelte"><code>Prompt.svelte</code></span> with <strong>Markdown</strong>',
+  );
+  assert.equal(
+    inline("Run `bun pm cache rm` with **care**"),
+    "Run <code>bun pm cache rm</code> with <strong>care</strong>",
   );
   const preview = block(
     "Line 1 with `inline`\nLine 2\n\n```ts\nconst x = 1;\n```\n\n<b>literal</b>",
@@ -126,4 +131,29 @@ test("question and preview Markdown renders inline code, fences, and line breaks
     inline("See [docs]", referenceContext("[docs]: https://example.com")),
     /href="https:\/\/example\.com"/,
   );
+});
+
+test("file-shaped code spans and bare paths become workspace-checked candidates", () => {
+  const html = block(
+    "Edited `scripts/disk-clean.ts:12` and `README.md`, then src/lib/markdown.ts, " +
+      "(see /workspace/notes.txt). [Alt](docs/guide.md)",
+  );
+  assert.match(
+    html,
+    /<span class="file-candidate" data-file-candidate="scripts\/disk-clean.ts:12"><code>scripts\/disk-clean.ts:12<\/code><\/span>/,
+  );
+  assert.match(html, /data-file-candidate="README.md"><code>README.md<\/code><\/span>,/);
+  assert.match(html, /data-file-candidate="src\/lib\/markdown.ts">src\/lib\/markdown.ts<\/span>, /);
+  assert.match(html, /\(see <span [^>]*data-file-candidate="\/workspace\/notes.txt">/);
+  // Explicit Markdown links stay links without a workspace check.
+  assert.match(html, /<a href="#activity-details" data-file-link="docs\/guide.md"[^>]*>Alt<\/a>/);
+  assert.doesNotMatch(html, /data-file-link="(?!docs)/);
+});
+
+test("other code, prose, and tool labels are not file candidates", () => {
+  const html = block(
+    "Run `bun pm cache rm` with `--dry-run` on `std::io` at `/1/x`; 700G / 938G, `git worktree remove`.",
+  );
+  assert.doesNotMatch(html, /data-file|<a /);
+  assert.doesNotMatch(toolLabel("Read `src/a.go`", "Read"), /data-file/);
 });

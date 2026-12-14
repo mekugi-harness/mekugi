@@ -543,7 +543,7 @@
       background: color-mix(in srgb, var(--text) 8%, transparent);
       font-size: 0.93em;
     }
-    & a code {
+    & :is(a, [data-file-link]) code {
       @apply bg-transparent px-0;
       color: inherit;
     }
@@ -558,8 +558,8 @@
       @apply p-0 text-inherit;
       font-size: inherit;
     }
-    & a {
-      @apply underline underline-offset-3 transition-colors;
+    & :is(a, [data-file-link]) {
+      @apply cursor-pointer underline underline-offset-3 transition-colors;
       color: var(--md-code);
       text-decoration-color: color-mix(in srgb, var(--md-code) 40%, transparent);
       &:hover {
@@ -592,15 +592,15 @@
       background: color-mix(in srgb, var(--text) 8%, transparent);
       font-size: 0.93em;
     }
-    & a code {
+    & :is(a, [data-file-link]) code {
       @apply bg-transparent px-0;
       color: inherit;
     }
     & .file-link {
       @apply font-mono text-code;
     }
-    & a {
-      @apply underline underline-offset-3 transition-colors;
+    & :is(a, [data-file-link]) {
+      @apply cursor-pointer underline underline-offset-3 transition-colors;
       color: var(--md-code);
       text-decoration-color: color-mix(in srgb, var(--md-code) 40%, transparent);
       &:hover {

@@ -1,4 +1,4 @@
-import MarkdownIt, { type Env } from "markdown-it";
+import MarkdownIt, { type Env, type Token } from "markdown-it";
 
 // Recorded text is untrusted. Local links use the machine's shared file
 // interaction instead of navigating the browser filesystem.
@@ -11,6 +11,36 @@ const local = (href: string) =>
   !/^[#?]/.test(href) &&
   (!/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith("/") || href.startsWith("file:"));
 
+// File-shaped operands, as the terminal's rawFilePath recognizes them without
+// touching the filesystem. Like the terminal, the transcript links one only
+// after the workspace confirms a regular file, so `self.inner` or "e.g." stay text.
+export function fileCandidate(candidate: string): boolean {
+  const path = candidate.replace(/^@/, "");
+  if (
+    !path ||
+    /^[#!@$?]/.test(path) ||
+    /["'(){}[\]=*;]/.test(path) ||
+    ["\0", "\r", "\n", "\x1b"].some((control) => path.includes(control)) ||
+    path.includes("://")
+  )
+    return false;
+  const colon = path.lastIndexOf(":");
+  const base = colon >= 0 ? path.slice(0, colon) : path;
+  const name = base.slice(base.lastIndexOf("/") + 1);
+  const file = name.includes(".") && name.replace(/^[. ]+|[. ]+$/g, "") !== "";
+  if (base.startsWith("/")) {
+    // A workspace file is never a root entry, so "/b" from "</b>" stays text.
+    const [first, ...rest] = base.slice(1).split("/");
+    return (
+      name !== "" && rest.length > 0 && !/^[+-]?\d+$/.test(first) && (first !== "root" || file)
+    );
+  }
+  const first = base.split("/")[0];
+  return !base.includes(":") && !/[ \t]/.test(first) && name !== "" && (base.includes("/") || file);
+}
+
+const barePath = /(^|[ \t<(["'])([^ \t<>[\](){}"'`*]+)/g;
+
 function createMarkdown(breaks: boolean) {
   const instance = new MarkdownIt({ html: false, linkify: true, breaks });
   const validateLink = instance.validateLink.bind(instance);
@@ -18,6 +48,46 @@ function createMarkdown(breaks: boolean) {
   const defaultLinkOpen =
     instance.renderer.rules.link_open ??
     ((tokens, i, options, _env, self) => self.renderToken(tokens, i, options));
+
+  // Code spans and bare prose naming a file become candidates; Markdown.svelte
+  // links those the workspace confirms.
+  instance.core.ruler.push("file_candidates", (state) => {
+    if (state.env?.plainOperands) return;
+    const candidate = (path: string, inner: Token[]) => {
+      const open = new state.Token("file_candidate_open", "span", 1);
+      open.meta = { path };
+      return [open, ...inner, new state.Token("file_candidate_close", "span", -1)];
+    };
+    const text = (content: string) => Object.assign(new state.Token("text", "", 0), { content });
+    for (const block of state.tokens) {
+      if (block.type !== "inline" || !block.children) continue;
+      let depth = 0;
+      block.children = block.children.flatMap((child) => {
+        if (child.type === "link_open") depth++;
+        if (child.type === "link_close") depth--;
+        if (depth > 0) return [child];
+        if (child.type === "code_inline")
+          return fileCandidate(child.content) ? candidate(child.content, [child]) : [child];
+        if (child.type !== "text") return [child];
+        const out: Token[] = [];
+        let at = 0;
+        for (const match of child.content.matchAll(barePath)) {
+          const path = match[2].replace(/[.,;!?]+$/, "");
+          if (!fileCandidate(path)) continue;
+          const start = match.index + match[1].length;
+          if (start > at) out.push(text(child.content.slice(at, start)));
+          out.push(...candidate(path, [text(path)]));
+          at = start + path.length;
+        }
+        if (!out.length) return [child];
+        if (at < child.content.length) out.push(text(child.content.slice(at)));
+        return out;
+      });
+    }
+  });
+  instance.renderer.rules.file_candidate_open = (tokens, i) =>
+    `<span class="file-candidate" data-file-candidate="${instance.utils.escapeHtml(String(tokens[i].meta?.path))}">`;
+  instance.renderer.rules.file_candidate_close = () => "</span>";
 
   instance.renderer.rules.link_open = (tokens, i, options, env, self) => {
     const href = String(tokens[i].attrGet("href") ?? "");
@@ -99,7 +169,7 @@ const backslashHardbreak = /(?:^|[^\\])(?:\\\\)*\\\r?\n/;
 // backslash hard breaks, emphasis, links, or inline code) rather than an
 // aligned or right-padded plain-text mockup.
 export function isMarkdownPreview(text: string): boolean {
-  const tokens = md.parse(text, {});
+  const tokens = md.parse(text, { plainOperands: true });
   const hasBackslashBreak = backslashHardbreak.test(text);
   for (const token of tokens) {
     if (!plainBlockTokens.has(token.type)) return true;
@@ -133,7 +203,8 @@ export function hasBlockMarkdown(text: string, context?: Env): boolean {
 // Classified labels already quote operands as Markdown code spans. Keep their
 // boundaries rather than splitting punctuation inside commands or search patterns.
 export function toolLabel(text: string, verb: string): string {
-  const tokens = md.parseInline(text, {});
+  // The label sits inside its row's own control, so operands are not links.
+  const tokens = md.parseInline(text, { plainOperands: true });
   for (const token of tokens) {
     const children = token.children ?? [];
     let operand = 0;

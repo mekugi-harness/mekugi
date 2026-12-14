@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getContext } from "svelte";
+  import { getContext, untrack } from "svelte";
+  import { commandFileLookup, type CommandFileLookup } from "./command";
   import { detailLinks, parseDetailLink, type DetailLink } from "./detail-link";
   import { highlightWithin } from "./highlight";
   import { block, inline as renderInline, userBlock } from "./markdown";
@@ -37,7 +38,45 @@
     if (rendered.includes("<pre>"))
       highlightWithin(node, "pre > code", (code) => /language-(\S+)/.exec(code.className)?.[1]);
   };
-  function onLinkClick(event: MouseEvent) {
+  // File-shaped spans become links once the workspace confirms a regular
+  // file, as the terminal admits them. Each path is asked about once.
+  const files = getContext<CommandFileLookup | undefined>(commandFileLookup);
+  const requested = new Set<string>();
+  const candidates = (rendered: string) => (node: HTMLElement) => {
+    if (!files || !rendered.includes("data-file-candidate")) return;
+    const found = [...node.querySelectorAll<HTMLElement>("[data-file-candidate]")].flatMap(
+      (element) => {
+        const target = element.dataset.fileCandidate ?? "";
+        const link = parseDetailLink(target);
+        return link?.kind === "file" ? [{ element, target, path: link.path }] : [];
+      },
+    );
+    const fresh = [...new Set(found.map(({ path }) => path))].filter(
+      (path) => !requested.has(path),
+    );
+    for (const path of fresh) requested.add(path);
+    if (fresh.length) untrack(() => files.check(fresh));
+    for (const { element, target, path } of found) {
+      if (files.has(path)) {
+        element.dataset.fileLink = target;
+        element.classList.add("file-link");
+        element.role = "link";
+        element.tabIndex = 0;
+        element.title = target;
+      } else if (element.dataset.fileLink) {
+        delete element.dataset.fileLink;
+        element.classList.remove("file-link");
+        element.removeAttribute("role");
+        element.removeAttribute("tabindex");
+        element.removeAttribute("title");
+      }
+    }
+  };
+  function onLinkKey(event: KeyboardEvent) {
+    if (event.key === "Enter" && event.target instanceof HTMLElement)
+      if (event.target.matches("span[data-file-link]")) onLinkClick(event);
+  }
+  function onLinkClick(event: Event) {
     const target =
       event.target instanceof Element
         ? event.target.closest<HTMLElement>("[data-file-link], [data-run-link]")
@@ -58,17 +97,26 @@
   }
   const links = (node: HTMLElement) => {
     node.addEventListener("click", onLinkClick);
-    return () => node.removeEventListener("click", onLinkClick);
+    node.addEventListener("keydown", onLinkKey);
+    return () => {
+      node.removeEventListener("click", onLinkClick);
+      node.removeEventListener("keydown", onLinkKey);
+    };
   };
 </script>
 
 {#if inline}
-  <span class={["prose-inline", quiet && "text-muted"]} {@attach links}>
+  <span class={["prose-inline", quiet && "text-muted"]} {@attach candidates(html)} {@attach links}>
     {@html html}
   </span>
   {#if linkError}<span class="ml-2 text-small text-negative" role="alert">{linkError}</span>{/if}
 {:else}
-  <div class={["prose", quiet && "text-muted"]} {@attach fences(html)} {@attach links}>
+  <div
+    class={["prose", quiet && "text-muted"]}
+    {@attach fences(html)}
+    {@attach candidates(html)}
+    {@attach links}
+  >
     {@html html}
   </div>
   {#if linkError}<p class="mt-2 text-small text-negative" role="alert">{linkError}</p>{/if}
