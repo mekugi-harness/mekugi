@@ -63,9 +63,21 @@ export function isUser(entry: Entry): boolean {
   return !!entry.turn;
 }
 
+// A summary's bold lead is its title. Untitled summaries use a prose first
+// line instead, so a one-line thought reads as its own row.
+export function reasoningTitle(body: string): string | undefined {
+  const bold = body.match(/^\*\*([^\n*]+)\*\*/)?.[1]?.trim();
+  if (bold) return bold;
+  const first = body.split("\n", 1)[0].trim();
+  return first && !/^(?:[-*+>#|]|\d+[.)]\s|```|~~~)/.test(first) ? first : undefined;
+}
+
 export function reasoningBody(body = "", title?: string): string {
-  const lead = title && `**${title}**`;
-  return (lead && body.startsWith(lead) ? body.slice(lead.length) : body).trim();
+  if (!title) return body.trim();
+  for (const lead of [`**${title}**`, title]) {
+    if (body.startsWith(lead)) return body.slice(lead.length).trim();
+  }
+  return body.trim();
 }
 
 export function hasDetails(entry: Entry, owner = "/root", labelClipped = false): boolean {

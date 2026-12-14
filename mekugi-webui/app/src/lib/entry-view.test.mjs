@@ -736,6 +736,37 @@ test("reasoning streams visibly and folds only after completion", () => {
   assert.doesNotMatch(empty, /data-slot="trace-collapsible-trigger"/);
 });
 
+test("an untitled summary is titled by its first line and folds only further lines", () => {
+  const row = (summary) =>
+    render(EntryView, {
+      props: {
+        entry: itemToEntry({ id: "r", type: "reasoning", summary, content: [] }, 1, 1, "t"),
+        at: "",
+        stamp: "",
+        owner: "/root",
+      },
+    }).body.replace(/<!--[^]*?-->/g, "");
+  const single = row(["Scouring your 26 project worktrees to identify safe deletions"]);
+  assert.match(
+    single,
+    /data-slot="trace-title"[^>]*>Scouring your 26 project worktrees to identify safe deletions</,
+  );
+  assert.doesNotMatch(single, /data-slot="trace-collapsible-trigger"/);
+
+  const multi = row(["Checking worktrees\n\nTwo of them are still in use."]);
+  assert.match(multi, /data-slot="trace-title"[^>]*>Checking worktrees</);
+  assert.match(multi, /data-slot="trace-collapsible-trigger"/);
+  assert.equal(multi.split("Checking worktrees").length - 1, 1);
+
+  const list = itemToEntry(
+    { id: "l", type: "reasoning", summary: ["- first\n- second"], content: [] },
+    1,
+    1,
+    "t",
+  );
+  assert.equal(list.values?.[0]?.label, undefined);
+});
+
 test("native stream projections map reasoning, hooks, edits, imageView, and assistant replies", () => {
   const liveReasoning = itemToEntry(
     {

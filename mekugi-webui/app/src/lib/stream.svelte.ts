@@ -1,5 +1,6 @@
 import { SvelteMap } from "svelte/reactivity";
 import { commandValues } from "./command";
+import { reasoningTitle } from "./kinds";
 import { itemApproval } from "./protocol";
 import type { RequestId } from "@codex-protocol/RequestId";
 import { roleColor } from "./agents";
@@ -344,10 +345,9 @@ export function itemToEntry(
     case "reasoning": {
       const sections = (item.summary ?? []).map((part) => part.trim()).filter(Boolean);
       const values: Value[] = sections.map((body, index) => {
-        const heading = body.match(/^\*\*([^\n*]+)\*\*/)?.[1]?.trim();
         return {
           kind: "reasoning",
-          label: heading || undefined,
+          label: reasoningTitle(body),
           body,
           live: live && index === sections.length - 1,
         };

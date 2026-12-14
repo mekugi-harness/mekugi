@@ -653,7 +653,7 @@ test("reasoning projection retains only public summary sections", () => {
   };
   assert.deepEqual(itemToEntry(item, 6, 1, "turn", "/root", true).values, [
     { kind: "reasoning", label: "Public", body: "**Public**\n\nFirst", live: false },
-    { kind: "reasoning", label: undefined, body: "Second", live: true },
+    { kind: "reasoning", label: "Second", body: "Second", live: true },
   ]);
   assert.deepEqual(itemToEntry({ ...item, summary: [] }, 6, 1, "turn").values, []);
 });
