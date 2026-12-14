@@ -13,6 +13,10 @@ async (page) => {
     [{ id: "shared", name: "Build Linux packages", cwd: "/src/release", status: { type: "idle" } }],
     [],
   ];
+  // Native lists Guardian reviewers under subAgentOther; the sidebar must hide them.
+  const reviewer = { id: "reviewer", name: "Guardian review", cwd: "/src/design",
+    threadSource: "guardian_review", parentThreadId: "shared", status: { type: "idle" } };
+  const listed = (i) => (i === 0 ? [...threads[0], reviewer] : threads[i]);
   let offline = true;
   let failList = false;
   let acceptStart = false;
@@ -50,8 +54,8 @@ async (page) => {
       switch (method) {
         case "thread/list":
           if (failList && target === 0) return fail(503);
-          if (delayed && target === 0) return delayed(() => send({ data: threads[0] }));
-          return send({ data: params.archived || params.parentThreadId ? [] : threads[target] });
+          if (delayed && target === 0) return delayed(() => send({ data: listed(0) }));
+          return send({ data: params.archived || params.parentThreadId ? [] : listed(target) });
         case "thread/resume":
           return send({ thread: threads[target].find((t) => t.id === params.threadId),
             model: "fixture", initialTurnsPage: { data: [] } });

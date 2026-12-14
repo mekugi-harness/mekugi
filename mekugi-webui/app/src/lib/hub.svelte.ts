@@ -114,8 +114,16 @@ function threadToListed(thread: Thread): Listed {
   };
 }
 
+// Side answers and Guardian approval reviewers are internal threads owned by a parent.
+const internalThreadSources = [
+  "mekugi_btw",
+  "mekugi_side",
+  "mekugi_side_question",
+  "guardian_review",
+];
+
 function standaloneThread(thread: Thread): boolean {
-  return !["mekugi_btw", "mekugi_side", "mekugi_side_question"].includes(thread.threadSource ?? "");
+  return !internalThreadSources.includes(thread.threadSource ?? "");
 }
 
 export class Machine {
