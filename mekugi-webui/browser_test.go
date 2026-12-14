@@ -98,3 +98,7 @@ func TestBrowserLiveDiff(t *testing.T) {
 func TestBrowserFleet(t *testing.T) {
 	compareBrowserBaseline(t, "fleet")
 }
+
+func TestBrowserPermissionReconnect(t *testing.T) {
+	runBrowserFixture(t, "permission-reconnect")
+}

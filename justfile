@@ -240,6 +240,7 @@ test-browser-renders:
         TestBrowserFleet \
         TestBrowserHookTrust \
         TestBrowserLiveDiff \
+        TestBrowserPermissionReconnect \
         TestBrowserSessionRenderMatrix
 
 [private]

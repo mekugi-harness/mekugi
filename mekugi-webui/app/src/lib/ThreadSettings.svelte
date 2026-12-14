@@ -23,11 +23,14 @@
   let loadedKey: string | undefined;
   const catalogThread = $derived(stream.session?.thread);
   const catalogWorkspace = $derived(stream.session?.workspace);
+  // Thread-scoped catalogs need a loaded thread. Wait for this connection's
+  // resume; a concurrent request can run before it and fail with "thread not found".
+  const catalogAttached = $derived(stream.attached);
 
   $effect(() => {
     const target = stream.machine;
     const threadId = catalogThread;
-    if (!target || target.connection !== "open" || !threadId) return;
+    if (!target || target.connection !== "open" || !threadId || !catalogAttached) return;
     const key = `${target.id}:${threadId}`;
     void catalogWorkspace;
     if (loadedKey !== key) {
