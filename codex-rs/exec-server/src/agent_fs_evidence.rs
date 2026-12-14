@@ -47,6 +47,9 @@ impl Capture {
         let path = |name: &str| crate::agent_fs_ops::resolve(cwd, name);
         let targets = match op {
             AgentFsOp::ReadFile { .. } => return None,
+            AgentFsOp::Rm { path: name, .. } if disposable(&context, cwd, &path(name)) => {
+                return None;
+            }
             AgentFsOp::WriteFile {
                 path: name,
                 flag: AgentFsWriteFlag::W,
@@ -374,6 +377,29 @@ impl Observation<'_> {
         }
         (self.send)(FsEvidenceFrame::End)
     }
+}
+
+/// Removed temp or cache data keeps no undo copy: cleanups there can otherwise
+/// retain gigabytes of before-content. Workspace roots stay captured even under
+/// a temp root.
+fn disposable(context: &CaptureContext, cwd: &Path, target: &Path) -> bool {
+    let Ok(mut roots) = context
+        .sandbox
+        .workspace_roots
+        .iter()
+        .map(|root| root.to_abs_path().map(|root| root.as_path().to_owned()))
+        .collect::<io::Result<Vec<_>>>()
+    else {
+        return false;
+    };
+    if roots.is_empty() {
+        roots.push(cwd.to_owned());
+    }
+    // Classify the containing directory so a removed link is not followed.
+    let parent = target.parent().unwrap_or(target);
+    roots
+        .iter()
+        .all(|root| classify_change_scope(parent, root, Some(&context.session_tmp)).is_ephemeral())
 }
 
 // Preserve missing targets of dangling links. Canonicalizing only the longest

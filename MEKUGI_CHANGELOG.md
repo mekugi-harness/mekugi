@@ -102,8 +102,10 @@ git diff rust-v0.173.0 HEAD
   Replay can read one bounded snapshot of committed values from the same
   session through `load`, but cannot `store` values, run tools, or publish saved
   evidence. Real mutations retain observed bytes, entry types and modes for
-  review and rewind. Cells defer publication until completion and undo
-  verified edits on uncaught exceptions, termination or host loss.
+  review and rewind, except `rm` outside the workspace roots in temporary or
+  cache storage (`/tmp`, `/var/tmp`, `$TMPDIR`, the session temp directory and
+  the user cache directory), which is not captured or undone. Cells defer
+  publication until completion and undo verified edits on uncaught exceptions, termination or host loss.
   Conflicts and incomplete captures are reported. Shell dispatch commits
   pending edits and ends rollback eligibility. This requires matching
   Code Mode host completion events and remote executor journal support.

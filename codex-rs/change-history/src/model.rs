@@ -44,7 +44,8 @@ pub enum ChangeScope {
     Workspace,
     /// Outside `workspace_root`, non-ephemeral (e.g. sibling repo, `~/.config`).
     External,
-    /// Ephemeral temp storage (`/tmp`, `$TMPDIR`, `$SESSION_TMP`).
+    /// Ephemeral temp or cache storage (`/tmp`, `/var/tmp`, `$TMPDIR`,
+    /// `$SESSION_TMP`, the user cache directory).
     /// Retained for review, but omitted from default mchanges reads when the
     /// whole capture is temporary.
     Ephemeral,
@@ -119,8 +120,28 @@ fn ephemeral_temp_roots() -> Vec<PathBuf> {
     {
         roots.push(PathBuf::from("/tmp"));
         roots.push(PathBuf::from("/private/tmp"));
+        roots.push(PathBuf::from("/var/tmp"));
+        roots.extend(user_cache_dir());
     }
     roots
+}
+
+#[cfg(unix)]
+fn user_cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
+        && dir.is_absolute()
+    {
+        return Some(dir);
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    if !home.is_absolute() {
+        return None;
+    }
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library/Caches")
+    } else {
+        home.join(".cache")
+    })
 }
 
 fn canonical_or_lexical(path: &Path) -> (PathBuf, bool) {

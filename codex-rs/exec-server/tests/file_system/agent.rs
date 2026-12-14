@@ -443,6 +443,65 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
     Ok(())
 }
 
+#[cfg(unix)]
+#[test_case(FileSystemImplementation::Local; "local")]
+#[test_case(FileSystemImplementation::Remote; "remote")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_temp_data_keeps_no_undo_copy(
+    implementation: FileSystemImplementation,
+) -> Result<()> {
+    let context = create_file_system_context(implementation).await?;
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path().canonicalize()?;
+    std::fs::write(root.join("tracked"), "workspace")?;
+    let scratch = tempfile::tempdir_in("/var/tmp")?;
+    let tree = scratch.path().join("tree");
+    std::fs::create_dir(&tree)?;
+    std::fs::write(tree.join("blob"), "scratch")?;
+    let store_root = tempfile::tempdir()?;
+    let store_dir = store_root.path().join("store");
+    let session_id = SessionId::new();
+    let request = |path: &str| AgentFsRequest {
+        op: AgentFsOp::Rm {
+            path: path.into(),
+            recursive: true,
+            force: false,
+        },
+        sandbox: FileSystemSandboxContext::from_permission_profile(
+            PermissionProfile::Disabled,
+            PathUri::from_host_native_path(&root).expect("workspace uri"),
+        ),
+        capture_store: Some(store_dir.clone()),
+        session_id,
+    };
+
+    let removed = context
+        .file_system
+        .agent_fs(request(tree.to_str().context("utf-8 temp path")?))
+        .await?;
+    // External trees pause for review; approval polls the same helper.
+    let removed = match removed {
+        AgentFsResult::Review { pending, .. } => pending.await?,
+        other => other,
+    };
+    match removed {
+        AgentFsResult::Done { value: None } => {}
+        AgentFsResult::Error(error) => bail!("{}", error.message),
+        AgentFsResult::Captured { .. } => bail!("temp removal kept an undo capture"),
+        _ => bail!("unexpected removal result"),
+    }
+    assert!(!tree.exists());
+    let blobs = std::fs::read_dir(store_dir.join("blobs")).map_or(0, Iterator::count);
+    assert_eq!(blobs, 0);
+
+    let tracked = context.file_system.agent_fs(request("tracked")).await?;
+    let AgentFsResult::Captured { evidence, .. } = tracked else {
+        bail!("workspace removal lost its undo capture")
+    };
+    assert_eq!(evidence.files.len(), 1);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn remote_journal_only_restores_its_own_observed_mutations() -> Result<()> {
     let context = create_file_system_context(FileSystemImplementation::Remote).await?;
