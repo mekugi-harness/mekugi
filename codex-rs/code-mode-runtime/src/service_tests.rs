@@ -1760,7 +1760,8 @@ const invalidCalls = [
   [() => fs.rm("dir", null), "ERR_INVALID_ARG_TYPE"],
   [() => fs.rm("dir", {recursive: 1}), "ERR_INVALID_ARG_TYPE"],
   [() => fs.mkdir("dir", {recursive: null}), "ERR_INVALID_ARG_TYPE"],
-  [() => fs.mkdir("dir", 123), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.mkdir("dir", true), "ERR_INVALID_ARG_TYPE"],
+  [() => fs.mkdir("dir", {mode: "abc"}), "ERR_INVALID_ARG_VALUE"],
   [() => fs.mkdir("dir", []), "ERR_INVALID_ARG_TYPE"],
   [() => fs.chmod("file", "0o644"), "ERR_INVALID_ARG_VALUE"],
   [() => fs.chmod("file", 2 ** 32), "ERR_OUT_OF_RANGE"],
@@ -1866,6 +1867,8 @@ await fs.writeFile("w8", "v", null);
 await fs.writeFile("w9", "v", undefined);
 await fs.mkdir("d1", null);
 await fs.mkdir("d2", undefined);
+await fs.mkdir("d3", { recursive: true, mode: 0o750 });
+await fs.mkdir("d4", "700");
 await fs.rm("r1", undefined);
 "#
                 .to_string(),
@@ -1907,6 +1910,8 @@ await fs.rm("r1", undefined);
             serde_json::json!({ "op": "writeFile", "path": "w9", "data": "v", "flag": "w" }),
             serde_json::json!({ "op": "mkdir", "path": "d1", "recursive": false }),
             serde_json::json!({ "op": "mkdir", "path": "d2", "recursive": false }),
+            serde_json::json!({ "op": "mkdir", "path": "d3", "recursive": true, "mode": 0o750 }),
+            serde_json::json!({ "op": "mkdir", "path": "d4", "recursive": false, "mode": 0o700 }),
             serde_json::json!({ "op": "rm", "path": "r1", "recursive": false, "force": false }),
         ]
     );

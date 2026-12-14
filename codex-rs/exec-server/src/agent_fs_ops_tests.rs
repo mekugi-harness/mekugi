@@ -16,6 +16,7 @@ fn mkdir_reports_first_created_operand_without_normalizing_it() -> anyhow::Resul
             &AgentFsOp::Mkdir {
                 path: path.to_owned(),
                 recursive: true,
+                mode: None,
             },
         )
     };
@@ -86,5 +87,29 @@ fn copy_uses_procfs_stat_size_even_when_read_returns_bytes() -> anyhow::Result<(
         },
     )?;
     assert!(fs::read(dir.path().join("dest"))?.is_empty());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn mkdir_applies_mode_when_provided() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir()?;
+    let result = execute(
+        temp.path(),
+        &AgentFsOp::Mkdir {
+            path: "nested/secret".to_string(),
+            recursive: true,
+            mode: Some(0o700),
+        },
+    )
+    .map_err(|failure| anyhow::anyhow!("{failure:?}"))?;
+    assert_eq!(result.as_deref(), Some("nested"));
+    let mode = std::fs::metadata(temp.path().join("nested/secret"))?
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o700);
     Ok(())
 }

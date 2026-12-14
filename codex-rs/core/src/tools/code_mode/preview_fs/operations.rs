@@ -100,7 +100,9 @@ impl Overlay {
                 self.record_inode(&node);
                 self.put(path, before, node);
             }
-            AgentFsOp::Mkdir { path, recursive } => return self.mkdir(path, *recursive).await,
+            AgentFsOp::Mkdir {
+                path, recursive, ..
+            } => return self.mkdir(path, *recursive).await,
             AgentFsOp::Rm {
                 path,
                 recursive,

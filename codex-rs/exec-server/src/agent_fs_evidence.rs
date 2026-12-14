@@ -67,10 +67,12 @@ impl Capture {
             | AgentFsOp::Mkdir {
                 path: name,
                 recursive: false,
+                ..
             } => Targets::Named(path(name)),
             AgentFsOp::Mkdir {
                 path: name,
                 recursive: true,
+                ..
             } => Targets::Ancestors(path(name)),
             AgentFsOp::Rm {
                 path: name,

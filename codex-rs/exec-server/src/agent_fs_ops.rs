@@ -63,11 +63,15 @@ pub(crate) fn execute(cwd: &Path, op: &AgentFsOp) -> Result<Option<String>, Fail
                 fs::set_permissions(target, permissions).map_err(fail)?;
             }
         }
-        AgentFsOp::Mkdir { path, recursive } => {
+        AgentFsOp::Mkdir {
+            path,
+            recursive,
+            mode,
+        } => {
             let result = if *recursive {
-                mkdir_recursive(cwd, path)
+                mkdir_recursive(cwd, path, *mode)
             } else {
-                fs::create_dir(resolve(cwd, path)).map(|()| None)
+                create_dir_with_mode(&resolve(cwd, path), *mode).map(|()| None)
             };
             return result.map_err(|e| Failure::at(e, "mkdir", Some(path), None));
         }
@@ -76,12 +80,24 @@ pub(crate) fn execute(cwd: &Path, op: &AgentFsOp) -> Result<Option<String>, Fail
     Ok(None)
 }
 
-fn mkdir_recursive(cwd: &Path, path: &str) -> io::Result<Option<String>> {
+fn create_dir_with_mode(target: &Path, mode: Option<u32>) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    builder.create(target)
+}
+
+fn mkdir_recursive(cwd: &Path, path: &str, mode: Option<u32>) -> io::Result<Option<String>> {
     let mut pending = vec![path];
     let mut first = None;
     while let Some(name) = pending.pop() {
         let target = resolve(cwd, name);
-        match fs::create_dir(&target) {
+        match create_dir_with_mode(&target, mode) {
             Ok(()) => {
                 first.get_or_insert_with(|| name.to_owned());
             }

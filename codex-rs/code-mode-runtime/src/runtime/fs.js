@@ -150,8 +150,17 @@
     },
     async mkdir(file, opts) {
       file = path(file);
-      const { recursive } = options(opts, ["recursive"], true);
-      return call("mkdir", { path: file, recursive: boolean(recursive, "recursive") });
+      let recursive;
+      let mode;
+      if (typeof opts === "number" || typeof opts === "string") {
+        mode = fileMode(opts);
+      } else {
+        ({ recursive, mode } = options(opts, ["recursive", "mode"], true));
+        if (mode !== undefined) mode = fileMode(mode);
+      }
+      const payload = { path: file, recursive: boolean(recursive, "recursive") };
+      if (mode !== undefined) payload.mode = mode;
+      return call("mkdir", payload);
     },
     async chmod(file, mode) {
       return call("chmod", { path: path(file), mode: fileMode(mode) });
