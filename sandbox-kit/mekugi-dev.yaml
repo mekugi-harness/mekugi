@@ -220,7 +220,7 @@ capabilities:
         runtime in `codex-rs`): Go (CGO), `golangci-lint`, `deadcode`, Rust
         (`clippy`, `rustfmt`, `rust-src`), `mold`, `sccache` (`RUSTC_WRAPPER`),
         `cargo-nextest`, Node.js, Bun, Just, Python 3, `uv`, `ripgrep`,
-        clang/gcc/cmake, `pkg-config`, `libcap-dev`, `libssl-dev`, and Docker Engine.
+        clang/gcc/cmake, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`, and Docker Engine.
 
         Run `just --list` from the repository root for recipes (`just build`,
         `just test`, `just lint`, `just fmt`, `just affected`, `just docs-check`,

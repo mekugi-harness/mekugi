@@ -27,7 +27,7 @@ ARG UV_VERSION=0.13.10
 # 1. Platform floor, Docker Engine, and Mekugi native/Go build dependencies.
 #    Matches .github/workflows/release.yml and docs/contributing/development.md:
 #    - build-essential, clang, libclang-dev, cmake: CGO (tree-sitter), BoringSSL, bindgen
-#    - pkg-config, libcap-dev, libssl-dev, mold: codex-rs / codex-bwrap / static OpenSSL / fast linking
+#    - pkg-config, libcap-dev, libssl-dev, zlib1g-dev, mold: codex-rs / codex-bwrap / static OpenSSL / zlib / fast linking
 #    - python3, python3-venv: runtime/build.py and scripts/format.py
 #    - ripgrep: interpreter/query test fixtures and code search
 #    - docker-ce + plugins: optional DinD via dockerd@1
@@ -56,7 +56,8 @@ RUN set -eux; \
       ripgrep \
       sudo \
       unzip \
-      xz-utils; \
+      xz-utils \
+      zlib1g-dev; \
     install -m 0755 -d /etc/apt/keyrings; \
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc; \
     chmod 0644 /etc/apt/keyrings/docker.asc; \

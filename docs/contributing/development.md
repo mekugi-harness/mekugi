@@ -152,8 +152,8 @@ just package-native
 ```
 
 Building needs Python 3.11+, Rustup, a C/C++ toolchain and, on Linux,
-`pkg-config`, `libcap-dev` and `libssl-dev`. Rustup selects the fork's pinned
-toolchain; the build uses its pinned V8 downloader. First builds need network
+`pkg-config`, `libcap-dev`, `libssl-dev` and `zlib1g-dev`. Rustup selects the
+fork's pinned toolchain; the build uses its pinned V8 downloader. First builds need network
 access. Checks and tests default to `dev-small`. `just build-native` uses the
 `release` profile with LTO disabled by default to reduce peak build memory.
 Use `just build-native --profile release` to use the release profile's

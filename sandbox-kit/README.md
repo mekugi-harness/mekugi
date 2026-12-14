@@ -20,7 +20,7 @@ with passwordless `sudo`, Docker Engine) with toolchains matching
 - **Go 1.27.3** (CGO enabled), `golangci-lint` 2.14.0, `deadcode` 0.51.0
 - **Rust 1.99.1** via `rustup` (`clippy`, `rustfmt`, `rust-src` matching [`codex-rs/rust-toolchain.toml`](../codex-rs/rust-toolchain.toml)), `mold` linker, `sccache` 0.19.0 (`RUSTC_WRAPPER=sccache`), `cargo-nextest` 0.9.152
 - **Node.js 26.13.1** (LTS) and **Bun 1.4.4**
-- **Just 1.51.0**, **Python 3**, **`uv` 0.13.10** (for `just fmt` locked `ruff`), `ripgrep`, `clang`/`gcc`/`cmake`, `pkg-config`, `libcap-dev`, `libssl-dev`
+- **Just 1.51.0**, **Python 3**, **`uv` 0.13.10** (for `just fmt` locked `ruff`), `ripgrep`, `clang`/`gcc`/`cmake`, `pkg-config`, `libcap-dev`, `libssl-dev`, `zlib1g-dev`
 - **Capabilities**: default compute (`4` vCPU, `8g` RAM via `resources@1`), optional Docker-in-Docker (`dockerd@1`, `privileged@1`), optional persistent cache volumes (`volume@1` for Go modules, Cargo registry/git, Bun, `sccache`, and `uv`), and a scoped `network-policy@1` egress allowlist (Go, Cargo/rustup, GitHub/prebuilt V8, npm/Bun, PyPI, Ubuntu/Docker apt, Docker Hub, and GHCR)
 
 Browser-based WebUI tests (`MEKUGI_TEST_WEBUI_BROWSER=1`) require Chrome and
