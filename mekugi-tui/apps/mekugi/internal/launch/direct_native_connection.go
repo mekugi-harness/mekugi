@@ -84,6 +84,7 @@ type directItemRecord struct {
 	waitStarted          time.Time
 	waitCompleted        time.Time
 	completionActivityID string
+	hookRunID            string
 	asyncQuestion        *prompt.CallView
 }
 
@@ -227,6 +228,7 @@ type directNativeConnection struct {
 	closed              bool
 	revision            uint64
 	seq                 uint64
+	nextHookSeq         uint64
 	mainThread          string
 	hookReviews         []directHookReview
 	pendingForkPrompt   string

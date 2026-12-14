@@ -49,6 +49,7 @@ use codex_protocol::protocol::ExecCommandBeginEvent;
 use codex_protocol::protocol::ExecCommandEndEvent;
 use codex_protocol::protocol::GuardianAssessmentEvent;
 use codex_protocol::protocol::GuardianAssessmentStatus;
+use codex_protocol::protocol::HookCompletedEvent;
 use codex_protocol::protocol::ImageGenerationBeginEvent;
 use codex_protocol::protocol::ImageGenerationEndEvent;
 use codex_protocol::protocol::ItemApprovalEvent;
@@ -74,6 +75,7 @@ use codex_protocol::review_format::REVIEW_FALLBACK_MESSAGE;
 use codex_rollout::CompactedItem;
 use codex_rollout::RolloutItem;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -559,7 +561,8 @@ impl ThreadHistoryBuilder {
             EventMsg::ExitedReviewMode(payload) => self.handle_exited_review_mode(payload),
             EventMsg::ItemStarted(payload) => self.handle_item_started(payload, mode),
             EventMsg::ItemCompleted(payload) => self.handle_item_completed(payload, mode),
-            EventMsg::HookStarted(_) | EventMsg::HookCompleted(_) => {}
+            EventMsg::HookStarted(_) => {}
+            EventMsg::HookCompleted(payload) => self.handle_hook_completed(payload),
             EventMsg::Error(payload) => self.handle_error(payload),
             EventMsg::TokenCount(_) => {}
             EventMsg::ThreadRolledBack(payload) => self.handle_thread_rollback(payload),
@@ -661,6 +664,16 @@ impl ThreadHistoryBuilder {
         let Some(hook_prompt) = parse_hook_prompt_message(id.as_deref(), content) else {
             return;
         };
+
+        if let Some(turn) = self.current_turn.as_ref()
+            && !hook_prompt.fragments.is_empty()
+            && hook_prompt
+                .fragments
+                .iter()
+                .all(|fragment| turn.hook_run_ids.contains(&fragment.hook_run_id))
+        {
+            return;
+        }
 
         self.push_item_in_current_turn(ThreadItemPayload::HookPrompt {
             id: hook_prompt.id,
@@ -1486,6 +1499,36 @@ impl ThreadHistoryBuilder {
         self.upsert_item(/*turn_id*/ None, item, times);
     }
 
+    fn handle_hook_completed(&mut self, payload: &HookCompletedEvent) {
+        let target_turn_id = payload.turn_id.as_deref();
+        let Some(turn) = (match target_turn_id {
+            Some(turn_id) => self.turn_mut(turn_id),
+            None => self.current_turn.as_mut(),
+        }) else {
+            return;
+        };
+        turn.hook_run_count += 1;
+        let id = format!("hook:{}:{}", payload.run.id, turn.hook_run_count);
+        turn.hook_run_ids.insert(payload.run.id.clone());
+        let times = ItemTimes {
+            started_at_ms: (payload.run.started_at > 0)
+                .then(|| payload.run.started_at.saturating_mul(1000)),
+            completed_at_ms: payload
+                .run
+                .completed_at
+                .filter(|seconds| *seconds > 0)
+                .map(|seconds| seconds.saturating_mul(1000)),
+        };
+        self.upsert_item(
+            target_turn_id,
+            ThreadItemPayload::HookRun {
+                id,
+                run: payload.run.clone().into(),
+            },
+            times,
+        );
+    }
+
     fn handle_context_compacted(&mut self, _payload: &ContextCompactedEvent) {
         let id = self.next_item_id();
         self.push_item_in_current_turn(ThreadItemPayload::ContextCompaction {
@@ -1736,6 +1779,8 @@ impl ThreadHistoryBuilder {
             root_turn_id: None,
             items: Vec::new(),
             item_index: TurnItemIndex::default(),
+            hook_run_ids: HashSet::new(),
+            hook_run_count: 0,
             evictable_agent_item: None,
             item_times: HashMap::new(),
             item_approvals: HashMap::new(),
@@ -2070,6 +2115,8 @@ struct PendingTurn {
     root_turn_id: Option<String>,
     items: Vec<ThreadItemPayload>,
     item_index: TurnItemIndex,
+    hook_run_ids: HashSet<String>,
+    hook_run_count: usize,
     evictable_agent_item: Option<usize>,
     item_times: HashMap<String, ItemTimes>,
     item_approvals: HashMap<String, ItemApproval>,
@@ -5656,6 +5703,123 @@ mod tests {
                 duration_ms: Some(10_000),
             }]
         );
+    }
+
+    #[test]
+    fn hook_completed_replaces_hook_prompt_and_preserves_repeated_runs() {
+        use codex_protocol::protocol::HookEventName;
+        use codex_protocol::protocol::HookExecutionMode;
+        use codex_protocol::protocol::HookHandlerType;
+        use codex_protocol::protocol::HookOutputEntry;
+        use codex_protocol::protocol::HookOutputEntryKind;
+        use codex_protocol::protocol::HookRunStatus;
+        use codex_protocol::protocol::HookRunSummary;
+        use codex_protocol::protocol::HookScope;
+        use codex_protocol::protocol::HookSource;
+        use codex_utils_absolute_path::test_support::test_path_buf;
+
+        let make_completed =
+            |started_at: i64, completed_at: i64, reason: &str| HookCompletedEvent {
+                turn_id: Some("turn-a".into()),
+                run: HookRunSummary {
+                    builtin: false,
+                    id: "stop:0:/tmp/hooks.json".into(),
+                    event_name: HookEventName::Stop,
+                    handler_type: HookHandlerType::Command,
+                    execution_mode: HookExecutionMode::Sync,
+                    scope: HookScope::Turn,
+                    source_path: test_path_buf("/tmp/hooks.json").abs().into(),
+                    source: HookSource::User,
+                    display_order: 0,
+                    status: HookRunStatus::Blocked,
+                    status_message: None,
+                    command: Some("/home/yusing/.codex/hooks/bin/ledger_stop_gate".into()),
+                    started_at,
+                    completed_at: Some(completed_at),
+                    duration_ms: Some(12),
+                    entries: vec![HookOutputEntry {
+                        kind: HookOutputEntryKind::Feedback,
+                        text: reason.into(),
+                    }],
+                },
+            };
+
+        let mut prompt_one =
+            build_hook_prompt_message(&[CoreHookPromptFragment::from_single_hook(
+                "Task file unfinished",
+                "stop:0:/tmp/hooks.json",
+            )])
+            .expect("hook prompt");
+        prompt_one.set_id(Some(codex_protocol::ResponseItemId::from_server(
+            "msg_hook_1".to_owned(),
+        )));
+        let mut prompt_two =
+            build_hook_prompt_message(&[CoreHookPromptFragment::from_single_hook(
+                "Still unfinished",
+                "stop:0:/tmp/hooks.json",
+            )])
+            .expect("hook prompt");
+        prompt_two.set_id(Some(codex_protocol::ResponseItemId::from_server(
+            "msg_hook_2".to_owned(),
+        )));
+
+        let items = vec![
+            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                turn_attribution: None,
+                turn_id: "turn-a".into(),
+                root_turn_id: None,
+                trace_id: None,
+                started_at: None,
+                model_context_window: None,
+            })),
+            RolloutItem::EventMsg(EventMsg::HookCompleted(make_completed(
+                100,
+                101,
+                "Task file unfinished",
+            ))),
+            RolloutItem::ResponseItem(prompt_one.into()),
+            RolloutItem::EventMsg(EventMsg::HookCompleted(make_completed(
+                102,
+                103,
+                "Still unfinished",
+            ))),
+            RolloutItem::ResponseItem(prompt_two.into()),
+            RolloutItem::EventMsg(EventMsg::TurnComplete(TurnCompleteEvent {
+                root_turn_id: None,
+                turn_id: "turn-a".into(),
+                started_at: None,
+                last_agent_message: None,
+                error: None,
+                completed_at: None,
+                duration_ms: None,
+                time_to_first_token_ms: None,
+            })),
+        ];
+
+        let turns = build_turns_from_rollout_items(&items);
+
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].items.len(), 2);
+        assert_eq!(turns[0].items[0].id(), "hook:stop:0:/tmp/hooks.json:1");
+        assert_eq!(turns[0].items[1].id(), "hook:stop:0:/tmp/hooks.json:2");
+        assert_eq!(turns[0].items[0].started_at_ms, Some(100_000));
+        assert_eq!(turns[0].items[0].completed_at_ms, Some(101_000));
+        match &turns[0].items[0].payload {
+            ThreadItemPayload::HookRun { run, .. } => {
+                assert_eq!(
+                    run.command.as_deref(),
+                    Some("/home/yusing/.codex/hooks/bin/ledger_stop_gate")
+                );
+                assert_eq!(run.entries[0].text, "Task file unfinished");
+            }
+            other => panic!("expected HookRun, got {other:?}"),
+        }
+        match &turns[0].items[1].payload {
+            ThreadItemPayload::HookRun { run, .. } => {
+                assert_eq!(run.entries[0].text, "Still unfinished");
+            }
+            other => panic!("expected HookRun, got {other:?}"),
+        }
     }
 
     #[test]

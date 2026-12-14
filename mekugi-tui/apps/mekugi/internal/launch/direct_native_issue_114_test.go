@@ -203,13 +203,18 @@ func TestDirectNativeIssue114WebSearchHooksAndImageGeneration(t *testing.T) {
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
 		"id":"ws-empty","type":"webSearch","query":""
 	}}`)
+	f.notify("hook/completed", `{"threadId":"thr-main","turnId":"turn-1","run":{
+		"id":"hk-ok","eventName":"PreToolUse","handlerType":"command","executionMode":"sync",
+		"sourcePath":"/tmp/ws/hooks/ok.sh","command":"/tmp/ws/hooks/ok.sh","status":"completed",
+		"startedAt":1700000000,"durationMs":10,"entries":[]
+	}}`)
 	f.notify("hook/started", `{"threadId":"thr-main","turnId":"turn-1","run":{
 		"id":"hk-1","eventName":"PreToolUse","handlerType":"command","executionMode":"sync",
-		"sourcePath":"/tmp/ws/hooks/check.sh","status":"running","startedAt":1700000000,"entries":[]
+		"sourcePath":"/tmp/ws/hooks/check.sh","command":"/tmp/ws/hooks/check.sh","status":"running","startedAt":1700000000,"entries":[]
 	}}`)
 	f.notify("hook/completed", `{"threadId":"thr-main","turnId":"turn-1","run":{
 		"id":"hk-1","eventName":"PreToolUse","handlerType":"command","executionMode":"sync",
-		"sourcePath":"/tmp/ws/hooks/check.sh","status":"failed","statusMessage":"policy denied",
+		"sourcePath":"/tmp/ws/hooks/check.sh","command":"/tmp/ws/hooks/check.sh","status":"failed","statusMessage":"policy denied",
 		"startedAt":1700000000,"durationMs":45,"entries":[{"kind":"error","text":"blocked by guard"}]
 	}}`)
 	f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
@@ -222,7 +227,7 @@ func TestDirectNativeIssue114WebSearchHooksAndImageGeneration(t *testing.T) {
 	}}`)
 
 	ev := f.await(func(ev sessionapi.NativeEvent) bool {
-		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 5
+		return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 6
 	})
 
 	ws := ev.Frame.Main.Entries[0].Values[0]
@@ -233,29 +238,37 @@ func TestDirectNativeIssue114WebSearchHooksAndImageGeneration(t *testing.T) {
 	if wsEmpty.Verb != "Web Search" {
 		t.Fatalf("empty webSearch must still render Web Search verb, got %+v", wsEmpty)
 	}
-	hookEntry := ev.Frame.Main.Entries[2]
-	if hookEntry.Kind != "hook" || hookEntry.Values[0].Hook == nil || !hookEntry.Values[0].Failed {
-		t.Fatalf("unexpected hook projection: %+v", hookEntry)
+	okHookEntry := ev.Frame.Main.Entries[2]
+	if okHookEntry.Kind != "hook" || okHookEntry.Values[0].Hook == nil || okHookEntry.Values[0].Failed {
+		t.Fatalf("unexpected completed hook projection: %+v", okHookEntry)
 	}
-	imgVal := ev.Frame.Main.Entries[3].Values[0]
+	hookEntry := ev.Frame.Main.Entries[3]
+	if hookEntry.Kind != "hook" || hookEntry.Values[0].Hook == nil || !hookEntry.Values[0].Failed {
+		t.Fatalf("unexpected failed hook projection: %+v", hookEntry)
+	}
+	imgVal := ev.Frame.Main.Entries[4].Values[0]
 	if imgVal.Verb != "Generate" || imgVal.Path != "out.png" {
 		t.Fatalf("unexpected imageGeneration projection: %+v", imgVal)
 	}
-	mcpVal := ev.Frame.Main.Entries[4].Values[0]
+	mcpVal := ev.Frame.Main.Entries[5].Values[0]
 	if mcpVal.Verb != "MCP" || !strings.Contains(mcpVal.Label, "github/list_prs") || mcpVal.Output != 1 {
 		t.Fatalf("unexpected mcpToolCall projection: %+v", mcpVal)
 	}
 
-	// First render establishes attachment (Expansion == 0); then Expansion == 2 discloses
-	// hooks, MCP arguments/output, and webSearch rows cleanly.
+	// Expansion == 0 hides routine completed hooks while keeping failed hooks and their output visible.
 	compactPlain := ansi.Strip(strings.Join(f.rows(ev, 110, 36), "\n"))
-	if strings.Contains(compactPlain, "PreToolUse") {
-		t.Fatalf("expected hook row hidden in Expansion == 0:\n%s", compactPlain)
+	if strings.Contains(compactPlain, "hooks/ok.sh") {
+		t.Fatalf("expected completed hook row hidden in Expansion == 0:\n%s", compactPlain)
+	}
+	for _, want := range []string{"Hook Failed", "hooks/check.sh", "blocked by guard"} {
+		if !strings.Contains(compactPlain, want) {
+			t.Fatalf("expected failed hook %q in Expansion == 0:\n%s", want, compactPlain)
+		}
 	}
 	f.client.renderer.terminal.Transcript.ToggleExpansion()
 	f.client.renderer.terminal.Transcript.ToggleExpansion()
 	plain := ansi.Strip(strings.Join(f.rows(ev, 110, 36), "\n"))
-	for _, want := range []string{"Web Search", "mekugi native runtime", "2 results", "Hook Failed", "PreToolUse", "Generate", "out.png", "MCP", "github/list_prs", "PR #114 open"} {
+	for _, want := range []string{"Web Search", "mekugi native runtime", "2 results", "Hook Ran", "hooks/ok.sh", "Hook Failed", "PreToolUse", "Generate", "out.png", "MCP", "github/list_prs", "PR #114 open"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("expanded transcript missing %q:\n%s", want, plain)
 		}
@@ -622,4 +635,102 @@ func TestDirectNativeProjectionFsReadFileAsRead(t *testing.T) {
 	if val.DetailCode != "fs.readFile README.md /tmp/ws/src/lib.rs" {
 		t.Fatalf("unexpected DetailCode %q", val.DetailCode)
 	}
+}
+
+func TestDirectNativeProjectionStopHookRunAndLegacyHookPrompt(t *testing.T) {
+	t.Run("live blocking stop hook shows command and output and preserves repeated runs", func(t *testing.T) {
+		f := newNativeParitySnapshot(t)
+		f.notify("hook/started", `{"threadId":"thr-main","turnId":"turn-1","run":{
+			"id":"stop:0:/home/yusing/.codex/hooks.json","eventName":"Stop","handlerType":"command","executionMode":"sync",
+			"sourcePath":"/home/yusing/.codex/hooks.json","command":"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+			"status":"running","startedAt":1700000000,"entries":[]
+		}}`)
+		f.notify("hook/completed", `{"threadId":"thr-main","turnId":"turn-1","run":{
+			"id":"stop:0:/home/yusing/.codex/hooks.json","eventName":"Stop","handlerType":"command","executionMode":"sync",
+			"sourcePath":"/home/yusing/.codex/hooks.json","command":"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+			"status":"blocked","startedAt":1700000000,"durationMs":18,
+			"entries":[{"kind":"feedback","text":"Task file has unfinished lines: step-1"}]
+		}}`)
+		f.notify("hook/started", `{"threadId":"thr-main","turnId":"turn-1","run":{
+			"id":"stop:0:/home/yusing/.codex/hooks.json","eventName":"Stop","handlerType":"command","executionMode":"sync",
+			"sourcePath":"/home/yusing/.codex/hooks.json","command":"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+			"status":"running","startedAt":1700000005,"entries":[]
+		}}`)
+		f.notify("hook/completed", `{"threadId":"thr-main","turnId":"turn-1","run":{
+			"id":"stop:0:/home/yusing/.codex/hooks.json","eventName":"Stop","handlerType":"command","executionMode":"sync",
+			"sourcePath":"/home/yusing/.codex/hooks.json","command":"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+			"status":"blocked","startedAt":1700000005,"durationMs":15,
+			"entries":[{"kind":"feedback","text":"Task file still has unfinished lines: step-2"}]
+		}}`)
+
+		ev := f.await(func(ev sessionapi.NativeEvent) bool {
+			return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2 &&
+				!ev.Frame.Main.Entries[0].Running && !ev.Frame.Main.Entries[1].Running
+		})
+		plain := ansi.Strip(strings.Join(f.rows(ev, 140, 36), "\n"))
+		for _, want := range []string{
+			"Hook Blocked",
+			"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+			"Task file has unfinished lines: step-1",
+			"Task file still has unfinished lines: step-2",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("missing %q in Expansion == 0 output:\n%s", want, plain)
+			}
+		}
+	})
+
+	t.Run("hydrated hookRun item matches live and legacy hookPrompt renders as Hook Blocked", func(t *testing.T) {
+		f := newNativeParitySnapshot(t)
+		f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+			"id":"hook:stop:0:/home/yusing/.codex/hooks.json:1",
+			"type":"hookRun",
+			"run":{
+				"id":"stop:0:/home/yusing/.codex/hooks.json",
+				"eventName":"Stop",
+				"handlerType":"command",
+				"executionMode":"sync",
+				"scope":"turn",
+				"sourcePath":"/home/yusing/.codex/hooks.json",
+				"source":"user",
+				"displayOrder":0,
+				"status":"blocked",
+				"statusMessage":null,
+				"command":"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+				"startedAt":1700000000,
+				"completedAt":1700000001,
+				"durationMs":18,
+				"entries":[{"kind":"feedback","text":"Hydrated gate output"}]
+			}
+		}}`)
+		f.notify("item/completed", `{"threadId":"thr-main","turnId":"turn-1","item":{
+			"id":"legacy-hook-prompt",
+			"type":"hookPrompt",
+			"fragments":[{"text":"Legacy stop gate output","hookRunId":"stop:0:/home/yusing/.codex/hooks.json"}]
+		}}`)
+
+		ev := f.await(func(ev sessionapi.NativeEvent) bool {
+			return ev.Frame.Main != nil && len(ev.Frame.Main.Entries) == 2
+		})
+		for i, entry := range ev.Frame.Main.Entries {
+			if entry.Kind != "hook" || entry.Values[0].Hook == nil || entry.Values[0].Hook.Status != "blocked" {
+				t.Fatalf("entry %d expected blocked hook, got %+v", i, entry)
+			}
+		}
+		plain := ansi.Strip(strings.Join(f.rows(ev, 140, 36), "\n"))
+		if strings.Contains(plain, "hookPrompt") {
+			t.Fatalf("unexpected raw hookPrompt label in output:\n%s", plain)
+		}
+		for _, want := range []string{
+			"Hook Blocked",
+			"/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+			"Hydrated gate output",
+			"/home/yusing/.codex/hooks.json",
+			"Legacy stop gate output",
+		} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("missing %q in hydrated/legacy hook output:\n%s", want, plain)
+			}
+		}
+	})
 }

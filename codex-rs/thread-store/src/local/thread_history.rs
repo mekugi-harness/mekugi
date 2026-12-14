@@ -632,6 +632,7 @@ WHERE thread_id = ?
                 ..
             }
             | ThreadItemPayload::HookPrompt { .. }
+            | ThreadItemPayload::HookRun { .. }
             | ThreadItemPayload::FunctionCallOutput { .. }
             | ThreadItemPayload::Reasoning { .. }
             | ThreadItemPayload::CommandExecution { .. }

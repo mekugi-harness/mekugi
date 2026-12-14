@@ -284,7 +284,7 @@ func (v *View) Visible(entry activitypresentation.Entry) bool {
 		return false
 	}
 
-	if v.Expansion == 0 && entry.Kind == "hook" { // Expanded presentations disclose hook runs.
+	if v.Expansion == 0 && entry.Kind == "hook" && !slices.ContainsFunc(entry.Values, activitypresentation.Value.FailedOutcome) { // Expanded presentations disclose routine hook runs.
 		return false
 	}
 	if entry.Kind == "reasoning" {

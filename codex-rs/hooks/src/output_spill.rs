@@ -91,6 +91,7 @@ impl HookOutputSpiller {
         spilled_hook_output_preview(&text, &path, token_limit)
     }
 
+    #[cfg(test)]
     pub(crate) async fn maybe_spill_additional_contexts(
         &self,
         contexts: Vec<AdditionalContext>,

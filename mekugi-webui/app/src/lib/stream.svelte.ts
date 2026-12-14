@@ -715,12 +715,41 @@ export function itemToEntry(
           item.review ||
           (item.type === "enteredReviewMode" ? "Entered review mode" : "Exited review mode"),
       };
-    case "hookPrompt":
+    case "hookRun":
       return {
-        ...base,
-        kind: "system",
-        text: item.fragments.map((f) => f.text).join("\n"),
+        ...hookRunToEntry(item.run, seq, turnId, agent),
+        itemId: item.id,
       };
+    case "hookPrompt": {
+      const firstId = item.fragments[0]?.hookRunId ?? "";
+      const [eventKebab = "", ...rest] = firstId.split(":");
+      const eventName = eventKebab === "subagent-stop" ? "subagentStop" : "stop";
+      const sourcePath = rest.length >= 2 ? rest.slice(1).join(":") : "";
+      const run: HookRunSummary = {
+        id: firstId || item.id,
+        eventName,
+        handlerType: "command",
+        executionMode: "sync",
+        scope: "turn",
+        sourcePath,
+        source: "user",
+        displayOrder: 0n,
+        status: "blocked",
+        statusMessage: null,
+        command: null,
+        startedAt: 0n,
+        completedAt: null,
+        durationMs: null,
+        entries: item.fragments
+          .map((f) => f.text.trim())
+          .filter(Boolean)
+          .map((text) => ({ kind: "feedback" as const, text })),
+      };
+      return {
+        ...hookRunToEntry(run, seq, turnId, agent),
+        itemId: item.id,
+      };
+    }
     default:
       return {
         ...base,
@@ -747,9 +776,11 @@ export function hookRunToEntry(
   const running = run.status === "running";
   const failed = isHookFailed(run);
   const sourceName = run.sourcePath ? run.sourcePath.split("/").at(-1) : undefined;
+  const command = run.command?.trim() || undefined;
+  const target = command ?? sourceName;
   const labelParts = [
     run.eventName,
-    sourceName ? `\`${sourceName}\`` : undefined,
+    target ? `\`${target}\`` : undefined,
     run.statusMessage || undefined,
   ].filter(Boolean);
   const tail = run.entries
@@ -783,7 +814,7 @@ export function hookRunToEntry(
         tail: tail.length ? tail : undefined,
         hook: {
           event: run.eventName,
-          name: sourceName,
+          name: target,
           message: run.statusMessage ?? undefined,
           status: run.status,
           hasError: failed,
@@ -819,6 +850,10 @@ function legacyQuestionId(
   return id;
 }
 
+function hookDedupKey(run: HookRunSummary): string {
+  return `${run.id}:${run.startedAt}:${run.completedAt ?? ""}`;
+}
+
 export function buildFeed(
   turns: Turn[],
   attachment?: string,
@@ -841,15 +876,35 @@ export function buildFeed(
   const calls = new Map<string, QuestionCall>();
   let seq = 0;
   const delivered = new Set<string>();
+  const turnHookCounts = new Map<string, Map<string, number>>();
   for (const turn of turns) {
     for (const item of turn.items) {
       if (item.type === "agentMail" && item.completionActivityId)
         delivered.add(item.completionActivityId);
+      if (item.type === "hookRun") {
+        let counts = turnHookCounts.get(turn.id);
+        if (!counts) {
+          counts = new Map();
+          turnHookCounts.set(turn.id, counts);
+        }
+        const key = hookDedupKey(item.run);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
     }
   }
   const emittedHooks = new Set<string>();
   const emitHook = (record: HookRecord) => {
     if (emittedHooks.has(record.key)) return;
+    if (record.turnId && record.run.status !== "running") {
+      const counts = turnHookCounts.get(record.turnId);
+      const key = hookDedupKey(record.run);
+      const remaining = counts?.get(key) ?? 0;
+      if (remaining > 0) {
+        counts!.set(key, remaining - 1);
+        emittedHooks.add(record.key);
+        return;
+      }
+    }
     emittedHooks.add(record.key);
     seq++;
     entries[seq] = {

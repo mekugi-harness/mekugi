@@ -9,6 +9,7 @@ type HookRun struct {
 	SourcePath    string `json:"sourcePath"`
 	Status        string `json:"status"`
 	StatusMessage string `json:"statusMessage"`
+	Command       string `json:"command"`
 	StartedAt     int64  `json:"startedAt"` // Host epoch seconds, not milliseconds.
 	CompletedAt   *int64 `json:"completedAt"`
 	DurationMS    *int64 `json:"durationMs"`

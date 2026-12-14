@@ -104,7 +104,7 @@ pub(crate) async fn run(
         }
     };
 
-    let results = dispatcher::execute_handlers(
+    let mut results = dispatcher::execute_handlers(
         engine,
         matched,
         &input,
@@ -114,16 +114,12 @@ pub(crate) async fn run(
     )
     .await;
 
-    let additional_contexts = common::flatten_additional_contexts(
-        results
-            .iter()
-            .map(|result| result.data.additional_contexts_for_model.as_slice()),
-    );
-    let additional_contexts = engine
-        .command_runtime
-        .output_spiller()
-        .maybe_spill_additional_contexts(additional_contexts)
-        .await;
+    let additional_contexts = common::spill_additional_contexts(
+        engine.command_runtime.output_spiller(),
+        &mut results,
+        |data| std::mem::take(&mut data.additional_contexts_for_model),
+    )
+    .await;
     let should_block = results.iter().any(|result| result.data.should_block);
     let feedback_message = common::join_text_chunks(
         results

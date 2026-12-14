@@ -204,6 +204,7 @@ fn without_thread_item_media(mut item: ThreadItemPayload) -> ThreadItemPayload {
             };
         }
         ThreadItemPayload::HookPrompt { .. }
+        | ThreadItemPayload::HookRun { .. }
         | ThreadItemPayload::AgentMessage { .. }
         | ThreadItemPayload::Reasoning { .. }
         | ThreadItemPayload::FunctionCallOutput {

@@ -209,7 +209,7 @@ pub(crate) async fn run(
         }
     };
 
-    let results = if let Some(progress) = progress {
+    let mut results = if let Some(progress) = progress {
         // Keep the dispatcher responsible for running and scheduling handlers.
         // join_all polls concurrently but returns configuration order. Save each
         // receipt before yielding so cancellation only retries unfinished work.
@@ -258,16 +258,12 @@ pub(crate) async fn run(
     let stop_reason = results
         .iter()
         .find_map(|result| result.data.stop_reason.clone());
-    let additional_contexts = common::flatten_additional_contexts(
-        results
-            .iter()
-            .map(|result| result.data.additional_contexts_for_model.as_slice()),
-    );
-    let additional_contexts = engine
-        .command_runtime
-        .output_spiller()
-        .maybe_spill_additional_contexts(additional_contexts)
-        .await;
+    let additional_contexts = common::spill_additional_contexts(
+        engine.command_runtime.output_spiller(),
+        &mut results,
+        |data| std::mem::take(&mut data.additional_contexts_for_model),
+    )
+    .await;
 
     SessionStartOutcome {
         hook_events: results.into_iter().map(|result| result.completed).collect(),

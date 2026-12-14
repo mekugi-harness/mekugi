@@ -474,6 +474,11 @@ git diff rust-v0.173.0 HEAD
   executable, and working directory for the same thread and attachment.
   Remote policy amendments, session grants for network access or additional
   permissions, and private secret responses remain unavailable.
+- `HookRunSummary` includes an optional `command` string for command hooks and
+  syncs `entries` with post-spill model-visible output. Rollouts persist
+  `EventMsg::HookCompleted`, which materializes as `ThreadItemPayload::HookRun`,
+  while blocking `Stop` hooks record their continuation message into model
+  history without emitting a duplicate live `TurnItem::HookPrompt`.
 
 ## Upstream imports
 

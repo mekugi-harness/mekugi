@@ -12,6 +12,7 @@ use crate::engine::ConfiguredHandler;
 use crate::engine::HandlerSourcePath;
 use crate::engine::dispatcher;
 use crate::output_spill::AdditionalContext;
+use crate::output_spill::HookOutputSpiller;
 use codex_protocol::models::ContentItemMetadata;
 
 /// Identifies a thread-spawned subagent when a normal hook runs inside it.
@@ -65,10 +66,31 @@ pub(crate) fn append_additional_context(
     });
 }
 
-pub(crate) fn flatten_additional_contexts<'a>(
-    additional_contexts: impl IntoIterator<Item = &'a [AdditionalContext]>,
-) -> Vec<AdditionalContext> {
-    additional_contexts.into_iter().flatten().cloned().collect()
+pub(crate) async fn spill_additional_contexts<T>(
+    spiller: &HookOutputSpiller,
+    results: &mut [dispatcher::ParsedHandler<T>],
+    mut take_contexts: impl FnMut(&mut T) -> Vec<AdditionalContext>,
+) -> Vec<crate::HookContext> {
+    let mut spilled = Vec::new();
+    for result in results {
+        let contexts = take_contexts(&mut result.data);
+        let mut entry_contexts = result
+            .completed
+            .run
+            .entries
+            .iter_mut()
+            .filter(|entry| entry.kind == HookOutputEntryKind::Context);
+        for AdditionalContext { mut context, limit } in contexts {
+            context.text = spiller
+                .maybe_spill_text_with_limit(context.text, limit)
+                .await;
+            if let Some(entry) = entry_contexts.next() {
+                entry.text = context.text.clone();
+            }
+            spilled.push(context);
+        }
+    }
+    spilled
 }
 
 /// Preserve failure diagnostics while applying the handler's opt-in blocking policy.

@@ -79,7 +79,7 @@ impl FamilyActivity {
 fn action(item: &ThreadItemPayload, thread: &Weak<CodexThread>) -> Option<String> {
     use ThreadItemPayload as Item;
     let label = match item {
-        Item::UserMessage { .. } | Item::HookPrompt { .. } => return None,
+        Item::UserMessage { .. } | Item::HookPrompt { .. } | Item::HookRun { .. } => return None,
         Item::FunctionCallOutput {
             source_receipts, ..
         } => {

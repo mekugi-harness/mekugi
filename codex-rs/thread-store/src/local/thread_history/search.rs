@@ -340,6 +340,7 @@ fn searchable_text(item: &ThreadItemPayload) -> Option<Cow<'_, str>> {
             (!text.is_empty()).then_some(Cow::Owned(text))
         }
         ThreadItemPayload::HookPrompt { .. }
+        | ThreadItemPayload::HookRun { .. }
         | ThreadItemPayload::FunctionCallOutput { .. }
         | ThreadItemPayload::Reasoning { .. }
         | ThreadItemPayload::CommandExecution { .. }

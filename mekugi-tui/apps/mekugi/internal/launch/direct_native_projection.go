@@ -1303,6 +1303,8 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		kind = "compaction"
 	case "agentSideQuestion":
 		kind = "progress"
+	case "hookRun", "hookPrompt":
+		kind = "hook"
 	case "commandExecution":
 		if isDirectOmittedCommand(fields) {
 			return itemType
@@ -1919,6 +1921,22 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 		c.projectCompactionLocked(rec, fields)
 	case "contextResetOutcome":
 		c.projectResetOutcomeLocked(rec, decodeJSONString(fields["status"]), decodeJSONString(fields["diagnostic"]))
+	case "hookRun":
+		var run directHookRun
+		if json.Unmarshal(fields["run"], &run) == nil {
+			rec.hookRunID = run.ID
+			c.projectHookRunRecordLocked(rec, run, complete)
+		}
+	case "hookPrompt":
+		var fragments []struct {
+			Text      string `json:"text"`
+			HookRunID string `json:"hookRunId"`
+		}
+		if json.Unmarshal(fields["fragments"], &fragments) == nil {
+			run := hookPromptFallbackRun(fragments)
+			rec.hookRunID = run.ID
+			c.projectHookRunRecordLocked(rec, run, true)
+		}
 	default:
 		// Render server-owned inline cards and future ThreadItem models directly
 		// from their server-published fields without adding Go backend state.
@@ -2587,6 +2605,7 @@ type directHookRun struct {
 	SourcePath    string `json:"sourcePath"`
 	Status        string `json:"status"`
 	StatusMessage string `json:"statusMessage"`
+	Command       string `json:"command"`
 	StartedAt     int64  `json:"startedAt"`
 	CompletedAt   *int64 `json:"completedAt"`
 	DurationMs    *int64 `json:"durationMs"`
@@ -2596,9 +2615,70 @@ type directHookRun struct {
 	} `json:"entries"`
 }
 
+func hookPromptFallbackRun(fragments []struct {
+	Text      string `json:"text"`
+	HookRunID string `json:"hookRunId"`
+}) directHookRun {
+	run := directHookRun{
+		EventName:     "Stop",
+		HandlerType:   "command",
+		ExecutionMode: "sync",
+		Status:        "blocked",
+	}
+	if len(fragments) > 0 {
+		run.ID = fragments[0].HookRunID
+		if eventKebab, rest, ok := strings.Cut(fragments[0].HookRunID, ":"); ok {
+			switch eventKebab {
+			case "stop":
+				run.EventName = "Stop"
+			case "subagent-stop":
+				run.EventName = "SubagentStop"
+			}
+			if _, sourcePath, ok := strings.Cut(rest, ":"); ok {
+				run.SourcePath = sourcePath
+			}
+		}
+	}
+	for _, fragment := range fragments {
+		text := strings.TrimSpace(fragment.Text)
+		if text == "" {
+			continue
+		}
+		run.Entries = append(run.Entries, struct {
+			Kind string `json:"kind"`
+			Text string `json:"text"`
+		}{Kind: "feedback", Text: text})
+	}
+	return run
+}
+
 func (c *directNativeConnection) upsertHookRunLocked(threadID, turnID string, run directHookRun, completed bool) {
-	itemID := "hook:" + run.ID
-	rec := c.ensureItemLocked(threadID, turnID, itemID, "hook", "hook")
+	var rec *directItemRecord
+	if completed {
+		records := c.items[threadID]
+		for i := len(records) - 1; i >= 0; i-- {
+			candidate := records[i]
+			if candidate.itemType == "hook" && candidate.hookRunID == run.ID && candidate.entry.Running &&
+				(turnID == "" || candidate.turnID == "" || candidate.turnID == turnID) {
+				rec = candidate
+				break
+			}
+		}
+	}
+	if rec == nil {
+		itemID := "hook:" + run.ID
+		if c.itemsByID[directItemKey{threadID, itemID}] != nil {
+			c.nextHookSeq++
+			itemID = fmt.Sprintf("hook:%s#%d", run.ID, c.nextHookSeq)
+		}
+		rec = c.ensureItemLocked(threadID, turnID, itemID, "hook", "hook")
+		rec.hookRunID = run.ID
+	}
+	c.projectHookRunRecordLocked(rec, run, completed)
+	rec.entry.Revision++
+}
+
+func (c *directNativeConnection) projectHookRunRecordLocked(rec *directItemRecord, run directHookRun, completed bool) {
 	status := cmp.Or(run.Status, "running")
 	if !completed && status == "" {
 		status = "running"
@@ -2629,8 +2709,15 @@ func (c *directNativeConnection) upsertHookRunLocked(threadID, turnID string, ru
 	if run.EventName != "" {
 		labelParts = append(labelParts, run.EventName)
 	}
-	if run.SourcePath != "" {
-		labelParts = append(labelParts, activity.SourceCode(pathdisplay.ForWorkspace(c.workspace, run.SourcePath)))
+	target := strings.TrimSpace(run.Command)
+	if target == "" {
+		target = run.SourcePath
+	}
+	if target != "" {
+		if strings.ContainsAny(target, "\r\n") {
+			target = strings.Join(strings.Fields(target), " ")
+		}
+		labelParts = append(labelParts, activity.SourceCode(pathdisplay.ForWorkspace(c.workspace, target)))
 	}
 	if run.ExecutionMode != "" {
 		labelParts = append(labelParts, run.ExecutionMode)
@@ -2657,7 +2744,7 @@ func (c *directNativeConnection) upsertHookRunLocked(threadID, turnID string, ru
 		},
 		Running:     running,
 		Exited:      completed || !running,
-		Failed:      status == "failed" || status == "blocked",
+		Failed:      status == "failed" || status == "blocked" || hasError,
 		Started:     started,
 		Duration:    duration,
 		Tail:        tail,
@@ -2670,6 +2757,7 @@ func (c *directNativeConnection) upsertHookRunLocked(threadID, turnID string, ru
 		}
 		rec.entry.Outputs[1]++
 	}
+	rec.entry.Kind = "hook"
 	rec.entry.Values = []activity.Value{val}
 	activity.Identify(rec.entry.Values, rec.entry.Seq)
 	rec.entry.Outcome = status
@@ -2680,7 +2768,6 @@ func (c *directNativeConnection) upsertHookRunLocked(threadID, turnID string, ru
 	if completed && rec.entry.Completed.IsZero() {
 		rec.entry.Completed = time.Now()
 	}
-	rec.entry.Revision++
 }
 
 func (change nativeFileChange) reviewFile() diffmodel.ReviewFile {

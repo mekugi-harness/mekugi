@@ -1,5 +1,6 @@
 use super::AdditionalPermissionProfile;
 use super::ExecPolicyAmendment;
+use super::HookRunSummary;
 use super::McpToolCallError;
 use super::McpToolCallResult;
 use super::NetworkApprovalContext;
@@ -424,6 +425,12 @@ pub enum ThreadItemPayload {
     },
     #[serde(rename_all = "camelCase")]
     #[ts(rename_all = "camelCase")]
+    HookRun {
+        id: String,
+        run: HookRunSummary,
+    },
+    #[serde(rename_all = "camelCase")]
+    #[ts(rename_all = "camelCase")]
     AgentMessage {
         #[serde(default)]
         moderation: Option<AgentMessageModeration>,
@@ -689,6 +696,7 @@ impl ThreadItemPayload {
         match self {
             Self::UserMessage { id, .. }
             | Self::HookPrompt { id, .. }
+            | Self::HookRun { id, .. }
             | Self::AgentMessage { id, .. }
             | Self::FunctionCallOutput { id, .. }
             | Self::Reasoning { id, .. }

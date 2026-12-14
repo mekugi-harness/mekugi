@@ -112,6 +112,8 @@ pub struct HookRunSummary {
     pub display_order: i64,
     pub status: HookRunStatus,
     pub status_message: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
     pub started_at: i64,
     pub completed_at: Option<i64>,
     pub duration_ms: Option<i64>,
@@ -131,6 +133,7 @@ impl From<CoreHookRunSummary> for HookRunSummary {
             display_order: value.display_order,
             status: value.status.into(),
             status_message: value.status_message,
+            command: value.command,
             started_at: value.started_at,
             completed_at: value.completed_at,
             duration_ms: value.duration_ms,

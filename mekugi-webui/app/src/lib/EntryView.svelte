@@ -407,12 +407,13 @@
           {#if first?.duration}<span class="font-mono tabular-nums">{duration(first.duration)}</span
             >{/if}
         </div>
-        <!-- A failed hook says why. -->
-        {#if hookFailed && first?.tail?.length}
+        <!-- A hook shows its model-visible output or failure reason. -->
+        {#if first?.tail?.length}
           <pre
-            class="mt-0.5 mb-1.5 ml-[21px] rounded-card bg-negative-tint px-2.5 py-1.5 text-small leading-[18px] whitespace-pre-wrap wrap-break-word text-negative-ink">{first.tail.join(
-              "\n",
-            )}</pre>
+            class={[
+              "mt-0.5 mb-1.5 ml-[21px] rounded-card px-2.5 py-1.5 text-small leading-[18px] whitespace-pre-wrap wrap-break-word",
+              hookFailed ? "bg-negative-tint text-negative-ink" : "bg-raised text-muted",
+            ]}>{first.tail.join("\n")}</pre>
         {/if}
       {:else if views}
         {@const paths = views.map(

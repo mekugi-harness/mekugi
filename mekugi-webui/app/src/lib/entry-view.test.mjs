@@ -818,6 +818,7 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
       displayOrder: 0n,
       status: "failed",
       statusMessage: "lint failed",
+      command: null,
       startedAt: 1700000000000n,
       completedAt: 1700000000500n,
       durationMs: 500n,
@@ -829,7 +830,160 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
   assert.equal(failedHook.kind, "hook");
   assert.equal(failedHook.outcome, "error");
   assert.equal(failedHook.values?.[0]?.hook?.hasError, true);
+  assert.equal(failedHook.values?.[0]?.hook?.name, "check.sh");
   assert.deepEqual(failedHook.values?.[0]?.tail, ["error on line 1"]);
+
+  const completedHook = hookRunToEntry(
+    {
+      id: "h-cmd",
+      eventName: "Stop",
+      handlerType: "command",
+      executionMode: "sync",
+      scope: "turn",
+      sourcePath: "/home/yusing/.codex/hooks.json",
+      source: "user",
+      displayOrder: 0n,
+      status: "completed",
+      statusMessage: null,
+      command: "/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+      startedAt: 1700000000n,
+      completedAt: 1700000001n,
+      durationMs: 25n,
+      entries: [{ kind: "context", text: "gate context" }],
+    },
+    7,
+    "t1",
+  );
+  assert.equal(
+    completedHook.values?.[0]?.hook?.name,
+    "/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+  );
+  assert.match(
+    completedHook.values?.[0]?.label ?? "",
+    /\/home\/yusing\/\.codex\/hooks\/bin\/ledger_stop_gate/,
+  );
+  const completedHookHtml = render(EntryView, {
+    props: { entry: completedHook, at: "", stamp: "", owner: "/root" },
+  }).body;
+  assert.match(completedHookHtml, /gate context/);
+  assert.match(completedHookHtml, /bg-raised/);
+
+  const hookRunItem = itemToEntry(
+    {
+      id: "hook:stop:0:/home/yusing/.codex/hooks.json:1",
+      type: "hookRun",
+      run: {
+        id: "stop:0:/home/yusing/.codex/hooks.json",
+        eventName: "Stop",
+        handlerType: "command",
+        executionMode: "sync",
+        scope: "turn",
+        sourcePath: "/home/yusing/.codex/hooks.json",
+        source: "user",
+        displayOrder: 0n,
+        status: "blocked",
+        statusMessage: null,
+        command: "/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+        startedAt: 1700000000n,
+        completedAt: 1700000001n,
+        durationMs: 25n,
+        entries: [{ kind: "feedback", text: "Task file unfinished" }],
+      },
+    },
+    8,
+    1,
+    "t1",
+  );
+  assert.equal(hookRunItem?.kind, "hook");
+  assert.equal(hookRunItem?.outcome, "error");
+  assert.deepEqual(hookRunItem?.values?.[0]?.tail, ["Task file unfinished"]);
+  const blockedHookHtml = render(EntryView, {
+    props: { entry: hookRunItem, at: "", stamp: "", owner: "/root" },
+  }).body;
+  assert.match(blockedHookHtml, /Task file unfinished/);
+  assert.match(blockedHookHtml, /bg-negative-tint/);
+
+  const legacyHookPrompt = itemToEntry(
+    {
+      id: "legacy-hook",
+      type: "hookPrompt",
+      fragments: [
+        { text: "Legacy gate feedback", hookRunId: "stop:0:/home/yusing/.codex/hooks.json" },
+      ],
+    },
+    9,
+    1,
+    "t1",
+  );
+  assert.equal(legacyHookPrompt?.kind, "hook");
+  assert.equal(legacyHookPrompt?.values?.[0]?.hook?.status, "blocked");
+  assert.deepEqual(legacyHookPrompt?.values?.[0]?.tail, ["Legacy gate feedback"]);
+
+  const dedupedFeed = buildFeed(
+    [
+      {
+        id: "t1",
+        rootTurnId: null,
+        items: [
+          {
+            id: "hook:stop:0:1",
+            type: "hookRun",
+            run: {
+              id: "stop:0",
+              eventName: "Stop",
+              handlerType: "command",
+              executionMode: "sync",
+              scope: "turn",
+              sourcePath: "/home/yusing/.codex/hooks.json",
+              source: "user",
+              displayOrder: 0n,
+              status: "blocked",
+              statusMessage: null,
+              command: "/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+              startedAt: 1700000000n,
+              completedAt: 1700000001n,
+              durationMs: 12n,
+              entries: [{ kind: "feedback", text: "blocked once" }],
+            },
+          },
+        ],
+        itemsView: "full",
+        status: "completed",
+        error: null,
+        startedAt: null,
+        completedAt: null,
+        durationMs: null,
+      },
+    ],
+    "thread-1",
+    new Set(),
+    [
+      {
+        key: "stop:0:1",
+        id: "stop:0",
+        turnId: "t1",
+        afterItemCount: 0,
+        run: {
+          id: "stop:0",
+          eventName: "Stop",
+          handlerType: "command",
+          executionMode: "sync",
+          scope: "turn",
+          sourcePath: "/home/yusing/.codex/hooks.json",
+          source: "user",
+          displayOrder: 0n,
+          status: "blocked",
+          statusMessage: null,
+          command: "/home/yusing/.codex/hooks/bin/ledger_stop_gate",
+          startedAt: 1700000000n,
+          completedAt: 1700000001n,
+          durationMs: 12n,
+          entries: [{ kind: "feedback", text: "blocked once" }],
+        },
+      },
+    ],
+  );
+  assert.equal(dedupedFeed.order.length, 1);
 
   const feed = buildFeed(
     [
@@ -864,6 +1018,7 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
           displayOrder: 0n,
           status: "failed",
           statusMessage: "first failed",
+          command: null,
           startedAt: 1700000000000n,
           completedAt: 1700000000100n,
           durationMs: 100n,
@@ -886,6 +1041,7 @@ test("native stream projections map reasoning, hooks, edits, imageView, and assi
           displayOrder: 0n,
           status: "completed",
           statusMessage: null,
+          command: null,
           startedAt: 1700000001000n,
           completedAt: 1700000001100n,
           durationMs: 100n,

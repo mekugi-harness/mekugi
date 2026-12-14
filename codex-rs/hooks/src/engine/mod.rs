@@ -41,6 +41,7 @@ use codex_plugin::PluginId;
 use codex_protocol::protocol::HookEventName;
 use codex_protocol::protocol::HookExecutionMode;
 use codex_protocol::protocol::HookHandlerType;
+use codex_protocol::protocol::HookOutputEntryKind;
 use codex_protocol::protocol::HookRunSummary;
 use codex_protocol::protocol::HookSource;
 use codex_protocol::protocol::HookTrustStatus;
@@ -256,6 +257,13 @@ impl ConfiguredHandler {
         match &self.kind {
             ConfiguredHandlerKind::Command { .. } => HookHandlerType::Command,
             ConfiguredHandlerKind::McpTool { .. } => HookHandlerType::McpTool,
+        }
+    }
+
+    pub(crate) fn command(&self) -> Option<String> {
+        match &self.kind {
+            ConfiguredHandlerKind::Command { command, .. } => Some(command.clone()),
+            ConfiguredHandlerKind::McpTool { .. } => None,
         }
     }
 }
@@ -526,12 +534,22 @@ impl ClaudeHooksEngine {
     ) -> PostToolUseOutcome {
         let mut outcome = crate::events::post_tool_use::run(self, request).await;
         if let Some(feedback_message) = outcome.feedback_message.take() {
-            outcome.feedback_message = Some(
-                self.command_runtime
-                    .output_spiller()
-                    .maybe_spill_text(feedback_message)
-                    .await,
-            );
+            let spilled = self
+                .command_runtime
+                .output_spiller()
+                .maybe_spill_text(feedback_message)
+                .await;
+            let mut feedback_entries = outcome
+                .hook_events
+                .iter_mut()
+                .flat_map(|event| event.run.entries.iter_mut())
+                .filter(|entry| entry.kind == HookOutputEntryKind::Feedback);
+            if let Some(first) = feedback_entries.next()
+                && feedback_entries.next().is_none()
+            {
+                first.text = spilled.clone();
+            }
+            outcome.feedback_message = Some(spilled);
         }
         outcome
     }
@@ -588,6 +606,17 @@ impl ClaudeHooksEngine {
             .output_spiller()
             .maybe_spill_prompt_fragments(outcome.continuation_fragments)
             .await;
+        for fragment in &outcome.continuation_fragments {
+            for event in &mut outcome.hook_events {
+                if event.run.id == fragment.hook_run_id {
+                    for entry in &mut event.run.entries {
+                        if entry.kind == HookOutputEntryKind::Feedback {
+                            entry.text = fragment.text.clone();
+                        }
+                    }
+                }
+            }
+        }
         outcome
     }
 

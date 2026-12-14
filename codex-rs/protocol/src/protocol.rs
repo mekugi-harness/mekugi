@@ -2047,6 +2047,8 @@ pub struct HookRunSummary {
     pub display_order: i64,
     pub status: HookRunStatus,
     pub status_message: Option<String>,
+    #[serde(default)]
+    pub command: Option<String>,
     #[ts(type = "number")]
     pub started_at: i64,
     #[ts(type = "number | null")]
@@ -5347,6 +5349,7 @@ mod tests {
             "display_order": 0,
             "status": "completed",
             "status_message": null,
+            "command": null,
             "started_at": 10,
             "completed_at": 11,
             "duration_ms": 1000,
@@ -5356,6 +5359,16 @@ mod tests {
         assert!(!run.builtin);
         run.builtin = true;
         assert_eq!(serde_json::to_value(run)?, wire);
+
+        let mut legacy_wire = wire.clone();
+        legacy_wire
+            .as_object_mut()
+            .expect("hook object")
+            .remove("command");
+        assert_eq!(
+            serde_json::from_value::<HookRunSummary>(legacy_wire)?.command,
+            None
+        );
 
         let mut untrusted_wire = wire;
         untrusted_wire["builtin"] = json!(true);

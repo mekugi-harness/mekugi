@@ -43,6 +43,7 @@ struct ActiveTurn {
     explicit: bool,
     saw_user: bool,
     exec_calls: BTreeSet<String>,
+    hook_run_ids: HashSet<String>,
 }
 
 enum ReasoningTextKind {
@@ -142,10 +143,19 @@ impl LegacyRolloutCanonicalizer {
                 self.write_item(writer, &timestamp, RolloutItem::ResponseItem(response))
                     .await?;
                 if let Some(hook) = hook {
-                    self.ensure_turn(writer, &timestamp, source_index).await?;
-                    self.reasoning = None;
-                    self.write_completed_item(writer, &timestamp, TurnItem::HookPrompt(hook))
-                        .await?;
+                    let already_recorded = self.active_turn.as_ref().is_some_and(|turn| {
+                        !hook.fragments.is_empty()
+                            && hook
+                                .fragments
+                                .iter()
+                                .all(|fragment| turn.hook_run_ids.contains(&fragment.hook_run_id))
+                    });
+                    if !already_recorded {
+                        self.ensure_turn(writer, &timestamp, source_index).await?;
+                        self.reasoning = None;
+                        self.write_completed_item(writer, &timestamp, TurnItem::HookPrompt(hook))
+                            .await?;
+                    }
                 }
                 if let Some(failure) = failure {
                     self.write_completed_item(
@@ -169,6 +179,7 @@ impl LegacyRolloutCanonicalizer {
                     explicit: true,
                     saw_user: false,
                     exec_calls: BTreeSet::new(),
+                    hook_run_ids: HashSet::new(),
                 });
                 self.reasoning = None;
                 self.write_item(
@@ -323,6 +334,16 @@ impl LegacyRolloutCanonicalizer {
                         }
                     }
                 } else {
+                    if let EventMsg::HookCompleted(ref completed) = event {
+                        let target_turn_id = completed.turn_id.as_deref();
+                        if let Some(turn) = self
+                            .active_turn
+                            .as_mut()
+                            .filter(|turn| target_turn_id.is_none_or(|turn_id| turn.id == turn_id))
+                        {
+                            turn.hook_run_ids.insert(completed.run.id.clone());
+                        }
+                    }
                     let item = RolloutItem::EventMsg(event);
                     self.write_item(writer, &timestamp, item).await?;
                 }
@@ -382,6 +403,7 @@ impl LegacyRolloutCanonicalizer {
             explicit: false,
             saw_user: false,
             exec_calls: BTreeSet::new(),
+            hook_run_ids: HashSet::new(),
         });
         self.known_turn_ids.insert(turn_id.clone());
         self.reasoning = None;

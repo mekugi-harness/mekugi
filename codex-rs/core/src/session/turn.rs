@@ -784,13 +784,16 @@ pub(crate) async fn run_turn(
                         ));
                     }
                     if stop_outcome.should_block {
-                        if let Some(hook_prompt_message) =
+                        if let Some(mut hook_prompt_message) =
                             build_hook_prompt_message(&stop_outcome.continuation_fragments)
                         {
-                            sess.record_response_item_and_emit_turn_item(
+                            // HookStarted/HookCompleted already project the hook run to clients;
+                            // keep the prompt message in model history without emitting a duplicate HookPrompt item.
+                            sess.assign_missing_response_item_id(&mut hook_prompt_message);
+                            sess.record_conversation_items(
                                 &turn_context,
                                 &step_context.settings.model_info,
-                                hook_prompt_message,
+                                std::slice::from_ref(&hook_prompt_message),
                             )
                             .await;
                             sess.input_queue
