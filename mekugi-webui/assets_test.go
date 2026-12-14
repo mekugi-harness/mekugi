@@ -2,6 +2,7 @@ package webui
 
 import (
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,6 +74,33 @@ func TestAssetsOnlyHost(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The CSP permits only same-origin fonts, so the build must not inline any.
+func TestBuiltAssetsKeepFontsSameOrigin(t *testing.T) {
+	assets, _ := fs.Sub(dist, "dist/app")
+	if _, err := fs.Stat(assets, "index.html"); err != nil {
+		t.Skip("run just webui to check built assets")
+	}
+	if !strings.Contains(contentPolicy, "font-src 'self';") {
+		t.Fatalf("font policy changed; revisit this check: %s", contentPolicy)
+	}
+	err := fs.WalkDir(assets, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(name, ".css") && !strings.HasSuffix(name, ".js") {
+			return err
+		}
+		data, err := fs.ReadFile(assets, name)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), "data:font/") {
+			t.Errorf("%s inlines a font the CSP blocks", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

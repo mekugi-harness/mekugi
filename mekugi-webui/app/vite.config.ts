@@ -16,5 +16,12 @@ export default defineConfig({
   },
   // Syntax grammars are separate chunks loaded on first use; the largest (C++)
   // is about 800 kB.
-  build: { outDir: "../dist/app", emptyOutDir: true, chunkSizeWarningLimit: 1000 },
+  build: {
+    outDir: "../dist/app",
+    emptyOutDir: true,
+    chunkSizeWarningLimit: 1000,
+    // The asset host's CSP allows only same-origin fonts, so small font subsets
+    // must stay files rather than data: URLs. Other assets keep the default limit.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
+  },
 });
