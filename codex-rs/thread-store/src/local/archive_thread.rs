@@ -1,6 +1,6 @@
 use super::LocalThreadStore;
 use super::helpers::owned_rollout_paths_from_index;
-use super::helpers::prune_thread_truncated_output;
+use super::helpers::prune_thread_retained_files;
 use super::helpers::restore_rollout_moves;
 use super::helpers::rollout_path_is_archived;
 use super::helpers::scoped_rollout_path;
@@ -147,7 +147,7 @@ async fn archive_thread_with_paths(
             message: format!("failed to update archived thread metadata: {err}"),
         });
     }
-    prune_thread_truncated_output(thread_id);
+    prune_thread_retained_files(store.config.codex_home.as_path(), thread_id).await;
     Ok(())
 }
 
@@ -373,7 +373,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_thread_prunes_session_truncated_output_dir() {
+    async fn archive_thread_prunes_retained_session_files() {
         let home = TempDir::new().expect("temp dir");
         let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
         let uuid = Uuid::now_v7();
@@ -385,6 +385,11 @@ mod tests {
         );
         let spill_dir = codex_utils_output_truncation::truncated_output_dir(&session_tmp);
         std::fs::create_dir_all(&spill_dir).expect("create spill dir");
+        let change_history = codex_protocol::shell_environment::change_history_path(
+            home.path(),
+            codex_protocol::SessionId::from(thread_id),
+        );
+        std::fs::create_dir_all(change_history.join("blobs")).expect("create change history");
         std::fs::write(session_tmp.join("scratch"), "keep").expect("write sibling");
         let spill_id =
             codex_utils_output_truncation::spill_truncated_output(&spill_dir, "spilled output")
@@ -397,6 +402,7 @@ mod tests {
             .expect("archive thread");
 
         assert!(!spill_dir.exists());
+        assert!(!change_history.exists());
         assert_eq!(
             std::fs::read_to_string(session_tmp.join("scratch")).expect("sibling preserved"),
             "keep"

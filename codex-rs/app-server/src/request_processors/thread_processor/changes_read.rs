@@ -81,8 +81,10 @@ impl ThreadRequestProcessor {
             } else {
                 Some(id.to_string())
             };
-        let dir =
-            codex_protocol::shell_environment::session_tmp_path(root.into()).join("change-history");
+        let dir = codex_protocol::shell_environment::change_history_path(
+            &self.config.codex_home,
+            root.into(),
+        );
         let cursor = params.cursor.as_deref().map(parse_cursor).transpose()?;
         let line_counts = self.line_counts.clone();
         let response = tokio::task::spawn_blocking(move || {

@@ -123,7 +123,11 @@ git diff rust-v0.173.0 HEAD
   `commandExecution` `Read` item with workspace-relative paths when inside the
   working directory (absolute otherwise) and no file contents. Incomplete
   evidence is not undo data.
-- The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`. `mchanges` lists and composes
+- The runtime exports `MEKUGI_CHANGE_HISTORY_DIR`, the root session's store at
+  `$CODEX_HOME/change-history/<session-id>`, so receipts and rewind captures
+  survive reboots. A root thread's store is removed when it is archived or
+  deleted, and app-server startup removes stores with no new record for 30
+  days. `mchanges` lists and composes
   captured edits, reports gaps in observed history, and omits continuous
   net-zero edits. Reads keep readable results on stdout, report unavailable
   evidence by change ID on stderr, and exit nonzero. Path-scoped revert and

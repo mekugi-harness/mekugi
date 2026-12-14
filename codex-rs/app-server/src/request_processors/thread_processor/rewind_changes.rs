@@ -192,8 +192,10 @@ impl ThreadRequestProcessor {
     ) -> Result<RewindEdits, JSONRPCErrorError> {
         let boundary = self.rewind_boundary_ms(id, turn, item).await?;
         let RewindScope { root, members } = scope;
-        let dir =
-            codex_protocol::shell_environment::session_tmp_path(root.into()).join("change-history");
+        let dir = codex_protocol::shell_environment::change_history_path(
+            &self.config.codex_home,
+            root.into(),
+        );
         let (store, records) = tokio::task::spawn_blocking(move || {
             if !dir.is_dir() {
                 return Err(invalid_request("No captured edits to revert"));

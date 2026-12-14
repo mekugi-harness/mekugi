@@ -143,11 +143,6 @@ fn resolve_store_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     {
         return Ok(PathBuf::from(dir));
     }
-    if let Ok(session_tmp) = std::env::var("SESSION_TMP")
-        && !session_tmp.is_empty()
-    {
-        return Ok(PathBuf::from(session_tmp).join("change-history"));
-    }
     Err(format!(
         "{MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR} is not set and no --store directory was provided"
     ))

@@ -5217,9 +5217,7 @@ async fn delegated_patch_reaches_parent_history_without_connection() -> anyhow::
             "delegated bytes\nrecipient bytes\nmore delegated bytes\n",
         ),
     ] {
-        let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(
-            author.session.session_id(),
-        ))?;
+        let store = ChangeHistoryStore::open(author.session.change_history_dir())?;
         let after = FileSnapshot::Present(contents.as_bytes().to_vec());
         let record = store.record_change(
             ChangeMetadata {

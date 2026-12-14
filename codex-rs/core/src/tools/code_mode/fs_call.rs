@@ -104,7 +104,7 @@ pub(super) async fn execute(
             )
         });
     let request = AgentFsRequest {
-        capture,
+        capture_store: capture.then(|| session.change_history_dir().to_path_buf()),
         op,
         sandbox: environment.sandbox_context(grants),
         session_id: session.session_id(),

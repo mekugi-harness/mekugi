@@ -54,7 +54,7 @@ async fn helper_call(request: AgentFsRequest, stream_write: bool) -> HelperCall 
         op,
         sandbox,
         session_id,
-        capture,
+        capture_store,
     } = request;
     let roots = if matches!(
         op,
@@ -71,11 +71,13 @@ async fn helper_call(request: AgentFsRequest, stream_write: bool) -> HelperCall 
         None
     };
     HelperCall {
-        capture: (capture && !matches!(op, AgentFsOp::ReadFile { .. })).then(|| CaptureContext {
-            token: uuid::Uuid::new_v4(),
-            sandbox: sandbox.clone(),
-            session_tmp: session_tmp_path(session_id),
-        }),
+        capture: (capture_store.is_some() && !matches!(op, AgentFsOp::ReadFile { .. })).then(
+            || CaptureContext {
+                token: uuid::Uuid::new_v4(),
+                sandbox: sandbox.clone(),
+                session_tmp: session_tmp_path(session_id),
+            },
+        ),
         cwd: sandbox.cwd,
         op,
         roots,

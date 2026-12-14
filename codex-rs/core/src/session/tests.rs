@@ -3132,10 +3132,8 @@ async fn assert_reset_publishes_and_retains_source_receipt(partial_changes: bool
     .await;
     let mut recorded_id = None;
     let sources = if partial_changes {
-        let store = codex_change_history::ChangeHistoryStore::open(
-            crate::exec_env::change_history_dir(session.session_id()),
-        )
-        .unwrap();
+        let store =
+            codex_change_history::ChangeHistoryStore::open(session.change_history_dir()).unwrap();
         let record = store
             .record_change(
                 codex_change_history::ChangeMetadata {
@@ -5591,6 +5589,10 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         }),
     )
     .expect("initialize test hooks");
+    let change_history_dir = codex_protocol::shell_environment::change_history_path(
+        &config.codex_home,
+        agent_control.session_id(),
+    );
     let services = SessionServices {
         mcp_runtime,
         mcp_handler_cache: Default::default(),
@@ -5680,6 +5682,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         ),
         tool_search_handler_cache: Default::default(),
         turn_environments: Arc::clone(&turn_environments),
+        change_history_dir,
     };
 
     let session = Session {
@@ -7750,6 +7753,10 @@ where
         }),
     )
     .expect("initialize test hooks");
+    let change_history_dir = codex_protocol::shell_environment::change_history_path(
+        &config.codex_home,
+        agent_control.session_id(),
+    );
     let services = SessionServices {
         mcp_runtime,
         mcp_handler_cache: Default::default(),
@@ -7839,6 +7846,7 @@ where
         ),
         tool_search_handler_cache: Default::default(),
         turn_environments: Arc::clone(&turn_environments),
+        change_history_dir,
     };
 
     let session = Arc::new(Session {

@@ -54,8 +54,10 @@ pub enum AgentFsWriteFlag {
 #[serde(rename_all = "camelCase")]
 pub struct AgentFsRequest {
     pub op: AgentFsOp,
+    /// Change-history store on the core host that receives this operation's
+    /// receipt; `None` skips capture. Executors only test for presence.
     #[serde(default)]
-    pub capture: bool,
+    pub capture_store: Option<std::path::PathBuf>,
     pub sandbox: FileSystemSandboxContext,
     pub session_id: SessionId,
 }

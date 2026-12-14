@@ -364,16 +364,33 @@ fn thread_id_from_rollout_path(path: &Path) -> Option<ThreadId> {
     ThreadId::from_string(&stem[uuid_start..]).ok()
 }
 
-pub(super) fn prune_thread_truncated_output(thread_id: ThreadId) {
-    let session_tmp = codex_protocol::shell_environment::session_tmp_path(
-        codex_protocol::SessionId::from(thread_id),
-    );
-    if let Err(err) = codex_utils_output_truncation::prune_truncated_output_dir(&session_tmp) {
-        tracing::warn!(
-            thread_id = %thread_id,
-            path = %session_tmp.display(),
-            "failed to prune session truncated output directory: {err}"
-        );
+/// Drops an archived or deleted thread's spilled output and, for a root thread,
+/// its change history. Descendants share the root's store, so theirs is absent.
+pub(super) async fn prune_thread_retained_files(codex_home: &Path, thread_id: ThreadId) {
+    let session_id = codex_protocol::SessionId::from(thread_id);
+    let session_tmp = codex_protocol::shell_environment::session_tmp_path(session_id);
+    let store = codex_protocol::shell_environment::change_history_path(codex_home, session_id);
+    let pruned = tokio::task::spawn_blocking(move || {
+        if let Err(err) = codex_utils_output_truncation::prune_truncated_output_dir(&session_tmp) {
+            tracing::warn!(
+                thread_id = %thread_id,
+                path = %session_tmp.display(),
+                "failed to prune session truncated output directory: {err}"
+            );
+        }
+        match std::fs::remove_dir_all(&store) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(
+                thread_id = %thread_id,
+                path = %store.display(),
+                "failed to remove change history: {err}"
+            ),
+        }
+    })
+    .await;
+    if let Err(err) = pruned {
+        tracing::warn!(thread_id = %thread_id, "thread file pruning task failed: {err}");
     }
 }
 

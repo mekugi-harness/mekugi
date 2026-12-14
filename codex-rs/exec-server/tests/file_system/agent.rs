@@ -39,7 +39,7 @@ async fn authored_content_survives_transport_and_exclusive_create(
     let request = |op| AgentFsRequest {
         op,
         sandbox: sandbox.clone(),
-        capture: false,
+        capture_store: None,
         session_id,
     };
     let mut data = "\0".repeat(3 * FILE_WRITE_CHUNK_SIZE - 1);
@@ -119,7 +119,7 @@ async fn restricted_read_helper_removes_local_tree_without_reading_executor_home
     let request = |op| AgentFsRequest {
         op,
         sandbox: sandbox.clone(),
-        capture: false,
+        capture_store: None,
         session_id,
     };
     let result = context
@@ -197,7 +197,7 @@ async fn external_tree_review_is_one_shot_and_bound_to_the_original_tree(
                 ),
                 PathUri::from_host_native_path(&cwd)?,
             ),
-            capture: false,
+            capture_store: None,
             session_id,
         })
     };
@@ -259,7 +259,7 @@ async fn cancelling_a_fifo_read_closes_its_blocked_reader(
             PermissionProfile::Disabled,
             PathUri::from_host_native_path(tmp.path())?,
         ),
-        capture: false,
+        capture_store: None,
         session_id: SessionId::new(),
     };
     let fs = std::sync::Arc::clone(&context.file_system);
@@ -323,13 +323,15 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
         PathUri::from_host_native_path(&root)?,
     );
     let data = "x".repeat(FILE_WRITE_CHUNK_SIZE + 1);
+    let store_root = tempfile::tempdir()?;
+    let store_dir = store_root.path().join("store");
     let request = |path: &str, contents: &str| AgentFsRequest {
         op: AgentFsOp::WriteFile {
             path: path.into(),
             data: contents.into(),
             flag: AgentFsWriteFlag::W,
         },
-        capture: true,
+        capture_store: Some(store_dir.clone()),
         session_id,
         sandbox: sandbox.clone(),
     };
@@ -345,9 +347,7 @@ async fn capture_observes_the_followed_binary_and_keeps_the_write_result(
     assert_eq!(evidence.files.len(), 1);
     let file = &evidence.files[0];
     assert_eq!(&file.abs_path, &root.join("target"));
-    let store = codex_change_history::ChangeHistoryStore::open_existing(
-        codex_protocol::shell_environment::session_tmp_path(session_id).join("change-history"),
-    )?;
+    let store = codex_change_history::ChangeHistoryStore::open_existing(&store_dir)?;
     let id = codex_change_history::ChangeId::new("amber", 1)?;
     assert_eq!(
         store.read_file_state(&id, &file.before)?,
@@ -460,7 +460,7 @@ async fn remote_journal_only_restores_its_own_observed_mutations() -> Result<()>
             PermissionProfile::Disabled,
             PathUri::from_host_native_path(tmp.path())?,
         ),
-        capture: true,
+        capture_store: Some(tmp.path().join("store")),
         session_id: SessionId::new(),
     };
     assert!(matches!(
@@ -505,7 +505,7 @@ async fn captured_fifo_write_can_be_cancelled_without_a_peer(
             PermissionProfile::Disabled,
             PathUri::from_host_native_path(tmp.path())?,
         ),
-        capture: true,
+        capture_store: Some(tmp.path().join("store")),
         session_id: SessionId::new(),
     };
     let AgentFsResult::Interruptible { pending } = context.file_system.agent_fs(request).await?

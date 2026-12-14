@@ -1,13 +1,13 @@
 //! Publish verified operation endpoints without changing the tool's result.
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
 use codex_change_history::{
     CapturedEvidence, ChangeHistoryStore, ChangeMetadata, ChangeRecord, ChangeSourceKind,
 };
-use codex_protocol::SessionId;
 
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
@@ -24,10 +24,8 @@ pub(crate) struct IndexStamp {
     modified: Option<SystemTime>,
 }
 
-pub(crate) fn index_stamp(session_id: SessionId) -> Option<IndexStamp> {
-    let meta =
-        std::fs::metadata(crate::exec_env::change_history_dir(session_id).join("index.json"))
-            .ok()?;
+pub(crate) fn index_stamp(store_dir: &Path) -> Option<IndexStamp> {
+    let meta = std::fs::metadata(store_dir.join("index.json")).ok()?;
     Some(IndexStamp {
         #[cfg(unix)]
         dev: meta.dev(),
@@ -40,7 +38,7 @@ pub(crate) fn index_stamp(session_id: SessionId) -> Option<IndexStamp> {
 
 pub(crate) struct Operation {
     pub(crate) metadata: ChangeMetadata,
-    pub(crate) session_id: SessionId,
+    pub(crate) store_dir: PathBuf,
     started_at_ms: i64,
 }
 
@@ -55,7 +53,7 @@ impl Operation {
         let started_at_ms = crate::turn_timing::now_unix_timestamp_ms();
         let session_id = session.session_id();
         Self {
-            session_id,
+            store_dir: session.change_history_dir().to_path_buf(),
             started_at_ms,
             metadata: ChangeMetadata {
                 thread_id: session.thread_id.to_string(),
@@ -80,7 +78,7 @@ impl Operation {
             return Ok(None);
         }
         self.metadata.created_at = crate::turn_timing::now_unix_timestamp_ms() / 1000;
-        let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(self.session_id))?;
+        let store = ChangeHistoryStore::open(&self.store_dir)?;
         let record = store.record_evidence(
             self.metadata,
             evidence.files,

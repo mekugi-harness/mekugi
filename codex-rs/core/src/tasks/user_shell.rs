@@ -154,7 +154,11 @@ pub(crate) async fn execute_user_shell_command(
     let shell_snapshot_location = shell_snapshot.as_ref().map(|snapshot| snapshot.path());
     let shell_environment_policy = turn_environment.shell_environment_policy();
     let mut exec_env_map = create_env(shell_environment_policy, Some(session.thread_id));
-    inject_session_env(&mut exec_env_map, session.session_id());
+    inject_session_env(
+        &mut exec_env_map,
+        session.session_id(),
+        session.change_history_dir(),
+    );
     let call_id = Uuid::new_v4().to_string();
     let raw_command = command;
     let exec_command = prepare_user_shell_exec_command(
@@ -201,9 +205,10 @@ pub(crate) async fn execute_user_shell_command(
         tx_event: session.get_tx_event(),
     });
 
-    let session_id = session.session_id();
+    let store_dir = session.change_history_dir().to_path_buf();
+    let stamp_dir = store_dir.clone();
     let before_stamp =
-        tokio::task::spawn_blocking(move || crate::change_evidence::index_stamp(session_id))
+        tokio::task::spawn_blocking(move || crate::change_evidence::index_stamp(&stamp_dir))
             .await
             .ok()
             .flatten();
@@ -213,7 +218,7 @@ pub(crate) async fn execute_user_shell_command(
         .await;
 
     let after_stamp =
-        tokio::task::spawn_blocking(move || crate::change_evidence::index_stamp(session_id))
+        tokio::task::spawn_blocking(move || crate::change_evidence::index_stamp(&store_dir))
             .await
             .ok()
             .flatten();

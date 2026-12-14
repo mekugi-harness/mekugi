@@ -320,7 +320,7 @@ async fn wait_notifications_identify_selected_agents() {
 #[tokio::test]
 async fn wait_finishes_its_item_on_progress_failure() {
     let (_manager, session, turn, _, events) = fixture_with_events().await;
-    let dir = crate::exec_env::change_history_dir(session.session_id());
+    let dir = session.change_history_dir().to_path_buf();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.json"), b"corrupt").unwrap();
     let handler = WaitAgentHandlerV2::default();

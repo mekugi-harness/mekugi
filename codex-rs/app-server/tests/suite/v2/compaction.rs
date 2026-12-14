@@ -761,9 +761,10 @@ async fn new_context_and_child_preload_acquire_retained_edit_bytes() -> Result<(
     // A retained edit has retained bytes even when the workspace has moved on.
     let file = workspace.path().join("captured.txt");
     std::fs::write(&file, "unrelated live bytes")?;
-    let capture_dir =
-        codex_protocol::shell_environment::session_tmp_path(ThreadId::from_string(&id)?.into())
-            .join("change-history");
+    let capture_dir = codex_protocol::shell_environment::change_history_path(
+        home.path(),
+        ThreadId::from_string(&id)?.into(),
+    );
     let store = ChangeHistoryStore::open(capture_dir)?;
     let record = store.record_change(
         ChangeMetadata {

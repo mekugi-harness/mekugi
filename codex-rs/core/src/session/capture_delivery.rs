@@ -8,8 +8,8 @@ use codex_change_history::{
     compose_diff, expand_id_spec, normalize_abs_path,
 };
 use codex_history::ResponseItemEnvelope;
+use codex_protocol::ThreadId;
 use codex_protocol::agent_capture::{CaptureCursor, CaptureInterval};
-use codex_protocol::{SessionId, ThreadId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -44,13 +44,12 @@ pub(crate) fn interval(id: &ChangeId, sequence: u64) -> CaptureInterval {
 
 #[tracing::instrument(skip_all)]
 pub(crate) async fn read_change_source(
-    session: SessionId,
+    store_dir: PathBuf,
     selection: Vec<String>,
     recipient: Option<ThreadId>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-        let store =
-            ChangeHistoryStore::open_existing(crate::exec_env::change_history_dir(session))?;
+        let store = ChangeHistoryStore::open_existing(store_dir)?;
         let ids = selection
             .iter()
             .map(|spec| expand_id_spec(spec))
@@ -173,13 +172,12 @@ fn render_change_record(
 
 impl FinalCaptureAttachment {
     pub(crate) async fn freeze(
-        session: SessionId,
+        store_dir: PathBuf,
         recipient: ThreadId,
         sources: Vec<String>,
     ) -> anyhow::Result<(Self, Vec<String>)> {
         tokio::task::spawn_blocking(move || {
-            let store =
-                ChangeHistoryStore::open_existing(crate::exec_env::change_history_dir(session))?;
+            let store = ChangeHistoryStore::open_existing(&store_dir)?;
             let entries = store.list_entries()?;
             let index: HashMap<_, _> = entries.iter().map(|entry| (&entry.id, entry)).collect();
             let mut changes = Vec::new();
@@ -237,13 +235,7 @@ impl FinalCaptureAttachment {
                             })
                     })
             });
-            Ok((
-                Self {
-                    session_id: session,
-                    changes,
-                },
-                diagnostics,
-            ))
+            Ok((Self { store_dir, changes }, diagnostics))
         })
         .await?
     }
@@ -264,7 +256,7 @@ impl FinalCaptureAttachment {
             .map(|i| i.change_id.as_str())
             .collect::<Vec<_>>()
             .join(",");
-        let dir = crate::exec_env::change_history_dir(self.session_id);
+        let dir = self.store_dir.clone();
         let ids: Result<Vec<ChangeId>, _> = intervals.iter().map(|i| i.change_id.parse()).collect();
         let rendered = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<String>> {
             let store = ChangeHistoryStore::open_existing(dir)?;
@@ -321,7 +313,7 @@ impl Session {
         selected: Vec<ProgressActor>,
     ) -> anyhow::Result<Vec<ProgressCapture>> {
         let (_, seen) = self.capture_context().await;
-        let dir = crate::exec_env::change_history_dir(self.session_id());
+        let dir = self.change_history_dir().to_path_buf();
         tokio::task::spawn_blocking(move || {
             if !dir.try_exists()? {
                 return Ok(Vec::new());
@@ -659,7 +651,7 @@ mod tests {
         let worker = ThreadId::new();
         let session_id = session.session_id();
         let workspace = tempfile::tempdir()?;
-        let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(session_id))?;
+        let store = ChangeHistoryStore::open(session.change_history_dir())?;
         let record = store.record_evidence(
             ChangeMetadata {
                 thread_id: worker.to_string(),
@@ -687,7 +679,7 @@ mod tests {
             None,
         )?;
         let (attachment, notes) = FinalCaptureAttachment::freeze(
-            session_id,
+            session.change_history_dir().to_path_buf(),
             session.thread_id,
             vec![format!("mchanges:{}", record.id)],
         )

@@ -10,6 +10,20 @@ pub const SESSION_TMP_ENV_VAR: &str = "SESSION_TMP";
 pub fn session_tmp_path(session_id: crate::SessionId) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("mekugi-session-{session_id}"))
 }
+
+/// `CODEX_HOME` subdirectory holding one change-history store per root session.
+pub const CHANGE_HISTORY_DIR: &str = "change-history";
+
+/// Returns a root session's change-history store (`$MEKUGI_CHANGE_HISTORY_DIR`).
+/// Receipts and rewind captures outlive reboots, so they stay off temporary storage.
+pub fn change_history_path(
+    codex_home: &std::path::Path,
+    session_id: crate::SessionId,
+) -> std::path::PathBuf {
+    codex_home
+        .join(CHANGE_HISTORY_DIR)
+        .join(session_id.to_string())
+}
 pub const CODEX_THREAD_ID_ENV_VAR: &str = "CODEX_THREAD_ID";
 pub const CODEX_TOOL_CALL_ID_ENV_VAR: &str = "CODEX_TOOL_CALL_ID";
 pub const CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR: &str = "CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN";

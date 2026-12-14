@@ -10,6 +10,7 @@ mod git_tree;
 mod identity;
 mod model;
 mod ops;
+mod retention;
 mod store;
 
 pub use diff::ComposedFileDiff;
@@ -52,6 +53,9 @@ pub use model::PendingFileChange;
 pub use model::classify_change_scope;
 pub use ops::MutationDirection;
 pub use ops::MutationOutcome;
+pub use retention::STALE_STORE_AGE;
+pub use retention::StorePrune;
+pub use retention::prune_stale_stores;
 pub use store::ChangeHistoryStore;
 pub use store::StagedBlobWriter;
 

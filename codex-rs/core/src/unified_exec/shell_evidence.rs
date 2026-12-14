@@ -60,14 +60,15 @@ impl ShellEvidenceRoots {
         request: &ExecCommandRequest,
         context: &UnifiedExecContext,
     ) -> ShellChangeWatch {
-        let session_id = context.session.session_id();
-        let before_stamp = tokio::task::spawn_blocking(move || index_stamp(session_id))
+        let store_dir = context.session.change_history_dir().to_path_buf();
+        let stamp_dir = store_dir.clone();
+        let before_stamp = tokio::task::spawn_blocking(move || index_stamp(&stamp_dir))
             .await
             .ok()
             .flatten();
         let interval = self.begin(request, context).await;
         ShellChangeWatch {
-            session_id,
+            store_dir,
             before_stamp,
             interval,
         }
@@ -121,7 +122,7 @@ impl Root {
 }
 
 pub(super) struct ShellChangeWatch {
-    session_id: SessionId,
+    store_dir: PathBuf,
     before_stamp: Option<IndexStamp>,
     interval: Option<ShellInterval>,
 }
@@ -140,7 +141,7 @@ impl ShellChangeWatch {
             Some(interval) => interval.finish(exit_code)?,
             None => None,
         };
-        let store_updated = record.is_some() || index_stamp(self.session_id) != self.before_stamp;
+        let store_updated = record.is_some() || index_stamp(&self.store_dir) != self.before_stamp;
         Ok(ShellEvidenceFinish {
             record,
             store_updated,
@@ -170,10 +171,8 @@ impl ShellInterval {
             if before == after {
                 return Ok(Vec::new());
             }
-            let store = ChangeHistoryStore::open(crate::exec_env::change_history_dir(
-                self.operation.session_id,
-            ))
-            .map_err(io::Error::other)?;
+            let store =
+                ChangeHistoryStore::open(&self.operation.store_dir).map_err(io::Error::other)?;
             GitWorkspace::compare(
                 &self.root.workspace,
                 &self.root.private,

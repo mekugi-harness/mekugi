@@ -96,6 +96,8 @@ pub(crate) struct SessionServices {
     pub(crate) code_mode_service: CodeModeService,
     pub(crate) tool_search_handler_cache: ToolSearchHandlerCache,
     pub(crate) turn_environments: Arc<ThreadEnvironments>,
+    /// Root session's change-history store under `CODEX_HOME`.
+    pub(crate) change_history_dir: std::path::PathBuf,
 }
 
 impl SessionServices {

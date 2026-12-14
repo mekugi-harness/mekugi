@@ -125,7 +125,7 @@ impl Journal {
                     .await
                     .map_err(|err| err.to_string())
             } else {
-                let dir = crate::exec_env::change_history_dir(edit.receipt.session_id);
+                let dir = edit.receipt.store_dir.clone();
                 let evidence = edit.evidence;
                 let restored = tokio::task::spawn_blocking(move || {
                     let result = ChangeHistoryStore::open_existing(dir)

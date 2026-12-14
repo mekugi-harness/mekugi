@@ -79,10 +79,10 @@ async fn saved_shell_caller_stats_count_net_workspace_edits() -> Result<()> {
             },
         })
         .await?;
-    let store_dir = codex_protocol::shell_environment::session_tmp_path(
+    let store_dir = codex_protocol::shell_environment::change_history_path(
+        codex_home.path(),
         ThreadId::from_string(&thread.id)?.into(),
-    )
-    .join("change-history");
+    );
     let store = ChangeHistoryStore::open(store_dir)?;
     let record = |call_id: &str, root: &std::path::Path, files| {
         store.record_change(

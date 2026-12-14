@@ -941,6 +941,33 @@ pub async fn run_main_with_transport_options(
             .as_path()
             .join("app-server-daemon/settings.json")
     });
+    // Change history persists under CODEX_HOME; bound what threads never archived or deleted keep.
+    let change_history_root = config
+        .codex_home
+        .as_path()
+        .join(codex_protocol::shell_environment::CHANGE_HISTORY_DIR);
+    tokio::task::spawn_blocking(move || {
+        let prune = match codex_change_history::prune_stale_stores(
+            &change_history_root,
+            codex_change_history::STALE_STORE_AGE,
+            std::time::SystemTime::now(),
+        ) {
+            Ok(prune) => prune,
+            Err(err) => {
+                warn!("failed to scan change history for stale stores: {err}");
+                return;
+            }
+        };
+        if !prune.removed.is_empty() {
+            info!(
+                count = prune.removed.len(),
+                "removed stale change history stores"
+            );
+        }
+        for (path, err) in prune.failed {
+            warn!(path = %path.display(), "failed to remove stale change history: {err}");
+        }
+    });
     let processor_handle = tokio::spawn({
         let auth_manager = Arc::clone(&auth_manager);
         let initialize_notification_sender = outgoing_message_sender.clone();

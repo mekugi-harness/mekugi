@@ -2741,6 +2741,7 @@ impl Session {
                 .cloned(),
             status,
             error_info,
+            change_history_dir: self.change_history_dir().to_path_buf(),
         };
         let host_outcome = if notify_native_parent {
             let status = outcome.status.clone();

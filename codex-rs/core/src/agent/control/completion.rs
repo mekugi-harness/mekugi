@@ -131,8 +131,12 @@ impl LocalAgentControl {
                 .map(crate::context_sources::completion_sources)
                 .unwrap_or_default();
             if !sources.is_empty() {
-                match FinalCaptureAttachment::freeze(self.session_id, parent_thread_id, sources)
-                    .await
+                match FinalCaptureAttachment::freeze(
+                    outcome.change_history_dir.clone(),
+                    parent_thread_id,
+                    sources,
+                )
+                .await
                 {
                     Ok((capture, diagnostics)) => {
                         if !capture.changes.is_empty() {

@@ -57,7 +57,7 @@ pub(crate) struct AgentCommunicationContext {
 /// Projection happens then, against that recipient's current context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FinalCaptureAttachment {
-    pub(crate) session_id: codex_protocol::SessionId,
+    pub(crate) store_dir: std::path::PathBuf,
     pub(crate) changes: Vec<codex_protocol::agent_capture::CaptureInterval>,
 }
 

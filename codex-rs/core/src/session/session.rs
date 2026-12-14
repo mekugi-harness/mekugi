@@ -645,6 +645,11 @@ impl Session {
         self.services.agent_control.identity()
     }
 
+    /// Change-history store shared by the root session and its descendants.
+    pub(crate) fn change_history_dir(&self) -> &std::path::Path {
+        &self.services.change_history_dir
+    }
+
     pub(crate) async fn originator(&self) -> String {
         let state = self.state.lock().await;
         state.session_configuration.originator.clone()
@@ -1720,6 +1725,10 @@ impl Session {
                 ),
                 tool_search_handler_cache: Default::default(),
                 turn_environments: Arc::clone(&turn_environments),
+                change_history_dir: codex_protocol::shell_environment::change_history_path(
+                    &config.codex_home,
+                    session_id,
+                ),
             };
             let (mcp_prewarm_tx, mcp_prewarm_rx) = async_channel::bounded(1);
             let sess = Arc::new(Session {

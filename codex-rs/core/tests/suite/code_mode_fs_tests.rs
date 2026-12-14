@@ -748,9 +748,10 @@ async fn mount_code_mode_turn_with_call_id(
 }
 
 fn saved_edits(test: &TestCodex) -> Result<Vec<codex_change_history::ChangeIndexEntry>> {
-    let dir =
-        codex_protocol::shell_environment::session_tmp_path(test.session_configured.session_id)
-            .join("change-history");
+    let dir = codex_protocol::shell_environment::change_history_path(
+        test.codex_home_path(),
+        test.session_configured.session_id,
+    );
     Ok(codex_change_history::ChangeHistoryStore::open_existing(dir)?.list_entries()?)
 }
 

@@ -251,6 +251,8 @@ pub struct AgentTurnOutcome {
     pub status: AgentStatus,
     /// Typed reason used to choose guidance in the parent notification.
     pub error_info: Option<CodexErrorInfo>,
+    /// Change-history store shared by the agent tree; completion attachments resolve here.
+    pub change_history_dir: std::path::PathBuf,
 }
 
 /// Settings shared by the tree. A service tier of `None` restores the default tier.

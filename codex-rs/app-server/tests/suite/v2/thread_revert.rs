@@ -135,6 +135,7 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
             );
             let (exit, turn) = run_rewind_shell_with_retained_edit(
                 &mut app,
+                codex_home.path(),
                 &thread_id,
                 command,
                 &prior_output,
@@ -153,6 +154,7 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
     );
     let (exit, captured_turn) = run_rewind_shell_with_retained_edit(
         &mut app,
+        codex_home.path(),
         &thread_id,
         command,
         &output,
@@ -216,10 +218,10 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
         .await?;
     assert_eq!(selection.reason, None);
     assert_eq!(selection.change_ids.len(), 1);
-    let capture_dir = codex_protocol::shell_environment::session_tmp_path(
+    let capture_dir = codex_protocol::shell_environment::change_history_path(
+        codex_home.path(),
         ThreadId::from_string(&thread_id)?.into(),
-    )
-    .join("change-history");
+    );
     let store = ChangeHistoryStore::open_existing(&capture_dir)?;
     let params = ThreadRevertParams {
         thread_id: thread_id.clone(),
@@ -370,6 +372,7 @@ async fn thread_revert_can_keep_or_undo_retained_shell_captures(undo: bool) -> R
         );
         let (exit, shell_turn) = run_rewind_shell_with_retained_edit(
             &mut app,
+            codex_home.path(),
             &thread_id,
             command,
             &output,
@@ -459,6 +462,7 @@ async fn thread_revert_accepts_net_zero_shell_captures() -> Result<()> {
     ] {
         let (exit, _) = run_rewind_shell_with_retained_edit(
             &mut app,
+            codex_home.path(),
             &thread.id,
             command.into(),
             &file,
@@ -614,12 +618,11 @@ async fn thread_revert_uses_published_fs_and_shell_evidence(hard_linked: bool) -
     assert_eq!(std::fs::read(root.join("shell.bin"))?, b"\0changed");
     assert_eq!(std::fs::read(root.join("private"))?, b"shell-ignored");
 
-    let store = ChangeHistoryStore::open_existing(
-        codex_protocol::shell_environment::session_tmp_path(
+    let store =
+        ChangeHistoryStore::open_existing(codex_protocol::shell_environment::change_history_path(
+            codex_home.path(),
             ThreadId::from_string(&thread.id)?.into(),
-        )
-        .join("change-history"),
-    )?;
+        ))?;
     let entries = store.list_entries()?;
     assert_eq!(
         entries
@@ -710,10 +713,10 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
     // Seed a retained binary-only capture whose on-disk bytes later drift.
     let binary_only_file = workspace.path().join("logs.sqlite-shm");
     std::fs::write(&binary_only_file, b"SQLite format 3\0drifted")?;
-    let capture_dir = codex_protocol::shell_environment::session_tmp_path(
+    let capture_dir = codex_protocol::shell_environment::change_history_path(
+        codex_home.path(),
         ThreadId::from_string(&thread.id)?.into(),
-    )
-    .join("change-history");
+    );
     let store = ChangeHistoryStore::open(&capture_dir)?;
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -768,6 +771,7 @@ async fn thread_revert_ignores_retained_binary_only_and_ephemeral_binary_capture
     );
     let (exit, _) = run_rewind_shell_with_retained_edit(
         &mut app,
+        codex_home.path(),
         &thread.id,
         command,
         &real_file,
@@ -1109,6 +1113,7 @@ async fn run_rewind_shell(
 
 async fn run_rewind_shell_with_retained_edit(
     app: &mut TestAppServer,
+    codex_home: &std::path::Path,
     thread_id: &str,
     command: String,
     path: &std::path::Path,
@@ -1117,12 +1122,10 @@ async fn run_rewind_shell_with_retained_edit(
 ) -> Result<(i32, String)> {
     let (exit, completed) = run_rewind_shell(app, thread_id, command.clone()).await?;
     let workspace = path.parent().expect("fixture workspace");
-    let store = ChangeHistoryStore::open(
-        codex_protocol::shell_environment::session_tmp_path(
-            ThreadId::from_string(thread_id)?.into(),
-        )
-        .join("change-history"),
-    )?;
+    let store = ChangeHistoryStore::open(codex_protocol::shell_environment::change_history_path(
+        codex_home,
+        ThreadId::from_string(thread_id)?.into(),
+    ))?;
     let snapshot = |bytes: Option<&[u8]>| {
         bytes.map_or(FileSnapshot::Missing, |bytes| {
             FileSnapshot::Present(bytes.to_vec())
@@ -2435,12 +2438,11 @@ async fn thread_changes_updated_notifies_only_after_durable_edits() -> Result<()
     assert_eq!(edit_updates, vec![expected.clone(), expected.clone()]);
 
     // Reverting the edited turn with workspace undo also emits thread/changes/updated.
-    let store = ChangeHistoryStore::open_existing(
-        codex_protocol::shell_environment::session_tmp_path(
+    let store =
+        ChangeHistoryStore::open_existing(codex_protocol::shell_environment::change_history_path(
+            codex_home.path(),
             ThreadId::from_string(&thread_id)?.into(),
-        )
-        .join("change-history"),
-    )?;
+        ))?;
     let ids: Vec<_> = store
         .list_entries()?
         .into_iter()

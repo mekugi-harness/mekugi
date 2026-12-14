@@ -17,10 +17,6 @@ pub(crate) use codex_protocol::shell_environment::set_tool_call_id_env_var;
 
 pub(crate) const CODEX_VERSION_ENV_VAR: &str = "CODEX_VERSION";
 
-pub(crate) fn change_history_dir(session_id: SessionId) -> std::path::PathBuf {
-    session_tmp_path(session_id).join("change-history")
-}
-
 /// Keep scratch files across detach/resume, with the same directory for descendants.
 pub(crate) fn prepare_session_tmp(
     session_id: SessionId,
@@ -81,16 +77,18 @@ pub fn create_env(
 }
 
 /// Exposes the shared root-session identity and harness version to shell commands.
-pub(crate) fn inject_session_env(env: &mut HashMap<String, String>, session_id: SessionId) {
+pub(crate) fn inject_session_env(
+    env: &mut HashMap<String, String>,
+    session_id: SessionId,
+    change_history_dir: &std::path::Path,
+) {
     env.insert(
         SESSION_TMP_ENV_VAR.to_string(),
         session_tmp_path(session_id).to_string_lossy().into_owned(),
     );
     env.insert(
         MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR.to_string(),
-        change_history_dir(session_id)
-            .to_string_lossy()
-            .into_owned(),
+        change_history_dir.to_string_lossy().into_owned(),
     );
     env.insert(CODEX_SESSION_ID_ENV_VAR.to_string(), session_id.to_string());
     if cfg!(windows) {

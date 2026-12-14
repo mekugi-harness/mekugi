@@ -1326,7 +1326,11 @@ impl UnifiedExecProcessManager {
             context.session.thread_id.to_string(),
         );
         set_tool_call_id_env_var(&mut env, Some(&context.call_id));
-        inject_session_env(&mut env, context.session.session_id());
+        inject_session_env(
+            &mut env,
+            context.session.session_id(),
+            context.session.change_history_dir(),
+        );
         let active_permission_profile = prepared.turn_environment.active_permission_profile();
         inject_permission_profile_env(&mut env, active_permission_profile.as_ref());
         let mut env = apply_unified_exec_env(env);
@@ -1340,7 +1344,9 @@ impl UnifiedExecProcessManager {
         );
         explicit_env_overrides.insert(
             MEKUGI_CHANGE_HISTORY_DIR_ENV_VAR.to_string(),
-            crate::exec_env::change_history_dir(context.session.session_id())
+            context
+                .session
+                .change_history_dir()
                 .to_string_lossy()
                 .into_owned(),
         );

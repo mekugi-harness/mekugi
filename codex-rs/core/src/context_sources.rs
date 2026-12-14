@@ -221,7 +221,7 @@ async fn read_sources(
                 continue;
             }
             match crate::session::capture_delivery::read_change_source(
-                session.session_id(),
+                session.change_history_dir().to_path_buf(),
                 ids.clone(),
                 recipient_message.then_some(session.thread_id),
             )

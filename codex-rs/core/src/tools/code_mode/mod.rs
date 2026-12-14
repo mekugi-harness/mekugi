@@ -467,7 +467,7 @@ impl CodeModeService {
         if !needs_store {
             return render_all(/*store_dir*/ None);
         }
-        let change_history_dir = crate::exec_env::change_history_dir(exec.session.session_id());
+        let change_history_dir = exec.session.change_history_dir().to_path_buf();
         tokio::task::spawn_blocking(move || render_all(Some(&change_history_dir)))
             .await
             .ok()

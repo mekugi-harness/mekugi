@@ -22,7 +22,7 @@ use codex_rollout::find_thread_path_by_id_str;
 use codex_rollout::remove_thread_name_entries;
 
 use super::LocalThreadStore;
-use super::helpers::prune_thread_truncated_output;
+use super::helpers::prune_thread_retained_files;
 use super::helpers::scoped_rollout_path;
 use super::helpers::validated_rollout_file_name;
 use crate::DeleteThreadParams;
@@ -131,7 +131,7 @@ pub(super) async fn delete_thread(
         };
     let deleted_state_rows = delete_state_rows(store, &[thread_id]).await?;
     if found_rollout || deleted_state_rows > 0 {
-        prune_thread_truncated_output(thread_id);
+        prune_thread_retained_files(store.config.codex_home.as_path(), thread_id).await;
         Ok(())
     } else {
         Err(ThreadStoreError::ThreadNotFound { thread_id })
@@ -181,7 +181,7 @@ pub(super) async fn delete_threads(
     // Retain the complete retry graph until every rollout has been removed.
     delete_state_rows(store, &thread_ids).await?;
     for thread_id in thread_ids {
-        prune_thread_truncated_output(thread_id);
+        prune_thread_retained_files(store.config.codex_home.as_path(), thread_id).await;
     }
     Ok(())
 }
@@ -936,7 +936,7 @@ SELECT
     }
 
     #[tokio::test]
-    async fn delete_thread_prunes_session_truncated_output_dir() {
+    async fn delete_thread_prunes_retained_session_files() {
         let home = TempDir::new().expect("temp dir");
         let store = LocalThreadStore::new(test_config(home.path()), /*state_db*/ None);
         let uuid = Uuid::now_v7();
@@ -948,6 +948,11 @@ SELECT
         );
         let spill_dir = codex_utils_output_truncation::truncated_output_dir(&session_tmp);
         std::fs::create_dir_all(&spill_dir).expect("create spill dir");
+        let change_history = codex_protocol::shell_environment::change_history_path(
+            home.path(),
+            codex_protocol::SessionId::from(thread_id),
+        );
+        std::fs::create_dir_all(change_history.join("blobs")).expect("create change history");
         let spill_id =
             codex_utils_output_truncation::spill_truncated_output(&spill_dir, "spilled output")
                 .expect("write spill");
@@ -959,6 +964,7 @@ SELECT
             .expect("delete thread");
 
         assert!(!spill_dir.exists());
+        assert!(!change_history.exists());
         let _ = std::fs::remove_dir_all(&session_tmp);
     }
 }

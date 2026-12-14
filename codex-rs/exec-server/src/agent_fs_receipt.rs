@@ -34,11 +34,10 @@ struct Writing {
 
 impl Receipt {
     pub(crate) async fn for_request(request: &AgentFsRequest) -> Option<Self> {
-        if !request.capture || matches!(request.op, AgentFsOp::ReadFile { .. }) {
+        let dir = request.capture_store.clone()?;
+        if matches!(request.op, AgentFsOp::ReadFile { .. }) {
             return None;
         }
-        let dir = codex_protocol::shell_environment::session_tmp_path(request.session_id)
-            .join("change-history");
         let store = tokio::task::spawn_blocking(move || ChangeHistoryStore::open(dir))
             .await
             .map_err(|err| err.to_string())
