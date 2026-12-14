@@ -73,6 +73,13 @@
     },
     "HookRunSummary": {
       "properties": {
+        "command": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "completedAt": {
           "format": "int64",
           "type": [

@@ -3066,6 +3066,13 @@
     },
     "HookRunSummary": {
       "properties": {
+        "command": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "completedAt": {
           "format": "int64",
           "type": [
@@ -5745,6 +5752,30 @@
             "type"
           ],
           "title": "HookPromptThreadItem",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "run": {
+              "$ref": "#/definitions/HookRunSummary"
+            },
+            "type": {
+              "enum": [
+                "hookRun"
+              ],
+              "title": "HookRunThreadItemType",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "run",
+            "type"
+          ],
+          "title": "HookRunThreadItem",
           "type": "object"
         },
         {
