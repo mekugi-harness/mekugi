@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	pathterminal "github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay/terminal"
 
@@ -498,6 +499,18 @@ func (d *Dialog) Mouse(button, x, y int, release bool) DialogIntent {
 // Source: apps/mekugi/internal/router/terminal_selection.go:77:185@563f0c37.
 func (d *Dialog) bodyRect() Rect {
 	return Rect{d.rect.X + 2 + d.bodyInset, d.rect.Y + d.Chrome() - 1 + d.bodyOffset, d.rect.W - 4 - 2*d.bodyInset, d.rows}
+}
+
+// TickSelection advances edge-drag auto-scrolling on an active dialog selection.
+func (d *Dialog) TickSelection(now time.Time) bool {
+	if d.Selection == nil || !d.Selection.Tick(now) {
+		return false
+	}
+	d.top = d.Selection.Top()
+	if d.Selection.Moved() {
+		d.follow = false
+	}
+	return true
 }
 
 func (d *Dialog) selectionMouse(button, x, y int, release bool) (DialogIntent, bool) {

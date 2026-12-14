@@ -154,7 +154,7 @@ func (f *Frame) SelectionMouse(in FrameInput, previous *SourceSelection, mouse M
 	}
 	rows, link := Screen(in.Width, in.Height, source, x, y)
 	in.Shell.Focus = 0
-	out.Selection = &SourceSelection{Selection: NewSelection(Surface{Rect: rect, Rows: rows, CopySource: copySource}, x, y), Link: link, View: view, Pane: pane, Attachment: sourceContext.Attachment, Thread: sourceContext.Thread, Workspace: sourceContext.Workspace, Questions: slices.Clone(questions), Snippets: slices.Clone(snippets), details: details, Mention: mention}
+	out.Selection = &SourceSelection{Selection: NewSelection(Surface{Rect: rect, Rows: rows, CopySource: copySource, ScreenEdges: true}, x, y), Link: link, View: view, Pane: pane, Attachment: sourceContext.Attachment, Thread: sourceContext.Thread, Workspace: sourceContext.Workspace, Questions: slices.Clone(questions), Snippets: slices.Clone(snippets), details: details, Mention: mention}
 	if previous != nil && previous.ScreenRows() != 0 && previous.View == view && previous.Rect == rect {
 		next := *previous
 		next.Selection, next.Link = previous.Restart(x, y), link
@@ -243,7 +243,7 @@ func (f *Frame) DiffSelection(in FrameInput, x, y int) *SourceSelection {
 		contentLeft[rect.Y+row] = rect.X + line.Content
 		sources[rect.Y+row] = line
 	}
-	s := &SourceSelection{Selection: NewSelection(Surface{Rect: rect, Rows: rows, ContentLeft: contentLeft}, x, y), Pane: pane, Diff: sources, Workspace: source.Workspace}
+	s := &SourceSelection{Selection: NewSelection(Surface{Rect: rect, Rows: rows, ContentLeft: contentLeft, ScreenEdges: true}, x, y), Pane: pane, Diff: sources, Workspace: source.Workspace}
 	if len(source.Document)-source.Fixed > rect.H {
 		s.Document(source.Document, source.Offset, source.Fixed)
 		s.ContentLeft = make([]int, len(s.Rows))

@@ -204,5 +204,11 @@ func (c *nativeClient) advancePresentation(now time.Time) bool {
 	main, agents := u.Transcript.Pace(now), u.Agents.Pace(now)
 	settled := activityui.Settle(now, u.Transcript, u.Agents)
 	flash := u.Transcript.ExpireFlash(now) || u.Agents.ExpireFlash(now)
-	return main || agents || settled || flash || c.event.Frame.View.Status.Animating || u.Agents.HasLiveStatus()
+	selection := false
+	if u.Dialog != nil {
+		selection = u.Dialog.TickSelection(now)
+	} else if u.Selection != nil {
+		selection = u.Selection.Tick(now)
+	}
+	return main || agents || settled || flash || selection || c.event.Frame.View.Status.Animating || u.Agents.HasLiveStatus()
 }

@@ -3,6 +3,7 @@ package terminalsession
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
@@ -17,6 +18,7 @@ type Surface struct {
 	Rows        []string
 	CopySource  [][]terminalui.CopySpan
 	ContentLeft []int
+	ScreenEdges bool // True when terminal pointer coordinates clamp to [0, len(Rows)).
 }
 
 // Selection owns cursor, drag and viewport state over a frozen source snapshot.
@@ -26,7 +28,14 @@ type Selection struct {
 	startX, startY, endX, endY int
 	dragging, moved            bool
 	top, fixed, screenRows     int
+	dragX, dragY, dragScroll   int
+	dragScrollAt               time.Time
 }
+
+const (
+	selectionEdgeScrollDelay    = 100 * time.Millisecond
+	selectionEdgeScrollInterval = 30 * time.Millisecond
+)
 
 func NewSelection(surface Surface, x, y int) *Selection {
 	return &Selection{Surface: surface, startX: x, endX: x, startY: y, endY: y, dragging: true}
@@ -109,6 +118,7 @@ func (s *Selection) Restart(x, y int) *Selection {
 	next.startX, next.endX = x, x
 	next.startY, next.endY = s.DocumentY(y), s.DocumentY(y)
 	next.dragging, next.moved = true, false
+	next.dragScroll, next.dragScrollAt = 0, time.Time{}
 	return &next
 }
 
@@ -134,23 +144,83 @@ func (s *Selection) Mouse(button, x, y int, release bool) bool {
 			delta = -delta
 		}
 		s.scroll(delta)
+		s.dragScrollAt = time.Time{}
 		if s.dragging {
 			s.Move(x, y, false)
 		}
 		return true
 	}
 	if s.dragging && (release || button&32 != 0 && button&3 == 0) {
-		if !release {
-			if y < s.Rect.Y+s.fixed {
-				s.scroll(-1)
-			} else if y >= s.Rect.Y+s.Rect.H {
-				s.scroll(1)
-			}
+		if release {
+			s.dragScroll, s.dragScrollAt = 0, time.Time{}
+			s.Move(x, y, true)
+			return true
 		}
-		s.Move(x, y, release)
+		scrollDir, immediate := s.edgeScrollDirection(y)
+		prevTop := s.top
+		if immediate {
+			s.scroll(scrollDir)
+		}
+		moveY := y
+		if s.fixed > 0 && moveY < s.Rect.Y+s.fixed && prevTop > 0 {
+			moveY = s.Rect.Y + s.fixed
+		}
+		s.Move(x, moveY, false)
+		s.dragX, s.dragY = x, y
+		if scrollDir != s.dragScroll || immediate {
+			s.dragScroll, s.dragScrollAt = scrollDir, time.Time{}
+		}
 		return true
 	}
 	return false
+}
+
+// edgeScrollDirection reports the drag auto-scroll direction (-1, 0, +1) and
+// whether the pointer is strictly outside the scrollable area (immediate scroll).
+// When a pane is flush with the terminal top or bottom edge, pointer coordinates
+// cannot move past [0, screenRows-1], so dragging onto the flush edge from inside
+// the pane arms tick-driven auto-scroll instead of requiring out-of-bounds rows.
+func (s *Selection) edgeScrollDirection(y int) (int, bool) {
+	scrollTop := s.Rect.Y + s.fixed
+	scrollBottom := s.Rect.Y + s.Rect.H
+	switch {
+	case y < s.Rect.Y || y < scrollTop && s.startY >= scrollTop:
+		return -1, true
+	case y >= scrollBottom:
+		return 1, true
+	case s.ScreenEdges && s.screenRows != 0 && scrollTop == 0 && y == 0 && s.startY > s.DocumentY(0):
+		return -1, false
+	case s.ScreenEdges && s.screenRows != 0 && scrollBottom >= s.screenRows && y == scrollBottom-1 && s.startY < s.DocumentY(y):
+		return 1, false
+	default:
+		return 0, false
+	}
+}
+
+// Tick advances edge-drag auto-scrolling while the pointer stays at a scroll edge.
+func (s *Selection) Tick(now time.Time) bool {
+	if !s.dragging || s.screenRows == 0 || s.dragScroll == 0 {
+		return false
+	}
+	if s.dragScrollAt.IsZero() {
+		s.dragScrollAt = now.Add(selectionEdgeScrollDelay)
+		return false
+	}
+	if now.Before(s.dragScrollAt) {
+		return false
+	}
+	s.dragScrollAt = now.Add(selectionEdgeScrollInterval)
+	prevTop := s.top
+	s.scroll(s.dragScroll)
+	if s.top == prevTop {
+		return false
+	}
+	moveY := s.dragY
+	if s.fixed > 0 && moveY < s.Rect.Y+s.fixed {
+		moveY = s.Rect.Y + s.fixed
+	}
+	s.Move(s.dragX, moveY, false)
+	return true
 }
 
 func (s *Selection) ScrollKey(key string) bool {
