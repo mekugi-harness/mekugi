@@ -190,11 +190,11 @@
       commandFiles.check(untrack(() => candidates));
     }
   });
-  // A command with no label is its own subject: its first line takes the label,
-  // followed by any label that annotates it.
+  // A command with no label is its own subject: its first nonblank line takes
+  // the label, followed by any label that annotates it.
   const headline = $derived(
     (!value.label || annotates(value)) && !reads.length && !search && code
-      ? (value.codePreview ?? excerpt ?? code.split("\n")[0])
+      ? (value.codePreview ?? excerpt ?? code.split("\n").find((line) => line.trim()) ?? "")
       : undefined,
   );
   // Tool arguments and results often carry JSON text inside a JSON string;

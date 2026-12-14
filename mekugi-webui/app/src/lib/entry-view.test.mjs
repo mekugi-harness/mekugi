@@ -201,6 +201,29 @@ test("deferred replies keep their authored summary and Details disclosure", () =
   assert.match(html, /data-slot="trace-line"/);
 });
 
+test("a script opening with a blank line is headed by its first command", () => {
+  const [value] = commandValues({
+    type: "commandExecution",
+    id: "heredoc",
+    command: "bash -lc '\npython3 - <<PY\nprint(1)\nPY\n'",
+    cwd: "/repo",
+    status: "completed",
+    exitCode: 0,
+    display: {
+      script: "\npython3 - <<'PY'\nprint(1)\nPY\n",
+      segments: [],
+      stepKinds: ["run"],
+      stepSubjects: [null],
+      stepDetails: [null],
+      effectiveCwd: null,
+    },
+  });
+  const line = text(view([value]))
+    .replace(/\s+/g, " ")
+    .trim();
+  expect(line).toContain("Ran python3 - &lt;&lt;'PY' …");
+});
+
 test("a run of edits names its shared programs once and keeps each edit's own", () => {
   const html = view([
     { kind: "op", verb: "Run", code: "python3 - <<'PY'", lang: "bash" },
