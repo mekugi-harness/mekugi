@@ -132,9 +132,14 @@
     void link?.range?.first;
     void link?.range?.last;
     void file;
-    if (target)
+    const pane = content;
+    // Scroll only the pane: scrollIntoView would also scroll the page and app shell.
+    if (target && pane)
       void tick().then(() => {
-        if (target.isConnected) target.scrollIntoView({ block: "center", inline: "nearest" });
+        if (!target.isConnected) return;
+        const view = pane.getBoundingClientRect();
+        const range = target.getBoundingClientRect();
+        pane.scrollTop += range.top - view.top - (view.height - range.height) / 2;
       });
   });
 </script>

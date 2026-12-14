@@ -19,6 +19,7 @@ async (page) => {
     "/workspace/src/two.go": "two 1\ntwo 2\ntwo 3\ntwo 4\n",
     "/workspace/src/fixtures": "extensionless file\n",
     "/workspace/pkg/sub/rel.go": "rel 1\nrel 2\nrel 3\nrel 4\n",
+    "/workspace/src/long.go": Array.from({ length: 300 }, (_, i) => `long ${i + 1}\n`).join(""),
   };
   const restoredTurn = {
     id: "turn-restored",
@@ -27,21 +28,22 @@ async (page) => {
       {
         id: "cmd-reads",
         type: "commandExecution",
-        command: 'mcat "src/my file.go" 1:2 5:6 src/two.go 3:4',
+        command: 'mcat "src/my file.go" 1:2 5:6 src/two.go 3:4 src/long.go 280:281',
         cwd: "/workspace",
         status: "completed",
         exitCode: 0,
         display: {
-          script: 'mcat "src/my file.go" 1:2 5:6 src/two.go 3:4',
-          segments: ['mcat "src/my file.go" 1:2 5:6 src/two.go 3:4'],
+          script: 'mcat "src/my file.go" 1:2 5:6 src/two.go 3:4 src/long.go 280:281',
+          segments: ['mcat "src/my file.go" 1:2 5:6 src/two.go 3:4 src/long.go 280:281'],
           stepKinds: ["read"],
-          stepSubjects: ['src/my file.go 1:2 5:6 src/two.go 3:4'],
+          stepSubjects: ['src/my file.go 1:2 5:6 src/two.go 3:4 src/long.go 280:281'],
           stepDetails: [
             {
               type: "reads",
               targets: [
                 { path: "src/my file.go", ranges: ["1:2", "5:6"] },
                 { path: "src/two.go", ranges: ["3:4"] },
+                { path: "src/long.go", ranges: ["280:281"] },
               ],
             },
           ],
@@ -306,6 +308,51 @@ async (page) => {
     undefined,
     { timeout: 5000 },
   );
+
+  // 2b. A deep range scrolls only the details pane, never the page or app shell.
+  // A spacer makes the document scrollable, like stray overflow in a live session.
+  await page.evaluate(() => {
+    const spacer = document.createElement("div");
+    spacer.id = "scroll-spacer";
+    spacer.style.height = "2000px";
+    document.body.append(spacer);
+  });
+  await page
+    .locator('button[data-command-target="/workspace/src/long.go"][data-command-range="280:281"]')
+    .click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#activity-details mark")?.innerText?.trim() ===
+      "long 280\nlong 281",
+    undefined,
+    { timeout: 5000 },
+  );
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const deepScroll = await page.evaluate(() => {
+    const details = document.querySelector("#activity-details");
+    const pane = details.lastElementChild;
+    const mark = details.querySelector("mark");
+    const shifted = [];
+    for (let node = details; node; node = node.parentElement) {
+      if (node.scrollTop || node.scrollLeft) shifted.push(node.id || node.tagName);
+    }
+    const paneBox = pane.getBoundingClientRect();
+    const markBox = mark.getBoundingClientRect();
+    return {
+      shifted,
+      window: [window.scrollX, window.scrollY],
+      paneScrolled: pane.scrollTop > 0,
+      markVisible: markBox.top >= paneBox.top && markBox.bottom <= paneBox.bottom,
+    };
+  });
+  equal(
+    deepScroll,
+    { shifted: [], window: [0, 0], paneScrolled: true, markVisible: true },
+    "deep range scroll",
+  );
+  await page.evaluate(() => document.getElementById("scroll-spacer").remove());
 
   // 3. Clicking the file pill without a range opens the file without a line jump (<mark>).
   await page
