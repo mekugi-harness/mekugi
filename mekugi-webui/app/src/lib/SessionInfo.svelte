@@ -87,7 +87,7 @@
         [
           "Context",
           root?.context != null
-            ? `${tokens(root.context)}${root.window ? ` of ${tokens(root.window)}` : ""}`
+            ? `${root.contextEstimated ? "~" : ""}${tokens(root.context)}${root.window ? ` of ${tokens(root.window)}` : ""}`
             : undefined,
         ],
         ["Cost", root?.cost != null ? atLeast(cost(root.cost), root.costPartial) : undefined],

@@ -4081,6 +4081,7 @@ mod tests {
                 codex_rollout_budget_units: None,
             },
             last_usage_includes_reasoning: None,
+            last_usage_estimated: false,
             last_token_usage: TokenUsage {
                 input_tokens: 10,
                 cached_input_tokens: 5,

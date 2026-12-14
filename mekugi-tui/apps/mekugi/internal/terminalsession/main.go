@@ -451,7 +451,13 @@ func contextLevels(theme diffrender.Theme, c sessionpresentation.Caption) []stri
 	}
 	if c.ContextWindow == 0 {
 		return []string{activityui.ContextWindowLabel(activitypresentation.Agent{
-			ContextKnown: c.ContextKnown, ContextTokens: c.ContextTokens, ContextWindow: c.ContextWindow}), ""}
+			AgentFacts: activitypresentation.AgentFacts{
+				ContextKnown:     c.ContextKnown,
+				ContextEstimated: c.ContextEstimated,
+				ContextTokens:    c.ContextTokens,
+				ContextWindow:    c.ContextWindow,
+			},
+		}), ""}
 	}
 	used := min(1, float64(c.ContextTokens)/float64(c.ContextWindow))
 	color := captionModel(theme)
@@ -461,9 +467,13 @@ func contextLevels(theme diffrender.Theme, c sessionpresentation.Caption) []stri
 	case used >= .6:
 		color = theme.Warning()
 	}
-	percent := color + fmt.Sprintf("%.0f%%", 100*used) + terminalui.Reset
+	prefix := ""
+	if c.ContextEstimated {
+		prefix = "~"
+	}
+	percent := color + fmt.Sprintf("%s%.0f%%", prefix, 100*used) + terminalui.Reset
 	bar := contextBar(used, color) + " " + percent
-	tokens := activityui.FormatUsageTokens(c.ContextTokens) + "/" + activityui.FormatUsageTokens(c.ContextWindow)
+	tokens := prefix + activityui.FormatUsageTokens(c.ContextTokens) + "/" + activityui.FormatUsageTokens(c.ContextWindow)
 	return []string{bar + terminalui.Dim + " " + tokens + terminalui.Undim, bar, percent, ""}
 }
 

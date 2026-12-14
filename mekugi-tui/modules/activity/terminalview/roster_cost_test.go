@@ -71,3 +71,41 @@ func BenchmarkNativeRosterRetainedSource(b *testing.B) {
 		v.RosterSheet(120, 4, now)
 	}
 }
+
+func TestContextWindowLabelEstimatedPrefix(t *testing.T) {
+	measured := ContextWindowLabel(presentation.Agent{
+		AgentFacts: presentation.AgentFacts{
+			ContextKnown:     true,
+			ContextEstimated: false,
+			ContextTokens:    24_000,
+			ContextWindow:    200_000,
+		},
+	})
+	if measured != "24K/200K • 12%" {
+		t.Fatalf("unexpected measured label: %q", measured)
+	}
+
+	estimated := ContextWindowLabel(presentation.Agent{
+		AgentFacts: presentation.AgentFacts{
+			ContextKnown:     true,
+			ContextEstimated: true,
+			ContextTokens:    24_000,
+			ContextWindow:    200_000,
+		},
+	})
+	if estimated != "~24K/200K • ~12%" {
+		t.Fatalf("unexpected estimated label: %q", estimated)
+	}
+
+	noWindow := ContextWindowLabel(presentation.Agent{
+		AgentFacts: presentation.AgentFacts{
+			ContextKnown:     true,
+			ContextEstimated: true,
+			ContextTokens:    4_000,
+			ContextWindow:    0,
+		},
+	})
+	if noWindow != "~4K used" {
+		t.Fatalf("unexpected estimated label without window: %q", noWindow)
+	}
+}

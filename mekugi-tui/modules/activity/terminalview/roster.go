@@ -435,11 +435,15 @@ func ContextWindowLabel(agent activitypresentation.Agent) string {
 	if !agent.ContextKnown {
 		return "0%"
 	}
-	used := FormatUsageTokens(agent.ContextTokens)
+	prefix := ""
+	if agent.ContextEstimated {
+		prefix = "~"
+	}
+	used := prefix + FormatUsageTokens(agent.ContextTokens)
 	if agent.ContextWindow == 0 {
 		return used + " used"
 	}
-	return fmt.Sprintf("%s/%s • %.0f%%", used, FormatUsageTokens(agent.ContextWindow), 100*float64(agent.ContextTokens)/float64(agent.ContextWindow))
+	return fmt.Sprintf("%s/%s • %s%.0f%%", used, FormatUsageTokens(agent.ContextWindow), prefix, 100*float64(agent.ContextTokens)/float64(agent.ContextWindow))
 }
 
 // NativeGlyph uses role colors when known; the glyph shape preserves status.

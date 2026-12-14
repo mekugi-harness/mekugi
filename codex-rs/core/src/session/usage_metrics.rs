@@ -388,6 +388,7 @@ impl ThreadUsageMetrics {
             total_token_usage: TokenUsage::default(),
             last_token_usage: TokenUsage::default(),
             last_usage_includes_reasoning: None,
+            last_usage_estimated: false,
             model_context_window: None,
         }));
         self.apply_to(&mut usage);
@@ -460,6 +461,7 @@ mod tests {
             usage_partial: false,
             usage_unavailable: false,
             roundtrips_partial: false,
+            context_estimated: false,
             turns: None,
             last_response_at: None,
             last_completed_at: None,

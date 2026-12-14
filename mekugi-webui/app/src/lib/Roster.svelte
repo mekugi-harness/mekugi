@@ -316,7 +316,7 @@
                   ].filter((row): row is { label: string; value: string } => Boolean(row))}
                   <ContextCard
                     percent={pct}
-                    usedLabel={tokens(agent.context)}
+                    usedLabel={`${agent.contextEstimated ? "~" : ""}${tokens(agent.context)}`}
                     limitLabel={agent.window ? tokens(agent.window) : undefined}
                     rows={breakdown}
                     label={`Context breakdown for ${name(agent)}`}
@@ -325,9 +325,13 @@
                       : "relative z-10"}
                   >
                     <span class="whitespace-nowrap" title="Context used"
-                      >{#if pct !== undefined}<span class="text-ink">{pct}%</span>
+                      >{#if pct !== undefined}<span class="text-ink"
+                          >{agent.contextEstimated ? "~" : ""}{pct}%</span
+                        >
                         <span class="text-muted">·</span>{/if}
-                      <span class="text-ink">{tokens(agent.context)}</span>
+                      <span class="text-ink"
+                        >{agent.contextEstimated ? "~" : ""}{tokens(agent.context)}</span
+                      >
                       <span class="text-muted"
                         >{agent.window ? `of ${tokens(agent.window)} context` : "context"}</span
                       ></span

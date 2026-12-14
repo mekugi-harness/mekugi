@@ -1191,6 +1191,7 @@ function usageFields(usage: ThreadTokenUsage) {
     roundtripsPartial: usage.roundtripsPartial,
     context: usage.last.totalTokens || (usage.modelContextWindow ? 0 : undefined),
     window: usage.modelContextWindow ?? undefined,
+    contextEstimated: Boolean(usage.contextEstimated),
   };
 }
 
@@ -1892,6 +1893,7 @@ export class Stream {
           roundtripsPartial: prev.roundtripsPartial ?? next.roundtripsPartial,
           context: next.context ?? prev.context,
           window: next.window ?? prev.window,
+          contextEstimated: next.contextEstimated ?? prev.contextEstimated,
         };
       });
       this.roster = { total: agents.length, agents };
@@ -2476,6 +2478,8 @@ export class Stream {
                   turns: usage.turns ?? a.turns,
                   context: usage.context ?? a.context,
                   window: usage.window ?? a.window,
+                  contextEstimated:
+                    usage.context != null ? usage.contextEstimated : a.contextEstimated,
                 }
               : a,
           ),

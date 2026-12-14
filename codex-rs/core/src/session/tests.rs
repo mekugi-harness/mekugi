@@ -2368,6 +2368,7 @@ async fn record_initial_history_seeds_token_info_from_rollout() {
             codex_rollout_budget_units: None,
         },
         last_usage_includes_reasoning: None,
+        last_usage_estimated: false,
         last_token_usage: TokenUsage {
             input_tokens: 3,
             cached_input_tokens: 0,
@@ -2390,6 +2391,7 @@ async fn record_initial_history_seeds_token_info_from_rollout() {
             codex_rollout_budget_units: None,
         },
         last_usage_includes_reasoning: None,
+        last_usage_estimated: false,
         last_token_usage: TokenUsage {
             input_tokens: 10,
             cached_input_tokens: 0,
@@ -2540,6 +2542,7 @@ async fn recompute_token_usage_updates_model_context_window() {
         state.set_token_info(Some(TokenUsageInfo {
             total_token_usage: TokenUsage::default(),
             last_usage_includes_reasoning: None,
+            last_usage_estimated: false,
             last_token_usage: TokenUsage::default(),
             model_context_window: Some(258_400),
         }));
@@ -2554,6 +2557,32 @@ async fn recompute_token_usage_updates_model_context_window() {
 
     let actual = session.state.lock().await.token_info().expect("token info");
     assert_eq!(actual.model_context_window, Some(128_000));
+    assert!(actual.last_usage_estimated);
+}
+
+#[tokio::test]
+async fn recompute_token_usage_marks_estimated_and_emits_token_count_event() {
+    let (session, turn_context, rx) = make_session_and_context_with_rx().await;
+
+    let item = user_message("hello post-reset");
+    session
+        .record_conversation_items(
+            &turn_context,
+            turn_context.model_info(),
+            std::slice::from_ref(&item),
+        )
+        .await;
+    while rx.try_recv().is_ok() {}
+
+    session.recompute_token_usage(&turn_context).await;
+
+    let event = rx.recv().await.expect("token count event");
+    let EventMsg::TokenCount(token_count) = event.msg else {
+        panic!("expected TokenCount event, got {:?}", event.msg);
+    };
+    let info = token_count.info.expect("token info");
+    assert!(info.last_usage_estimated);
+    assert!(info.last_token_usage.total_tokens > 0);
 }
 
 #[test_case(crate::session::TokenUsageContext::Sampling { includes_reasoning: false, input_item_count: 0 }; "sampling")]
@@ -2662,6 +2691,7 @@ async fn record_token_usage_info_notifies_extension_contributors(
             context,
             crate::session::TokenUsageContext::SpendingOnly
         )),
+        last_usage_estimated: false,
         last_token_usage: match context {
             crate::session::TokenUsageContext::Sampling { .. } => second_usage.clone(),
             crate::session::TokenUsageContext::SpendingOnly => first_usage.clone(),
@@ -2676,6 +2706,7 @@ async fn record_token_usage_info_notifies_extension_contributors(
             token_usage: TokenUsageInfo {
                 total_token_usage: first_usage.clone(),
                 last_usage_includes_reasoning: Some(true),
+                last_usage_estimated: false,
                 last_token_usage: first_usage,
                 model_context_window: turn_context.model_context_window(),
             },
@@ -2694,6 +2725,7 @@ async fn record_token_usage_info_notifies_extension_contributors(
                     } => Some(includes_reasoning),
                     crate::session::TokenUsageContext::SpendingOnly => None,
                 },
+                last_usage_estimated: false,
                 last_token_usage: second_usage,
                 model_context_window: turn_context.model_context_window(),
             },
@@ -11077,6 +11109,7 @@ async fn set_total_token_usage(sess: &Session, total_token_usage: TokenUsage) {
     state.set_token_info(Some(TokenUsageInfo {
         total_token_usage,
         last_usage_includes_reasoning: None,
+        last_usage_estimated: false,
         last_token_usage: TokenUsage::default(),
         model_context_window: None,
     }));

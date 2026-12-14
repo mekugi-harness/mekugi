@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
@@ -149,4 +151,49 @@ func TestUISnapshotPreviewWelcome(t *testing.T) {
 	options := MainOptions{Now: time.Unix(100, 0), Focused: true, Version: "dev"}
 	frame := main.Render(transcript, &transcript.Painter, &prompts, options, 96, 14, 0)
 	uisnapshot.Assert(t, "testdata/snapshots/preview-welcome.txt", strings.Join(frame.Rows, "\n"))
+}
+
+func TestContextLevelsEstimatedPrefix(t *testing.T) {
+	theme := diffrender.DarkTheme
+
+	measured := contextLevels(theme, sessionpresentation.Caption{
+		ContextKnown:     true,
+		ContextEstimated: false,
+		ContextTokens:    24_000,
+		ContextWindow:    200_000,
+	})
+	if len(measured) < 3 {
+		t.Fatalf("expected at least 3 levels, got %d", len(measured))
+	}
+	fullMeasured := ansi.Strip(measured[0])
+	if strings.Contains(fullMeasured, "~") {
+		t.Fatalf("expected no ~ prefix for measured context, got %q", fullMeasured)
+	}
+	if !strings.Contains(fullMeasured, "12%") || !strings.Contains(fullMeasured, "24K/200K") {
+		t.Fatalf("unexpected measured context readout %q", fullMeasured)
+	}
+
+	estimated := contextLevels(theme, sessionpresentation.Caption{
+		ContextKnown:     true,
+		ContextEstimated: true,
+		ContextTokens:    24_000,
+		ContextWindow:    200_000,
+	})
+	fullEstimated := ansi.Strip(estimated[0])
+	if !strings.Contains(fullEstimated, "~12%") || !strings.Contains(fullEstimated, "~24K/200K") {
+		t.Fatalf("expected ~ prefix on percentage and tokens, got %q", fullEstimated)
+	}
+	if got := ansi.Strip(estimated[2]); got != "~12%" {
+		t.Fatalf("expected compact percentage ~12%%, got %q", got)
+	}
+
+	noWindow := contextLevels(theme, sessionpresentation.Caption{
+		ContextKnown:     true,
+		ContextEstimated: true,
+		ContextTokens:    4_000,
+		ContextWindow:    0,
+	})
+	if got := ansi.Strip(noWindow[0]); got != "~4K used" {
+		t.Fatalf("expected ~4K used without context window, got %q", got)
+	}
 }

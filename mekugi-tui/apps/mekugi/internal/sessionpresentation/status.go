@@ -73,6 +73,7 @@ type Caption struct {
 	Model, Effort, Tier          string
 	ContextTokens, ContextWindow uint64
 	ContextKnown                 bool
+	ContextEstimated             bool
 	InputTokens, OutputTokens    uint64
 	UsagePartial                 bool
 	Cost                         float64

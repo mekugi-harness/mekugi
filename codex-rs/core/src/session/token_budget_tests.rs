@@ -66,6 +66,7 @@ async fn native_history_records_typed_notice_and_emits_only_fresh_raw_item() {
                 ..Default::default()
             },
             last_usage_includes_reasoning: Some(true),
+            last_usage_estimated: false,
             model_context_window: Some(window),
         }));
     }

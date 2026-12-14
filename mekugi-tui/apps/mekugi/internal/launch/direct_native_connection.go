@@ -92,6 +92,7 @@ type directThreadUsage struct {
 	sessionapi.NativeUsage
 	ContextTokens         uint64
 	ContextWindow         uint64
+	ContextEstimated      bool
 	EstimatedCostUSD      float64
 	CostKnown             bool
 	CostPartial           bool
@@ -120,6 +121,7 @@ type directWireUsage struct {
 		TotalTokens uint64 `json:"totalTokens"`
 	} `json:"last"`
 	ModelContextWindow    uint64   `json:"modelContextWindow"`
+	ContextEstimated      bool     `json:"contextEstimated"`
 	EstimatedCostUSD      *float64 `json:"estimatedCostUsd"`
 	CostPartial           bool     `json:"costPartial"`
 	OutputTokensPerSecond *float64 `json:"outputTokensPerSecond"`
@@ -162,6 +164,7 @@ func (c *directNativeConnection) applyThreadUsageLocked(thread string, wire *dir
 		OutputTokensPerSecond: wire.OutputTokensPerSecond,
 		ContextTokens:         wire.Last.TotalTokens,
 		ContextWindow:         wire.ModelContextWindow,
+		ContextEstimated:      wire.ContextEstimated,
 		CostPartial:           wire.CostPartial,
 		LastResponse:          timestamp(wire.LastResponseAt),
 		LastCompleted:         timestamp(wire.LastCompletedAt),
@@ -962,9 +965,11 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 	displayedUsage := c.threadUsage[displayed]
 	captionCtxTokens := mainUsage.ContextTokens
 	captionCtxWindow := mainUsage.ContextWindow
+	captionCtxEstimated := mainUsage.ContextEstimated
 	if displayed == c.sideThread || displayedUsage.ContextWindow > 0 || displayedUsage.ContextTokens > 0 {
 		captionCtxTokens = displayedUsage.ContextTokens
 		captionCtxWindow = displayedUsage.ContextWindow
+		captionCtxEstimated = displayedUsage.ContextEstimated
 	}
 	var captionItems []presentation.Item
 	captionModel, captionEffort, captionTier := c.model, c.effort, c.tier
@@ -1047,20 +1052,21 @@ func (c *directNativeConnection) buildEventLocked() sessionapi.NativeEvent {
 			Animating: c.busy || composerStatus.Running || len(c.processes) > 0,
 		},
 		Caption: sessionpresentation.Caption{
-			Model:         captionModel,
-			Effort:        captionEffort,
-			Tier:          captionTier,
-			ContextTokens: captionCtxTokens,
-			ContextWindow: captionCtxWindow,
-			ContextKnown:  captionCtxWindow > 0,
-			InputTokens:   displayedUsage.InputTokens,
-			OutputTokens:  displayedUsage.OutputTokens,
-			UsagePartial:  displayedUsage.UsagePartial,
-			Cost:          displayedUsage.EstimatedCostUSD,
-			CostKnown:     displayedUsage.CostKnown,
-			CostPartial:   displayedUsage.CostPartial,
-			Items:         captionItems,
-			Limits:        directCaptionLimits(quota),
+			Model:            captionModel,
+			Effort:           captionEffort,
+			Tier:             captionTier,
+			ContextTokens:    captionCtxTokens,
+			ContextWindow:    captionCtxWindow,
+			ContextKnown:     captionCtxWindow > 0,
+			ContextEstimated: captionCtxEstimated,
+			InputTokens:      displayedUsage.InputTokens,
+			OutputTokens:     displayedUsage.OutputTokens,
+			UsagePartial:     displayedUsage.UsagePartial,
+			Cost:             displayedUsage.EstimatedCostUSD,
+			CostKnown:        displayedUsage.CostKnown,
+			CostPartial:      displayedUsage.CostPartial,
+			Items:            captionItems,
+			Limits:           directCaptionLimits(quota),
 		},
 		Pending: pending,
 		Draft: conversation.DraftView{
@@ -1376,6 +1382,7 @@ func (c *directNativeConnection) rosterLocked() []activity.AgentRow {
 			agent.ContextTokens = u.ContextTokens
 			agent.ContextWindow = u.ContextWindow
 			agent.ContextKnown = u.ContextWindow > 0
+			agent.ContextEstimated = u.ContextEstimated
 			agent.Cost = u.EstimatedCostUSD
 			agent.CostKnown = u.CostKnown
 			agent.CostPartial = u.CostPartial

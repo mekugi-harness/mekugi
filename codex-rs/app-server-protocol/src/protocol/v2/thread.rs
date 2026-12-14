@@ -2479,6 +2479,9 @@ pub struct ThreadTokenUsage {
     pub usage_unavailable: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub roundtrips_partial: bool,
+    /// Whether the last context count is a local post-reset estimate rather than provider-reported usage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context_estimated: bool,
     /// Number of native turns started by this thread, independent of transcript paging.
     #[serde(default)]
     #[ts(type = "number | null")]
@@ -2509,6 +2512,7 @@ impl From<CoreTokenUsageInfo> for ThreadTokenUsage {
             usage_partial: false,
             usage_unavailable: false,
             roundtrips_partial: false,
+            context_estimated: value.last_usage_estimated,
             turns: None,
             last_response_at: None,
             last_completed_at: None,
@@ -2858,4 +2862,41 @@ pub struct ThreadChangeCallerCounts {
     pub additions: i64,
     #[ts(type = "number")]
     pub deletions: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_protocol::protocol::TokenUsage as CoreTokenUsage;
+
+    #[test]
+    fn thread_token_usage_from_maps_context_estimated() {
+        let estimated = ThreadTokenUsage::from(CoreTokenUsageInfo {
+            total_token_usage: CoreTokenUsage::default(),
+            last_token_usage: CoreTokenUsage {
+                total_tokens: 4_000,
+                ..CoreTokenUsage::default()
+            },
+            last_usage_includes_reasoning: Some(true),
+            last_usage_estimated: true,
+            model_context_window: Some(200_000),
+        });
+        assert!(estimated.context_estimated);
+        let json = serde_json::to_value(&estimated).expect("serialize estimated usage");
+        assert_eq!(json.get("contextEstimated"), Some(&serde_json::json!(true)));
+
+        let measured = ThreadTokenUsage::from(CoreTokenUsageInfo {
+            total_token_usage: CoreTokenUsage::default(),
+            last_token_usage: CoreTokenUsage {
+                total_tokens: 4_000,
+                ..CoreTokenUsage::default()
+            },
+            last_usage_includes_reasoning: Some(true),
+            last_usage_estimated: false,
+            model_context_window: Some(200_000),
+        });
+        assert!(!measured.context_estimated);
+        let json = serde_json::to_value(&measured).expect("serialize measured usage");
+        assert!(json.get("contextEstimated").is_none());
+    }
 }

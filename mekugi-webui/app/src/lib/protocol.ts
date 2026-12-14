@@ -465,6 +465,7 @@ export type Agent = {
   usagePartial?: boolean;
   context?: number | null;
   window?: number;
+  contextEstimated?: boolean;
   added?: number | null;
   removed?: number | null;
   skills?: Array<string>;

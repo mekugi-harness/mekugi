@@ -51,6 +51,7 @@ type AgentFacts struct {
 	TokensKnown, UsagePartial, RoundtripsPartial bool
 	ContextTokens, ContextWindow                 uint64
 	ContextKnown                                 bool
+	ContextEstimated                             bool
 }
 
 // Source: internal/router/live_activity_record.go:9:87@[ebde9ad5].

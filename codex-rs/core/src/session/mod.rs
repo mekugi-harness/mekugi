@@ -5837,6 +5837,7 @@ impl Session {
                     let mut info = state.token_info().unwrap_or(TokenUsageInfo {
                         total_token_usage: TokenUsage::default(),
                         last_usage_includes_reasoning: None,
+                        last_usage_estimated: false,
                         last_token_usage: TokenUsage::default(),
                         model_context_window: turn_context.model_context_window(),
                     });
@@ -5846,6 +5847,7 @@ impl Session {
                     // Contributors receive the reported usage; stored context stays unchanged.
                     info.last_token_usage = token_usage.clone();
                     info.last_usage_includes_reasoning = None;
+                    info.last_usage_estimated = false;
                     info.model_context_window = turn_context
                         .model_context_window()
                         .or(info.model_context_window);
@@ -5886,6 +5888,7 @@ impl Session {
             let mut info = state.token_info().unwrap_or(TokenUsageInfo {
                 total_token_usage: TokenUsage::default(),
                 last_usage_includes_reasoning: None,
+                last_usage_estimated: false,
                 last_token_usage: TokenUsage::default(),
                 model_context_window: None,
             });
@@ -5906,6 +5909,7 @@ impl Session {
 
             // The local estimate already includes every retained reasoning item.
             info.last_usage_includes_reasoning = Some(true);
+            info.last_usage_estimated = true;
             state
                 .history
                 .set_token_info_with_boundary(Some(info), history.raw_items().len());

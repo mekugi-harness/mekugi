@@ -2849,6 +2849,9 @@ pub struct TokenUsageInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_usage_includes_reasoning: Option<bool>,
+    /// Whether `last_token_usage` is a local post-reset estimate rather than provider-reported usage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_usage_estimated: bool,
     // TODO(aibrahim): make this not optional
     #[ts(type = "number | null")]
     pub model_context_window: Option<i64>,
@@ -2866,6 +2869,7 @@ impl TokenUsageInfo {
             None => Self {
                 total_token_usage: TokenUsage::default(),
                 last_usage_includes_reasoning: None,
+                last_usage_estimated: false,
                 last_token_usage: TokenUsage::default(),
                 model_context_window,
             },
@@ -2873,6 +2877,7 @@ impl TokenUsageInfo {
         info.total_token_usage.add_assign(last);
         info.last_token_usage = last.clone();
         info.last_usage_includes_reasoning = Some(includes_reasoning);
+        info.last_usage_estimated = false;
         if let Some(model_context_window) = model_context_window {
             info.model_context_window = Some(model_context_window);
         }
@@ -2889,6 +2894,7 @@ impl TokenUsageInfo {
             ..TokenUsage::default()
         };
         self.last_usage_includes_reasoning = None;
+        self.last_usage_estimated = false;
         self.last_token_usage = TokenUsage {
             total_tokens: delta,
             ..TokenUsage::default()
@@ -2899,6 +2905,7 @@ impl TokenUsageInfo {
         let mut info = Self {
             total_token_usage: TokenUsage::default(),
             last_usage_includes_reasoning: None,
+            last_usage_estimated: false,
             last_token_usage: TokenUsage::default(),
             model_context_window: Some(context_window),
         };
@@ -7256,6 +7263,7 @@ mod tests {
         let initial = Some(TokenUsageInfo {
             total_token_usage: TokenUsage::default(),
             last_usage_includes_reasoning: None,
+            last_usage_estimated: false,
             last_token_usage: TokenUsage::default(),
             model_context_window: Some(258_400),
         });
@@ -7284,6 +7292,7 @@ mod tests {
         let initial = Some(TokenUsageInfo {
             total_token_usage: TokenUsage::default(),
             last_usage_includes_reasoning: None,
+            last_usage_estimated: false,
             last_token_usage: TokenUsage::default(),
             model_context_window: Some(258_400),
         });
@@ -7302,5 +7311,30 @@ mod tests {
         );
 
         assert_eq!(info.model_context_window, Some(258_400));
+    }
+
+    #[test]
+    fn token_usage_info_new_or_append_clears_last_usage_estimated() {
+        let initial = Some(TokenUsageInfo {
+            total_token_usage: TokenUsage::default(),
+            last_usage_includes_reasoning: Some(true),
+            last_usage_estimated: true,
+            last_token_usage: TokenUsage {
+                total_tokens: 4_000,
+                ..TokenUsage::default()
+            },
+            model_context_window: Some(200_000),
+        });
+        let last = TokenUsage {
+            input_tokens: 1_200,
+            output_tokens: 300,
+            total_tokens: 1_500,
+            ..TokenUsage::default()
+        };
+
+        let info = TokenUsageInfo::new_or_append(&initial, &last, true, None);
+
+        assert!(!info.last_usage_estimated);
+        assert_eq!(info.last_token_usage.total_tokens, 1_500);
     }
 }

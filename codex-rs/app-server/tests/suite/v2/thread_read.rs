@@ -182,6 +182,7 @@ async fn thread_read_returns_summary_without_turns() -> Result<()> {
                     total_token_usage: TokenUsage::default(),
                     last_token_usage: TokenUsage { total_tokens: 123, ..Default::default() },
                     last_usage_includes_reasoning: None,
+                    last_usage_estimated: false,
                     model_context_window: Some(1000),
                 }),
                 rate_limits: None,
