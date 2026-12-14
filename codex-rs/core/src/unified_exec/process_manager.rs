@@ -314,13 +314,15 @@ impl TerminalSession {
     #[tracing::instrument(level = "trace", skip_all)]
     pub(super) async fn completed_result(&self, budget: usize) -> ExecCommandToolOutput {
         let process = &self.process;
-        let buffers = process.output_handles().output_buffer.lock().await;
-        let original_token_count = usize::try_from(approx_tokens_from_byte_count(
-            buffers.transcript.total_bytes(),
-        ))
-        .unwrap_or(usize::MAX);
-        let mut raw_output = CapturedStream::from(&buffers.transcript);
-        drop(buffers);
+        let (original_token_count, mut raw_output) = {
+            let buffers = process.output_handles().output_buffer.lock().await;
+            let original_token_count = usize::try_from(approx_tokens_from_byte_count(
+                buffers.transcript.total_bytes(),
+            ))
+            .unwrap_or(usize::MAX);
+            let raw_output = CapturedStream::from(&buffers.transcript);
+            (original_token_count, raw_output)
+        };
         let details = process.result_details(&mut raw_output, Some(budget)).await;
         ExecCommandToolOutput {
             details,

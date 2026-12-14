@@ -876,20 +876,9 @@ impl ShellChangeTracker {
         if keys.is_empty() {
             return Vec::new();
         }
-        let matching: Vec<String> = self
-            .pending
-            .iter()
-            .filter_map(|(path, change)| {
-                change
-                    .keys
-                    .iter()
-                    .any(|k| keys.contains(k))
-                    .then(|| path.clone())
-            })
-            .collect();
-        matching
-            .into_iter()
-            .filter_map(|path| self.pending.remove(&path))
+        self.pending
+            .extract_if(.., |_, change| change.keys.iter().any(|k| keys.contains(k)))
+            .map(|(_, change)| change)
             .collect()
     }
 

@@ -142,7 +142,11 @@ async fn stop_background_terminal_notifies_model_without_starting_turn(
     timeout(WAIT, server.wait_for_request_count(2)).await?;
     let mut release_response = Some(release_response);
     if timing == StopTiming::Idle {
-        release_response.take().unwrap().send(()).unwrap();
+        release_response
+            .take()
+            .context("response gate")?
+            .send(())
+            .map_err(|()| anyhow::anyhow!("response gate receiver dropped"))?;
         let completed: TurnCompletedNotification =
             timeout(WAIT, app.read_notification("turn/completed")).await??;
         assert_eq!(completed.turn.id, turn.id);
@@ -247,7 +251,10 @@ async fn stop_background_terminal_notifies_model_without_starting_turn(
 
     match timing {
         StopTiming::Active | StopTiming::BeforeReset => {
-            release_response.unwrap().send(()).unwrap();
+            release_response
+                .context("response gate")?
+                .send(())
+                .map_err(|()| anyhow::anyhow!("response gate receiver dropped"))?;
             let completed: TurnCompletedNotification =
                 timeout(WAIT, app.read_notification("turn/completed")).await??;
             assert_eq!(completed.turn.id, turn.id);

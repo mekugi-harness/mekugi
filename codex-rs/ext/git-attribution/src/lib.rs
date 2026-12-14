@@ -16,6 +16,7 @@ use codex_extension_api::WorldStateContributionInput;
 use codex_extension_api::WorldStateSectionContribution;
 use codex_http_client::HttpClientFactory;
 use codex_login::AuthManager;
+use codex_login::CodexAuth;
 use codex_model_provider::ProviderAuthContext;
 use tokio_util::task::AbortOnDropHandle;
 
@@ -137,7 +138,7 @@ impl TurnLifecycleContributor for GitAttributionExtension {
             let Some(cached) = auth
                 .credentials
                 .auth_cached()
-                .filter(|auth| auth.uses_codex_backend())
+                .filter(CodexAuth::uses_codex_backend)
             else {
                 return;
             };

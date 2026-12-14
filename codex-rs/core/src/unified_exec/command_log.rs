@@ -41,7 +41,7 @@ pub(crate) struct CommandDetails {
 }
 
 #[derive(Default)]
-enum Escape {
+enum EscapeState {
     #[default]
     Text,
     Start,
@@ -62,7 +62,7 @@ pub(super) struct CommandLog {
     line_start: u64,
     newlines: u64,
     cr: bool,
-    escape: Escape,
+    escape: EscapeState,
 }
 
 impl CommandLog {
@@ -84,15 +84,15 @@ impl CommandLog {
         }
         for &byte in bytes {
             self.escape = match (&self.escape, byte) {
-                (Escape::Text, 0x1b) => Escape::Start,
-                (Escape::Start, b'[') => Escape::Csi,
-                (Escape::Start, b']' | b'P' | b'_' | b'^') => Escape::String,
-                (Escape::Start, _) | (Escape::Csi, 0x40..=0x7e) => Escape::Text,
-                (Escape::Csi, _) => Escape::Csi,
-                (Escape::String, 7) | (Escape::StringEscape, b'\\') => Escape::Text,
-                (Escape::String, 0x1b) => Escape::StringEscape,
-                (Escape::String | Escape::StringEscape, _) => Escape::String,
-                (Escape::Text, _) => {
+                (EscapeState::Text, 0x1b) => EscapeState::Start,
+                (EscapeState::Start, b'[') => EscapeState::Csi,
+                (EscapeState::Start, b']' | b'P' | b'_' | b'^') => EscapeState::String,
+                (EscapeState::Start, _) | (EscapeState::Csi, 0x40..=0x7e) => EscapeState::Text,
+                (EscapeState::Csi, _) => EscapeState::Csi,
+                (EscapeState::String, 7) | (EscapeState::StringEscape, b'\\') => EscapeState::Text,
+                (EscapeState::String, 0x1b) => EscapeState::StringEscape,
+                (EscapeState::String | EscapeState::StringEscape, _) => EscapeState::String,
+                (EscapeState::Text, _) => {
                     if self.cr && byte != b'\n' {
                         self.pending
                             .truncate(self.line_start.saturating_sub(self.written) as usize);
@@ -106,7 +106,7 @@ impl CommandLog {
                         self.newlines += 1;
                         self.line_start = self.len();
                     }
-                    Escape::Text
+                    EscapeState::Text
                 }
             };
         }

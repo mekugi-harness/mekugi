@@ -220,6 +220,10 @@ impl UnifiedExecProcess {
         }
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "serialize CommandLog flush and tail read with output buffer updates"
+    )]
     #[tracing::instrument(level = "trace", skip_all)]
     pub(super) async fn result_details(
         &self,
@@ -783,10 +787,7 @@ impl UnifiedExecProcess {
                     } = response;
                     for chunk in chunks.into_iter().filter(|chunk| chunk.seq > last_seq) {
                         let bytes = chunk.chunk.into_inner();
-                        let mut guard = output_buffer.lock().await;
-                        guard.log.append(&bytes).await;
-                        guard.push_chunk(chunk.stream, &bytes);
-                        drop(guard);
+                        append_output_chunk(&output_buffer, chunk.stream, &bytes).await;
                         let _ = output_tx.send(bytes);
                         output_notify.notify_waiters();
                     }
@@ -827,10 +828,7 @@ impl UnifiedExecProcess {
                         }
                         last_seq = chunk.seq;
                         let bytes = chunk.chunk.into_inner();
-                        let mut guard = output_buffer.lock().await;
-                        guard.log.append(&bytes).await;
-                        guard.push_chunk(chunk.stream, &bytes);
-                        drop(guard);
+                        append_output_chunk(&output_buffer, chunk.stream, &bytes).await;
                         let _ = output_tx.send(bytes);
                         output_notify.notify_waiters();
                     }
@@ -905,10 +903,7 @@ impl UnifiedExecProcess {
                     chunk = stderr.recv(), if stderr_open => (ExecOutputStream::Stderr, chunk),
                 };
                 if let Some(chunk) = chunk {
-                    let mut guard = output_buffer.lock().await;
-                    guard.log.append(&chunk).await;
-                    guard.push_chunk(stream, &chunk);
-                    drop(guard);
+                    append_output_chunk(&output_buffer, stream, &chunk).await;
                     let _ = output_tx.send(chunk);
                     output_notify.notify_waiters();
                 } else if stream == ExecOutputStream::Stdout {
@@ -943,4 +938,18 @@ impl Drop for UnifiedExecProcess {
         }
         self.terminate();
     }
+}
+
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "serialize CommandLog file writes with output buffer updates"
+)]
+async fn append_output_chunk(
+    output_buffer: &Mutex<OutputBuffers>,
+    stream: ExecOutputStream,
+    bytes: &[u8],
+) {
+    let mut guard = output_buffer.lock().await;
+    guard.log.append(bytes).await;
+    guard.push_chunk(stream, bytes);
 }

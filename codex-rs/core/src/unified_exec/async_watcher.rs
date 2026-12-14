@@ -229,6 +229,19 @@ async fn notify_completion(session: &Arc<Session>, step: &StepContext, terminal:
         .await;
 }
 
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "serialize CommandLog finish with pending buffer drain"
+)]
+async fn finish_output_log(
+    output_buffer: &Mutex<OutputBuffers>,
+    termination_reason: Option<&'static str>,
+) {
+    let mut buffers = output_buffer.lock().await;
+    buffers.log.finish(termination_reason).await;
+    buffers.pending = Default::default();
+}
+
 /// Spawn a background watcher that waits for the PTY to exit and then emits a
 /// single ExecCommandEnd event with the aggregated transcript.
 #[allow(clippy::too_many_arguments)]
@@ -346,9 +359,11 @@ pub(crate) fn spawn_exit_watcher(
             .await;
         let handed_off = process.background.load(Ordering::Acquire);
         if handed_off || process.cancel_foreground.is_cancelled() {
-            let mut buffers = process.output_handles().output_buffer.lock().await;
-            buffers.log.finish(process.termination_reason()).await;
-            buffers.pending = Default::default();
+            finish_output_log(
+                &process.output_handles().output_buffer,
+                process.termination_reason(),
+            )
+            .await;
         }
         if !process.termination_requested.load(Ordering::Acquire) {
             process.close_transport();

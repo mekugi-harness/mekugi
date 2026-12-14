@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
 
 use futures::future::join_all;
 
@@ -108,13 +110,19 @@ pub struct SessionStartProgress {
 }
 
 impl SessionStartProgress {
+    fn lock_finished(&self) -> MutexGuard<'_, Vec<(ConfiguredHandler, StartResults)>> {
+        self.finished.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn result(&self, handler: &ConfiguredHandler) -> Option<StartResults> {
-        self.finished
-            .lock()
-            .expect("session start progress")
+        self.lock_finished()
             .iter()
             .find(|(completed, _)| completed == handler)
             .map(|(_, results)| results.clone())
+    }
+
+    fn record(&self, handler: ConfiguredHandler, results: StartResults) {
+        self.lock_finished().push((handler, results));
     }
 }
 
@@ -230,11 +238,7 @@ pub(crate) async fn run(
                     parse_completed,
                 )
                 .await;
-                progress
-                    .finished
-                    .lock()
-                    .expect("session start progress")
-                    .push((handler.clone(), results.clone()));
+                progress.record(handler.clone(), results.clone());
                 results
             }
         }))

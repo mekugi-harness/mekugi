@@ -51,7 +51,7 @@ async fn away_holds_questions_until_the_user_replies() -> Result<()> {
         }],
     ])
     .await;
-    MockResponsesConfig::new(&server.uri())
+    MockResponsesConfig::new(server.uri())
         .with_approval_policy("on-request")
         .write(codex_home.path())?;
     let mut app = TestAppServer::builder()
