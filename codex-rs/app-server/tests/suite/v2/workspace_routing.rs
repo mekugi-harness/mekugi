@@ -37,7 +37,7 @@ use wiremock::matchers::path;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 60);
 
-async fn config(home: &TempDir, backend: &MockServer) -> Result<()> {
+fn config(home: &TempDir, backend: &MockServer) -> Result<()> {
     std::fs::write(
         home.path().join("config.toml"),
         format!(
@@ -45,16 +45,6 @@ async fn config(home: &TempDir, backend: &MockServer) -> Result<()> {
             backend.uri()
         ),
     )?;
-    // Routing uses a plain HTTP fixture; restricted policies require HTTPS/WSS.
-    Mock::given(method("GET")).and(path("/backend-api/wham/config/bundle"))
-        .respond_with(|request: &wiremock::Request| {
-            let account_id = request.headers.get("chatgpt-account-id").expect("workspace header")
-                .to_str().expect("workspace header text");
-            ResponseTemplate::new(200).set_body_json(json!({"requirements_toml": {"enterprise_managed": [{
-                "id": "workspace-policy", "name": "Workspace policy",
-                "contents": format!("[application.network]\nenabled = false\n[application.network.domains]\n'{account_id}.example' = 'allow'"),
-            }]}}))
-        }).mount(backend).await;
     Ok(())
 }
 
@@ -94,13 +84,11 @@ fn routing(account: &str, origin: &str, routing: &str) -> Value {
     json!({"chatgptAccountId": account, "backendOrigin": origin, "accountRoutingOverride": routing})
 }
 
-#[test_case(0, 0, "pro"; "immediate_responses")]
-#[test_case(6, 0, "pro"; "slow_accounts_response")]
-#[test_case(0, 12, "enterprise"; "slow_cloud_bundle_response")]
+#[test_case(0, "pro"; "immediate_responses")]
+#[test_case(6, "pro"; "slow_accounts_response")]
 #[tokio::test]
 async fn saved_workspace_is_discovered_once_and_not_the_default_account(
     accounts_delay_secs: u64,
-    bundle_delay_secs: u64,
     plan_type: &str,
 ) -> Result<()> {
     let backend = MockServer::start().await;
@@ -115,21 +103,7 @@ async fn saved_workspace_is_discovered_once_and_not_the_default_account(
         .expect(if accounts_delay_secs > 5 { 2 } else { 1 })
         .mount(&backend).await;
     let home = TempDir::new()?;
-    config(&home, &backend).await?;
-    if bundle_delay_secs > 0 {
-        Mock::given(method("GET"))
-            .and(path("/backend-api/wham/config/bundle"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({}))
-                    .set_delay(Duration::from_secs(bundle_delay_secs)),
-            )
-            .with_priority(1)
-            // Startup and account hydration each retry this delayed response via proxy fallback.
-            .expect(4)
-            .mount(&backend)
-            .await;
-    }
+    config(&home, &backend)?;
     write_chatgpt_auth(
         home.path(),
         ChatGptAuthFixture::new("token")
@@ -188,7 +162,7 @@ async fn saved_chatgpt_login_without_selected_workspace_preserves_account() -> R
         .mount(&backend)
         .await;
     let home = TempDir::new()?;
-    config(&home, &backend).await?;
+    config(&home, &backend)?;
     write_chatgpt_auth(
         home.path(),
         ChatGptAuthFixture::new("token").plan_type("pro"),
@@ -212,7 +186,7 @@ async fn stable_clients_do_not_treat_failed_workspace_discovery_as_unrestricted(
         .mount(&backend)
         .await;
     let home = TempDir::new()?;
-    config(&home, &backend).await?;
+    config(&home, &backend)?;
     write_chatgpt_auth(
         home.path(),
         ChatGptAuthFixture::new("token")
@@ -267,10 +241,6 @@ async fn stable_clients_do_not_treat_failed_workspace_discovery_as_unrestricted(
 #[tokio::test]
 async fn reused_refresh_token_tells_the_user_to_sign_in_again() -> Result<()> {
     let backend = MockServer::start().await;
-    Mock::given(path("/backend-api/wham/config/bundle"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .mount(&backend)
-        .await;
     Mock::given(path("/backend-api/wham/accounts/check"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&backend)
@@ -290,7 +260,6 @@ async fn reused_refresh_token_tells_the_user_to_sign_in_again() -> Result<()> {
             backend.uri()
         ),
     )?;
-    write_models_cache(home.path()).await?;
     write_chatgpt_auth(
         home.path(),
         ChatGptAuthFixture::new("stale-token")
@@ -298,6 +267,7 @@ async fn reused_refresh_token_tells_the_user_to_sign_in_again() -> Result<()> {
             .plan_type("pro"),
         AuthCredentialsStoreMode::File,
     )?;
+    write_models_cache(home.path()).await?;
     let refresh_url = format!("{}/oauth/token", backend.uri());
     let mut server = TestAppServer::builder()
         .with_codex_home(home.path())
@@ -344,7 +314,7 @@ async fn login_and_workspace_switch_notify_after_routing_is_ready_then_logout_cl
             {"id": "second", "workspace_backend_origin": "https://gov.chatgpt.com", "account_routing_override": "us"}
         ]}))).expect(2).mount(&backend).await;
     let home = TempDir::new()?;
-    config(&home, &backend).await?;
+    config(&home, &backend)?;
     let mut server = start(&home).await?;
     for (account, origin, value) in [
         ("first", "https://chatgpt.com", "us_cr"),
@@ -365,14 +335,6 @@ async fn login_and_workspace_switch_notify_after_routing_is_ready_then_logout_cl
         assert_eq!(
             read(&mut server).await?["workspaceRouting"],
             routing(account, origin, value)
-        );
-        let request = server.send_config_requirements_read_request().await?;
-        let requirements: Value = timeout(READ_TIMEOUT, server.read_response(request)).await??;
-        assert_eq!(
-            requirements["requirements"]["application"],
-            json!({"network": {
-                "enabled": false, "domains": {format!("{account}.example"): "allow"}
-            }, "storage": null})
         );
     }
     let request = server.send_logout_account_request().await?;
@@ -410,7 +372,7 @@ async fn unavailable_or_malformed_discovery_never_returns_unrestricted_success()
         Mock::given(method("GET")).and(path("/backend-api/wham/accounts/check"))
             .respond_with(response).mount(&backend).await;
         let home = TempDir::new()?;
-        config(&home, &backend).await?;
+        config(&home, &backend)?;
         write_chatgpt_auth(home.path(), ChatGptAuthFixture::new("token").account_id("selected"), AuthCredentialsStoreMode::File)?;
         let mut server = start(&home).await?;
         let request = server
@@ -451,7 +413,7 @@ async fn late_startup_discovery_is_discarded_on_workspace_switch_and_logout() ->
                 {"id": next_account.unwrap_or("second"), "workspace_backend_origin": "https://new.example", "account_routing_override": "us"}
             ]}))).mount(&backend).await;
         let home = TempDir::new()?;
-        config(&home, &backend).await?;
+        config(&home, &backend)?;
         write_chatgpt_auth(
             home.path(),
             ChatGptAuthFixture::new("token").account_id("first"),
@@ -485,7 +447,7 @@ async fn api_only_login_does_not_discover_chatgpt_routing() -> Result<()> {
         .mount(&backend)
         .await;
     let home = TempDir::new()?;
-    config(&home, &backend).await?;
+    config(&home, &backend)?;
     std::fs::write(
         home.path().join("requirements.toml"),
         "allowed_login_methods = ['api']",
@@ -502,33 +464,30 @@ async fn api_only_login_does_not_discover_chatgpt_routing() -> Result<()> {
 }
 
 #[test_case(
-    json!({"requirements_toml": {"enterprise_managed": [{
-        "id": "invalid", "name": "Invalid requirements", "contents": "application = 'sk-test-private-value'",
-    }]}}),
-    "failed to load workspace requirements: cloud config: invalid bundle";
+    "requirements.toml",
+    "application = 'sk-test-private-value'\n",
+    None;
     "invalid_requirements"
 )]
 #[test_case(
-    json!({"config_toml": {"enterprise_managed": [{
-        "id": "sk-test-private-id", "name": "sk-test-private-name", "contents": "model = 123",
-    }]}}),
-    "failed to load workspace requirements: invalid non-file configuration at line 1, column 9";
-    "invalid_non_file_config"
+    "config.toml",
+    "model = 123\n",
+    Some("invalid configuration");
+    "invalid_config"
 )]
 #[tokio::test]
 async fn failed_workspace_requirements_do_not_fall_back_to_startup_config(
-    bundle: Value,
-    expected_message: &str,
+    file_name: &str,
+    contents: &str,
+    expected_prefix: Option<&str>,
 ) -> Result<()> {
     let backend = MockServer::start().await;
     let home = TempDir::new()?;
-    config(&home, &backend).await?;
+    config(&home, &backend)?;
     let mut server = start(&home).await?;
     backend.reset().await;
-    Mock::given(path("/backend-api/wham/config/bundle"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(bundle))
-        .mount(&backend)
-        .await;
+    let target_path = home.path().join(file_name);
+    std::fs::write(&target_path, contents)?;
     Mock::given(path("/backend-api/wham/accounts/check"))
         .respond_with(ResponseTemplate::new(200))
         .expect(0)
@@ -556,7 +515,15 @@ async fn failed_workspace_requirements_do_not_fall_back_to_startup_config(
     )
     .await??;
     assert_eq!(error.error.code, -32603);
+    let expected_message = match expected_prefix {
+        Some(prefix) => format!(
+            "failed to load workspace requirements: {prefix} at {}:1:9",
+            target_path.display()
+        ),
+        None => "failed to load workspace requirements: invalid data".to_string(),
+    };
     assert_eq!(error.error.message, expected_message);
+    assert!(!error.error.message.contains("sk-test-private-value"));
     backend.verify().await;
     Ok(())
 }
@@ -590,11 +557,11 @@ async fn backend_config_changed_during_discovery_is_retried_with_fresh_config() 
         .mount(&new_backend)
         .await;
     let home = TempDir::new()?;
-    config(&home, &old_backend).await?;
+    config(&home, &old_backend)?;
     let mut server = start(&home).await?;
     login(&mut server, "selected").await?;
     timeout(READ_TIMEOUT, started.notified()).await?;
-    config(&home, &new_backend).await?;
+    config(&home, &new_backend)?;
     let completed = timeout(
         READ_TIMEOUT,
         server.read_stream_until_notification_message("account/login/completed"),
