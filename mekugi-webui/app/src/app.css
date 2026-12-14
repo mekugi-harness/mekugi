@@ -57,6 +57,14 @@
   /* Role colours are the terminal's; on light grounds they keep their hue at
      a depth that reads on white. */
   --role-depth: 56%;
+  /* Rendered Markdown uses the terminal's colours: accent cyan for code and
+     links, and Bun's per-level heading palette. */
+  --md-code: #007078;
+  --md-h1: #8250df;
+  --md-h2: #007078;
+  --md-h3: #875000;
+  --md-h4: #0a6634;
+  --md-h5: #0969da;
   --float-shadow: 0 12px 32px -4px rgba(20, 19, 26, 0.14), 0 2px 6px rgba(20, 19, 26, 0.06);
   --sheet-shadow: 0 1px 3px rgba(20, 19, 26, 0.05), 0 0 0 1px rgba(20, 19, 26, 0.05);
   --composer-shadow: 0 2px 10px -2px rgba(20, 19, 26, 0.06), 0 1px 2px rgba(20, 19, 26, 0.04);
@@ -124,6 +132,12 @@
   --pill-neutral-bg: #232631;
   --pill-neutral-ink: #cdd0dc;
   --role-depth: 100%;
+  --md-code: #56d4dd;
+  --md-h1: #d2a8ff;
+  --md-h2: #56d4dd;
+  --md-h3: #f2c078;
+  --md-h4: #a5d6a7;
+  --md-h5: #79c0ff;
   --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.68), 0 0 0 1px #2b2f3d;
   --sheet-shadow: none;
   --composer-shadow:
@@ -380,13 +394,12 @@
     height: 100%;
   }
   /* Ligatures stay off, as in the terminal, so code reads as typed. Body text
-     sets at regular weight with grayscale antialiasing. */
+     sets at regular weight with the platform's default smoothing, whose
+     stroke thickening keeps light-on-dark text as solid as the terminal's. */
   body {
     background: var(--ground);
     color: var(--text);
     font: 400 14px / 20px var(--font-sans);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
     font-variant-ligatures: none;
     font-feature-settings:
       "calt" 0,
@@ -469,9 +482,12 @@
 
   /* Rendered Markdown from recorded messages, whose elements no template
      declares. */
+  /* Transcript prose sits a touch above regular weight, closer to the
+     terminal's even texture. */
   .prose {
     overflow-wrap: break-word;
-    line-height: 23px;
+    line-height: 22px;
+    font-weight: 450;
     & > :first-child {
       margin-top: 0;
     }
@@ -485,7 +501,26 @@
       @apply mt-5 mb-2 text-body font-semibold tracking-[-0.01em];
     }
     & :is(h1, h2) {
+      @apply border-b border-rule pb-1;
       font-size: 15.5px;
+    }
+    & h1 {
+      color: var(--md-h1);
+    }
+    & h2 {
+      color: var(--md-h2);
+    }
+    & h3 {
+      color: var(--md-h3);
+    }
+    & h4 {
+      color: var(--md-h4);
+    }
+    & h5 {
+      color: var(--md-h5);
+    }
+    & li::marker {
+      color: var(--muted);
     }
     & ul {
       @apply list-disc pl-5;
@@ -499,9 +534,18 @@
     & strong {
       @apply font-semibold;
     }
+    /* Inline code is a faint, borderless wash of the mono face: distinct
+       from prose without padding punctuation away, and never in link colour.
+       Inside a file link it takes the link's colour instead. */
     & code {
-      @apply rounded-chip border border-rule bg-raised px-1.5 py-px text-code;
-      box-decoration-break: clone;
+      @apply rounded-[3px];
+      padding: 0 0.2em;
+      background: color-mix(in srgb, var(--text) 8%, transparent);
+      font-size: 0.93em;
+    }
+    & a code {
+      @apply bg-transparent px-0;
+      color: inherit;
     }
     /* Machine-local targets use the shared file details action. */
     & .file-link {
@@ -511,10 +555,16 @@
       @apply overflow-x-auto rounded-card border border-rule bg-raised px-3.5 py-3 text-code leading-[20px];
     }
     & pre code {
-      @apply border-0 bg-transparent p-0;
+      @apply p-0 text-inherit;
+      font-size: inherit;
     }
     & a {
-      @apply text-accent underline decoration-accent/40 underline-offset-3 transition-colors hover:decoration-accent;
+      @apply underline underline-offset-3 transition-colors;
+      color: var(--md-code);
+      text-decoration-color: color-mix(in srgb, var(--md-code) 40%, transparent);
+      &:hover {
+        text-decoration-color: var(--md-code);
+      }
     }
     & blockquote {
       @apply border-l-2 border-control pl-3.5 text-muted;
@@ -533,28 +583,36 @@
     & strong {
       @apply font-semibold;
     }
+    /* Inline code is a faint, borderless wash of the mono face: distinct
+       from prose without padding punctuation away, and never in link colour.
+       Inside a file link it takes the link's colour instead. */
     & code {
-      @apply rounded-chip border border-rule bg-raised px-1.5 py-px text-code;
-      box-decoration-break: clone;
+      @apply rounded-[3px];
+      padding: 0 0.2em;
+      background: color-mix(in srgb, var(--text) 8%, transparent);
+      font-size: 0.93em;
+    }
+    & a code {
+      @apply bg-transparent px-0;
+      color: inherit;
     }
     & .file-link {
       @apply font-mono text-code;
     }
     & a {
-      @apply text-accent underline decoration-accent/40 underline-offset-3 transition-colors hover:decoration-accent;
+      @apply underline underline-offset-3 transition-colors;
+      color: var(--md-code);
+      text-decoration-color: color-mix(in srgb, var(--md-code) 40%, transparent);
+      &:hover {
+        text-decoration-color: var(--md-code);
+      }
     }
   }
-  [data-prompt] :is(.prose, .prose-inline) code,
   [data-prompt] .prose pre {
     @apply bg-surface;
   }
-  [data-prompt] .question-preview :is(.prose, .prose-inline) code,
   [data-prompt] .question-preview .prose pre {
     @apply bg-raised;
-  }
-  [data-prompt] .prose pre code,
-  [data-prompt] .question-preview .prose pre code {
-    @apply border-0 bg-transparent p-0;
   }
 }
 
