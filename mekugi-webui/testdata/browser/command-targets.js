@@ -21,6 +21,13 @@ async (page) => {
     "/workspace/pkg/sub/rel.go": "rel 1\nrel 2\nrel 3\nrel 4\n",
     "/workspace/src/long.go": Array.from({ length: 300 }, (_, i) => `long ${i + 1}\n`).join(""),
   };
+  // A long sidebar list must stay inside its scroller, not stretch the page.
+  const fillers = Array.from({ length: 80 }, (_, i) => ({
+    ...thread,
+    id: `filler-${i}`,
+    name: `Filler thread ${i}`,
+    preview: `Filler thread ${i}`,
+  }));
   const restoredTurn = {
     id: "turn-restored",
     status: "completed",
@@ -151,7 +158,7 @@ async (page) => {
           send({ userAgent: "Command target fixture" });
           break;
         case "thread/list":
-          send({ data: params.archived || params.parentThreadId ? [] : [thread] });
+          send({ data: params.archived || params.parentThreadId ? [] : [thread, ...fillers] });
           break;
         case "thread/resume":
           control = socket;
@@ -310,13 +317,6 @@ async (page) => {
   );
 
   // 2b. A deep range scrolls only the details pane, never the page or app shell.
-  // A spacer makes the document scrollable, like stray overflow in a live session.
-  await page.evaluate(() => {
-    const spacer = document.createElement("div");
-    spacer.id = "scroll-spacer";
-    spacer.style.height = "2000px";
-    document.body.append(spacer);
-  });
   await page
     .locator('button[data-command-target="/workspace/src/long.go"][data-command-range="280:281"]')
     .click();
@@ -342,6 +342,7 @@ async (page) => {
     const markBox = mark.getBoundingClientRect();
     return {
       shifted,
+      document: document.documentElement.scrollHeight - innerHeight,
       window: [window.scrollX, window.scrollY],
       paneScrolled: pane.scrollTop > 0,
       markVisible: markBox.top >= paneBox.top && markBox.bottom <= paneBox.bottom,
@@ -349,10 +350,9 @@ async (page) => {
   });
   equal(
     deepScroll,
-    { shifted: [], window: [0, 0], paneScrolled: true, markVisible: true },
+    { shifted: [], document: 0, window: [0, 0], paneScrolled: true, markVisible: true },
     "deep range scroll",
   );
-  await page.evaluate(() => document.getElementById("scroll-spacer").remove());
 
   // 3. Clicking the file pill without a range opens the file without a line jump (<mark>).
   await page

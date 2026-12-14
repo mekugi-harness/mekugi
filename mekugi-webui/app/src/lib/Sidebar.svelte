@@ -62,7 +62,7 @@
     >
   </button>
 
-  <div class="mt-6 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 -mx-1">
+  <div class="relative mt-6 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 -mx-1">
     {#if hub.machines.length}
       <h2 class={heading}>Machines</h2>
       <MachineList {onnavigate} />
