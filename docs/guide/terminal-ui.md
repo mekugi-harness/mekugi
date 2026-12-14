@@ -130,6 +130,11 @@ native session naming, and
   work in delegates. Click it twice, or select it and press Enter.
   Esc keeps the terminal attached. `/detach` always leaves without prompting
   or stopping work.
+- `/reload` restarts the terminal by running the same `mekugi` command
+  again, so it picks up an updated install, and resumes Main. If the app-server becomes idle within 500 ms after the terminal
+  leaves, it restarts too; otherwise it keeps running any work, and the
+  reloaded terminal says that only the UI reloaded and why. Unsent drafts from
+  other threads are printed before the reload, as on exit.
   If the native connection drops, the terminal shows **Reconnecting…**
   while it tries to resume your open threads. It does not resend input whose
   outcome is unknown. If recovery fails, use `--resume` to reattach to live

@@ -53,6 +53,7 @@ var directSlashCommands = []directSlashCommand{
 	{Name: "/unlock", Description: "Allow keyboard interruption again"},
 	{Name: "/quit", Description: "Quit the session", withoutThread: true},
 	{Name: "/detach", Description: "Leave the terminal; keep the session running"},
+	{Name: "/reload", Description: "Restart Mekugi from installed binaries; app-server too when idle"},
 }
 
 // slashCommandsFor returns the commands completion offers for mainThread.

@@ -32,6 +32,10 @@ func runWrap(routerArgs, args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	code, err := wrapCodex(ctx, routerArgs, args)
+	if reload, ok := errors.AsType[*nativeReload](err); ok {
+		stop()
+		code, err = 1, reload.exec()
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mekugi:", err)
 	}

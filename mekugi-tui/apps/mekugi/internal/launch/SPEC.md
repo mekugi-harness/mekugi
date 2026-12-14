@@ -77,3 +77,9 @@ The shared-daemon client does not add these interactive flags:
   after its turn) offers Continue in background vs Stop; `/detach` leaves execution running. Exit
   restores the terminal and prints unsent notices, cumulative Main token usage, and a
   `resume` command when the thread can be resumed.
+- `/reload` (Main thread required) exits like `/detach`, prints unsent notices, then waits up to
+  500 ms for the managed daemon to become idle and restarts it through the conditional idle drain.
+  It then execs the original invocation name (`os.Args[0]`, searched on `PATH` when bare) with the
+  preserved options and `resume <Main>`. A busy,
+  external, or legacy daemon keeps running; the replacement UI shows a UI-only notice passed
+  through `MEKUGI_RELOAD_NOTICE`, which it removes before starting anything.

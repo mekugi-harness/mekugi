@@ -507,6 +507,12 @@ func (c *nativeClient) composer(input terminalsession.ComposerInput) {
 			editor.Take()
 			c.quit = true
 			return
+		case "/reload":
+			if c.event.Frame.View.Main.ID != "" {
+				editor.Take()
+				c.quit, c.reload = true, true
+				return
+			}
 		case "/quit":
 			editor.Take()
 			c.requestTerminalExit()

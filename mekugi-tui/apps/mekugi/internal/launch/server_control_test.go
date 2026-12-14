@@ -39,6 +39,8 @@ type lifecycleFixtureConfig struct {
 	ConnectBeforeDrain bool   `json:"connectBeforeDrain,omitzero"`
 	IgnoreSIGTERM      bool   `json:"ignoreSigterm,omitzero"`
 	ChildPIDFile       string `json:"childPidFile,omitzero"`
+	// BusyStatusProbes ends InitialTurns after that many status probes.
+	BusyStatusProbes int `json:"busyStatusProbes,omitzero"`
 }
 
 type lifecycleFixtureReceipt struct {
@@ -143,6 +145,7 @@ func runLifecycleServerFixture() {
 	var draining atomic.Bool
 	var conns atomic.Int64
 	var turns atomic.Int64
+	var statusProbes atomic.Int64
 	turns.Store(int64(cfg.InitialTurns))
 
 	srv := &http.Server{}
@@ -165,6 +168,9 @@ func runLifecycleServerFixture() {
 			if cfg.Legacy404 {
 				http.NotFound(w, r)
 				return
+			}
+			if cfg.BusyStatusProbes > 0 && statusProbes.Add(1) > int64(cfg.BusyStatusProbes) {
+				turns.Store(0)
 			}
 			snap := daemonStatusResponse{
 				PID:                    os.Getpid(),

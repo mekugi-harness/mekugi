@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -31,6 +32,7 @@ import (
 // runNativeClient attaches a renderer to server-owned execution. Closing this
 // client releases its view without canceling the admitted runtime.
 func runNativeClient(ctx context.Context, socket string, routerArgs, args []string, stdin, stdout *os.File) error {
+	reloadNotice := takeReloadNotice()
 	launch, err := appServerArgs(expandReasoningShortcuts(args))
 	if err != nil {
 		return err
@@ -74,7 +76,11 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 	defer connection.Close()
 	terminal := views.NewAttachment(diffrender.EnvironmentTheme(os.Getenv("COLORFGBG")))
 	terminal.Faint = faint
-	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor), notice: staleNotice}
+	notice := staleNotice
+	if reloadNotice != "" {
+		notice = strings.Join(slices.DeleteFunc([]string{reloadNotice, staleNotice}, func(s string) bool { return s == "" }), " · ")
+	}
+	c := &nativeClient{connection: connection, renderer: nativeClientRenderer{terminal: terminal, views: views}, editors: make(map[string]*composer.Editor), notice: notice}
 	err = c.run(ctx, stdin, stdout)
 	c = c.runtime.active
 	if diagnostic := c.event.Frame.Facts.Diagnostics; diagnostic != "" {
@@ -105,6 +111,13 @@ func runNativeClient(ctx context.Context, socket string, routerArgs, args []stri
 			origin += ", prompt " + draft.Prompt
 		}
 		fmt.Fprintln(stdout, "Submission outcome unknown ("+textsanitize.Safe(origin, false)+"); not automatically resent:\n"+textsanitize.Safe(draft.Text, false))
+	}
+	if c.reload && err == nil {
+		// The server counts this client as a connection until it closes.
+		_ = connection.Close()
+		fmt.Fprintln(stdout, "Reloading Mekugi…")
+		argv := append(appServerResumeArgv(os.Args[0], routerArgs, args), "resume", c.event.Frame.View.Main.ID)
+		return &nativeReload{argv: argv, notice: reloadNativeServer(ctx, socket)}
 	}
 	facts := c.event.Frame.Facts
 	return errors.Join(err, writeExitSummary(binding.TokenUsage(facts.Usage), facts.Archived, c.event.Frame.View.Main.ID, appServerResumeArgv(os.Args[0], routerArgs, args), facts.DebugDirectory, stdout, term.IsTerminal(int(stdout.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"))
@@ -188,6 +201,8 @@ type nativeClient struct {
 	clipboardPending       bool
 	restoration            *nativeRestoredEffect
 	quit, dirty, hydrating bool
+	// reload replaces the process with a fresh launch of Main once quit ends the loop.
+	reload bool
 }
 
 func (c *nativeClient) editor(key string) *composer.Editor {

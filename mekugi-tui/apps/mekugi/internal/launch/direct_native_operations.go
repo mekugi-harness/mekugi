@@ -330,6 +330,12 @@ func (c *directNativeConnection) handleSlashCommand(ctx context.Context, draft c
 	case "/detach":
 		c.finish(&sessionapi.NativeExit{Code: 0})
 		return nil
+	case "/reload":
+		// The terminal reloads a bare /reload itself; only misuse reaches the host.
+		if mainID == "" {
+			return errors.New("no active thread")
+		}
+		return errors.New("usage: /reload")
 	case "/away":
 		if rest != "" {
 			return errors.New("usage: /away")
