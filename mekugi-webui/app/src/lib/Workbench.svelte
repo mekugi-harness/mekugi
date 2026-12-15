@@ -60,7 +60,7 @@
   class="min-h-0 flex-1 scroll-pt-28 overflow-y-auto overscroll-contain pt-safe pb-safe"
   aria-labelledby="machine-heading"
 >
-  <div class="mx-auto max-w-[1160px] px-12 pt-8 pb-10 max-lg:px-6 max-sm:px-4 max-sm:pt-0">
+  <div class="mx-auto max-w-[1080px] px-10 pt-5 pb-10 max-lg:px-6 max-sm:px-4 max-sm:pt-0">
     <header
       class="sticky top-0 z-10 -mb-3 flex flex-wrap items-center gap-3 bg-surface py-3 max-sm:gap-x-1 max-sm:gap-y-2"
     >
@@ -71,7 +71,7 @@
         <div class="flex items-center gap-3 max-sm:flex-col max-sm:items-start max-sm:gap-0.5">
           <h1
             id="machine-heading"
-            class="max-w-full truncate text-[28px] leading-9 font-semibold tracking-[-0.035em] max-sm:text-lg max-sm:leading-6"
+            class="max-w-full truncate text-heading font-semibold tracking-[-0.025em] max-sm:text-lg max-sm:leading-6"
             title={machine.label}
           >
             {machine.label}
@@ -83,10 +83,7 @@
             <Dot tone={connection.tone || "idle"} size={6} />{connection.text}
           </Badge>
         </div>
-        <p
-          class="mt-1 truncate font-mono text-small text-muted max-sm:hidden"
-          title={machine.endpoint}
-        >
+        <p class="mt-0.5 truncate text-small text-muted max-sm:hidden" title={machine.endpoint}>
           {machine.endpoint}
         </p>
       </div>
@@ -107,7 +104,7 @@
           onclick={() => compose(machine.id)}>New<span class="max-sm:sr-only"> thread</span></Button
         >
       {/if}
-      <p class="w-full truncate pl-12 font-mono text-small text-muted sm:hidden">
+      <p class="w-full truncate pl-12 text-small text-muted sm:hidden">
         {machine.endpoint}
       </p>
     </header>
@@ -174,7 +171,7 @@
         </div>
       {/if}
       <div
-        class="mt-7 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-border max-sm:mt-5"
+        class="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule"
       >
         <div
           class="flex items-center gap-6 max-sm:w-full max-sm:justify-between max-sm:gap-1"
@@ -225,21 +222,23 @@
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
-          <li class="border-t border-rule first:max-sm:border-none">
+          <li class="border-t border-rule/70 first:max-sm:border-none">
             <a
-              class="{columns} min-h-15 rounded-control px-3 py-3 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
+              class="{columns} min-h-13 rounded-control px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
               href={online ? selectionHash({ machine: machine.id, session: thread.id }) : undefined}
               title={[name, thread.workspace, status].filter(Boolean).join("\n")}
             >
               <span class="grid min-w-0 gap-1 max-sm:contents">
-                <span class="truncate font-medium max-sm:col-span-2">{name}</span>
+                <span class="truncate font-medium leading-5 max-sm:col-span-2">{name}</span>
                 {#if thread.workspace}
                   <span class="hidden truncate text-small text-muted max-[1080px]:block"
                     ><Path path={basename(thread.workspace)} title={thread.workspace} /></span
                   >
                 {/if}
               </span>
-              <span class="flex min-w-0 items-center gap-2 text-muted max-[1080px]:hidden">
+              <span
+                class="flex min-w-0 items-center gap-2 text-small text-muted max-[1080px]:hidden"
+              >
                 {#if thread.workspace}<span class="shrink-0"><Icon name="folder" size={15} /></span
                   ><Path path={basename(thread.workspace)} title={thread.workspace} />{:else}—{/if}
               </span>

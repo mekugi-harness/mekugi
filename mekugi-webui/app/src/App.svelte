@@ -110,8 +110,8 @@
       <div
         bind:this={drawer}
         class={wide
-          ? "min-h-0 w-sidebar flex-none border-r border-rule/70 bg-ground"
-          : "fixed inset-y-0 left-0 z-30 w-[min(var(--container-sidebar),86vw)] border-r border-rule bg-ground shadow-float"}
+          ? "min-h-0 w-sidebar flex-none bg-ground"
+          : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground shadow-float"}
       >
         <Sidebar
           onhide={() => (modal ? closeDrawer() : (sidebar = false))}
@@ -150,7 +150,7 @@
           <Workbench {machine} {sidebar} onsidebar={() => (sidebar = true)} onmachines={manage} />
         {/key}
       {:else}
-        <header class="flex h-bar flex-none items-center gap-1 px-2 pt-safe">
+        <header class="flex h-bar flex-none items-center gap-1 px-4 pt-safe max-sm:px-1">
           {#if !sidebar}<Button
               variant="quiet"
               icon="sidebar"

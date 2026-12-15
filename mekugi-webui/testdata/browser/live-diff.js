@@ -82,13 +82,13 @@ async (page) => {
               path: "previous.txt",
               absolutePath: "/workspace/previous.txt",
               status: "A",
-              additions: 1,
+              additions: 2,
               deletions: 0,
-              unifiedDiff: "@@ -0,0 +1 @@\n+Already saved\n",
+              unifiedDiff: "@@ -0,0 +1,2 @@\n+Already saved\n+" + "wide patch ".repeat(24) + "\n",
             }],
             filePaths: ["/workspace/previous.txt"],
             fileCount: 1,
-            totalAdditions: 1,
+            totalAdditions: 2,
             totalDeletions: 0,
           });
           break;
@@ -152,6 +152,22 @@ async (page) => {
   const transcriptBefore = await transcript.allTextContents();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
   const savedFiles = page.locator("aside [data-file]");
+  const checkSavedScroll = async (files) => {
+    await files.getByText("Already saved", { exact: true }).waitFor();
+    await files.evaluate((file) => {
+      const summary = file.querySelector("summary").getBoundingClientRect();
+      const list = file.parentElement;
+      const code = file.querySelector('[data-diff-row=add]').closest(".overflow-x-auto");
+      if (summary.left < 0 || summary.right > innerWidth + 1 ||
+          list.scrollWidth > list.clientWidth + 1 || !code || code.scrollWidth <= code.clientWidth) {
+        throw new Error("Long code must scroll within its patch, not stretch the file list");
+      }
+    });
+  };
+  await checkSavedScroll(savedFiles);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await checkSavedScroll(page.getByRole("dialog", { name: "Changes" }).locator("[data-file]"));
+  await page.setViewportSize({ width: 1280, height: 900 });
   await savedFiles.getByText("Already saved", { exact: true }).waitFor();
   const savedBefore = await savedFiles.allTextContents();
   const expectUnchanged = async () => {
@@ -170,8 +186,8 @@ async (page) => {
       const text = (selector) => [...(region?.querySelectorAll(selector) ?? [])]
         .map((row) => row.textContent);
       return region?.querySelectorAll("article").length === 1 &&
-        JSON.stringify(text(".bg-add > :last-child")) === JSON.stringify(added) &&
-        JSON.stringify(text("span.text-negative + span")) === JSON.stringify(removed);
+        JSON.stringify(text("[data-diff-row=add] > :last-child")) === JSON.stringify(added) &&
+        JSON.stringify(text("[data-diff-row=remove] > :last-child")) === JSON.stringify(removed);
     }, { added, removed }, { timeout: 5000 });
     await live.getByRole("heading", { name: "M settings.ini" }).waitFor();
     await live.getByText("Writing", { exact: true }).first().waitFor();

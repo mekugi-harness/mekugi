@@ -8,10 +8,11 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 - Build from the locally owned shadcn-svelte primitives (`app/src/lib/ui/`) and Mekugi/AI Elements
   compositions; Session API publications and semantic controls remain the source of data and
   actions.
-- Keep Nova shapes, quiet neutral surfaces, whisper-thin structural hairlines, elevated inset sheet
-  and floating composer framing, and 44px phone touch targets. Use spacing, typography, and surface
-  tones for hierarchy instead of nested card frames; reserve borders for text inputs, floating
-  overlays, code/diff wells, workbench docks, and structural pane dividers.
+- Give the conversation one flat reading surface. Use IBM Plex Sans for UI and prose,
+  JetBrains Mono for commands and code. Reserve color for state, links, and actions, not
+  heading levels. Keep one floating composer, quiet neutral surfaces, and 44px phone targets.
+  Place hairlines at structural divisions and inside inputs, code, and diff wells, not around
+  every group. Overlays can use elevation; selected navigation rows use a tonal change.
 - Support keyboard-first desktop navigation: `Cmd/Ctrl+K` opens the Quick Switcher across machines,
   threads, and actions; `Cmd/Ctrl+\` toggles the sidebar; `Cmd/Ctrl+.` toggles the right workbench
   panel.
@@ -26,21 +27,32 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 
 ## Layout, space, and alignment
 
+- Keep the 256px desktop rail stable: New thread (when connected) and Quick switcher
+  above independent machine and session lists, settings below. Keep the selected machine
+  unmistakable, even in a long fleet. Let the narrow drawer return focus on dismissal.
+- The single session header prioritizes the thread title and machine, including while the
+  sidebar is hidden. Keep Agents, Changes and contextual Details accessible without
+  mounting an inspector by default. On narrow screens the inspector is a separate sheet.
 - Reserve no space for hidden content; conditional padding applies only when rendered.
 - **Svelte `:empty` gotcha**: `:empty` fails on Svelte whitespace/comment nodes; hide empty rows
   with `not-has-[>:first-child>*]:hidden` or `{#if}`.
-- Hover-revealed transcript actions stay in the right gutter (`rowAction`/`revealed`), taking no
-  in-flow row; only failures take space beneath a row.
+- Place Copy and Details after the reply or beside the item they act on. Revealing
+  an action must not shift the text. Keep failures beside the action that failed.
 - Shared grid/subgrid columns span empty neighbors; elide leading path segments via `Path` while
   keeping full text selectable/copyable.
 - Size toolbar breakpoints from measured widths (desktop tools fit one row with side panel open;
   phone keeps Stop/Send on the tools row). Center-align mixed-height wrapping flex rows.
 - Scroll the region that grows (card bodies scroll under pinned headers; never scroll multiple cards
   together).
-- Transcript rows use a 60px time gutter, 16px gap, content column, and action gutter; markers sit
-  at the content edge without invented bullets/indents. Center controls ("Show earlier entries") on
-  the content column. Keep secondary facts inline when they fit; give clickable rows horizontal
-  padding so hover clears carets and trailing text.
+- Center the transcript and composer on one 760px maximum-width rail, with 24px insets
+  (16px on phones). Do not reserve empty timestamp or action columns. Clock visibility
+  follows the display preference; preserve keyboard and touch access to row actions.
+- Keep assistant replies unboxed and user prompts distinguishable. Set prose at
+  15px/24px; use weight and spacing for headings. Disclose routine completed work without
+  obscuring running tasks, failures, file edits or requests for input. Preserve reading
+  position while inspecting details.
+- Put drafting first and actions beneath. Attachments, model and effort should be easy
+  to reach; Stop and Send stay separate, and shell mode identifies the execution machine.
 
 ## Type, focus, dialogs, and content
 

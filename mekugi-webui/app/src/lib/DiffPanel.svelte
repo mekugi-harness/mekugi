@@ -235,7 +235,7 @@
   </div>
   <div bind:this={scroller} class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
     {#if files.length}
-      <ul class="grid gap-2">
+      <ul class="grid grid-cols-1 gap-2">
         {#each files as file, index (file.key)}
           {@const eager = index < 2}
           {@const isOpen = open(file)}

@@ -2,15 +2,16 @@
   import { hub, type Machine } from "./hub.svelte";
   import { select } from "./view.svelte";
   import Dot from "./ui/Dot.svelte";
-  import Icon from "./ui/Icon.svelte";
 
-  let { machine }: { machine: Machine } = $props();
+  let { machine, threadTitle }: { machine: Machine; threadTitle?: string } = $props();
 </script>
 
 <button
   type="button"
-  class="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-control px-1.5 text-small font-medium text-accent-ink hover:bg-accent-tint max-sm:min-h-11"
-  title={machine.label + "\n" + machine.endpoint + "\n" + machine.state.text}
+  class="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-control px-1.5 text-left text-small font-medium text-muted hover:bg-raised hover:text-ink max-sm:min-h-11 max-sm:px-0.5"
+  title={[threadTitle, machine.label, machine.endpoint, machine.state.text]
+    .filter(Boolean)
+    .join("\n")}
   aria-label="View threads on {machine.label}, {machine.state.text}{hub.ambiguous(machine)
     ? ', ' + machine.endpoint
     : ''}"
@@ -18,10 +19,18 @@
 >
   <Dot tone={machine.state.tone || "idle"} />
   <span class="grid min-w-0 text-left">
-    <span class="truncate">{machine.label}</span>
-    {#if hub.ambiguous(machine)}
-      <span class="truncate font-mono text-tiny text-muted">{machine.endpoint}</span>
+    <span class="flex min-w-0 flex-col max-sm:flex-row max-sm:gap-1">
+      <span class="truncate">{machine.label}</span>
+      {#if hub.ambiguous(machine)}
+        <span class="truncate font-mono text-tiny text-muted max-sm:max-w-[60%]"
+          >{machine.endpoint}</span
+        >
+      {/if}
+    </span>
+    {#if threadTitle}
+      <span class="order-first truncate text-body font-semibold text-ink sm:hidden"
+        >{threadTitle}</span
+      >
     {/if}
   </span>
-  <span class="flex-none"><Icon name="grid" size={13} /></span>
 </button>

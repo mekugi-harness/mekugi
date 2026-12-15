@@ -3,23 +3,20 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* Desktop-grade workbench palette inspired by Codex Desktop, Claude Desktop, and T3 Code,
-   grounded in Mekugi's terminal heritage: IBM Plex Sans for interface text, JetBrains Mono
-   without ligatures for code, quiet neutral surfaces with whisper-thin hairlines, and colour
-   reserved for data (tool kinds, diff counts, agent roles, failures, and live pulse). */
+/* Neutral workspace surfaces, with color reserved for state, actions, and code. */
 :root {
   color-scheme: light;
-  /* Washi Light (default light palette): warm paper shell, crisp sheet,
+  /* Washi Light (default light palette): neutral shell, crisp sheet,
      disciplined semantic chroma with >= 4.5:1 text contrast. */
-  --ground: #f2f1ec;
+  --ground: #f7f7f6;
   --surface: #ffffff;
-  --raised: #f5f4ef;
-  --active: #eae8e1;
-  --border: #e2dfd7;
-  --rule: #eceae3;
-  --control: #ccc8bd;
-  --text: #16161a;
-  --muted: #5b5a63;
+  --raised: #f5f5f4;
+  --active: #e9e9e7;
+  --border: #e3e3e0;
+  --rule: #ededeb;
+  --control: #cececb;
+  --text: #212122;
+  --muted: #626264;
   --primary: #5b44d4;
   --on-primary: #ffffff;
   --accent: #5b44d4;
@@ -49,7 +46,7 @@
   --pill-warning-bg: #fffbeb;
   --pill-warning-ink: #92400e;
   --pill-warning-edge: #fde68a;
-  --pill-neutral-bg: #eae8e1;
+  --pill-neutral-bg: #e9e9e7;
   --pill-neutral-ink: #35333d;
   --swatch-sumi: #25221b;
   --swatch-violet: #211a34;
@@ -57,14 +54,8 @@
   /* Role colours are the terminal's; on light grounds they keep their hue at
      a depth that reads on white. */
   --role-depth: 56%;
-  /* Rendered Markdown uses the terminal's colours: accent cyan for code and
-     links, and Bun's per-level heading palette. */
+  /* File and web links share one treatment in the reading column. */
   --md-code: #007078;
-  --md-h1: #8250df;
-  --md-h2: #007078;
-  --md-h3: #875000;
-  --md-h4: #0a6634;
-  --md-h5: #0969da;
   --float-shadow: 0 12px 32px -4px rgba(20, 19, 26, 0.14), 0 2px 6px rgba(20, 19, 26, 0.06);
   --sheet-shadow: 0 1px 3px rgba(20, 19, 26, 0.05), 0 0 0 1px rgba(20, 19, 26, 0.05);
   --composer-shadow: 0 2px 10px -2px rgba(20, 19, 26, 0.06), 0 1px 2px rgba(20, 19, 26, 0.04);
@@ -83,23 +74,23 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --ground: #18191c;
+    --ground: #19191b;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  /* Sumi Dark (default dark palette): 3-tier warm obsidian surfaces, emerald
+  /* Sumi Dark (default dark palette): 3-tier neutral graphite surfaces, emerald
      Live, bamboo-gold Working, desaturated tool verbs, indigo focus/CTA. */
-  --ground: #18191c;
-  --surface: #1e1f24;
-  --raised: #26282f;
-  --active: #2f323b;
-  --border: #323540;
-  --rule: #282a33;
-  --control: #454958;
-  --text: #eceef2;
-  --muted: #989ca9;
+  --ground: #19191b;
+  --surface: #202022;
+  --raised: #2a2a2d;
+  --active: #343437;
+  --border: #38383c;
+  --rule: #2f2f32;
+  --control: #48484c;
+  --text: #ececee;
+  --muted: #acacb3;
   --primary: #6f5cf5;
   --on-primary: #ffffff;
   --accent: #8f7ef9;
@@ -133,11 +124,6 @@
   --pill-neutral-ink: #cdd0dc;
   --role-depth: 100%;
   --md-code: #56d4dd;
-  --md-h1: #d2a8ff;
-  --md-h2: #56d4dd;
-  --md-h3: #f2c078;
-  --md-h4: #a5d6a7;
-  --md-h5: #79c0ff;
   --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.68), 0 0 0 1px #2b2f3d;
   --sheet-shadow: none;
   --composer-shadow:
@@ -254,7 +240,7 @@
   --radius-sheet: 14px;
 
   --container-column: 760px;
-  --container-sidebar: 276px;
+  --container-sidebar: 256px;
   --container-side: 328px;
 
   --animate-blink: blink 1.3s ease-in-out infinite;
@@ -482,12 +468,10 @@
 
   /* Rendered Markdown from recorded messages, whose elements no template
      declares. */
-  /* Transcript prose sits a touch above regular weight, closer to the
-     terminal's even texture. */
   .prose {
-    overflow-wrap: break-word;
-    line-height: 22px;
-    font-weight: 450;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+    line-height: 24px;
     & > :first-child {
       margin-top: 0;
     }
@@ -497,27 +481,14 @@
     & :is(p, ul, ol, pre, blockquote, table) {
       margin: 0 0 12px;
     }
-    & :is(h1, h2, h3, h4) {
-      @apply mt-5 mb-2 text-body font-semibold tracking-[-0.01em];
+    & :is(h1, h2, h3, h4, h5, h6) {
+      @apply mt-5 mb-2 font-semibold tracking-[-0.015em];
     }
     & :is(h1, h2) {
-      @apply border-b border-rule pb-1;
-      font-size: 15.5px;
-    }
-    & h1 {
-      color: var(--md-h1);
-    }
-    & h2 {
-      color: var(--md-h2);
+      @apply text-lg;
     }
     & h3 {
-      color: var(--md-h3);
-    }
-    & h4 {
-      color: var(--md-h4);
-    }
-    & h5 {
-      color: var(--md-h5);
+      @apply text-base;
     }
     & li::marker {
       color: var(--muted);
@@ -555,7 +526,7 @@
       @apply overflow-x-auto rounded-card border border-rule bg-raised px-3.5 py-3 text-code leading-[20px];
     }
     & pre code {
-      @apply p-0 text-inherit;
+      @apply bg-transparent p-0 text-inherit;
       font-size: inherit;
     }
     & :is(a, [data-file-link]) {

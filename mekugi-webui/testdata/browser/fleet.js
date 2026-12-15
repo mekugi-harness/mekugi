@@ -160,7 +160,7 @@ async (page) => {
   await button(/Studio.*1 working/, nav).waitFor();
   await filter("Working 0").waitFor();
   await assertList(threads[1]);
-  await button("New thread", workbench).click();
+  await button("New thread", nav).click();
   await page.getByLabel("First message").fill("Only on Runner");
   await button("Start thread").click();
   await page.getByText("Fixture refusal", { exact: true }).waitFor();
@@ -222,7 +222,7 @@ async (page) => {
   const longName = "Check packaging and distribution for " + "release".repeat(40);
   notify[1]("thread/name/updated", { threadId: "shared", threadName: longName });
   await title(longName).waitFor();
-  for (const width of [320, 640, 900, 1280]) {
+  for (const width of [320, 390, 640, 900, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await nav.waitFor({ state: width >= 900 ? "visible" : "hidden" });
     const visible = await button(/^View threads on Runner,/).evaluate((b) => {
@@ -231,6 +231,15 @@ async (page) => {
       return label.clientWidth >= label.scrollWidth && header.clientWidth >= header.scrollWidth;
     });
     check(visible, "Long title hid target at " + width);
+    const compact = await page.locator("header").first().evaluate((header) => {
+      const bar = header.getBoundingClientRect();
+      return bar.height <= 52 && [...header.querySelectorAll("button")].every((control) => {
+        const box = control.getBoundingClientRect();
+        return box.top >= bar.top && box.bottom <= bar.bottom &&
+          (innerWidth >= 640 || (box.width >= 44 && box.height >= 44));
+      });
+    });
+    check(compact, "Header wrapped or shrank a phone action at " + width);
   }
   await page.evaluate(() => { location.hash = "machine=missing&thread=shared"; });
   await title("Choose a machine").waitFor();

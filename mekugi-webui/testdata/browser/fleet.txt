@@ -2,6 +2,7 @@ Desktop navigation
 - navigation "Threads":
   - text: Mekugi
   - button "Hide sidebar"
+  - button "New thread"
   - button "Quick switcher"
   - heading "Machines" [level=2]
   - list "Execution machines":

@@ -51,10 +51,11 @@
     remove: "bg-[color-mix(in_srgb,var(--negative)_13%,transparent)]",
   };
   const signs: Record<string, string> = {
-    add: "text-positive",
-    remove: "text-negative",
+    add: "text-[color:color-mix(in_srgb,var(--positive)_80%,var(--text))]",
+    remove: "text-[color:color-mix(in_srgb,var(--negative)_80%,var(--text))]",
   };
-  const number = "flex-none pr-2 text-right text-muted tabular-nums select-none";
+  const number =
+    "flex-none pr-2 text-right text-[color:color-mix(in_srgb,var(--muted)_90%,var(--text))] tabular-nums select-none";
 </script>
 
 <div class="mt-1.5">
@@ -74,7 +75,7 @@
           {:else if row.kind === "note"}
             <div class={["px-2.5 text-muted italic", wrap && "wrap-anywhere"]}>{row.text}</div>
           {:else}
-            <div class="flex {tints[row.kind] ?? ''}" class:bg-add={row.kind === "add"}>
+            <div class="flex {tints[row.kind] ?? ''}" data-diff-row={row.kind}>
               <span class={number} style:width="{digits + 2}ch">{row.old ?? ""}</span>
               <span class="{number} border-r border-rule/80" style:width="{digits + 2}ch"
                 >{row.new ?? ""}</span
@@ -113,7 +114,7 @@
     background: color-mix(in srgb, var(--negative) 16%, transparent);
     border-radius: 2px;
   }
-  .bg-add .diff-word {
+  [data-diff-row="add"] .diff-word {
     background: color-mix(in srgb, var(--positive) 16%, transparent);
   }
 </style>

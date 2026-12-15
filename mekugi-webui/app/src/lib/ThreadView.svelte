@@ -27,13 +27,11 @@
   import Transcript from "./Transcript.svelte";
   import { errorText } from "./transport";
   import Alert from "./ui/Alert.svelte";
-  import { Badge } from "./ui/badge";
   import Button from "./ui/Button.svelte";
   import Dialog from "./ui/Dialog.svelte";
   import Dot from "./ui/Dot.svelte";
   import Field from "./ui/Field.svelte";
   import Popover from "./ui/Popover.svelte";
-  import { Separator } from "./ui/separator";
   import { input as inputStyle } from "./ui/styles";
   import { open, show, view } from "./view.svelte";
 
@@ -470,53 +468,50 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <header
-    class="@container/chrome flex h-13 flex-none items-center gap-2 border-b border-rule/70 px-4 max-sm:h-auto max-sm:flex-wrap max-sm:gap-x-1 max-sm:gap-y-0 max-sm:px-2"
+    class="@container/chrome flex h-bar flex-none items-center gap-2 px-4 pt-safe max-sm:gap-0 max-sm:px-1"
   >
     {#if !sidebar}
       <Button variant="quiet" icon="sidebar" label="Show sidebar" onclick={onsidebar} />
     {/if}
-    <div class="flex min-w-0 flex-1 items-center gap-2">
-      <div class="max-w-[50%] min-w-0 flex-none"><MachineTarget {machine} /></div>
-      <span class="text-control" aria-hidden="true">/</span>
-      <h1 class="min-w-0 truncate text-body font-semibold tracking-[-0.01em]" {title}>
+    <div class="flex min-w-0 flex-1 items-center gap-1.5">
+      <h1
+        class="min-w-0 truncate text-body font-semibold tracking-[-0.01em] max-sm:sr-only"
+        {title}
+      >
         {title}
       </h1>
-      {#if session?.workspace}
+      <span class="text-control max-sm:hidden" aria-hidden="true">/</span>
+      <div class="min-w-0 max-w-[40%] shrink-0 max-sm:max-w-full">
+        <MachineTarget {machine} threadTitle={title} />
+      </div>
+      {#if session?.workspace && session.title}
         <span
-          class="hidden max-w-[25%] truncate font-mono text-small text-muted @min-[820px]/chrome:inline"
+          class="hidden min-w-0 max-w-[20%] truncate text-small text-muted @min-[820px]/chrome:inline"
         >
           <Path path={basename(session.workspace)} title={session.workspace} />
         </span>
       {/if}
     </div>
-    <div class="flex min-w-0 flex-none items-center gap-1 max-sm:basis-full max-sm:justify-end">
-      {#if session}
-        <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
+    <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
+      {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
+        {@const label = machine.connection !== "open" ? machine.state.text : status}
+        <span
+          class={[
+            "mr-1 inline-flex min-w-0 items-center gap-1.5 text-small",
+            machine.connection !== "open" && "max-sm:hidden",
+          ]}
+          title={label}
+        >
+          <Dot
+            tone={machine.connection !== "open"
+              ? machine.state.tone || "warn"
+              : stream.status.alert
+                ? "alert"
+                : "running"}
+          />
+          <span class="max-w-32 truncate @max-[720px]/chrome:sr-only">{label}</span>
+        </span>
       {/if}
-      {#if machine.connection !== "open" || (session && status)}
-        <div class="flex min-w-0 max-w-52 max-sm:mr-auto">
-          {#if machine.connection !== "open"}
-            <Badge size="chrome" class="max-w-full" title={machine.state.text}>
-              <span class="truncate">{machine.state.text}</span>
-            </Badge>
-          {:else}
-            {@const tone = stream.status.alert
-              ? "alert"
-              : stream.status.running
-                ? "running"
-                : "idle"}
-            <Badge
-              variant={tone === "alert" ? "destructive" : tone === "running" ? "working" : "quiet"}
-              size="chrome"
-              class="max-w-full"
-              title={status}
-            >
-              <Dot {tone} /><span class="truncate">{status}</span>
-            </Badge>
-          {/if}
-        </div>
-      {/if}
-      <Separator orientation="vertical" class="mx-0.5 h-4 bg-rule max-sm:hidden" />
       <Button
         variant="quiet"
         icon="agents"
@@ -526,7 +521,10 @@
         aria-pressed={panel === "agents"}
         onclick={() => (panel = panel === "agents" ? undefined : "agents")}
       >
-        <span class="text-small font-medium tabular-nums">{stream.roster.agents.length}</span>
+        <span class="hidden text-small font-medium @min-[820px]/chrome:inline">Agents</span>
+        <span class="text-small font-medium tabular-nums max-sm:hidden"
+          >{stream.roster.agents.length}</span
+        >
       </Button>
       <Button
         variant="quiet"
@@ -541,8 +539,9 @@
           if (opening) stream.refreshChanges();
         }}
       >
+        <span class="hidden text-small font-medium @min-[820px]/chrome:inline">Changes</span>
         {#if net && (net.Added || net.Removed)}
-          <span class="font-mono text-small font-medium tabular-nums max-sm:hidden">
+          <span class="font-mono text-small font-medium tabular-nums @max-[720px]/chrome:hidden">
             <span class="text-positive">+{net.Added}</span>
             <span class="text-negative">−{net.Removed}</span>
           </span>
@@ -555,15 +554,19 @@
       {#if selectedEntry || selectedLink}
         <Button
           variant="quiet"
-          size="sm"
+          icon="history"
+          label="Details"
+          title="Details"
+          tooltip
           aria-pressed={panel === "details"}
           onclick={() => (panel = panel === "details" ? undefined : "details")}
         >
-          Details
+          <span class="hidden text-small font-medium @min-[820px]/chrome:inline">Details</span>
         </Button>
       {/if}
       {#if session}
-        <Popover label="Session details" icon="info">
+        <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
+        <Popover label="Session details" icon="info" tooltip>
           {#snippet children(close, visible)}
             <SessionInfo {session} {root} {status} {machine} {visible} alert={stream.status.alert}>
               {#if visible}
@@ -608,7 +611,7 @@
   {#if oneOff}
     {@const conversationTab =
       "min-w-20 rounded-t-control border-b-2 border-transparent px-3 py-1 text-muted transition-colors hover:bg-active hover:text-ink aria-selected:border-accent aria-selected:text-ink max-sm:min-h-11"}
-    <div class="mx-auto flex w-full max-w-column items-center gap-1 px-4 pt-2 max-sm:px-2">
+    <div class="mx-auto flex w-full max-w-column items-center gap-1 px-6 pt-2 max-sm:px-4">
       <div
         role="tablist"
         aria-label="Conversation"
@@ -645,7 +648,7 @@
       />
     </div>
     {#if sideError}
-      <div class="mx-auto w-full max-w-column px-4 pt-1 max-sm:px-2">
+      <div class="mx-auto w-full max-w-column px-6 pt-1 max-sm:px-4">
         <Alert>{sideError}</Alert>
       </div>
     {/if}
@@ -667,7 +670,7 @@
           </div>
         {/if}
         {#if stream.error}
-          <div class="mx-auto w-full max-w-column px-4 pt-3 max-sm:px-2">
+          <div class="mx-auto w-full max-w-column px-6 pt-3 max-sm:px-4">
             <Alert>{stream.error}</Alert>
           </div>
         {/if}
@@ -705,7 +708,7 @@
           <ThreadDocks />
         {/key}
         {#if hasPrompts}
-          <div class="mx-auto grid w-full max-w-column gap-2 px-4 pt-2 max-sm:px-2">
+          <div class="mx-auto grid w-full max-w-column gap-2 px-6 pt-2 max-sm:px-4">
             {#each semantic.prompts.approvals.slice(0, 1) as approval (approval.id)}
               <Prompt
                 item={approval}
@@ -823,7 +826,7 @@
             title={panel === "agents" ? "Agents" : panel === "changes" ? "Changes" : "Details"}
             onclose={() => (panel = undefined)}
           >
-            <div class="max-h-[70vh] overflow-y-auto">
+            <div class="flex h-[min(70dvh,720px)] min-h-0 flex-col overflow-y-auto">
               {@render panelContent()}
             </div>
           </Dialog>
@@ -834,8 +837,8 @@
               panel === "agents"
                 ? "w-side"
                 : panel === "details"
-                  ? "w-[min(480px,40vw)]"
-                  : "w-[min(640px,46vw)]",
+                  ? "w-[min(480px,44%)]"
+                  : "w-[min(600px,44%)]",
             ]}
           >
             {@render panelContent()}

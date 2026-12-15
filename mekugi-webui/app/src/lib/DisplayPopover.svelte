@@ -120,12 +120,10 @@
         type="button"
         {...props}
         aria-label={triggerLabel}
-        title={triggerLabel}
-        class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-2 text-small font-medium text-muted transition-colors hover:bg-raised hover:text-ink aria-expanded:bg-active aria-expanded:text-ink max-lg:size-8 max-lg:justify-center max-lg:px-0 max-sm:min-h-11 max-sm:min-w-11"
+        title={triggerLabel + ": " + pillText}
+        class="inline-flex shrink-0 items-center rounded-control text-muted transition-colors hover:bg-raised hover:text-ink aria-expanded:bg-active aria-expanded:text-ink size-8 justify-center max-sm:min-h-11 max-sm:min-w-11"
       >
         <span class="flex flex-none"><Icon name="sliders" size={14} /></span>
-        <span class="whitespace-nowrap text-ink tabular-nums max-lg:hidden">{pillText}</span>
-        <span class="flex flex-none max-lg:hidden"><Icon name="chevron" size={12} /></span>
       </button>
     {/snippet}
   </PopoverPrimitive.Trigger>
