@@ -14,7 +14,7 @@ func (b Value) TemporarySource() bool {
 func FoldedEditRun(values []Value) (count, shown int) {
 	const visibleFiles = 10
 	canFold := func(b Value) bool {
-		return b.GitCaptureID != "" && b.EditOperation() && b.GroupHeader == "Edited" &&
+		return b.UISpec == nil && b.GitCaptureID != "" && b.EditOperation() && b.GroupHeader == "Edited" &&
 			b.ExitCode == 0 && !b.Running && !b.Pending && !b.Skipped && b.Approval == "" && b.Output == 0 &&
 			len(b.Tail)+b.TailOmitted == 0 && len(b.Changes) == 0 && b.Code == "" &&
 			len(b.Questions) == 0 && !b.DirectoryDeletion()

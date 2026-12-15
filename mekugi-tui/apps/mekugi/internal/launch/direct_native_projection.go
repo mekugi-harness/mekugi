@@ -1681,6 +1681,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			}
 			vals = append(vals, activity.Value{
 				Path:        ch.Path,
+				UISpec:      binding.DecodeUISpec(ch.UISpec),
 				EditTarget:  target,
 				Effect:      status != "completed",
 				EditOutcome: editOutcome,
@@ -2129,9 +2130,10 @@ func decodeJSONString(raw jsontext.Value) string {
 }
 
 type nativeFileChange struct {
-	Path string          `json:"path"`
-	Kind nativePatchKind `json:"kind"`
-	Diff string          `json:"diff"`
+	Path   string          `json:"path"`
+	Kind   nativePatchKind `json:"kind"`
+	Diff   string          `json:"diff"`
+	UISpec jsontext.Value  `json:"uiSpec,omitempty"`
 }
 
 type nativePatchKind struct {

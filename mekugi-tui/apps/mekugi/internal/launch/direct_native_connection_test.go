@@ -1809,6 +1809,9 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 			f := map[string]any{"path": path, "absolutePath": path, "scope": scopes[i], "status": "M", "changeIds": []string{"amber1"}, "additions": 2, "deletions": 1}
 			switch {
 			case slices.Equal(p.ReceiptItemIDs, []string{"captured-command"}):
+				if i == 1 {
+					f["uiSpec"] = jsontext.Value(`{"version":1,"root":"note","elements":{"note":{"type":"Text","props":{"body":"Retained note"}}}}`)
+				}
 				files = append(files, f)
 			case p.ItemID == "captured-command" && p.PerCapture && slices.Equal(p.Paths, []string{path}):
 				f["unifiedDiff"] = "@@ -1 +1,2 @@\n-old\n+original\n+more\n"
@@ -1839,6 +1842,9 @@ func TestDirectNativeRetainedCommandEditReceipt(t *testing.T) {
 	entry := ev.Frame.Main.Entries[0]
 	if !entry.Values[0].ExitFailed() {
 		t.Fatalf("native execution lost its failed exit: %+v", entry.Values)
+	}
+	if spec := entry.Values[2].UISpec; spec == nil || spec.Elements[spec.Root].Props.Body != "Retained note" || entry.Values[1].UISpec != nil || entry.Values[3].UISpec != nil {
+		t.Fatalf("attachment escaped its captured path: %+v", entry.Values)
 	}
 	for i, label := range []string{"`main.go` +2 -1", "`/external/note.txt` +2 -1", "`/tmp/scratch.txt` +2 -1"} {
 		edit := entry.Values[i+1]

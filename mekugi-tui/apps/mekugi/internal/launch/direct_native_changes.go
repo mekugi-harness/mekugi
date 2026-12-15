@@ -3,6 +3,7 @@ package launch
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffrender"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
@@ -22,6 +24,7 @@ type nativeEditItem struct{ thread, turn, item string }
 
 type nativeCapturedFile struct {
 	chunk          changes.Chunk
+	uiSpec         *presentation.UISpec
 	path           string
 	gitCaptureID   string
 	added, removed int
@@ -85,6 +88,7 @@ type directThreadChangesResponse struct {
 }
 
 type directChangeFile struct {
+	UISpec        jsontext.Value        `json:"uiSpec,omitempty"`
 	CatalogState  *changes.CatalogState `json:"catalogState"`
 	Path          string                `json:"path"`
 	AbsolutePath  string                `json:"absolutePath"`
@@ -253,6 +257,8 @@ func (c *directNativeConnection) walkChangePages(ctx context.Context, params map
 					return err
 				}
 				pending = &file
+			} else if len(pending.UISpec) == 0 || pending.UISpec.Kind() == 'n' {
+				pending.UISpec = file.UISpec
 			}
 			if len(file.UnifiedDiff) > diffrender.MaxSourceBytes-fragments.Len() {
 				return errChangePatchLimit

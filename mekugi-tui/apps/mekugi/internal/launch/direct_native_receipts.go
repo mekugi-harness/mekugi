@@ -6,6 +6,8 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+
+	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 )
 
 // Receipt requests collect completed command items regardless of whether Saved
@@ -76,6 +78,7 @@ func (c *directNativeConnection) loadReceipts(ctx context.Context, thread string
 		}
 		key := nativeEditItem{thread, origin.TurnID, origin.ItemID}
 		captured := capturedFileFor(file, origin, cmp.Or(response.Workspace, workspace), caller)
+		captured.uiSpec = binding.DecodeUISpec(file.UISpec)
 		if origin.SourceKind == "GitShell" {
 			captured.gitCaptureID = origin.ChangeID
 		}
