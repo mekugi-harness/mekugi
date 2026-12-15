@@ -1358,10 +1358,21 @@ impl ModelClient {
         ) && self.child_reply_summary
         {
             let guidance = crate::mekugi_guidance::CHILD_REPLY_SUMMARY;
-            let mut instructions =
-                ContextualUserFragment::into(crate::context::DeveloperInstructions::new(guidance));
-            instructions.set_id(Some(request_ids.id_by_content("msg", guidance.as_bytes())));
-            prefix.push(instructions);
+            let already_in_input = input.iter().any(|item| {
+                matches!(
+                    item,
+                    ResponseItem::Message { role, content, .. }
+                        if role == "developer"
+                            && content.iter().any(|part| matches!(part, codex_protocol::models::ContentItem::InputText { text } if text == guidance))
+                )
+            });
+            if !already_in_input {
+                let mut instructions = ContextualUserFragment::into(
+                    crate::context::DeveloperInstructions::new(guidance),
+                );
+                instructions.set_id(Some(request_ids.id_by_content("msg", guidance.as_bytes())));
+                prefix.push(instructions);
+            }
         }
         input.splice(0..0, prefix);
         if !model_info.use_responses_lite {
