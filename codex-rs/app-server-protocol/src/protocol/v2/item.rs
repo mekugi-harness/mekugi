@@ -415,6 +415,8 @@ pub enum ThreadItemPayload {
     UserMessage {
         id: String,
         client_id: Option<String>,
+        #[serde(default)]
+        spilled_path: Option<String>,
         content: Vec<UserInput>,
     },
     #[serde(rename_all = "camelCase")]
@@ -1119,6 +1121,7 @@ impl From<CoreTurnItem> for ThreadItemPayload {
             CoreTurnItem::UserMessage(user) => Self::UserMessage {
                 id: user.id,
                 client_id: user.client_id,
+                spilled_path: user.spilled_path,
                 content: user.content.into_iter().map(UserInput::from).collect(),
             },
             CoreTurnItem::HookPrompt(hook_prompt) => Self::HookPrompt {

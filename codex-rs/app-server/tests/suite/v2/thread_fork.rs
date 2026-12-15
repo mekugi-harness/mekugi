@@ -1668,6 +1668,7 @@ async fn thread_fork_freezes_active_paginated_turn_as_interrupted(
             item: CoreTurnItem::UserMessage(UserMessageItem {
                 id: id.to_string(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![codex_protocol::user_input::UserInput::Text {
                     text: format!("{id} needle"),
                     text_elements: Vec::new(),

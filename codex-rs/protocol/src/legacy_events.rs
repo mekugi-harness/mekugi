@@ -105,6 +105,7 @@ impl UserMessageItem {
         let file_id_details = trim_trailing_default_image_details(file_id_details);
         UserMessageEvent {
             client_id: self.client_id.clone(),
+            spilled_path: self.spilled_path.clone(),
             message: self.message(),
             images: Some(self.image_urls()),
             image_details: self.image_details(),

@@ -3668,6 +3668,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
     let user_item = TurnItem::UserMessage(UserMessageItem {
         id: "user-1".to_string(),
         client_id: Some("client-message-1".to_string()),
+        spilled_path: None,
         content: vec![
             CoreUserInput::Text {
                 text: "hello".to_string(),
@@ -3712,6 +3713,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         ThreadItemPayload::UserMessage {
             id: "user-1".to_string(),
             client_id: Some("client-message-1".to_string()),
+            spilled_path: None,
             content: vec![
                 UserInput::Text {
                     text: "hello".to_string(),

@@ -275,7 +275,7 @@ func TestAppServerUserInputProvenanceNativeCodexE2E(t *testing.T) {
 						if trial == "mixed queued fragments" {
 							wantClientID = "mixed-id"
 						}
-						if !reflect.DeepEqual(host, map[string]any{"type": "userMessage", "id": hostID, "clientId": wantClientID, "content": hostContent}) {
+						if !reflect.DeepEqual(host, map[string]any{"type": "userMessage", "id": hostID, "clientId": wantClientID, "spilledPath": nil, "content": hostContent}) {
 							t.Fatalf("host origin/fragment shape changed: %s", e2eMustMarshalJSON(host))
 						}
 						if trial == "routed UserInput" {

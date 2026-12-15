@@ -1388,6 +1388,7 @@ impl TurnRequestProcessor {
         let item = ThreadItem::untimed(ThreadItemPayload::UserMessage {
             id: turn_id.clone(),
             client_id: None,
+            spilled_path: None,
             content: vec![V2UserInput::Text {
                 text: display_text,
                 text_elements: Vec::new(),

@@ -127,6 +127,7 @@ async fn timeline_pages_mix_items_and_resolve_the_opening_realtime_session() -> 
                     item: TurnItem::UserMessage(UserMessageItem {
                         id: "user-1".to_string(),
                         client_id: None,
+                        spilled_path: None,
                         content: vec![UserInput::Text {
                             text: "check staging".to_string(),
                             text_elements: Vec::new(),

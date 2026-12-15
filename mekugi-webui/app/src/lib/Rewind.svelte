@@ -55,7 +55,7 @@
           if (!first && !item.id) continue;
           const itemId = first ? null : item.id;
           first = false;
-          const entry = itemToEntry(item, 0, 0, turn.id);
+          const entry = itemToEntry({ ...item, spilledPath: null }, 0, 0, turn.id);
           const label = (entry?.text ?? "").replace(/\s+/g, " ").trim();
           targets.push({
             turnId: turn.id,

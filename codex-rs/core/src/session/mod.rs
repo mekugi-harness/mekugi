@@ -274,6 +274,7 @@ pub(crate) mod turn_context;
 mod turn_input;
 mod turn_suspension;
 pub(crate) mod usage_metrics;
+pub(crate) mod user_message_spill;
 mod world_state;
 use self::code_mode_warning::unsupported_code_mode_warning;
 pub(crate) use self::environment::ThreadEnvironmentDefaults;
@@ -6004,11 +6005,36 @@ impl Session {
             Some(id) => self.pending_realtime_handoff(id, input).await,
             None => None,
         };
+        let spilled_path = if metadata.origin == codex_history::UserInputOrigin::User
+            && turn_context
+                .initial_environments
+                .turn_environments()
+                .next()
+                .is_some()
+            && !crate::guardian::is_basic_session_source(&turn_context.session_source)
+            && let Some(payload) = user_message_spill::extract_spill_payload(input)
+        {
+            let session_id = self.session_id();
+            let codex_home = turn_context.config.codex_home.to_path_buf();
+            tokio::task::spawn_blocking(move || {
+                user_message_spill::write_spill_payload(session_id, &codex_home, &payload)
+            })
+            .await
+            .unwrap_or_else(|err| {
+                warn!(%err, "user message spill task failed");
+                None
+            })
+        } else {
+            None
+        };
         let display_input = input
             .iter()
             .map(ResolvedUserInput::to_user_input)
             .collect::<Vec<_>>();
         let mut user_message_item = UserMessageItem::new(&display_input);
+        user_message_item.spilled_path = spilled_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned());
         let (mut response_item, user_image_content_indices) =
             Self::response_item_from_user_input_with_image_positions(input);
         if let Some(uuid) = metadata.response_item_uuid {
@@ -6026,12 +6052,18 @@ impl Session {
                 codex_history::HEARTBEAT_CONTENT_KIND.to_owned(),
             )]);
         }
+        let mut harness_metadata = metadata.acceptance_order.map(|order| CodexHarnessMetadata {
+            user_input_order: Some(order),
+            ..Default::default()
+        });
+        if let Some(path) = spilled_path {
+            harness_metadata
+                .get_or_insert_with(CodexHarnessMetadata::default)
+                .spilled_user_message_path = Some(path);
+        }
         let envelope = ResponseItemEnvelope {
             item: response_item,
-            metadata: metadata.acceptance_order.map(|order| CodexHarnessMetadata {
-                user_input_order: Some(order),
-                ..Default::default()
-            }),
+            metadata: harness_metadata,
         };
         let prepared_items = self
             .prepare_conversation_items_for_history(turn_context, model_info, vec![envelope])
