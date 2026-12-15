@@ -332,9 +332,10 @@ fn read_changes(
         response.next_cursor = Some(format!("{sequence}:{end}"));
     }
     let mut page_ids = HashSet::new();
-    for diff in composed.into_iter().skip(offset).take(limit) {
+    for mut diff in composed.into_iter().skip(offset).take(limit) {
         page_ids.extend(diff.stats.change_ids.iter().cloned());
-        response.files.push(wire_file(diff));
+        let ui_spec = diff.stats.ui_spec.take().and_then(UiSpec::from_retained);
+        response.files.push(wire_file(diff, ui_spec));
     }
     let all_origins = params.limit.is_none() && cursor.is_none();
     let caller_index =
@@ -413,10 +414,10 @@ fn bound_review_page(
     Ok(())
 }
 
-fn wire_file(diff: ComposedFileDiff) -> ThreadChangeFileDiff {
+fn wire_file(diff: ComposedFileDiff, ui_spec: Option<UiSpec>) -> ThreadChangeFileDiff {
     let stats = diff.stats;
     ThreadChangeFileDiff {
-        ui_spec: stats.ui_spec.and_then(UiSpec::from_retained),
+        ui_spec,
         catalog_state: None,
         path: stats.rel_path,
         absolute_path: stats.abs_path.display().to_string(),
@@ -499,6 +500,7 @@ fn capture_metadata(
     files: &[&FileEvidence],
     mode: &CapturePageMode,
 ) -> ThreadChangeFileDiff {
+    // Within one capture, equivalent path spellings share the first endpoint.
     let first = files[0];
     let coverage_notes = files
         .iter()
@@ -572,6 +574,7 @@ fn read_capture_page(
             .last()
             .filter(|previous| previous.change_id == record.id.as_str())
             .is_none();
+        // Return the same spec we charge against the page, without decoding it again.
         let metadata = capture_metadata(record, &files, &mode);
         let file_meta_reserve = json_encoded_len(&metadata)
             .unwrap_or(usize::MAX)
@@ -634,10 +637,13 @@ fn read_capture_page(
                     })?
                     .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
                 (
-                    wire_file(ComposedFileDiff {
-                        stats,
-                        unified_diff: String::new(),
-                    }),
+                    wire_file(
+                        ComposedFileDiff {
+                            stats,
+                            unified_diff: String::new(),
+                        },
+                        metadata.ui_spec,
+                    ),
                     None,
                 )
             }
@@ -652,7 +658,7 @@ fn read_capture_page(
                 )
                 .map_err(|error| internal_error(format!("could not read captured edits: {error}")))?
                 .ok_or_else(|| invalid_request("invalid captured edit cursor"))?;
-                (wire_file(diff), next)
+                (wire_file(diff, metadata.ui_spec), next)
             }
         };
         if next_patch.is_some()

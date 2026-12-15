@@ -16,17 +16,21 @@ Rewind is not a workspace checkpoint.
 
 ### Inline presentation
 
-A producer may attach a flat version-1 `uiSpec` to each file in the edit
-it publishes. Direct transcript changes and provisional updates carry it
-on `changes[]`; captured edits carry it on the corresponding retained file
-and expose it on `thread/changes/read` `files[]`. Use the spec on that row,
-never an unrelated capture with the same path or the current workspace
-contents. A composed file uses its final endpoint, even when that endpoint
-has no spec. The attachment does not replace the patch or alter undo data.
+The protocol and both clients support a flat version-1 `uiSpec` per file.
+No built-in edit path emits one yet. Direct transcript changes and
+provisional updates can include it on `changes[]`. For captured edits,
+set `FileEvidence.ui_spec` before calling `record_evidence`. The server
+returns it on the corresponding `files[]` entry in `thread/changes/read`.
+
+Use the spec on that row, never an unrelated capture with the same path
+or the current workspace contents. A composed file uses its final endpoint,
+even when that endpoint has no spec. The attachment does not replace the
+patch or alter undo data.
 
 The server omits malformed specs and specs over 512 KiB of encoded JSON
-so presentation cannot consume an entire capture page. Renderers may
-display an unknown element's fallback text instead of evaluating its data.
+so presentation cannot consume an entire capture page. For an unsupported
+element, clients use the spec's `fallbackText` first, then the element's
+`props.title` if available.
 
 ## Agent-authored changes
 

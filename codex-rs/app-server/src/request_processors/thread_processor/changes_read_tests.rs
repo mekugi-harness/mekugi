@@ -1004,20 +1004,28 @@ fn retained_ui_spec_follows_its_capture_not_the_current_file() {
         ),
         ("next", first, stage(b"later\n"), None),
     ] {
+        let file = FileEvidence {
+            ui_spec,
+            rel_path: "report".into(),
+            abs_path: path.clone(),
+            moved_from: None,
+            kind: FileChangeKind::from_endpoints(&before, &after),
+            before,
+            after,
+            coverage: CoverageStatus::Complete,
+            scope: ChangeScope::Workspace,
+        };
+        // An alias in the same capture is not a later edit.
+        let alias = FileEvidence {
+            ui_spec: None,
+            rel_path: "./report".into(),
+            abs_path: ws.path().join("./report"),
+            ..file.clone()
+        };
         store
             .record_evidence(
                 agent_fs_metadata(ws.path(), call_id),
-                vec![FileEvidence {
-                    ui_spec,
-                    rel_path: "report".into(),
-                    abs_path: path.clone(),
-                    moved_from: None,
-                    kind: FileChangeKind::from_endpoints(&before, &after),
-                    before,
-                    after,
-                    coverage: CoverageStatus::Complete,
-                    scope: ChangeScope::Workspace,
-                }],
+                vec![file, alias],
                 None,
                 None,
             )
