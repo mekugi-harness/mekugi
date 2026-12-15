@@ -157,6 +157,7 @@ Context reset at 60% (171300 tokens) • 1.1s
 Desktop, light, 1280×900
   Sidebar: docked
   Transcript: 712px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(255, 255, 255) / rgb(33, 33, 34)
@@ -164,6 +165,7 @@ Desktop, light, 1280×900
 Desktop, dark, 1280×900
   Sidebar: docked
   Transcript: 712px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(32, 32, 34) / rgb(236, 236, 238)
@@ -171,6 +173,7 @@ Desktop, dark, 1280×900
 Tablet, light, 820×900
   Sidebar: closed drawer
   Transcript: 712px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(255, 255, 255) / rgb(33, 33, 34)
@@ -178,20 +181,23 @@ Tablet, light, 820×900
 Tablet, dark, 820×900
   Sidebar: closed drawer
   Transcript: 712px, 3 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(32, 32, 34) / rgb(236, 236, 238)
 
 Phone, light, 390×844
   Sidebar: closed drawer
-  Transcript: 358px, 6 prose lines; code scrolls locally
+  Transcript: 358px, 7 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 12px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(255, 255, 255) / rgb(33, 33, 34)
 
 Phone, dark, 390×844
   Sidebar: closed drawer
-  Transcript: 358px, 6 prose lines; code scrolls locally
+  Transcript: 358px, 7 prose lines; code scrolls locally
+  Prompts: 6px apart; progress to inspection: 12px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
   Popover background / ink: rgb(32, 32, 34) / rgb(236, 236, 238)

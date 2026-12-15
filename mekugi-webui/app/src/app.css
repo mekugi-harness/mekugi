@@ -475,25 +475,22 @@
      declares. */
   .prose {
     overflow-wrap: anywhere;
-    font-size: 15px;
-    line-height: 24px;
-    & > :first-child {
-      margin-top: 0;
-    }
-    & > :last-child {
-      margin-bottom: 0;
-    }
-    & :is(p, ul, ol, pre, blockquote, table) {
+    font-size: 16px;
+    line-height: 25px;
+    & :is(p, ul, ol, pre, blockquote, .table-scroll) {
       margin: 0 0 12px;
     }
     & :is(h1, h2, h3, h4, h5, h6) {
-      @apply mt-5 mb-2 font-semibold tracking-[-0.015em];
+      @apply mt-6 mb-2 font-semibold tracking-[-0.015em];
     }
-    & :is(h1, h2) {
-      @apply text-lg;
+    & h1 {
+      @apply text-[21px] leading-[29px];
+    }
+    & h2 {
+      @apply text-[19px] leading-[26px];
     }
     & h3 {
-      @apply text-base;
+      @apply text-base leading-6;
     }
     & li::marker {
       color: var(--muted);
@@ -505,7 +502,10 @@
       @apply list-decimal pl-5;
     }
     & li + li {
-      @apply mt-1.5;
+      @apply mt-1;
+    }
+    & li > :is(ol, ul) {
+      @apply mt-1 mb-0;
     }
     & strong {
       @apply font-semibold;
@@ -525,10 +525,19 @@
     }
     /* Machine-local targets use the shared file details action. */
     & .file-link {
-      @apply font-mono text-code;
+      @apply font-mono text-code decoration-dotted;
     }
     & pre {
-      @apply overflow-x-auto rounded-card border border-rule bg-raised px-3.5 py-3 text-code leading-[20px];
+      @apply overflow-x-auto rounded-2xl bg-raised px-4 py-3.5 text-code leading-5;
+    }
+    & .code-header {
+      @apply flex flex-wrap items-center justify-between gap-1 rounded-t-2xl bg-raised py-1 pr-2 pl-4 text-small font-medium text-muted select-none;
+    }
+    & .code-header + pre {
+      @apply rounded-t-none pt-1;
+    }
+    & .code-header > [role="status"] {
+      margin: 0;
     }
     & pre code {
       @apply bg-transparent p-0 text-inherit;
@@ -545,14 +554,24 @@
     & blockquote {
       @apply border-l-2 border-control pl-3.5 text-muted;
     }
+    & .table-scroll {
+      @apply overflow-x-auto;
+    }
     & table {
-      @apply block overflow-x-auto border-collapse;
+      @apply w-full border-collapse text-[15px] leading-6;
+      overflow-wrap: normal;
     }
     & :is(th, td) {
-      @apply border-b border-rule py-1.5 pr-4 text-left;
+      @apply border-b border-rule py-2 pr-5 text-left align-top;
     }
     & th {
-      @apply font-medium text-muted;
+      @apply font-semibold text-ink;
+    }
+    & > :first-child {
+      margin-top: 0;
+    }
+    & > :last-child {
+      margin-bottom: 0;
     }
   }
   .prose-inline {

@@ -81,6 +81,7 @@ async (page) => {
     "```text\n" +
       `verify-delivery --receipts "${workspace}/reconciliation/receipts.json" --preserve-retry-history --validate-rollout-window\n` +
       "```",
+    "| Step | Owner |\n| --- | --- |\n| Reconciliation | Support |\n| Rollback | Release lead |",
     "If the reconciliation count changes, pause expansion, compare the " +
       "last successful receipt with the worker log, and ask Support to " +
       "confirm the incident handoff before resuming delivery.",
@@ -97,6 +98,24 @@ async (page) => {
           text: "Summarize the rollout and record the reconciliation command.",
           text_elements: [],
         }],
+      },
+      {
+        id: "follow-up",
+        type: "userMessage",
+        content: [{ type: "text", text: "Include the checks.", text_elements: [] }],
+      },
+      {
+        id: "progress", type: "agentMessage", text: "Checking the notes.", startedAtMs: 1700000000000,
+      },
+      {
+        id: "reads", type: "commandExecution", startedAtMs: 1700000060000,
+        command: "cat plan && cat checks", cwd: workspace, status: "completed", exitCode: 0,
+        aggregatedOutput: "Ready to review.",
+        display: {
+          script: "cat plan && cat checks", effectiveCwd: workspace,
+          segments: ["cat plan", "cat checks"], stepKinds: ["read", "read"],
+          stepSubjects: ["plan", "checks"],
+        },
       },
       {
         id: "context",
@@ -226,6 +245,9 @@ async (page) => {
   const trigger = page.getByRole("button", { name: "Session details", exact: true });
   const panel = page.getByRole("dialog", { name: "Session details", exact: true });
   const features = panel.getByRole("table");
+  const progress = page.locator("[data-entry]").filter({ hasText: "Checking the notes." });
+  const copy = progress.getByRole("button", { name: "Copy response" });
+  const inspection = page.locator("summary").filter({ hasText: "2 read steps" });
   const cases = [];
   let metricsBaseline;
   let featuresBaseline;
@@ -241,12 +263,41 @@ async (page) => {
       await page.emulateMedia({ colorScheme: palette, reducedMotion: "reduce" });
       await page.waitForFunction((theme) =>
         document.documentElement.dataset.theme === theme, palette);
+      await progress.scrollIntoViewIfNeeded();
+      await inspection.waitFor();
+      const spacing = () => progress.evaluate(async (row) => {
+        await document.fonts.ready;
+        const prose = row.querySelector(".prose").getBoundingClientRect();
+        const summary = row.nextElementSibling.querySelector("summary").getBoundingClientRect();
+        const prompts = Array.from(document.querySelectorAll('[data-slot="bubble-content"]'),
+          (bubble) => bubble.getBoundingClientRect());
+        return {
+          readGap: Math.round(summary.top - prose.bottom),
+          promptGap: Math.round(prompts[1].top - prompts[0].bottom),
+          promptHeight: Math.round(prompts[1].height),
+        };
+      });
+      const rhythm = await spacing();
+      await copy.focus();
+      await page.waitForFunction(() => {
+        const clock = document.activeElement.closest("[data-entry]")?.querySelector("time");
+        return clock && getComputedStyle(clock).opacity === "1";
+      }, null, { timeout: 2500 });
+      if (JSON.stringify(await spacing()) !== JSON.stringify(rhythm))
+        throw new Error("Focusing Copy moved the transcript");
+      if (rhythm.readGap < 0 || rhythm.readGap > 16 || rhythm.promptGap > 8 || rhythm.promptHeight > 48)
+        throw new Error("Unexpected transcript spacing: " + JSON.stringify(rhythm));
+      if (device === "Phone" && !await copy.evaluate((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return width >= 44 && height >= 44;
+      })) throw new Error("Progress actions shrank on phone");
       await reply.scrollIntoViewIfNeeded();
       const transcript = await reply.evaluate(async (prose) => {
         await document.fonts.ready;
         const [paragraph, reference] = prose.querySelectorAll("p");
         const block = prose.querySelector("pre");
         const bounds = prose.getBoundingClientRect();
+        const table = prose.querySelector("table").getBoundingClientRect();
         const composer = document.getElementById("composer-text")
           .closest('[data-slot="prompt-input"]').getBoundingClientRect();
         const range = document.createRange();
@@ -265,6 +316,7 @@ async (page) => {
           contained: bounds.left >= 0 && bounds.right <= innerWidth &&
             document.documentElement.scrollWidth === innerWidth &&
             reference.scrollWidth <= reference.clientWidth &&
+            Math.abs(table.left - bounds.left) <= 1 && Math.abs(table.right - bounds.right) <= 1 &&
             block.getBoundingClientRect().right <= bounds.right,
           codeScrolls,
         };
@@ -327,6 +379,7 @@ async (page) => {
         "composer and transcript share a column": transcript.aligned,
         "context reset label fits": resetFits,
         "code block scrolls locally": transcript.codeScrolls,
+        "code block has its own action": await reply.getByRole("button", { name: "Copy code" }).isVisible(),
         "long paths stay inside the popover": pathsFit,
         "popover and Features table contained": layout.contained,
         "Features labels and counts fit their cells": layout.cellsFit,
@@ -342,6 +395,7 @@ async (page) => {
         `${label}\n` +
         `  Sidebar: ${await sidebar.isVisible() ? "docked" : "closed drawer"}\n` +
         `  Transcript: ${transcript.proseWidth}px, ${transcript.proseLines} prose lines; code scrolls locally\n` +
+        `  Prompts: ${rhythm.promptGap}px apart; progress to inspection: ${rhythm.readGap}px\n` +
         `  Popover: ${layout.panelWidth}px; long paths elided; footer reachable\n` +
         `  Features columns: ${layout.columns.join(" / ")}px\n` +
         `  Popover background / ink: ${layout.background} / ${layout.ink}\n`,

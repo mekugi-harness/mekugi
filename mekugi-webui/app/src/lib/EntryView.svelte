@@ -10,7 +10,6 @@
   import Markdown from "./Markdown.svelte";
   import { inline, referenceContext } from "./markdown";
   import { observeOverflow } from "./overflow";
-  import type { TimestampMode } from "./preferences.svelte";
   import type { Entry, Value } from "./protocol";
   import { streams } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
@@ -23,17 +22,12 @@
   import ValueRow from "./ValueRow.svelte";
   import Wait from "./Wait.svelte";
 
-  // at is the time stamp stamp names, empty when it repeats the previous
-  // row's. owner is the agent whose activity the transcript shows. views are
+  // owner is the agent whose activity the transcript shows. views are
   // the images an agent viewed in a row, starting with entry; thoughts are its
   // consecutive reasoning entries, likewise.
   let {
     entry,
-    at,
-    stamp,
-    timestampMode = "auto",
     expandThoughts = false,
-    turn,
     owner,
     views,
     thoughts,
@@ -46,11 +40,7 @@
     hasSavedChange,
   }: {
     entry: Entry;
-    at: string;
-    stamp: string;
-    timestampMode?: TimestampMode;
     expandThoughts?: boolean;
-    turn?: number;
     owner: string;
     views?: Entry[];
     thoughts?: Entry[];
@@ -303,8 +293,8 @@
   class={[
     "min-w-0",
     user
-      ? "mt-5 max-w-[85%] pb-3 max-sm:max-w-[90%]"
-      : ["group/entry relative", prose ? "pt-3 pb-1.5" : "py-0.5"],
+      ? "max-w-[85%] max-sm:max-w-[90%]"
+      : ["group/entry relative", prose ? "self-center py-1.5" : "py-0.5"],
   ]}
   data-kind={entry.kind}
 >
@@ -312,19 +302,12 @@
     <Message.Root align="end">
       <Message.Content class="w-auto max-w-full">
         <Bubble.Root align="end" variant="muted" class="max-w-full">
-          <Bubble.Content class="rounded-2xl border-0 px-4 py-3 text-[15px] leading-6 text-ink">
-            <Message.Header class="mb-1 items-baseline gap-2 px-0 text-tiny font-normal text-muted">
-              <span class="sr-only">You</span>{#if turn}<span class="tabular-nums">Turn {turn}</span
-                >{/if}
-              {#if at && timestampMode !== "off"}<time
-                  class={[
-                    "ml-auto pl-3 tabular-nums",
-                    timestampMode === "hover" &&
-                      "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 touch:opacity-100",
-                  ]}
-                  title={stamp}>{at}</time
-                >{/if}
-            </Message.Header>
+          <Bubble.Content
+            class="rounded-2xl rounded-br-md border-0 px-4 py-2.5 text-base leading-[25px] text-ink"
+          >
+            <Message.Header class="sr-only"
+              >You{#if entry.turn}, Turn {entry.turn}{/if}</Message.Header
+            >
             {#if entry.images?.length}<div class="mb-3 flex flex-wrap gap-2">
                 {#each entry.images as image, index (`${image}:${index}`)}<UserImage
                     {entry}
@@ -402,8 +385,8 @@
         {/if}
       {:else if prose}
         <Message.Root>
-          <Message.Content class="text-[15px] leading-6"
-            ><Markdown text={entry.text ?? ""} /></Message.Content
+          <Message.Content class="text-base leading-[25px]"
+            ><Markdown text={entry.text ?? ""} codeHeaders /></Message.Content
           >
         </Message.Root>
       {:else if entry.kind === "reasoning"}
@@ -606,7 +589,7 @@
         {#if inspection}
           <details class="group/disclosure">
             <summary
-              class="{caret} flex min-h-8 items-center gap-2 text-small text-muted hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
+              class="{caret} flex min-h-8 items-center gap-2 text-[13px] leading-5 text-muted hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
             >
               {inspection}
             </summary>

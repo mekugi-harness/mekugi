@@ -22,7 +22,7 @@
   import type { Stream } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
-  import { emptyBox, revealed, rowAction } from "./ui/styles";
+  import { emptyBox, rowAction } from "./ui/styles";
   import { segmentWorkdirRows, workdirGroups } from "./workdir";
 
   let {
@@ -74,7 +74,6 @@
     const grouped: {
       entry: Entry;
       rawAt: string;
-      turn?: number;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
@@ -108,7 +107,6 @@
       grouped.push({
         entry,
         rawAt,
-        turn: entry.turn,
         views: isView(entry) ? [entry] : undefined,
         thoughts: entry.kind === "reasoning" ? [entry] : undefined,
       });
@@ -118,7 +116,7 @@
       entry: Entry;
       id: string;
       at: string;
-      turn?: number;
+      continues?: boolean;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
@@ -133,11 +131,13 @@
         rawAt = live.observed ? date(live.observed).slice(11) : "";
       }
       const user = isUser(row.entry);
+      // Adjacency changes only where the controls sit, never what is shown or copied.
+      const prior = out.at(-1);
+      if (prior && !user && prior.entry.turnId === row.entry.turnId) prior.continues = true;
       out.push({
         entry: row.entry,
         id: rowIdentity(row.entry),
         at: user || rawAt !== previous ? rawAt : "",
-        turn: row.turn,
         views: row.views,
         thoughts,
         edits: row.edits,
@@ -346,32 +346,23 @@
   {@const user = isUser(entry)}
   {@const response =
     !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
+  {@const stamp = row.at && preferences.timestamps !== "off"}
+  {@const footer = response && !row.continues}
   <div
+    class:prompt={user}
     class={[
-      "group/row relative items-start",
-      user ? "flex flex-row-reverse gap-1" : "grid grid-cols-[minmax(0,1fr)_auto]",
+      "relative",
+      user
+        ? "flex flex-row-reverse items-center"
+        : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
     ]}
     class:deferred={!eager.has(row)}
     data-entry={entry.seq}
     data-entry-id={row.id}
   >
-    {#if !user && row.at && preferences.timestamps !== "off"}
-      <time
-        class={[
-          "col-span-full pt-1 text-tiny text-muted tabular-nums @min-[54rem]:absolute @min-[54rem]:top-0 @min-[54rem]:right-full @min-[54rem]:mr-4",
-          preferences.timestamps === "hover" &&
-            "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 touch:opacity-100",
-        ]}
-        title="Time">{row.at}</time
-      >
-    {/if}
     <EntryView
       {entry}
-      at={row.at}
-      stamp="Time"
-      timestampMode={preferences.timestamps}
       expandThoughts={preferences.thoughts === "expanded"}
-      turn={row.turn}
       {views}
       {thoughts}
       {owner}
@@ -385,19 +376,33 @@
           ? () => onselect?.(entry)
           : undefined}
     />
-    {#if openChanges || details || response}
+    {#if openChanges || details || response || stamp}
       <div
         class={[
           "flex items-center gap-1",
-          response ? "col-span-full mb-2 flex-wrap" : user ? "mt-5" : "ml-1",
+          user && details && "mr-1",
+          footer
+            ? "col-span-full mt-1 flex-wrap"
+            : response
+              ? "ml-2 self-center has-[.text-negative]:col-span-full has-[.text-negative]:flex-wrap"
+              : !user && (details || openChanges) && "ml-1",
         ]}
       >
-        {#if response}<ResponseCopy text={response} compact />{/if}
+        {#if stamp}
+          <time
+            class={[
+              "pointer-events-none text-tiny text-muted tabular-nums @min-[54rem]:absolute @min-[54rem]:top-1 @min-[54rem]:right-full @min-[54rem]:mr-4",
+              preferences.timestamps === "hover" && "clock",
+            ]}
+            title="Time">{row.at}</time
+          >
+        {/if}
+        {#if response}<ResponseCopy text={response} variant="inline" />{/if}
         {#if openChanges || details}
           {@const label = openChanges ? "View changes" : "Details"}
           <button
             type="button"
-            class="{rowAction} {revealed} text-muted"
+            class="{rowAction} text-muted"
             aria-label={label}
             title={label}
             onclick={() => (openChanges ? onchanges?.(editPaths) : onselect?.(entry))}
@@ -419,7 +424,7 @@
     >
       <div
         bind:this={contentEl}
-        class="mx-auto w-full max-w-column px-6 pt-4 pb-8 max-sm:px-4 max-sm:pt-2 max-sm:pb-4"
+        class="mx-auto w-full max-w-column px-6 pt-5 pb-8 max-sm:px-4 max-sm:pb-4"
       >
         {#if transcript?.loadingEarlier}
           <span role="status" class="sr-only">Loading earlier turns</span>
@@ -474,6 +479,36 @@
 </div>
 
 <style>
+  .prompt:not(:first-child) {
+    margin-top: 28px;
+  }
+  .prompt + .prompt {
+    margin-top: 6px;
+  }
+  .prompt + :not(.prompt) {
+    margin-top: 14px;
+  }
+
+  /* Hover clocks never allocate a grid track. On touch keep them visible with
+     the controls; wide panes already have room outside the reading column. */
+  @media (hover: hover) and (pointer: fine) {
+    .clock {
+      position: absolute;
+      opacity: 0;
+    }
+    @container (width < 54rem) {
+      .clock {
+        right: 0;
+        bottom: 100%;
+        background: var(--surface);
+        z-index: 1;
+      }
+    }
+    [data-entry]:is(:hover, :focus-within) .clock {
+      opacity: 1;
+    }
+  }
+
   /* Keep the sticky heading and the row controls outside containment. */
   .deferred > :global(article) {
     content-visibility: auto;
