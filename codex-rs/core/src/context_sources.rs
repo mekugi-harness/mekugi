@@ -50,6 +50,12 @@ struct Source {
     ranges: Vec<(usize, usize)>,
 }
 
+#[derive(Clone, Copy)]
+struct SelectedBody<'a> {
+    body: &'a str,
+    ranges: &'a [(usize, usize)],
+}
+
 struct SourceBody {
     text: String,
     relative_to: Option<PathUri>,
@@ -168,11 +174,12 @@ async fn read_sources(
             Some(Target::File(path)) => Some(base.join(path)),
             _ => None,
         };
-        let mut append = |result: Result<&str, &str>| -> CodexResult<()> {
+        let mut append = |result: Result<SelectedBody<'_>, &str>| -> CodexResult<()> {
             match result {
-                Ok(body) => {
-                    append_body(&mut output, &reference, body)?;
-                    bodies.push((output.len() - body.len() - 1, output.len() - 1));
+                Ok(selected) => {
+                    let effective_ref = effective_reference(&reference, selected.ranges);
+                    append_body(&mut output, &effective_ref, selected.body)?;
+                    bodies.push((output.len() - selected.body.len() - 1, output.len() - 1));
                 }
                 Err(error) => append_failure(&mut output, &reference, error)?,
             }
@@ -200,7 +207,9 @@ async fn read_sources(
                     target,
                     success: result.is_ok(),
                     diagnostic: result.err().map(str::to_string),
-                    content: result.ok().and_then(|body| previews.preview(body)),
+                    content: result
+                        .ok()
+                        .and_then(|selected| previews.preview(selected.body)),
                 });
             }
             Ok(())
@@ -229,7 +238,10 @@ async fn read_sources(
             {
                 Ok(body) if recipient_message && body.is_empty() => omitted_change = true,
                 Ok(body) => {
-                    append(Ok(&body))?;
+                    append(Ok(SelectedBody {
+                        body: &body,
+                        ranges: &[],
+                    }))?;
                 }
                 Err(error) => {
                     append(Err(&error))?;
@@ -306,7 +318,9 @@ async fn read_sources(
                 if !source.ranges.is_empty() =>
             {
                 let selection = match access.read_file_stream(path).await {
-                    Ok(stream) => collect_ranges(stream, &source.ranges).await.map(Cow::Owned),
+                    Ok(stream) => collect_ranges(stream, &source.ranges)
+                        .await
+                        .map(|(text, ranges)| (Cow::Owned(text), ranges)),
                     Err(error) => Err(error.to_string()),
                 };
                 (
@@ -321,14 +335,17 @@ async fn read_sources(
                 continue;
             }
         };
-        let body = match selection {
-            Ok(body) => body,
+        let (body, effective_ranges) = match selection {
+            Ok(selected) => selected,
             Err(error) => {
                 append(Err(&error))?;
                 continue;
             }
         };
-        append(Ok(&body))?;
+        append(Ok(SelectedBody {
+            body: &body,
+            ranges: &effective_ranges,
+        }))?;
         let nested_base = relative_to.as_ref().unwrap_or(cwd);
         for nested in if expand_references {
             references(&body)
@@ -418,7 +435,7 @@ async fn read_file_checked(
 async fn collect_ranges<B: AsRef<[u8]>, E: std::fmt::Display>(
     mut stream: impl futures::Stream<Item = Result<B, E>> + Unpin,
     ranges: &[(usize, usize)],
-) -> Result<String, String> {
+) -> Result<(String, Vec<(usize, usize)>), String> {
     // At each requested line boundary, record an offset into the compact
     // buffer. Overlapping ranges share bytes; skipped lines never enter it.
     let mut boundaries = BTreeMap::<usize, isize>::new();
@@ -458,10 +475,12 @@ async fn collect_ranges<B: AsRef<[u8]>, E: std::fmt::Display>(
     }
     let lines = completed + usize::from(partial);
     let mut selected = String::new();
+    let mut effective = Vec::new();
     for &(start, end) in ranges {
         if start > lines {
             continue;
         }
+        let end = end.min(lines);
         let end_offset = offsets.get(&end).copied().unwrap_or(bytes.len());
         let part = &bytes[offsets[&(start - 1)]..end_offset];
         if !selected.is_empty() && !selected.ends_with('\n') {
@@ -471,6 +490,7 @@ async fn collect_ranges<B: AsRef<[u8]>, E: std::fmt::Display>(
             return Err("selected source ranges exceed retained capture capacity".to_string());
         }
         selected.push_str(std::str::from_utf8(part).map_err(|error| error.to_string())?);
+        effective.push((start, end));
     }
     if selected.is_empty() {
         let (start, end) = ranges[0];
@@ -478,20 +498,38 @@ async fn collect_ranges<B: AsRef<[u8]>, E: std::fmt::Display>(
             "requested lines {start}-{end}; source has {lines} lines"
         ));
     }
-    Ok(selected)
+    Ok((selected, effective))
 }
 
 async fn selected_lines<'a>(
     body: &'a str,
     ranges: &[(usize, usize)],
-) -> Result<Cow<'a, str>, String> {
+) -> Result<(Cow<'a, str>, Vec<(usize, usize)>), String> {
     if ranges.is_empty() {
-        return Ok(Cow::Borrowed(body));
+        return Ok((Cow::Borrowed(body), Vec::new()));
     }
     let chunk = Ok::<_, std::convert::Infallible>(body.as_bytes());
-    collect_ranges(futures::stream::iter([chunk]), ranges)
-        .await
-        .map(Cow::Owned)
+    let (selected, effective) = collect_ranges(futures::stream::iter([chunk]), ranges).await?;
+    Ok((Cow::Owned(selected), effective))
+}
+
+fn effective_reference<'a>(reference: &'a str, ranges: &[(usize, usize)]) -> Cow<'a, str> {
+    if ranges.is_empty() {
+        return Cow::Borrowed(reference);
+    }
+    let (base, _) = split_ranges(reference);
+    let formatted = ranges
+        .iter()
+        .map(|&(start, end)| {
+            if start == end {
+                format!("L{start}")
+            } else {
+                format!("L{start}-L{end}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    Cow::Owned(format!("{base}#{formatted}"))
 }
 
 pub(crate) fn frame_source_body(source: &str, body: &str) -> CodexResult<String> {
@@ -1200,15 +1238,21 @@ mod tests {
     async fn selected_lines_clamps_partial_end_overflow_and_rejects_out_of_bounds_start() {
         assert_eq!(
             selected_lines("a\nb\nc\n", &[(2, 10)]).await.unwrap(),
-            "b\nc\n"
+            (Cow::Borrowed("b\nc\n"), vec![(2, 3)])
         );
-        assert_eq!(selected_lines("a\nb\nc", &[(2, 10)]).await.unwrap(), "b\nc");
-        assert_eq!(selected_lines("a\nb\nc", &[(3, 10)]).await.unwrap(), "c");
+        assert_eq!(
+            selected_lines("a\nb\nc", &[(2, 10)]).await.unwrap(),
+            (Cow::Borrowed("b\nc"), vec![(2, 3)])
+        );
+        assert_eq!(
+            selected_lines("a\nb\nc", &[(3, 10)]).await.unwrap(),
+            (Cow::Borrowed("c"), vec![(3, 3)])
+        );
         assert_eq!(
             selected_lines("a\nb\nc\nd\n", &[(1, 1), (3, 10)])
                 .await
                 .unwrap(),
-            "a\nc\nd\n"
+            (Cow::Borrowed("a\nc\nd\n"), vec![(1, 1), (3, 4)])
         );
         assert_eq!(
             selected_lines("a\nb\nc", &[(4, 10)]).await.unwrap_err(),
@@ -1220,7 +1264,7 @@ mod tests {
         );
         assert_eq!(
             selected_lines("a\nb\nc", &[(1, 2), (5, 8)]).await.unwrap(),
-            "a\nb\n"
+            (Cow::Borrowed("a\nb\n"), vec![(1, 2)])
         );
         assert_eq!(
             selected_lines("a\nb\nc", &[(5, 8), (10, 12)])
@@ -1234,10 +1278,11 @@ mod tests {
     async fn ranged_chunks_preserve_overlap_and_skip_unselected_bytes() {
         let chunks = [b"skip".as_slice(), b"ped\n", b"a\n\xc3", b"\xa9\nc", b"\n"];
         let stream = futures::stream::iter(chunks.map(Ok::<_, std::convert::Infallible>));
-        let selected = collect_ranges(stream, &[(3, 4), (2, 3), (9, 10)])
+        let (selected, effective) = collect_ranges(stream, &[(3, 4), (2, 3), (9, 10)])
             .await
             .unwrap();
         assert_eq!(selected, "é\nc\na\né\n");
+        assert_eq!(effective, vec![(3, 4), (2, 3)]);
     }
 
     #[test]
@@ -1271,13 +1316,89 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(text.contains("Source \"@sample.txt#L2-L10\":\nLINE2\nLINE3\n"));
+        assert!(text.contains("Source \"@sample.txt#L2-L3\":\nLINE2\nLINE3\n"));
         assert!(!text.contains("LINE1"));
         assert!(
             text.contains(
                 "Source \"@sample.txt#L4-L10\": CONTENT NOT ATTACHED: \"requested lines 4-10; source has 3 lines\""
             ),
             "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn effective_ranges_strip_skipped_clamp_eof_and_normalize_flexible_ranges() {
+        let (directory, session, step) = fixture().await;
+        std::fs::write(directory.path().join("a.txt"), "LINE1\nLINE2\nLINE3\n").unwrap();
+
+        let skipped = acquire_message(
+            &session,
+            &step,
+            "Read @a.txt#L9,L2-L3",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            skipped.contains("Source \"@a.txt#L2-L3\":\nLINE2\nLINE3\n"),
+            "{skipped}"
+        );
+        assert!(!skipped.contains("LINE1"), "{skipped}");
+
+        let clamped = acquire_message(
+            &session,
+            &step,
+            "Read @a.txt#L1-L100,L2-L3",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            clamped.contains("Source \"@a.txt#L1-L3,L2-L3\":\nLINE1\nLINE2\nLINE3\nLINE2\nLINE3\n"),
+            "{clamped}"
+        );
+
+        let normalized = acquire_message(
+            &session,
+            &step,
+            "Read @a.txt#L0-L2",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            normalized.contains("Source \"@a.txt#L1-L2\":\nLINE1\nLINE2\n"),
+            "{normalized}"
+        );
+        assert!(!normalized.contains("LINE3"), "{normalized}");
+
+        let mut outcomes = Vec::new();
+        let selection = acquire_selection(
+            &session,
+            &step,
+            &ReloadSelection {
+                sources: vec!["@a.txt#L9,L2-L3".to_owned(), "@a.txt#L3-L10".to_owned()],
+            },
+            &CancellationToken::new(),
+            Some(&mut outcomes),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(
+            selection.contains("Source \"@a.txt#L2-L3\":\nLINE2\nLINE3\n"),
+            "{selection}"
+        );
+        assert!(
+            selection.contains("Source \"@a.txt#L3\":\nLINE3\n"),
+            "{selection}"
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .map(|outcome| outcome.reference.as_str())
+                .collect::<Vec<_>>(),
+            vec!["@a.txt#L9,L2-L3", "@a.txt#L3-L10"]
         );
     }
 }
