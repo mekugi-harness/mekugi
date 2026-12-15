@@ -15,18 +15,22 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
-    - If you weren't able to do something, for example run tests, you tell the user.
-    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+
+    In prose, do not use semicolons, and do not use colons to introduce explanations or examples (including ...akes plainly and correct them instead of apologizing. [hash=a1ef3d56f33bc620]
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
 
-01:message/developer[2]:
+01:message/developer[3]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <ENVIRONMENTS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]
@@ -68,12 +72,12 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
-    - If you weren't able to do something, for example run tests, you tell the user.
-    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+
+    In prose, do not use semicolons, and do not use colons to introduce explanations or examples (including ...akes plainly and correct them instead of apologizing. [hash=a1ef3d56f33bc620]
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
 
@@ -119,12 +123,12 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
-    - If you weren't able to do something, for example run tests, you tell the user.
-    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+
+    In prose, do not use semicolons, and do not use colons to introduce explanations or examples (including ...akes plainly and correct them instead of apologizing. [hash=a1ef3d56f33bc620]
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
 
@@ -180,18 +184,22 @@ Scenario: A parent spawns a child before the selected environment is configured.
 
     - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
 
-    <OMITTED 108 LINES; ~4139 TOKENS; hash=4e9b5fee2c0d7d12>
-    - If you weren't able to do something, for example run tests, you tell the user.
-    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
+    <OMITTED 106 LINES; ~4106 TOKENS; hash=4411a2d73893ae7a>
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
 
     - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
+
+    In prose, do not use semicolons, and do not use colons to introduce explanations or examples (including ...akes plainly and correct them instead of apologizing. [hash=a1ef3d56f33bc620]
     - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
     - If you create a checklist or task list, you update item statuses incrementally as each item is completed rather than marking every item done only at the end.
 
-01:message/developer[2]:
+01:message/developer[3]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <ENVIRONMENTS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]

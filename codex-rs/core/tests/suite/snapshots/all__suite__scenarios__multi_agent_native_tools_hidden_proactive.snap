@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 2310
 expression: "context_snapshot::format_request_history_snapshot(description,\n&mock.requests(),\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Ultra reasoning provides proactive guidance when native tools are disabled.
@@ -17,23 +16,22 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=0b75aae843fe7a90):
-        - namespace/functions; hash=71babbed0748b30e
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
           - function/new_context
 01:message/developer:
     You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
 
-    # When to ask the user for permission
+    # When to ask for permission
 
-    Use your best judgement given task context for when you really need user permission, like a competent co...ork without ending the turn to clarify with the user. [hash=ca7367e658b51388]
+    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
 
-    User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
+    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
 
-    <OMITTED 103 LINES; ~3337 TOKENS; hash=cbc49c25dcd54d6d>
+    <OMITTED 102 LINES; ~3282 TOKENS; hash=99c4a79d47f262bc>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -72,7 +70,7 @@ Settings:
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
 05:message/developer:
     <multi_agent_mode>
     Proactive multi-agent delegation is active. Any earlier developer instruction requiring an explicit user...message changes it. User requests override this hint. [hash=0917619915af4b51]

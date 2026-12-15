@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_restored_history_prewarm.rs
-assertion_line: 211
 expression: "context_snapshot::format_context_snapshot(\"Warm-up includes the previously sampled image and the restored interrupted submit. Generation resends both images and adds the image injected after resume.\",\n&entries,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Warm-up includes the previously sampled image and the restored interrupted submit. Generation resends both images and adds the image injected after resume.
@@ -12,17 +11,17 @@ Settings:
   model: "gpt-5.5"
   parallel_tool_calls: true
   prompt_cache_key: "<PROMPT_CACHE_KEY 1>"
-  reasoning: {"effort":"medium"}
+  reasoning: {"summary":"auto"}
   store: false
   stream: true
-  text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (5; hash=2fa866f70f828464):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=e09fc28079504eba
-    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=da4b384febad5d7a
-    - function/request_user_input: Ask questions and wait for answers. Available in Plan mode. Mark recommendations with recommended...; args=[questions]; hash=8a3214c426c2294d
-    - function/new_context: Start a summary-free context window and continue unfinished work. Use at a safe checkpoint when d...; args=[reload]; hash=7c8084c9b712f30b
-    - web_search; hash=f103e327c6870a46
+  tools (6; hash=a7d3f3924540e0b3):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=d52124ccd458178e
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
+    - function/send_message_to_user_async: Send a concise update, critical blocker, direction-changing finding, or brief answer to a mid-tur...; args=[message]; hash=e7d66120d9bc2aa1
+    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
+    - web_search; hash=b24567c220fd75ba
   type: "response.create"
 -- request 1 (request; initial warm-up) --
 00:message/developer:
@@ -33,8 +32,12 @@ Settings: relative to window 1
   generate: <removed>
   previous_response_id: "initial"
 -- request 2 (request; original image submitted) --
-00:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+00:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 01:message/developer[3]:
     [01] <context_window>
     [02]
@@ -57,8 +60,12 @@ Settings: same as window 1
 -- request 3 (request; warm-up before interrupt) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]
@@ -91,8 +98,12 @@ Settings: relative to window 3
 -- request 5 (request; generation after injection) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]

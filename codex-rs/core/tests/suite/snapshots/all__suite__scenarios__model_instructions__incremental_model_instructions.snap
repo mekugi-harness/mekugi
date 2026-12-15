@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_model_instructions.rs
-assertion_line: 211
 expression: "context_snapshot::format_request_history_snapshot(\"A same-model catalog refresh appends replacement instructions once without changing tools or the prefix. Compaction starts a new window with the latest base.\",\n&mock.requests(),\n&ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: A same-model catalog refresh appends replacement instructions once without changing tools or the prefix. Compaction starts a new window with the latest base.
@@ -16,35 +15,24 @@ Settings:
   stream: true
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=e1d2249be932c2f5):
-        - namespace/functions; hash=4ed030b166a2d165
+00:additional_tools/developer (1; hash=159e41b1ac0e839e):
+        - namespace/functions; hash=0e2fb207103201cc
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/send_message_to_user_async
           - function/new_context
 01:message/developer:
-    You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open...I. You are expected to be precise, safe, and helpful. [hash=5125daec1ed78d99]
-
-    Your capabilities:
-
-    - Receive user prompts and other context provided by the harness, such as files in the workspace.
-    - Communicate with the user by streaming thinking & responses.
-    - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
-
-    <OMITTED 143 LINES; ~3181 TOKENS; hash=fcf5b1fce3bcaff2>
-
-    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
-
-    When using the shell, you must adhere to the following guidelines:
-
-    - When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much ...he `rg` command is not found, then use alternatives.) [hash=67af3ff3b546e946]
-    - Do not use python scripts to attempt to output larger chunks of a file.
-
-02:message/developer:
-    <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    </permissions instructions>
+    Help the user complete their task.
+02:message/developer[2]:
+    [01] <permissions instructions>
+        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        </permissions instructions>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -84,44 +72,39 @@ Settings:
 07:message/user:
     Begin work.
 -- request 2 (turn) --
-08:message/user:
+08:message/developer:
+    <model_instructions>
+    The following instructions replace the previous base instructions:
+
+    Check your work before responding.
+    </model_instructions>
+09:message/user:
     Continue with refreshed instructions.
 -- request 3 (turn) --
-09:message/user:
+10:message/user:
     Continue without further changes.
 
-## Window 2 (after request 3: input diverged at item 03)
+## Window 2 (after request 3: input diverged at item 01)
 Settings: same as window 1
 -- request 4 (turn) --
-00:additional_tools/developer (1; hash=e1d2249be932c2f5):
-        - namespace/functions; hash=4ed030b166a2d165
+00:additional_tools/developer (1; hash=159e41b1ac0e839e):
+        - namespace/functions; hash=0e2fb207103201cc
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/send_message_to_user_async
           - function/new_context
 01:message/developer:
-    You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open...I. You are expected to be precise, safe, and helpful. [hash=5125daec1ed78d99]
-
-    Your capabilities:
-
-    - Receive user prompts and other context provided by the harness, such as files in the workspace.
-    - Communicate with the user by streaming thinking & responses.
-    - Emit function calls to run terminal commands and apply patches. Depending on how this specific run is ... More on this in the "Sandbox and approvals" section. [hash=31cf026fa7b25d6d]
-
-    <OMITTED 143 LINES; ~3181 TOKENS; hash=fcf5b1fce3bcaff2>
-
-    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
-
-    When using the shell, you must adhere to the following guidelines:
-
-    - When searching for text or files, prefer using `rg` or `rg --files` respectively because `rg` is much ...he `rg` command is not found, then use alternatives.) [hash=67af3ff3b546e946]
-    - Do not use python scripts to attempt to output larger chunks of a file.
-
-02:message/developer:
-    <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    </permissions instructions>
+    Check your work before responding.
+02:message/developer[2]:
+    [01] <permissions instructions>
+        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        </permissions instructions>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -160,4 +143,17 @@ Settings: same as window 1
       <filesystem><workspace_roots><root><CWD></root></workspace_roots><permission_profile type="disabled"><...e="unrestricted" /></permission_profile></filesystem> [hash=d40b2f45cb028888]
     </environment_context>
 07:message/user:
+    <prior_user_turns>
+    Earlier user messages (verbatim):
+
+    Prior user message:
+    Begin work.
+
+    Prior user message:
+    Continue with refreshed instructions.
+
+    Prior user message:
+    Continue without further changes.
+    </prior_user_turns>
+08:message/user:
     Continue after compaction.

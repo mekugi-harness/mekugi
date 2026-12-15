@@ -49,8 +49,20 @@ async fn strict_3p_mcp_refresh_preserves_cache_while_exec_tracks_available_tools
         ])),
     )
     .await?;
+    let keepalive_mcp = responses::start_mock_server().await;
+    let keepalive = AppsTestServer::mount_with_tools(
+        &keepalive_mcp,
+        Arc::new(Mutex::new(vec![json!({
+            "name": "ping",
+            "description": "Stable baseline MCP tool.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+        })])),
+    )
+    .await?;
+    let keepalive_url = format!("{}/api/codex/ps/mcp", keepalive.chatgpt_base_url);
+    let keepalive_url_initial = keepalive_url.clone();
     let test = test_codex()
-        .with_config(|config| {
+        .with_config(move |config| {
             super::configure_scenario_catalog(config);
             config.code_mode.disable_in_process_fallback = true;
             config.features.enable(Feature::CodeModeHost).unwrap();
@@ -60,6 +72,16 @@ async fn strict_3p_mcp_refresh_preserves_cache_while_exec_tracks_available_tools
                 .unwrap();
             config.code_mode.direct_only_tool_namespaces = vec!["mcp__environment".to_string()];
             config.code_mode.excluded_tool_namespaces = vec!["mcp__environment".to_string()];
+            config
+                .mcp_servers
+                .set(HashMap::from([(
+                    "baseline".to_string(),
+                    serde_json::from_value(json!({
+                        "url": keepalive_url_initial,
+                    }))
+                    .unwrap(),
+                )]))
+                .unwrap();
         })
         .with_model_info_override("gpt-6-astra", |model| {
             model.tool_mode = Some(ToolMode::CodeModeOnly);
@@ -96,6 +118,12 @@ text(JSON.stringify(results));"#;
         let current = test.codex.config().await;
         let mut next = current.as_ref().clone();
         let mut servers = HashMap::new();
+        servers.insert(
+            "baseline".to_string(),
+            serde_json::from_value(json!({
+                "url": keepalive_url,
+            }))?,
+        );
         if let Some(url) = &endpoint {
             servers.insert(
                 "environment".to_string(),

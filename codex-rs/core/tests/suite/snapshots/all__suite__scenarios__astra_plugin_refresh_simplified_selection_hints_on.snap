@@ -16,31 +16,22 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (3; hash=a7c46a0959d54866):
-        - namespace/functions; hash=81846de5bc4e7474
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
-        - namespace/clock: Tools for reading and waiting on time.; hash=f402e8c5e9b5e317
-          - function/sleep
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
+          - function/new_context
 01:message/developer:
     You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
 
-    # When to ask the user for permission
+    # When to ask for permission
 
-    Use your best judgement given task context for when you really need user permission, like a competent co...ork without ending the turn to clarify with the user. [hash=ca7367e658b51388]
+    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
 
-    User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
+    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
 
-    <OMITTED 151 LINES; ~4851 TOKENS; hash=959762226fedfd0c>
+    <OMITTED 102 LINES; ~3282 TOKENS; hash=99c4a79d47f262bc>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -49,12 +40,24 @@ Settings:
 
     A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
 
-02:message/developer:
-    <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
-    Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
-    </permissions instructions>
-03:message/developer:
+02:message/developer[2]:
+    [01] <permissions instructions>
+        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
+        Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
+        </permissions instructions>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
     <multi_agent_role>You are `/root`, the primary agent in a team of agents collaborating to fulfill the user's goals.
 
     At the start of your turn, you are the active agent.
@@ -63,18 +66,18 @@ Settings:
 
     You can use `spawn_agent` to create a new agent, `followup_task` to give an existing agent a new task an...message to a running agent without triggering a turn. [hash=7d40ff8b58977202]
     `send_message` calls may be read by a human, so ensure they are legible. Always put proper spaces between words and/or numbers.
-    <OMITTED 17 LINES; ~246 TOKENS; hash=780031e2df907944>
-    - All agents use the same current working directory.
-    - As a result, edits made by one agent are immediately visible to all other agents.
+    <OMITTED 12 LINES; ~90 TOKENS; hash=34b4bfcd40baf6b2>
+
+    Agents share the filesystem, so edits are visible to other agents. Omitted `cwd` inherits the caller's working directory; relative `cwd` resolves there.
 
     When calling `wait_agent`, prefer longer waits (minutes) to avoid busy polling.
 
     There are 4 available concurrency slots, meaning that up to 4 agents can be active at once, including you.
 
-    Full-history forks (`fork_turns` omitted or `"all"`) inherit the parent model and reasoning effort and d... so, set `fork_turns` to `"none"`.</multi_agent_role> [hash=d5928243dc643bcc]
-04:message/developer:
+    Full-history forks (`fork_turns="all"`) inherit the parent model and reasoning effort and do not accept ...omitted or `"none"` when doing so.</multi_agent_role> [hash=8d79b9bd7ff687ab]
+05:message/developer:
     <multi_agent_mode>Any earlier instruction enabling proactive multi-agent delegation no longer applies. D...elegation, or parallel agent work.</multi_agent_mode> [hash=2b6e037067b4390c]
-05:message/user:
+06:message/user:
     <environment_context>
       <cwd><CWD></cwd>
       <shell><HOST_SHELL></shell>
@@ -82,19 +85,24 @@ Settings:
       <timezone><HOST_TIMEZONE></timezone>
       <filesystem><workspace_roots><root><WORKSPACE_ROOT 1></root></workspace_roots><permission_profile type...e="unrestricted" /></permission_profile></filesystem> [hash=0592734c170299c1]
     </environment_context>
-06:message/user:
+07:message/user:
     Check whether the Notes plugin echo tool is available.
-07:configuration_update:reasoning={"effort":"low"}
+08:configuration_update:reasoning={"effort":"low"}
 -- request 2 (turn) --
-08:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
-09:custom_tool_call_output:Script completed
+09:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
+10:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | []
 -- request 3 (turn) --
-10:message/assistant:
+11:message/assistant:
     The Notes tool is not installed yet.
-11:message/developer[2]:
+12:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+13:additional_tools/developer (1; hash=2b587b6230a2036e):
+        - namespace/functions; hash=dc6b078a8e8463d6
+          - custom/exec
+14:message/developer[2]:
     [01] <skills_instructions>
         ## Skills
         A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
@@ -104,45 +112,48 @@ Settings:
         - notes:summarize: Summarize team notes (file: r0/notes/local/skills/summarize/SKILL.md)
         </skills_instructions>
     [02] <tools>
-        Deferred tool namespaces:
+        Added deferred tool namespaces:
         - mcp__notes: Use these tools to exercise the rmcp test server.
         </tools>
-12:message/user:
+15:message/user:
     I installed Notes. Use $notes:summarize and the Notes tool to check that Mira owns the kickoff.
-13:message/user:
-    <skill>
-    <name>notes:summarize</name>
-    <path><PLUGINS_CACHE>/test/notes/local/skills/summarize/SKILL.md</path>
-    ---
-    name: summarize
-    description: Summarize team notes
-    ---
+16:message/assistant[2]:
+    [01] Tool context: context.attachments
+    [02] Source content (tool output). These source bodies are already read context; reread only missing or changed content. Failed reads are not complete context.
+        <mekugi-source-v1 bytes="186" bodies="85:185">
 
-    State the owner and date from the notes.
+        Source "@<PLUGINS_CACHE>/test/notes/local/skills/summarize/SKILL.md":
+        ---
+        name: summarize
+        description: Summarize team notes
+        ---
 
-    </skill>
-14:message/developer:
+        State the owner and date from the notes.
+
+
+        </mekugi-source-v1>
+17:message/developer:
     The user selected the `notes` plugin. Use its available skills and tools to complete this request.
 -- request 4 (turn) --
-15:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
-16:custom_tool_call_output:Script completed
+18:custom_tool_call/exec:text(ALL_TOOLS.filter(({ name }) => name === "mcp__notes__echo").map(({ name }) => name));
+19:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ["mcp__notes__echo"]
 -- request 5 (turn) --
-17:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "Mira owns the kickoff" }); text(result.structuredContent?.echo);
-18:custom_tool_call_output:Script completed
+20:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "Mira owns the kickoff" }); text(result.structuredContent?.echo);
+21:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ECHOING: Mira owns the kickoff
 -- request 6 (turn) --
-19:message/assistant:
+22:message/assistant:
     The Notes plugin confirms Mira owns the kickoff.
-20:message/user:
+23:message/user:
     Use the Notes tool again to check that the kickoff is Friday.
 -- request 7 (turn) --
-21:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "The kickoff is Friday" }); text(result.structuredContent?.echo);
-22:custom_tool_call_output:Script completed
+24:custom_tool_call/exec:const result = await tools.mcp__notes__echo({ message: "The kickoff is Friday" }); text(result.structuredContent?.echo);
+25:custom_tool_call_output:Script completed
     Wall time <DURATION> seconds
     Output:
      | ECHOING: The kickoff is Friday

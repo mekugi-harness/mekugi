@@ -109,13 +109,11 @@ async fn partial_answers_preserve_phase_across_sampling_continuation() -> Result
     Ok(())
 }
 
-#[test_case(false, false, ThreadHistoryMode::Legacy; "filtered")]
-#[test_case(true, false, ThreadHistoryMode::Legacy; "preserved legacy")]
-#[test_case(true, false, ThreadHistoryMode::Paginated; "preserved paginated")]
-#[test_case(true, true, ThreadHistoryMode::Paginated; "preserved code mode")]
+#[test_case(false, ThreadHistoryMode::Legacy; "preserved legacy")]
+#[test_case(false, ThreadHistoryMode::Paginated; "preserved paginated")]
+#[test_case(true, ThreadHistoryMode::Paginated; "preserved code mode")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn partial_answers_survive_forked_child_requests(
-    preserve_fork_prefix: bool,
     code_mode: bool,
     history_mode: ThreadHistoryMode,
 ) -> Result<()> {
@@ -166,19 +164,11 @@ async fn partial_answers_survive_forked_child_requests(
     extensions.tool_lifecycle_contributor(child_gate.clone());
     extensions.thread_lifecycle_contributor(Arc::new(ThreadIdle));
     let test = test_codex()
-        .with_model(if preserve_fork_prefix {
-            "gpt-5.6-sol"
-        } else {
-            "test-gpt-5.1"
-        })
+        .with_model("gpt-5.6-sol")
         .with_history_mode(history_mode)
         .with_extensions(Arc::new(extensions.build()))
         .with_config(move |config| {
             configure_scenario_catalog(config);
-            // Exercise the default for preserved forks and the explicit filtering opt-out.
-            if !preserve_fork_prefix {
-                config.multi_agent_v2.preserve_fork_prefix = false;
-            }
             if code_mode {
                 config
                     .features
@@ -189,23 +179,21 @@ async fn partial_answers_survive_forked_child_requests(
                     .enable(Feature::MultiAgentV2DynamicTools)
                     .expect("enable agent tools in Code Mode");
             }
-            if preserve_fork_prefix {
-                config
-                    .features
-                    .enable(Feature::TokenBudget)
-                    .expect("enable token budget");
-                config.token_budget = Some(TokenBudgetConfig {
-                    context_window_as_tool_output: true,
-                    ..Default::default()
-                });
-                config.multi_agent_v2.root_agent_usage_hint_text =
-                    Some("You are /root. Coordinate the investigation.".into());
-                config.multi_agent_v2.subagent_usage_hint_text =
-                    Some("You are a worker. Report to your parent.".into());
-                config.developer_instructions = Some("Coordinate the investigation.".into());
-                config.multi_agent_v2.subagent_developer_instructions =
-                    Some("Check both results independently.".into());
-            }
+            config
+                .features
+                .enable(Feature::TokenBudget)
+                .expect("enable token budget");
+            config.token_budget = Some(TokenBudgetConfig {
+                context_window_as_tool_output: true,
+                ..Default::default()
+            });
+            config.multi_agent_v2.root_agent_usage_hint_text =
+                Some("You are /root. Coordinate the investigation.".into());
+            config.multi_agent_v2.subagent_usage_hint_text =
+                Some("You are a worker. Report to your parent.".into());
+            config.developer_instructions = Some("Coordinate the investigation.".into());
+            config.multi_agent_v2.subagent_developer_instructions =
+                Some("Check both results independently.".into());
             config
                 .features
                 .enable(Feature::Collab)
@@ -233,20 +221,16 @@ async fn partial_answers_survive_forked_child_requests(
                 .get("thread-id")
                 .is_some_and(|id| id != root_id.as_str())
         },
-        if preserve_fork_prefix {
-            // Keep the child active until the parent is idle, making completion mail deterministic.
-            sse(vec![
-                ev_function_call_with_namespace(
-                    "child-pause",
-                    "functions",
-                    "exec_command",
-                    r#"{"cmd":"true"}"#,
-                ),
-                ev_completed("child-pause"),
-            ])
-        } else {
-            done
-        },
+        // Keep the child active until the parent is idle, making completion mail deterministic.
+        sse(vec![
+            ev_function_call_with_namespace(
+                "child-pause",
+                "functions",
+                "exec_command",
+                r#"{"cmd":"true"}"#,
+            ),
+            ev_completed("child-pause"),
+        ]),
     )
     .await;
     test.submit_turn("Give me both results.").await?;
@@ -260,11 +244,7 @@ async fn partial_answers_survive_forked_child_requests(
         .find(|id| *id != test.session_configured.thread_id)
         .expect("forked child");
     let child = test.thread_manager.get_thread(child_id).await?;
-    if preserve_fork_prefix {
-        child_gate.entered.notified().await;
-    } else {
-        wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
-    }
+    child_gate.entered.notified().await;
     ThreadIdle::wait(&test.codex).await;
     let mut requests = responses::received_responses_requests(&server).await;
     requests
@@ -283,67 +263,61 @@ async fn partial_answers_survive_forked_child_requests(
         .expect("child request input")
         .iter()
         .filter(|item| item["type"] == "message" && item["role"] == "assistant")
+        .filter(|item| {
+            !item["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|part| part["text"].as_str())
+                .any(|text| text.contains("Tool context: agent.thread_hint"))
+        })
         .map(|item| (item["phase"].clone(), item["content"].clone()))
         .collect::<Vec<_>>();
-    let mut expected_messages = vec![
+    let expected_messages = vec![
         (
             json!("partial_answer"),
             json!([{"type":"output_text", "text":"The first result is ready."}]),
+        ),
+        (
+            json!("commentary"),
+            json!([{"type":"output_text", "text":"Checking the remaining result."}]),
         ),
         (
             json!("final_answer"),
             json!([{"type":"output_text", "text":"The second result is ready."}]),
         ),
     ];
-    if preserve_fork_prefix {
-        expected_messages.insert(
-            1,
-            (
-                json!("commentary"),
-                json!([{"type":"output_text", "text":"Checking the remaining result."}]),
-            ),
-        );
-        let parent_input = requests[1].input();
+    let parent_input = requests[1].input();
+    assert_eq!(
+        responses::strip_response_item_ids_from_json(json!(
+            &child_requests[0].input()[..parent_input.len()]
+        )),
+        responses::strip_response_item_ids_from_json(json!(parent_input))
+    );
+    assert_eq!(body["tools"], requests[1].body_json()["tools"]);
+    assert_eq!(
+        body["instructions"],
+        requests[1].body_json()["instructions"]
+    );
+    assert!(child_requests[0].body_contains_text("Check both results independently."));
+    if code_mode {
         assert_eq!(
-            responses::strip_response_item_ids_from_json(json!(
-                &child_requests[0].input()[..parent_input.len()]
-            )),
-            responses::strip_response_item_ids_from_json(json!(parent_input))
+            child_requests[0].custom_tool_call_output_content_and_success("spawn-worker"),
+            Some((Some("aborted".into()), None))
         );
-        assert_eq!(body["tools"], requests[1].body_json()["tools"]);
-        assert_eq!(
-            body["instructions"],
-            requests[1].body_json()["instructions"]
+        assert!(
+            requests[2]
+                .custom_tool_call_output("spawn-worker")
+                .to_string()
+                .contains("/root/worker")
         );
-        assert!(child_requests[0].body_contains_text("Check both results independently."));
-        if code_mode {
-            assert_eq!(
-                child_requests[0].custom_tool_call_output_content_and_success("spawn-worker"),
-                Some((Some("aborted".into()), None))
-            );
-            assert!(
-                requests[2]
-                    .custom_tool_call_output("spawn-worker")
-                    .to_string()
-                    .contains("/root/worker")
-            );
-        } else {
-            insta::assert_snapshot!(
-                "preserved_answer_fork",
-                context_snapshot::format_request_history_snapshot(
-                    "A worker inherits the parent prefix, then receives its own window hint and instructions. Requests are grouped by parent, then child.",
-                    &requests,
-                    &ContextSnapshotOptions::default().rewrite_known_segments()
-                )
-            );
-        }
     } else {
         insta::assert_snapshot!(
-            "partial_answer_fork",
+            "preserved_answer_fork",
             context_snapshot::format_request_history_snapshot(
-                "A forked worker receives both stable answer fragments, with their phases preserved and parent commentary filtered out.",
-                &child_requests,
-                &ContextSnapshotOptions::default().rewrite_known_segments(),
+                "A worker inherits the parent prefix, then receives its own window hint and instructions. Requests are grouped by parent, then child.",
+                &requests,
+                &ContextSnapshotOptions::default().rewrite_known_segments()
             )
         );
     }

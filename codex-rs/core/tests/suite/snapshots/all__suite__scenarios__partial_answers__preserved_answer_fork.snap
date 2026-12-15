@@ -6,37 +6,26 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (2; hash=2c5684dede3a1a9c):
-        - namespace/functions; hash=c0e72eb3b93fb0da
+00:additional_tools/developer (1; hash=1fa30449f08c97e2):
+        - namespace/functions; hash=55bcfae74be3bd56
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
           - function/new_context
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[3]:
     [01] Coordinate the investigation.
-    [02] <context_window_guidance>
-        For tasks that may span context windows, use `notes` to maintain a concise checkpoint of the goal, decis... notes, but writes are limited to the current thread. [hash=3eea124e6983e23d]
-
-        It is a good idea to take incremental notes while you work so that you do not miss any important info. Y...ver-run the context window without any documentation. [hash=6d014a8420d908e2]
-
-        If Previous context window id is present in `<context_window>`, it means a context reset occurred and th...tems`, or `search_contents` to locate the item first. [hash=e2d9878e9e72f8c8]
-
-        Treat notes and history as internal bookkeeping. Do not mention them in user-facing messages.
-
-        </context_window_guidance>
-    [03] <PERMISSIONS_INSTRUCTIONS>
-03:function_call_output/agent.thread_hint:Agent name: /root
-    First context window id: <UUID 1>
-    Current context window id: <UUID 1>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/assistant[2]:
+    [01] Tool context: agent.thread_hint
+    [02] Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
 04:message/developer:
     <MULTI_AGENT_ROLE>
 05:message/developer:
@@ -60,37 +49,26 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 
 ## Window 2 (after request 3: input diverged at item 13)
 -- request 4 (turn) --
-00:additional_tools/developer (2; hash=2c5684dede3a1a9c):
-        - namespace/functions; hash=c0e72eb3b93fb0da
+00:additional_tools/developer (1; hash=1fa30449f08c97e2):
+        - namespace/functions; hash=55bcfae74be3bd56
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
           - function/new_context
-        - namespace/collaboration: Tools for spawning and managing sub-agents.; hash=a097b9364047b8bb
-          - function/followup_task
-          - function/interrupt_agent
-          - function/list_agents
-          - function/send_message
-          - function/spawn_agent
-          - function/wait_agent
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[3]:
     [01] Coordinate the investigation.
-    [02] <context_window_guidance>
-        For tasks that may span context windows, use `notes` to maintain a concise checkpoint of the goal, decis... notes, but writes are limited to the current thread. [hash=3eea124e6983e23d]
-
-        It is a good idea to take incremental notes while you work so that you do not miss any important info. Y...ver-run the context window without any documentation. [hash=6d014a8420d908e2]
-
-        If Previous context window id is present in `<context_window>`, it means a context reset occurred and th...tems`, or `search_contents` to locate the item first. [hash=e2d9878e9e72f8c8]
-
-        Treat notes and history as internal bookkeeping. Do not mention them in user-facing messages.
-
-        </context_window_guidance>
-    [03] <PERMISSIONS_INSTRUCTIONS>
-03:function_call_output/agent.thread_hint:Agent name: /root
-    First context window id: <UUID 1>
-    Current context window id: <UUID 1>
+    [02] <PERMISSIONS_INSTRUCTIONS>
+    [03] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/assistant[2]:
+    [01] Tool context: agent.thread_hint
+    [02] Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
 04:message/developer:
     <MULTI_AGENT_ROLE>
 05:message/developer:
@@ -112,12 +90,24 @@ Scenario: A worker inherits the parent prefix, then receives its own window hint
 14:message/developer:
     You are now a newly spawned child agent. The preceding conversation is inherited parent context. Follow ...are not inherited. Report your result to your parent. [hash=0e586a5d405d39db]
 15:message/developer:
-    Check both results independently.
+    For substantial messages and final replies to your parent, start the same reply with `## Summary`: give ... and honor higher-priority exact-output requirements. [hash=fd3b0a6cf7fb95d4]
 16:message/developer:
+    Check both results independently.
+17:message/developer:
     <MULTI_AGENT_ROLE>
-17:function_call_output/agent.thread_hint:Agent name: /root/worker
-    First context window id: <UUID 2>
-    Current context window id: <UUID 2>
 18:message/developer:
+    This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
+19:additional_tools/developer (1; hash=de1fa381ecb635cf):
+        - namespace/functions; hash=058f9163d88eb3c7
+          - custom/exec
+20:message/developer:
+    The following tools are no longer available. Do not call them:
+    - functions.request_user_input_async
+21:message/assistant[2]:
+    [01] Tool context: agent.thread_hint
+    [02] Agent name: /root/worker
+        First context window id: <UUID 2>
+        Current context window id: <UUID 2>
+22:message/developer:
     <MULTI_AGENT_MODE>
-19:agent_message
+23:agent_message

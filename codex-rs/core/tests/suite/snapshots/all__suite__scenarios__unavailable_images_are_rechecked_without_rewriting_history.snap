@@ -1,23 +1,25 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 993
 expression: "context_snapshot::format_request_history_snapshot(\"Available file references pass through. A later request replaces missing files, preserves references on backend errors, rechecks each distinct ID once, and keeps canonical history intact.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: Available file references pass through. A later request replaces missing files, preserves references on backend errors, rechecks each distinct ID once, and keeps canonical history intact.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c96114fb676eac88):
-        - namespace/functions; hash=37580ae3e337d854
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -42,17 +44,20 @@ Scenario: Available file references pass through. A later request replaces missi
 
 ## Window 2 (after request 1: input diverged at item 07)
 -- request 2 (turn) --
-00:additional_tools/developer (1; hash=c96114fb676eac88):
-        - namespace/functions; hash=37580ae3e337d854
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]

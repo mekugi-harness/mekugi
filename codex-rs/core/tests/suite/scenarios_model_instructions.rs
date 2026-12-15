@@ -76,24 +76,20 @@ async fn originator_catalogs_supply_capabilities_with_bundled_instructions() -> 
     }
     let requests = mock.requests();
     assert_eq!(requests.len(), 5);
-    let bundled = bundled_models_response()?
-        .models
-        .into_iter()
-        .find(|model| model.slug == "gpt-5.5")
-        .expect("bundled gpt-5.5");
-    let instructions = codex_prompts::render_model_instructions(&bundled);
-    let opening = instructions
-        .lines()
-        .next()
-        .expect("bundled instruction opening");
-    for (request, expected) in requests.iter().zip([
-        (false, false),
-        (true, false),
-        (false, true),
-        (false, false),
-        (true, false),
+    for (request, (expected_instructions, expected)) in requests.iter().zip([
+        ("Remote provider-default instructions.", (false, false)),
+        ("Remote codex_work_cca instructions.", (true, false)),
+        ("Remote chatgpt_cca instructions.", (false, true)),
+        ("Remote provider-default instructions.", (false, false)),
+        ("Remote codex_work_cca instructions.", (true, false)),
     ]) {
-        assert!(request.instructions_text().starts_with(opening));
+        assert!(
+            request
+                .instructions_text()
+                .starts_with(expected_instructions),
+            "unexpected instructions: {}",
+            request.instructions_text()
+        );
         let body = request.body_json();
         let exec = body["tools"]
             .as_array()
@@ -136,21 +132,8 @@ async fn catalog_refresh_replaces_instructions_and_compaction_installs_latest_ba
     .await;
     let mock = mount_sse_sequence(
         &server,
-        (1..=5)
-            .map(|index| {
-                let mut events = Vec::new();
-                if index == 4 {
-                    events.push(json!({
-                        "type": "response.output_item.done",
-                        "item": {
-                            "type": "compaction",
-                            "encrypted_content": "MODEL_INSTRUCTIONS_CHECKPOINT",
-                        },
-                    }));
-                }
-                events.push(ev_completed(&format!("resp-{index}")));
-                sse(events)
-            })
+        (1..=4)
+            .map(|index| sse(vec![ev_completed(&format!("resp-{index}"))]))
             .collect(),
     )
     .await;

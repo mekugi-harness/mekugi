@@ -16,42 +16,78 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=db5407962f84b284):
-        - namespace/functions; hash=42507901e1c84d86
+00:additional_tools/developer (1; hash=9f64d2f7d9e35fe0):
+        - namespace/functions; hash=7d110ff7750d4e7e
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
-03:message/user:
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
     <ENVIRONMENT_CONTEXT>
-04:message/user:
+07:message/user:
     Start with the echo service.
 -- request 2 (turn) --
-05:message/developer:
+08:message/developer:
     <mcp_tools>
     MCP tools are unavailable for this request.
     </mcp_tools>
-06:message/user:
+09:message/user:
+    <ENVIRONMENT_CONTEXT>
+10:message/user:
     Predict the next message.
 
-## Window 2 (after request 2: input diverged at item 05)
+## Window 2 (after request 2: input diverged at item 08)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=db5407962f84b284):
-        - namespace/functions; hash=42507901e1c84d86
+00:additional_tools/developer (1; hash=9f64d2f7d9e35fe0):
+        - namespace/functions; hash=7d110ff7750d4e7e
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
-03:message/user:
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
     <ENVIRONMENT_CONTEXT>
-04:message/user:
+07:message/user:
     Start with the echo service.
-05:message/user:
+08:message/user:
     Continue using the echo service.

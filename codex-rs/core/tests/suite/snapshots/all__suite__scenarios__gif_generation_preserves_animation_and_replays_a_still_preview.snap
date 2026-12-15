@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 536
 expression: "context_snapshot::format_request_history_snapshot(\"GIF generation exposes animation controls and guidance, preserves the animated artifact, and replays a still preview through a follow-up turn.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: GIF generation exposes animation controls and guidance, preserves the animated artifact, and replays a still preview through a follow-up turn.
@@ -17,16 +16,21 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=9e5edd45c8bfae34):
-        - namespace/functions; hash=327fa25bc271b59c
+00:additional_tools/developer (1; hash=1fa30449f08c97e2):
+        - namespace/functions; hash=55bcfae74be3bd56
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        - image_gen: Tools in the image_gen namespace.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -45,7 +49,10 @@ Settings:
     Generate a two-frame GIF of a pixel alternating red and blue.
 -- request 2 (turn) --
 08:function_call/image_gen.imagegen:{"gif":{"frame_count":2,"frame_duration_ms":200},"prompt":"A pixel alternating between red and blue."}
-09:function_call_output:<input_image>
+09:function_call_output:<input_image> | [call c1]
+    Generated images are saved to <CODEX_HOME>/generated_images as <CODEX_HOME>/generated_images/gif-generation.gif by default.
+    If you need to use a generated image at another path, copy it and leave the original in place unless the user explicitly asks you to delete it.
+    The generated image is already displayed to the user. There is no need to render it in the final response as a Markdown image or file link.
 -- request 3 (turn) --
 10:message/assistant:
     Here is the two-frame GIF.

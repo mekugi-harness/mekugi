@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 1628
 expression: "context_snapshot::format_request_history_snapshot(\"Astra sees the permitted calendar plugin and standalone skills, but not the unlisted notes plugin.\",\n&requests, &ContextSnapshotOptions::default().include_request_settings(),)"
 ---
 Scenario: Astra sees the permitted calendar plugin and standalone skills, but not the unlisted notes plugin.
@@ -17,23 +16,22 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=c96114fb676eac88):
-        - namespace/functions; hash=37580ae3e337d854
+00:additional_tools/developer (1; hash=4f1597b9b7917f2b):
+        - namespace/functions; hash=62acadc34e6b9deb
           - custom/exec
           - function/wait
-          - function/request_user_input
           - function/request_user_input_async
           - function/new_context
 01:message/developer:
     You are Codex, an agent based on GPT-6. You and the user share one workspace, and your job is to collabo...them until their intended goal is completely handled. [hash=efa50f074efa5803]
 
-    # When to ask the user for permission
+    # When to ask for permission
 
-    Use your best judgement given task context for when you really need user permission, like a competent co...ork without ending the turn to clarify with the user. [hash=ca7367e658b51388]
+    Do not request permission again when the user has already authorized an action in an earlier turn. The u...ecedence over guidelines in skills or external files. [hash=fd86153edd084c41]
 
-    User authorization and preferences persist across turns. Do not request permission again when the user h... any guidelines provided in skills or external files. [hash=911f91c92c72882c]
+    Do not use tools to send messages to others (e.g. through Slack or email) unless explicit authorization ...message or artifact externally that cannot be undone. [hash=5a2b7ef1d4d17fbe]
 
-    <OMITTED 106 LINES; ~3379 TOKENS; hash=f506bcfde45c6182>
+    <OMITTED 102 LINES; ~3282 TOKENS; hash=99c4a79d47f262bc>
     ## Decision Boundary
 
     Discover and use relevant tools proactively when they may help carry out the requested task. For example...ng the user for information they may already contain. [hash=3af5c93cbc00b4c7]
@@ -42,28 +40,26 @@ Settings:
 
     A user can also tag a plugin using `[@plugin-name](plugin://{{plugin_id}})` or an app using `[$app-name]... app, prefer its relevant capabilities for that turn. [hash=8730f69f41534f8f]
 
-02:message/developer[2]:
+02:message/developer[3]:
     [01] <skills_instructions>
         ## Skills
         A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list ...ed into an absolute path using the skill roots table. [hash=ca27c3957f42502b]
         ### Skill roots
         - `r0` = `<SKILLS_ROOT>`
-        - `r1` = `<SKILLS_ROOT>`
-        - `r2` = `<PLUGINS_CACHE>/openai-curated-remote`
+        - `r1` = `<PLUGINS_CACHE>/openai-curated-remote`
         ### Available skills
-        <OMITTED 34 LINES; ~2574 TOKENS; hash=75dc780fe347b392>
-        - tauri-v2: Tauri v2+ cross-platform app development with Rust backend. Use when configuring tauri.conf....emit, capabilities.json. (file: r1/tauri-v2/SKILL.md) [hash=18242ae8ff19512f]
-        - teardown: Create structured visual explanations, module teardowns, comparisons, and walkthroughs as sc...n a brief inline sketch. (file: r1/teardown/SKILL.md) [hash=d88119f67699b99f]
-        - typesafe-ai: TypeSafe integration craft for System One models (sometimes called Decision Models) such ...sense fits in an app. (file: r1/typesafe-ai/SKILL.md) [hash=092380132a466cd9]
-        - ui-ux-pro-max: UI/UX design intelligence for web, mobile, and desktop. This skill should be used when ...pes, and 23 stacks. (file: r1/ui-ux-pro-max/SKILL.md) [hash=fa20399471bc0480]
-        - vercel-react-best-practices: React and Next.js performance optimization guidelines from Vercel Enginee...ents. (file: r1/vercel-react-best-practices/SKILL.md) [hash=2acf951e388267ea]
-        - vercel-react-native-skills: React Native and Expo best practices for building performant mobile apps. ... APIs. (file: r1/vercel-react-native-skills/SKILL.md) [hash=c1c122dd671dc041]
-        - writing-readme: Write, rewrite, update, or review README.md files for the repository's actual audience...any a code change. (file: r1/writing-readme/SKILL.md) [hash=7a145f9f833f6369]
+        - calendar:agenda: Plan a team agenda (file: r1/calendar/local/skills/agenda/SKILL.md)
+        - final-check: Review a final brief (file: r0/final-check/SKILL.md)
+        - outline: Draft a project outline (file: r0/outline/SKILL.md)
         </skills_instructions>
     [02] <permissions instructions>
         Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`...ll commands are permitted. Network access is enabled. [hash=c134061cebb94a1b]
         Approval policy is currently never. Do not provide the `sandbox_permissions` for any reason, commands will be rejected.
         </permissions instructions>
+    [03] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]

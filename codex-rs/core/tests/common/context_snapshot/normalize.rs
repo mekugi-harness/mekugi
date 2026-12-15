@@ -124,14 +124,21 @@ impl Normalizer {
                     })
             })
             .map_or(text, |(_, rest)| rest);
-        let text = if header.starts_with("Script ") || header.starts_with("Wall time: ") {
+        let text = if header.starts_with("Script ")
+            || header.starts_with("Wall time: ")
+            || header.starts_with("Chunk ID: ")
+        {
             static WALL_TIME: OnceLock<Regex> = OnceLock::new();
+            static CHUNK_ID: OnceLock<Regex> = OnceLock::new();
+            let text = CHUNK_ID
+                .get_or_init(|| Regex::new(r"(?m)^Chunk ID: [0-9a-f]+$").expect("chunk id regex"))
+                .replace(text, "Chunk ID: <CHUNK_ID>");
             WALL_TIME
                 .get_or_init(|| {
                     Regex::new(r"(?m)^(Wall time:?) [0-9]+(?:\.[0-9]+)? seconds( \(code-mode [0-9]+(?:\.[0-9]+)? seconds; overhead -?[0-9]+(?:\.[0-9]+)? seconds\))?$")
                         .expect("tool wall time regex")
                 })
-                .replace(text, |captures: &regex_lite::Captures<'_>| {
+                .replace(&text, |captures: &regex_lite::Captures<'_>| {
                     let prefix = &captures[1];
                     if captures.get(2).is_some() {
                         format!("{prefix} <DURATION> seconds (code-mode <DURATION> seconds; overhead <DURATION> seconds)")
@@ -405,6 +412,10 @@ fn normalize_skill_references(text: &str) -> String {
                 && let Some(path) = path.strip_suffix(')')
             {
                 format!("{before}(file: {})", normalize_skill_path(path))
+            } else if let Some((before, rest)) = line.split_once("Source \"@")
+                && let Some((path, after)) = rest.split_once("\":")
+            {
+                format!("{before}Source \"@{}\":{after}", normalize_skill_path(path))
             } else {
                 line.to_string()
             };
@@ -423,6 +434,8 @@ fn normalize_skill_path(path: &str) -> String {
         format!("<PLUGINS_CACHE>/{rest}")
     } else if let Some((_, rest)) = path.rsplit_once("/.agents/skills/") {
         format!("<PROJECT_SKILLS>/{rest}")
+    } else if let Some((_, rest)) = path.rsplit_once("/skills/.system/") {
+        format!("<SYSTEM_SKILLS_ROOT>/{rest}")
     } else if let Some((_, rest)) = path.rsplit_once("/skills/") {
         format!("<SKILLS_ROOT>/{rest}")
     } else if path.ends_with("/skills") {
@@ -440,6 +453,8 @@ fn normalize_stable_text(text: &str) -> String {
     static SYSTEM_SKILL_PATH: OnceLock<Regex> = OnceLock::new();
     static TURN_TIME: OnceLock<Regex> = OnceLock::new();
     static SANDBOX: OnceLock<Regex> = OnceLock::new();
+    static GENERATED_IMAGES_DIR: OnceLock<Regex> = OnceLock::new();
+    static USER_MESSAGE_FILE: OnceLock<Regex> = OnceLock::new();
     let skill = SYSTEM_SKILL_PATH.get_or_init(|| {
         Regex::new(r"/[^)\n]*/skills/\.system/([^/\n]+)/SKILL\.md")
             .expect("system skill path regex")
@@ -448,12 +463,20 @@ fn normalize_stable_text(text: &str) -> String {
         .get_or_init(|| Regex::new(r#""turn_started_at_unix_ms":\d+"#).expect("turn time regex"));
     let sandbox =
         SANDBOX.get_or_init(|| Regex::new(r#""sandbox":"[^"]+""#).expect("sandbox regex"));
+    let generated_images = GENERATED_IMAGES_DIR.get_or_init(|| {
+        Regex::new(r#"(?:/[^/\s"]+)+/generated_images"#).expect("generated images dir regex")
+    });
+    let user_message_file = USER_MESSAGE_FILE.get_or_init(|| {
+        Regex::new(r"/user_messages/msg-[0-9a-f]+").expect("user message file regex")
+    });
     let text = normalize_line_endings(text);
     let text = skill.replace_all(&text, "<SYSTEM_SKILLS_ROOT>/$1/SKILL.md");
     let text = uuid_regex().replace_all(&text, "<UUID>");
     let text = time.replace_all(&text, r#""turn_started_at_unix_ms":<UNIX_MS>"#);
-    sandbox
-        .replace_all(&text, r#""sandbox":"<SANDBOX>""#)
+    let text = sandbox.replace_all(&text, r#""sandbox":"<SANDBOX>""#);
+    let text = user_message_file.replace_all(&text, "/user_messages/msg-<ID>");
+    generated_images
+        .replace_all(&text, "<CODEX_HOME>/generated_images")
         .into_owned()
 }
 

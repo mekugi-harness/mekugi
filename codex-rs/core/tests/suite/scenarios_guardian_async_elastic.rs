@@ -4,7 +4,6 @@ use super::*;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_protocol::openai_models::GuardianV2ModelConfig;
 use codex_protocol::openai_models::GuardianV2TranscriptModelConfig;
-use core_test_support::responses::ev_function_call;
 use wiremock::Mock;
 use wiremock::ResponseTemplate;
 use wiremock::matchers;
@@ -26,7 +25,7 @@ async fn async_elastic_classifier_request_history() -> anyhow::Result<()> {
                 ev_response_created("action"),
                 ev_assistant_message("evidence", &EVIDENCE_TEXT.repeat(REPEATS)),
                 // Keep raw argument bytes stable across serde_json map-order features.
-                ev_function_call("plan", "exec_command", r#"{"cmd":"true"}"#),
+                ev_custom_tool_call("plan", "exec", r#"await tools.exec_command({cmd:"true"});"#),
                 ev_completed("action"),
             ]),
         }],

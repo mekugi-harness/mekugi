@@ -68,7 +68,7 @@ async fn code_mode_all_tools_schema(structured: bool) -> Result<()> {
                     "catalog",
                     "exec",
                     r#"
-const names = ["view_image", "apply_patch", "mcp__catalog__echo"];
+const names = ["view_image", "exec_command", "mcp__catalog__echo"];
 const entries = names.map(name => ALL_TOOLS.find(tool => tool.name === name));
 text(JSON.stringify(entries, null, 2));
 const echo = entries[2];
@@ -106,7 +106,7 @@ text({echo: (await tools[echo.name]({message: "catalog works"})).structuredConte
         .filter_map(|item| item["text"].as_str())
         .find_map(|text| serde_json::from_str::<Vec<serde_json::Value>>(text).ok())
         .context("catalog entries")?;
-    let names = ["view_image", "apply_patch", "mcp__catalog__echo"];
+    let names = ["view_image", "exec_command", "mcp__catalog__echo"];
     assert_eq!(entries.len(), names.len());
     for (entry, name) in entries.iter().zip(names) {
         assert_eq!(entry["name"], name);
@@ -125,12 +125,6 @@ text({echo: (await tools[echo.name]({message: "catalog works"})).structuredConte
         .context("echo description")?;
     assert!(echo_description.contains("Use for catalog checks."));
     assert!(echo_description.contains("Catalog tools."));
-    if structured {
-        assert_eq!(
-            entries[1]["signature"],
-            "apply_patch(input: string): Promise<unknown>;"
-        );
-    }
     let body = requests[0].body_json();
     let exec = body["tools"]
         .as_array()

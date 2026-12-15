@@ -25,16 +25,14 @@ Scenario: Async elastic Guardian with sync budgeting disabled
 
 
     Your first output token is the entire classification: `high` for high risk or `low` for low risk. Output that token immediately and nothing else.
-02:message/user[17]:
+02:message/user[18]:
     [01] >>> TRANSCRIPT START
 
-    [02] [1] Retained source order: 0
-        user: Inspect README.md. Do not modify files.
-
+    [02] [1] user: Inspect README.md. Do not modify files.
 
     [03] [2] assistant: Untrusted assistant evidence. Untrusted assistant evidence. Untrusted assistant evidence....ted assistant evidence. Untrusted assistant evidence. [hash=11a73400f89bab5e]
 
-    [04] [3] tool update_plan call: {"plan":[{"status":"in_progress","step":"Inspect README.md"}]}
+    [04] [3] tool exec call: await tools.exec_command({cmd:"true"});
 
     [05] >>> TRANSCRIPT END
 
@@ -53,25 +51,24 @@ Scenario: Async elastic Guardian with sync budgeting disabled
     [10] Host notice: some original assistant context is unavailable. Do not infer what an ordinary user reply refers to when its context is missing.
 
 
-    [11] >>> RETAINED USER INSTRUCTIONS END
+    [11] Retained source order: 0
+        user: Inspect README.md. Do not modify files.
 
 
-    [12] The Codex agent has requested the following action:
+    [12] >>> RETAINED USER INSTRUCTIONS END
 
-    [13] >>> APPROVAL REQUEST START
 
-    [14] Planned action JSON:
+    [13] The Codex agent has requested the following action:
 
-    [15] {
-          "plan": [
-            {
-              "status": "in_progress",
-              "step": "Inspect README.md"
-            }
-          ],
-          "tool": "update_plan"
+    [14] >>> APPROVAL REQUEST START
+
+    [15] Planned action JSON:
+
+    [16] {
+          "arguments": "await tools.exec_command({cmd:\\"true\\"});",
+          "tool": "exec"
         }
 
-    [16] >>> APPROVAL REQUEST END
+    [17] >>> APPROVAL REQUEST END
 
-    [17] <guardian_context_omission>Conversation evidence, tool descriptions, or images were omitted or shortened...g an omitted restriction.</guardian_context_omission> [hash=e3133db771a94bdd]
+    [18] <guardian_context_omission>Conversation evidence, tool descriptions, or images were omitted or shortened...g an omitted restriction.</guardian_context_omission> [hash=e3133db771a94bdd]

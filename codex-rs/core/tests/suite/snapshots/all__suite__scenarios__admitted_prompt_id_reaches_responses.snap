@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 592
 expression: "context_snapshot::format_request_history_snapshot(\"An admitted prompt and an ordinary prompt with identical text reach Responses on successive turns.\",\n&requests, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: An admitted prompt and an ordinary prompt with identical text reach Responses on successive turns.
@@ -9,8 +8,12 @@ Scenario: An admitted prompt and an ordinary prompt with identical text reach Re
 -- request 1 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]

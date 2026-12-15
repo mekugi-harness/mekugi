@@ -171,10 +171,14 @@ async fn mailbox_preemption_preserves_response_when_deferred(
     let output = input
         .iter()
         .find(|item| item["type"] == "function_call_output" && item["call_id"] == "planned-action");
-    assert_eq!(
-        output.map(|item| &item["output"]),
-        defer_mailbox_preemption.then_some(&json!("Plan updated")),
-    );
+    if defer_mailbox_preemption {
+        let text = output
+            .and_then(|item| item["output"].as_str())
+            .expect("planned action output");
+        assert!(text.contains("Process exited with code 0"), "{text}");
+    } else {
+        assert!(output.is_none());
+    }
     let messages = input
         .iter()
         .filter(|item| item["type"] == "agent_message")
@@ -188,13 +192,18 @@ async fn mailbox_preemption_preserves_response_when_deferred(
         ],
     );
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
+    let snapshot = context_snapshot::format_context_snapshot(
+        "Worker messages arrive during a response. Deferred mailbox preemption lets the planned tool execute before the next request receives both messages.",
+        &entries,
+        &ContextSnapshotOptions::default().rewrite_known_segments(),
+    );
+    let snapshot = regex_lite::Regex::new(r"Chunk ID: [0-9a-f]+")?
+        .replace_all(&snapshot, "Chunk ID: <CHUNK_ID>");
+    let snapshot = regex_lite::Regex::new(r"Wall time: [0-9]+(?:\.[0-9]+)? seconds")?
+        .replace_all(&snapshot, "Wall time: <DURATION> seconds");
     insta::assert_snapshot!(
         format!("mailbox_preemption_{boundary_name}_deferred_{defer_mailbox_preemption}"),
-        context_snapshot::format_context_snapshot(
-            "Worker messages arrive during a response. Deferred mailbox preemption lets the planned tool execute before the next request receives both messages.",
-            &entries,
-            &ContextSnapshotOptions::default().rewrite_known_segments(),
-        )
+        snapshot.into_owned()
     );
     streaming.shutdown().await;
     Ok(())

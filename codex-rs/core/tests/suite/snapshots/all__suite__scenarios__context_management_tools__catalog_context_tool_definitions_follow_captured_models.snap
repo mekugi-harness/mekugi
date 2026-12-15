@@ -15,14 +15,11 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (9; hash=eefa420158cfe342):
-    - function/exec_command: Runs a command in a PTY, returning output or a session ID for ongoing interaction.; args=[cmd, justification, login, max_output_tokens, prefix_rule, sandbox_permissions, shell, tty, workdir, yield_time_ms]; hash=24f4b6739dd5d940
-    - function/write_stdin: Writes characters to an existing unified exec session and returns recent output.; args=[chars, max_output_tokens, session_id, yield_time_ms]; hash=7fb62d8a3e2df4e2
-    - function/request_user_input: Request user input for one to three short questions and wait for the response. This tool is only ...; args=[questions]; hash=64a729b25c424fc6
+  tools (5; hash=211bfe832d38fd11):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=c0eacf30324ac95b
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
+    - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
     - function/new_context: Catalog context guidance.; args=[]; hash=8d300f346fb11d84
-    - function/get_context_remaining: Catalog context guidance.; args=[]; hash=802b1cf4a796b439
-    - function/view_image: View a local image file from the filesystem when visual inspection is needed. Use this for images...; args=[path]; hash=1908de9c0be7118a
-    - tool_search: # Tool discovery  Searches over deferred tool metadata with BM25 and exposes matching tools for t...; args=[limit, query]; hash=b573ed69c0b0e6c7
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
 00:message/developer:
@@ -31,7 +28,7 @@ Settings:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -41,17 +38,21 @@ Settings:
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/user:
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-04:message/user:
+06:message/user:
     Begin work.
 
 ## Window 2 (after request 1)
 Settings: relative to window 1
   model: "context-tools-updated"
-  tools (9; hash=1665ab0675121e2c):
+  tools (5; hash=4f6e8a5d7536cd25):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=d09973cb7022995f
     ~ function/new_context; args=[]; hash=b9263827b0adbb78
-    ~ function/get_context_remaining; args=[]; hash=3e96d66806c56bdd
 -- request 2 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
@@ -59,7 +60,7 @@ Settings: relative to window 1
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
 02:message/developer[3]:
     [01] <context_window>
@@ -69,11 +70,15 @@ Settings: relative to window 1
         Current context window id: <UUID 1>
 
     [03] </context_window>
-03:message/user:
+03:message/developer:
+    <MULTI_AGENT_ROLE>
+04:message/developer:
+    <MULTI_AGENT_MODE>
+05:message/user:
     <ENVIRONMENT_CONTEXT>
-04:message/user:
-    Begin work.
-05:message/developer:
-    <MODEL_SWITCH>
 06:message/user:
+    Begin work.
+07:message/developer:
+    <MODEL_SWITCH>
+08:message/user:
     Continue with updated tools.
