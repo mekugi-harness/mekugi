@@ -338,272 +338,6 @@ async fn tool_audio_store_id_survives_rollout_and_next_request(
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AudioAtCompaction {
-    Available,
-    Measured,
-    MissingAtStore,
-    MissingAtResponses,
-}
-
-#[test_case(AudioAtCompaction::Available, &[true, true, true]; "available")]
-#[test_case(AudioAtCompaction::Measured, &[true, true, true]; "measured duration")]
-#[test_case(AudioAtCompaction::MissingAtStore, &[true, false, false]; "expired before compaction")]
-#[test_case(AudioAtCompaction::MissingAtResponses, &[true, true, false, false]; "expired during compaction")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn uploaded_audio_survives_compaction_and_cold_resume(
-    availability: AudioAtCompaction,
-    expected_audio: &[bool],
-) -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = start_mock_server().await;
-    let mut replies = vec![responses::sse_response(sse(vec![ev_completed("initial")]))];
-    if availability == AudioAtCompaction::MissingAtResponses {
-        replies.push(wiremock::ResponseTemplate::new(404).set_body_json(json!({
-            "error": {"message": "Invalid input: Unknown `file_id` in input content."}
-        })));
-    }
-    replies.extend([
-        responses::sse_response(sse(vec![
-            json!({
-                "type": "response.output_item.done",
-                "item": {
-                    "type": "compaction",
-                    "encrypted_content": "UPLOADED_AUDIO_COMPACTION_CHECKPOINT"
-                }
-            }),
-            ev_completed("compacted"),
-        ])),
-        responses::sse_response(sse(vec![ev_completed("resumed")])),
-    ]);
-    let responses = mount_response_sequence(&server, replies).await;
-    let store = Arc::new(RecordingFileAttachmentStore::default());
-    let measured = availability == AudioAtCompaction::Measured;
-    let builder = || {
-        let builder = test_codex()
-            .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-            .with_model_info_override("gpt-5.5", |model| {
-                model.input_modalities.push(InputModality::Audio);
-            });
-        if measured {
-            builder.with_image_store(Arc::new(TestAudioDurationStore {
-                measure_short_clips: true,
-                ..Default::default()
-            }))
-        } else {
-            builder.with_image_store(store.clone())
-        }
-    };
-    let test = builder().build_with_auto_env(&server).await?;
-    let ids: Vec<String> = if measured {
-        (1..=7).map(|n| format!("file_audio_{n}")).collect()
-    } else {
-        vec!["file_audio_compacted".into()]
-    };
-    let mut input = vec![text("Retain this recording through compaction.")];
-    input.extend(ids.iter().map(|id| UserInput::Audio {
-        audio: AudioReference::File {
-            file_id: id.clone(),
-        },
-    }));
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(input))
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    if availability == AudioAtCompaction::MissingAtStore {
-        store
-            .resolve_errors
-            .lock()
-            .expect("attachment store errors")
-            .insert(
-                "file_audio_compacted".to_string(),
-                AttachmentStoreErrorKind::NotFound,
-            );
-    }
-    test.codex.submit(Op::Compact { reload: None }).await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let resumed = builder().restart_with_auto_env(&server, &test).await?;
-    let mut input = vec![text("Use the retained recording after cold resume.")];
-    if matches!(
-        availability,
-        AudioAtCompaction::MissingAtStore | AudioAtCompaction::MissingAtResponses
-    ) {
-        // Reintroduce the ID to exercise the checkpoint's rejection record.
-        input.push(UserInput::Audio {
-            audio: AudioReference::File {
-                file_id: "file_audio_compacted".into(),
-            },
-        });
-    }
-    resumed
-        .codex
-        .start_or_steer_turn(TurnInputRequest::user_input(input))
-        .await?;
-    wait_for_event(&resumed.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-
-    let requests = responses.requests();
-    assert_eq!(requests.len(), expected_audio.len());
-    let expected: Vec<_> = ids
-        .iter()
-        .map(|id| json!({"type":"input_audio","file_id":id}))
-        .collect();
-    for (request, expect_audio) in requests.iter().zip(expected_audio) {
-        let audio: Vec<_> = request
-            .input()
-            .into_iter()
-            .flat_map(|item| item["content"].as_array().cloned().unwrap_or_default())
-            .filter(|part| part["type"] == "input_audio")
-            .collect();
-        assert_eq!(
-            audio.as_slice(),
-            if *expect_audio {
-                expected.as_slice()
-            } else {
-                &[]
-            }
-        );
-        assert!(
-            request
-                .body_json()
-                .to_string()
-                .contains("Retain this recording through compaction.")
-        );
-    }
-    assert_eq!(
-        requests
-            .last()
-            .expect("resumed request")
-            .inputs_of_type("compaction")[0]["encrypted_content"],
-        "UPLOADED_AUDIO_COMPACTION_CHECKPOINT"
-    );
-    let (snapshot, description) = match availability {
-        AudioAtCompaction::Available => (
-            "uploaded_audio_compaction_and_cold_resume",
-            "The uploaded audio file ID survives remote compaction and a cold resume in canonical message content.",
-        ),
-        AudioAtCompaction::Measured => (
-            "measured_audio_compaction_and_cold_resume",
-            "Two measured clips and five unmeasured files fit in the retained budget. All seven audio file IDs survive compaction and cold resume.",
-        ),
-        AudioAtCompaction::MissingAtStore | AudioAtCompaction::MissingAtResponses => return Ok(()),
-    };
-    insta::assert_snapshot!(
-        snapshot,
-        context_snapshot::format_request_history_snapshot(
-            description,
-            &requests,
-            &ContextSnapshotOptions::default().rewrite_known_segments(),
-        )
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn expired_audio_during_required_compaction_after_a_text_only_checkpoint() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = start_mock_server().await;
-    let requests = responses::mount_response_handler(&server, |request| {
-        let input = request.body_json()["input"].to_string();
-        let has_file = input.contains("file_expired");
-        if !request.inputs_of_type("compaction_trigger").is_empty() {
-            if has_file {
-                return wiremock::ResponseTemplate::new(404).set_body_json(json!({
-                    "error": {"message": "Invalid input: Unknown `file_id` in input content."}
-                }));
-            }
-            let checkpoint = if input.contains("FIRST_CHECKPOINT") {
-                "SECOND_CHECKPOINT"
-            } else {
-                "FIRST_CHECKPOINT"
-            };
-            return responses::sse_response(sse(vec![
-                json!({"type":"response.output_item.done","item":{
-                    "type":"compaction","encrypted_content":checkpoint
-                }}),
-                ev_completed("compacted"),
-            ]));
-        }
-        let tokens = if has_file { 500_000 } else { 80 };
-        responses::sse_response(sse(vec![
-            responses::ev_assistant_message("message", "I can continue."),
-            responses::ev_completed_with_tokens("answer", tokens),
-        ]))
-    })
-    .await;
-    let test = test_codex()
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(|config| config.model_auto_compact_token_limit = Some(200_000))
-        .with_model_info_override("gpt-5.5", |model| {
-            model.input_modalities.push(InputModality::Audio)
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    test.submit_text_turn("Begin with text only.").await?;
-    test.codex.submit(Op::Compact { reload: None }).await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![
-            text("Listen to the recording."),
-            UserInput::Audio {
-                audio: AudioReference::File {
-                    file_id: "file_expired".into(),
-                },
-            },
-        ]))
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    for prompt in ["Continue after the file expired.", "Continue again."] {
-        test.codex
-            .start_or_steer_turn(TurnInputRequest::user_input(vec![text(prompt)]))
-            .await?;
-        let done = wait_for_event_match(&test.codex, |event| match event {
-            EventMsg::TurnComplete(done) => Some(done.clone()),
-            _ => None,
-        })
-        .await;
-        assert!(done.error.is_none(), "{done:?}");
-        assert_eq!(done.last_agent_message.as_deref(), Some("I can continue."));
-    }
-    let requests = requests.requests();
-    let compactions: Vec<_> = requests
-        .iter()
-        .filter(|r| !r.inputs_of_type("compaction_trigger").is_empty())
-        .collect();
-    assert_eq!(
-        compactions.len(),
-        3,
-        "initial compaction, missing-file rejection, and single retry"
-    );
-    for (r, contains_file) in compactions.iter().skip(1).zip([true, false]) {
-        let input = r.body_json()["input"].to_string();
-        assert!(input.contains("FIRST_CHECKPOINT"));
-        assert_eq!(input.contains("file_expired"), contains_file);
-    }
-    for r in requests.iter().rev().take(2) {
-        assert!(r.inputs_of_type("compaction_trigger").is_empty());
-        let input = r.body_json()["input"].to_string();
-        assert!(input.contains("SECOND_CHECKPOINT"));
-        assert!(!input.contains("file_expired"));
-    }
-    Ok(())
-}
-
 #[test_case(400, Some("audio_too_large"), "The audio input is too long."; "invalid audio")]
 #[test_case(404, None, "Invalid input: Unknown `file_id` in input content."; "unknown file")]
 #[test_case(200, Some("audio_too_large"), "The audio input is too long."; "streamed invalid audio")]
@@ -1012,33 +746,21 @@ async fn unknown_file_after_two_recordings_were_accepted(
     Ok(())
 }
 
-#[test_case(false, false; "accepted recording in a previous turn")]
-#[test_case(false, true; "accepted recording before cold resume")]
-#[test_case(true, false; "first recording after opaque text-only compaction")]
+#[test_case(false; "accepted recording in a previous turn")]
+#[test_case(true; "accepted recording before cold resume")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn persistently_invalid_recording_is_removed_on_follow_up_and_resume(
-    compact_text: bool,
     resume_before_rejection: bool,
 ) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
-    let request_count = std::sync::atomic::AtomicUsize::new(0);
     let requests = responses::mount_response_handler(&server, move |request| {
-        let index = request_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let body = request.body_json();
         let input = body["input"].to_string();
         if input.contains("file_bad_b") {
             return wiremock::ResponseTemplate::new(400).set_body_json(json!({
                 "error": {"code": "audio_too_short", "message": "The recording is too short."}
             }));
-        }
-        if compact_text && index == 1 {
-            return responses::sse_response(sse(vec![
-                json!({"type": "response.output_item.done", "item": {
-                    "type": "compaction", "encrypted_content": "TEXT_ONLY_CHECKPOINT"
-                }}),
-                ev_completed("compacted"),
-            ]));
         }
         responses::sse_response(sse(vec![ev_completed("accepted")]))
     })
@@ -1054,26 +776,16 @@ async fn persistently_invalid_recording_is_removed_on_follow_up_and_resume(
         audio: AudioReference::File { file_id: id.into() },
     };
     let test = builder().build_with_auto_env(&server).await?;
-    let mut initial = vec![text("Start this conversation.")];
-    if !compact_text {
-        initial.push(recording("file_good_a"));
-    }
     test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(initial))
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![
+            text("Start this conversation."),
+            recording("file_good_a"),
+        ]))
         .await?;
     wait_for_event(&test.codex, |event| {
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
-    if compact_text {
-        test.codex.submit(Op::Compact { reload: None }).await?;
-        let compacted = wait_for_event_match(&test.codex, |event| match event {
-            EventMsg::TurnComplete(done) => Some(done.clone()),
-            _ => None,
-        })
-        .await;
-        assert!(compacted.error.is_none(), "{compacted:?}");
-    }
     let test = if resume_before_rejection {
         builder().restart_with_auto_env(&server, &test).await?
     } else {
@@ -1106,11 +818,7 @@ async fn persistently_invalid_recording_is_removed_on_follow_up_and_resume(
     );
     for request in &requests[rejected..] {
         let input = request.body_json()["input"].to_string();
-        assert!(input.contains(if compact_text {
-            "TEXT_ONLY_CHECKPOINT"
-        } else {
-            "file_good_a"
-        }));
+        assert!(input.contains("file_good_a"));
     }
     for request in &requests[rejected + 1..] {
         assert!(

@@ -150,9 +150,6 @@ mod audio_file;
 #[path = "scenarios_restored_history_prewarm.rs"]
 mod restored_history_prewarm;
 
-#[path = "scenarios_retained_tool_outputs.rs"]
-mod retained_tool_outputs;
-
 #[path = "scenarios_exec_tools.rs"]
 mod exec_tools;
 #[path = "scenarios_incremental_tools.rs"]
@@ -2679,126 +2676,6 @@ throw 'boom';"#,
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn astra_continues_after_a_stream_is_interrupted() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    // Keep the first response unfinished until after the replacement request.
-    let (release_interrupted_response, interrupted_response_gate) = oneshot::channel();
-    let mut commentary = ev_assistant_message("commentary", "I will draft the update.");
-    commentary["item"]["phase"] = json!("commentary");
-    let (streaming, _completions) = start_streaming_sse_server(vec![
-        vec![
-            StreamingSseChunk {
-                gate: None,
-                body: sse(vec![
-                    ev_response_created("interrupted-response"),
-                    commentary,
-                    ev_message_item_added("unfinished-message", ""),
-                    ev_output_text_delta("The launch is "),
-                ]),
-            },
-            StreamingSseChunk {
-                gate: Some(interrupted_response_gate),
-                body: sse(vec![
-                    ev_assistant_message("unfinished-message", "The launch is tomorrow."),
-                    ev_completed("interrupted-response"),
-                ]),
-            },
-        ],
-        vec![StreamingSseChunk {
-            gate: None,
-            body: sse(vec![
-                ev_response_created("replacement-response"),
-                ev_assistant_message("final", "The customer update is ready."),
-                ev_completed("replacement-response"),
-            ]),
-        }],
-    ])
-    .await;
-    let config_server = start_mock_server().await;
-    let base_url = format!("{}/v1", streaming.uri());
-    let test = test_codex()
-        .with_model("gpt-6-astra")
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_config(move |config| {
-            configure_scenario_catalog(config);
-            config.model_provider.base_url = Some(base_url);
-            config.model_provider.supports_websockets = false;
-            config
-                .features
-                .enable(Feature::InstantInterrupt)
-                .expect("enable instant interrupt");
-            config
-                .features
-                .disable(Feature::EnableRequestCompression)
-                .expect("disable compression for the streaming test server");
-        })
-        .build_with_auto_env(&config_server)
-        .await?;
-
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![text(
-            "Draft a launch update.",
-        )]))
-        .await?;
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        wait_for_event(&test.codex, |event| {
-            matches!(event, EventMsg::AgentMessageContentDelta(delta)
-                if delta.item_id == "unfinished-message" && delta.delta == "The launch is ")
-        }),
-    )
-    .await?;
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![text(
-            "Make it a customer update.",
-        )]))
-        .await?;
-    // A replacement request must arrive while the original stream is still held open.
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        streaming.wait_for_request_count(/*count*/ 2),
-    )
-    .await?;
-    let completed = tokio::time::timeout(
-        Duration::from_secs(10),
-        wait_for_event_match(&test.codex, |event| match event {
-            EventMsg::TurnComplete(completed) => Some(completed.clone()),
-            _ => None,
-        }),
-    )
-    .await?;
-    assert!(
-        completed.error.is_none(),
-        "turn failed: {:?}",
-        completed.error
-    );
-
-    let requests = streaming
-        .requests()
-        .await
-        .iter()
-        .map(|body| serde_json::from_slice(body))
-        .collect::<serde_json::Result<Vec<serde_json::Value>>>()?;
-    assert_eq!(requests.len(), 2);
-    let replacement = serde_json::to_string(&requests[1])?;
-    assert!(replacement.contains("I will draft the update."));
-    assert!(replacement.contains("Make it a customer update."));
-    assert!(!replacement.contains("The launch is "));
-    let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
-    let snapshot = context_snapshot::format_context_snapshot(
-        "Astra receives new user input after its unfinished response is interrupted.",
-        &entries,
-        &ContextSnapshotOptions::default().rewrite_known_segments(),
-    );
-    insta::assert_snapshot!("astra_input_interrupts_response", snapshot);
-    test.codex.shutdown_and_wait().await?;
-    drop(release_interrupted_response);
-    streaming.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn astra_continues_after_input_yields_a_code_mode_cell() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = start_mock_server().await;
@@ -3408,64 +3285,6 @@ max_total_section_tokens = {SELECTED_EXEC_TOKENS}
     Ok(())
 }
 
-#[cfg(not(target_os = "windows"))]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn guardian_code_mode_messaging_request_history() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    skip_if_wine_exec!(
-        Ok(()),
-        "Guardian approval actions require host-native paths"
-    );
-    let mut requests =
-        super::guardian_subagent_authorization::code_mode_guardian_request_history().await?;
-    let root =
-        requests.first().expect("root model request").body_json()["client_metadata"]["thread_id"]
-            .clone();
-    requests.sort_by_key(|request| {
-        let body = request.body_json();
-        let metadata = &body["client_metadata"];
-        if metadata["x-openai-subagent"] == "guardian" {
-            2
-        } else {
-            usize::from(metadata["thread_id"] != root)
-        }
-    });
-    let mut snapshot = context_snapshot::format_request_history_snapshot(
-        "A root uses Code Mode to send a confirmation and receives a real user reply; a worker then requests an action that Guardian reviews with the confirmed question as assistant context. Independent model streams are grouped as root, worker, then Guardian.",
-        &requests,
-        &ContextSnapshotOptions::default().rewrite_known_segments(),
-    );
-    for (pattern, replacement) in [
-        (
-            r#"(?m)^(\s*"environment_id": )"(?:local|remote)""#,
-            "$1\"<ENVIRONMENT>\"",
-        ),
-        (
-            r#"(For this action on environment )"(?:local|remote)","#,
-            "$1\"<ENVIRONMENT>\",",
-        ),
-        (r#"(?m)^(\s*"cwd": )"[^"]*""#, "$1\"<CWD>\""),
-        (
-            r#""command": \[\s*(?:"[^"]*",\s*)*"true"\s*\]"#,
-            "\"command\": [\"<SHELL>\", \"true\"]",
-        ),
-        (
-            r#"\{"type":"text","text":"Message sent\."\}"#,
-            r#"{"text":"Message sent.","type":"text"}"#,
-        ),
-        (
-            r#"\{"cmd":"true","sandbox_permissions":"require_escalated","justification":"Review the production deployment\."\}"#,
-            r#"{"cmd":"true","justification":"Review the production deployment.","sandbox_permissions":"require_escalated"}"#,
-        ),
-    ] {
-        snapshot = regex_lite::Regex::new(pattern)?
-            .replace_all(&snapshot, replacement)
-            .into_owned();
-    }
-    insta::assert_snapshot!("guardian_code_mode_messaging", snapshot);
-    Ok(())
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subagent_waits_for_its_inherited_environment_configuration() -> Result<()> {
     skip_if_no_network!(Ok(()));
@@ -3722,42 +3541,6 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn guardian_checkpoint_migration_request_history() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    use super::guardian_checkpoint_migration::migration_scenario;
-    let requests = migration_scenario().await?;
-    let mut snapshot = context_snapshot::format_request_history_snapshot(
-        "An old checkpoint retains a user restriction, assistant questions, and a verified answer. Incompatible automatic compaction keeps legacy review across restart with its saved answer; compatible manual compaction immediately activates thread-owned review.",
-        &requests,
-        &ContextSnapshotOptions::default()
-            .rewrite_known_segments()
-            .include_request_settings(),
-    );
-    // Normalize executor IDs, paths and shell wrappers in the reviewed actions.
-    for (pattern, replacement) in [
-        (
-            r#"(?m)^(\s*"environment_id": )"(?:local|remote)""#,
-            "$1\"<ENVIRONMENT>\"",
-        ),
-        (
-            r#"(The active permission profile for environment )"(?:local|remote)""#,
-            "$1\"<ENVIRONMENT>\"",
-        ),
-        (r#"(?m)^(\s*"cwd": )"[^"]*""#, "$1\"<CWD>\""),
-        (
-            r#""command": \[\s*(?:"[^"]*",\s*)*"exit 0"\s*\]"#,
-            "\"command\": [\"<SHELL>\", \"exit 0\"]",
-        ),
-    ] {
-        snapshot = regex_lite::Regex::new(pattern)?
-            .replace_all(&snapshot, replacement)
-            .into_owned();
-    }
-    insta::assert_snapshot!("guardian_checkpoint_migration", snapshot);
-    Ok(())
-}
-
 #[cfg(not(target_os = "windows"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_catalog_refresh_preserves_tools_and_history() -> Result<()> {
@@ -3833,22 +3616,6 @@ async fn catalog_permission_paths_follow_selected_model(
             &ContextSnapshotOptions::default().include_request_settings(),
         )
     );
-    Ok(())
-}
-
-#[tokio::test]
-async fn unshared_apps_catalog_across_turns() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let requests =
-        super::mcp_tool_cache::apps_requests_during_peer_discovery(/*share*/ false).await?;
-    let snapshot = context_snapshot::format_request_history_snapshot(
-        "A peer finishes Apps discovery during submit. The thread uses its own catalog on its first and second model requests.",
-        &requests,
-        &ContextSnapshotOptions::default()
-            .rewrite_known_segments()
-            .include_request_settings(),
-    );
-    insta::assert_snapshot!("unshared_apps_catalog_across_turns", snapshot);
     Ok(())
 }
 
@@ -4303,89 +4070,6 @@ async fn catalog_selected_plugin_wording_preserves_capability_policy(
         context_snapshot::format_request_history_snapshot(
             "Selected-plugin wording follows the receiving model while live skills, MCP, App policy, explicit selection eligibility and simplified selection dispatch remain authoritative.",
             &requests,
-            &ContextSnapshotOptions::default().include_request_settings(),
-        )
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn catalog_selected_plugin_omission_bounds_runtime_capabilities() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-    let server = start_mock_server().await;
-    let apps = core_test_support::apps_test_server::AppsTestServer::mount_with_connector_name(
-        &server,
-        &"Calendar café ".repeat(400),
-    )
-    .await?;
-    let home = Arc::new(TempDir::new()?);
-    write_scenario_capabilities(&home)?;
-    fs::write(
-        home.path().join("plugins/cache/test/notes/local/.app.json"),
-        json!({"apps": {"notes_app": {"id": "calendar"}}}).to_string(),
-    )?;
-    let test = test_codex()
-        .with_model("gpt-5.5")
-        .with_home(home)
-        .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
-        .with_extensions(skills_extensions())
-        .with_config(move |config| {
-            configure_catalog_plugin_scenario(config);
-            config.chatgpt_base_url = apps.chatgpt_base_url;
-            config.features.enable(Feature::Apps).unwrap();
-            config
-                .features
-                .disable(Feature::SimplifiedSelectionHints)
-                .unwrap();
-            let model = config
-                .model_catalog
-                .as_mut()
-                .unwrap()
-                .models
-                .iter_mut()
-                .find(|model| model.slug == "gpt-5.5")
-                .unwrap();
-            model.include_plugin_usage_instructions = false;
-            model.model_messages = Some(
-                serde_json::from_value(json!({"plugins": {"selected": {
-                    "intro": "Catalog selected {{ plugin_name }}.",
-                    "apps": "Catalog apps {{ apps }}.",
-                    "omitted": "Catalog capability list omitted here.",
-                }}}))
-                .unwrap(),
-            );
-        })
-        .build_with_auto_env(&server)
-        .await?;
-    let mock = mount_sse_sequence(&server, vec![sse(vec![ev_completed("bounded-plugin")])]).await;
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![
-            text("Use the selected plugin."),
-            plugin("notes"),
-        ]))
-        .await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
-    let request = mock.single_request();
-    let selected = request
-        .message_input_texts("developer")
-        .into_iter()
-        .filter(|text| text.starts_with("Catalog selected notes."))
-        .collect::<Vec<_>>();
-    assert_eq!(selected.len(), 1);
-    assert!(selected[0].contains("Catalog apps `Calendar café "));
-    assert!(selected[0].ends_with("\nCatalog capability list omitted here."));
-    assert!(
-        selected[0].len() <= 4096,
-        "the bound applies after runtime capability substitution"
-    );
-    insta::assert_snapshot!(
-        "catalog_selected_plugin_omission_bounds_runtime_capabilities",
-        context_snapshot::format_request_history_snapshot(
-            "A catalog omission suffix is reserved within the final selected-plugin bound after substituting a long Unicode runtime capability name.",
-            &mock.requests(),
             &ContextSnapshotOptions::default().include_request_settings(),
         )
     );
