@@ -52,7 +52,20 @@ async (page) => {
           break;
         case "thread/resume":
           control = socket;
-          send({ thread, initialTurnsPage: { data: [previousTurn] } });
+          send({ thread, model: "test", initialTurnsPage: { data: [previousTurn] } });
+          break;
+        case "model/list":
+          send({ data: [{
+            id: "test",
+            model: "test",
+            displayName: "Long model name for narrow conversations",
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
+            serviceTiers: [{ id: "priority" }],
+          }] });
+          break;
+        case "permissionProfile/list":
+          send({ data: [{ id: "read-only", allowed: true }] });
           break;
         case "thread/subtree/list":
           send({ data: [thread] });
@@ -96,6 +109,45 @@ async (page) => {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByRole("navigation", { name: "Threads" }).getByRole("link").first().click();
   await page.getByText("Before generation", { exact: true }).waitFor();
+  const interrupt = page.getByRole("button", { name: "Interrupt turn" });
+  notify("turn/started", { turn });
+  await interrupt.waitFor();
+  const draft = page.locator("#composer-text");
+  await draft.fill("date");
+  const actions = page.locator('[data-slot="prompt-input"] [data-align="block-end"]');
+  const settings = actions.getByTitle("Model settings", { exact: true });
+  for (const width of [820, 320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width < 640) await settings.waitFor();
+    await actions.getByRole("button", { name: "Steer turn" }).waitFor();
+    await actions.evaluate((row) => {
+      const bounds = row.getBoundingClientRect();
+      const buttons = [...row.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+      if (buttons.some((b, i) => b.left < bounds.left || b.right > bounds.right ||
+        (i && b.left < buttons[i - 1].right) ||
+        (window.innerWidth < 640 && (b.height < 44 || b.width < 44)))) {
+        throw new Error("Composer actions wrap, overlap or miss touch targets: " + JSON.stringify(buttons));
+      }
+    });
+  }
+  await settings.click();
+  const effort = page.getByTitle("Reasoning effort", { exact: true });
+  await effort.click();
+  await page.getByRole("option", { name: "high" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("listbox").waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.title === "Model settings");
+  const shell = actions.getByRole("button", { name: "Shell command", exact: true });
+  await shell.click();
+  await actions.getByText("Live Diff workstation", { exact: true }).waitFor();
+  await shell.click();
+  await page.waitForFunction(() => document.activeElement?.id === "composer-text" &&
+    document.activeElement.value === "date");
+  await draft.fill("");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await actions.getByTitle("Permissions", { exact: true }).waitFor();
+
   const transcript = page.locator("[data-entry]");
   const transcriptBefore = await transcript.allTextContents();
   await page.getByRole("button", { name: "Changes", exact: true }).click();
@@ -112,7 +164,6 @@ async (page) => {
   };
 
   const live = page.getByRole("region", { name: "Live edits" });
-  const interrupt = page.getByRole("button", { name: "Interrupt turn" });
   const expectFrame = async (added, removed) => {
     await page.waitForFunction(({ added, removed }) => {
       const region = document.querySelector('[aria-label="Live edits"]');
@@ -128,8 +179,6 @@ async (page) => {
     await expectUnchanged();
   };
 
-  notify("turn/started", { turn });
-  await interrupt.waitFor();
   source('const path = "settings.ini"; const old = await fs.readFile(path, "utf8");\n' +
     'await fs.writeFile(path, old.replace(/mode=.+/, "mode=ma');
   frame("ma");

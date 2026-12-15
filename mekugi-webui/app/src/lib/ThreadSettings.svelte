@@ -9,11 +9,17 @@
   import { semantic } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText } from "./transport";
+  import Icon from "./ui/Icon.svelte";
   import Picker from "./ui/Picker.svelte";
+  import * as Popover from "./ui/popover";
   import { settingToggle } from "./ui/select/styles";
 
-  let { disabled = false, onerror }: { disabled?: boolean; onerror: (message?: string) => void } =
-    $props();
+  let {
+    disabled = false,
+    shellTarget,
+    onerror,
+  }: { disabled?: boolean; shellTarget?: string; onerror: (message?: string) => void } = $props();
+  let available = $state(0);
   const stream = $derived(streams.current);
   let busy = $state(false);
   let threadModels = $state.raw<Model[]>([]);
@@ -73,6 +79,8 @@
   const efforts = $derived(
     selectedModel?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
   );
+  const modelName = $derived(selectedModel?.displayName || currentModel || "Model");
+  const effort = $derived(currentEffort || selectedModel?.defaultReasoningEffort || "Effort");
   const fast = $derived(currentTier === "fast" || currentTier === "priority");
   const fastTier = $derived(
     selectedModel?.serviceTiers?.find((tier) => tier.id === "priority" || tier.id === "fast")?.id,
@@ -92,14 +100,15 @@
   }
 </script>
 
-{#if session}
+{#snippet settings(compact: boolean)}
   {#if threadModels.length}
+    {#if compact}<span>Model</span>{/if}
     <Picker
       label="Model"
       class="max-w-36"
       confirmed
       value={currentModel}
-      text={selectedModel?.displayName || currentModel || "Model"}
+      text={modelName}
       groups={[
         {
           choices: threadModels
@@ -111,15 +120,17 @@
       onchange={(value) => void update({ model: value })}
     />
   {:else if currentModel}
+    {#if compact}<span>Model</span>{/if}
     <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
   {/if}
   {#if efforts.length}
+    {#if compact}<span>Effort</span>{/if}
     <Picker
       label="Reasoning effort"
       class="flex-none"
       confirmed
       value={currentEffort}
-      text={currentEffort || selectedModel?.defaultReasoningEffort || "Effort"}
+      text={effort}
       groups={[
         {
           choices: efforts.map((value) => ({ value, label: value })),
@@ -130,6 +141,7 @@
     />
   {/if}
   {#if profiles.length}
+    {#if compact}<span>Permissions</span>{/if}
     <Picker
       label="Permissions"
       class="max-w-36"
@@ -151,6 +163,7 @@
     />
   {/if}
   {#if fastTier}
+    {#if compact}<span>Service tier</span>{/if}
     <button
       type="button"
       class={settingToggle}
@@ -161,4 +174,52 @@
       Fast
     </button>
   {/if}
-{/if}
+{/snippet}
+
+<!-- Use the space left by the actual tools and send controls, not the viewport.
+     The same desktop can be a wide chat or a narrow split with Changes open. -->
+<div bind:clientWidth={available} class="flex min-w-0 flex-1 items-center justify-end gap-0.5">
+  {#if shellTarget}
+    <span class="truncate px-1 text-small text-muted" title={shellTarget}>
+      <span class:sr-only={available < 220}>Shell on </span><span class="font-medium text-ink"
+        >{shellTarget}</span
+      >
+    </span>
+  {:else if session}
+    {#if available < 432 && (profiles.length || efforts.length || fastTier)}
+      <Popover.Root>
+        <Popover.Trigger
+          type="button"
+          aria-label={`Model settings: ${modelName}${efforts.length ? ", " + effort : ""}${fast ? ", Fast" : ""}`}
+          title="Model settings"
+          class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1 rounded-control px-2 text-small font-medium hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11"
+        >
+          {#if available < 88}
+            <Icon name={fast ? "flash" : "sliders"} />
+          {:else}
+            {#if fast}
+              <span class="shrink-0 text-warning-ink"><Icon name="flash" size={14} /></span>
+            {/if}
+            <span class="truncate">{modelName}</span>
+            {#if efforts.length && available >= 170}
+              <span class="shrink-0 text-muted">{effort}</span>
+            {/if}
+            <span class="shrink-0 text-muted"><Icon name="chevron" /></span>
+          {/if}
+        </Popover.Trigger>
+        <Popover.Content
+          side="top"
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          aria-label="Model settings"
+          class="grid max-h-(--bits-popover-content-available-height) w-[min(304px,calc(100vw-24px))] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 overflow-y-auto px-4 text-small text-muted [&>button]:justify-self-end"
+        >
+          {@render settings(true)}
+        </Popover.Content>
+      </Popover.Root>
+    {:else}
+      {@render settings(false)}
+    {/if}
+  {/if}
+</div>

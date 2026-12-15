@@ -245,10 +245,10 @@
 </script>
 
 <section
-  class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-center overflow-y-auto px-4 pt-6 pb-[14dvh] max-sm:content-end max-sm:px-2 max-sm:pt-4 max-sm:pb-safe-2"
+  class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-center overflow-y-auto pt-6 pb-[14dvh] max-sm:content-end max-sm:pt-4 max-sm:pb-safe-2"
   aria-labelledby="new-heading"
 >
-  <div class="mx-auto w-full max-w-column">
+  <div class="mx-auto w-full max-w-column px-6 max-sm:px-4">
     <div class="mb-6 flex flex-col items-center text-center max-sm:mb-auto max-sm:pb-6">
       <h1
         id="new-heading"
@@ -275,7 +275,7 @@
       <DraftField
         id="new-text"
         label="First message"
-        class="{composerText} min-h-20 pt-3.5 pb-1.5"
+        class="{composerText} min-h-20 pt-3.5 pb-1.5 text-[15px]"
         bind:value={text}
         {items}
         {onkeydown}
@@ -406,6 +406,7 @@
           shape="round"
           icon="send"
           label="Start thread"
+          size="lg"
           disabled={!ready}
         />
       </InputGroup.Addon>

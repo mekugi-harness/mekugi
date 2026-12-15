@@ -746,7 +746,7 @@
   }
 </script>
 
-<div class="mx-auto w-full max-w-column px-4 pt-2 pb-4 max-sm:px-2 max-sm:pb-safe-2">
+<div class="mx-auto w-full max-w-column px-6 pt-3 pb-5 max-sm:px-4 max-sm:pb-safe-2">
   {#if error}<Alert class="mb-2">{error}</Alert>{/if}
   {#if menuMatches.length}
     <div
@@ -782,6 +782,13 @@
       {/each}
     </div>
   {/if}
+  <p
+    class="mb-1.5 truncate px-1 text-small text-muted"
+    class:sr-only={!semantic.away && !progress}
+    role="status"
+  >
+    {semantic.away ? "Away" : ""}{semantic.away && progress ? " · " : ""}{progress}
+  </p>
   <ComposerCard
     accepts={!disabled && !shell}
     onfiles={(files) => tray?.add(files)}
@@ -803,7 +810,7 @@
             class={[
               composerText,
               shellText,
-              "pointer-events-none absolute inset-0 min-h-14 overflow-hidden pt-3 pb-1.5 forced-colors:hidden",
+              "pointer-events-none absolute inset-0 min-h-14 overflow-hidden pt-3.5 pb-1.5 text-[15px] forced-colors:hidden",
               selectedText && "invisible",
             ]}
             aria-hidden="true"
@@ -815,13 +822,13 @@
         {#if bareShell}
           <span
             id="composer-shell-target"
-            class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 font-mono leading-[22px] text-muted max-sm:px-3.5 max-sm:text-base"
+            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-[15px] font-mono leading-[22px] text-muted max-sm:px-3.5 max-sm:text-base"
             ><span class="invisible" aria-hidden="true">! </span>Shell command on {machine.label}</span
           >
         {:else if prediction}
           <span
             id="composer-prediction"
-            class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 leading-[22px] text-muted max-sm:px-3.5 max-sm:text-base"
+            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-[15px] leading-[22px] text-muted max-sm:px-3.5 max-sm:text-base"
             >{prediction}</span
           >
         {/if}
@@ -831,7 +838,7 @@
           bind:this={field}
           class={[
             composerText,
-            "relative min-h-14 pt-3 pb-1.5",
+            "relative min-h-14 pt-3.5 pb-1.5 text-[15px]",
             shell && shellText,
             highlightShell && "shell-highlighted",
             shell && "overflow-x-hidden overflow-y-auto",
@@ -885,9 +892,9 @@
     </div>
     <InputGroup.Addon
       align="block-end"
-      class="{composerTools} cursor-default gap-1 text-body font-normal select-auto touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
+      class="{composerTools} cursor-default gap-1 text-body font-normal select-auto max-sm:gap-0 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
     >
-      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+      <div class="flex shrink-0 items-center gap-0.5 text-muted max-sm:gap-0">
         <Menu label="Attach" icon="plus" disabled={disabled || shell}>
           {#snippet children(close)}
             <MenuItem
@@ -911,35 +918,42 @@
           icon="terminal"
           label="Shell command"
           title={`Run a shell command on ${machine.label} (!)`}
+          tooltip
           aria-pressed={shell}
           disabled={disabled || !!activeItems.length}
           onclick={() => void rewrite(shell ? text.slice(1) : "!" + text)}
         />
-        {#if shell}<Tag mono>Shell</Tag>{/if}
         {#if presetsAvailable}
           <Button
             variant="quiet"
             icon="presets"
             label="Presets"
+            tooltip
             aria-haspopup="dialog"
             {disabled}
             onclick={() =>
               (presetDialog = { machine, thread, seed: activeItems.length || shell ? "" : text })}
           />
         {/if}
-        <ThreadSettings {disabled} onerror={(message) => (settingsError = message)} />
-        {#if role}<Tag color={stream.roleColor(role)} class="ml-1.5 max-sm:hidden">{role}</Tag>{/if}
-        <span class="text-small font-medium text-muted empty:sr-only" role="status"
-          >{semantic.away ? "Away" : ""}</span
-        >
-        {#if progress}<span class="min-w-0 truncate text-small text-muted">{progress}</span>{/if}
       </div>
+      {#if role}
+        <Tag color={stream.roleColor(role)} class="max-w-24 max-sm:hidden">
+          <span class="truncate">{role}</span>
+        </Tag>
+      {/if}
+      <ThreadSettings
+        {disabled}
+        shellTarget={shell ? machine.label : undefined}
+        onerror={(message) => (settingsError = message)}
+      />
       {#if stoppable}
         <Button
           variant="quiet"
           icon="stop"
           label="Interrupt turn"
-          class="self-end"
+          shape="round"
+          size="lg"
+          tooltip
           disabled={semantic.connection !== "open"}
           onclick={() => void stop()}
         />
@@ -950,7 +964,8 @@
         shape="round"
         icon="send"
         label={shell ? "Run shell command" : stoppable ? "Steer turn" : "Send message"}
-        class="self-end"
+        size="lg"
+        tooltip
         disabled={!canSend}
       />
     </InputGroup.Addon>
