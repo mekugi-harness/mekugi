@@ -553,6 +553,7 @@ fn effective_reference<'a>(
         Some(path) => {
             let display = match path.relative_path_from(cwd) {
                 Some(rel) if rel.is_empty() => Cow::Borrowed("."),
+                Some(rel) if rel.starts_with('@') => Cow::Owned(format!("./{rel}")),
                 Some(rel) => Cow::Owned(rel),
                 None => Cow::Owned(
                     path.to_abs_path()
@@ -1451,6 +1452,25 @@ mod tests {
                 .map(|outcome| outcome.reference.as_str())
                 .collect::<Vec<_>>(),
             vec!["@a.txt#L9,L2-L3", "@a.txt#L3-L10"]
+        );
+
+        std::fs::create_dir_all(directory.path().join("@scope/pkg")).unwrap();
+        std::fs::write(
+            directory.path().join("@scope/pkg/notes.md"),
+            "SCOPED1\nSCOPED2\n",
+        )
+        .unwrap();
+        let scoped = acquire_message(
+            &session,
+            &step,
+            "Read @./@scope/pkg/notes.md#L1-L5",
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            scoped.contains("Source \"@./@scope/pkg/notes.md#L1-L2\":\nSCOPED1\nSCOPED2\n"),
+            "{scoped}"
         );
     }
 }
