@@ -4,8 +4,3 @@ export const selectTrigger =
 
 export const selectContent =
   "bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 ring-foreground/10 rounded-lg shadow-md ring-1 duration-100 relative z-50 w-max max-w-[min(360px,calc(100vw-16px))] overflow-x-hidden overflow-y-auto";
-
-// The composer's Fast toggle sits among the setting triggers; pressed shows the
-// warning tint that marks a priority tier.
-export const settingToggle =
-  "border-transparent hover:bg-ui-muted dark:hover:bg-input/50 hover:text-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-3 inline-flex h-8 flex-none items-center gap-1.5 rounded-control border bg-transparent px-2.5 text-small font-medium text-muted-foreground transition-colors outline-none select-none disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 aria-pressed:border-warning-edge aria-pressed:bg-warning-tint aria-pressed:text-warning-ink aria-pressed:hover:bg-warning-tint aria-pressed:hover:text-warning-ink dark:aria-pressed:bg-warning-tint dark:aria-pressed:hover:bg-warning-tint max-sm:min-h-11 max-sm:min-w-11";

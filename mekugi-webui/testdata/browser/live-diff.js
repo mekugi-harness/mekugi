@@ -17,6 +17,7 @@ async (page) => {
   const callId = "exec-call";
   let control;
   const changeReads = [];
+  const settingUpdates = [];
   const fileReads = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/resources/file") fileReads.push(request.url());
@@ -63,6 +64,10 @@ async (page) => {
             supportedReasoningEfforts: [{ reasoningEffort: "medium" }, { reasoningEffort: "high" }],
             serviceTiers: [{ id: "priority" }],
           }] });
+          break;
+        case "thread/settings/update":
+          settingUpdates.push(params);
+          send({});
           break;
         case "permissionProfile/list":
           send({ data: [{ id: "read-only", allowed: true }] });
@@ -131,12 +136,16 @@ async (page) => {
     });
   }
   await settings.click();
-  const effort = page.getByTitle("Reasoning effort", { exact: true });
-  await effort.click();
-  await page.getByRole("option", { name: "high" }).waitFor();
+  const effort = page.getByRole("group", { name: "Reasoning effort" });
+  await effort.getByRole("button", { name: "high", exact: true }).click();
+  const fast = page.getByRole("button", { name: "Fast", exact: true });
+  await fast.click();
   await page.keyboard.press("Escape");
-  await page.getByRole("listbox").waitFor({ state: "hidden" });
-  await page.keyboard.press("Escape");
+  if (settingUpdates.length !== 2 || settingUpdates[0].effort !== "high" ||
+      settingUpdates[1].serviceTier !== "priority" ||
+      settingUpdates.some((update) => update.threadId !== threadId)) {
+    throw new Error("Wrong model control updates: " + JSON.stringify(settingUpdates));
+  }
   await page.waitForFunction(() => document.activeElement?.title === "Model settings");
   const tools = actions.getByRole("button", { name: "Attach", exact: true });
   await tools.click();

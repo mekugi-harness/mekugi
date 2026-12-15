@@ -9,10 +9,8 @@
   import { semantic } from "./semantic.svelte";
   import { streams } from "./stream.svelte";
   import { errorText } from "./transport";
-  import Icon from "./ui/Icon.svelte";
+  import ModelControl from "./ModelControl.svelte";
   import Picker from "./ui/Picker.svelte";
-  import * as Popover from "./ui/popover";
-  import { settingToggle } from "./ui/select/styles";
 
   let {
     disabled = false,
@@ -76,11 +74,6 @@
   const selectedModel = $derived(
     threadModels.find((m) => m.id === currentModel || m.model === currentModel),
   );
-  const efforts = $derived(
-    selectedModel?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
-  );
-  const modelName = $derived(selectedModel?.displayName || currentModel || "Model");
-  const effort = $derived(currentEffort || selectedModel?.defaultReasoningEffort || "Effort");
   const fast = $derived(currentTier === "fast" || currentTier === "priority");
   const fastTier = $derived(
     selectedModel?.serviceTiers?.find((tier) => tier.id === "priority" || tier.id === "fast")?.id,
@@ -122,68 +115,6 @@
   />
 {/snippet}
 
-{#snippet model(inPanel: boolean)}
-  {#if threadModels.length}
-    {#if inPanel}<span>Model</span>{/if}
-    <Picker
-      label="Model"
-      class="max-w-36"
-      confirmed
-      value={currentModel}
-      text={modelName}
-      groups={[
-        {
-          choices: threadModels
-            .filter((m) => !m.hidden)
-            .map((m) => ({ value: m.id || m.model, label: m.displayName || m.model || m.id })),
-        },
-      ]}
-      disabled={disabled || busy}
-      onchange={(value) => void update({ model: value })}
-    />
-  {:else if currentModel}
-    {#if inPanel}<span>Model</span>{/if}
-    <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
-  {/if}
-{/snippet}
-
-{#snippet settings()}
-  {@render model(true)}
-  {#if efforts.length}
-    <span>Effort</span>
-    <Picker
-      label="Reasoning effort"
-      class="flex-none"
-      confirmed
-      value={currentEffort}
-      text={effort}
-      groups={[
-        {
-          choices: efforts.map((value) => ({ value, label: value })),
-        },
-      ]}
-      disabled={disabled || busy}
-      onchange={(value) => void update({ effort: value as ReasoningEffort })}
-    />
-  {/if}
-  {#if profiles.length}
-    <span>Permissions</span>
-    {@render permissions()}
-  {/if}
-  {#if fastTier}
-    <span>Service tier</span>
-    <button
-      type="button"
-      class={settingToggle}
-      aria-pressed={fast}
-      disabled={disabled || busy}
-      onclick={() => void update({ serviceTier: fast ? "default" : fastTier })}
-    >
-      Fast
-    </button>
-  {/if}
-{/snippet}
-
 <!-- Use the space left by the actual tools and send controls, not the viewport.
      The same desktop can be a wide chat or a narrow split with Changes open. -->
 <div bind:clientWidth={available} class="flex min-w-0 flex-1 items-center justify-end gap-0.5">
@@ -194,49 +125,28 @@
       >
     </span>
   {:else if session}
-    {#if profiles.length && !threadModels.length}
-      {@render model(false)}
-      {@render permissions()}
-    {:else if efforts.length || fastTier || profiles.length}
-      <Popover.Root>
-        <Popover.Trigger
-          type="button"
-          aria-label={`Model settings: ${modelName}${efforts.length ? ", " + effort : ""}${fast ? ", Fast" : ""}${currentProfile ? ", " + currentProfile : ""}`}
-          title="Model settings"
-          class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-body font-medium text-ink hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1"
-        >
-          {#if available < 88}
-            <Icon name={fast ? "flash" : "sliders"} />
-          {:else}
-            {#if fast}
-              <span class="shrink-0 text-warning-ink"><Icon name="flash" size={14} /></span>
-            {/if}
-            <span class="min-w-0 max-w-56 truncate">{modelName}</span>
-            {#if efforts.length && available >= 170}
-              <span class="shrink-0 font-normal text-muted capitalize">{effort}</span>
-            {/if}
-            {#if currentProfile}
-              <span
-                class="min-w-0 max-w-28 truncate text-small text-working-ink"
-                title={currentProfile}>{currentProfile}</span
-              >
-            {/if}
-            <span class="shrink-0 text-muted"><Icon name="chevron" /></span>
-          {/if}
-        </Popover.Trigger>
-        <Popover.Content
-          side="top"
-          align="end"
-          sideOffset={8}
-          collisionPadding={12}
-          aria-label="Model settings"
-          class="grid max-h-(--bits-popover-content-available-height) w-[min(304px,calc(100vw-24px))] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 overflow-y-auto px-4 py-3 text-body text-muted [&>button]:justify-self-end touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
-        >
-          {@render settings()}
-        </Popover.Content>
-      </Popover.Root>
+    {#if threadModels.some((item) => !item.hidden)}
+      <ModelControl
+        models={threadModels.filter((item) => !item.hidden)}
+        model={currentModel}
+        effort={currentEffort}
+        {fast}
+        profile={currentProfile}
+        compact={available < 88}
+        showEffort={available >= 170}
+        disabled={disabled || busy}
+        onmodel={(model) => void update({ model })}
+        oneffort={(effort) => void update({ effort: effort as ReasoningEffort })}
+        onfast={fastTier
+          ? () => void update({ serviceTier: fast ? "default" : fastTier })
+          : undefined}
+        extra={profiles.length ? permissions : undefined}
+      />
     {:else}
-      {@render model(false)}
+      {#if currentModel}
+        <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
+      {/if}
+      {#if profiles.length}{@render permissions()}{/if}
     {/if}
   {/if}
 </div>

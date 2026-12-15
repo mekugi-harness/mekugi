@@ -71,8 +71,10 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 
 ## Type, focus, dialogs, and content
 
-- Match sibling text size/weight in a row; keep composer pickers/Fast toggle visually consistent
-  with new-thread pickers; give icon-only controls tooltips and accessible names. Render agent names
+- Match sibling text size/weight in a row; use the same model panel for starting and
+  continuing a thread. Show the model list beside reasoning, stacked on a phone;
+  offer Standard/Fast only where a supported thread tier can be changed.
+  For icon buttons, give icon-only controls tooltips and accessible names. Render agent names
   through `AgentName` (`quiet` in secondary text) and empty states in muted ink.
 - **Focus**: only interactive controls show focus rings. Never make containers focusable to park
   focus (temporary hand-off rows drop `tabindex` on blur; self-focused dialogs show no ring).

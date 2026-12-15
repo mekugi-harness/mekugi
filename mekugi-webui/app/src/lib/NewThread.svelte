@@ -15,6 +15,7 @@
   import DraftField from "./DraftField.svelte";
   import { basename } from "./format";
   import { hub, type Machine } from "./hub.svelte";
+  import ModelControl from "./ModelControl.svelte";
   import type { Model, Start } from "./protocol";
   import Button from "./ui/Button.svelte";
   import ComposerCard from "./ui/ComposerCard.svelte";
@@ -65,11 +66,6 @@
   let opened = false;
   const touch = matchMedia("(pointer: coarse)").matches;
   const modelId = (m: Model) => m.id || m.model;
-  const modelLabel = (m: Model) => m.displayName || m.model || m.id;
-  const chosen = $derived(models?.find((choice) => modelId(choice) === model));
-  const chosenEfforts = $derived(
-    chosen?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ?? [],
-  );
   const connected = $derived(machine.connection === "open");
   const busy = $derived(!!controller);
   const activeItems = $derived(activeAttachments(text, items));
@@ -353,48 +349,20 @@
             ]}
             disabled={busy}
           />
-          <Picker
-            class="sm:ml-auto max-sm:flex-1"
-            label="Model"
-            text={model ? undefined : "Model"}
-            bind:value={model}
-            groups={models.length
-              ? [
-                  {
-                    label: "Models",
-                    choices: models.map((choice) => ({
-                      value: modelId(choice),
-                      label: modelLabel(choice),
-                    })),
-                  },
-                ]
-              : []}
-            disabled={busy}
-            onchange={() => (effort = "")}
-          />
-          {#if chosenEfforts.length}
-            <Picker
-              class="max-sm:flex-1"
-              label="Reasoning effort"
-              bind:value={effort}
-              groups={[
-                {
-                  choices: [
-                    {
-                      value: "",
-                      label: chosen?.defaultReasoningEffort
-                        ? `${chosen.defaultReasoningEffort} (default)`
-                        : "Default effort",
-                    },
-                    ...chosenEfforts
-                      .filter((value) => value !== chosen?.defaultReasoningEffort)
-                      .map((value) => ({ value, label: value })),
-                  ],
-                },
-              ]}
+          <div class="min-w-0 sm:ml-auto max-sm:flex-1">
+            <ModelControl
+              {models}
+              {model}
+              {effort}
+              automatic
               disabled={busy}
+              onmodel={(value) => {
+                model = value;
+                effort = "";
+              }}
+              oneffort={(value) => (effort = value)}
             />
-          {/if}
+          </div>
         {:else if connected && !loadError}
           <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
         {/if}

@@ -222,17 +222,18 @@ async (page) => {
   const noDefault = page.getByText("No default model is available.", { exact: true });
   await start.click();
   await noDefault.waitFor();
-  await page.getByTitle("Model", { exact: true }).click();
-  await page.getByRole("option", { name: "GPT fixture", exact: true }).click();
+  await page.getByTitle("Model settings", { exact: true }).click();
+  await page.getByRole("button", { name: "GPT fixture", exact: true }).click();
+  await page.keyboard.press("Escape");
   await start.click();
   await noDefault.waitFor();
   if (JSON.stringify(startupModels) !== JSON.stringify([null, "gpt-test"])) {
     throw new Error(`Unexpected models selected at startup: ${JSON.stringify(startupModels)}`);
   }
   await sidebar.getByRole("link", { name: thread.name }).click();
-  await page.getByTitle("Model", { exact: true }).click();
-  await page.getByRole("option", { name: "Vendor model", exact: true }).waitFor();
-  if (await page.getByRole("option", { name: "GPT fixture", exact: true }).count()) {
+  await page.getByTitle("Model settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Vendor model", exact: true }).waitFor();
+  if (await page.getByRole("button", { name: "GPT fixture", exact: true }).count()) {
     throw new Error("The composer picker showed the machine's default catalog");
   }
   await page.keyboard.press("Escape");
