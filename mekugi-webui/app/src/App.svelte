@@ -67,8 +67,9 @@
   const hide = () => {
     if (!wide) sidebar = false;
   };
-  function openSwitcher() {
-    switcherTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  function openSwitcher(trigger?: HTMLElement) {
+    switcherTrigger =
+      trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     hide();
     switcher = true;
   }
@@ -91,7 +92,14 @@
         drawer.querySelector<HTMLElement>("button")
       )?.focus();
   });
-  function closeDrawer() {
+  function openSidebar() {
+    sidebar = true;
+    if (wide)
+      void tick().then(() =>
+        drawer?.querySelector<HTMLElement>('button[aria-label="Hide sidebar"]')?.focus(),
+      );
+  }
+  function closeSidebar() {
     sidebar = false;
     void tick().then(() =>
       document.querySelector<HTMLElement>('button[aria-label="Show sidebar"]')?.focus(),
@@ -100,7 +108,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (modal && !switcher && !settings && event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault();
-      closeDrawer();
+      closeSidebar();
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
@@ -112,7 +120,7 @@
       }
       if (event.key === "\\" && !settings && !switcher) {
         event.preventDefault();
-        if (modal) closeDrawer();
+        if (sidebar && (modal || drawer?.contains(document.activeElement))) closeSidebar();
         else sidebar = !sidebar;
       }
     }
@@ -132,7 +140,7 @@
           : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground shadow-float"}
       >
         <Sidebar
-          onhide={() => (modal ? closeDrawer() : (sidebar = false))}
+          onhide={closeSidebar}
           onmachines={manage}
           onswitcher={openSwitcher}
           onnavigate={hide}
@@ -140,7 +148,7 @@
       </div>
       {#if !wide}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (the sidebar's own button also hides it) -->
-        <div class="fixed inset-0 z-29 bg-scrim backdrop-blur-[2px]" onclick={closeDrawer}></div>
+        <div class="fixed inset-0 z-29 bg-scrim backdrop-blur-[2px]" onclick={closeSidebar}></div>
       {/if}
     {/if}
 
@@ -155,7 +163,7 @@
             {machine}
             id={thread}
             {sidebar}
-            onsidebar={() => (sidebar = true)}
+            onsidebar={openSidebar}
             initial={firstInput?.machine === machine.id &&
             firstInput.input.started.thread.id === thread
               ? firstInput.input
@@ -165,7 +173,7 @@
         {/key}
       {:else if machine && !view.newThread}
         {#key machine}
-          <Workbench {machine} {sidebar} onsidebar={() => (sidebar = true)} onmachines={manage} />
+          <Workbench {machine} {sidebar} onsidebar={openSidebar} onmachines={manage} />
         {/key}
       {:else}
         <header class="flex h-bar flex-none items-center gap-1 px-4 pt-safe max-sm:px-1">
@@ -174,7 +182,7 @@
               icon="sidebar"
               label="Show sidebar"
               tooltip
-              onclick={() => (sidebar = true)}
+              onclick={openSidebar}
             />{/if}
           {#if machine}
             <MachineTarget {machine} />

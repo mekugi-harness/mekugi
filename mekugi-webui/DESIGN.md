@@ -30,10 +30,13 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 
 ## Layout, space, and alignment
 
-- Keep the 16rem desktop rail stable: Quick switcher and New thread (when connected)
-  above the session list. Put machines and Settings at the foot. Keep the selected machine
+- Keep the 16rem desktop rail stable: group Search and Hide sidebar beside the
+  Mekugi wordmark, with a separate New thread action below and ahead of the list.
+  Put machines and Settings at the foot. Keep the selected machine
   unmistakable, even in a long fleet. Give ordinary thread titles one line; show
   workspace context for duplicate names rather than repeating it down the rail.
+  Use quiet section labels and compact thread rows, a tonal fill for selection,
+  and trailing status indicators only when they carry information.
   Let the narrow drawer return focus on dismissal.
 - The single session header pairs a quiet machine target with a stronger thread title,
   including while the sidebar is hidden. Keep Agents and Changes directly accessible.

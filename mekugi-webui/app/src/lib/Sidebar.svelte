@@ -3,7 +3,7 @@
   import { hub } from "./hub.svelte";
   import { activity, threadName } from "./listings";
   import MachineList from "./MachineList.svelte";
-  import { kbd } from "./ui/styles";
+  import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
   import { appearance } from "./theme.svelte";
   import { useSettings } from "./Settings.svelte";
@@ -23,7 +23,7 @@
   }: {
     onhide: () => void;
     onmachines: (trigger: HTMLElement) => void;
-    onswitcher: () => void;
+    onswitcher: (trigger: HTMLElement) => void;
     onnavigate: () => void;
   } = $props();
 
@@ -45,8 +45,11 @@
   });
   const openSettings = useSettings();
   const row =
-    "flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left transition-colors hover:bg-active aria-[current=page]:bg-active aria-[current=page]:font-medium aria-pressed:bg-active aria-pressed:font-medium max-sm:min-h-11 pointer-coarse:min-h-11";
-  const heading = "px-2.5 text-small font-medium text-muted";
+    "flex w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left transition-colors max-sm:min-h-11 pointer-coarse:min-h-11";
+  const listRow =
+    "min-h-8 text-body text-muted hover:bg-active/55 hover:text-ink aria-[current=page]:bg-active aria-[current=page]:font-semibold aria-[current=page]:text-ink aria-pressed:bg-active aria-pressed:font-semibold aria-pressed:text-ink";
+  const heading = "px-2.5 text-small text-muted";
+  const section = "text-tiny font-semibold tracking-wide text-muted uppercase";
   const shortcut =
     typeof navigator !== "undefined" && /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
 </script>
@@ -55,46 +58,53 @@
   class="flex h-full min-h-0 flex-col px-2 pb-safe touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   aria-label="Threads"
 >
-  <div class="flex shrink-0 items-center gap-1 pt-safe">
-    <button
-      type="button"
-      class="my-2 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-full bg-active/70 px-3 text-muted transition-colors hover:bg-active hover:text-ink max-sm:min-h-11 pointer-coarse:min-h-11"
-      aria-label="Quick switcher"
-      title="Quick switcher ({shortcut}K)"
-      onclick={onswitcher}
-    >
-      <Icon name="search" /><span class="flex-1 text-left">Search</span>
-      <kbd class={kbd} aria-hidden="true">{shortcut}K</kbd>
-    </button>
-    <Button
-      variant="quiet"
-      icon="sidebar"
-      label="Hide sidebar"
-      title="Hide sidebar ({shortcut}\)"
-      tooltip
-      onclick={onhide}
-    />
+  <div class="shrink-0 border-b border-rule px-1 pt-safe pb-2">
+    <div class="flex min-h-12 items-center justify-between gap-2 px-1">
+      <span
+        class="flex min-w-0 items-center gap-2 pl-1 text-base font-semibold text-ink [&_img]:size-5"
+      >
+        <Mark /><span class="truncate">Mekugi</span>
+      </span>
+      <div class="flex shrink-0 items-center">
+        <Button
+          variant="quiet"
+          icon="search"
+          label="Quick switcher"
+          title="Search ({shortcut}K)"
+          tooltip
+          onclick={(event) => onswitcher(event.currentTarget)}
+        />
+        <Button
+          variant="quiet"
+          icon="sidebar"
+          label="Hide sidebar"
+          title="Hide sidebar ({shortcut}\)"
+          tooltip
+          onclick={onhide}
+        />
+      </div>
+    </div>
+    {#if machine?.connection === "open"}
+      <button
+        type="button"
+        class="{row} mt-1 min-h-9 bg-raised text-body font-medium text-ink hover:bg-active aria-[current=page]:bg-active"
+        aria-current={view.newThread ? "page" : undefined}
+        title="New thread on {machine.label}"
+        onclick={() => {
+          compose(machine.id);
+          onnavigate();
+        }}
+      >
+        <Icon name="compose" size={18} />New thread
+      </button>
+    {/if}
   </div>
-  {#if machine?.connection === "open"}
-    <button
-      type="button"
-      class="{row} shrink-0 font-medium"
-      aria-current={view.newThread ? "page" : undefined}
-      title="New thread on {machine.label}"
-      onclick={() => {
-        compose(machine.id);
-        onnavigate();
-      }}
-    >
-      <Icon name="compose" size={18} />New thread
-    </button>
-  {/if}
-  <div class="relative mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+  <div class="relative mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain">
     {#if machine}
       {#if view.session || view.newThread}
         <button
           type="button"
-          class="{row} justify-between text-small font-medium text-muted hover:text-ink"
+          class="{row} {section} mb-1 min-h-8 hover:bg-active/55 hover:text-ink"
           aria-label="Threads on {machine.label}"
           title="View all threads on {machine.label}"
           onclick={() => {
@@ -102,18 +112,16 @@
             onnavigate();
           }}
         >
-          <span class="flex items-center gap-2"
-            >Threads
-            {#if machine.sessions?.length}
-              <span class="tabular-nums font-normal">{machine.sessions.length}</span>
-            {/if}
-          </span>
           <Icon name="grid" size={14} />
+          <span class="flex-1">Threads</span>
+          {#if machine.sessions?.length}
+            <span class="tabular-nums font-normal">{machine.sessions.length}</span>
+          {/if}
         </button>
         {#if machine.listError && machine.connection === "open"}
           <button
             type="button"
-            class="{row} text-small text-negative"
+            class="{row} min-h-8 text-small text-negative hover:bg-active/55"
             onclick={() => machine.refreshThreads()}>List failed · Retry</button
           >
         {:else if machine.connection !== "open" && machine.sessions?.length}
@@ -125,14 +133,18 @@
             <p class={heading}>No open threads</p>
           {/if}
         {/if}
-        <ul class="grid gap-0.5">
+        <ul class="grid gap-px">
           {#each machine.sessions ?? [] as thread (thread.id)}
             {@const status = statusText(thread.status)}
             {@const name = threadName(thread)}
             {@const duplicate = (titleCounts.get(name) ?? 0) > 1}
             <li class="min-w-0">
               <a
-                class="{row} py-1.5 no-underline text-ink/90 aria-[current=page]:text-ink"
+                class={[
+                  row,
+                  "py-1 no-underline",
+                  machine.connection === "open" ? listRow : "min-h-8 text-body text-muted",
+                ]}
                 href={machine.connection === "open"
                   ? selectionHash({ machine: machine.id, session: thread.id })
                   : undefined}
@@ -163,10 +175,10 @@
           {/each}
         </ul>
       {:else if folders.size}
-        <h2 class="{heading} flex h-9 items-center">Workspaces</h2>
+        <h2 class="{section} flex min-h-8 items-center px-2.5">Workspaces</h2>
         <button
           type="button"
-          class={row}
+          class="{row} {listRow}"
           aria-pressed={!view.workspace}
           onclick={() => {
             view.workspace = undefined;
@@ -180,7 +192,7 @@
         {#each folders as [path, count] (path)}
           <button
             type="button"
-            class={row}
+            class="{row} {listRow}"
             aria-pressed={view.workspace === path}
             title={path}
             onclick={() => {
@@ -211,7 +223,7 @@
     <div class="flex items-center gap-1 text-muted">
       <button
         type="button"
-        class="{row} flex-1 hover:text-ink"
+        class="{row} min-h-9 flex-1 text-body font-medium hover:bg-active hover:text-ink"
         aria-label="Settings"
         aria-haspopup="dialog"
         onclick={(event) => openSettings(undefined, undefined, event.currentTarget)}

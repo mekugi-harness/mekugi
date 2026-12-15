@@ -146,6 +146,22 @@ async (page) => {
   await switcher.press("Escape");
   check(await search.evaluate((e) => e === document.activeElement), "Quick switcher lost focus");
 
+  const railSearch = button("Quick switcher", nav);
+  const railHide = button("Hide sidebar", nav);
+  const railShow = button("Show sidebar");
+  const focused = (locator) => locator.evaluate((element) => element === document.activeElement);
+  await railSearch.press("Enter");
+  await switcher.press("Escape");
+  check(await focused(railSearch), "Sidebar search did not restore its keyboard trigger");
+  await page.keyboard.press("Tab");
+  check(await focused(railHide), "Search and collapse are not adjacent in the tab order");
+  await page.keyboard.press("Enter");
+  await nav.waitFor({ state: "hidden" });
+  check(await focused(railShow), "Desktop collapse did not focus the reopen control");
+  await page.keyboard.press("Enter");
+  await nav.waitFor();
+  check(await focused(railHide), "Desktop expansion did not restore the header control");
+
   failList = true;
   await button("Refresh threads on Studio").click();
   await workbench.getByRole("alert").waitFor();
@@ -256,6 +272,22 @@ async (page) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await button("Show sidebar").click();
   check(await target(2).evaluate((b) => document.activeElement === b), "Drawer missed current machine");
+  const headerFits = await nav.evaluate((element) => {
+    const buttons = ["Quick switcher", "Hide sidebar", "New thread"].map((label) =>
+      [...element.querySelectorAll("button")].find((button) =>
+        (button.getAttribute("aria-label") ?? button.textContent.trim()) === label));
+    return element.scrollWidth <= element.clientWidth && buttons.every((button) => {
+      if (!button) return false;
+      const rect = button.getBoundingClientRect();
+      return rect.width >= 44 && rect.height >= 44;
+    });
+  });
+  check(headerFits, "Phone sidebar header overflowed or shrank a touch target");
+  await railHide.press("Enter");
+  await nav.waitFor({ state: "hidden" });
+  check(await focused(railShow), "Phone collapse did not return focus");
+  await railShow.press("Enter");
+  await nav.waitFor();
   await target(1).press("Enter");
   await title("Runner").waitFor();
   await assertList(threads[1]);

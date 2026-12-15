@@ -1,6 +1,7 @@
 Desktop navigation
 - navigation "Threads":
-  - button "Quick switcher": Search
+  - text: Mekugi
+  - button "Quick switcher"
   - button "Hide sidebar"
   - button "New thread"
   - heading "Workspaces" [level=2]
