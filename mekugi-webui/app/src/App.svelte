@@ -7,7 +7,7 @@
   import MachineTarget from "./lib/MachineTarget.svelte";
   import Workbench from "./lib/Workbench.svelte";
   import Mark from "./lib/Mark.svelte";
-  import MachineSettings from "./lib/MachineSettings.svelte";
+  import Settings, { provideSettings, type SettingsPage } from "./lib/Settings.svelte";
   import NewThread from "./lib/NewThread.svelte";
   import QuickSwitcher from "./lib/QuickSwitcher.svelte";
   import Sidebar from "./lib/Sidebar.svelte";
@@ -28,7 +28,8 @@
     return () => media.removeEventListener("change", change);
   });
 
-  let settings = $state<{ focus?: Machine }>();
+  let settings = $state<{ page?: SettingsPage; focus?: Machine }>();
+  let settingsTrigger: HTMLElement | null;
   let switcher = $state(false);
   let switcherTrigger: HTMLElement | null;
   let firstInput = $state.raw<{ machine: string; input: InitialInput }>();
@@ -36,8 +37,32 @@
   const machine = $derived(hub.selected);
   const thread = $derived(view.session);
   function manage(focus?: Machine) {
+    openSettings("Machines", focus);
+  }
+  function openSettings(page?: SettingsPage, focus?: Machine, trigger?: HTMLElement) {
+    settingsTrigger =
+      trigger ??
+      (switcher
+        ? switcherTrigger
+        : document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null);
     hide();
-    settings = { focus };
+    settings = { page, focus };
+  }
+  provideSettings(openSettings);
+  function restoreFocus(trigger: HTMLElement | null) {
+    if (trigger?.isConnected && trigger !== document.body) trigger.focus();
+    else
+      document
+        .querySelector<HTMLElement>(
+          '[aria-current="location"], button[aria-label="Show sidebar"], button[aria-label="Settings"]',
+        )
+        ?.focus();
+  }
+  function closeSettings() {
+    settings = undefined;
+    void tick().then(() => restoreFocus(settingsTrigger));
   }
   const hide = () => {
     if (!wide) sidebar = false;
@@ -51,14 +76,7 @@
     switcher = false;
     void tick().then(() => {
       if (settings || document.activeElement !== document.body) return;
-      if (switcherTrigger?.isConnected && switcherTrigger !== document.body)
-        switcherTrigger.focus();
-      else
-        document
-          .querySelector<HTMLElement>(
-            '[aria-current="location"], button[aria-label="Show sidebar"]',
-          )
-          ?.focus();
+      restoreFocus(switcherTrigger);
     });
   }
   // Below the breakpoint the sidebar is a modal drawer: it takes focus, the
@@ -223,12 +241,8 @@
 </Tooltip.Provider>
 
 {#if switcher}
-  <QuickSwitcher
-    onclose={closeSwitcher}
-    onmachines={() => (settings = {})}
-    ontogglesidebar={() => (sidebar = !sidebar)}
-  />
+  <QuickSwitcher onclose={closeSwitcher} ontogglesidebar={() => (sidebar = !sidebar)} />
 {/if}
 {#if settings}
-  <MachineSettings focus={settings.focus} onclose={() => (settings = undefined)} />
+  <Settings initial={settings.page} focus={settings.focus} onclose={closeSettings} />
 {/if}

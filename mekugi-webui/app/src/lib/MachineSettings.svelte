@@ -5,7 +5,6 @@
   import MachineForm from "./MachineForm.svelte";
   import Notice from "./ui/Notice.svelte";
   import Button from "./ui/Button.svelte";
-  import Dialog from "./ui/Dialog.svelte";
   import Dot from "./ui/Dot.svelte";
   import Field from "./ui/Field.svelte";
   import { input } from "./ui/styles";
@@ -20,13 +19,27 @@
       focus ? { kind: "replace", id: focus.id } : hub.machines.length ? undefined : { kind: "add" },
     ),
   );
+  let panel: HTMLDivElement;
   let token = $state("");
   let error = $state<string>();
   function edit(next: Editing) {
+    const previous = editing;
     editing = next;
     token = "";
     error = undefined;
-    tick().then(() => document.querySelector<HTMLElement>("[role=dialog] [data-first]")?.focus());
+    void tick().then(() => {
+      const target =
+        next?.kind === "add"
+          ? panel.querySelector("input")
+          : next
+            ? panel.querySelector<HTMLElement>("[data-first]")
+            : previous && previous.kind !== "add"
+              ? panel.querySelector<HTMLElement>(
+                  `[data-action="${previous.kind}"][data-machine="${CSS.escape(previous.id)}"]`,
+                )
+              : undefined;
+      (target ?? panel.querySelector<HTMLElement>("[data-add]"))?.focus();
+    });
   }
   function reconnect(event: SubmitEvent, machine: Machine) {
     event.preventDefault();
@@ -38,18 +51,18 @@
   const well = `${inset} grid gap-2.5 rounded-card bg-raised p-3`;
 </script>
 
-<Dialog title="Machines" {onclose}>
+<div bind:this={panel}>
   {#if hub.storageError}<Notice role="alert" class="mb-3">{hub.storageError}</Notice>{/if}
   {#if hub.machines.length}
-    <ul class="mb-4 grid">
+    <ul class="mb-4 grid rounded-card bg-ground px-4 py-1 dark:bg-raised/50">
       {#each hub.machines as machine (machine.id)}
         {@const state = machine.state}
-        <li class="border-t border-rule py-3 first:border-t-0 first:pt-0">
+        <li class="border-t border-rule py-4 first:border-t-0">
           <div class="flex items-center gap-3 max-sm:flex-wrap">
             <Dot tone={state.tone || "idle"} />
             <div class="grid min-w-0 flex-1">
               <strong class="font-semibold">{machine.label}</strong>
-              <span class="truncate font-mono text-small text-muted">{machine.endpoint}</span>
+              <span class="font-mono text-small wrap-anywhere text-muted">{machine.endpoint}</span>
             </div>
             <span
               class={[
@@ -100,11 +113,15 @@
           {:else}
             <div class="{inset} flex gap-2">
               <Button
+                data-action="replace"
+                data-machine={machine.id}
                 aria-label="Replace token for {machine.label}"
                 onclick={() => edit({ kind: "replace", id: machine.id })}>Replace token</Button
               >
               <Button
                 variant="quiet-danger"
+                data-action="remove"
+                data-machine={machine.id}
                 aria-label="Remove {machine.label}"
                 onclick={() => edit({ kind: "remove", id: machine.id })}>Remove</Button
               >
@@ -123,6 +140,6 @@
       />
     </section>
   {:else}
-    <Button onclick={() => edit({ kind: "add" })}>Add machine</Button>
+    <Button data-add icon="plus" onclick={() => edit({ kind: "add" })}>Add machine</Button>
   {/if}
-</Dialog>
+</div>

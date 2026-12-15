@@ -183,6 +183,27 @@ async (page) => {
   await thread("Review keyboard").click();
   await title("Review keyboard controls").waitFor();
   await page.locator("#composer-text").fill("Studio draft");
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const sessionURL = page.url();
+  await button("Settings", nav).click();
+  await button("Conversation", settings).click();
+  const liveDiff = (area) => area.getByRole("switch", { name: "Live Diff" });
+  await liveDiff(settings).click();
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  check(await button("Settings", nav).evaluate((b) => b === document.activeElement),
+    "Closing Settings lost the footer trigger");
+  await button("Display settings").click();
+  const display = page.getByRole("dialog", { name: "Display settings", exact: true });
+  check(await liveDiff(display).getAttribute("aria-checked") === "false",
+    "Quick display did not reflect browser settings");
+  await liveDiff(display).click();
+  await button("Conversation settings…", display).click();
+  check(await liveDiff(settings).getAttribute("aria-checked") === "true",
+    "Settings did not reflect quick display");
+  await button("Close dialog", settings).click();
+  check(page.url() === sessionURL && await page.locator("#composer-text").inputValue() === "Studio draft",
+    "Settings changed the selected thread or draft");
   await open(1);
   await thread("Build Linux").click();
   await title("Build Linux packages").waitFor();
@@ -214,6 +235,18 @@ async (page) => {
   await target(1).press("Enter");
   await title("Runner").waitFor();
   await assertList(threads[1]);
+  await button("Show sidebar").click();
+  await button("Settings", nav).click();
+  await button("Conversation", settings).click();
+  await liveDiff(settings).waitFor();
+  const sheetFits = await settings.evaluate((el) => el.scrollWidth <= el.clientWidth &&
+    [...el.querySelectorAll("button")].filter((b) => b.offsetWidth).every((b) =>
+      b.offsetWidth >= 44 && b.offsetHeight >= 44));
+  check(sheetFits, "Phone Settings overflowed or shrank a touch target");
+  await button("Back to settings", settings).click();
+  await button("Close dialog", settings).click();
+  check(await button("Show sidebar").evaluate((b) => document.activeElement === b),
+    "Closing phone Settings lost the drawer opener");
   check(await nav.count() === 0, "Drawer stayed open");
   check(await workbench.evaluate((e) => e.scrollWidth <= e.clientWidth), "Phone workbench overflow");
   await capture("Phone", workbench);

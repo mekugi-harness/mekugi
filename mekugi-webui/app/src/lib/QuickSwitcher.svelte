@@ -3,6 +3,7 @@
   import { basename, statusText } from "./format";
   import { hub } from "./hub.svelte";
   import { threadName } from "./listings";
+  import { useSettings } from "./Settings.svelte";
   import { appearance, themes } from "./theme.svelte";
   import Dot from "./ui/Dot.svelte";
   import Icon, { type IconName } from "./ui/Icon.svelte";
@@ -14,14 +15,13 @@
   // Codex Desktop and T3 Code for jumping across machines and threads.
   let {
     onclose,
-    onmachines,
     ontogglesidebar,
   }: {
     onclose: () => void;
-    onmachines: () => void;
     ontogglesidebar: () => void;
   } = $props();
 
+  const openSettings = useSettings();
   let query = $state("");
   let active = $state(0);
   let field = $state<HTMLInputElement>();
@@ -109,14 +109,25 @@
           ]
         : []),
       {
+        id: "action:settings",
+        group: "Actions",
+        title: "Settings",
+        subtitle: "Appearance, conversation and machines",
+        icon: "sliders",
+        run: () => {
+          openSettings();
+          onclose();
+        },
+      },
+      {
         id: "action:machines",
         group: "Actions",
         title: "Manage machines",
         subtitle: `${hub.machines.length} ${hub.machines.length === 1 ? "machine" : "machines"} configured`,
         icon: "server",
         run: () => {
+          openSettings("Machines");
           onclose();
-          onmachines();
         },
       },
       {

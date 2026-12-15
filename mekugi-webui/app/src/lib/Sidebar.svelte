@@ -5,7 +5,9 @@
   import MachineList from "./MachineList.svelte";
   import Mark from "./Mark.svelte";
   import Path from "./Path.svelte";
-  import { appearance, themes, type Theme } from "./theme.svelte";
+  import { appearance } from "./theme.svelte";
+  import { useSettings } from "./Settings.svelte";
+  import SettingsIcon from "@lucide/svelte/icons/settings";
   import { selectionHash } from "./transport";
   import Button from "./ui/Button.svelte";
   import Dot from "./ui/Dot.svelte";
@@ -41,8 +43,7 @@
     }
     return paths;
   });
-  const themeIcons = { system: "monitor", light: "sun", dark: "moon" } as const;
-  const title = (theme: Theme) => theme[0].toUpperCase() + theme.slice(1);
+  const openSettings = useSettings();
   const row =
     "flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left transition-colors hover:bg-active aria-[current=page]:bg-active aria-[current=page]:font-medium aria-pressed:bg-active aria-pressed:font-medium max-sm:min-h-11 pointer-coarse:min-h-11";
   const heading = "px-2.5 text-small font-medium text-muted";
@@ -212,19 +213,15 @@
     {/if}
   </div>
   <div class="mt-2 shrink-0 py-2">
-    <div class="flex items-center gap-1">
-      <button type="button" class="{row} flex-1 font-medium" onclick={() => onmachines()}>
-        <Icon name="sliders" />Manage machines
-      </button>
-      <Button
-        variant="quiet"
-        icon={themeIcons[appearance.choice]}
-        label="Theme: {title(appearance.choice)}"
-        tooltip
-        onclick={() =>
-          appearance.set(themes[(themes.indexOf(appearance.choice) + 1) % themes.length])}
-      />
-    </div>
+    <button
+      type="button"
+      class="{row} font-medium"
+      aria-label="Settings"
+      aria-haspopup="dialog"
+      onclick={() => openSettings()}
+    >
+      <SettingsIcon aria-hidden="true" size={16} strokeWidth={1.7} /> Settings
+    </button>
     {#if appearance.storageError}<p role="status" class="mt-1 px-2.5 text-small text-muted">
         {appearance.storageError}
       </p>{/if}
