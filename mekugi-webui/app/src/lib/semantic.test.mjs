@@ -2351,7 +2351,15 @@ test("edit receipts follow visible transcript pages and publish before the final
       },
     ],
     files: [
-      { path, status: "A", changeIds: [path], scope: "workspace", additions: 2, deletions: 0 },
+      {
+        path,
+        status: "A",
+        changeIds: [path],
+        scope: "workspace",
+        additions: 2,
+        deletions: 0,
+        uiSpec: { version: 1, root: "t", elements: { t: { type: "Text", props: { body: path } } } },
+      },
     ],
   });
   const machine = fakeMachine({
@@ -2373,6 +2381,11 @@ test("edit receipts follow visible transcript pages and publish before the final
           ...result.files[0],
           absolutePath: "/tmp/scratch",
           scope: "ephemeral",
+          uiSpec: {
+            version: 1,
+            root: "t",
+            elements: { t: { type: "Text", props: { body: "scratch" } } },
+          },
         });
       }
       return result;
@@ -2381,16 +2394,12 @@ test("edit receipts follow visible transcript pages and publish before the final
   const stream = new Stream();
   stream.connect(threadId, machine);
   await stream.refresh();
-  const paths = (itemId) => {
+  const effects = (itemId) => {
     const seed = stream.transcriptEntries.find((entry) => entry.itemId === itemId);
-    return (
-      seed &&
-      stream
-        .entry(seed.seq)
-        .values.filter((value) => value.effect)
-        .map((value) => value.path)
-    );
+    return stream.entry(seed.seq).values.filter((value) => value.effect);
   };
+  const paths = (itemId) => effects(itemId).map((value) => value.path);
+  const labels = (itemId) => effects(itemId).map((value) => value.uiSpec.elements.t.props.body);
   const requested = () =>
     machine.requests.map(({ params }) => params?.receiptItemIds).filter(Boolean);
   assert.deepEqual(requested(), [[recent.id], [recent.id]]);
@@ -2416,21 +2425,17 @@ test("edit receipts follow visible transcript pages and publish before the final
     params: { threadId, turnId: turn.id, item: live },
   });
   await new Promise(setImmediate);
-  const liveSeq = stream.transcriptEntries.find((entry) => entry.itemId === live.id).seq;
   assert.deepEqual(
-    stream
-      .entry(liveSeq)
-      .values.filter((value) => value.effect)
-      .map(({ verb, path, label }) => ({
-        verb,
-        path,
-        label,
-      })),
+    effects(live.id).map(({ verb, path, label }) => ({ verb, path, label })),
     [
       { verb: "Create", path: "/outside/live.txt", label: "+2 −0" },
       { verb: "Create", path: "/tmp/scratch", label: "+2 −0" },
     ],
   );
+  assert.deepEqual(labels(recent.id), ["first.txt", "recent.txt"]);
+  assert.deepEqual(labels(older.id), ["older.txt"]);
+  assert.deepEqual(labels(paged.id), ["paged.txt"]);
+  assert.deepEqual(labels(live.id), ["live.txt", "scratch"]);
   assert.deepEqual(requested(), [[recent.id], [recent.id], [older.id], [paged.id], [live.id]]);
   stream.close();
 });

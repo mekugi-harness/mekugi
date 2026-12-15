@@ -140,6 +140,7 @@ function settledEdit(entry: Entry): Value | undefined {
     entry.running ||
     entry.outcome === "error" ||
     entry.retainedFileChange ||
+    value?.uiSpec ||
     value?.kind !== "op" ||
     !value.path ||
     value.effect ||

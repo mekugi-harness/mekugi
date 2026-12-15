@@ -395,6 +395,7 @@ export function itemToEntry(
               verb,
               path,
               label,
+              ...(c.uiSpec && { uiSpec: c.uiSpec }),
               code: c.diff || undefined,
               lang: c.diff ? "diff" : undefined,
               foldSource: c.diff ? true : undefined,
@@ -1097,6 +1098,7 @@ function capturedEditValue(file: ThreadChangeFileDiff, workspace: string, comman
             ? "Move"
             : "Edit",
     path: file.movedFrom ? `${workspacePath(file.movedFrom, workspace)} => ${path}` : path,
+    ...(file.uiSpec && { uiSpec: file.uiSpec }),
     effect: command || undefined,
     label:
       file.additions >= 0 && file.deletions >= 0

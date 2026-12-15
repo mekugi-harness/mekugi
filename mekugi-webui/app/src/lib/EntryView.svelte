@@ -187,6 +187,17 @@
   );
 </script>
 
+{#snippet inlineUi(value: Value)}
+  {#if value.uiSpec}
+    {#await import("./InlineUi.svelte") then ui}
+      <ui.default spec={value.uiSpec} />
+    {:catch}
+      <p class="col-span-full text-small text-muted">
+        {value.uiSpec.fallbackText || "Preview unavailable"}
+      </p>
+    {/await}
+  {/if}
+{/snippet}
 {#snippet thoughtRow(value: Value)}
   {@const content = reasoningBody(value.body, value.label)}
   {#if content}
@@ -540,7 +551,7 @@
                       {workspace}
                       {onchanges}
                       {hasSavedChange}
-                    />{/each}
+                    />{@render inlineUi(file)}{/each}
                 </div>
               </details>
             {:else if value.kind === "attachments"}
@@ -565,6 +576,7 @@
                 {hasSavedChange}
                 outputLang={outputLanguage(entry.values, index)}
               />
+              {@render inlineUi(value)}
             {/if}
           {/each}
         </Trace.Root>

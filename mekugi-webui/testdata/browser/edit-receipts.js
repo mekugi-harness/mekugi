@@ -12,6 +12,18 @@ async (page) => {
       changeIds: ["c" + sequence], isBinary: false },
   });
   const receipts = [receipt("kept", "t1", "src/kept.go", 1), receipt("live", "t2", "src/live.go", 2)];
+  const card = (title) => ({
+    version: 1, root: "task", elements: {
+      task: { type: "Card", props: { title, badge: "1 of 2" }, children: ["list", "more"] },
+      list: { type: "Checklist", props: {}, children: ["done", "active"] },
+      done: { type: "CheckItem", props: { label: "Compile", status: "done" } },
+      active: { type: "CheckItem", props: { label: "Test", status: "active" } },
+      more: { type: "Collapsible", props: { label: "Build note" }, children: ["note"] },
+      note: { type: "Text", props: { body: "Branch: " + "long-name-".repeat(12), mono: true } },
+    },
+  });
+  receipts[0].file.uiSpec = card("Restored tasks");
+  receipts[1].file.uiSpec = card("Current tasks");
   const hydrated = { id: "t1", status: "completed", items: [
     { type: "userMessage", id: "u1", content: [{ type: "text", text: "Edit files", text_elements: [] }] },
     edit("kept"), edit("lost"),
@@ -34,9 +46,12 @@ async (page) => {
         case "thread/resume":
           return send({ thread, model: "fixture", initialTurnsPage: { data: [hydrated] } });
         case "thread/changes/read": {
-          const found = receipts.filter(({ change }) => params.receiptItemIds?.includes(change.itemId));
+          const found = receipts.filter(({ change }) =>
+            params.receiptItemIds?.includes(change.itemId) || params.itemId === change.itemId);
           return send({ threadId: thread.id, workspace: "/repo", changes: found.map((r) => r.change),
-            files: found.map((r) => r.file), filePaths: [], fileCount: found.length,
+            files: found.map((r) => params.itemId
+              ? { ...r.file, unifiedDiff: "@@ -1 +1 @@\n-old\n+captured-source\n" }
+              : r.file), filePaths: [], fileCount: found.length,
             nextCursor: null, incomplete: false, callers: [], totalAdditions: 0, totalDeletions: 0 });
         }
         default:
@@ -64,6 +79,30 @@ async (page) => {
   const shown = await rows();
   check(shown.length === 2 && /Edit src\/kept\.go \+2 −1/.test(shown[0]) &&
     /Edit src\/live\.go \+2 −1/.test(shown[1]), "Unexpected edit rows: " + JSON.stringify(shown));
+  const restored = tools.filter({ hasText: "Restored tasks" });
+  await restored.getByText("Compile", { exact: true }).waitFor();
+  await tools.filter({ hasText: "Current tasks" }).getByText("Test", { exact: true }).waitFor();
+  await restored.getByRole("button", { name: "Build note" }).click();
+  await restored.getByText(/Branch: long-name/).waitFor();
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const colorScheme of ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, colorScheme);
+      check(await restored.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+        "Card overflow at " + width + "px in " + colorScheme);
+    }
+  }
+  await page.locator("[data-entry]").filter({ has: restored })
+    .getByRole("button", { name: "Details", exact: true }).click();
+  await page.locator("#activity-details").getByText(/captured-source/).first().waitFor();
+  await page.getByRole("button", { name: "Close details" }).click();
+  notify("item/completed", { threadId: thread.id, turnId: "t2",
+    item: { ...edit("inline"), changes: [{ path: "plan.md", kind: { type: "update" },
+      diff: "@@ -1 +1 @@\n-old\n+inline-source\n", uiSpec: card("Inline tasks") }] } });
+  const inline = tools.filter({ hasText: "Inline tasks" });
+  await inline.getByRole("button", { name: /^Source:/ }).click();
+  await inline.getByText(/inline-source/).first().waitFor();
   check(failures.length === 0, failures.join("\n"));
   return "ok";
 }

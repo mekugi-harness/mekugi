@@ -1904,3 +1904,106 @@ test("attachment Details resolve only the selected item's retained content", asy
     streams.current = old;
   }
 });
+
+test("file change UI preserves separate edits to the same path and raw source", () => {
+  const entries = ["First", "Second"].map((body, i) =>
+    itemToEntry(
+      {
+        id: "edit-" + i,
+        type: "fileChange",
+        status: "completed",
+        changes: [
+          {
+            path: "tasks.json",
+            kind: { type: "update" },
+            diff: "@@ -1 +1 @@\n-old\n+" + body,
+            uiSpec: { version: 1, root: "t", elements: { t: { type: "Text", props: { body } } } },
+          },
+        ],
+      },
+      i + 1,
+      1,
+      "turn",
+    ),
+  );
+  assert.deepEqual(
+    entries.map((e) => e.values[0].uiSpec.elements.t.props.body),
+    ["First", "Second"],
+  );
+  const html = render(Transcript, { props: { entries } }).body;
+  assert.equal((html.match(/aria-label="Source:/g) ?? []).length, 2);
+});
+
+test("inline UI renders the read-only catalog and degrades unsafe edges", async () => {
+  const { default: InlineUi } = await load("$lib/InlineUi.svelte");
+  const draw = (elements, extra = {}) =>
+    render(InlineUi, { props: { spec: { version: 1, root: "root", elements, ...extra } } }).body;
+  const html = draw({
+    root: {
+      type: "Card",
+      props: { title: "Tasks", subtitle: "Progress", badge: "3/4", status: "active" },
+      children: ["stack", "table", "facts", "note"],
+    },
+    stack: { type: "Stack", props: { direction: "horizontal" }, children: ["list", "tag"] },
+    list: { type: "Checklist", props: {}, children: ["check", "check"] },
+    check: {
+      type: "CheckItem",
+      props: { id: "a", index: 1, label: "Compile", detail: "Linux", status: "done" },
+    },
+    tag: { type: "Badge", props: { label: "Ready", tone: "success" } },
+    table: { type: "Table", props: { columns: ["Platform"], rows: [["arm64"]] } },
+    facts: { type: "KeyValue", props: { rows: [{ key: "Owner", value: "Ada" }] } },
+    note: {
+      type: "Collapsible",
+      props: { label: "Details", defaultOpen: true },
+      children: ["info", "message"],
+    },
+    info: { type: "Callout", props: { tone: "warn", title: "Notice", body: "Pending review" } },
+    message: { type: "Text", props: { body: "<img src=x>", mono: true, muted: true } },
+  });
+  expect(text(html).replace(/\s+/g, " ").trim()).toMatchSnapshot();
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /&lt;img/);
+  assert.match(html, /<table\b/);
+  const unknown = { type: "Chart", props: { title: "Trends" } };
+  const root = {
+    type: "Stack",
+    props: {},
+    children: ["root", "missing", "proto", "action", "chart", "invalid", "badRow", "ok"],
+  };
+  const blocked = draw(
+    {
+      root,
+      proto: { type: "constructor", props: {} },
+      chart: unknown,
+      invalid: { type: "CheckItem", props: { label: "bad status", status: "new" } },
+      badRow: { type: "Table", props: { columns: ["A"], rows: [null] } },
+      action: { type: "Text", props: { body: { $state: "/secret" } } },
+      ok: { type: "Text", props: { body: "Still visible" }, visible: false },
+    },
+    { fallbackText: "Not available", state: { secret: "Hidden" } },
+  );
+  assert.equal(text(blocked).match(/Not available/g)?.length, 7);
+  assert.doesNotMatch(blocked, /Hidden/);
+  assert.match(blocked, /Still visible/);
+  assert.match(draw({ root: unknown }), /Trends/);
+  const chain = Object.fromEntries(
+    Array.from({ length: 33 }, (_, i) => [
+      String(i),
+      { type: "Stack", props: {}, children: [String(i + 1)] },
+    ]),
+  );
+  chain["32"] = { type: "Text", props: { body: "Out of bounds" } };
+  assert.match(draw(chain, { root: "0", fallbackText: "Too deep" }), /Too deep/);
+  assert.match(draw({ root }, { version: 2, fallbackText: "New version" }), /New version/);
+  assert.match(
+    draw(
+      {
+        root: { ...root, children: Array(256).fill("leaf") },
+        leaf: { type: "Text", props: { body: "Leaf" } },
+      },
+      { fallbackText: "Too large" },
+    ),
+    /Too large/,
+  );
+});

@@ -17,6 +17,7 @@ import type { ThreadStartResponse as StableThreadStartResponse } from "@codex-pr
 import type { Turn } from "@codex-protocol/v2/Turn";
 import type { TurnSteerParams as StableTurnSteerParams } from "@codex-protocol/v2/TurnSteerParams";
 import type { TurnsPage } from "@codex-protocol/v2/TurnsPage";
+import type { UiSpec } from "@codex-protocol/v2/UiSpec";
 import type { UserInput } from "@codex-protocol/v2/UserInput";
 
 export type { ClientNotification } from "@codex-protocol/ClientNotification";
@@ -348,6 +349,7 @@ export function itemApproval(item: ThreadItem): ItemApproval | undefined {
 }
 
 export type Value = {
+  uiSpec?: UiSpec;
   params?: Array<Value>;
   failed?: boolean;
   kind?: string;
