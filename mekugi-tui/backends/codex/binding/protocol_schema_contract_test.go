@@ -11,6 +11,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/appserver"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/contracts/presentation"
 )
 
 type schemaDoc struct {
@@ -229,6 +230,9 @@ func TestBindingWireStructsMatchRustJSONSchema(t *testing.T) {
 		schemas   []string
 		recursive bool
 	}{
+		{name: "UISpec", typ: reflect.TypeFor[presentation.UISpec](), schemas: []string{"UiSpec"}},
+		{name: "UIElement", typ: reflect.TypeFor[presentation.UIElement](), schemas: []string{"UiElement"}, recursive: true},
+		{name: "UIRow", typ: reflect.TypeFor[presentation.UIRow](), schemas: []string{"UiKeyValueRow"}},
 		{name: "TokenUsage", typ: reflect.TypeFor[TokenUsage](), schemas: []string{"TokenUsageBreakdown"}},
 		{name: "Turn", typ: reflect.TypeFor[Turn](), schemas: []string{"Turn"}},
 		{name: "TurnError", typ: reflect.TypeFor[TurnError](), schemas: []string{"TurnError"}},
