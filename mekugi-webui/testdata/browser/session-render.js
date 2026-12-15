@@ -247,6 +247,8 @@ async (page) => {
         const [paragraph, reference] = prose.querySelectorAll("p");
         const block = prose.querySelector("pre");
         const bounds = prose.getBoundingClientRect();
+        const composer = document.getElementById("composer-text")
+          .closest('[data-slot="prompt-input"]').getBoundingClientRect();
         const range = document.createRange();
         range.selectNodeContents(paragraph);
         const proseLines = new Set(Array.from(range.getClientRects(), (r) => r.top)).size;
@@ -258,6 +260,8 @@ async (page) => {
           width: innerWidth,
           height: innerHeight,
           proseWidth: Math.round(bounds.width),
+          aligned: Math.abs(bounds.left - composer.left) <= 1 &&
+            Math.abs(bounds.right - composer.right) <= 1,
           contained: bounds.left >= 0 && bounds.right <= innerWidth &&
             document.documentElement.scrollWidth === innerWidth &&
             reference.scrollWidth <= reference.clientWidth &&
@@ -320,6 +324,7 @@ async (page) => {
       const label = `${device}, ${palette}, ${transcript.width}×${transcript.height}`;
       for (const [check, passed] of Object.entries({
         "transcript contained": transcript.contained,
+        "composer and transcript share a column": transcript.aligned,
         "context reset label fits": resetFits,
         "code block scrolls locally": transcript.codeScrolls,
         "long paths stay inside the popover": pathsFit,
