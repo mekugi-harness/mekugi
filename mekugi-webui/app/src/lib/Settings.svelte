@@ -3,9 +3,9 @@
   import type { Machine } from "./hub.svelte";
 
   const sections = [
-    { name: "Appearance", icon: "sun" },
-    { name: "Conversation", icon: "sliders" },
-    { name: "Machines", icon: "server" },
+    { name: "Appearance", icon: "sun", group: "Preferences" },
+    { name: "Conversation", icon: "sliders", group: null },
+    { name: "Machines", icon: "server", group: "Connections" },
   ] as const;
   export type SettingsPage = (typeof sections)[number]["name"];
   export const [useSettings, provideSettings] =
@@ -96,14 +96,14 @@
     <nav
       aria-label="Settings categories"
       class={[
-        "w-full min-w-0 shrink-0 overflow-y-auto bg-ground p-3 md:w-52 md:border-r md:border-rule",
+        "w-full min-w-0 shrink-0 overflow-y-auto overscroll-contain bg-ground pb-4 md:w-52 md:border-r md:border-rule",
         page && "max-md:hidden",
       ]}
     >
       <div
-        class="mb-3 flex h-8 items-center justify-between px-2.5 max-md:h-11 text-base font-semibold"
+        class="sticky top-0 z-10 flex min-h-14 items-center justify-between border-b border-rule bg-ground px-5 max-md:pr-3"
       >
-        Settings
+        <span aria-hidden="true" class="text-base font-semibold tracking-tight">Settings</span>
         {#if !desktop.current}<Button
             icon="close"
             variant="quiet"
@@ -111,22 +111,37 @@
             onclick={onclose}
           />{/if}
       </div>
-      {#each sections as section (section.name)}
-        {@const active = page === section.name}
-        <button
-          type="button"
-          data-page={section.name}
-          aria-current={active ? "page" : undefined}
-          class={[
-            "flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-muted hover:bg-active/60 hover:text-ink aria-[current=page]:bg-active aria-[current=page]:font-medium aria-[current=page]:text-ink max-md:min-h-12 pointer-coarse:min-h-11",
-            section.name === "Machines" ? "mt-3" : "mt-1",
-          ]}
-          onclick={() => navigate(section.name)}
-        >
-          <Icon name={section.icon} />{section.name}
-          <span class="ml-auto -rotate-90 md:hidden"><Icon name="chevron" /></span>
-        </button>
-      {/each}
+      <div class="grid gap-0.5 px-3 pt-4">
+        {#each sections as section, index (section.name)}
+          {#if section.group}
+            <div
+              aria-hidden="true"
+              class="mb-1 px-2.5 text-tiny font-medium tracking-wider text-muted uppercase"
+              class:mt-5={index > 0}
+            >
+              {section.group}
+            </div>
+          {/if}
+          {@const active = page === section.name}
+          <button
+            type="button"
+            data-page={section.name}
+            aria-current={active ? "page" : undefined}
+            class="group flex min-h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-ink transition-colors hover:bg-raised aria-[current=page]:bg-active aria-[current=page]:font-semibold max-md:min-h-11 pointer-coarse:min-h-11"
+            onclick={() => navigate(section.name)}
+          >
+            <span
+              class="grid size-5 shrink-0 place-items-center text-muted group-aria-[current=page]:text-ink"
+            >
+              <Icon name={section.icon} size={16} />
+            </span>
+            <span class="min-w-0 break-words">{section.name}</span>
+            <span class="ml-auto -rotate-90 text-muted md:hidden"
+              ><Icon name="chevron" size={14} /></span
+            >
+          </button>
+        {/each}
+      </div>
     </nav>
     {#if page}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -140,7 +155,7 @@
               label="Back to settings"
               onclick={() => navigate()}
             />{/if}
-          <h2 class="flex-1 text-base font-semibold" aria-live="polite">{page}</h2>
+          <h2 class="flex-1 text-base font-semibold tracking-tight" aria-live="polite">{page}</h2>
           <Button icon="close" variant="quiet" label="Close dialog" onclick={onclose} />
         </header>
         {#key page}

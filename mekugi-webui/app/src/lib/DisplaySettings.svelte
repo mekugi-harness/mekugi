@@ -30,12 +30,12 @@
     { id: "violet", swatch: "bg-swatch-violet", dot: "bg-accent" },
     { id: "mono", swatch: "bg-swatch-mono", dot: "bg-on-primary/70" },
   ] as const;
-  const heading = "mb-2 px-1 font-semibold";
-  const group = "divide-y divide-border/70 rounded-card bg-ground px-4 dark:bg-raised/60";
-  const row = "flex min-h-14 items-center justify-between gap-3 py-2.5";
+  const heading = "mb-2 text-small font-semibold tracking-tight";
+  const group = "divide-y divide-border/70 rounded-card bg-ground px-4 dark:bg-raised/50";
+  const row = "flex min-h-13 items-center justify-between gap-3 py-2";
   const picker = "w-40 shrink-0 max-sm:w-32 rounded-control bg-surface ring-1 ring-border";
   const tile =
-    "relative flex min-w-0 flex-col items-center justify-center gap-3 rounded-card bg-ground py-5 font-medium transition-colors hover:bg-active aria-pressed:ring-2 aria-pressed:ring-accent dark:bg-raised/60 dark:hover:bg-active";
+    "relative flex min-h-16 min-w-0 flex-col items-center justify-center gap-1.5 rounded-card bg-ground px-1 py-3 font-medium transition-colors hover:bg-raised aria-pressed:bg-active aria-pressed:ring-1 aria-pressed:ring-accent dark:bg-raised/35 dark:hover:bg-raised dark:aria-pressed:bg-active";
   const label = (name: string) => name[0].toUpperCase() + name.slice(1);
   const choices = (values: readonly string[], labels: Record<string, string> = {}) => [
     { choices: values.map((value) => ({ value, label: labels[value] ?? label(value) })) },
@@ -95,7 +95,7 @@
           {#if appearance.choice === theme}<span class="absolute right-2 top-2 text-accent-ink"
               ><Icon name="check" size={14} /></span
             >{/if}
-          <Icon name={themeIcons[theme]} size={24} />{label(theme)}
+          <Icon name={themeIcons[theme]} size={20} />{label(theme)}
         </button>
       {/each}
     </div>
@@ -148,7 +148,7 @@
     <h3 class={heading}>Transcript</h3>
     <div class={group}>
       <div class={row}>
-        Hooks
+        <span class="font-medium">Hooks</span>
         <div class={picker}>
           <Picker
             label="Hooks visibility"
@@ -160,7 +160,7 @@
         </div>
       </div>
       <div class={row}>
-        Thoughts
+        <span class="font-medium">Thoughts</span>
         <div class={picker}>
           <Picker
             label="Thoughts"
@@ -172,7 +172,7 @@
         </div>
       </div>
       <div class={row}>
-        Timestamps
+        <span class="font-medium">Timestamps</span>
         <div class={picker}>
           <Picker
             label="Inline timestamps"
@@ -189,7 +189,7 @@
     <h3 class={heading}>Agents and changes</h3>
     <div class={group}>
       <div class={row}>
-        Agent details
+        <span class="font-medium">Agent details</span>
         <div class={picker}>
           <Picker
             label="Agent telemetry"
@@ -202,7 +202,7 @@
       </div>
       <div class={row}>
         <div>
-          Live Diff
+          <span class="font-medium">Live Diff</span>
           <p class="mt-1 text-muted">Saved Diff stays available.</p>
         </div>
         {@render liveDiff()}
