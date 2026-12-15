@@ -25,8 +25,8 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   values in components. Keep `ui-muted`/`ui-accent` distinct from muted text and violet accent ink,
   and give destructive hover fills readable ink.
 - **Tailwind gotcha**: use literal class names only (never assemble classes with string operations).
-- Page chrome uses icon buttons, chips, or segments (theme toggle cycles System/Light/Dark in
-  Machines); native inputs belong in dialogs/forms wrapped in `Field`. Keep one glyph per meaning.
+- Page chrome uses icon buttons, chips, or segments. Native inputs belong in dialogs/forms
+  wrapped in `Field`. Keep one glyph per meaning.
 
 ## Layout, space, and alignment
 

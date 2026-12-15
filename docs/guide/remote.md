@@ -71,8 +71,9 @@ mekugi web --listen 127.0.0.1:7777
 ```
 
 Open that address and connect the execution machine with a name, its connector
-URL and its access token. Add more under **Manage machines** at the foot
-of the sidebar. There is no default connection.
+URL and its access token. To add another machine, use **Manage machines** beside
+the Machines heading or open **Settings** → **Machines**. There is no default
+connection.
 Configure the connector's allowed origin to match the page's exact origin, for
 example `mekugi connector --origin http://127.0.0.1:7777` for local use. For remote
 use, serve the page over HTTPS and the connector through a WSS reverse proxy.
