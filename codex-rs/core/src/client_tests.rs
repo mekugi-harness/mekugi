@@ -3001,3 +3001,31 @@ async fn inference_tools_changes_follow_full_specs_across_turns() {
         );
     }
 }
+
+#[test]
+fn child_reply_summary_message_matcher_identifies_only_saved_summary_rule() {
+    use crate::context::ContextualUserFragment;
+    use crate::context::DeveloperInstructions;
+
+    let saved: ResponseItem = ContextualUserFragment::into(DeveloperInstructions::new(
+        crate::mekugi_guidance::CHILD_REPLY_SUMMARY,
+    ));
+    assert!(super::is_child_reply_summary_message(&saved));
+
+    let other_dev: ResponseItem =
+        ContextualUserFragment::into(DeveloperInstructions::new("Other developer guidance."));
+    assert!(!super::is_child_reply_summary_message(&other_dev));
+
+    let user_msg = ResponseItem::Message {
+        id: None,
+        role: "user".to_string(),
+        content: vec![codex_protocol::models::ContentItem::InputText {
+            text: crate::mekugi_guidance::CHILD_REPLY_SUMMARY.to_string(),
+        }],
+        phase: None,
+        encrypted_content: None,
+        status: None,
+        internal_chat_message_metadata_passthrough: None,
+    };
+    assert!(!super::is_child_reply_summary_message(&user_msg));
+}

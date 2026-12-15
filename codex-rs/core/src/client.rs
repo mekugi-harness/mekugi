@@ -1349,30 +1349,24 @@ impl ModelClient {
             ));
             prefix.push(instructions);
         }
-        if matches!(
+        let include_child_reply_summary = matches!(
             self.state.session_source,
             SessionSource::SubAgent(SubAgentSource::ThreadSpawn { .. })
         ) && matches!(
             responses_metadata.request_kind,
             Some(CodexResponsesRequestKind::Turn | CodexResponsesRequestKind::Prewarm)
-        ) && self.child_reply_summary
-        {
-            let guidance = crate::mekugi_guidance::CHILD_REPLY_SUMMARY;
-            let already_in_input = input.iter().any(|item| {
-                matches!(
-                    item,
-                    ResponseItem::Message { role, content, .. }
-                        if role == "developer"
-                            && content.iter().any(|part| matches!(part, codex_protocol::models::ContentItem::InputText { text } if text == guidance))
-                )
-            });
-            if !already_in_input {
+        ) && self.child_reply_summary;
+        if include_child_reply_summary {
+            if !input.iter().any(is_child_reply_summary_message) {
+                let guidance = crate::mekugi_guidance::CHILD_REPLY_SUMMARY;
                 let mut instructions = ContextualUserFragment::into(
                     crate::context::DeveloperInstructions::new(guidance),
                 );
                 instructions.set_id(Some(request_ids.id_by_content("msg", guidance.as_bytes())));
                 prefix.push(instructions);
             }
+        } else {
+            input.retain(|item| !is_child_reply_summary_message(item));
         }
         input.splice(0..0, prefix);
         if !model_info.use_responses_lite {
@@ -3305,3 +3299,16 @@ impl WebsocketTelemetry for LaunchRequestCounter {
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;
+
+fn is_child_reply_summary_message(item: &ResponseItem) -> bool {
+    matches!(
+        item,
+        ResponseItem::Message { role, content, .. }
+            if role == "developer"
+                && matches!(
+                    content.as_slice(),
+                    [codex_protocol::models::ContentItem::InputText { text }]
+                        if text == crate::mekugi_guidance::CHILD_REPLY_SUMMARY
+                )
+    )
+}

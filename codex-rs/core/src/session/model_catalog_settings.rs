@@ -67,7 +67,10 @@ pub(super) fn normalize(settings: &mut Arc<StepSettings>, catalog: &[ModelInfo])
         let settings = Arc::make_mut(settings);
         settings.service_tier = Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE.into());
         if drop_choice {
-            Arc::make_mut(&mut settings.service_tier_choices).remove(&settings.model);
+            Arc::make_mut(&mut settings.service_tier_choices).insert(
+                settings.model.clone(),
+                SERVICE_TIER_DEFAULT_REQUEST_VALUE.into(),
+            );
         }
     }
 }

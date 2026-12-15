@@ -58,3 +58,67 @@ async fn correction_changes_only_supported_bounded_choices(scenario: &str) {
     normalize(&mut settings, &[model]);
     assert_eq!(settings, expected);
 }
+
+#[tokio::test]
+async fn normalized_default_tier_survives_model_switch_over_configured_flex() {
+    use crate::session::step_settings::StepSettingsConstraints;
+    use crate::session::step_settings::StepSettingsUpdate;
+    use codex_config::ConfigRequirements;
+    use codex_protocol::config_types::SERVICE_TIER_DEFAULT_REQUEST_VALUE;
+
+    let mut settings = make_session_configuration_for_tests().await.step_settings;
+    let primary_model = settings.model.clone();
+    {
+        let s = Arc::make_mut(&mut settings);
+        Arc::make_mut(&mut s.model_tiers).insert(primary_model.clone(), "flex".into());
+        Arc::make_mut(&mut s.service_tier_choices).insert(primary_model.clone(), "priority".into());
+        s.service_tier = Some("priority".into());
+    }
+
+    let mut model = bundled_models_response().unwrap().models.remove(0);
+    model.slug = primary_model.clone();
+    model.service_tiers.clear();
+
+    normalize(&mut settings, &[model]);
+    assert_eq!(
+        settings.service_tier.as_deref(),
+        Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE)
+    );
+    assert_eq!(
+        settings
+            .service_tier_choices
+            .get(&primary_model)
+            .map(String::as_str),
+        Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE)
+    );
+
+    let requirements = ConfigRequirements::default();
+    let constraints = StepSettingsConstraints {
+        requirements: &requirements,
+        guardian_approval_enabled: false,
+        trusted_guardian_reviewer: false,
+        has_full_disk_write_access: false,
+    };
+    let switched_away = settings
+        .apply(
+            &StepSettingsUpdate {
+                model: Some("other-model".into()),
+                ..Default::default()
+            },
+            &constraints,
+        )
+        .unwrap();
+    let switched_back = switched_away
+        .apply(
+            &StepSettingsUpdate {
+                model: Some(primary_model),
+                ..Default::default()
+            },
+            &constraints,
+        )
+        .unwrap();
+    assert_eq!(
+        switched_back.service_tier.as_deref(),
+        Some(SERVICE_TIER_DEFAULT_REQUEST_VALUE)
+    );
+}
