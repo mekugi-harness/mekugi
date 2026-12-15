@@ -76,7 +76,7 @@ fn process_label(pid: &str) -> String {
 
 fn assert_definition(response: &ResponseMock, namespace_description: &str, tool_description: &str) {
     let body = response.single_request().body_json();
-    let namespace = body
+    if let Some(namespace) = body
         .get("tools")
         .and_then(Value::as_array)
         .and_then(|tools| {
@@ -84,17 +84,38 @@ fn assert_definition(response: &ResponseMock, namespace_description: &str, tool_
                 .iter()
                 .find(|tool| tool.get("name").and_then(Value::as_str) == Some(NAMESPACE))
         })
-        .expect("request should contain the MCP namespace");
-    assert_eq!(
-        namespace.get("description").and_then(Value::as_str),
-        Some(namespace_description)
-    );
-    assert_eq!(
-        responses::namespace_child_tool(&body, NAMESPACE, "echo")
+    {
+        assert_eq!(
+            namespace.get("description").and_then(Value::as_str),
+            Some(namespace_description)
+        );
+        assert_eq!(
+            responses::namespace_child_tool(&body, NAMESPACE, "echo")
+                .and_then(|tool| tool.get("description"))
+                .and_then(Value::as_str),
+            Some(tool_description)
+        );
+    } else {
+        let exec_description = body
+            .get("tools")
+            .and_then(Value::as_array)
+            .and_then(|tools| {
+                tools
+                    .iter()
+                    .find(|tool| tool.get("name").and_then(Value::as_str) == Some("exec"))
+            })
             .and_then(|tool| tool.get("description"))
-            .and_then(Value::as_str),
-        Some(tool_description)
-    );
+            .and_then(Value::as_str)
+            .expect("request should contain exec tool");
+        assert!(
+            exec_description.contains(namespace_description),
+            "exec description should contain namespace description {namespace_description:?}"
+        );
+        assert!(
+            exec_description.contains(tool_description),
+            "exec description should contain tool description {tool_description:?}"
+        );
+    }
 }
 
 async fn wait_for_new_pid(

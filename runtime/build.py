@@ -589,9 +589,14 @@ def main():
     selection = ["--locked", "--profile", profile, *packages]
     profile_dir = "debug" if profile == "dev" else profile
     batch_needs_exec_server = any(
-        kind == "test" and subprocess_test_package in packages for (kind, _), packages in batches.items()
+        kind == "test" and (subprocess_test_package in packages or "codex-core" in packages)
+        for (kind, _), packages in batches.items()
     )
     needs_exec_server = args.action == "test" and (not batches or batch_needs_exec_server)
+    batch_needs_test_stdio_server = any(
+        kind == "test" and "codex-core" in packages for (kind, _), packages in batches.items()
+    )
+    needs_test_stdio_server = args.action == "test" and (not batches or batch_needs_test_stdio_server)
     stamp_path = output / STAGED_IDENTITY_FILE
     expected_identity = None
     try:
@@ -606,6 +611,7 @@ def main():
         and stamp_path.read_text().strip() == expected_identity
         and all((output / name).is_file() and (output / name).stat().st_size > 0 for name in staged_names)
         and (not needs_exec_server or (target_dir / profile_dir / "exec-server").is_file())
+        and (not needs_test_stdio_server or (target_dir / profile_dir / "test_stdio_server").is_file())
     )
     if not already_staged:
         cargo = ["cargo", "build", *selection]
@@ -615,6 +621,8 @@ def main():
             # The subprocess suite starts a separate WebSocket exec-server fixture.
             # It belongs to codex-app-server but is not part of the shipped runtime.
             cargo.extend(["--bin", "exec-server"])
+        if needs_test_stdio_server:
+            cargo.extend(["-p", "codex-rmcp-client", "--bin", "test_stdio_server"])
         # Resolve the selected test dependencies alongside the staged runtime.
         cargo.extend(suite_targets)
         run(cargo, env, extra_configs=release_configs)
@@ -637,6 +645,16 @@ def main():
         }
         if batch_needs_exec_server:
             runtime_env["CARGO_BIN_EXE_exec-server"] = str(target_dir / profile_dir / "exec-server")
+        if batch_needs_test_stdio_server:
+            runtime_env["CARGO_BIN_EXE_test_stdio_server"] = str(
+                target_dir / profile_dir / "test_stdio_server"
+            )
+            test_home = target_dir / "test-home"
+            shutil.rmtree(test_home, ignore_errors=True)
+            test_home.mkdir(parents=True, exist_ok=True)
+            runtime_env["HOME"] = str(test_home)
+            runtime_env["CARGO_HOME"] = os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))
+            runtime_env["RUSTUP_HOME"] = os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup"))
         if use_nextest:
             # Build and execute each selector group in parallel with cargo-nextest.
             for (kind, name), filters in batches.items():

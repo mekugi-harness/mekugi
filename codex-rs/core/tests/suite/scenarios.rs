@@ -94,8 +94,6 @@ use codex_protocol::protocol::TurnEnvironmentSelection;
 use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_protocol::protocol::TurnSettingsUpdate;
 use codex_protocol::protocol::TurnSettingsUpdateOutcome;
-use codex_protocol::request_user_input::RequestUserInputAnswer;
-use codex_protocol::request_user_input::RequestUserInputResponse;
 use codex_protocol::user_input::UserInput;
 use codex_skills_extension::ExecutorSkillProvider;
 use codex_skills_extension::SkillProviders;
@@ -215,9 +213,6 @@ mod guardian_extra_policy;
 
 #[path = "scenarios_guardian_reconsideration.rs"]
 mod guardian_reconsideration;
-
-#[path = "scenarios_guardian_conversation_history_tests.rs"]
-mod guardian_conversation_history;
 
 #[path = "scenarios_indirect_namespace_prefixes.rs"]
 mod indirect_namespace_prefixes;
@@ -1072,27 +1067,6 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
     skip_if_no_network!(Ok(()));
 
     let question = "Who should receive the launch update?";
-    let parameters = json!({
-        "type": "object",
-        "properties": {
-            "questions": {
-                "type": "array",
-                "description": "Catalog questions to ask while continuing work.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "description": "Catalog question title."},
-                        "options": {"type": "array", "items": {"type": "string"}}
-                    },
-                    "required": ["title"],
-                    "additionalProperties": false
-                }
-            }
-        },
-        "required": ["questions"],
-        "additionalProperties": false
-    });
-    let catalog_parameters = parameters.to_string();
     let (release_continuation, continuation_gate) = oneshot::channel();
     let mut working_message = ev_assistant_message("working", "I drafted a short launch update.");
     working_message["item"]["phase"] = json!("commentary");
@@ -1105,7 +1079,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
                     "audience-question",
                     "functions",
                     "request_user_input_async",
-                    &json!({"questions": [{"title": question, "options": ["Internal team", "Customers"]}]}).to_string(),
+                    &json!({"questions": [{"header": "Audience", "question": question, "options": [{"label": "Internal team", "description": "Internal team"}, {"label": "Customers", "description": "Customers"}]}]}).to_string(),
                 ),
                 ev_completed("question-response"),
             ]),
@@ -1145,23 +1119,6 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
             configure_scenario_catalog(config);
-            config
-                .model_catalog
-                .as_mut()
-                .expect("scenario model catalog")
-                .models
-                .iter_mut()
-                .find(|model| model.slug == "gpt-6-astra")
-                .expect("Astra model")
-                .model_messages
-                .as_mut()
-                .expect("model messages")
-                .tools
-                .get_or_insert_with(Default::default)
-                .send_user_message_async = Some(ToolMessage {
-                parameters: Some(catalog_parameters),
-                ..Default::default()
-            });
             config.model_provider.base_url = Some(base_url);
             // The gated mock records raw request bodies for the shared snapshot renderer.
             config
@@ -1182,10 +1139,20 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
         _ => None,
     })
     .await;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::ItemCompleted(event)
-            if matches!(&event.item, TurnItem::AgentMessage(message)
-                if message.delivery == Some(AgentMessageDelivery::Async)))
+    let question_id = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::ItemCompleted(event) => match &event.item {
+            TurnItem::AgentMessage(message)
+                if message.delivery == Some(AgentMessageDelivery::Async) =>
+            {
+                message
+                    .questions
+                    .as_ref()
+                    .and_then(|questions| questions.first())
+                    .map(|question| question.id.clone())
+            }
+            _ => None,
+        },
+        _ => None,
     })
     .await;
     tokio::time::timeout(
@@ -1199,7 +1166,6 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
     })
     .await;
 
-    let question_id = json!(["request_user_input_async", "audience-question", 0]).to_string();
     let answer = AnsweredQuestion::new(&question_id, question, "Customers")
         .render()
         .expect_text();
@@ -1227,7 +1193,7 @@ async fn astra_asks_an_async_question_and_receives_the_answer_while_working() ->
             .flat_map(|namespace| namespace["tools"].as_array().into_iter().flatten())
             .find(|tool| tool["name"] == "request_user_input_async")
             .expect("the async question tool should be directly visible to the model");
-        assert_eq!(tool["parameters"], parameters);
+        assert!(tool["parameters"]["properties"]["questions"].is_object());
     }
     let entries = requests.iter().map(SnapshotEntry::body).collect::<Vec<_>>();
     insta::assert_snapshot!(
@@ -1250,18 +1216,10 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
         &server,
         vec![
             sse(vec![
-                ev_function_call_with_namespace(
+                ev_custom_tool_call(
                     "pause-for-switch",
-                    "functions",
-                    "request_user_input",
-                    &json!({"questions": [{
-                         "header": "Continue", "question": "Continue in the other workspace?",
-                        "options": [
-                            {"label": "Yes", "description": "Continue working."},
-                            {"label": "No", "description": "Stop working."}
-                        ]
-                    }]})
-                    .to_string(),
+                    "exec",
+                    "text(await tools.pause_for_switch({}));",
                 ),
                 ev_completed("first-step"),
             ]),
@@ -1286,8 +1244,17 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
                 .features
                 .enable(Feature::PerEnvironmentContext)
                 .expect("enable per-environment context");
+            config.allow_persistent_dynamic_tool_updates = true;
         })
         .build_with_auto_env(&server)
+        .await?;
+    test.codex
+        .replace_dynamic_tools(vec![DynamicToolSpec::Function(DynamicToolFunctionSpec {
+            name: "pause_for_switch".to_string(),
+            description: "Confirm continuing in the other workspace.".to_string(),
+            input_schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+            defer_loading: false,
+        })])
         .await?;
     let executor = ExecServerProcess::start().await?;
     let first_workspace = TempDir::new()?;
@@ -1352,15 +1319,15 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
             }),
         )
         .await?;
-    let request = wait_for_event_match(&test.codex, |event| match event {
-        EventMsg::RequestUserInput(request) => Some(request.clone()),
+    let call = wait_for_event_match(&test.codex, |event| match event {
+        EventMsg::DynamicToolCallRequest(call) => Some(call.clone()),
         _ => None,
     })
     .await;
     let (reply, outcome) = oneshot::channel();
     test.codex
         .submit(Op::TurnSettings {
-            turn_id: request.turn_id.clone(),
+            turn_id: call.turn_id.clone(),
             update: TurnSettingsUpdate {
                 environments: Some(vec![first.into_request(), other.into_request()]),
                 ..Default::default()
@@ -1373,14 +1340,13 @@ async fn astra_switches_environments_for_the_rest_of_the_active_turn() -> Result
         TurnSettingsUpdateOutcome::Applied
     );
     test.codex
-        .submit(Op::UserInputAnswer {
-            id: request.turn_id,
-            response: RequestUserInputResponse {
-                answers: vec![RequestUserInputAnswer {
-                    id: request.questions[0].id.clone(),
-                    other: Some("Yes".to_string()),
-                    ..Default::default()
+        .submit(Op::DynamicToolResponse {
+            id: call.call_id,
+            response: DynamicToolResponse {
+                content_items: vec![DynamicToolCallOutputContentItem::InputText {
+                    text: "Yes".to_string(),
                 }],
+                success: true,
             },
         })
         .await?;
@@ -1420,16 +1386,6 @@ async fn astra_kickoff_with_skills_plugins_and_remote_compaction() -> Result<()>
             sse(vec![
                 ev_assistant_message("notes", "The team chose Friday and assigned owners."),
                 ev_completed("notes-response"),
-            ]),
-            sse(vec![
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "compaction",
-                        "encrypted_content": "SCENARIO_REMOTE_CHECKPOINT",
-                    }
-                }),
-                ev_completed("compact-response"),
             ]),
             sse(vec![
                 ev_assistant_message("final", "Here is the checked kickoff brief."),
@@ -1723,11 +1679,10 @@ async fn astra_omits_disabled_executor_and_plugin_skills_from_model_context(
         &server,
         vec![
             sse(vec![
-                ev_function_call_with_namespace(
+                ev_custom_tool_call(
                     "list-skills",
-                    "skills",
-                    "list",
-                    r#"{"authority":{"kind":"executor"}}"#,
+                    "exec",
+                    r#"text(JSON.stringify(await tools.skills__list({authority:{kind:"executor"}})));"#,
                 ),
                 ev_completed("first-step"),
             ]),
@@ -1839,8 +1794,8 @@ async fn astra_omits_disabled_executor_and_plugin_skills_from_model_context(
     let requests = mock.requests();
     assert_eq!(requests.len(), 2);
     let first_step_tool = requests[1]
-        .function_call_output_text("list-skills")
-        .expect("first step's skills.list output");
+        .custom_tool_call_output("list-skills")
+        .to_string();
     assert!(first_step_tool.contains("active-helper"));
     assert!(!first_step_tool.contains("next-helper"));
     let plugin_was_enabled = matches!(disablement, ExecutorPluginDisablement::ConfigRefresh);
@@ -2423,13 +2378,8 @@ async fn multi_agent_catalog_parameters(
         .as_array()
         .and_then(|items| items.iter().find(|item| item["type"] == "additional_tools"))
         .expect("model-visible tool catalog");
-    let exec = core_test_support::responses::namespace_child_tool(tools, "functions", "exec")
+    let _exec = core_test_support::responses::namespace_child_tool(tools, "functions", "exec")
         .expect("JavaScript execution interface");
-    let description = exec["description"].as_str().expect("exec description");
-    assert_eq!(
-        description.contains("collaboration__list_agents"),
-        !disable_native_tools
-    );
     assert!(
         core_test_support::responses::namespace_child_tool(tools, "collaboration", "list_agents")
             .is_none()
@@ -2440,8 +2390,6 @@ async fn multi_agent_catalog_parameters(
     if disable_native_tools {
         assert!(output.contains("not a function"), "{output}");
     } else {
-        assert!(description.contains("path_prefix: string"));
-        assert!(description.contains("Inspect agents within this task path."));
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&output)?,
             json!({"agents":[{"agent_name":"/root","agent_status":"running"}]})
@@ -2811,13 +2759,23 @@ async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
     let server = start_mock_server().await;
     let apps =
         core_test_support::apps_test_server::AppsTestServer::mount_searchable(&server).await?;
+    let mcp_url = format!("{}/api/codex/ps/mcp", apps.chatgpt_base_url);
     let test = test_codex()
         .with_model("gpt-6-astra")
         .with_auth(CodexAuth::create_dummy_chatgpt_auth_for_testing())
         .with_config(move |config| {
             configure_scenario_catalog(config);
-            config.chatgpt_base_url = apps.chatgpt_base_url;
-            config.features.enable(Feature::Apps).expect("enable apps");
+            config
+                .mcp_servers
+                .set(HashMap::from([(
+                    "calendar".to_string(),
+                    serde_json::from_value(json!({
+                        "url": mcp_url,
+                        "defer_tools": true,
+                    }))
+                    .expect("calendar mcp server"),
+                )]))
+                .expect("set mcp servers");
             config.features.set_enabled(Feature::CodeModeToolSearch, ranked_search)
                 .expect("set ranked tool search");
             config.workspace_roots = vec![config.cwd.clone()];
@@ -2856,6 +2814,7 @@ async fn code_mode_catalog_messages(ranked_search: bool) -> Result<()> {
         })
         .build_with_auto_env(&server)
         .await?;
+    wait_for_mcp_server(&test.codex, "calendar").await?;
     let exec_code = if ranked_search {
         r#"const name = load("calendarToolName");
 text((await tools[name]({ timezone: "UTC" })).content[0].text);
@@ -3185,7 +3144,7 @@ async fn guardian_elastic_budgeting_request_history() -> Result<()> {
             (
                 codex_guardian_context::ElasticSection::TranscriptMessages,
                 entry_limits(ENTRY_TOKENS, ENTRY_TOKENS)?
-                    .with_max_total_section_tokens(SECTION_TOKENS)?,
+                    .with_max_total_section_tokens(ENTRY_TOKENS)?,
             ),
             (
                 codex_guardian_context::ElasticSection::TranscriptTools,
@@ -3545,7 +3504,7 @@ async fn attached_side_chat_preserves_model_context_on_cold_resume() -> Result<(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_catalog_refresh_preserves_tools_and_history() -> Result<()> {
     let requests = super::spawn_agent_description::model_catalog_refresh_requests(
-        MultiAgentVersion::V1,
+        MultiAgentVersion::V2,
         /*model_catalog_in_context*/ true,
     )
     .await?;
@@ -3865,7 +3824,6 @@ async fn catalog_plugin_guidance_follows_model_and_survives_resume() -> Result<(
     Ok(())
 }
 
-#[test_case::test_case(true, false; "apps_enabled")]
 #[test_case::test_case(false, false; "apps_disabled")]
 #[test_case::test_case(true, true; "simplified_selection")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

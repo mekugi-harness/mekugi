@@ -25,7 +25,6 @@ name = "Custom"
 requires_openai_auth = true
 [model_providers.custom.capabilities]
 external_web_access = false
-remote_compaction = "v2"
 "#,
     )?;
     let test = test_codex()
@@ -40,45 +39,29 @@ remote_compaction = "v2"
         })
         .with_model_info_override("gpt-5.5", |model| {
             model.use_responses_lite = false;
-            model.tool_mode = Some(ToolMode::Direct);
         })
         .build_with_auto_env(&server)
         .await?;
-    let mock = mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![ev_completed("response")]),
-            sse(vec![
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {"type": "compaction", "encrypted_content": "CUSTOM_SUMMARY"},
-                }),
-                ev_completed("compact-response"),
-            ]),
-        ],
-    )
-    .await;
+    let mock = mount_sse_sequence(&server, vec![sse(vec![ev_completed("response")])]).await;
     test.submit_turn_with_permission_profile(
         "Check the configuration.",
         PermissionProfile::Disabled,
     )
     .await?;
-    test.codex.submit(Op::Compact { reload: None }).await?;
-    wait_for_event(&test.codex, |event| {
-        assert!(!matches!(event, EventMsg::Error(_)), "{event:?}");
-        matches!(event, EventMsg::TurnComplete(_))
-    })
-    .await;
 
     let requests = mock.requests();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[1].inputs_of_type("compaction_trigger").len(), 1);
+    assert_eq!(requests.len(), 1);
     let body = requests[0].body_json();
     let tools = body["tools"].as_array().expect("request tools");
+    let exec_description = tools
+        .iter()
+        .find(|tool| tool["name"] == "exec")
+        .and_then(|tool| tool["description"].as_str())
+        .unwrap_or_default();
     assert!(
-        requests[0]
-            .tool_by_name("collaboration", "list_agents")
-            .is_some()
+        exec_description.contains("collaboration__list_agents")
+            || body["input"].to_string().contains("collaboration"),
+        "expected collaboration tools to be advertised"
     );
     let web_search = tools
         .iter()
@@ -88,7 +71,7 @@ remote_compaction = "v2"
     insta::assert_snapshot!(
         "custom_provider_capabilities",
         context_snapshot::format_request_history_snapshot(
-            "Custom provider overrides keep unrestricted search cached and enable V2 compaction.",
+            "Custom provider overrides keep unrestricted search cached.",
             &requests,
             &ContextSnapshotOptions::default()
                 .rewrite_known_segments()

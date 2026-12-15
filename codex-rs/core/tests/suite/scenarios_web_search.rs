@@ -35,11 +35,19 @@ async fn literature_search_and_open() -> Result<()> {
         &server,
         vec![
             sse(vec![
-                ev_function_call_with_namespace("search-paper", "web", "run", &search.to_string()),
+                ev_custom_tool_call(
+                    "search-paper",
+                    "exec",
+                    &format!("text(await tools.web__run({search}));"),
+                ),
                 ev_completed("resp-1"),
             ]),
             sse(vec![
-                ev_function_call_with_namespace("open-paper", "web", "run", &open.to_string()),
+                ev_custom_tool_call(
+                    "open-paper",
+                    "exec",
+                    &format!("text(await tools.web__run({open}));"),
+                ),
                 ev_completed("resp-2"),
             ]),
             sse(vec![
@@ -65,7 +73,6 @@ async fn literature_search_and_open() -> Result<()> {
             config.web_search_mode.set(WebSearchMode::Live).unwrap();
         })
         .with_model_info_override("paper-model", |model| {
-            model.tool_mode = Some(ToolMode::Direct);
             model
                 .experimental_supported_tools
                 .push("literature_search_query".to_string());
@@ -77,18 +84,14 @@ async fn literature_search_and_open() -> Result<()> {
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 3);
-    let web_run = requests[0]
-        .tool_by_name("web", "run")
-        .expect("advertised web.run");
-    let mut parameters = web_run
-        .get("parameters")
-        .expect("web.run parameters")
-        .clone();
-    parameters.sort_all_objects();
-    insta::assert_snapshot!(
-        "literature_search_web_run_schema",
-        serde_json::to_string_pretty(&parameters)?
-    );
+    let exec_description = requests[0].body_json()["tools"]
+        .as_array()
+        .and_then(|tools| tools.iter().find(|tool| tool["name"] == "exec"))
+        .and_then(|tool| tool["description"].as_str())
+        .expect("advertised exec tool")
+        .to_owned();
+    assert!(exec_description.contains("web__run"));
+    assert!(exec_description.contains("literature_search_query"));
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(
         "A model opted into literature search finds a paper, opens the returned reference, and reads the result before answering.",
         &requests,

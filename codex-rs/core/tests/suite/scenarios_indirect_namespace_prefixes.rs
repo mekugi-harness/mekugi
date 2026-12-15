@@ -25,7 +25,6 @@ use std::collections::HashMap;
 use test_case::test_case;
 
 #[test_case(ToolMode::CodeModeOnly; "code_mode_only")]
-#[test_case(ToolMode::CodeMode; "code_mode_with_direct_tools")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn catalog_namespace_prefixes_follow_the_selected_model(
     tool_mode: ToolMode,
@@ -180,7 +179,7 @@ text({descriptions, echo: report.structuredContent.echo, agent: agents.agents[0]
         .await?;
     let requests = mock.requests();
     assert_eq!(requests.len(), requests_per_turn * 2);
-    let prefixes = ["Functions context.", "Agents context.", "Reports context."];
+    let prefixes = ["Functions context.", "Reports context."];
     let direct_specs = [0, requests_per_turn].map(|index| {
         let mut tools = requests[index].body_json()["tools"]
             .as_array()

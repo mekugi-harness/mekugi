@@ -36,7 +36,6 @@ async fn catalog_context_tool_definitions_follow_captured_models() -> Result<()>
     let test = test_codex()
         .with_model_info_override("gpt-5.4", |model| {
             model.use_responses_lite = false;
-            model.tool_mode = Some(ToolMode::Direct);
             configure_tools(model, "Catalog context guidance.");
         })
         .with_config(|config| {
@@ -72,15 +71,24 @@ async fn catalog_context_tool_definitions_follow_captured_models() -> Result<()>
     assert_eq!(requests.len(), 2);
     for (request, description) in requests.iter().zip(["Catalog context guidance.", ""]) {
         let body = request.body_json();
-        for name in ["new_context", "get_context_remaining"] {
-            let tool = body["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|tool| tool["name"] == name)
-                .unwrap();
-            assert_eq!(tool["description"], description);
-            assert_eq!(tool["parameters"]["description"], "Catalog arguments.");
+        let tools = body["tools"].as_array().unwrap();
+        let new_context = tools
+            .iter()
+            .find(|tool| tool["name"] == "new_context")
+            .unwrap();
+        assert_eq!(new_context["description"], description);
+        assert_eq!(
+            new_context["parameters"]["description"],
+            "Catalog arguments."
+        );
+        let exec_description = tools
+            .iter()
+            .find(|tool| tool["name"] == "exec")
+            .and_then(|tool| tool["description"].as_str())
+            .unwrap();
+        assert!(exec_description.contains("get_context_remaining"));
+        if !description.is_empty() {
+            assert!(exec_description.contains(description));
         }
     }
     insta::assert_snapshot!(context_snapshot::format_request_history_snapshot(

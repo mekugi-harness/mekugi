@@ -8,10 +8,6 @@ fn configure_dynamic_tool_scenario(config: &mut Config) {
     config.model = Some("gpt-6-astra".into());
     configure_scenario_catalog(config);
     config.include_environment_context = false;
-    config
-        .features
-        .disable(Feature::CodeMode)
-        .expect("disable code mode");
     let model = config
         .model_catalog
         .as_mut()
@@ -21,7 +17,6 @@ fn configure_dynamic_tool_scenario(config: &mut Config) {
         .find(|model| model.slug == "gpt-6-astra")
         .expect("Astra model");
     model.use_responses_lite = false;
-    model.tool_mode = Some(ToolMode::Direct);
 }
 
 fn tool(name: &str) -> DynamicToolSpec {
@@ -38,7 +33,14 @@ fn has_tool(body: serde_json::Value, name: &str) -> bool {
         .as_array()
         .unwrap_or_else(|| panic!("request has no tools: {body}"))
         .iter()
-        .any(|tool| tool["name"] == name)
+        .any(|tool| {
+            tool["name"] == name
+                || (tool["name"] == "exec"
+                    && tool["description"].as_str().is_some_and(|desc| {
+                        desc.contains(&format!("### `{name}`"))
+                            || desc.contains(&format!("{name}("))
+                    }))
+        })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -53,7 +55,11 @@ async fn dynamic_tools_update_preserves_pending_calls_and_survives_resume() -> R
     let first = responses::mount_sse_once(
         &server,
         sse(vec![
-            responses::ev_function_call("release-call", "release", "{}"),
+            responses::ev_custom_tool_call(
+                "release-call",
+                "exec",
+                "text(await tools.release({}));",
+            ),
             ev_completed("first"),
         ]),
     )
@@ -83,7 +89,11 @@ async fn dynamic_tools_update_preserves_pending_calls_and_survives_resume() -> R
     let second = responses::mount_sse_once(
         &server,
         sse(vec![
-            responses::ev_function_call("deployment-call", "deployment", "{}"),
+            responses::ev_custom_tool_call(
+                "deployment-call",
+                "exec",
+                "text(await tools.deployment({}));",
+            ),
             ev_completed("second"),
         ]),
     )
@@ -131,17 +141,19 @@ async fn dynamic_tools_update_preserves_pending_calls_and_survives_resume() -> R
     assert!(has_tool(first.single_request().body_json(), "release"));
     assert!(!has_tool(second.single_request().body_json(), "release"));
     assert!(has_tool(second.single_request().body_json(), "deployment"));
-    assert_eq!(
+    assert!(
         second
             .single_request()
-            .function_call_output_content_and_success("release-call"),
-        Some((Some("Release ready.".into()), None))
+            .custom_tool_call_output("release-call")
+            .to_string()
+            .contains("Release ready.")
     );
-    assert_eq!(
+    assert!(
         third
             .single_request()
-            .function_call_output_content_and_success("deployment-call"),
-        Some((Some("Deployment ready.".into()), None))
+            .custom_tool_call_output("deployment-call")
+            .to_string()
+            .contains("Deployment ready.")
     );
 
     builder = builder.with_config(configure_dynamic_tool_scenario);

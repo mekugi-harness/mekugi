@@ -467,6 +467,7 @@ async fn injected_child_final_survives_parent_interrupt() -> Result<()> {
             .expect("keep mail queued during sampling");
         // Mail must be durable even when no interruption marker is written.
         config.agent_interrupt_message_enabled = false;
+        config.multi_agent_v2.disable_native_tools = true;
     });
     let (test, mut attempts) =
         root_with_admission(&server, builder, /*session_reader*/ None).await?;

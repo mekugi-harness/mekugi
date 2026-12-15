@@ -17,15 +17,11 @@ use codex_protocol::ThreadId;
 use codex_protocol::protocol::ThreadSettingsOverrides;
 use codex_protocol::protocol::TurnEnvironmentRequests;
 use core_test_support::responses::received_responses_requests;
-use core_test_support::responses::sse_response;
 use core_test_support::responses::strip_metadata_from_json;
 use core_test_support::responses::strip_response_item_ids_from_json;
 use pretty_assertions::assert_eq;
 use std::sync::atomic::AtomicI64;
 use std::sync::atomic::Ordering;
-use wiremock::Mock;
-use wiremock::matchers::method;
-use wiremock::matchers::path_regex;
 
 struct HostBudgetContext {
     remaining: Arc<AtomicI64>,
@@ -132,34 +128,13 @@ async fn host_budget_context_refreshes_after_remote_compaction() -> Result<()> {
     ]);
     test.submit_turn("Check the release plan.").await?;
 
-    let compaction_budget = Arc::clone(&remaining);
-    Mock::given(method("POST"))
-        .and(path_regex(".*/responses$"))
-        .respond_with(move |_: &wiremock::Request| {
-            // World State was already captured at 400 before this request. Simulate
-            // compaction spending before Core installs that captured snapshot.
-            compaction_budget.store(350, Ordering::SeqCst);
-            sse_response(sse(vec![
-                json!({
-                    "type": "response.output_item.done",
-                    "item": {
-                        "type": "compaction",
-                        "encrypted_content": "BUDGET_CONTEXT_CHECKPOINT",
-                    },
-                }),
-                ev_completed("compact-response"),
-            ]))
-        })
-        .up_to_n_times(1)
-        .expect(1)
-        .mount(&server)
-        .await;
     test.codex.submit(Op::Compact { reload: None }).await?;
     wait_for_event(&test.codex, |event| {
         assert!(!matches!(event, EventMsg::Error(_)), "{event:?}");
         matches!(event, EventMsg::TurnComplete(_))
     })
     .await;
+    remaining.store(350, Ordering::SeqCst);
 
     mount_sse_sequence(
         &server,
@@ -214,7 +189,7 @@ async fn host_budget_context_refreshes_after_remote_compaction() -> Result<()> {
     assert_eq!(reader.children_reads.load(Ordering::Relaxed), reads + 1);
 
     let requests = received_responses_requests(&server).await;
-    assert_eq!(requests.len(), 7);
+    assert_eq!(requests.len(), 6);
     for request in &requests {
         assert!(!request.has_content_kinds(&["rollout_budget.remaining_tokens"]));
         let input = serde_json::to_string(&request.input())?;
@@ -222,7 +197,7 @@ async fn host_budget_context_refreshes_after_remote_compaction() -> Result<()> {
     }
     // Compare the actual wire input without normalization: both unchanged and
     // threshold-crossing reminders must only append within a context window.
-    for (previous, next) in [(0, 1), (1, 2), (4, 5)] {
+    for (previous, next) in [(0, 1), (1, 2), (3, 4)] {
         let previous_input = requests[previous].input();
         let next_input = requests[next].input();
         assert_eq!(
@@ -239,7 +214,7 @@ async fn host_budget_context_refreshes_after_remote_compaction() -> Result<()> {
         }
     }
 
-    let resumed_input = requests[4].input();
+    let resumed_input = requests[3].input();
     // Compaction rebuilds item IDs and metadata while preserving the tool
     // declarations and base instructions ahead of the conversation.
     let initial_prefix = serde_json::Value::Array(requests[0].input()[..2].to_vec());

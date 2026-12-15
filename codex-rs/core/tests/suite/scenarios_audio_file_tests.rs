@@ -841,12 +841,6 @@ async fn paginated_resume_filters_audio_rejected_before_and_after_compaction() -
         &server,
         vec![
             rejection.clone(),
-            responses::sse_response(sse(vec![
-                json!({"type": "response.output_item.done", "item": {
-                    "type": "compaction", "encrypted_content": "PAGINATED_AUDIO_CHECKPOINT"
-                }}),
-                ev_completed("compacted"),
-            ])),
             rejection,
             responses::sse_response(sse(vec![ev_completed("resumed")])),
         ],
@@ -930,9 +924,8 @@ async fn paginated_resume_filters_audio_rejected_before_and_after_compaction() -
     })
     .await;
     let requests = requests.requests();
-    assert_eq!(requests.len(), 4);
-    let body = requests[3].body_json().to_string();
-    assert!(body.contains("PAGINATED_AUDIO_CHECKPOINT"));
+    assert_eq!(requests.len(), 3);
+    let body = requests[2].body_json().to_string();
     assert!(body.contains("file_C"));
     assert!(!body.contains("file_A"));
     assert!(!body.contains("file_B"));

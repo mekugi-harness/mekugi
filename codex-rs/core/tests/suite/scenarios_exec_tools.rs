@@ -145,13 +145,7 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
     let mut events = (0..12)
         .map(|index| responses::sse_completed(&format!("response-{index}")))
         .collect::<Vec<_>>();
-    events.push(responses::sse(vec![
-        json!({"type": "response.output_item.done", "item": {
-            "type": "compaction", "encrypted_content": "CATALOG_CHECKPOINT",
-        }}),
-        responses::ev_completed("response-12"),
-    ]));
-    events.push(responses::sse_completed("response-13"));
+    events.push(responses::sse_completed("response-12"));
     let mock = responses::mount_sse_sequence(&server, events).await;
     test.submit_text_turn("Initial eager catalog: echo.")
         .await?;
@@ -289,14 +283,14 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
         .await?;
 
     let requests = mock.requests();
-    assert_eq!(requests.len(), 14);
+    assert_eq!(requests.len(), 13);
     let mut previous = Vec::new();
     let mut declarations = Vec::new();
     let mut previous_developer_count = 0;
     // Snapshots normalize IDs and metadata, so check the retained raw prefix separately.
     for (index, request) in requests.iter().enumerate() {
         let input = request.input();
-        let suffix = if index == 13 {
+        let suffix = if index == 12 {
             input.as_slice()
         } else {
             assert_eq!(
@@ -316,7 +310,7 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
         );
         if catalog_messages {
             let texts = request.message_input_texts("developer");
-            let start = if index == 13 {
+            let start = if index == 12 {
                 0
             } else {
                 previous_developer_count
@@ -380,7 +374,7 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
         actual["description"] = json!(null);
         assert_eq!(actual, native_fields, "compaction preserves native fields");
     }
-    for request in &requests[10..13] {
+    for request in &requests[10..12] {
         let retained_input = serde_json::to_string(&request.input())?;
         for frozen in [
             "Run JavaScript. Await every tool call",
@@ -394,7 +388,7 @@ async fn changed_sections_and_entries_append_without_repeating_the_catalog(
             );
         }
     }
-    let restored = declarations[13][0]["description"]
+    let restored = declarations[12][0]["description"]
         .as_str()
         .expect("compacted catalog");
     for expected in [

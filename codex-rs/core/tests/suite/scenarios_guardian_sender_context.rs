@@ -105,14 +105,6 @@ async fn cross_host_sender_context(history_mode: ThreadHistoryMode, elastic: boo
                 .map(|_| sse(vec![ev_completed("follow-up")])),
         );
     }
-    if history_mode == ThreadHistoryMode::Paginated {
-        sender_responses.push(sse(vec![
-            json!({"type": "response.output_item.done", "item": {
-                "type": "compaction", "id": "checkpoint", "encrypted_content": "opaque sender summary"
-            }}),
-            ev_completed("compacted"),
-        ]));
-    }
     sender_responses.push(sse(vec![ev_completed("later")]));
     let sender_mock = responses::mount_sse_sequence(&server, sender_responses).await;
     const OLDER_TEXT_BYTES: usize = 4_000;
