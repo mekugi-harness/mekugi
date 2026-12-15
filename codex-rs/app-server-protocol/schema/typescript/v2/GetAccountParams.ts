@@ -4,6 +4,11 @@
 
 export type GetAccountParams = {
 /**
+ * Scope the read to a loaded thread's provider and credentials. Omit this field for a
+ * server-wide non-project config read.
+ */
+threadId?: string | null,
+/**
  * When `true`, requests a proactive token refresh before returning.
  *
  * In managed auth mode this triggers the normal refresh-token flow. In

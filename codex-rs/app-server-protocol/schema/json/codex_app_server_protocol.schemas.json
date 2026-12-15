@@ -14895,6 +14895,13 @@
           "refreshToken": {
             "description": "When `true`, requests a proactive token refresh before returning.\n\nIn managed auth mode this triggers the normal refresh-token flow. In external auth mode this flag is ignored. Clients should refresh tokens themselves and call `account/login/start` with `chatgptAuthTokens`.",
             "type": "boolean"
+          },
+          "threadId": {
+            "description": "Scope the read to a loaded thread's provider and credentials. Omit this field for a server-wide non-project config read.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "title": "GetAccountParams",
