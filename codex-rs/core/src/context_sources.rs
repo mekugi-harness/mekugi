@@ -54,6 +54,7 @@ struct Source {
 struct SelectedBody<'a> {
     body: &'a str,
     ranges: &'a [(usize, usize)],
+    resolved_path: Option<&'a PathUri>,
 }
 
 struct SourceBody {
@@ -177,7 +178,12 @@ async fn read_sources(
         let mut append = |result: Result<SelectedBody<'_>, &str>| -> CodexResult<()> {
             match result {
                 Ok(selected) => {
-                    let effective_ref = effective_reference(&reference, selected.ranges);
+                    let effective_ref = effective_reference(
+                        cwd,
+                        &reference,
+                        selected.resolved_path,
+                        selected.ranges,
+                    );
                     append_body(&mut output, &effective_ref, selected.body)?;
                     bodies.push((output.len() - selected.body.len() - 1, output.len() - 1));
                 }
@@ -241,6 +247,7 @@ async fn read_sources(
                     append(Ok(SelectedBody {
                         body: &body,
                         ranges: &[],
+                        resolved_path: None,
                     }))?;
                 }
                 Err(error) => {
@@ -342,9 +349,14 @@ async fn read_sources(
                 continue;
             }
         };
+        let resolved_path = match &resolved {
+            ResolvedSource::File(path) => Some(path),
+            ResolvedSource::ManagedSkill(_) => None,
+        };
         append(Ok(SelectedBody {
             body: &body,
             ranges: &effective_ranges,
+            resolved_path,
         }))?;
         let nested_base = relative_to.as_ref().unwrap_or(cwd);
         for nested in if expand_references {
@@ -513,11 +525,51 @@ async fn selected_lines<'a>(
     Ok((Cow::Owned(selected), effective))
 }
 
-fn effective_reference<'a>(reference: &'a str, ranges: &[(usize, usize)]) -> Cow<'a, str> {
-    if ranges.is_empty() {
-        return Cow::Borrowed(reference);
+fn format_file_reference(path: &str) -> String {
+    if matches!(path, "." | "..")
+        || (!path.is_empty()
+            && !path.chars().any(char::is_whitespace)
+            && !path.contains([
+                '\'', '"', '`', '(', ')', '[', ']', '{', '}', '<', '>', ';', ',', '#',
+            ])
+            && !path.ends_with(['.', ',', ':', '!', '?']))
+    {
+        format!("@{path}")
+    } else if !path.contains('\'') {
+        format!("@'{path}'")
+    } else {
+        let quoted = serde_json::to_string(path).unwrap_or_else(|_| format!("{path:?}"));
+        format!("@{quoted}")
     }
-    let (base, _) = split_ranges(reference);
+}
+
+fn effective_reference<'a>(
+    cwd: &PathUri,
+    reference: &'a str,
+    resolved_path: Option<&PathUri>,
+    ranges: &[(usize, usize)],
+) -> Cow<'a, str> {
+    let base = match resolved_path {
+        Some(path) => {
+            let display = match path.relative_path_from(cwd) {
+                Some(rel) if rel.is_empty() => Cow::Borrowed("."),
+                Some(rel) => Cow::Owned(rel),
+                None => Cow::Owned(
+                    path.to_abs_path()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| path.inferred_native_path_string()),
+                ),
+            };
+            Cow::Owned(format_file_reference(&display))
+        }
+        None => Cow::Borrowed(split_ranges(reference).0),
+    };
+    if ranges.is_empty() {
+        return match base {
+            Cow::Borrowed(_) => Cow::Borrowed(reference),
+            Cow::Owned(base) => Cow::Owned(base),
+        };
+    }
     let formatted = ranges
         .iter()
         .map(|&(start, end)| {

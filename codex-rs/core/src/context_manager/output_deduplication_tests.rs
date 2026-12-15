@@ -637,3 +637,86 @@ async fn acquired_sources_with_clamped_or_skipped_ranges_deduplicate_with_accura
     );
     assert!(!second.contains("#L0"), "{second}");
 }
+
+#[tokio::test]
+async fn nested_same_named_files_with_clamped_ranges_stay_distinct_in_deduplication() {
+    use codex_login::CodexAuth;
+    use codex_protocol::protocol::ReloadSelection;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use tokio_util::sync::CancellationToken;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(directory.path().join("a")).unwrap();
+    std::fs::create_dir_all(directory.path().join("b")).unwrap();
+    let a_notes = format!(
+        "alpha 1 {}\nalpha 2 {}\nalpha 3 {}\n",
+        "x".repeat(220),
+        "y".repeat(220),
+        "z".repeat(220),
+    );
+    let b_notes = format!(
+        "beta 1 {}\nbeta 2 {}\nbeta 3 {}\n",
+        "p".repeat(220),
+        "q".repeat(220),
+        "r".repeat(220),
+    );
+    std::fs::write(directory.path().join("a/state.txt"), "@notes.txt#L1-L100\n").unwrap();
+    std::fs::write(directory.path().join("b/state.txt"), "@notes.txt#L1-L3\n").unwrap();
+    std::fs::write(directory.path().join("a/notes.txt"), &a_notes).unwrap();
+    std::fs::write(directory.path().join("b/notes.txt"), &b_notes).unwrap();
+
+    let (session, turn, _events) =
+        crate::session::tests::make_session_and_context_with_auth_and_config_and_rx(
+            CodexAuth::from_api_key("test"),
+            Vec::new(),
+            |config| {
+                config.cwd = AbsolutePathBuf::from_absolute_path(directory.path()).unwrap();
+            },
+        )
+        .await;
+    let step = crate::session::step_context::StepContext::for_test(turn);
+
+    let mut outcomes = Vec::new();
+    let acquired = crate::context_sources::acquire_selection(
+        &session,
+        &step,
+        &ReloadSelection {
+            sources: vec!["@a/state.txt".to_owned(), "@b/state.txt".to_owned()],
+        },
+        &CancellationToken::new(),
+        Some(&mut outcomes),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        acquired.contains("Source \"@a/notes.txt#L1-L3\":"),
+        "{acquired}"
+    );
+    assert!(
+        acquired.contains("Source \"@b/notes.txt#L1-L3\":"),
+        "{acquired}"
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .map(|outcome| outcome.reference.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "@a/state.txt",
+            "@b/state.txt",
+            "@notes.txt#L1-L100",
+            "@notes.txt#L1-L3",
+        ]
+    );
+
+    let items = projected(vec![tool(&acquired), tool(&a_notes), tool(&b_notes)]).await;
+    assert_eq!(
+        output(&items[1]),
+        "[call c1]\n[identical to @a/notes.txt#L1-L3 above]"
+    );
+    assert_eq!(
+        output(&items[2]),
+        "[call c2]\n[identical to @b/notes.txt#L1-L3 above]"
+    );
+}
