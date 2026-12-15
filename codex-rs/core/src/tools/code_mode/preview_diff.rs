@@ -85,9 +85,11 @@ pub(super) fn changes_for_display(entries: Vec<PreviewChange>) -> HashMap<PathBu
                 // Adds and deletes carry raw text for both clients. A binary
                 // entry has a path and operation but no text rows to paint.
                 (PreviewImage::Missing, _, _, text) => FileChange::Add {
+                    ui_spec: None,
                     content: text.unwrap_or_default().into(),
                 },
                 (_, PreviewImage::Missing, text, _) => FileChange::Delete {
+                    ui_spec: None,
                     content: text.unwrap_or_default().into(),
                 },
                 _ => {
@@ -118,6 +120,7 @@ pub(super) fn changes_for_display(entries: Vec<PreviewChange>) -> HashMap<PathBu
                         return None;
                     }
                     FileChange::Update {
+                        ui_spec: None,
                         unified_diff,
                         move_path: None,
                     }

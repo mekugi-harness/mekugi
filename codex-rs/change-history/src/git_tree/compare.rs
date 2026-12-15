@@ -164,6 +164,7 @@ pub(super) fn compare(
                     .to_str()
                     .ok_or_else(|| invalid("change path cannot be represented as UTF-8"))?;
                 Ok(FileEvidence {
+                    ui_spec: None,
                     rel_path: rel_path.to_owned(),
                     abs_path: root.join(&transition.path),
                     moved_from: None,

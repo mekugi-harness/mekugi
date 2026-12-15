@@ -435,6 +435,7 @@ fn intercepted_exec_records_patch_without_a_terminal() -> anyhow::Result<()> {
     let changes = HashMap::from([(
         PathBuf::from("hello.txt"),
         FileChange::Add {
+            ui_spec: None,
             content: "hello\n".to_string(),
         },
     )]);

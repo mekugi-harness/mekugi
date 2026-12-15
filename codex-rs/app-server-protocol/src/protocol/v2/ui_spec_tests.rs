@@ -1,0 +1,132 @@
+use super::*;
+use crate::FileUpdateChange;
+use crate::ServerNotification;
+use crate::ThreadHistoryBuilder;
+use crate::build_turns_from_rollout_items;
+use crate::item_event_to_server_notification;
+use codex_protocol::ThreadId;
+use codex_protocol::items::FileChangeItem;
+use codex_protocol::items::TurnItem;
+use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::ItemCompletedEvent;
+use codex_protocol::protocol::PatchApplyStatus;
+use codex_protocol::protocol::PatchApplyUpdatedEvent;
+use codex_protocol::protocol::TurnStartedEvent;
+use codex_rollout::RolloutItem;
+use pretty_assertions::assert_eq;
+use serde_json::json;
+
+#[test]
+fn core_props_are_closed_but_future_elements_round_trip() {
+    let spec = json!({
+        "version": 1, "root": "card", "state": {"open": true}, "fallbackText": "Progress",
+        "elements": {
+            "card": {"type": "Card", "props": {"title": "Progress", "badge": "1/1", "status": "done"}, "children": ["list", "more"]},
+            "list": {"type": "Checklist", "props": {}, "children": ["step"]},
+            "step": {"type": "CheckItem", "props": {"label": "Compile", "status": "done", "index": 1}},
+            "more": {"type": "Chart", "props": {"title": "Builds", "points": [5, 3]}}
+        }
+    });
+    let parsed: UiSpec = serde_json::from_value(spec.clone()).unwrap();
+    assert!(matches!(
+        parsed.elements["more"],
+        UiElement::Unsupported { .. }
+    ));
+    assert_eq!(serde_json::to_value(parsed).unwrap(), spec);
+    for bad in [
+        json!({"type":"CheckItem", "props":{"label":"x","status":"unknown"}}),
+        json!({"type":"Callout", "props":{"tone":"success","body":"x"}}),
+        json!({"type":"Text", "props":{"body":"x","action":"run"}}),
+        json!({"type":"Card", "props":{}, "children":[]}),
+    ] {
+        assert!(serde_json::from_value::<UiElement>(bad).is_err());
+    }
+}
+
+#[test]
+fn live_history_and_rollout_preserve_the_same_per_file_spec_and_patch() {
+    let spec =
+        json!({"version":1,"root":"a","elements":{"a":{"type":"Text","props":{"body":"Note"}}}});
+    let changes: std::collections::HashMap<
+        std::path::PathBuf,
+        codex_protocol::protocol::FileChange,
+    > = serde_json::from_value(json!({
+        "a": {"type":"update", "unified_diff":"+hello", "move_path":null, "uiSpec":spec},
+        "b": {"type":"add", "content":"legacy"},
+        "c": {"type":"delete", "content":"old", "uiSpec":{"version":1}}
+    }))
+    .unwrap();
+    let expected = json!([
+        {"path":"a","kind":{"type":"update","move_path":null},"diff":"+hello","uiSpec":spec},
+        {"path":"b","kind":{"type":"add"},"diff":"legacy"},
+        {"path":"c","kind":{"type":"delete"},"diff":"old"}
+    ]);
+    let patch = EventMsg::PatchApplyUpdated(PatchApplyUpdatedEvent {
+        call_id: "id".into(),
+        changes: changes.clone(),
+        complete: true,
+    });
+    let ServerNotification::FileChangePatchUpdated(update) =
+        item_event_to_server_notification(patch, "thread", "turn")
+    else {
+        panic!("expected patch update")
+    };
+    assert_eq!(serde_json::to_value(update.changes).unwrap(), expected);
+
+    let start = EventMsg::TurnStarted(TurnStartedEvent {
+        turn_id: "turn".into(),
+        turn_attribution: None,
+        root_turn_id: None,
+        trace_id: None,
+        started_at: None,
+        model_context_window: None,
+    });
+    let event = EventMsg::ItemCompleted(ItemCompletedEvent {
+        thread_id: ThreadId::new(),
+        turn_id: "turn".into(),
+        item: TurnItem::FileChange(FileChangeItem {
+            id: "id".into(),
+            changes,
+            status: Some(PatchApplyStatus::Completed),
+            auto_approved: None,
+            stdout: None,
+            stderr: None,
+        }),
+        content_token_count: None,
+        started_at_ms: None,
+        completed_at_ms: 1,
+    });
+    let ServerNotification::ItemCompleted(live) =
+        item_event_to_server_notification(event.clone(), "thread", "turn")
+    else {
+        panic!("expected completed item")
+    };
+    let mut paged = ThreadHistoryBuilder::new();
+    paged.handle_live_paginated_event(&start);
+    paged.handle_live_paginated_event(&event);
+    let rollout = [RolloutItem::EventMsg(start), RolloutItem::EventMsg(event)];
+    let saved = serde_json::to_vec(&rollout).unwrap();
+    let replay = build_turns_from_rollout_items(&serde_json::from_slice::<Vec<_>>(&saved).unwrap());
+    for item in [
+        &live.item,
+        &paged.active_turn_snapshot().unwrap().items[0],
+        &replay[0].items[0],
+    ] {
+        assert_eq!(serde_json::to_value(item).unwrap()["changes"], expected);
+    }
+    let legacy = serde_json::from_value::<FileUpdateChange>(expected[1].clone()).unwrap();
+    assert_eq!(serde_json::to_value(legacy).unwrap(), expected[1]);
+}
+
+#[test]
+fn oversized_inline_spec_does_not_hide_the_raw_file_change() {
+    let changes = serde_json::from_value(json!({
+        "large": {"type":"add", "content":"raw", "uiSpec":{
+            "version":1,"root":"t","elements":{"t":{"type":"Text","props":{"body":"x".repeat(512 << 10)}}}
+        }}
+    })).unwrap();
+    assert_eq!(
+        serde_json::to_value(crate::convert_patch_changes(&changes)).unwrap(),
+        json!([{"path":"large","kind":{"type":"add"},"diff":"raw"}])
+    );
+}

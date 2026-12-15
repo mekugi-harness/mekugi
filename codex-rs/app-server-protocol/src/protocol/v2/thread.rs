@@ -16,6 +16,7 @@ use super::TurnEnvironmentParams;
 use super::TurnError;
 use super::TurnItemsView;
 use super::TurnStatus;
+use super::UiSpec;
 use super::UserInput;
 use super::shared::v2_enum_from_core;
 use crate::JsonSchema;
@@ -2810,6 +2811,10 @@ pub struct ThreadChangeCatalogState {
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]
 pub struct ThreadChangeFileDiff {
+    /// Supplemental inline presentation; path and diff remain authoritative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ui_spec: Option<UiSpec>,
     /// Present only on catalog reads; no snapshot content was read to produce this row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

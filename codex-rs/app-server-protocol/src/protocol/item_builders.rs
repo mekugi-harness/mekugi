@@ -26,6 +26,7 @@ use crate::protocol::v2::ItemGuardianApprovalReviewStartedNotification;
 use crate::protocol::v2::PatchApplyStatus;
 use crate::protocol::v2::PatchChangeKind;
 use crate::protocol::v2::ThreadItemPayload;
+use crate::protocol::v2::UiSpec;
 use codex_protocol::ThreadId;
 use codex_protocol::parse_command::ParsedCommand;
 use codex_protocol::protocol::ApplyPatchApprovalRequestEvent;
@@ -1659,6 +1660,13 @@ pub fn convert_patch_changes(changes: &HashMap<PathBuf, FileChange>) -> Vec<File
             path: path.to_string_lossy().into_owned(),
             kind: map_patch_change_kind(change),
             diff: format_file_change_diff(change),
+            ui_spec: match change {
+                FileChange::Add { ui_spec, .. }
+                | FileChange::Delete { ui_spec, .. }
+                | FileChange::Update { ui_spec, .. } => {
+                    ui_spec.clone().and_then(UiSpec::from_retained)
+                }
+            },
         })
         .collect();
     converted.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1677,11 +1685,12 @@ fn map_patch_change_kind(change: &FileChange) -> PatchChangeKind {
 
 fn format_file_change_diff(change: &FileChange) -> String {
     match change {
-        FileChange::Add { content } => content.clone(),
-        FileChange::Delete { content } => content.clone(),
+        FileChange::Add { content, .. } => content.clone(),
+        FileChange::Delete { content, .. } => content.clone(),
         FileChange::Update {
             unified_diff,
             move_path,
+            ..
         } => {
             if let Some(path) = move_path {
                 format!("{unified_diff}\n\nMoved to: {}", path.display())

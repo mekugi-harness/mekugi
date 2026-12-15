@@ -257,13 +257,8 @@ fn catalog_and_selected_patch_do_not_open_unrelated_blobs() {
     assert_eq!((patch.total_additions, patch.total_deletions), (1, 0));
 }
 
-#[test]
-fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
-    let workspace = tempfile::tempdir().unwrap();
-    let root = workspace.path();
-    let dir = root.join("history");
-    let store = ChangeHistoryStore::open(&dir).unwrap();
-    let metadata = |item: &str| ChangeMetadata {
+fn agent_fs_metadata(root: &Path, item: &str) -> ChangeMetadata {
+    ChangeMetadata {
         thread_id: "thread".into(),
         session_id: "session".into(),
         turn_id: "turn".into(),
@@ -274,8 +269,17 @@ fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
         created_at: 0,
         exit_code: None,
         summary: None,
-    };
+    }
+}
+
+#[test]
+fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let dir = root.join("history");
+    let store = ChangeHistoryStore::open(&dir).unwrap();
     let file = |path: &str, before: FileState, after: FileState| FileEvidence {
+        ui_spec: None,
         rel_path: path.into(),
         abs_path: root.join(path),
         moved_from: None,
@@ -288,7 +292,7 @@ fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
     let bytes = |mode, data: &[u8]| store.stage_blob(data, EntryKind::Regular { mode }).unwrap();
     store
         .record_evidence(
-            metadata("chmod"),
+            agent_fs_metadata(root, "chmod"),
             vec![file("tool", bytes(0o644, b"run"), bytes(0o755, b"run"))],
             None,
             None,
@@ -296,7 +300,7 @@ fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
         .unwrap();
     store
         .record_evidence(
-            metadata("copy"),
+            agent_fs_metadata(root, "copy"),
             vec![file(
                 "archive",
                 FileState::Missing,
@@ -311,7 +315,7 @@ fn saved_entry_captures_keep_mode_binary_and_tree_identity() {
         .unwrap();
     store
         .record_evidence(
-            metadata("remove"),
+            agent_fs_metadata(root, "remove"),
             vec![
                 file("build", tree, FileState::Missing),
                 file("build/a", bytes(0o644, b"removed\n"), FileState::Missing),
@@ -954,4 +958,146 @@ fn composed_first_page_returns_all_file_paths_beyond_limit() {
     .expect("second page");
     assert_eq!(second.files.len(), 1);
     assert!(second.file_paths.is_empty());
+}
+
+#[test]
+fn retained_ui_spec_follows_its_capture_not_the_current_file() {
+    use codex_app_server_protocol::UiElement;
+    use codex_app_server_protocol::UiSpec;
+    use codex_app_server_protocol::UiTextProps;
+    use serde_json::json;
+
+    let ws = tempfile::tempdir().unwrap();
+    let dir = ws.path().join("history");
+    let path = ws.path().join("report");
+    let spec = UiSpec {
+        version: 1,
+        root: "body".into(),
+        elements: [(
+            "body".into(),
+            UiElement::Text {
+                props: UiTextProps {
+                    body: "First edit".into(),
+                    muted: None,
+                    mono: None,
+                },
+                children: None,
+            },
+        )]
+        .into(),
+        state: None,
+        fallback_text: Some("Report".into()),
+    };
+    let store = ChangeHistoryStore::open(&dir).unwrap();
+    let stage = |content: &[u8]| {
+        store
+            .stage_blob(content, EntryKind::Regular { mode: 0o644 })
+            .unwrap()
+    };
+    let first = stage(b"captured\n");
+    for (call_id, before, after, ui_spec) in [
+        (
+            "first",
+            FileState::Missing,
+            first.clone(),
+            Some(serde_json::to_value(&spec).unwrap()),
+        ),
+        ("next", first, stage(b"later\n"), None),
+    ] {
+        store
+            .record_evidence(
+                agent_fs_metadata(ws.path(), call_id),
+                vec![FileEvidence {
+                    ui_spec,
+                    rel_path: "report".into(),
+                    abs_path: path.clone(),
+                    moved_from: None,
+                    kind: FileChangeKind::from_endpoints(&before, &after),
+                    before,
+                    after,
+                    coverage: CoverageStatus::Complete,
+                    scope: ChangeScope::Workspace,
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+    }
+    drop(store);
+    std::fs::write(&path, "unrelated local text").unwrap();
+    let read = |options, cursor| {
+        read_changes(
+            dir.clone(),
+            None,
+            None,
+            serde_json::from_value(options).unwrap(),
+            cursor,
+        )
+        .unwrap()
+    };
+    for params in [
+        json!({"threadId":"thread","perCapture":true,"limit":1}),
+        json!({"threadId":"thread","perCapture":true,"catalogOnly":true,"limit":1}),
+        json!({"threadId":"thread","receiptItemIds":["first","next"],"limit":1}),
+    ] {
+        let latest = read(params.clone(), None);
+        assert_eq!(latest.files[0].ui_spec, None);
+        let cursor = parse_cursor(latest.next_cursor.as_deref().unwrap()).unwrap();
+        let earlier = read(params, Some(cursor));
+        assert_eq!(earlier.changes[0].item_id, "first");
+        assert_eq!(earlier.files[0].ui_spec.as_ref(), Some(&spec));
+    }
+    let detail = read(json!({"threadId":"thread","itemId":"first"}), None);
+    assert_eq!(detail.files[0].ui_spec, Some(spec));
+    assert!(detail.files[0].unified_diff.contains("+captured"));
+    let composed = read(json!({"threadId":"thread"}), None);
+    assert_eq!(composed.files[0].ui_spec, None);
+    assert!(composed.files[0].unified_diff.contains("+later"));
+}
+
+#[test]
+fn inline_specs_share_the_capture_page_budget_without_hiding_edits() {
+    use serde_json::json;
+
+    let ws = tempfile::tempdir().unwrap();
+    let dir = ws.path().join("history");
+    let store = ChangeHistoryStore::open(&dir).unwrap();
+    let after = store
+        .stage_blob(&b"original\n"[..], EntryKind::Regular { mode: 0o644 })
+        .unwrap();
+    let files = (0..10).map(|index| {
+        let path = format!("file{index}");
+        // The last attachment is small in memory but exceeds 512 KiB when encoded.
+        let body = if index == 9 { "\u{1}".repeat(90_000) } else { "a".repeat(500_000) };
+        FileEvidence {
+            ui_spec: Some(json!({"version":1,"root":"t","elements":{"t":{"type":"Text","props":{"body":body}}}})),
+            abs_path: ws.path().join(&path),
+            rel_path: path,
+            moved_from: None,
+            kind: FileChangeKind::Add,
+            before: FileState::Missing,
+            after: after.clone(),
+            coverage: CoverageStatus::Complete,
+            scope: ChangeScope::Workspace,
+        }
+    }).collect();
+    store
+        .record_evidence(agent_fs_metadata(ws.path(), "edit"), files, None, None)
+        .unwrap();
+    let params: ThreadChangesReadParams = serde_json::from_value(json!({
+        "threadId": "thread", "perCapture": true, "limit": 100
+    }))
+    .unwrap();
+    let first = read_changes(dir.clone(), None, None, params.clone(), None).unwrap();
+    let cursor = parse_cursor(first.next_cursor.as_deref().unwrap()).unwrap();
+    let last = read_changes(dir, None, None, params, Some(cursor)).unwrap();
+    assert!(last.next_cursor.is_none());
+    for page in [&first, &last] {
+        assert!(serde_json::to_vec(page).unwrap().len() < CAPTURE_PAGE_BYTES);
+    }
+    assert_eq!(first.files.len() + last.files.len(), 10);
+    for file in first.files.iter().chain(&last.files) {
+        assert!(file.unified_diff.contains("+original"));
+        assert_eq!(file.ui_spec.is_some(), file.path != "file9");
+    }
 }

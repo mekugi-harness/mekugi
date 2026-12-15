@@ -4992,15 +4992,29 @@ impl ReviewDecision {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(tag = "type")]
 pub enum FileChange {
+    // Keep opaque presentation in the rollout, not the legacy approval
+    // schema. The app-server owns the typed v2 projection.
     Add {
         content: String,
+        #[serde(default, rename = "uiSpec", skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        #[ts(skip)]
+        ui_spec: Option<Value>,
     },
     Delete {
         content: String,
+        #[serde(default, rename = "uiSpec", skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        #[ts(skip)]
+        ui_spec: Option<Value>,
     },
     Update {
         unified_diff: String,
         move_path: Option<PathBuf>,
+        #[serde(default, rename = "uiSpec", skip_serializing_if = "Option::is_none")]
+        #[schemars(skip)]
+        #[ts(skip)]
+        ui_spec: Option<Value>,
     },
 }
 
@@ -6170,6 +6184,7 @@ mod tests {
                 changes: [(
                     PathBuf::from("new.txt"),
                     FileChange::Add {
+                        ui_spec: None,
                         content: "hello".into(),
                     },
                 )]
@@ -6297,6 +6312,7 @@ mod tests {
                 changes: [(
                     PathBuf::from("new.txt"),
                     FileChange::Add {
+                        ui_spec: None,
                         content: "hello".into(),
                     },
                 )]

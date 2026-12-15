@@ -474,6 +474,10 @@ pub struct PendingFileChange {
 /// Immutable persisted per-file change evidence inside a [`ChangeRecord`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct FileEvidence {
+    /// Optional server-owned presentation retained with this exact edit.
+    /// Change history does not interpret it or use it to compute mutations.
+    #[serde(default, rename = "uiSpec", skip_serializing_if = "Option::is_none")]
+    pub ui_spec: Option<serde_json::Value>,
     pub rel_path: String,
     pub abs_path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]

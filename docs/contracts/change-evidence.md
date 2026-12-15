@@ -14,6 +14,20 @@ reusing their IDs.
 An empty Saved Diff means no saved evidence, not an unchanged workspace.
 Rewind is not a workspace checkpoint.
 
+### Inline presentation
+
+A producer may attach a flat version-1 `uiSpec` to each file in the edit
+it publishes. Direct transcript changes and provisional updates carry it
+on `changes[]`; captured edits carry it on the corresponding retained file
+and expose it on `thread/changes/read` `files[]`. Use the spec on that row,
+never an unrelated capture with the same path or the current workspace
+contents. A composed file uses its final endpoint, even when that endpoint
+has no spec. The attachment does not replace the patch or alter undo data.
+
+The server omits malformed specs and specs over 512 KiB of encoded JSON
+so presentation cannot consume an entire capture page. Renderers may
+display an unknown element's fallback text instead of evaluating its data.
+
 ## Agent-authored changes
 
 Stock JS cells expose a [seven-method `fs` global][fs] on the turn

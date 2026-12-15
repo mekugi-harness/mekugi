@@ -13,6 +13,7 @@ use codex_app_server_protocol::ThreadChangeFileDiff;
 use codex_app_server_protocol::ThreadChangeOrigin;
 use codex_app_server_protocol::ThreadChangesReadParams;
 use codex_app_server_protocol::ThreadChangesReadResponse;
+use codex_app_server_protocol::UiSpec;
 use codex_change_history::ChangeAuthor;
 use codex_change_history::ChangeHistoryStore;
 use codex_change_history::ChangeRecord;
@@ -415,6 +416,7 @@ fn bound_review_page(
 fn wire_file(diff: ComposedFileDiff) -> ThreadChangeFileDiff {
     let stats = diff.stats;
     ThreadChangeFileDiff {
+        ui_spec: stats.ui_spec.and_then(UiSpec::from_retained),
         catalog_state: None,
         path: stats.rel_path,
         absolute_path: stats.abs_path.display().to_string(),
@@ -512,6 +514,7 @@ fn capture_metadata(
         .chain(record.incomplete.iter().cloned())
         .collect();
     ThreadChangeFileDiff {
+        ui_spec: first.ui_spec.clone().and_then(UiSpec::from_retained),
         catalog_state: (*mode == CapturePageMode::Catalog).then(|| ThreadChangeCatalogState {
             before: first.before.review_identity(),
             after: first.after.review_identity(),

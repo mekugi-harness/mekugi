@@ -4084,6 +4084,7 @@ mod tests {
                 changes: [(
                     PathBuf::from("README.md"),
                     codex_protocol::protocol::FileChange::Add {
+                        ui_spec: None,
                         content: "hello\n".into(),
                     },
                 )]
@@ -4140,6 +4141,7 @@ mod tests {
             ThreadItemPayload::FileChange {
                 id: "patch-declined".into(),
                 changes: vec![FileUpdateChange {
+                    ui_spec: None,
                     path: "README.md".into(),
                     kind: PatchChangeKind::Add,
                     diff: "hello\n".into(),
@@ -4839,6 +4841,7 @@ mod tests {
                 changes: [(
                     PathBuf::from("README.md"),
                     codex_protocol::protocol::FileChange::Add {
+                        ui_spec: None,
                         content: "hello\n".into(),
                     },
                 )]
@@ -4870,6 +4873,7 @@ mod tests {
                 &ThreadItemPayload::FileChange {
                     id: "patch-call".into(),
                     changes: vec![FileUpdateChange {
+                        ui_spec: None,
                         path: "README.md".into(),
                         kind: PatchChangeKind::Add,
                         diff: "hello\n".into(),
@@ -4908,6 +4912,7 @@ mod tests {
                 changes: [(
                     PathBuf::from("README.md"),
                     codex_protocol::protocol::FileChange::Add {
+                        ui_spec: None,
                         content: "hello\n".into(),
                     },
                 )]
@@ -4942,6 +4947,7 @@ mod tests {
                 &ThreadItemPayload::FileChange {
                     id: "patch-call".into(),
                     changes: vec![FileUpdateChange {
+                        ui_spec: None,
                         path: "README.md".into(),
                         kind: PatchChangeKind::Add,
                         diff: "hello\n".into(),

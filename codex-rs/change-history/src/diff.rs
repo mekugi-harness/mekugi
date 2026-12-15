@@ -25,6 +25,8 @@ use crate::store::ChangeHistoryStore;
 /// Per-file statistics and provenance in a composed summary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileDiffStats {
+    /// Presentation of the final endpoint, never an earlier edit of the same path.
+    pub ui_spec: Option<serde_json::Value>,
     pub rel_path: String,
     pub abs_path: PathBuf,
     pub change_ids: Vec<ChangeId>,
@@ -54,6 +56,7 @@ pub struct ComposedFileDiff {
 }
 
 pub(crate) struct ComposedFileTransition<T = FileSnapshot> {
+    pub(crate) ui_spec: Option<serde_json::Value>,
     pub(crate) rel_path: String,
     pub(crate) abs_path: PathBuf,
     pub(crate) moved_from: Option<String>,
@@ -367,6 +370,7 @@ fn fold_transitions<'a, T: FoldEndpoint>(
                 *last_seq = record.sequence;
                 existing.change_ids.push(record.id.clone());
                 existing.after = after;
+                existing.ui_spec = file.ui_spec.clone();
                 existing.rel_path = file.rel_path.clone();
                 existing.abs_path = file.abs_path.clone();
                 if existing.moved_from.is_none() {
@@ -385,6 +389,7 @@ fn fold_transitions<'a, T: FoldEndpoint>(
                     (
                         record.sequence,
                         ComposedFileTransition {
+                            ui_spec: file.ui_spec.clone(),
                             rel_path: file.rel_path.clone(),
                             abs_path: file.abs_path.clone(),
                             moved_from: file.moved_from.clone(),
@@ -785,6 +790,7 @@ impl FileEndpoints<'_> {
             &mut after,
         )?;
         Ok(ComposedFileTransition {
+            ui_spec: self.last.ui_spec.clone(),
             rel_path,
             abs_path,
             moved_from,
@@ -936,6 +942,7 @@ impl ComposedFileTransition<ReviewEndpoint> {
         };
         let (additions, deletions) = text_counts.unwrap_or_default();
         FileDiffStats {
+            ui_spec: self.ui_spec,
             rel_path: self.rel_path,
             abs_path: self.abs_path,
             change_ids: self.change_ids,

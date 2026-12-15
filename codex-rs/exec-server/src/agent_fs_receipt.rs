@@ -174,6 +174,7 @@ impl Receipt {
             let abs_path = PathBuf::from(path);
             let kind = FileChangeKind::from_endpoints(&before, &after);
             files.push(FileEvidence {
+                ui_spec: None,
                 abs_path,
                 rel_path,
                 moved_from: None,

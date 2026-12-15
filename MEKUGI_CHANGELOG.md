@@ -395,6 +395,10 @@ git diff rust-v0.173.0 HEAD
   workspace without traversing directory symlinks. VCS metadata is
   excluded even when ignored files are requested. The explicit-root fuzzy
   search interface is unchanged.
+- File changes and retained `thread/changes/read` files may carry an inline
+  `uiSpec` alongside their original patch. This flat, versioned presentation
+  follows the captured file across live updates and replay. Older records
+  omit it; clients can use the patch without rendering the spec.
 - `thread/changes/read` returns native diffs, provenance, display labels, and
   signed line totals, with optional caller filtering. Per-capture pages can
   continue inside a patch and report totals for the page. An origin's full

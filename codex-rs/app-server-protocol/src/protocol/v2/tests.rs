@@ -4131,6 +4131,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         changes: [(
             PathBuf::from("README.md"),
             codex_protocol::protocol::FileChange::Add {
+                ui_spec: None,
                 content: "hello\n".to_string(),
             },
         )]
@@ -4147,6 +4148,7 @@ fn core_turn_item_into_thread_item_converts_supported_variants() {
         ThreadItemPayload::FileChange {
             id: "patch-1".to_string(),
             changes: vec![FileUpdateChange {
+                ui_spec: None,
                 path: "README.md".to_string(),
                 kind: PatchChangeKind::Add,
                 diff: "hello\n".to_string(),

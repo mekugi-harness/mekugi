@@ -513,6 +513,7 @@ fn mchanges_reviews_entry_identity_separately_from_text_lines() {
     let f = Fixture::new();
     let blob = |bytes: &[u8], kind| f.store.stage_blob(bytes, kind).unwrap();
     let entry = |path: &str, before: FileState, after: FileState| FileEvidence {
+        ui_spec: None,
         rel_path: path.into(),
         abs_path: f.ws.join(path),
         kind: FileChangeKind::from_endpoints(&before, &after),
@@ -695,6 +696,7 @@ fn mchanges_export_applies_cleanly_with_git_apply() {
 
     let blob = |bytes: &[u8], kind| f.store.stage_blob(bytes, kind).unwrap();
     let entry = |path: &str, before: FileState, after: FileState| FileEvidence {
+        ui_spec: None,
         rel_path: path.into(),
         abs_path: f.ws.join(path),
         kind: FileChangeKind::from_endpoints(&before, &after),
