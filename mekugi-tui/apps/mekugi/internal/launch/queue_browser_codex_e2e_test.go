@@ -123,6 +123,12 @@ func TestWaitingEditsAndPermissionsThroughNativeBrowser(t *testing.T) {
 				steps.waitVisible(`button[aria-label="Steer turn"]`)
 				steps.resize(1120, 900)
 				steps.clickRole("button", "Changes")
+				steps.waitFor(`[...document.querySelectorAll('[role="dialog"]')].some(panel => panel.textContent.includes('Saved Diff'))`)
+				steps.press("Escape")
+				steps.waitFor(`document.activeElement?.getAttribute('aria-label') === 'Changes'`)
+				// Exercise the dock just above the new minimum reading and inspection width.
+				steps.resize(1200, 900)
+				steps.clickRole("button", "Changes")
 				steps.waitFor(`(() => {
 				const form = document.querySelector('#composer-text')?.closest('form');
 				const bounds = form?.getBoundingClientRect();
