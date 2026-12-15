@@ -1,10 +1,11 @@
 Desktop navigation
 - navigation "Threads":
   - text: Mekugi
+  - button "Quick switcher"
   - button "Hide sidebar"
   - button "New thread"
-  - button "Quick switcher"
   - heading "Machines" [level=2]
+  - button "Manage machines"
   - list "Execution machines":
     - listitem:
       - button "Studio Connected 1 thread needs attention"
@@ -16,8 +17,7 @@ Desktop navigation
   - button "All workspaces 2" [pressed]
   - button "design 1"
   - button "data 1"
-  - button "Manage machines"
-  - 'button "Theme: System"'
+  - button "Settings"
 
 Studio workbench
 - main "Studio":
