@@ -2,7 +2,8 @@
   import { preferences } from "./preferences.svelte";
   import { semantic } from "./semantic.svelte";
   import { useSettings } from "./Settings.svelte";
-  import DisplaySettings, { displaySegment } from "./DisplaySettings.svelte";
+  import DisplaySettings from "./DisplaySettings.svelte";
+  import { segment, segments } from "./ui/RadioChoices.svelte";
   import Button from "./ui/Button.svelte";
   import * as Popover from "./ui/popover";
   import * as ToggleGroup from "./ui/toggle-group";
@@ -53,11 +54,11 @@
             }
           }
           spacing={1}
-          class="grid w-28 grid-cols-2 gap-0.5 rounded-control bg-active/80 p-0.5"
+          class={segments + " max-w-28"}
           aria-label="Predictions"
         >
           {#each ["off", "on"] as option (option)}
-            <ToggleGroup.Item value={option} class={displaySegment}
+            <ToggleGroup.Item value={option} class={segment}
               >{option === "on" ? "On" : "Off"}</ToggleGroup.Item
             >
           {/each}

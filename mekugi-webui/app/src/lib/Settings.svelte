@@ -1,11 +1,14 @@
 <script lang="ts" module>
   import { createContext } from "svelte";
+  import Palette from "@lucide/svelte/icons/palette";
+  import MessageSquare from "@lucide/svelte/icons/message-square";
+  import Monitor from "@lucide/svelte/icons/monitor";
   import type { Machine } from "./hub.svelte";
 
   const sections = [
-    { name: "Appearance", icon: "sun", group: "Preferences" },
-    { name: "Conversation", icon: "sliders", group: null },
-    { name: "Machines", icon: "server", group: "Connections" },
+    { name: "Appearance", icon: Palette, group: "Preferences" },
+    { name: "Conversation", icon: MessageSquare, group: null },
+    { name: "Machines", icon: Monitor, group: "Connections" },
   ] as const;
   export type SettingsPage = (typeof sections)[number]["name"];
   export const [useSettings, provideSettings] =
@@ -39,6 +42,26 @@
   let recovery = $state.raw(untrack(() => focus));
   const page = $derived(selected ?? (desktop.current ? "Appearance" : undefined));
   let content = $state<HTMLDivElement | null>(null);
+
+  // A virtual keyboard can shrink the visible viewport without changing dvh.
+  $effect(() => {
+    const viewport = window.visualViewport;
+    const sheet = content;
+    if (desktop.current || !viewport || !sheet) return;
+    const resize = () => {
+      sheet.style.bottom = Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px";
+      sheet.style.maxHeight = Math.min(innerHeight * 0.92, viewport.height * 0.92) + "px";
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
+      sheet.style.removeProperty("bottom");
+      sheet.style.removeProperty("max-height");
+    };
+  });
 
   async function navigate(next?: SettingsPage) {
     const previous = page;
@@ -91,20 +114,20 @@
     onOpenAutoFocus={initialFocus}
     onCloseAutoFocus={(e) => e.preventDefault()}
     onInteractOutside={(e) => e.preventDefault()}
-    class="settings-sheet flex h-[min(41rem,86dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-sheet bg-surface p-0 text-body text-ink max-md:w-[min(560px,calc(100vw-24px))] max-sm:h-auto max-sm:max-h-[92dvh] max-sm:w-screen max-sm:pb-safe-2"
+    class="settings-sheet flex h-[min(41rem,84dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-[0.9375rem] border border-(--mk-edge) bg-popover p-0 text-body text-ink ring-0 max-md:top-auto max-md:bottom-0 max-md:h-auto max-md:max-h-[92dvh] max-md:w-[min(36rem,100vw)] max-md:translate-y-0 max-md:rounded-b-none max-md:border-b-0 max-md:pb-[max(0.8rem,env(safe-area-inset-bottom))]"
   >
     <Dialog.Title class="sr-only">Settings</Dialog.Title>
     <nav
       aria-label="Settings categories"
       class={[
-        "navigation-rail navigation-divider w-full min-w-0 shrink-0 overflow-y-auto overscroll-contain pb-4 md:w-52 md:border-r",
+        "navigation-rail navigation-divider w-full min-h-0 min-w-0 shrink-0 overflow-y-auto overscroll-contain pb-5 md:w-52 md:border-r",
         page && "max-md:hidden",
       ]}
     >
       <div
         class="navigation-crown sticky top-0 z-10 flex min-h-14 items-center justify-between border-b bg-inherit px-5 max-md:pr-3"
       >
-        <span aria-hidden="true" class="text-base font-semibold tracking-tight">Settings</span>
+        <span aria-hidden="true" class="text-base font-[540]">Settings</span>
         {#if !desktop.current}<Button
             icon="close"
             variant="quiet"
@@ -112,12 +135,12 @@
             onclick={onclose}
           />{/if}
       </div>
-      <div class="grid gap-0.5 px-3 pt-4">
+      <div class="grid px-[0.65rem] pt-4 max-md:pt-3">
         {#each sections as section, index (section.name)}
           {#if section.group}
             <div
               aria-hidden="true"
-              class="mb-1 px-2.5 text-tiny font-medium tracking-wider text-muted uppercase"
+              class="mb-1 px-2.5 text-small leading-[1.125rem] text-muted"
               class:mt-5={index > 0}
             >
               {section.group}
@@ -128,13 +151,13 @@
             type="button"
             data-page={section.name}
             aria-current={active ? "page" : undefined}
-            class="navigation-row group flex min-h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-ink transition-colors aria-[current=page]:font-semibold max-md:min-h-11 pointer-coarse:min-h-11"
+            class="navigation-row group flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left font-[460] text-(--mk-ink) transition-colors aria-[current=page]:font-[530] aria-[current=page]:text-ink max-md:min-h-11 pointer-coarse:min-h-11"
             onclick={() => navigate(section.name)}
           >
             <span
-              class="grid size-5 shrink-0 place-items-center text-muted group-aria-[current=page]:text-ink"
+              class="grid size-[1.0625rem] shrink-0 place-items-center text-muted group-aria-[current=page]:text-ink"
             >
-              <Icon name={section.icon} size={16} />
+              <section.icon aria-hidden="true" strokeWidth={1.65} class="size-full" />
             </span>
             <span class="min-w-0 break-words">{section.name}</span>
             <span class="ml-auto -rotate-90 text-muted md:hidden"
@@ -147,7 +170,7 @@
     {#if page}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <header
-          class="flex min-h-14 shrink-0 items-center gap-2 border-b border-rule px-5 max-md:px-2"
+          class="flex min-h-14 shrink-0 items-center gap-2 border-b border-rule pr-3 pl-6 max-md:px-2"
         >
           {#if !desktop.current}<Button
               data-back
@@ -156,13 +179,16 @@
               label="Back to settings"
               onclick={() => navigate()}
             />{/if}
-          <h2 class="flex-1 text-base font-semibold tracking-tight" aria-live="polite">{page}</h2>
+          <span aria-hidden="true" class="text-muted max-md:hidden">Settings &nbsp;/</span>
+          <h2 class="flex-1 text-base font-[540]" aria-live="polite">{page}</h2>
           <Button icon="close" variant="quiet" label="Close dialog" onclick={onclose} />
         </header>
         {#key page}
-          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain max-sm:flex-auto">
+          <div
+            class="min-h-0 flex-1 overflow-y-auto overscroll-contain max-md:flex-auto md:bg-[color-mix(in_srgb,var(--mk-plane)_46%,var(--mk-menu))]"
+          >
             <div
-              class="mx-auto grid max-w-[46.5rem] gap-6 px-7 py-7 max-sm:gap-5 max-sm:px-4 max-sm:py-5"
+              class="mx-auto grid max-w-[38.75rem] grid-cols-1 gap-5 px-4 py-[1.35rem] max-md:gap-4 max-md:py-4"
             >
               {#if page === "Machines"}
                 <MachineSettings focus={recovery} {onclose} />

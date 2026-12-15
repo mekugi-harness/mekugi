@@ -136,9 +136,18 @@ async (page) => {
     });
   }
   await settings.click();
-  const effort = page.getByRole("group", { name: "Reasoning effort" });
-  await effort.getByRole("button", { name: "high", exact: true }).click();
-  const fast = page.getByRole("button", { name: "Fast", exact: true });
+  const sheet = page.getByRole("dialog", { name: "Model settings" });
+  await sheet.getByRole("button", { name: "Close model settings" }).waitFor();
+  const fits = await sheet.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    return Math.abs(bounds.bottom - innerHeight) < 1 && el.scrollWidth <= el.clientWidth &&
+      [...el.querySelectorAll("button")].filter((b) => b.offsetWidth).every((b) =>
+        b.offsetHeight >= 44 && b.offsetWidth >= 44);
+  });
+  if (!fits) throw new Error("Phone model sheet or touch controls overflowed");
+  const effort = page.getByRole("radiogroup", { name: "Reasoning effort" });
+  await effort.getByRole("radio", { name: "high", exact: true }).click();
+  const fast = page.getByRole("radio", { name: "Fast", exact: true });
   await fast.click();
   await page.keyboard.press("Escape");
   if (settingUpdates.length !== 2 || settingUpdates[0].effort !== "high" ||

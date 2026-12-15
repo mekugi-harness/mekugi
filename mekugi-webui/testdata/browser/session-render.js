@@ -230,17 +230,20 @@ async (page) => {
   await noDefault.waitFor();
   const settings = page.getByTitle("Model settings", { exact: true });
   await settings.click();
-  await page.getByRole("button", { name: "GPT fixture", exact: true }).click();
-  const reasoning = page.getByRole("group", { name: "Reasoning effort" });
-  await reasoning.getByRole("button", { name: "medium", exact: true }).click();
+  await page.getByRole("radio", { name: "GPT fixture", exact: true }).click();
+  const reasoning = page.getByRole("radiogroup", { name: "Reasoning effort" });
+  if (await page.getByRole("radiogroup", { name: "Speed" }).count()) {
+    throw new Error("The new-thread picker exposed a thread-only speed control");
+  }
+  await reasoning.getByRole("radio", { name: "medium", exact: true }).click();
   await page.keyboard.press("Escape");
   await start.click();
   await noDefault.waitFor();
 
   await settings.click();
-  const defaultEffort = reasoning.getByRole("button", { name: "Default", exact: true });
+  const defaultEffort = reasoning.getByRole("radio", { name: "Default", exact: true });
   await defaultEffort.click();
-  if (await defaultEffort.getAttribute("aria-pressed") !== "true") {
+  if (await defaultEffort.getAttribute("aria-checked") !== "true") {
     throw new Error("Reset reasoning was not selected");
   }
   await page.keyboard.press("Escape");
@@ -256,8 +259,8 @@ async (page) => {
   }
   await sidebar.getByRole("link", { name: thread.name }).click();
   await page.getByTitle("Model settings", { exact: true }).click();
-  await page.getByRole("button", { name: "Vendor model", exact: true }).waitFor();
-  if (await page.getByRole("button", { name: "GPT fixture", exact: true }).count()) {
+  await page.getByRole("radio", { name: "Vendor model", exact: true }).waitFor();
+  if (await page.getByRole("radio", { name: "GPT fixture", exact: true }).count()) {
     throw new Error("The composer picker showed the machine's default catalog");
   }
   await page.keyboard.press("Escape");
