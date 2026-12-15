@@ -417,7 +417,7 @@ await tools.exec_command({cmd:"sleep 82",shell:"/bin/bash",login:false,backgroun
 							entry => entry.querySelector('summary')?.textContent.includes('keep.txt'));
 						return !document.querySelector('[aria-label="Live edits"]') &&
 							file?.textContent.includes('mchanges apply') &&
-							file.querySelector('.bg-add')?.textContent.includes('captured');
+							file.querySelector('[data-diff-row=add]')?.textContent.includes('captured');
 					})()`)
 						steps.clickRole("button", "Changes")
 					}
