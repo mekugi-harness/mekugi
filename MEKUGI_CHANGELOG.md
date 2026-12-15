@@ -254,6 +254,9 @@ git diff rust-v0.173.0 HEAD
   Model discovery on custom or overridden routes uses the provider catalog,
   including OpenAI-compatible ID lists, without substituting bundled GPT models.
   Catalogs that list only IDs require an explicit model to start a session.
+- A thread-scoped `account/read` (`threadId`) resolves the loaded thread's
+  provider auth requirements and credentials instead of the server's
+  non-project default.
 - A thread-scoped `account/rateLimits/read` uses the thread's Codex account
   and returns no quota on custom or overridden routes. Live Codex quota
   updates include the source thread ID and are not emitted for those routes.

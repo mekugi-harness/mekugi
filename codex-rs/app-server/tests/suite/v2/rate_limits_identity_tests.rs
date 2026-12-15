@@ -339,3 +339,122 @@ async fn security_setup_rechecks_login_mode_after_backend_response(
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn account_read_uses_the_threads_provider_auth_requirements() -> Result<()> {
+    use codex_app_server_protocol::Account;
+    use codex_app_server_protocol::GetAccountParams;
+    use codex_app_server_protocol::GetAccountResponse;
+    use codex_protocol::account::PlanType;
+    use wiremock::MockServer;
+
+    let backend = MockServer::start().await;
+    let home = TempDir::new()?;
+    let catalog = home.path().join("models.json");
+    std::fs::write(
+        &catalog,
+        serde_json::to_vec(&codex_models_manager::bundled_models_response()?)?,
+    )?;
+    let uri = backend.uri();
+    std::fs::write(
+        home.path().join("config.toml"),
+        format!(
+            r#"
+chatgpt_base_url = "{uri}"
+model_catalog_json = {catalog}
+[model_providers.custom]
+name = "Custom"
+base_url = "{uri}/custom/v1"
+requires_openai_auth = false
+[model_providers.custom_auth]
+name = "Custom Auth"
+base_url = "{uri}/custom-auth/v1"
+requires_openai_auth = true
+"#,
+            catalog = serde_json::to_string(&catalog)?
+        ),
+    )?;
+    write_chatgpt_auth(
+        home.path(),
+        ChatGptAuthFixture::new("codex-access-token")
+            .email("dev@example.com")
+            .plan_type("team"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .with_env_overrides(&[("OPENAI_API_KEY", None), ("CODEX_API_KEY", None)])
+        .build_initialized()
+        .await?;
+
+    let expected_chatgpt = Some(Account::Chatgpt {
+        email: Some("dev@example.com".to_string()),
+        plan_type: PlanType::Team,
+        workspace_name: None,
+    });
+
+    for (provider, expected_account, expected_requires_openai_auth) in [
+        ("openai", expected_chatgpt.clone(), true),
+        ("custom", None, false),
+        ("custom_auth", expected_chatgpt.clone(), true),
+    ] {
+        let id = app
+            .send_thread_start_request(ThreadStartParams {
+                model_provider: Some(provider.into()),
+                model: Some("gpt-5.4".into()),
+                ephemeral: Some(true),
+                ..Default::default()
+            })
+            .await?;
+        let started: ThreadStartResponse = app.read_response(id).await?;
+        let id = app
+            .send_get_account_request(GetAccountParams {
+                thread_id: Some(started.thread.id),
+                refresh_token: false,
+            })
+            .await?;
+        let response: GetAccountResponse = app.read_response(id).await?;
+        assert_eq!(
+            response,
+            GetAccountResponse {
+                account: expected_account,
+                user_id: None,
+                requires_openai_auth: expected_requires_openai_auth,
+                workspace_routing: None,
+            },
+            "{provider}"
+        );
+    }
+
+    // Un-scoped account/read retains the server's non-project default behavior.
+    let id = app
+        .send_get_account_request(GetAccountParams {
+            refresh_token: false,
+            ..Default::default()
+        })
+        .await?;
+    let global: GetAccountResponse = app.read_response(id).await?;
+    assert_eq!(
+        global,
+        GetAccountResponse {
+            account: expected_chatgpt,
+            user_id: None,
+            requires_openai_auth: true,
+            workspace_routing: None,
+        }
+    );
+
+    // Unknown thread ID fails with an invalid-request error.
+    let id = app
+        .send_get_account_request(GetAccountParams {
+            thread_id: Some("00000000-0000-0000-0000-000000000000".to_string()),
+            refresh_token: false,
+        })
+        .await?;
+    let error = app
+        .read_stream_until_error_message(RequestId::Integer(id))
+        .await?;
+    assert_eq!(error.error.code, -32600);
+    Ok(())
+}

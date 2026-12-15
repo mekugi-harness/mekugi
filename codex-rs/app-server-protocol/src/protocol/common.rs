@@ -2737,6 +2737,7 @@ mod tests {
             request_id: request_id(),
             params: v2::GetAccountParams {
                 refresh_token: false,
+                ..Default::default()
             },
         };
         assert_eq!(
@@ -3731,6 +3732,7 @@ mod tests {
             request_id: RequestId::Integer(6),
             params: v2::GetAccountParams {
                 refresh_token: false,
+                ..Default::default()
             },
         };
         assert_eq!(
@@ -3744,6 +3746,7 @@ mod tests {
         let request = ClientRequest::GetAccount {
             request_id: RequestId::Integer(7),
             params: v2::GetAccountParams {
+                thread_id: Some("thr-1".to_string()),
                 refresh_token: true,
             },
         };
@@ -3752,6 +3755,7 @@ mod tests {
                 "method": "account/read",
                 "id": 7,
                 "params": {
+                    "threadId": "thr-1",
                     "refreshToken": true
                 }
             }),

@@ -264,6 +264,12 @@ impl AccountRequestProcessor {
         &self,
         params: GetAccountParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        if let Some(thread_id) = params.thread_id.as_deref() {
+            return self
+                .get_thread_account(thread_id, params.refresh_token)
+                .await
+                .map(|response| Some(response.into()));
+        }
         self.refresh_token_if_requested(params.refresh_token).await;
         let read = self
             .read_account(/*request*/ None)
@@ -291,21 +297,87 @@ impl AccountRequestProcessor {
                 account,
                 user_id: read.user_id,
                 requires_openai_auth: read.account_state.requires_openai_auth,
-                workspace_routing: read.workspace_routing.map(|routing| {
-                    codex_app_server_protocol::WorkspaceRouting {
-                        chatgpt_account_id: routing.chatgpt_account_id,
-                        backend_origin: routing.backend_origin,
-                        account_routing_override: match routing.account_routing_override.as_str() {
-                            "NO_CONSTRAINT" => AccountRoutingOverride::NoConstraint,
-                            "us" => AccountRoutingOverride::Us,
-                            "us_cr" => AccountRoutingOverride::UsCr,
-                            _ => unreachable!("routing discovery validates the override"),
-                        },
-                    }
-                }),
+                workspace_routing: read.workspace_routing.map(workspace_routing_to_api),
             }
             .into(),
         ))
+    }
+
+    #[tracing::instrument(skip_all, fields(thread_id))]
+    async fn get_thread_account(
+        &self,
+        thread_id: &str,
+        refresh_token: bool,
+    ) -> Result<GetAccountResponse, JSONRPCErrorError> {
+        let thread = lookup_loaded_thread(&self.thread_manager, thread_id).await?;
+        let config = thread.config().await;
+        let auth_manager = self.thread_manager.auth_for_config(&config);
+        if refresh_token && config.model_provider.requires_openai_auth {
+            if Arc::ptr_eq(&auth_manager, &self.auth_manager) {
+                self.refresh_token_if_requested(/*refresh_token*/ true)
+                    .await;
+            } else {
+                let _ = auth_manager.refresh_token().await;
+            }
+        }
+        let provider = create_model_provider(
+            config.model_provider.clone(),
+            Some(Arc::clone(&auth_manager)),
+        );
+        let account_state = provider
+            .account_state()
+            .map_err(|error| invalid_request(error.to_string()))?;
+        let is_chatgpt = matches!(
+            &account_state.account,
+            Some(ProviderAccount::Chatgpt { .. })
+        );
+        let auth = auth_manager.auth_cached();
+        let user_id = auth
+            .as_ref()
+            .filter(|_| is_chatgpt)
+            .and_then(CodexAuth::get_chatgpt_user_id);
+        let mut account = account_state.account.map(Account::from);
+        let mut workspace_routing = None;
+        if is_chatgpt
+            && uses_codex_account_rate_limits(&config)
+            && Arc::ptr_eq(&auth_manager, &self.auth_manager)
+            && let Some(account_id) = auth.as_ref().and_then(CodexAuth::get_account_id)
+        {
+            let generation = self
+                .auth_manager
+                .auth_change_state_receiver()
+                .borrow()
+                .generation;
+            let key = WorkspaceRoutingKey {
+                auth_generation: generation,
+                chatgpt_account_id: account_id,
+                effective_chatgpt_base_url: config.chatgpt_base_url.clone(),
+                required_chatgpt_base_url: config
+                    .config_layer_stack
+                    .requirements_toml()
+                    .chatgpt_base_url
+                    .clone(),
+            };
+            let cached = self
+                .workspace_routing
+                .lock()
+                .await
+                .as_ref()
+                .filter(|cached| cached.key == key)
+                .cloned();
+            if let Some(cached) = cached {
+                if let Some(Account::Chatgpt { workspace_name, .. }) = &mut account {
+                    *workspace_name = cached.name;
+                }
+                workspace_routing = Some(workspace_routing_to_api(cached.routing));
+            }
+        }
+        Ok(GetAccountResponse {
+            account,
+            user_id,
+            requires_openai_auth: account_state.requires_openai_auth,
+            workspace_routing,
+        })
     }
 
     pub(super) async fn read_account(
@@ -591,6 +663,21 @@ impl AccountRequestProcessor {
             return Err(WorkspaceRoutingError::AccountChanged.into());
         }
         result
+    }
+}
+
+fn workspace_routing_to_api(
+    routing: WorkspaceRouting,
+) -> codex_app_server_protocol::WorkspaceRouting {
+    codex_app_server_protocol::WorkspaceRouting {
+        chatgpt_account_id: routing.chatgpt_account_id,
+        backend_origin: routing.backend_origin,
+        account_routing_override: match routing.account_routing_override.as_str() {
+            "NO_CONSTRAINT" => AccountRoutingOverride::NoConstraint,
+            "us" => AccountRoutingOverride::Us,
+            "us_cr" => AccountRoutingOverride::UsCr,
+            _ => unreachable!("routing discovery validates the override"),
+        },
     }
 }
 
