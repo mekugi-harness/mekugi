@@ -31,7 +31,7 @@ permissions:
 env:
   NODE_VERSION: '26.13.1'
   BUN_VERSION: '1.4.5'
-  PLAYWRIGHT_CLI_VERSION: '0.1.25'
+  PLAYWRIGHT_CLI_VERSION: '0.1.26'
 
 defaults:
   run:
@@ -102,14 +102,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check and build browser assets
-        run: |
-          just webui-check webui
-          test -s mekugi-webui/dist/app/index.html
       - name: Install Playwright and its pinned headless browser
         run: |
           npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
           playwright-cli install-browser chromium --no-shell --with-deps
+      - name: Check and build browser assets
+        run: |
+          just webui-check webui
+          test -s mekugi-webui/dist/app/index.html
       - name: Test built WebUI renders
         run: just test-browser-renders
 
@@ -173,6 +173,11 @@ jobs:
       - name: Check formatting
         if: matrix.platform == 'linux_amd64'
         run: just fmt-check
+      - name: Install Playwright and its pinned headless browser
+        if: matrix.platform == 'linux_amd64'
+        run: |
+          npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
+          playwright-cli install-browser chromium --no-shell --with-deps
       - name: Check web UI
         if: matrix.platform == 'linux_amd64'
         run: just webui-check
@@ -346,11 +351,6 @@ jobs:
           MEKUGI_REQUIRE_NATIVE_INTEGRATION=1 PATH="$installed:$PATH" \
             just test ./mekugi-tui/apps/mekugi/internal/launch \
             -run '^TestDirectNativeRealAppServerIntegration$' -count=1 -v
-      - name: Install Playwright and its pinned headless browser
-        if: matrix.platform == 'linux_amd64'
-        run: |
-          npm install --global "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}"
-          playwright-cli install-browser chromium --no-shell --with-deps
       - name: Test browser renders and browser/terminal behavior with the packaged native runtime
         if: matrix.platform == 'linux_amd64'
         run: |

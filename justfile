@@ -96,12 +96,7 @@ webui-check: _webui-deps
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     compact={{ quote(compact) }}
-    if [ -n "$compact" ]; then
-        test_cmd=(bun run --silent test)
-    else
-        test_cmd=(bun test)
-    fi
-    (rc=0; "${test_cmd[@]}" >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
+    (rc=0; bun run --silent test >"$tmp/test.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/test.rc") &
     (rc=0; bun run --silent check >"$tmp/check.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/check.rc") &
     (rc=0; bun run --silent lint >"$tmp/lint.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/lint.rc") &
     (rc=0; bun run --silent format:check >"$tmp/fmt.out" 2>&1 || rc=$?; echo "$rc" >"$tmp/fmt.rc") &

@@ -9,6 +9,7 @@
   import * as Popover from "./ui/popover";
 
   let {
+    open = $bindable(false),
     models,
     model,
     effort,
@@ -23,6 +24,7 @@
     onfast,
     extra,
   }: {
+    open?: boolean;
     models: Model[];
     model: string;
     effort: string;
@@ -157,7 +159,7 @@
 {/snippet}
 
 {#if mobile.current}
-  <Dialog.Root>
+  <Dialog.Root bind:open>
     <Dialog.Trigger {...trigger}>{@render currentSettings()}</Dialog.Trigger>
     <Dialog.Content
       showCloseButton={false}
@@ -179,7 +181,7 @@
     </Dialog.Content>
   </Dialog.Root>
 {:else}
-  <Popover.Root>
+  <Popover.Root bind:open>
     <Popover.Trigger {...trigger}>{@render currentSettings()}</Popover.Trigger>
     <Popover.Content
       side="top"

@@ -30,9 +30,11 @@
   // runs and with which model.
   let {
     machine,
+    startOptions = (target) => hub.startOptions(target),
     onopened,
   }: {
     machine: Machine;
+    startOptions?: typeof hub.startOptions;
     onopened: (machine: string, initial: InitialInput) => void;
   } = $props();
   // The latest acquisition of a machine's models. A failure keeps its
@@ -92,7 +94,7 @@
   async function load(target: Machine) {
     const acquisition = { machine: target.id };
     acquired = acquisition;
-    const result = await hub.startOptions(target);
+    const result = await startOptions(target);
     if (disposed || machine.id !== target.id || acquired !== acquisition) return;
     if ("error" in result) {
       acquired = { ...acquisition, error: result.error };
