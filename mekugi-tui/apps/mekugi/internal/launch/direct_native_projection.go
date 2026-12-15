@@ -17,6 +17,7 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/commandanalysis/shellsyntax"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/diffmodel"
+	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/pathdisplay"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/textsanitize"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
@@ -1365,6 +1366,7 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 			records[0] = rec
 			delete(c.firstInputs, threadID)
 		}
+		spilledPath := decodeJSONString(fields["spilledPath"])
 		var parts []directUserMessagePart
 		if json.Unmarshal(fields["content"], &parts) == nil {
 			if anchor, unmatched, recognized := c.observeQuestionReplyLocked(threadID, parts); recognized {
@@ -1373,6 +1375,8 @@ func (c *directNativeConnection) upsertWireItemLocked(threadID, turnID string, r
 					rec.entry.Kind = "question_reply"
 					rec.entry.Question = anchor
 				}
+			} else if spilledPath != "" {
+				rec.entry.Text, rec.entry.Spans = projectSpilledUserMessage(spilledPath, parts)
 			} else {
 				rec.entry.Text, rec.entry.Spans = projectUserMessage(parts)
 			}
@@ -2093,6 +2097,95 @@ func projectUserMessage(parts []directUserMessagePart) (string, []activity.TextS
 		previousEnd = span.End
 		return false
 	})
+	return message.String(), spans
+}
+
+func projectSpilledUserMessage(spilledPath string, parts []directUserMessagePart) (string, []activity.TextSpan) {
+	var skillLabels map[string]bool
+	var imagesRemaining int
+	for _, part := range parts {
+		if part.Type == "image" || part.Type == "localImage" {
+			imagesRemaining++
+		}
+		if part.Type == "skill" && part.Name != "" {
+			if skillLabels == nil {
+				skillLabels = make(map[string]bool)
+			}
+			skillLabels["$"+part.Name] = true
+		}
+	}
+
+	var message strings.Builder
+	var spans []activity.TextSpan
+	emit := func(token string, kind activity.TokenKind) {
+		if token == "" {
+			return
+		}
+		if message.Len() > 0 {
+			message.WriteByte(' ')
+		}
+		start := message.Len()
+		message.WriteString(token)
+		spans = append(spans, activity.TextSpan{Start: start, End: message.Len(), Kind: kind})
+	}
+
+	emit(attachments.FormatPathReference(spilledPath), activity.FileToken)
+
+	emittedSkills := make(map[string]bool)
+	var imageIndex, markedImages int
+	for _, part := range parts {
+		switch {
+		case part.Type == "image" || part.Type == "localImage":
+			imageIndex++
+			imagesRemaining--
+			if markedImages > 0 {
+				markedImages--
+				continue
+			}
+			emit(fmt.Sprintf("[Image %d]", imageIndex), activity.ImageToken)
+		case part.Type == "skill" && part.Name != "":
+			label := "$" + part.Name
+			if !emittedSkills[label] {
+				emittedSkills[label] = true
+				emit(label, activity.SkillToken)
+			}
+		case part.Type == "mention" && part.Name != "":
+			emit("@"+part.Name, activity.FileToken)
+		case part.Text == "":
+			continue
+		case len(part.Elements) > 0:
+			elements := slices.Clone(part.Elements)
+			slices.SortFunc(elements, func(a, b binding.InputTextElement) int {
+				return cmp.Compare(a.ByteRange.Start, b.ByteRange.Start)
+			})
+			prevEnd := 0
+			for _, element := range elements {
+				start, end := element.ByteRange.Start, element.ByteRange.End
+				if start < prevEnd || end <= start || end > len(part.Text) || part.Text[start:end] != element.Placeholder {
+					continue
+				}
+				prevEnd = end
+				switch {
+				case markedImages < imagesRemaining &&
+					strings.HasPrefix(element.Placeholder, "[Image ") &&
+					strings.HasSuffix(element.Placeholder, "]"):
+					markedImages++
+					emit(element.Placeholder, activity.ImageToken)
+				case skillLabels[element.Placeholder] && !emittedSkills[element.Placeholder]:
+					emittedSkills[element.Placeholder] = true
+					emit(element.Placeholder, activity.SkillToken)
+				case strings.HasPrefix(element.Placeholder, "@"):
+					emit(element.Placeholder, activity.FileToken)
+				}
+			}
+		default:
+			if trimmed := strings.TrimSpace(part.Text); strings.HasPrefix(trimmed, "@") {
+				if ref, err := attachments.ParseReference(trimmed); err == nil && ref.Path != "" {
+					emit(trimmed, activity.FileToken)
+				}
+			}
+		}
+	}
 	return message.String(), spans
 }
 

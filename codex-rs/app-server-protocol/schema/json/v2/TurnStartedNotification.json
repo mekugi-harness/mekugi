@@ -1954,6 +1954,13 @@
             "id": {
               "type": "string"
             },
+            "spilledPath": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "type": {
               "enum": [
                 "userMessage"

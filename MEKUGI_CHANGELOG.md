@@ -291,6 +291,13 @@ git diff rust-v0.173.0 HEAD
   report settlement; reset receipts retain which
   sources were acquired. Accepted user input and agent handoffs can also attach
   sources through the same native acquisition path.
+- User prompts exceeding 256 bytes (when the turn has environments and is not a
+  basic/Guardian source) are spilled natively at admission to
+  `$SESSION_TMP/user_messages/` while retaining verbatim user text across
+  `ResponseItem`, `RetainedContext`, thread metadata, and context resets. Model
+  requests project a `[Verbatim user message saved at @...]` note in `user`
+  role, and `ThreadItem` `userMessage` adds nullable `spilledPath` (`null`
+  when unspilled or absent in older items).
 - Experimental `thread/compact/start.mode` can replace active work or queue
   compaction until idle. After a successful compact the runtime resumes the
   interrupted turn if no queued draft takes precedence. Existing compact and

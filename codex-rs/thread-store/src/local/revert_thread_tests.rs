@@ -793,6 +793,7 @@ fn user_item_completed(
         item: TurnItem::UserMessage(UserMessageItem {
             id: item_id.to_string(),
             client_id: None,
+            spilled_path: None,
             content: vec![UserInput::Text {
                 text: text.to_string(),
                 text_elements: Vec::new(),

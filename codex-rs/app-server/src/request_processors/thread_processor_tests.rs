@@ -546,6 +546,7 @@ mod thread_processor_behavior_tests {
             items: vec![ThreadItem::untimed(ThreadItemPayload::UserMessage {
                 id: "live-user-message".to_string(),
                 client_id: None,
+                spilled_path: None,
                 content: vec![V2UserInput::Text {
                     text: "live".to_string(),
                     text_elements: Vec::new(),

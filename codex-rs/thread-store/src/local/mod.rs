@@ -2564,6 +2564,7 @@ mod tests {
             item: TurnItem::UserMessage(UserMessageItem {
                 id: "item-1".to_string(),
                 client_id: None,
+                spilled_path: None,
                 content: Vec::new(),
             }),
             started_at_ms: Some(0),

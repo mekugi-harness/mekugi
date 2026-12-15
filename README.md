@@ -29,8 +29,9 @@ active guardrails.
   `msymbol` (Go, TypeScript, Python, and Rust semantic definitions/references),
   and `mfinspect` (structural outlines) on `PATH`. Automatic output deduplication
   replaces repeated outputs with compact references while keeping full results in
-  history and the UI, and large user prompts spill to `$SESSION_TMP` as `@path`
-  attachments so transcripts stay lean.
+  history and the UI. Large user prompts stay verbatim in model input and
+  history while saving a scratch copy under `$SESSION_TMP` (for subagent
+  forwarding) and rendering as compact `@path` tokens in the UI.
 - **Workspace facts up front.** Sessions start with an observed OS and Git
   snapshot and mark attached files and skills as reusable, cutting warm-up turns.
 

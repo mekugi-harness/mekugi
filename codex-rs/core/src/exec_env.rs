@@ -22,19 +22,26 @@ pub(crate) fn prepare_session_tmp(
     session_id: SessionId,
     codex_home: &std::path::Path,
 ) -> std::io::Result<()> {
-    let path = session_tmp_path(session_id);
+    prepare_private_dir(&session_tmp_path(session_id), codex_home)
+}
+
+/// Ensures `path` exists as a private (`0700`), user-owned, non-symlink directory.
+pub(crate) fn prepare_private_dir(
+    path: &std::path::Path,
+    codex_home: &std::path::Path,
+) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    match builder.create(&path) {
+    match builder.create(path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
-    let metadata = std::fs::symlink_metadata(&path)?;
+    let metadata = std::fs::symlink_metadata(path)?;
     let mut private = metadata.is_dir();
     #[cfg(unix)]
     {
@@ -45,10 +52,7 @@ pub(crate) fn prepare_session_tmp(
     if !private {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            format!(
-                "session temporary path is not a private owned directory: {}",
-                path.display()
-            ),
+            format!("private session directory check failed: {}", path.display()),
         ));
     }
     Ok(())

@@ -19,7 +19,6 @@ import (
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessioncontrol"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/apps/mekugi/internal/sessionpresentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/backends/codex/binding"
-	"github.com/mekugi-harness/mekugi/mekugi-tui/libraries/modelprotocol/attachments"
 	activityfeed "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/feed"
 	activity "github.com/mekugi-harness/mekugi/mekugi-tui/modules/activity/presentation"
 	"github.com/mekugi-harness/mekugi/mekugi-tui/modules/conversation/codexbinding"
@@ -171,19 +170,12 @@ func (c *directNativeConnection) handleComposer(ctx context.Context, in sessiona
 	}
 	turnID := c.activeTurnForLocked(threadID)
 	busy := turnID != ""
-	sessionID := threadID
-	if threadID == c.mainThread && c.ownerThread != "" {
-		sessionID = c.ownerThread
-	}
 	c.mu.Unlock()
 	if threadID == "" {
 		return errors.New("no active thread")
 	}
 	draft := in.Draft.Trimmed()
 	input := codexbinding.Input(draft)
-	if spilled, _, err := attachments.SpillUserInputs(sessionID, input); err == nil {
-		input = spilled
-	}
 	if in.Intent.Operation == sessionpresentation.QueueComposer && busy {
 		return c.wire.Call(ctx, "thread/queue/add", map[string]any{
 			"threadId":            threadID,
@@ -642,9 +634,6 @@ func (c *directNativeConnection) startSide(ctx context.Context, prompt composer.
 	c.publishLocked()
 	c.mu.Unlock()
 	input := codexbinding.Input(prompt)
-	if spilled, _, err := attachments.SpillUserInputs(sideID, input); err == nil {
-		input = spilled
-	}
 	return c.startInputTurn(ctx, sideID, input)
 }
 

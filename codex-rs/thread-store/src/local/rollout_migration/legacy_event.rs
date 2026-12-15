@@ -143,6 +143,7 @@ pub(super) fn user_message_item(
     Ok(TurnItem::UserMessage(UserMessageItem {
         id: next_item_id()?,
         client_id: event.client_id,
+        spilled_path: event.spilled_path,
         content,
     }))
 }
