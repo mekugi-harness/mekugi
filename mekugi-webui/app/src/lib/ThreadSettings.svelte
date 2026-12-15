@@ -71,7 +71,6 @@
   const currentModel = $derived(session?.model ?? "");
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
-  const inlinePermissions = $derived(profiles.length > 0 && available >= 360);
   const currentProfile = $derived(session?.permissionProfile ?? "");
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   const selectedModel = $derived(
@@ -167,7 +166,7 @@
       onchange={(value) => void update({ effort: value as ReasoningEffort })}
     />
   {/if}
-  {#if !inlinePermissions && profiles.length}
+  {#if profiles.length}
     <span>Permissions</span>
     {@render permissions()}
   {/if}
@@ -195,16 +194,16 @@
       >
     </span>
   {:else if session}
-    {#if inlinePermissions}
+    {#if profiles.length && !threadModels.length}
+      {@render model(false)}
       {@render permissions()}
-    {/if}
-    {#if efforts.length || fastTier || (!inlinePermissions && profiles.length)}
+    {:else if efforts.length || fastTier || profiles.length}
       <Popover.Root>
         <Popover.Trigger
           type="button"
-          aria-label={`Model settings: ${modelName}${efforts.length ? ", " + effort : ""}${fast ? ", Fast" : ""}${!inlinePermissions && currentProfile ? ", " + currentProfile : ""}`}
+          aria-label={`Model settings: ${modelName}${efforts.length ? ", " + effort : ""}${fast ? ", Fast" : ""}${currentProfile ? ", " + currentProfile : ""}`}
           title="Model settings"
-          class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-control px-2.5 text-body font-medium text-ink hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1"
+          class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-body font-medium text-ink hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1"
         >
           {#if available < 88}
             <Icon name={fast ? "flash" : "sliders"} />
@@ -212,9 +211,15 @@
             {#if fast}
               <span class="shrink-0 text-warning-ink"><Icon name="flash" size={14} /></span>
             {/if}
-            <span class="max-w-56 truncate">{modelName}</span>
+            <span class="min-w-0 max-w-56 truncate">{modelName}</span>
             {#if efforts.length && available >= 170}
               <span class="shrink-0 font-normal text-muted capitalize">{effort}</span>
+            {/if}
+            {#if currentProfile}
+              <span
+                class="min-w-0 max-w-28 truncate text-small text-working-ink"
+                title={currentProfile}>{currentProfile}</span
+              >
             {/if}
             <span class="shrink-0 text-muted"><Icon name="chevron" /></span>
           {/if}

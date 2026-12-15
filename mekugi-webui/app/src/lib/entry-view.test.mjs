@@ -682,6 +682,35 @@ test("user messages compose Message with right alignment and retain marked conte
   assert.match(html, /Turn 2/);
 });
 
+test("plain prompts need no Details but retained uploads, selections and images remain inspectable", async () => {
+  const { textUploadSnapshot } = await load("$lib/attachments.ts");
+  const prompt = { type: "text", text: "Review.", text_elements: [] };
+  const source = textUploadSnapshot(
+    [{ source: "textUpload", name: "app.ts", data: "let n=1" }],
+    "id",
+  );
+  const renderPrompt = (...extra) => {
+    const entry = itemToEntry(
+      { type: "userMessage", id: "prompt", content: [prompt, ...extra] },
+      1,
+      1,
+      "t1",
+    );
+    return render(Transcript, { props: { entries: [entry], onselect() {} } }).body;
+  };
+  assert.doesNotMatch(renderPrompt(), /aria-label="Details"/);
+  for (const part of [
+    { ...prompt, text: source },
+    { type: "localImage", path: "/workspace/image.png" },
+    {
+      ...prompt,
+      text: "[Selected 1]",
+      text_elements: [{ byteRange: { start: 0, end: 12 }, placeholder: "[Selected 1]" }],
+    },
+  ])
+    assert.match(renderPrompt(part), /aria-label="Details"/);
+});
+
 test("user messages keep unquoted text after an explicit quote, with or without attachments", () => {
   const quoteText = "> Quoted first line\n> Quoted second line\nWhere did it come from?";
   for (const withImage of [false, true]) {
@@ -1151,6 +1180,23 @@ test("Transcript respects Thoughts modes and filters hidden completed thought se
   } finally {
     preferences.setThoughts(prevThoughts);
     preferences.setHooks(prevHooks);
+  }
+});
+
+test("edit rows abbreviate the workspace without hiding external destinations", () => {
+  for (const [verb, path, shown] of [
+    ["Edit", "/repo/src/main.ts", "src/main.ts"],
+    ["Edit", "/repo-other/main.ts", "/repo-other/main.ts"],
+    ["Move", "/repo/file => /other/file", "/repo/file => /other/file"],
+  ]) {
+    const html = render(ValueRow, {
+      props: { value: { kind: "op", verb, path }, workspace: "/repo" },
+    }).body;
+    assert.ok(html.includes('title="' + path + '"'));
+    assert.equal(
+      text(html).replaceAll("&gt;", ">").replace(/\s+/g, " ").trim(),
+      verb + " " + shown,
+    );
   }
 });
 

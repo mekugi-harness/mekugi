@@ -79,9 +79,10 @@
   const showWorkdir = $derived(
     !!normalizedWorkdir && (!groupWorkdir || normalizedWorkdir !== groupWorkdir),
   );
+  const editRoot = $derived(groupWorkdir || workspace);
   const displayPath = $derived(
-    groupWorkdir && value.path
-      ? editWithin(value, groupWorkdir, workspace) || value.path
+    editRoot && value.path
+      ? editWithin(value, editRoot, groupWorkdir ? workspace : undefined) || value.path
       : value.path,
   );
   const displayLabel = $derived(

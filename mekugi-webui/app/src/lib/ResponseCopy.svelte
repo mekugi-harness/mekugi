@@ -2,7 +2,7 @@
   import { onDestroy } from "svelte";
   import Button from "./ui/Button.svelte";
   import Icon from "./ui/Icon.svelte";
-  import { rowAction } from "./ui/styles";
+  import { articleAction, rowAction } from "./ui/styles";
 
   // The inline transcript action and the labeled dock action share feedback.
   let {
@@ -63,11 +63,17 @@
 {#if variant !== "dock"}
   <button
     type="button"
-    class={[rowAction, feedback === "failed" ? "text-negative" : "text-muted"]}
+    class={[
+      variant === "inline" ? rowAction : articleAction,
+      feedback === "failed" ? "text-negative" : "text-muted",
+    ]}
     aria-label={label}
     title={label}
-    onclick={copy}><Icon name={icon} size={14} /></button
+    onclick={copy}
   >
+    <Icon name={icon} size={15} />
+    {#if variant === "code"}Copy code{/if}
+  </button>
   {@render status()}
 {:else}
   <div class="mt-1 flex flex-wrap items-center gap-2">

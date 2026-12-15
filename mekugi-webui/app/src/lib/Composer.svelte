@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Plus from "@lucide/svelte/icons/plus";
+  import ArrowUp from "@lucide/svelte/icons/arrow-up";
   import Alert from "./ui/Alert.svelte";
   import { onDestroy, tick, untrack } from "svelte";
   import Attachments from "./Attachments.svelte";
@@ -36,10 +38,10 @@
   import ComposerCard from "./ui/ComposerCard.svelte";
   import Dialog from "./ui/Dialog.svelte";
   import * as InputGroup from "./ui/input-group";
-  import Menu from "./ui/Menu.svelte";
+  import * as DropdownMenu from "./ui/dropdown-menu";
   import MenuItem from "./ui/MenuItem.svelte";
   import Tag from "./ui/Tag.svelte";
-  import { composerText, composerTools, kbd } from "./ui/styles";
+  import { composerText, kbd } from "./ui/styles";
 
   let {
     machine,
@@ -746,7 +748,7 @@
   }
 </script>
 
-<div class="mx-auto w-full max-w-column px-6 pt-3 pb-5 max-sm:px-4 max-sm:pb-safe-2">
+<div class="@container mx-auto w-full max-w-column px-6 pt-3 pb-5 max-sm:px-4 max-sm:pb-safe-2">
   {#if error}<Alert class="mb-2">{error}</Alert>{/if}
   {#if menuMatches.length}
     <div
@@ -803,171 +805,209 @@
       previewTarget={{ machine, thread }}
       disabled={disabled || shell}
     />
-    <div class="flex items-start touch:[&_button]:min-h-11 touch:[&_button]:min-w-11">
-      <div class="relative min-w-0 flex-1">
-        {#if shell && !bareShell}
-          <pre
-            class={[
-              composerText,
-              shellText,
-              "pointer-events-none absolute inset-0 min-h-14 overflow-hidden pt-3.5 pb-1.5 text-base forced-colors:hidden",
-              selectedText && "invisible",
-            ]}
-            aria-hidden="true"
-            bind:this={syntax}><Code
-              code={text.endsWith("\n") ? text + " " : text}
-              lang="bash"
-            /></pre>
-        {/if}
-        {#if bareShell}
-          <span
-            id="composer-shell-target"
-            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-base font-mono leading-[22px] text-muted max-sm:px-3.5"
-            ><span class="invisible" aria-hidden="true">! </span>Shell command on {machine.label}</span
-          >
-        {:else if prediction}
-          <span
-            id="composer-prediction"
-            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-base leading-[22px] text-muted max-sm:px-3.5"
-            >{prediction}</span
-          >
-        {/if}
-        <DraftField
-          id="composer-text"
-          label={shell ? "Shell command" : `Message ${addressee}`}
-          bind:this={field}
-          class={[
-            composerText,
-            "relative min-h-14 pt-3.5 pb-1.5 text-base",
-            shell && shellText,
-            highlightShell && "shell-highlighted",
-            shell && "overflow-x-hidden overflow-y-auto",
-          ]}
-          plain={shell}
-          style="caret-color: var(--text)"
-          describedby={bareShell
-            ? "composer-shell-target"
-            : prediction
-              ? "composer-prediction"
-              : undefined}
-          keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
-          onscroll={(target) => {
-            if (syntax) {
-              syntax.scrollTop = target.scrollTop;
-              syntax.scrollLeft = target.scrollLeft;
-            }
-          }}
-          bind:value={text}
-          {items}
-          onselection={recordSelection}
-          {onkeydown}
-          onpaste={(event) => {
-            const files = event.clipboardData?.files;
-            if (!files?.length || disabled || shell) return;
-            if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-            tray?.add(files);
-          }}
-          {disabled}
-          placeholder={shell || prediction
-            ? ""
-            : asking
-              ? "Answer the prompt above, or write a follow-up…"
-              : stoppable
-                ? "Steer the active turn…"
-                : `Message ${addressee}`}
-        />
-      </div>
-      {#if prediction}
-        <Button
-          variant="quiet"
-          icon="check"
-          label={prediction}
-          title="Insert suggestion as an editable draft"
-          class="mt-1 mr-2"
-          onclick={acceptPrediction}
-        >
-          {#if !touch}<kbd class={kbd} aria-hidden="true">Tab</kbd>{/if}
-        </Button>
-      {/if}
-    </div>
     <InputGroup.Addon
       align="block-end"
-      class="{composerTools} cursor-default gap-1 text-body font-normal select-auto max-sm:gap-0 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
+      class="cursor-default px-2 py-1 text-body font-normal select-auto touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
     >
-      <div class="flex shrink-0 items-center gap-1 text-muted max-sm:gap-0">
-        <Menu label="Attach" icon="plus" disabled={disabled || shell}>
-          {#snippet children(close)}
-            <MenuItem
-              icon="attach"
-              onclick={() => {
-                close();
-                tray?.pick();
-              }}>Attach files</MenuItem
+      <div
+        class="writing"
+        class:expanded={shell ||
+          prediction ||
+          role ||
+          activeItems.length ||
+          pathing ||
+          text.includes("\n")}
+      >
+        <div class="draft flex min-w-0 items-start">
+          <div class="relative min-w-0 flex-1">
+            {#if shell && !bareShell}
+              <pre
+                class={[
+                  composerText,
+                  shellText,
+                  "pointer-events-none absolute inset-0 min-h-11 overflow-hidden py-3 text-base forced-colors:hidden",
+                  selectedText && "invisible",
+                ]}
+                aria-hidden="true"
+                bind:this={syntax}><Code
+                  code={text.endsWith("\n") ? text + " " : text}
+                  lang="bash"
+                /></pre>
+            {/if}
+            {#if bareShell}
+              <span
+                id="composer-shell-target"
+                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base font-mono leading-[22px] text-muted max-sm:px-3.5"
+                ><span class="invisible" aria-hidden="true">! </span>Shell command on {machine.label}</span
+              >
+            {:else if prediction}
+              <span
+                id="composer-prediction"
+                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base leading-[22px] text-muted max-sm:px-3.5"
+                >{prediction}</span
+              >
+            {/if}
+            <DraftField
+              id="composer-text"
+              label={shell ? "Shell command" : `Message ${addressee}`}
+              bind:this={field}
+              class={[
+                composerText,
+                "relative min-h-11 py-3 text-base",
+                shell && shellText,
+                highlightShell && "shell-highlighted",
+                shell && "overflow-x-hidden overflow-y-auto",
+              ]}
+              plain={shell}
+              style="caret-color: var(--text)"
+              describedby={bareShell
+                ? "composer-shell-target"
+                : prediction
+                  ? "composer-prediction"
+                  : undefined}
+              keyshortcuts={prediction ? "Tab ArrowRight" : undefined}
+              onscroll={(target) => {
+                if (syntax) {
+                  syntax.scrollTop = target.scrollTop;
+                  syntax.scrollLeft = target.scrollLeft;
+                }
+              }}
+              bind:value={text}
+              {items}
+              onselection={recordSelection}
+              {onkeydown}
+              onpaste={(event) => {
+                const files = event.clipboardData?.files;
+                if (!files?.length || disabled || shell) return;
+                if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
+                tray?.add(files);
+              }}
+              {disabled}
+              placeholder={shell || prediction
+                ? ""
+                : asking
+                  ? "Answer the prompt above, or write a follow-up…"
+                  : stoppable
+                    ? "Steer the active turn…"
+                    : `Message ${addressee}`}
+            />
+          </div>
+          {#if prediction}
+            <Button
+              variant="quiet"
+              icon="check"
+              label={prediction}
+              title="Insert suggestion as an editable draft"
+              class="mt-1 mr-2"
+              onclick={acceptPrediction}
             >
-            <MenuItem
-              icon="folder"
-              onclick={() => {
-                close();
-                pathing = true;
-              }}>Attach path on {machine.label}</MenuItem
+              {#if !touch}<kbd class={kbd} aria-hidden="true">Tab</kbd>{/if}
+            </Button>
+          {/if}
+        </div>
+        <div class="tools">
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger {disabled}>
+              {#snippet child({ props })}
+                <Button
+                  variant="default"
+                  shape="round"
+                  size="lg"
+                  label="Attach"
+                  title="Attach and tools"
+                  {...props}
+                  ><Plus class="size-5 text-ink" aria-hidden="true" strokeWidth={1.8} /></Button
+                >
+              {/snippet}
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content
+              side="top"
+              sideOffset={10}
+              collisionPadding={8}
+              loop
+              aria-label="Attach and tools"
+              onCloseAutoFocus={(event) => {
+                if (pathing || presetDialog || shell) event.preventDefault();
+              }}
             >
-          {/snippet}
-        </Menu>
-        <Button
-          variant="quiet"
-          icon="terminal"
-          label="Shell command"
-          title={`Run a shell command on ${machine.label} (!)`}
-          tooltip
-          aria-pressed={shell}
-          disabled={disabled || !!activeItems.length}
-          onclick={() => void rewrite(shell ? text.slice(1) : "!" + text)}
-        />
-        {#if presetsAvailable}
-          <Button
-            variant="quiet"
-            icon="presets"
-            label="Presets"
-            tooltip
-            aria-haspopup="dialog"
+              <MenuItem icon="attach" disabled={shell} onclick={() => tray?.pick()}
+                >Attach files</MenuItem
+              >
+              <MenuItem icon="folder" disabled={shell} onclick={() => (pathing = true)}
+                >Attach path on {machine.label}</MenuItem
+              >
+              {#if presetsAvailable || !shell}<DropdownMenu.Separator />{/if}
+              {#if presetsAvailable}
+                <MenuItem
+                  icon="presets"
+                  onclick={() =>
+                    (presetDialog = {
+                      machine,
+                      thread,
+                      seed: activeItems.length || shell ? "" : text,
+                    })}
+                >
+                  Presets
+                </MenuItem>
+              {/if}
+              {#if !shell}
+                <MenuItem
+                  icon="terminal"
+                  disabled={!!activeItems.length}
+                  onclick={() => void rewrite("!" + text)}
+                >
+                  Shell on {machine.label}
+                  <DropdownMenu.Shortcut>!</DropdownMenu.Shortcut>
+                </MenuItem>
+              {/if}
+            </DropdownMenu.Content>
+          </DropdownMenu.Root>
+          {#if shell}
+            <Button
+              variant="quiet"
+              icon="close"
+              label="Exit shell"
+              tooltip
+              {disabled}
+              onclick={() => void rewrite(text.slice(1))}
+            />
+          {/if}
+        </div>
+        <div class="flex min-w-0 items-center gap-1">
+          {#if role}
+            <Tag color={stream.roleColor(role)} class="max-w-24 max-sm:hidden">
+              <span class="truncate">{role}</span>
+            </Tag>
+          {/if}
+          <ThreadSettings
             {disabled}
-            onclick={() =>
-              (presetDialog = { machine, thread, seed: activeItems.length || shell ? "" : text })}
+            shellTarget={shell ? machine.label : undefined}
+            onerror={(message) => (settingsError = message)}
           />
-        {/if}
+          {#if stoppable}
+            <Button
+              variant="danger"
+              icon="stop"
+              label="Interrupt turn"
+              shape="round"
+              size="lg"
+              tooltip
+              disabled={semantic.connection !== "open"}
+              onclick={() => void stop()}
+            />
+          {/if}
+          <Button
+            type="submit"
+            variant="primary"
+            shape="round"
+            label={shell ? "Run shell command" : stoppable ? "Steer turn" : "Send message"}
+            size="lg"
+            tooltip
+            disabled={!canSend}
+            ><ArrowUp class="size-5" aria-hidden="true" strokeWidth={2} /></Button
+          >
+        </div>
       </div>
-      {#if role}
-        <Tag color={stream.roleColor(role)} class="max-w-24 max-sm:hidden">
-          <span class="truncate">{role}</span>
-        </Tag>
-      {/if}
-      <ThreadSettings
-        {disabled}
-        shellTarget={shell ? machine.label : undefined}
-        onerror={(message) => (settingsError = message)}
-      />
-      {#if stoppable}
-        <Button
-          variant="danger"
-          icon="stop"
-          label="Interrupt turn"
-          shape="round"
-          size="lg"
-          tooltip
-          disabled={semantic.connection !== "open"}
-          onclick={() => void stop()}
-        />
-      {/if}
-      <Button
-        type="submit"
-        variant="primary"
-        shape="round"
-        icon="send"
-        label={shell ? "Run shell command" : stoppable ? "Steer turn" : "Send message"}
-        size="lg"
-        tooltip
-        disabled={!canSend}
-      />
     </InputGroup.Addon>
   </ComposerCard>
   {#if settingsError}<Alert class="mt-2 wrap-anywhere">{settingsError}</Alert>{/if}
@@ -1041,6 +1081,41 @@
 {/if}
 
 <style>
+  .writing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    width: 100%;
+    align-items: center;
+    column-gap: 4px;
+    padding-block: 2px;
+  }
+
+  .draft {
+    grid-column: 1 / -1;
+  }
+
+  .tools {
+    display: flex;
+    align-items: center;
+  }
+
+  /* A short draft shares one line with its controls. Keep the same field
+     mounted when a split, a newline or an attachment needs the full width. */
+  @container (min-width: 560px) {
+    .writing:not(.expanded) {
+      grid-template-columns: auto minmax(0, 1fr) 44%;
+    }
+
+    .writing:not(.expanded) .tools {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .writing:not(.expanded) .draft {
+      grid-column: 2;
+    }
+  }
+
   .relative > :global(.shell-highlighted) {
     color: transparent;
   }

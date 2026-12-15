@@ -45,7 +45,7 @@
 >
   <InputGroup.Root
     class={[
-      "h-auto flex-col items-stretch rounded-composer border-control/60 bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
+      "h-auto flex-col items-stretch rounded-[32px] border-control/60 bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
       dragging
         ? "border-dashed border-accent bg-accent-tint shadow-composer-focus"
         : invalid

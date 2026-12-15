@@ -28,6 +28,8 @@ export const chip =
   "inline-flex h-[30px] min-w-0 max-w-full items-center gap-1.5 rounded-control bg-raised px-2.5 text-small text-muted transition-colors hover:enabled:bg-active hover:enabled:text-ink aria-expanded:bg-active aria-expanded:text-ink disabled:opacity-45 max-sm:h-10 max-sm:text-body";
 
 // Transcript actions remain visible and directly reachable.
+export const articleAction =
+  "inline-flex min-h-7 items-center gap-1.5 rounded-control px-2 text-small transition-colors hover:bg-active hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11";
 export const rowAction =
   "flex size-7 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-active hover:text-ink max-sm:size-11 pointer-coarse:size-11";
 

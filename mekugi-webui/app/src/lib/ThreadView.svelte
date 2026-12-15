@@ -31,7 +31,7 @@
   import Dialog from "./ui/Dialog.svelte";
   import Dot from "./ui/Dot.svelte";
   import Field from "./ui/Field.svelte";
-  import Popover from "./ui/Popover.svelte";
+  import SessionTitle from "./SessionTitle.svelte";
   import { input as inputStyle } from "./ui/styles";
   import { open, show, view } from "./view.svelte";
 
@@ -462,101 +462,14 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <header
-    class="@container/chrome flex h-bar flex-none items-center gap-2 px-4 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
+    class="@container/chrome flex h-bar flex-none items-center gap-2 pr-4 pl-2 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   >
     {#if !sidebar}
       <Button variant="quiet" icon="sidebar" label="Show sidebar" onclick={onsidebar} />
     {/if}
-    <div class="flex min-w-0 flex-1 items-center gap-2">
-      <div class="min-w-0 max-w-[40%] shrink-0 max-sm:max-w-full">
-        <MachineTarget {machine} threadTitle={title} />
-      </div>
-      {#if session?.workspace && session.title}
-        <span
-          class="hidden min-w-0 max-w-[22%] truncate border-l border-control pl-3 text-body text-muted @min-[820px]/chrome:inline"
-        >
-          <Path path={basename(session.workspace)} title={session.workspace} />
-        </span>
-      {/if}
-      <span class="text-control max-sm:hidden" aria-hidden="true">/</span>
-      <h1 class="min-w-0 truncate text-body font-medium text-ink max-sm:sr-only" {title}>
-        {title}
-      </h1>
-    </div>
-    <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
-      {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
-        {@const label = machine.connection !== "open" ? machine.state.text : status}
-        <span
-          class={[
-            "mr-1 inline-flex min-w-0 items-center gap-1.5 text-small",
-            machine.connection !== "open" && "max-sm:hidden",
-          ]}
-          title={label}
-        >
-          <Dot
-            tone={machine.connection !== "open"
-              ? machine.state.tone || "warn"
-              : stream.status.alert
-                ? "alert"
-                : "running"}
-          />
-          <span class="max-w-32 truncate @max-[720px]/chrome:sr-only">{label}</span>
-        </span>
-      {/if}
-      <Button
-        variant="quiet"
-        icon="agents"
-        label="Agents ({stream.roster.agents.length})"
-        title="Agents"
-        tooltip
-        aria-pressed={panel === "agents"}
-        onclick={() => (panel = panel === "agents" ? undefined : "agents")}
-      >
-        {#if stream.roster.agents.length > 1}
-          <span class="text-small font-medium tabular-nums max-sm:hidden"
-            >{stream.roster.agents.length}</span
-          >
-        {/if}
-      </Button>
-      <Button
-        variant="quiet"
-        icon="diff"
-        label="Changes"
-        title="Changes"
-        tooltip
-        aria-pressed={panel === "changes"}
-        onclick={() => {
-          const opening = panel !== "changes";
-          panel = opening ? "changes" : undefined;
-          if (opening) stream.refreshChanges();
-        }}
-      >
-        {#if net && (net.Added || net.Removed)}
-          <span class="font-mono text-small font-medium tabular-nums @max-[720px]/chrome:hidden">
-            <span class="text-positive">+{net.Added}</span>
-            <span class="text-negative">−{net.Removed}</span>
-          </span>
-        {:else if stream.review?.fileCount}
-          <span class="text-small font-medium tabular-nums max-sm:hidden"
-            >{stream.review.fileCount}</span
-          >
-        {/if}
-      </Button>
-      {#if selectedEntry || selectedLink}
-        <Button
-          variant="quiet"
-          icon="history"
-          label="Details"
-          title="Details"
-          tooltip
-          aria-pressed={panel === "details"}
-          class="max-sm:hidden"
-          onclick={() => (panel = panel === "details" ? undefined : "details")}
-        />
-      {/if}
+    <div class="flex min-w-0 flex-1 items-center gap-2 max-sm:gap-0">
       {#if session}
-        <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
-        <Popover label="Session details" icon="info" tooltip>
+        <SessionTitle {title}>
           {#snippet children(close, visible)}
             {#if selectedEntry || selectedLink}
               <div class="border-b border-rule px-2 py-1 sm:hidden">
@@ -605,7 +518,97 @@
             </div>
             {#if forkError}<Alert class="mx-4 mb-3">{forkError}</Alert>{/if}
           {/snippet}
-        </Popover>
+        </SessionTitle>
+      {:else}
+        <h1 class="min-w-0 truncate text-base font-semibold max-sm:sr-only" {title}>{title}</h1>
+      {/if}
+      <div class="min-w-0 max-w-[40%] shrink-0 max-sm:order-first max-sm:max-w-none max-sm:flex-1">
+        <MachineTarget {machine} threadTitle={title} />
+      </div>
+      {#if session?.workspace && session.title}
+        <span
+          class="hidden min-w-0 max-w-[22%] shrink-0 truncate text-small text-muted @min-[820px]/chrome:inline"
+        >
+          <span class="mr-2 text-control" aria-hidden="true">/</span>
+          <Path path={basename(session.workspace)} title={session.workspace} />
+        </span>
+      {/if}
+    </div>
+    <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
+      {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
+        {@const label = machine.connection !== "open" ? machine.state.text : status}
+        <span
+          class={[
+            "mr-1 inline-flex min-w-0 items-center gap-1.5 text-small",
+            machine.connection !== "open" && "max-sm:hidden",
+          ]}
+          title={label}
+        >
+          <Dot
+            tone={machine.connection !== "open"
+              ? machine.state.tone || "warn"
+              : stream.status.alert
+                ? "alert"
+                : "running"}
+          />
+          <span class="max-w-32 truncate @max-[720px]/chrome:sr-only">{label}</span>
+        </span>
+      {/if}
+      <Button
+        variant="quiet"
+        icon="agents"
+        label="Agents ({stream.roster.agents.length})"
+        title="Agents"
+        tooltip
+        aria-pressed={panel === "agents"}
+        onclick={() => (panel = panel === "agents" ? undefined : "agents")}
+      >
+        <span class="hidden @min-[860px]/chrome:inline">Agents</span>
+        {#if stream.roster.agents.length > 1}
+          <span class="text-small font-medium tabular-nums max-sm:hidden"
+            >{stream.roster.agents.length}</span
+          >
+        {/if}
+      </Button>
+      <Button
+        variant="quiet"
+        icon="diff"
+        label="Changes"
+        title="Changes"
+        tooltip
+        aria-pressed={panel === "changes"}
+        onclick={() => {
+          const opening = panel !== "changes";
+          panel = opening ? "changes" : undefined;
+          if (opening) stream.refreshChanges();
+        }}
+      >
+        <span class="hidden @min-[860px]/chrome:inline">Changes</span>
+        {#if net && (net.Added || net.Removed)}
+          <span class="font-mono text-small font-medium tabular-nums @max-[720px]/chrome:hidden">
+            <span class="text-positive">+{net.Added}</span>
+            <span class="text-negative">−{net.Removed}</span>
+          </span>
+        {:else if stream.review?.fileCount}
+          <span class="text-small font-medium tabular-nums max-sm:hidden"
+            >{stream.review.fileCount}</span
+          >
+        {/if}
+      </Button>
+      {#if selectedEntry || selectedLink}
+        <Button
+          variant="quiet"
+          icon="history"
+          label="Details"
+          title="Details"
+          tooltip
+          aria-pressed={panel === "details"}
+          class="max-sm:hidden"
+          onclick={() => (panel = panel === "details" ? undefined : "details")}
+        />
+      {/if}
+      {#if session}
+        <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
       {/if}
     </div>
   </header>

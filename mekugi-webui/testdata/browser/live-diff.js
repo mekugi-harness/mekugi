@@ -138,15 +138,23 @@ async (page) => {
   await page.getByRole("listbox").waitFor({ state: "hidden" });
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.title === "Model settings");
-  const shell = actions.getByRole("button", { name: "Shell command", exact: true });
-  await shell.click();
+  const tools = actions.getByRole("button", { name: "Attach", exact: true });
+  await tools.click();
+  await page.getByRole("menuitem", { name: /Shell on Live Diff workstation/ }).click();
   await actions.getByText("Live Diff workstation", { exact: true }).waitFor();
-  await shell.click();
+  if (await draft.inputValue() !== "!date") throw new Error("Shell mode lost the draft");
+  await actions.getByRole("button", { name: "Exit shell", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "composer-text" &&
     document.activeElement.value === "date");
   await draft.fill("");
   await page.setViewportSize({ width: 1280, height: 900 });
-  await actions.getByTitle("Permissions", { exact: true }).waitFor();
+  await settings.click();
+  await page.getByTitle("Permissions", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await tools.click();
+  await page.getByRole("menuitem", { name: "Attach path on Live Diff workstation" }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "attach-path");
+  await page.getByRole("button", { name: "Cancel path" }).click();
 
   const transcript = page.locator("[data-entry]");
   const transcriptBefore = await transcript.allTextContents();

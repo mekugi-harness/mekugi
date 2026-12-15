@@ -14,7 +14,7 @@
   import { streams } from "./stream.svelte";
   import Icon from "./ui/Icon.svelte";
   import Reasoning from "./ui/ai/Reasoning.svelte";
-  import * as Bubble from "./ui/bubble";
+  import PromptBubble from "./PromptBubble.svelte";
   import * as Message from "./ui/message";
   import * as Trace from "./ui/trace";
   import { caret } from "./ui/styles";
@@ -295,33 +295,13 @@
   class={[
     "min-w-0",
     user
-      ? "max-w-[85%] max-sm:max-w-[90%]"
+      ? "max-w-[74%] max-sm:max-w-[90%]"
       : ["group/entry relative", prose ? "self-center py-1.5" : "py-0.5"],
   ]}
   data-kind={entry.kind}
 >
   {#if user}
-    <Message.Root align="end">
-      <Message.Content class="w-auto max-w-full">
-        <Bubble.Root align="end" variant="muted" class="max-w-full">
-          <Bubble.Content
-            class="rounded-2xl rounded-br-md border-0 px-4 py-2.5 text-base leading-[25px] text-ink"
-          >
-            <Message.Header class="sr-only"
-              >You{#if entry.turn}, Turn {entry.turn}{/if}</Message.Header
-            >
-            {#if entry.images?.length}<div class="mb-3 flex flex-wrap gap-2">
-                {#each entry.images as image, index (`${image}:${index}`)}<UserImage
-                    {entry}
-                    {image}
-                    {index}
-                  />{/each}
-              </div>{/if}
-            <Markdown text={entry.text ?? ""} spans={entry.spans} userMessage />
-          </Bubble.Content>
-        </Bubble.Root>
-      </Message.Content>
-    </Message.Root>
+    <PromptBubble {entry} />
   {:else}
     <div class="min-w-0">
       {#if traffic}
@@ -387,7 +367,7 @@
         {/if}
       {:else if prose}
         <Message.Root>
-          <Message.Content class="text-base leading-[25px]"
+          <Message.Content class="document text-base leading-[25px]"
             ><Markdown
               text={entry.text ?? ""}
               codeHeaders={!activeTurn && !entry.running}
@@ -594,9 +574,12 @@
         {#if inspection}
           <details class="group/disclosure">
             <summary
-              class="{caret} flex min-h-8 items-center gap-2 text-[13px] leading-5 text-muted hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
+              class="flex min-h-8 cursor-pointer list-none items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
             >
               {inspection}
+              <span class="-rotate-90 transition-transform group-open/disclosure:rotate-0">
+                <Icon name="chevron" size={14} />
+              </span>
             </summary>
             {@render toolRows()}
           </details>

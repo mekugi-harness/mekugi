@@ -280,6 +280,9 @@ async (page) => {
         };
       });
       const rhythm = await spacing();
+      const prompts = page.locator("[data-entry]").filter({ has: page.locator('[data-kind="user"]') });
+      if (await prompts.getByRole("button", { name: "Details" }).count())
+        throw new Error("A plain prompt offered duplicate Details");
       await copy.focus();
       await page.waitForFunction(() => {
         const clock = document.activeElement.closest("[data-entry]")?.querySelector("time");
@@ -294,6 +297,15 @@ async (page) => {
         return width >= 44 && height >= 44;
       })) throw new Error("Progress actions shrank on phone");
       await reply.scrollIntoViewIfNeeded();
+      const answer = page.locator("[data-entry]").filter({ has: reply });
+      for (const name of ["Copy response", "Details"]) {
+        const action = answer.getByRole("button", { name, exact: true });
+        if (!await action.evaluate((button, expected) => {
+          const box = button.getBoundingClientRect();
+          return !button.innerText.trim() && button.title === expected && !!button.querySelector("svg") &&
+            (innerWidth >= 640 || (box.width >= 44 && box.height >= 44));
+        }, name)) throw new Error("Expected a touch-safe icon button with tooltip: " + name);
+      }
       const transcript = await reply.evaluate(async (prose) => {
         await document.fonts.ready;
         const [paragraph, reference] = prose.querySelectorAll("p");
@@ -405,9 +417,13 @@ async (page) => {
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "hidden" });
 
+      const details = page.locator("#activity-details");
+      await answer.getByRole("button", { name: "Details", exact: true }).press("Enter");
+      await details.getByRole("button", { name: "Close details" }).click();
+      await details.waitFor({ state: "hidden" });
+
       const attached = page.locator("[data-entry]").filter({ hasText: "@delivery.txt" });
       await attached.getByRole("button", { name: "Details" }).click();
-      const details = page.locator("#activity-details");
       await details.getByRole("img", { name: "Image 2" }).evaluate((img) => img.decode());
       const sources = await details.getByRole("list").evaluate((list) => {
         const box = list.getBoundingClientRect();

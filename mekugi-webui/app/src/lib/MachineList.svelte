@@ -25,12 +25,14 @@
         type="button"
         class={[
           "flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left transition-colors hover:bg-active max-sm:min-h-11 pointer-coarse:min-h-11",
-          details ? "py-2.5 aria-[current=location]:bg-active" : "py-1.5",
+          details
+            ? "py-2.5 aria-[current=location]:bg-active"
+            : "py-2 aria-[current=location]:bg-composer aria-[current=location]:shadow-sm",
           !current && "text-muted hover:text-ink",
         ]}
         aria-current={current ? "location" : undefined}
         {@attach current && !details ? revealSelection : undefined}
-        title={machine.label + "\n" + machine.endpoint}
+        title={`View threads on ${machine.label}\n${machine.endpoint}`}
         onclick={() => {
           select(machine.id);
           onnavigate();

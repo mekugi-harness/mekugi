@@ -3,7 +3,7 @@
   import { hub } from "./hub.svelte";
   import { activity, threadName } from "./listings";
   import MachineList from "./MachineList.svelte";
-  import Mark from "./Mark.svelte";
+  import { kbd } from "./ui/styles";
   import Path from "./Path.svelte";
   import { appearance } from "./theme.svelte";
   import { useSettings } from "./Settings.svelte";
@@ -55,18 +55,17 @@
   class="flex h-full min-h-0 flex-col px-2 pb-safe touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   aria-label="Threads"
 >
-  <div class="flex h-bar shrink-0 items-center gap-0.5 pl-2.5 pt-safe">
-    <span class="flex flex-1 items-center gap-2 text-base font-semibold tracking-[-0.02em]"
-      ><Mark size={20} />Mekugi</span
-    >
-    <Button
-      variant="quiet"
-      icon="search"
-      label="Quick switcher"
+  <div class="flex shrink-0 items-center gap-1 pt-safe">
+    <button
+      type="button"
+      class="my-2 flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-full bg-active/70 px-3 text-muted transition-colors hover:bg-active hover:text-ink max-sm:min-h-11 pointer-coarse:min-h-11"
+      aria-label="Quick switcher"
       title="Quick switcher ({shortcut}K)"
-      tooltip
       onclick={onswitcher}
-    />
+    >
+      <Icon name="search" /><span class="flex-1 text-left">Search</span>
+      <kbd class={kbd} aria-hidden="true">{shortcut}K</kbd>
+    </button>
     <Button
       variant="quiet"
       icon="sidebar"
@@ -79,7 +78,7 @@
   {#if machine?.connection === "open"}
     <button
       type="button"
-      class="{row} mt-1 shrink-0 font-medium"
+      class="{row} shrink-0 font-medium"
       aria-current={view.newThread ? "page" : undefined}
       title="New thread on {machine.label}"
       onclick={() => {
@@ -87,28 +86,9 @@
         onnavigate();
       }}
     >
-      <Icon name="compose" />New thread
+      <Icon name="compose" size={18} />New thread
     </button>
   {/if}
-
-  <div class="mt-3 flex shrink-0 items-center justify-between text-muted">
-    <h2 class={heading}>Machines</h2>
-    <Button
-      variant="quiet"
-      icon="server"
-      label="Manage machines"
-      tooltip
-      onclick={(event) => onmachines(event.currentTarget)}
-    />
-  </div>
-  <!-- Keep absolutely positioned screen-reader labels inside each scroller. -->
-  <div class="relative max-h-[30%] min-h-0 overflow-y-auto overscroll-contain">
-    {#if hub.machines.length}
-      <MachineList {onnavigate} />
-    {:else}
-      <p class="px-2.5 text-small text-muted">Connect a machine to see its threads here.</p>
-    {/if}
-  </div>
   <div class="relative mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
     {#if machine}
       {#if view.session || view.newThread}
@@ -122,7 +102,13 @@
             onnavigate();
           }}
         >
-          Threads <Icon name="grid" size={14} />
+          <span class="flex items-center gap-2"
+            >Threads
+            {#if machine.sessions?.length}
+              <span class="tabular-nums font-normal">{machine.sessions.length}</span>
+            {/if}
+          </span>
+          <Icon name="grid" size={14} />
         </button>
         {#if machine.listError && machine.connection === "open"}
           <button
@@ -146,7 +132,7 @@
             {@const duplicate = (titleCounts.get(name) ?? 0) > 1}
             <li class="min-w-0">
               <a
-                class="{row} py-1.5 no-underline text-muted hover:text-ink aria-[current=page]:text-ink"
+                class="{row} py-1.5 no-underline text-ink/90 aria-[current=page]:text-ink"
                 href={machine.connection === "open"
                   ? selectionHash({ machine: machine.id, session: thread.id })
                   : undefined}
@@ -212,16 +198,34 @@
       {/if}
     {/if}
   </div>
-  <div class="mt-2 shrink-0 py-2">
-    <button
-      type="button"
-      class="{row} font-medium"
-      aria-label="Settings"
-      aria-haspopup="dialog"
-      onclick={(event) => openSettings(undefined, undefined, event.currentTarget)}
-    >
-      <SettingsIcon aria-hidden="true" size={16} strokeWidth={1.7} /> Settings
-    </button>
+  <div
+    class="mt-2 relative max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-t border-border pt-2"
+  >
+    {#if hub.machines.length}
+      <MachineList {onnavigate} />
+    {:else}
+      <p class="px-2.5 text-small text-muted">Connect a machine to see its threads here.</p>
+    {/if}
+  </div>
+  <div class="shrink-0 py-1.5">
+    <div class="flex items-center gap-1 text-muted">
+      <button
+        type="button"
+        class="{row} flex-1 hover:text-ink"
+        aria-label="Settings"
+        aria-haspopup="dialog"
+        onclick={(event) => openSettings(undefined, undefined, event.currentTarget)}
+      >
+        <SettingsIcon aria-hidden="true" size={16} strokeWidth={1.7} /> Settings
+      </button>
+      <Button
+        variant="quiet"
+        icon="server"
+        label="Manage machines"
+        tooltip
+        onclick={(event) => onmachines(event.currentTarget)}
+      />
+    </div>
     {#if appearance.storageError}<p role="status" class="mt-1 px-2.5 text-small text-muted">
         {appearance.storageError}
       </p>{/if}

@@ -31,7 +31,7 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 ## Layout, space, and alignment
 
 - Keep the 256px desktop rail stable: Quick switcher and New thread (when connected)
-  above independent machine and session lists, Settings below. Keep the selected machine
+  above the session list. Put machines and Settings at the foot. Keep the selected machine
   unmistakable, even in a long fleet. Give ordinary thread titles one line; show
   workspace context for duplicate names rather than repeating it down the rail.
   Let the narrow drawer return focus on dismissal.
@@ -43,8 +43,8 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 - Reserve no space for hidden content; conditional padding applies only when rendered.
 - **Svelte `:empty` gotcha**: `:empty` fails on Svelte whitespace/comment nodes; hide empty rows
   with `not-has-[>:first-child>*]:hidden` or `{#if}`.
-- Place Copy and Details after the reply or beside the item they act on. Revealing
-  an action must not shift the text. Keep failures beside the action that failed.
+- Place icon-only Copy and Details controls after the reply or beside the item
+  they act on. Revealing an action must not shift the text. Keep failures beside the action that failed.
 - Shared grid/subgrid columns span empty neighbors; elide leading path segments via `Path` while
   keeping full text selectable/copyable.
 - Size toolbar breakpoints from measured widths (desktop tools fit one row with side panel open;
@@ -58,8 +58,8 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   16px/25px; use weight and spacing for headings. Disclose routine completed work without
   obscuring running tasks, failures, file edits or requests for input. Preserve reading
   position while inspecting details.
-- Put drafting first and actions beneath. Attachments, model and effort should be easy
-  to reach; Stop and Send stay separate, and shell mode identifies the execution machine.
+- Keep short drafts and actions on one row where they fit. Group attachments,
+  presets and shell entry under +. Keep model and effort in reach; Stop and Send stay separate, and shell mode identifies the execution machine.
 - Use one global Settings destination for appearance, conversation defaults and machine
   management. Keep thread-specific commands in the session and operational controls
   by their target; opening preferences must not change the active connection or draft.

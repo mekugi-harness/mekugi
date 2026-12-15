@@ -574,6 +574,37 @@
       margin-bottom: 0;
     }
   }
+  /* Authored responses get a document hierarchy, not the typography of
+     embedded diagnostics, prompts, agent envelopes or the details pane. */
+  .document .prose {
+    & h1 {
+      @apply text-[27px] leading-9 tracking-[-0.035em];
+    }
+    & h2 {
+      @apply text-[23px] leading-[30px] tracking-[-0.03em];
+    }
+    & h3 {
+      @apply text-lg leading-7 tracking-[-0.02em];
+    }
+    & .table-scroll {
+      @apply rounded-xl bg-raised/60;
+    }
+    & :is(th, td) {
+      @apply border-0 px-4 py-2;
+    }
+    & th {
+      @apply bg-raised text-sm;
+    }
+    & tbody tr + tr {
+      @apply border-t border-rule;
+    }
+    & .code-header {
+      @apply rounded-t-xl border-b border-control/50 bg-raised py-1.5;
+    }
+    & .code-header + pre {
+      @apply rounded-b-xl pt-3;
+    }
+  }
   .prose-inline {
     & strong {
       @apply font-semibold;

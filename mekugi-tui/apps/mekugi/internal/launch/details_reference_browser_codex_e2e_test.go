@@ -505,12 +505,13 @@ func checkComposerPresets(t *testing.T, browser *browserSteps) {
 	}
 	open := func() {
 		browser.waitFor(`(() => {
-			const b = document.querySelector('button[aria-label="Presets"]');
+			const b = document.querySelector('button[aria-label="Attach"]');
 			if (!b || b.disabled) return false;
 			const r = b.getBoundingClientRect();
 			return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
 		})()`)
-		button("Presets")
+		button("Attach")
+		browser.clickRole("menuitem", "Presets")
 		browser.waitVisible(`[data-slot=dialog-content] li:first-child button:enabled`)
 	}
 	for _, width := range []int{1280, 768, 390} {

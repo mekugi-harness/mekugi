@@ -117,6 +117,8 @@
       id: string;
       at: string;
       continues?: boolean;
+      work: boolean;
+      joined: boolean;
       views?: Entry[];
       thoughts?: Entry[];
       edits?: Entry[];
@@ -134,8 +136,20 @@
       // Adjacency changes only where the controls sit, never what is shown or copied.
       const prior = out.at(-1);
       if (prior && !user && prior.entry.turnId === row.entry.turnId) prior.continues = true;
+      // The rail connects visual neighbors, not results. Keep each item's
+      // original row key, disclosure, action and live rendering independent.
+      const work = ["tool", "attachments", "reasoning", "hook", "compaction"].includes(
+        row.entry.kind ?? "",
+      );
+      const joined =
+        !!prior?.work &&
+        !!row.entry.turnId &&
+        prior.entry.turnId === row.entry.turnId &&
+        prior.entry.agent === row.entry.agent;
       out.push({
         entry: row.entry,
+        work,
+        joined: work && joined,
         id: rowIdentity(row.entry),
         at: user || rawAt !== previous ? rawAt : "",
         views: row.views,
@@ -355,19 +369,47 @@
   {@const response =
     !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
   {@const stamp = row.at && preferences.timestamps !== "off"}
-  {@const footer = response && !row.continues}
+  {@const footer = !!response && !row.continues}
+  {@const inspect = openChanges
+    ? () => onchanges?.(editPaths)
+    : details
+      ? () => onselect?.(entry)
+      : undefined}
+  {@const label = openChanges ? "View changes" : "Details"}
   <div
     class:prompt={user}
+    class:work={row.work}
+    class:joined={row.joined}
+    class:answer={!!response}
     class={[
       "relative",
       user
         ? "flex flex-row-reverse items-center"
-        : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
+        : row.work
+          ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start"
+          : "grid grid-cols-[minmax(0,1fr)_auto] items-start",
     ]}
     class:deferred={!eager.has(row)}
     data-entry={entry.seq}
     data-entry-id={row.id}
   >
+    {#if row.work}
+      <div class="marker">
+        {#if inspect}
+          <button
+            type="button"
+            class="{rowAction} text-muted"
+            aria-label={label}
+            title={label}
+            onclick={inspect}
+          >
+            <Icon name={openChanges ? "diff" : "info"} size={15} />
+          </button>
+        {:else}
+          <span class="size-1.5 rounded-full bg-control"></span>
+        {/if}
+      </div>
+    {/if}
     <!-- Resuming an active turn restores its ID but not its live item IDs. -->
     <EntryView
       {entry}
@@ -380,19 +422,16 @@
       {workspace}
       {onchanges}
       {hasSavedChange}
-      ondetails={openChanges
-        ? () => onchanges?.(editPaths)
-        : details
-          ? () => onselect?.(entry)
-          : undefined}
+      ondetails={inspect}
     />
-    {#if openChanges || details || response || stamp}
+    {#if (!row.work && inspect) || response || stamp}
       <div
         class={[
           "flex items-center gap-1",
           user && details && "mr-1",
+          row.work && "self-center",
           footer
-            ? "col-span-full mt-1 flex-wrap"
+            ? "col-span-full mt-1 -ml-2 flex-wrap"
             : response
               ? "ml-2 self-center has-[.text-negative]:col-span-full has-[.text-negative]:flex-wrap"
               : !user && (details || openChanges) && "ml-1",
@@ -408,16 +447,15 @@
           >
         {/if}
         {#if response}<ResponseCopy text={response} variant="inline" />{/if}
-        {#if openChanges || details}
-          {@const label = openChanges ? "View changes" : "Details"}
+        {#if !row.work && inspect}
           <button
             type="button"
             class="{rowAction} text-muted"
             aria-label={label}
             title={label}
-            onclick={() => (openChanges ? onchanges?.(editPaths) : onselect?.(entry))}
+            onclick={inspect}
           >
-            <Icon name={openChanges ? "diff" : "expand"} size={14} />
+            <Icon name={openChanges ? "diff" : user ? "attach" : "info"} size={15} />
           </button>
         {/if}
       </div>
@@ -496,7 +534,62 @@
     margin-top: 6px;
   }
   .prompt + :not(.prompt) {
-    margin-top: 14px;
+    margin-top: 20px;
+  }
+  .prompt:has(+ .prompt) :global([data-slot="bubble-content"]) {
+    border-bottom-right-radius: 6px;
+  }
+  .prompt + .prompt :global([data-slot="bubble-content"]) {
+    border-top-right-radius: 6px;
+  }
+
+  /* Only consecutive work in the same segment can share a stem. The marker
+     is also the existing item inspection action, not another toggle. */
+  .work {
+    --center: 18px;
+    --hit: 28px;
+  }
+  @media (pointer: coarse), (width < 40rem) {
+    .work {
+      --center: 24px;
+      --hit: 44px;
+    }
+  }
+  .marker {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    align-self: stretch;
+    margin-right: 6px;
+    width: var(--hit);
+    min-height: calc(2 * var(--center));
+  }
+  .marker > :first-child {
+    position: absolute;
+    top: var(--center);
+    transform: translateY(-50%);
+  }
+  .work + .work.joined .marker::before,
+  .work:has(+ .work.joined) .marker::after {
+    content: "";
+    position: absolute;
+    width: 1px;
+    background: var(--control);
+    pointer-events: none;
+  }
+  .marker::before {
+    top: 0;
+    height: calc(var(--center) - 10px);
+  }
+  .marker::after {
+    top: calc(var(--center) + 10px);
+    bottom: 0;
+  }
+  .work + .answer {
+    margin-top: 16px;
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
   }
 
   /* Hover clocks never allocate a grid track. On touch keep them visible with
