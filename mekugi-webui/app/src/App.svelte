@@ -36,8 +36,8 @@
 
   const machine = $derived(hub.selected);
   const thread = $derived(view.session);
-  function manage(focus?: Machine) {
-    openSettings("Machines", focus);
+  function manage(trigger: HTMLElement, focus?: Machine) {
+    openSettings("Machines", focus, trigger);
   }
   function openSettings(page?: SettingsPage, focus?: Machine, trigger?: HTMLElement) {
     settingsTrigger =
@@ -203,8 +203,10 @@
                 own threads.</Notice
               >{/if}
             <MachineList details onnavigate={hide} />
-            <Button class="justify-self-start" icon="sliders" onclick={() => manage()}
-              >Manage machines</Button
+            <Button
+              class="justify-self-start"
+              icon="sliders"
+              onclick={(event) => manage(event.currentTarget)}>Manage machines</Button
             >
           </main>
         {:else}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { basename, statusText } from "./format";
-  import { hub, type Machine } from "./hub.svelte";
+  import { hub } from "./hub.svelte";
   import { activity, threadName } from "./listings";
   import MachineList from "./MachineList.svelte";
   import Mark from "./Mark.svelte";
@@ -22,7 +22,7 @@
     onnavigate,
   }: {
     onhide: () => void;
-    onmachines: (machine?: Machine) => void;
+    onmachines: (trigger: HTMLElement) => void;
     onswitcher: () => void;
     onnavigate: () => void;
   } = $props();
@@ -98,7 +98,7 @@
       icon="server"
       label="Manage machines"
       tooltip
-      onclick={() => onmachines()}
+      onclick={(event) => onmachines(event.currentTarget)}
     />
   </div>
   <!-- Keep absolutely positioned screen-reader labels inside each scroller. -->
@@ -218,7 +218,7 @@
       class="{row} font-medium"
       aria-label="Settings"
       aria-haspopup="dialog"
-      onclick={() => openSettings()}
+      onclick={(event) => openSettings(undefined, undefined, event.currentTarget)}
     >
       <SettingsIcon aria-hidden="true" size={16} strokeWidth={1.7} /> Settings
     </button>

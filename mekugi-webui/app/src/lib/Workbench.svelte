@@ -23,7 +23,7 @@
     machine: Machine;
     sidebar: boolean;
     onsidebar: () => void;
-    onmachines: (focus?: Machine) => void;
+    onmachines: (trigger: HTMLElement, focus?: Machine) => void;
   } = $props();
 
   let shown = $state(100);
@@ -142,9 +142,13 @@
           </p>
         </div>
         {#if machine.connection === "required"}
-          <Button onclick={() => onmachines(machine)}>Replace token</Button>
+          <Button onclick={(event) => onmachines(event.currentTarget, machine)}
+            >Replace token</Button
+          >
         {:else if machine.connection !== "connecting" && machine.connection !== "reconnecting"}
-          <Button variant="quiet" onclick={() => onmachines()}>Manage machines</Button>
+          <Button variant="quiet" onclick={(event) => onmachines(event.currentTarget)}
+            >Manage machines</Button
+          >
           <Button variant="primary" icon="restart" onclick={() => machine.retry()}>Retry now</Button
           >
         {/if}

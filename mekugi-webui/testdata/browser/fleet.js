@@ -13,6 +13,16 @@ async (page) => {
     [{ id: "shared", name: "Build Linux packages", cwd: "/src/release", status: { type: "idle" } }],
     [],
   ];
+  const history = [{
+    id: "history", status: "completed", items: [
+      { id: "hook", type: "hookRun", run: {
+        id: "startup", eventName: "sessionStart", status: "completed", entries: [],
+      } },
+      ...Array.from({ length: 34 }, (_, i) => ({
+        id: "reply-" + i, type: "agentMessage", text: "Review note " + i,
+      })),
+    ],
+  }];
   // Native lists Guardian reviewers under subAgentOther; the sidebar must hide them.
   const reviewer = { id: "reviewer", name: "Guardian review", cwd: "/src/design",
     threadSource: "guardian_review", parentThreadId: "shared", status: { type: "idle" } };
@@ -58,7 +68,7 @@ async (page) => {
           return send({ data: params.archived || params.parentThreadId ? [] : listed(target) });
         case "thread/resume":
           return send({ thread: threads[target].find((t) => t.id === params.threadId),
-            model: "fixture", initialTurnsPage: { data: [] } });
+            model: "fixture", initialTurnsPage: { data: target === 0 ? history : [] } });
         case "thread/subtree/list":
           return send({ data: [threads[target][0]] });
         case "thread/start":
@@ -185,12 +195,26 @@ async (page) => {
   await page.locator("#composer-text").fill("Studio draft");
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const sessionURL = page.url();
+  const note = page.getByText("Review note 10", { exact: true });
+  await note.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await button("Latest").waitFor();
+  const noteTop = () => note.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await noteTop();
+  // As on Safari, a pointer click need not focus a button before activation.
+  await button("Settings", nav).evaluate((b) =>
+    b.addEventListener("mousedown", (e) => e.preventDefault(), { once: true }));
+
   await button("Settings", nav).click();
   await button("Conversation", settings).click();
+  await settings.getByRole("combobox", { name: /Hooks visibility/ }).click();
+  await page.clock.runFor(150); // Let the picker position itself while reconnects are paused.
+  await page.getByRole("option", { name: "All", exact: true }).click();
+  check(await page.locator('[data-kind="hook"]').count() === 1, "Hooks did not reveal the hidden run");
   const liveDiff = (area) => area.getByRole("switch", { name: "Live Diff" });
   await liveDiff(settings).click();
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
+  check(Math.abs(await noteTop() - before) < 1, "Changing Hooks in Settings moved the reading position");
   check(await button("Settings", nav).evaluate((b) => b === document.activeElement),
     "Closing Settings lost the footer trigger");
   await button("Display settings").click();

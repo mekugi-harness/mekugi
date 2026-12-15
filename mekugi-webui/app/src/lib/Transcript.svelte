@@ -177,9 +177,17 @@
     const position: ReadingPosition = { top: viewport.scrollTop, pinned };
     if (pinned) return position;
     const { left, top, width, height } = viewport.getBoundingClientRect();
-    const row = viewport.ownerDocument
-      .elementFromPoint(left + width / 2, top + Math.min(48, height / 2))
-      ?.closest<HTMLElement>("[data-entry-id]");
+    const hit = viewport.ownerDocument.elementFromPoint(
+      left + width / 2,
+      top + Math.min(48, height / 2),
+    );
+    // A modal covers the transcript during display changes. Keep the last
+    // visible row and its offset, including across repeated changes.
+    if (!viewport.contains(hit)) {
+      position.anchor = transcript?.scroll?.anchor;
+      return position;
+    }
+    const row = hit?.closest<HTMLElement>("[data-entry-id]");
     if (row?.dataset.entryId && viewport.contains(row)) {
       position.anchor = { id: row.dataset.entryId, offset: row.getBoundingClientRect().top - top };
     }
