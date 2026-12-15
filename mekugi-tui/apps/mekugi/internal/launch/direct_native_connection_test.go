@@ -3172,8 +3172,15 @@ func TestDirectNativeStatusSkipsAccountAndRateLimitPollingWithoutOpenAIAuth(t *t
 	accountReads := slices.Clone(srv.params["account/read"])
 	rateLimitCallsAfterFirstStatus := len(srv.params["account/rateLimits/read"])
 	srv.mu.Unlock()
-	if len(accountReads) != 1 || string(accountReads[0]) != `{"refreshToken":false,"threadId":"thr-main"}` {
+	if len(accountReads) != 1 {
 		t.Fatalf("expected one thread-scoped account/read, got %v", accountReads)
+	}
+	var firstAccountRead struct {
+		RefreshToken *bool  `json:"refreshToken"`
+		ThreadID     string `json:"threadId"`
+	}
+	if err := json.Unmarshal(accountReads[0], &firstAccountRead); err != nil || firstAccountRead.RefreshToken == nil || *firstAccountRead.RefreshToken || firstAccountRead.ThreadID != "thr-main" {
+		t.Fatalf("expected one thread-scoped account/read for thr-main, got %s (err=%v)", accountReads[0], err)
 	}
 	if rateLimitCallsAfterFirstStatus != initialRateLimitCalls {
 		t.Fatalf("expected /status not to poll account/rateLimits/read, calls went from %d to %d", initialRateLimitCalls, rateLimitCallsAfterFirstStatus)
@@ -3336,8 +3343,15 @@ func TestDirectNativeStatusClearsCachedAccountOnThreadSwitch(t *testing.T) {
 	accountReads := slices.Clone(srv.params["account/read"])
 	rateLimitsAfterCustomStatus := len(srv.params["account/rateLimits/read"])
 	srv.mu.Unlock()
-	if len(accountReads) != 2 || string(accountReads[1]) != `{"refreshToken":false,"threadId":"`+customThreadID+`"}` {
-		t.Fatalf("expected second account/read for customThreadID, got %v", accountReads)
+	if len(accountReads) != 2 {
+		t.Fatalf("expected two account/read calls, got %v", accountReads)
+	}
+	var secondAccountRead struct {
+		RefreshToken *bool  `json:"refreshToken"`
+		ThreadID     string `json:"threadId"`
+	}
+	if err := json.Unmarshal(accountReads[1], &secondAccountRead); err != nil || secondAccountRead.RefreshToken == nil || *secondAccountRead.RefreshToken || secondAccountRead.ThreadID != customThreadID {
+		t.Fatalf("expected second account/read for %s, got %s (err=%v)", customThreadID, accountReads[1], err)
 	}
 	if rateLimitsAfterCustomStatus != rateLimitsBeforeCustomStatus {
 		t.Fatalf("custom thread /status polled account/rateLimits/read (%d -> %d)", rateLimitsBeforeCustomStatus, rateLimitsAfterCustomStatus)

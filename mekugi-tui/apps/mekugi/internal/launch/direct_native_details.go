@@ -844,9 +844,12 @@ func (c *directNativeConnection) refreshStatusPanel(ctx context.Context, panelID
 	c.mu.Lock()
 	threadID := c.mainThread
 	c.mu.Unlock()
-	params := map[string]any{"refreshToken": false}
-	if threadID != "" {
-		params["threadId"] = threadID
+	params := struct {
+		RefreshToken bool   `json:"refreshToken"`
+		ThreadID     string `json:"threadId,omitempty"`
+	}{
+		RefreshToken: false,
+		ThreadID:     threadID,
 	}
 	var accountResp directAccountReadResponse
 	accountErr := c.wire.Call(ctx, "account/read", params, &accountResp)
