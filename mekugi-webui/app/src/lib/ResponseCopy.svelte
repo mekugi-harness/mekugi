@@ -4,18 +4,14 @@
   import Icon from "./ui/Icon.svelte";
   import { revealed, rowAction } from "./ui/styles";
 
-  // Copies a response's text. In a transcript row it sits in the row's
-  // gutter, below Details when the row has it, and only a failure takes
-  // space under the row; elsewhere it follows the response.
+  // The inline transcript action and the labeled dock action share feedback.
   let {
     text,
-    gutter = false,
-    below = false,
+    compact = false,
     resolveText,
   }: {
     text: string;
-    gutter?: boolean;
-    below?: boolean;
+    compact?: boolean;
     resolveText?: () => Promise<string>;
   } = $props();
   let feedback = $state<"copied" | "failed">();
@@ -47,12 +43,7 @@
 </script>
 
 {#snippet status()}
-  <p
-    role="status"
-    class={feedback === "failed"
-      ? ["text-small text-negative", gutter && "ml-19 max-sm:ml-0"]
-      : "sr-only"}
-  >
+  <p role="status" class={feedback === "failed" ? "text-small text-negative" : "sr-only"}>
     {feedback === "copied"
       ? "Response copied."
       : feedback === "failed"
@@ -61,13 +52,11 @@
   </p>
 {/snippet}
 
-{#if gutter}
+{#if compact}
   <button
     type="button"
     class={[
       rowAction,
-      "absolute -right-9 max-sm:-right-10",
-      below ? "top-9 max-sm:top-11" : "top-1",
       feedback === "failed" ? "text-negative" : "text-muted",
       !feedback && revealed,
     ]}

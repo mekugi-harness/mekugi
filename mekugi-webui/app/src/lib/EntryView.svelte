@@ -116,6 +116,55 @@
     return { values, via };
   });
   const values = $derived(edits.values);
+  // Keep an inspected live command mounted as it settles, so completing
+  // the command never takes keyboard focus off a file link.
+  let inspectingLive = $state(false);
+  // Only fold source steps of one successful read/search invocation. The
+  // command result tells us nothing about which individual steps ran.
+  const inspection = $derived.by(() => {
+    const result = values.at(-1);
+    if (
+      entry.kind !== "tool" ||
+      inspectingLive ||
+      entry.running ||
+      entry.outcome ||
+      entry.sourceReceipts?.length ||
+      values.length < 3 ||
+      !result?.batchExit ||
+      result.kind !== "op" ||
+      result.verb !== "Ran" ||
+      result.exitCode !== 0
+    )
+      return;
+    let reads = 0,
+      searches = 0;
+    for (const value of values) {
+      if (
+        value.workdir !== result.workdir ||
+        value.approval ||
+        value.running ||
+        value.live ||
+        value.pending ||
+        value.skipped ||
+        value.effect ||
+        value.changes ||
+        failed(value)
+      )
+        return;
+      if (value === result) break;
+      if (value.kind !== "op" && value.kind !== "reads") return;
+      if (value.verb === "Read") reads++;
+      else if (value.verb === "Search") searches++;
+      else return;
+    }
+    return [
+      reads && (reads === 1 ? "1 read step" : reads + " read steps"),
+      searches && (searches === 1 ? "1 search step" : searches + " search steps"),
+      result.duration && duration(result.duration),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  });
   let openFiles = $state<Record<number, boolean>>({});
   const rows = $derived.by(() => {
     const out: { value: Value; index: number; hidden?: Value[] }[] = [];
@@ -249,37 +298,27 @@
   </div>
 {/snippet}
 
-<!-- Agent output reads down the left beside its offsets; your turns sit on the right,
-     ending where agent output ends. -->
 <article
   hidden={entry.kind === "reasoning" && reasoning.length === 0}
   class={[
-    "max-w-[920px]",
+    "min-w-0",
     user
-      ? "mt-5 flex justify-end pb-3"
-      : [
-          "group/entry relative grid grid-cols-[60px_minmax(0,1fr)] gap-x-4 max-sm:grid-cols-1",
-          prose ? "py-2.5" : "py-1",
-        ],
+      ? "mt-5 max-w-[85%] pb-3 max-sm:max-w-[90%]"
+      : ["group/entry relative", prose ? "pt-3 pb-1.5" : "py-0.5"],
   ]}
   data-kind={entry.kind}
 >
   {#if user}
     <Message.Root align="end">
-      <Message.Content class="w-auto max-w-[min(680px,85%)] max-sm:max-w-[90%]">
-        <Bubble.Root align="end" variant="tinted" class="max-w-full">
-          <Bubble.Content
-            class="rounded-[16px_16px_4px_16px] border-0 bg-accent-tint px-4 pt-2.5 pb-3 text-body text-ink"
-          >
-            <Message.Header
-              class="mb-1 items-baseline gap-2.5 px-0 text-small font-semibold text-accent-ink"
-            >
-              <span>You</span>{#if turn}<span class="font-normal text-muted tabular-nums"
-                  >Turn {turn}</span
+      <Message.Content class="w-auto max-w-full">
+        <Bubble.Root align="end" variant="muted" class="max-w-full">
+          <Bubble.Content class="rounded-2xl border-0 px-4 py-3 text-[15px] leading-6 text-ink">
+            <Message.Header class="mb-1 items-baseline gap-2 px-0 text-tiny font-normal text-muted">
+              <span class="sr-only">You</span>{#if turn}<span class="tabular-nums">Turn {turn}</span
                 >{/if}
               {#if at && timestampMode !== "off"}<time
                   class={[
-                    "ml-auto pl-3 font-mono font-normal text-muted tabular-nums",
+                    "ml-auto pl-3 tabular-nums",
                     timestampMode === "hover" &&
                       "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 touch:opacity-100",
                   ]}
@@ -299,17 +338,6 @@
       </Message.Content>
     </Message.Root>
   {:else}
-    <time
-      class={[
-        "pt-px text-right font-mono text-small leading-[22px] text-muted tabular-nums",
-        timestampMode === "auto" && at
-          ? "max-sm:text-left max-sm:text-tiny max-sm:leading-4"
-          : "max-sm:hidden",
-        timestampMode === "hover" &&
-          "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 touch:opacity-100",
-      ]}
-      title={timestampMode === "off" ? undefined : stamp}>{timestampMode === "off" ? "" : at}</time
-    >
     <div class="min-w-0">
       {#if traffic}
         <Message.Root
@@ -374,7 +402,9 @@
         {/if}
       {:else if prose}
         <Message.Root>
-          <Message.Content><Markdown text={entry.text ?? ""} /></Message.Content>
+          <Message.Content class="text-[15px] leading-6"
+            ><Markdown text={entry.text ?? ""} /></Message.Content
+          >
         </Message.Root>
       {:else if entry.kind === "reasoning"}
         {#if reasoning.length > 1}
@@ -472,102 +502,119 @@
           {@render agentProgress(value)}
         {/each}
       {:else if entry.values?.length}
-        <!-- Tool rows sit on the page without a frame; their output wells
+        {#snippet toolRows()}
+          <!-- Tool rows sit on the page without a frame; their output wells
              are the only raised surface. -->
-        <Trace.Root
-          class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 gap-y-0 max-sm:grid-cols-[minmax(0,1fr)_auto]"
-        >
-          {#each rows as { value, index, hidden } (index)}
-            {#if edits.via.has(index)}{@render via(index)}{/if}
-            {#if value.kind === "message"}
-              <Message.Root
-                data-ai-element="subagent"
-                class="col-span-full border-l-2 py-0.5 pl-3.5 {edges.message}"
-              >
-                <Message.Content class="gap-0">
-                  <Message.Header class="mb-1 px-0 font-normal">
-                    <Trace.Line class="flex-wrap items-baseline gap-x-1.5 text-small">
-                      <Trace.Icon class="size-3.5 {glyphs.message}">✉</Trace.Icon>
-                      <AgentName name={value.from ?? ""} current={owner} />
-                      <span class="text-muted">→</span>
-                      <AgentName name={value.to ?? ""} current={owner} />
-                    </Trace.Line>
-                  </Message.Header>
-                  {#if value.summary}
-                    {@const context = referenceContext(value.body ?? "")}
-                    <Markdown text={value.summary} {context} />
-                    <details class="group/disclosure">
-                      <summary class="{summary} {caret} min-h-6 text-small text-muted"
-                        >Details</summary
-                      >
-                      <Markdown text={value.details ?? value.body ?? ""} {context} />
-                    </details>
-                  {:else}
-                    <Excerpt
-                      text={value.details ?? value.body ?? ""}
-                      noun={value.details ? "reply" : "message"}
-                    />
-                  {/if}
-                </Message.Content>
-              </Message.Root>
-            {:else if value.kind === "progress" && (value.from || value.waits?.length)}
-              {@render agentProgress(value)}
-            {:else if value.kind === "progress"}
-              <p class="col-span-full py-[5px] text-muted">
-                {progressText(value, (name) => streams.current.label(name))}
-              </p>
-            {:else if hidden}
-              <details
-                class="group/disclosure col-span-full py-1"
-                ontoggle={(event) => {
-                  openFiles[index] = event.currentTarget.open;
-                }}
-              >
-                <summary
-                  class="{summary} {caret} min-h-8 text-small text-muted pointer-coarse:min-h-11"
+          <Trace.Root
+            onfocusin={() => {
+              if (entry.running) inspectingLive = true;
+            }}
+            class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 gap-y-0 max-sm:grid-cols-[minmax(0,1fr)_auto]"
+          >
+            {#each rows as { value, index, hidden } (index)}
+              {#if edits.via.has(index)}{@render via(index)}{/if}
+              {#if value.kind === "message"}
+                <Message.Root
+                  data-ai-element="subagent"
+                  class="col-span-full border-l-2 py-0.5 pl-3.5 {edges.message}"
                 >
-                  {value.hiddenEdits} more {value.hiddenEdits === 1 ? "file" : "files"}
-                </summary>
-                <div
-                  class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
+                  <Message.Content class="gap-0">
+                    <Message.Header class="mb-1 px-0 font-normal">
+                      <Trace.Line class="flex-wrap items-baseline gap-x-1.5 text-small">
+                        <Trace.Icon class="size-3.5 {glyphs.message}">✉</Trace.Icon>
+                        <AgentName name={value.from ?? ""} current={owner} />
+                        <span class="text-muted">→</span>
+                        <AgentName name={value.to ?? ""} current={owner} />
+                      </Trace.Line>
+                    </Message.Header>
+                    {#if value.summary}
+                      {@const context = referenceContext(value.body ?? "")}
+                      <Markdown text={value.summary} {context} />
+                      <details class="group/disclosure">
+                        <summary class="{summary} {caret} min-h-6 text-small text-muted"
+                          >Details</summary
+                        >
+                        <Markdown text={value.details ?? value.body ?? ""} {context} />
+                      </details>
+                    {:else}
+                      <Excerpt
+                        text={value.details ?? value.body ?? ""}
+                        noun={value.details ? "reply" : "message"}
+                      />
+                    {/if}
+                  </Message.Content>
+                </Message.Root>
+              {:else if value.kind === "progress" && (value.from || value.waits?.length)}
+                {@render agentProgress(value)}
+              {:else if value.kind === "progress"}
+                <p class="col-span-full py-[5px] text-muted">
+                  {progressText(value, (name) => streams.current.label(name))}
+                </p>
+              {:else if hidden}
+                <details
+                  class="group/disclosure col-span-full py-1"
+                  ontoggle={(event) => {
+                    openFiles[index] = event.currentTarget.open;
+                  }}
                 >
-                  {#each entry.content ? [] : hidden as file, i (i)}{#if i && edits.via.has(index + i)}{@render via(
-                        index + i,
-                      )}{/if}<ValueRow
-                      value={file}
-                      {onload}
-                      {groupWorkdir}
-                      {workspace}
-                      {onchanges}
-                      {hasSavedChange}
-                    />{/each}
-                </div>
-              </details>
-            {:else if value.kind === "attachments"}
-              {#each value.params ?? [] as param, parameter (parameter)}
+                  <summary
+                    class="{summary} {caret} min-h-8 text-small text-muted pointer-coarse:min-h-11"
+                  >
+                    {value.hiddenEdits} more {value.hiddenEdits === 1 ? "file" : "files"}
+                  </summary>
+                  <div
+                    class="grid grid-cols-[max-content_minmax(0,1fr)_auto] gap-x-3 max-sm:grid-cols-[minmax(0,1fr)_auto]"
+                  >
+                    {#each entry.content ? [] : hidden as file, i (i)}{#if i && edits.via.has(index + i)}{@render via(
+                          index + i,
+                        )}{/if}<ValueRow
+                        value={file}
+                        {onload}
+                        {groupWorkdir}
+                        {workspace}
+                        {onchanges}
+                        {hasSavedChange}
+                      />{/each}
+                  </div>
+                </details>
+              {:else if value.kind === "attachments"}
+                {#each value.params ?? [] as param, parameter (parameter)}
+                  <ValueRow
+                    value={{ ...param, verb: parameter === 0 ? "Attach" : "" }}
+                    {onload}
+                    {groupWorkdir}
+                    {workspace}
+                    {onchanges}
+                    {hasSavedChange}
+                    outputLang={outputLanguage(value.params ?? [], parameter)}
+                  />
+                {/each}
+              {:else if !pending(value)}
                 <ValueRow
-                  value={{ ...param, verb: parameter === 0 ? "Attach" : "" }}
+                  {value}
                   {onload}
                   {groupWorkdir}
                   {workspace}
                   {onchanges}
                   {hasSavedChange}
-                  outputLang={outputLanguage(value.params ?? [], parameter)}
+                  outputLang={outputLanguage(values, index)}
                 />
-              {/each}
-            {:else if !pending(value)}
-              <ValueRow
-                {value}
-                {onload}
-                {groupWorkdir}
-                {workspace}
-                {onchanges}
-                {hasSavedChange}
-                outputLang={outputLanguage(entry.values, index)}
-              />
-            {/if}
-          {/each}
-        </Trace.Root>
+              {/if}
+            {/each}
+          </Trace.Root>
+        {/snippet}
+        {#if inspection}
+          <details class="group/disclosure">
+            <summary
+              class="{caret} flex min-h-8 items-center gap-2 text-small text-muted hover:text-ink pointer-coarse:min-h-11 max-sm:min-h-11"
+            >
+              {inspection}
+            </summary>
+            {@render toolRows()}
+          </details>
+        {:else}
+          {@render toolRows()}
+        {/if}
         {#if entry.images?.length || entry.audio?.length}
           <div class="flex flex-wrap items-start gap-2 pt-1 pb-2">
             {#each entry.images ?? [] as image, index (`${image}:${index}`)}

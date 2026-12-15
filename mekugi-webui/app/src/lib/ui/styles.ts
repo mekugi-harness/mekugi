@@ -27,10 +27,10 @@ export const floating = "rounded-float border border-border bg-surface text-ink 
 export const chip =
   "inline-flex h-[30px] min-w-0 max-w-full items-center gap-1.5 rounded-control bg-raised px-2.5 text-small text-muted transition-colors hover:enabled:bg-active hover:enabled:text-ink aria-expanded:bg-active aria-expanded:text-ink disabled:opacity-45 max-sm:h-10 max-sm:text-body";
 
-// A transcript row's action in the gutter to its right; callers place it and
+// A transcript row's inline action. Callers place it and
 // choose when it shows, usually with revealed.
 export const rowAction =
-  "flex size-7 items-center justify-center rounded-control transition-colors hover:bg-active hover:text-ink max-sm:size-9";
+  "flex size-7 shrink-0 items-center justify-center rounded-control transition-colors hover:bg-active hover:text-ink max-sm:size-11 pointer-coarse:size-11";
 export const revealed =
   "opacity-0 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100 touch:opacity-100";
 

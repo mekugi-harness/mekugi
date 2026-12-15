@@ -343,17 +343,28 @@
     isEditEntry(entry) &&
     (!hasSavedChange || (editPaths.length > 0 && hasSavedChange(editPaths)))}
   {@const details = !!onselect && (!!entry.content?.itemId || hasDetails(entry, owner))}
-  {@const hasRowAction = openChanges || details}
+  {@const user = isUser(entry)}
   {@const response =
-    !isUser(entry) && !entry.assignment
-      ? responseText(entry.kind, entry.text, entry.values?.[0]?.body)
-      : ""}
+    !user && !entry.assignment ? responseText(entry.kind, entry.text, entry.values?.[0]?.body) : ""}
   <div
-    class="group/row relative"
+    class={[
+      "group/row relative items-start",
+      user ? "flex flex-row-reverse gap-1" : "grid grid-cols-[minmax(0,1fr)_auto]",
+    ]}
     class:deferred={!eager.has(row)}
     data-entry={entry.seq}
     data-entry-id={row.id}
   >
+    {#if !user && row.at && preferences.timestamps !== "off"}
+      <time
+        class={[
+          "col-span-full pt-1 text-tiny text-muted tabular-nums @min-[54rem]:absolute @min-[54rem]:top-0 @min-[54rem]:right-full @min-[54rem]:mr-4",
+          preferences.timestamps === "hover" &&
+            "opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 touch:opacity-100",
+        ]}
+        title="Time">{row.at}</time
+      >
+    {/if}
     <EntryView
       {entry}
       at={row.at}
@@ -374,29 +385,27 @@
           ? () => onselect?.(entry)
           : undefined}
     />
-    {#if openChanges}
-      <button
-        type="button"
-        class="{rowAction} {revealed} absolute top-1 -right-9 text-muted max-sm:-right-10"
-        aria-label="View changes"
-        title="View changes"
-        onclick={() => onchanges?.(editPaths)}
+    {#if openChanges || details || response}
+      <div
+        class={[
+          "flex items-center gap-1",
+          response ? "col-span-full mb-2 flex-wrap" : user ? "mt-5" : "ml-1",
+        ]}
       >
-        <Icon name="diff" size={14} />
-      </button>
-    {:else if details}
-      <button
-        type="button"
-        class="{rowAction} {revealed} absolute top-1 -right-9 text-muted max-sm:-right-10"
-        aria-label="Details"
-        title="Details"
-        onclick={() => onselect?.(entry)}
-      >
-        <Icon name="expand" size={14} />
-      </button>
-    {/if}
-    {#if response}
-      <ResponseCopy text={response} gutter below={hasRowAction} />
+        {#if response}<ResponseCopy text={response} compact />{/if}
+        {#if openChanges || details}
+          {@const label = openChanges ? "View changes" : "Details"}
+          <button
+            type="button"
+            class="{rowAction} {revealed} text-muted"
+            aria-label={label}
+            title={label}
+            onclick={() => (openChanges ? onchanges?.(editPaths) : onselect?.(entry))}
+          >
+            <Icon name={openChanges ? "diff" : "expand"} size={14} />
+          </button>
+        {/if}
+      </div>
     {/if}
   </div>
 {/snippet}
@@ -410,7 +419,7 @@
     >
       <div
         bind:this={contentEl}
-        class="mx-auto max-w-[calc(var(--container-column)+184px)] pt-3 pr-23 pb-10 pl-4 @max-[980px]:pr-11 max-sm:pt-2 max-sm:pb-6"
+        class="mx-auto w-full max-w-column px-6 pt-4 pb-8 max-sm:px-4 max-sm:pt-2 max-sm:pb-4"
       >
         {#if transcript?.loadingEarlier}
           <span role="status" class="sr-only">Loading earlier turns</span>
@@ -421,9 +430,8 @@
               <section data-workdir-group={seg.workdir} class="my-2 first:mt-0">
                 <div
                   data-workdir-heading={seg.workdir}
-                  class="sticky top-0 z-10 grid max-w-[920px] grid-cols-[60px_minmax(0,1fr)] gap-x-4 bg-surface/95 py-1.5 backdrop-blur-sm max-sm:grid-cols-1"
+                  class="sticky top-0 z-10 bg-surface/95 py-1.5 backdrop-blur-sm"
                 >
-                  <span class="max-sm:hidden" aria-hidden="true"></span>
                   <div
                     class="flex min-w-0 items-baseline gap-1.5 border-b border-rule/80 pb-1 text-small"
                   >
@@ -440,13 +448,13 @@
             {/if}
           {/each}
         {:else if transcript?.hydrating || transcript?.connection === "connecting"}
-          <div class="mt-6 ml-19 grid gap-3 max-sm:ml-0" role="status" aria-label="Loading thread">
+          <div class="mt-6 grid gap-3" role="status" aria-label="Loading thread">
             <Skeleton class="h-5 w-3/4 bg-active" />
             <Skeleton class="h-5 w-1/2 bg-active" />
             <Skeleton class="h-5 w-5/6 bg-active" />
           </div>
         {:else}
-          <p class="{emptyBox} mt-6 ml-17 max-sm:ml-0">{empty}</p>
+          <p class="{emptyBox} mt-6">{empty}</p>
         {/if}
       </div>
     </div>
@@ -457,7 +465,7 @@
   {#if !pinned}
     <button
       type="button"
-      class="absolute bottom-4 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-3.5 text-small font-medium text-ink shadow-float backdrop-blur-sm transition-colors hover:border-control hover:bg-raised max-sm:h-10"
+      class="absolute bottom-4 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-surface/95 px-3.5 text-small font-medium text-ink shadow-float backdrop-blur-sm transition-colors hover:border-control hover:bg-raised max-sm:h-11"
       onclick={jumpToLatest}
     >
       <Icon name="down" size={14} /> Latest
@@ -466,7 +474,7 @@
 </div>
 
 <style>
-  /* Keep the sticky heading and out-of-flow gutter controls outside containment. */
+  /* Keep the sticky heading and the row controls outside containment. */
   .deferred > :global(article) {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 4rem;

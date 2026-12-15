@@ -1904,3 +1904,66 @@ test("attachment Details resolve only the selected item's retained content", asy
     streams.current = old;
   }
 });
+
+test("only a complete successful inspection batch folds, with all steps and output kept", () => {
+  const values = commandValues({
+    command: "cat a && rg token b",
+    cwd: "/repo",
+    display: {
+      segments: ["cat a", "rg token b"],
+      stepKinds: ["read", "search"],
+      stepSubjects: ["a", "token"],
+    },
+    status: "completed",
+    exitCode: 0,
+    aggregatedOutput: "the combined output",
+  });
+  const summary = /<details[^>]*>\s*<summary[^>]*>\s*1 read step · 1 search step/;
+  const folded = view(values);
+  assert.match(folded, summary);
+  assert.match(text(folded), /Read.*a.*Search.*token/s);
+  assert.match(text(folded), /the combined output/);
+  const [read, search, exit] = values;
+  for (const result of [
+    { exitCode: undefined },
+    { exitCode: 1 },
+    { failed: true },
+    { running: true },
+    { approval: "pending" },
+    { approval: "approved" },
+  ]) {
+    assert.doesNotMatch(view([read, search, { ...exit, ...result }]), summary);
+  }
+  for (const step of [
+    { workdir: "/other" },
+    { live: true },
+    { skipped: true },
+    { pending: true },
+    { verb: "Ran" },
+    { approval: "approvedForSession" },
+  ]) {
+    assert.doesNotMatch(view([read, { ...search, ...step }, exit]), summary);
+  }
+  assert.doesNotMatch(view([...values, edit("a", ["sed"])]), summary);
+});
+
+test("timestamp modes retain the prompt time, suppress adjacent duplicates and respect Off", () => {
+  const previous = preferences.timestamps;
+  const entries = [0, 1, 1].map((minute, seq) => ({
+    seq: seq + 1,
+    kind: "text",
+    text: "Example",
+    turn: seq === 0 ? 1 : undefined,
+    observed: Date.UTC(2026, 0, 1, 10, minute),
+  }));
+  try {
+    for (const mode of ["auto", "hover", "off"]) {
+      preferences.setTimestamps(mode);
+      const html = render(Transcript, { props: { entries } }).body;
+      const times = html.match(/<time [^>]*>/g) ?? [];
+      assert.equal(times.length, mode === "off" ? 0 : 2);
+    }
+  } finally {
+    preferences.setTimestamps(previous);
+  }
+});
