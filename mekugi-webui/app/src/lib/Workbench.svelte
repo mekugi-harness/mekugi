@@ -60,7 +60,7 @@
   class="min-h-0 flex-1 scroll-pt-28 overflow-y-auto overscroll-contain pt-safe pb-safe"
   aria-labelledby="machine-heading"
 >
-  <div class="mx-auto max-w-[1040px] px-10 pt-5 pb-10 max-lg:px-6 max-sm:px-4 max-sm:pt-0">
+  <div class="mx-auto max-w-[65rem] px-10 pt-5 pb-10 max-lg:px-6 max-sm:px-4 max-sm:pt-0">
     <header
       class="sticky top-0 z-10 -mb-3 flex flex-wrap items-center gap-3 bg-surface py-3 max-sm:gap-x-1 max-sm:gap-y-2"
     >

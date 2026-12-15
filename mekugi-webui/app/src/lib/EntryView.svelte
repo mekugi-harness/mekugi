@@ -367,7 +367,7 @@
         {/if}
       {:else if prose}
         <Message.Root>
-          <Message.Content class="document text-base leading-[25px]"
+          <Message.Content class="document text-base leading-[1.5625]"
             ><Markdown
               text={entry.text ?? ""}
               codeHeaders={!activeTurn && !entry.running}

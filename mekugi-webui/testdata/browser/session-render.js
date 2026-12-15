@@ -437,6 +437,30 @@ async (page) => {
       await details.waitFor({ state: "hidden" });
     }
   }
+  // Desktop scaling increases glyphs and control dimensions without widening
+  // the reading measure in characters or misaligning it with the draft.
+  for (const [width, height, minFont] of [
+    [1920, 1080, 17],
+    [2560, 1440, 19],
+    [3840, 2160, 23],
+    [2560, 720, 16],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await reply.scrollIntoViewIfNeeded();
+    const fit = await reply.evaluate((prose, minimum) => {
+      const font = parseFloat(getComputedStyle(prose).fontSize);
+      const text = prose.getBoundingClientRect();
+      const composer = document.getElementById("composer-text")
+        .closest('[data-slot="prompt-input"]').getBoundingClientRect();
+      return font >= minimum && font < minimum + 2 &&
+        text.width / font >= 40 && text.width / font <= 47 &&
+        Math.abs(text.left - composer.left) < 2 &&
+        Math.abs(text.width - composer.width) < 2 &&
+        document.documentElement.scrollWidth <= innerWidth;
+    }, minFont);
+    if (!fit) throw new Error("Unbalanced reading and draft sizing at " + width + "×" + height);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   // Stream two fences in distinct paints. Per-block actions belong to settled text;
   // whole-response actions and code remain usable throughout.
   const live = { id: "followup", status: "inProgress", items: [] };

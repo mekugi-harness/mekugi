@@ -837,13 +837,13 @@
             {#if bareShell}
               <span
                 id="composer-shell-target"
-                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base font-mono leading-[22px] text-muted max-sm:px-3.5"
+                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base font-mono leading-(--text-base--line-height) text-muted max-sm:px-3.5"
                 ><span class="invisible" aria-hidden="true">! </span>Shell command on {machine.label}</span
               >
             {:else if prediction}
               <span
                 id="composer-prediction"
-                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base leading-[22px] text-muted max-sm:px-3.5"
+                class="pointer-events-none absolute inset-x-0 top-3 truncate px-4 text-base leading-(--text-base--line-height) text-muted max-sm:px-3.5"
                 >{prediction}</span
               >
             {/if}

@@ -6,6 +6,9 @@
 /* Neutral workspace surfaces, with color reserved for state, actions, and code. */
 :root {
   color-scheme: light;
+  /* Scale the UI by usable CSS space, not device pixels. Cap wide/short
+     windows by height and keep the user's default font size as the floor. */
+  font-size: clamp(100%, calc(75% + min(0.3125vw, 0.555556vh)), 150%);
   /* Washi Light (default light palette): neutral shell, crisp sheet,
      disciplined semantic chroma with >= 4.5:1 text contrast. */
   --ground: #f5f5f4;
@@ -63,7 +66,7 @@
   --composer-shadow: 0 2px 10px -2px rgba(20, 19, 26, 0.06), 0 1px 2px rgba(20, 19, 26, 0.04);
   --composer-shadow-focus:
     0 6px 22px -6px rgba(94, 71, 214, 0.16), 0 1px 3px rgba(20, 19, 26, 0.06);
-  --topbar: 48px;
+  --topbar: 3rem;
   /* shadcn-svelte reads the same palette as the application compositions. */
   --background: var(--surface);
   --foreground: var(--text);
@@ -216,25 +219,25 @@
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, Menlo, monospace;
 
   --text-*: initial;
-  --text-tiny: 11px;
-  --text-tiny--line-height: 16px;
-  --text-small: 12px;
-  --text-small--line-height: 16px;
-  --text-xs: 12px;
-  --text-xs--line-height: 16px;
-  --text-sm: 14px;
-  --text-sm--line-height: 20px;
-  --text-lg: 18px;
-  --text-lg--line-height: 24px;
-  --text-code: 13px;
-  --text-code--line-height: 20px;
-  --text-body: 14px;
-  --text-body--line-height: 20px;
+  --text-tiny: 0.6875rem;
+  --text-tiny--line-height: 1rem;
+  --text-small: 0.75rem;
+  --text-small--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5rem;
+  --text-code: 0.8125rem;
+  --text-code--line-height: 1.25rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.25rem;
   /* Titles, and text inputs on phones, which zoom on anything smaller. */
-  --text-base: 16px;
-  --text-base--line-height: 22px;
-  --text-heading: 24px;
-  --text-heading--line-height: 30px;
+  --text-base: 1rem;
+  --text-base--line-height: 1.375rem;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.875rem;
 
   --radius-chip: 5px;
   --radius-control: 7px;
@@ -243,9 +246,9 @@
   --radius-composer: 20px;
   --radius-sheet: 14px;
 
-  --container-column: 760px;
-  --container-sidebar: 256px;
-  --container-side: 328px;
+  --container-column: 47.5rem;
+  --container-sidebar: 16rem;
+  --container-side: 20.5rem;
 
   --animate-blink: blink 1.3s ease-in-out infinite;
   @keyframes blink {
@@ -475,19 +478,19 @@
      declares. */
   .prose {
     overflow-wrap: anywhere;
-    font-size: 16px;
-    line-height: 25px;
+    font-size: 1rem;
+    line-height: 1.5625;
     & :is(p, ul, ol, pre, blockquote, .table-scroll) {
-      margin: 0 0 12px;
+      margin: 0 0 0.75rem;
     }
     & :is(h1, h2, h3, h4, h5, h6) {
       @apply mt-6 mb-2 font-semibold tracking-[-0.015em];
     }
     & h1 {
-      @apply text-[21px] leading-[29px];
+      @apply text-[1.3125rem] leading-[1.8125rem];
     }
     & h2 {
-      @apply text-[19px] leading-[26px];
+      @apply text-[1.1875rem] leading-[1.625rem];
     }
     & h3 {
       @apply text-base leading-6;
@@ -558,7 +561,7 @@
       @apply overflow-x-auto;
     }
     & table {
-      @apply w-full border-collapse text-[15px] leading-6;
+      @apply w-full border-collapse text-[0.9375rem] leading-6;
       overflow-wrap: normal;
     }
     & :is(th, td) {
@@ -578,10 +581,10 @@
      embedded diagnostics, prompts, agent envelopes or the details pane. */
   .document .prose {
     & h1 {
-      @apply text-[27px] leading-9 tracking-[-0.035em];
+      @apply text-[1.6875rem] leading-9 tracking-[-0.035em];
     }
     & h2 {
-      @apply text-[23px] leading-[30px] tracking-[-0.03em];
+      @apply text-[1.4375rem] leading-[1.875rem] tracking-[-0.03em];
     }
     & h3 {
       @apply text-lg leading-7 tracking-[-0.02em];

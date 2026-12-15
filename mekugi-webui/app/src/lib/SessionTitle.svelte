@@ -43,7 +43,7 @@
       collisionPadding={12}
       aria-label={label}
       style={open ? undefined : "display: none"}
-      class="max-h-[min(calc(100dvh-var(--topbar)-24px),var(--bits-popover-content-available-height))] w-[min(360px,calc(100vw-24px))] overflow-y-auto p-0"
+      class="max-h-[min(calc(100dvh-var(--topbar)-24px),var(--bits-popover-content-available-height))] w-[min(22.5rem,calc(100vw-24px))] overflow-y-auto p-0"
     >
       {@render children(() => (open = false), open)}
     </PopoverPrimitive.Content>

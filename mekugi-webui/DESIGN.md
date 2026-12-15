@@ -30,7 +30,7 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 
 ## Layout, space, and alignment
 
-- Keep the 256px desktop rail stable: Quick switcher and New thread (when connected)
+- Keep the 16rem desktop rail stable: Quick switcher and New thread (when connected)
   above the session list. Put machines and Settings at the foot. Keep the selected machine
   unmistakable, even in a long fleet. Give ordinary thread titles one line; show
   workspace context for duplicate names rather than repeating it down the rail.
@@ -51,11 +51,13 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   phone keeps Stop/Send on the tools row). Center-align mixed-height wrapping flex rows.
 - Scroll the region that grows (card bodies scroll under pinned headers; never scroll multiple cards
   together).
-- Center the transcript and composer on one 760px maximum-width rail, with 24px insets
-  (16px on phones). Do not reserve empty timestamp or action columns. Clock visibility
+- Center the transcript and composer on one 47.5rem maximum-width rail, with 1.5rem insets
+  (1rem on phones). Grow type, controls and rails together as CSS space allows,
+  guarding the text measure. Phone layout and browser text/zoom settings still
+  apply; never use physical screen resolution or DPR as a size input. Do not reserve empty timestamp or action columns. Clock visibility
   follows the display preference; preserve keyboard and touch access to row actions.
 - Keep assistant replies unboxed and user prompts distinguishable. Set prose at
-  16px/25px; use weight and spacing for headings. Disclose routine completed work without
+  1rem with 1.5625 line height; use weight and spacing for headings. Disclose routine completed work without
   obscuring running tasks, failures, file edits or requests for input. Preserve reading
   position while inspecting details.
 - Keep short drafts and actions on one row where they fit. Group attachments,

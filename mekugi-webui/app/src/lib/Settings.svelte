@@ -90,13 +90,13 @@
     onOpenAutoFocus={initialFocus}
     onCloseAutoFocus={(e) => e.preventDefault()}
     onInteractOutside={(e) => e.preventDefault()}
-    class="flex h-[min(656px,86dvh)] w-[min(1000px,calc(100vw-64px))] overflow-hidden rounded-sheet bg-surface p-0 text-body text-ink max-md:w-[min(560px,calc(100vw-24px))] max-sm:h-auto max-sm:max-h-[92dvh] max-sm:w-screen max-sm:pb-safe-2"
+    class="flex h-[min(41rem,86dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-sheet bg-surface p-0 text-body text-ink max-md:w-[min(560px,calc(100vw-24px))] max-sm:h-auto max-sm:max-h-[92dvh] max-sm:w-screen max-sm:pb-safe-2"
   >
     <Dialog.Title class="sr-only">Settings</Dialog.Title>
     <nav
       aria-label="Settings categories"
       class={[
-        "w-full min-w-0 shrink-0 overflow-y-auto bg-ground p-3 md:w-[208px] md:border-r md:border-rule",
+        "w-full min-w-0 shrink-0 overflow-y-auto bg-ground p-3 md:w-52 md:border-r md:border-rule",
         page && "max-md:hidden",
       ]}
     >
@@ -146,7 +146,7 @@
         {#key page}
           <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain max-sm:flex-auto">
             <div
-              class="mx-auto grid max-w-[744px] gap-6 px-7 py-7 max-sm:gap-5 max-sm:px-4 max-sm:py-5"
+              class="mx-auto grid max-w-[46.5rem] gap-6 px-7 py-7 max-sm:gap-5 max-sm:px-4 max-sm:py-5"
             >
               {#if page === "Machines"}
                 <MachineSettings focus={recovery} {onclose} />

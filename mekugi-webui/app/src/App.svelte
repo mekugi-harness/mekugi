@@ -192,7 +192,7 @@
           {/key}
         {:else if hub.machines.length}
           <main
-            class="mx-auto grid min-h-0 w-full max-w-[500px] gap-5 overflow-y-auto px-5 pt-[10dvh] pb-8"
+            class="mx-auto grid min-h-0 w-full max-w-[31.25rem] gap-5 overflow-y-auto px-5 pt-[10dvh] pb-8"
             aria-labelledby="choose-heading"
           >
             <h1 id="choose-heading" class="text-heading font-semibold tracking-tight">
