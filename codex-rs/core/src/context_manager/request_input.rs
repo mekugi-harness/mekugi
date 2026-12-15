@@ -33,18 +33,22 @@ pub(super) fn project(items: Vec<ResponseItemEnvelope>) -> Vec<ResponseItem> {
                     }
                     true
                 });
-                if let Some(path) = spilled_path {
-                    content.push(input_text(format!(
+                let spill_note = spilled_path.map(|path| {
+                    format!(
                         "[Verbatim user message saved at {}]",
                         crate::session::user_message_spill::format_path_reference(path)
-                    )));
-                    *internal_chat_message_metadata_passthrough = None;
-                }
+                    )
+                });
                 if !frames.is_empty() {
                     // Attribution indices describe the original parts.
                     *internal_chat_message_metadata_passthrough = None;
+                }
+                if spill_note.is_some() || !frames.is_empty() {
                     if !content.is_empty() {
                         projected.push(item);
+                    }
+                    if let Some(note) = spill_note {
+                        projected.push(message("user", vec![input_text(note)], None));
                     }
                     projected.extend(
                         frames
