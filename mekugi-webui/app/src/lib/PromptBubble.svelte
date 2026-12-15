@@ -12,7 +12,7 @@
   <Message.Content class="w-auto max-w-full">
     <Bubble.Root align="end" variant="secondary" class="max-w-full">
       <Bubble.Content
-        class="rounded-[22px] border-0 bg-prompt px-4.5 py-2.5 text-base leading-[1.5625] text-ink"
+        class="rounded-[1.03rem] rounded-br-[0.32rem] border-0 bg-prompt px-3.5 py-2.5 text-base leading-[1.5625] text-ink"
       >
         <Message.Header class="sr-only"
           >You{#if entry.turn}, Turn {entry.turn}{/if}</Message.Header

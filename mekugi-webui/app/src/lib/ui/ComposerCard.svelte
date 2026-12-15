@@ -45,12 +45,12 @@
 >
   <InputGroup.Root
     class={[
-      "h-auto flex-col items-stretch rounded-[32px] border-composer-edge bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
+      "h-auto flex-col items-stretch rounded-composer border-composer-edge bg-composer shadow-composer transition-[border-color,box-shadow] duration-150",
       dragging
         ? "border-dashed border-accent bg-accent-tint shadow-composer-focus"
         : invalid
           ? "border-negative"
-          : "hover:border-control focus-within:border-accent/65 focus-within:shadow-composer-focus",
+          : "hover:border-muted/60 focus-within:border-[var(--mk-focus)] focus-within:shadow-composer-focus",
     ]}
   >
     {@render children()}

@@ -294,9 +294,7 @@
   hidden={entry.kind === "reasoning" && reasoning.length === 0}
   class={[
     "min-w-0",
-    user
-      ? "max-w-[74%] max-sm:max-w-[90%]"
-      : ["group/entry relative", prose ? "self-center py-1.5" : "py-0.5"],
+    user ? "max-w-[85%]" : ["group/entry relative", prose ? "self-center py-1.5" : "py-0.5"],
   ]}
   data-kind={entry.kind}
 >

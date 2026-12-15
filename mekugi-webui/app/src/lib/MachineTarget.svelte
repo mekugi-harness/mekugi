@@ -2,6 +2,7 @@
   import { hub, type Machine } from "./hub.svelte";
   import { select } from "./view.svelte";
   import Dot from "./ui/Dot.svelte";
+  import Laptop from "@lucide/svelte/icons/laptop";
 
   let { machine, threadTitle }: { machine: Machine; threadTitle?: string } = $props();
 </script>
@@ -17,9 +18,18 @@
     : ''}"
   onclick={() => select(machine.id)}
 >
-  <Dot tone={machine.state.tone || "idle"} />
+  {#if machine.connection === "open"}
+    <Laptop class="size-4 shrink-0 max-sm:hidden" strokeWidth={1.65} aria-hidden="true" />
+  {:else}
+    <Dot tone={machine.state.tone || "idle"} />
+  {/if}
   <span class="grid min-w-0 text-left">
     <span class="flex min-w-0 flex-col max-sm:flex-row max-sm:gap-1">
+      <Laptop
+        class="size-3.5 shrink-0 self-center sm:hidden"
+        strokeWidth={1.65}
+        aria-hidden="true"
+      />
       <span class="truncate">{machine.label}</span>
       {#if hub.ambiguous(machine)}
         <span class="truncate font-mono text-tiny text-muted max-sm:max-w-[60%]"

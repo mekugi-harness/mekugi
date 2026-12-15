@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import FileCode from "@lucide/svelte/icons/file-code";
+  import { preferences } from "./preferences.svelte";
   import type { Attachment } from "svelte/attachments";
   import AgentName from "./AgentName.svelte";
   import AutoPage from "./AutoPage.svelte";
@@ -201,12 +203,19 @@
 </script>
 
 <div class="flex h-full min-h-0 flex-col" aria-busy={loading}>
-  <div class="flex min-h-11 flex-wrap items-center gap-2 border-b border-rule px-4 py-2 text-small">
-    <span class="font-semibold">
-      Saved Diff {#if headerCount}<span class="font-normal text-muted tabular-nums"
-          >({headerCount})</span
-        >{/if}
-    </span>
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-4 pb-1 text-small">
+    <div class="mr-auto">
+      <h2 class="text-base font-[560]">Changes</h2>
+      <span class="text-muted tabular-nums"
+        >Saved Diff{#if headerCount}
+          · {headerCount} {headerCount === 1 ? "file" : "files"}{/if}</span
+      >
+    </div>
+    {#if preferences.liveDiff}
+      <span class="inline-flex items-center gap-1.5 text-muted"
+        ><span class="size-1.5 rounded-full bg-live"></span>Live Diff</span
+      >
+    {/if}
     {#if callers.length > 0}
       <Picker
         label="Caller"
@@ -247,7 +256,7 @@
             {@attach observeFile(file.key)}
           >
             <details
-              class="group/disclosure"
+              class="group/disclosure overflow-hidden rounded-card border border-rule"
               open={isOpen}
               ontoggle={(e) => {
                 const now = (e.currentTarget as HTMLDetailsElement).open;
@@ -257,12 +266,17 @@
               }}
             >
               <summary
-                class="flex min-h-9 cursor-pointer items-center gap-2 rounded-control bg-raised/60 px-2.5 py-1 text-small transition-colors hover:bg-active/80 {caret}"
+                class="flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-small transition-colors hover:bg-active/80 {caret}"
               >
+                <FileCode
+                  class="size-4 shrink-0 text-muted"
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                />
                 {#if file.status}<span class="flex-none font-mono text-code text-muted"
                     >{file.status}</span
                   >{/if}
-                <span class="min-w-0 flex-1 truncate font-mono text-code font-medium"
+                <span class="min-w-0 flex-1 truncate text-body"
                   ><Path path={workspacePath(file.path, review?.workspace ?? "")} /></span
                 >
                 <span class="flex-none font-mono tabular-nums">

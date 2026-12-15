@@ -30,11 +30,13 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 
 ## Layout, space, and alignment
 
-- Keep the 16rem desktop rail stable: group Search and Hide sidebar beside the
+- Keep the 17rem desktop rail stable: group Search and Hide sidebar beside the
   Mekugi wordmark, with a separate New thread action below and ahead of the list.
   Put machines and Settings at the foot. Keep the selected machine
-  unmistakable, even in a long fleet. Give ordinary thread titles one line; show
-  workspace context for duplicate names rather than repeating it down the rail.
+  unmistakable, even in a long fleet. Keep thread titles in focus on a separate line.
+  Show the project icon and name above it, time since the last update at the far edge,
+  and the machine below. Disambiguate equal workspace names with their path suffix.
+  Hide unavailable update times rather than substituting thread creation.
   Use quiet section labels and compact thread rows, a tonal fill for selection,
   and trailing status indicators only when they carry information.
   Let the narrow drawer return focus on dismissal.
@@ -54,7 +56,7 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   phone keeps Stop/Send on the tools row). Center-align mixed-height wrapping flex rows.
 - Scroll the region that grows (card bodies scroll under pinned headers; never scroll multiple cards
   together).
-- Center the transcript and composer on one 47.5rem maximum-width rail, with 1.5rem insets
+- Center the transcript and composer on one 48.75rem maximum-width rail, with 1.5rem insets
   (1rem on phones). Grow type, controls and rails together as CSS space allows,
   guarding the text measure. Phone layout and browser text/zoom settings still
   apply; never use physical screen resolution or DPR as a size input. Do not reserve empty timestamp or action columns. Clock visibility
@@ -63,7 +65,7 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   1rem with 1.5625 line height; use weight and spacing for headings. Disclose routine completed work without
   obscuring running tasks, failures, file edits or requests for input. Preserve reading
   position while inspecting details.
-- Keep short drafts and actions on one row where they fit. Group attachments,
+- Place the draft above one row of tools. Show machine and workspace above the first message. Group attachments,
   presets and shell entry under +. Keep model and effort in reach; Stop and Send stay separate, and shell mode identifies the execution machine.
 - Use one global Settings destination for appearance, conversation defaults and machine
   management. Keep thread-specific commands in the session and operational controls

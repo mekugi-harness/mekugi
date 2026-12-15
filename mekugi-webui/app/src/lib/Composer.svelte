@@ -748,7 +748,7 @@
   }
 </script>
 
-<div class="@container mx-auto w-full max-w-column px-6 pt-3 pb-5 max-sm:px-4 max-sm:pb-safe-2">
+<div class="@container mx-auto w-full max-w-column px-6 pt-2 pb-4 max-sm:px-4 max-sm:pb-safe-2">
   {#if error}<Alert class="mb-2">{error}</Alert>{/if}
   {#if menuMatches.length}
     <div
@@ -807,18 +807,10 @@
     />
     <InputGroup.Addon
       align="block-end"
-      class="cursor-default px-2 py-1 text-body font-normal select-auto touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
+      class="cursor-default px-2.5 py-1.5 text-body font-normal select-auto touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
     >
-      <div
-        class="writing"
-        class:expanded={shell ||
-          prediction ||
-          role ||
-          activeItems.length ||
-          pathing ||
-          text.includes("\n")}
-      >
-        <div class="draft flex min-w-0 items-start">
+      <div class="writing">
+        <div class="draft flex min-h-[3.15rem] max-sm:min-h-11 min-w-0 items-start">
           <div class="relative min-w-0 flex-1">
             {#if shell && !bareShell}
               <pre
@@ -910,13 +902,13 @@
             <DropdownMenu.Trigger {disabled}>
               {#snippet child({ props })}
                 <Button
-                  variant="default"
+                  variant="quiet"
                   shape="round"
                   size="lg"
                   label="Attach"
                   title="Attach and tools"
                   {...props}
-                  ><Plus class="size-5 text-ink" aria-hidden="true" strokeWidth={1.8} /></Button
+                  ><Plus class="size-5 text-muted" aria-hidden="true" strokeWidth={1.8} /></Button
                 >
               {/snippet}
             </DropdownMenu.Trigger>
@@ -1010,6 +1002,13 @@
       </div>
     </InputGroup.Addon>
   </ComposerCard>
+  {#if !settingsError && !unavailable && !notice && !error && !stoppable}
+    <p
+      class="mt-1.5 text-center text-small text-muted max-sm:hidden [@media(max-height:36rem)]:hidden"
+    >
+      Threads keep running on the execution machine when you close this page.
+    </p>
+  {/if}
   {#if settingsError}<Alert class="mt-2 wrap-anywhere">{settingsError}</Alert>{/if}
   {#if unavailable}
     <p class="mt-1.5 px-1 text-small text-muted">{unavailable}</p>
@@ -1097,23 +1096,6 @@
   .tools {
     display: flex;
     align-items: center;
-  }
-
-  /* A short draft shares one line with its controls. Keep the same field
-     mounted when a split, a newline or an attachment needs the full width. */
-  @container (min-width: 560px) {
-    .writing:not(.expanded) {
-      grid-template-columns: auto minmax(0, 1fr) 44%;
-    }
-
-    .writing:not(.expanded) .tools {
-      grid-column: 1;
-      grid-row: 1;
-    }
-
-    .writing:not(.expanded) .draft {
-      grid-column: 2;
-    }
   }
 
   .relative > :global(.shell-highlighted) {

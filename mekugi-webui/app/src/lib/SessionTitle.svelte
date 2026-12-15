@@ -28,9 +28,9 @@
     <PopoverPrimitive.Trigger>
       {#snippet child({ props })}
         <Button variant="quiet" {...props} {label} {title} class="max-w-full">
-          <span class="truncate text-base font-semibold max-sm:hidden">{title}</span>
+          <span class="truncate text-[0.94rem] font-[540] max-sm:hidden">{title}</span>
           <span class="text-muted max-sm:hidden"><Icon name="chevron" /></span>
-          <span class="text-muted sm:hidden"><Icon name="info" /></span>
+          <span class="text-muted sm:hidden"><Icon name="inspector" size={18} /></span>
         </Button>
       {/snippet}
     </PopoverPrimitive.Trigger>

@@ -63,7 +63,7 @@
   {#if rows.length}
     <div
       class={[
-        "rounded-card border border-rule bg-raised font-mono text-code",
+        "rounded-card border border-rule bg-composer font-mono text-code",
         !wrap && "overflow-x-auto overscroll-x-contain",
       ]}
     >

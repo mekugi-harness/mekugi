@@ -1,6 +1,6 @@
 <script lang="ts">
   import { setContext, tick, untrack } from "svelte";
-  import { SvelteSet } from "svelte/reactivity";
+  import { MediaQuery, SvelteSet } from "svelte/reactivity";
   import type { InitialInput } from "./attachments";
   import { commandFileLookup, type CommandFileLookup } from "./command";
   import Composer from "./Composer.svelte";
@@ -14,7 +14,7 @@
   import type { Machine } from "./hub.svelte";
   import { editEntryPaths, isEditEntry } from "./kinds";
   import LiveSource from "./LiveSource.svelte";
-  import Path from "./Path.svelte";
+  import * as DialogPrimitive from "./ui/dialog";
   import { preferences } from "./preferences.svelte";
   import Prompt from "./Prompt.svelte";
   import type { Entry, ThreadForkResponse } from "./protocol";
@@ -67,6 +67,7 @@
   // Measure before the dock consumes space so toggling it cannot change its own breakpoint.
   let paneWidth = $state(0);
   const narrow = $derived(paneWidth < 928);
+  const phone = new MediaQuery("(width < 40rem)");
   let composer = $state<ReturnType<typeof Composer>>();
 
   type OneOff = { thread: string; initial?: InitialInput; firstTurn?: string };
@@ -435,9 +436,11 @@
         ? 0
         : event.key === "End"
           ? tabs.length - 1
-          : event.key === "ArrowRight" || event.key === "ArrowLeft"
-            ? 1 - current
-            : -1;
+          : event.key === "ArrowRight"
+            ? (current + 1) % tabs.length
+            : event.key === "ArrowLeft"
+              ? (current + tabs.length - 1) % tabs.length
+              : -1;
     if (next < 0) return;
     event.preventDefault();
     tabs[next]?.focus();
@@ -460,27 +463,90 @@
 
 <svelte:window {onkeydown} />
 
+{#snippet inspectorActions(close?: () => void)}
+  <Button
+    variant="quiet"
+    icon="agents"
+    label="Agents ({stream.roster.agents.length})"
+    title="Agents"
+    tooltip
+    aria-pressed={panel === "agents"}
+    onclick={() => {
+      close?.();
+      panel = panel === "agents" ? undefined : "agents";
+    }}
+  >
+    <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Agents</span>
+    {#if stream.roster.agents.length > 1}
+      <span class="text-small font-medium tabular-nums max-sm:hidden"
+        >{stream.roster.agents.length}</span
+      >
+    {/if}
+  </Button>
+  <Button
+    variant="quiet"
+    icon="diff"
+    label="Changes"
+    title="Changes"
+    tooltip
+    aria-pressed={panel === "changes"}
+    onclick={() => {
+      close?.();
+      if (panel === "changes") panel = undefined;
+      else openChanges();
+    }}
+  >
+    <span class="hidden @min-[860px]/chrome:inline max-sm:inline">Changes</span>
+    {#if net && (net.Added || net.Removed)}
+      <span class="hidden font-mono text-small font-medium tabular-nums @min-[720px]/chrome:inline">
+        <span class="text-positive">+{net.Added}</span>
+        <span class="text-negative">−{net.Removed}</span>
+      </span>
+    {:else if stream.review?.fileCount}
+      <span class="text-small font-medium tabular-nums max-sm:hidden"
+        >{stream.review.fileCount}</span
+      >
+    {/if}
+  </Button>
+  {#if selectedEntry || selectedLink}
+    <Button
+      variant="quiet"
+      icon="inspector"
+      label="Details"
+      title="Details"
+      tooltip
+      aria-pressed={panel === "details"}
+      onclick={() => {
+        close?.();
+        panel = panel === "details" ? undefined : "details";
+      }}
+    />
+  {/if}
+  {#if session}
+    <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
+  {/if}
+{/snippet}
+
 <div class="flex min-h-0 flex-1 flex-col">
   <header
-    class="@container/chrome flex h-bar flex-none items-center gap-2 pr-4 pl-2 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
+    class="@container/chrome flex h-bar flex-none items-center gap-2 border-b border-rule px-4 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   >
     {#if !sidebar}
       <Button variant="quiet" icon="sidebar" label="Show sidebar" onclick={onsidebar} />
     {/if}
     <div class="flex min-w-0 flex-1 items-center gap-2 max-sm:gap-0">
+      <div class="min-w-0 max-w-[40%] shrink-0 max-sm:max-w-none max-sm:flex-1">
+        <MachineTarget {machine} threadTitle={title} />
+      </div>
+      <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
       {#if session}
         <SessionTitle {title}>
           {#snippet children(close, visible)}
-            {#if selectedEntry || selectedLink}
-              <div class="border-b border-rule px-2 py-1 sm:hidden">
-                <Button
-                  variant="quiet"
-                  icon="history"
-                  onclick={() => {
-                    close();
-                    panel = "details";
-                  }}>Details</Button
-                >
+            {#if phone.current}
+              <div
+                class="flex flex-wrap items-center justify-between border-b border-rule px-2 py-1"
+              >
+                {@render inspectorActions(close)}
               </div>
             {/if}
             <SessionInfo {session} {root} {status} {machine} {visible} alert={stream.status.alert}>
@@ -522,17 +588,6 @@
       {:else}
         <h1 class="min-w-0 truncate text-base font-semibold max-sm:sr-only" {title}>{title}</h1>
       {/if}
-      <div class="min-w-0 max-w-[40%] shrink-0 max-sm:order-first max-sm:max-w-none max-sm:flex-1">
-        <MachineTarget {machine} threadTitle={title} />
-      </div>
-      {#if session?.workspace && session.title}
-        <span
-          class="hidden min-w-0 max-w-[22%] shrink-0 truncate text-small text-muted @min-[820px]/chrome:inline"
-        >
-          <span class="mr-2 text-control" aria-hidden="true">/</span>
-          <Path path={basename(session.workspace)} title={session.workspace} />
-        </span>
-      {/if}
     </div>
     <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
       {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
@@ -554,61 +609,8 @@
           <span class="max-w-32 truncate @max-[720px]/chrome:sr-only">{label}</span>
         </span>
       {/if}
-      <Button
-        variant="quiet"
-        icon="agents"
-        label="Agents ({stream.roster.agents.length})"
-        title="Agents"
-        tooltip
-        aria-pressed={panel === "agents"}
-        onclick={() => (panel = panel === "agents" ? undefined : "agents")}
-      >
-        <span class="hidden @min-[860px]/chrome:inline">Agents</span>
-        {#if stream.roster.agents.length > 1}
-          <span class="text-small font-medium tabular-nums max-sm:hidden"
-            >{stream.roster.agents.length}</span
-          >
-        {/if}
-      </Button>
-      <Button
-        variant="quiet"
-        icon="diff"
-        label="Changes"
-        title="Changes"
-        tooltip
-        aria-pressed={panel === "changes"}
-        onclick={() => {
-          const opening = panel !== "changes";
-          panel = opening ? "changes" : undefined;
-          if (opening) stream.refreshChanges();
-        }}
-      >
-        <span class="hidden @min-[860px]/chrome:inline">Changes</span>
-        {#if net && (net.Added || net.Removed)}
-          <span class="font-mono text-small font-medium tabular-nums @max-[720px]/chrome:hidden">
-            <span class="text-positive">+{net.Added}</span>
-            <span class="text-negative">−{net.Removed}</span>
-          </span>
-        {:else if stream.review?.fileCount}
-          <span class="text-small font-medium tabular-nums max-sm:hidden"
-            >{stream.review.fileCount}</span
-          >
-        {/if}
-      </Button>
-      {#if selectedEntry || selectedLink}
-        <Button
-          variant="quiet"
-          icon="history"
-          label="Details"
-          title="Details"
-          tooltip
-          aria-pressed={panel === "details"}
-          class="max-sm:hidden"
-          onclick={() => (panel = panel === "details" ? undefined : "details")}
-        />
-      {/if}
-      {#if session}
-        <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
+      {#if !phone.current || !session}
+        {@render inspectorActions()}
       {/if}
     </div>
   </header>
@@ -827,27 +829,79 @@
             />
           {/if}
         {/snippet}
-        {#if narrow}
-          <Dialog
-            title={panel === "agents" ? "Agents" : panel === "changes" ? "Changes" : "Details"}
-            onclose={() => (panel = undefined)}
-          >
-            <div class="flex h-[min(70dvh,720px)] min-h-0 flex-col overflow-y-auto">
-              {@render panelContent()}
+        {#snippet inspector()}
+          <div class="flex min-h-12 shrink-0 items-center border-b border-rule px-3">
+            <div
+              role="tablist"
+              aria-label="Inspector"
+              class="flex min-w-0 flex-1 items-stretch gap-3 self-stretch"
+            >
+              {#each ["agents", "changes", "details"] as const as target (target)}
+                {#if target !== "details" || selectedEntry || selectedLink}
+                  <button
+                    type="button"
+                    role="tab"
+                    id={tabId + "-inspector-" + target}
+                    aria-selected={panel === target}
+                    aria-controls={tabId + "-inspector"}
+                    tabindex={panel === target ? 0 : -1}
+                    class="min-w-11 border-b-2 border-transparent text-body text-muted capitalize hover:text-ink aria-selected:border-ink aria-selected:text-ink"
+                    onkeydown={navigateTabs}
+                    onclick={() => {
+                      if (target === "changes") openChanges();
+                      else panel = target;
+                    }}>{target}</button
+                  >
+                {/if}
+              {/each}
             </div>
-          </Dialog>
-        {:else}
-          <aside
-            class={[
-              "flex-none max-w-[calc(100%-528px)] rounded-tl-sheet bg-ground",
-              panel === "agents"
-                ? "w-side"
-                : panel === "details"
-                  ? "w-[min(480px,44%)]"
-                  : "w-[min(600px,44%)]",
-            ]}
+            {#if panel !== "details"}
+              <Button
+                variant="quiet"
+                icon="close"
+                label="Close inspector"
+                tooltip
+                onclick={() => (panel = undefined)}
+              />
+            {/if}
+          </div>
+          <div
+            role="tabpanel"
+            id={tabId + "-inspector"}
+            aria-labelledby={tabId + "-inspector-" + panel}
+            class="min-h-0 flex-1"
           >
             {@render panelContent()}
+          </div>
+        {/snippet}
+        {#if narrow}
+          <DialogPrimitive.Root
+            open
+            onOpenChange={(open) => {
+              if (!open) panel = undefined;
+            }}
+          >
+            <DialogPrimitive.Content
+              showCloseButton={false}
+              aria-describedby={undefined}
+              class="flex h-[min(82dvh,52rem)] flex-col overflow-hidden bg-ground p-0 sm:top-[var(--topbar)] sm:right-0 sm:left-auto sm:h-[calc(100dvh-var(--topbar))] sm:max-h-none sm:w-[29rem] sm:translate-x-0 sm:translate-y-0 sm:rounded-none"
+            >
+              <DialogPrimitive.Title class="sr-only"
+                >{panel === "agents"
+                  ? "Agents"
+                  : panel === "changes"
+                    ? "Changes"
+                    : "Details"}</DialogPrimitive.Title
+              >
+              {@render inspector()}
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Root>
+        {:else}
+          <aside
+            aria-label="Inspector"
+            class="flex w-[clamp(25rem,24.7vw,34rem)] max-w-[calc(100%-528px)] flex-none flex-col overflow-hidden border-l border-rule bg-ground"
+          >
+            {@render inspector()}
           </aside>
         {/if}
       {/if}

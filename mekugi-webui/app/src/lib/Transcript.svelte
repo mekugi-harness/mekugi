@@ -472,7 +472,7 @@
     >
       <div
         bind:this={contentEl}
-        class="mx-auto w-full max-w-column px-6 pt-5 pb-8 max-sm:px-4 max-sm:pb-4"
+        class="mx-auto w-full max-w-column px-6 pt-[clamp(1.75rem,4.2vh,4rem)] pb-6 max-sm:px-4 max-sm:pt-5 max-sm:pb-4"
       >
         {#if transcript?.loadingEarlier}
           <span role="status" class="sr-only">Loading earlier turns</span>

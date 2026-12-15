@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  // 16px outline icons at a 1.5px stroke, drawn on a 24px grid.
+  // 16px outline icons at a 1.65px stroke, drawn on a 24px grid.
   const paths = {
     grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
     bell: "M5 10a7 7 0 0 1 14 0c0 3 1 5 2 7H3c1-2 2-4 2-7M10 20a2.5 2.5 0 0 0 4 0",
@@ -22,6 +22,7 @@
     send: "M12 19V5M6 11l6-6 6 6",
     stop: "M7 7h10v10H7z",
     sidebar: "M4 5h16v14H4zM9 5v14",
+    inspector: "M4 5h16v14H4zM15 5v14",
     close: "M6 6l12 12M18 6L6 18",
     server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
     attach: "M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7",
@@ -60,7 +61,7 @@
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
-  stroke-width="1.5"
+  stroke-width="1.65"
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"

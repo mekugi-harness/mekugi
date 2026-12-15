@@ -136,7 +136,7 @@
       <div
         bind:this={drawer}
         class={wide
-          ? "min-h-0 w-sidebar flex-none bg-ground"
+          ? "min-h-0 w-sidebar flex-none border-r border-rule bg-ground"
           : "fixed inset-y-0 left-0 z-30 w-[min(304px,86vw)] bg-ground shadow-float"}
       >
         <Sidebar
@@ -176,7 +176,9 @@
           <Workbench {machine} {sidebar} onsidebar={openSidebar} onmachines={manage} />
         {/key}
       {:else}
-        <header class="flex h-bar flex-none items-center gap-1 px-4 pt-safe max-sm:px-1">
+        <header
+          class="flex h-bar flex-none items-center gap-2 border-b border-rule px-4 pt-safe max-sm:px-1"
+        >
           {#if !sidebar}<Button
               variant="quiet"
               icon="sidebar"
@@ -185,8 +187,12 @@
               onclick={openSidebar}
             />{/if}
           {#if machine}
-            <MachineTarget {machine} />
-            <span class="text-small text-muted">{machine.state.text}</span>
+            <MachineTarget {machine} threadTitle="New thread" />
+            {#if machine.connection !== "open"}
+              <span class="truncate text-small text-muted">{machine.state.text}</span>
+            {/if}
+            <span class="text-muted max-sm:hidden" aria-hidden="true">/</span>
+            <span class="shrink-0 text-[0.94rem] font-[540] max-sm:hidden">New thread</span>
           {/if}
         </header>
         {#if machine}

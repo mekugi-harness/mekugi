@@ -8,27 +8,27 @@
   color-scheme: light;
   /* Scale the UI by usable CSS space, not device pixels. Cap wide/short
      windows by height and keep the user's default font size as the floor. */
-  font-size: clamp(100%, calc(75% + min(0.3125vw, 0.555556vh)), 150%);
+  font-size: 100%;
   /* Washi Light (default light palette): neutral shell, crisp sheet,
      disciplined semantic chroma with >= 4.5:1 text contrast. */
-  --ground: #f8f8f7;
-  --surface: #fefefd;
-  --raised: #f5f5f4;
-  --composer: #ffffff;
-  --composer-edge: #d3d3d1;
-  --prompt: #efefee;
-  --popover: #ffffff;
-  --active: #e6e6e3;
-  --border: #e3e3e0;
-  --rule: #ededeb;
-  --control: #cececb;
-  --text: #212122;
-  --muted: #626264;
-  --primary: #5b44d4;
+  --ground: #f6f6f4;
+  --surface: #fdfdfc;
+  --raised: #eeeef0;
+  --composer: #fff;
+  --composer-edge: #d0d0d6;
+  --prompt: #e4e4e6;
+  --popover: #fff;
+  --active: #e4e4e6;
+  --border: #e1e1e4;
+  --rule: #e1e1e4;
+  --control: #d0d0d6;
+  --text: #19191e;
+  --muted: #57575f;
+  --primary: #6244d1;
   --on-primary: #ffffff;
   --accent: #5b44d4;
   --accent-tint: #efebfd;
-  --accent-ink: #4c36b8;
+  --accent-ink: #5540b5;
   --on-accent: #ffffff;
   --selection: #d9d2fa;
   --live: #0f6d4c;
@@ -36,7 +36,7 @@
   --live-ink: #116648;
   --working: #b47209;
   --working-tint: #fef6e4;
-  --working-ink: #8a5505;
+  --working-ink: #925203;
   --on-working: #ffffff;
   --kind-run: #0369a1;
   --kind-run-tint: #e6f4fb;
@@ -45,8 +45,8 @@
   --kind-write: #0f6d4c;
   --kind-write-tint: #e7f7f0;
   --marker-image: #9e3994;
-  --positive: #18794e;
-  --negative: #c4242a;
+  --positive: #08654e;
+  --negative: #aa2a39;
   --destructive: #831c1e;
   --pill-negative-bg: #ffedea;
   --pill-negative-ink: #831c1e;
@@ -55,25 +55,61 @@
   --pill-warning-edge: #fde68a;
   --pill-neutral-bg: #e9e9e7;
   --pill-neutral-ink: #35333d;
-  --swatch-sumi: #17171a;
-  --swatch-violet: #211a34;
-  --swatch-mono: #222226;
+  --swatch-sumi: var(--surface);
+  --swatch-violet: color-mix(in srgb, #7053da 32%, var(--popover));
+  --swatch-mono: color-mix(in srgb, var(--text) 26%, var(--surface));
   /* Role colours are the terminal's; on light grounds they keep their hue at
      a depth that reads on white. */
   --role-depth: 56%;
   /* File and web links share one treatment in the reading column. */
-  --md-code: #007078;
+  --md-code: #096473;
   --float-shadow: 0 12px 32px -4px rgba(20, 19, 26, 0.14), 0 2px 6px rgba(20, 19, 26, 0.06);
   --sheet-shadow: 0 1px 3px rgba(20, 19, 26, 0.05), 0 0 0 1px rgba(20, 19, 26, 0.05);
-  --composer-shadow: 0 2px 10px -2px rgba(20, 19, 26, 0.06), 0 1px 2px rgba(20, 19, 26, 0.04);
-  --composer-shadow-focus:
-    0 6px 22px -6px rgba(94, 71, 214, 0.16), 0 1px 3px rgba(20, 19, 26, 0.06);
-  --topbar: 3rem;
+  --composer-shadow: 0 2px 7px #0000000c;
+  --composer-shadow-focus: none;
+  --topbar: 3.25rem;
   /* shadcn-svelte reads the same palette as the application compositions. */
   --background: var(--surface);
   --foreground: var(--text);
   --secondary: var(--raised);
   --radius: 0.4375rem;
+  --mk-ink: #323238;
+  --mk-sky: #096473;
+  --mk-sky-bg: #d4edf0;
+  --mk-warm: #844708;
+  --mk-warm-bg: #f6e8d6;
+  --mk-wash:
+    radial-gradient(10rem 5rem at 85% -25%,#cfc8ffaf,transparent 88%),radial-gradient(
+      8.1rem 4.1rem at 6% -10%,#c0dcff99,transparent 89%
+    );
+
+  /* New components and the existing kit share the active palette. */
+  --mk-plane: var(--surface);
+  --mk-nav: var(--ground);
+  --mk-well: var(--composer);
+  --mk-menu: var(--popover);
+  --mk-hover: var(--raised);
+  --mk-current: var(--active);
+  --mk-strong: var(--text);
+  --mk-meta: var(--muted);
+  --mk-rule: var(--rule);
+  --mk-edge: var(--composer-edge);
+  --mk-action: var(--primary);
+  --mk-focus: var(--accent-ink);
+  --mk-positive: var(--positive);
+  --mk-negative: var(--negative);
+  --mk-warning: var(--working-ink);
+}
+
+@media (min-width: 140rem) and (min-height: 73.75rem) {
+  :root {
+    font-size: 112.5%;
+  }
+}
+@media (min-width: 205rem) and (min-height: 100rem) {
+  :root {
+    font-size: 125%;
+  }
 }
 
 /* Until the theme owner marks the root, the page is still empty: a dark
@@ -81,31 +117,31 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --ground: #101012;
+    --ground: #09090a;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
   /* Ink reading plane, graphite navigation, then raised artifacts and overlays. */
-  --ground: #101012;
-  --surface: #08080a;
-  --raised: #19191b;
-  --composer: #141416;
+  --ground: #09090a;
+  --surface: #050506;
+  --raised: #171719;
+  --composer: #111113;
   --composer-edge: #38383d;
-  --prompt: #222224;
-  --popover: #161619;
-  --active: #2a2a2e;
-  --border: #2b2b30;
-  --rule: #232326;
-  --control: #46464b;
-  --text: #ececee;
-  --muted: #acacb3;
-  --primary: #6f5cf5;
+  --prompt: #242426;
+  --popover: #1a1a1d;
+  --active: #242426;
+  --border: #252528;
+  --rule: #252528;
+  --control: #38383d;
+  --text: #f2f2f4;
+  --muted: #aaaab3;
+  --primary: #7053da;
   --on-primary: #ffffff;
   --accent: #8f7ef9;
   --accent-tint: #1e1c30;
-  --accent-ink: #b4a7fa;
+  --accent-ink: #ae9bff;
   --on-accent: #ffffff;
   --selection: #3f3673;
   --live: #34d399;
@@ -113,7 +149,7 @@
   --live-ink: #6ee7b7;
   --working: #e5a93c;
   --working-tint: #2b2213;
-  --working-ink: #f2c97d;
+  --working-ink: #f3bf65;
   --on-working: #16130b;
   --kind-run: #56ccf2;
   --kind-run-tint: #132c3b;
@@ -122,8 +158,8 @@
   --kind-write: #6ee7b7;
   --kind-write-tint: #122d24;
   --marker-image: #dc8fd3;
-  --positive: #56d8ad;
-  --negative: #f06a78;
+  --positive: #6ed8b6;
+  --negative: #ff9397;
   --destructive: #fca5a5;
   --pill-negative-bg: #2e161c;
   --pill-negative-ink: #fca5ae;
@@ -133,15 +169,20 @@
   --pill-neutral-bg: #232631;
   --pill-neutral-ink: #cdd0dc;
   --role-depth: 100%;
-  --md-code: #56d4dd;
+  --md-code: #70d2e1;
   --float-shadow: 0 16px 40px -4px rgba(0, 0, 0, 0.56), 0 0 0 1px var(--border);
   --sheet-shadow: none;
-  --composer-shadow:
-    0 2px 12px -2px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
-  --composer-shadow-focus:
-    0 6px 24px -6px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(143, 126, 249, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --composer-shadow: 0 2px 7px #0000000c;
+  --composer-shadow-focus: none;
+  --mk-ink: #d6d6db;
+  --mk-sky: #70d2e1;
+  --mk-sky-bg: #093239;
+  --mk-warm: #e5b576;
+  --mk-warm-bg: #3b2918;
+  --mk-wash:
+    radial-gradient(7.5rem 4.8rem at 84% -24%,#432970a3,transparent 85%),radial-gradient(
+      8.8rem 4.1rem at 8% -10%,#233c78a6,transparent 88%
+    );
 }
 
 /* Midnight Violet chroma preset: classic violet-tinted surfaces. */
@@ -179,6 +220,12 @@
 
 /* Zen Mono chroma preset: pure neutral graphite with restrained status dots. */
 :root[data-palette="mono"] {
+  --mk-wash: none;
+  --mk-sky: var(--text);
+  --mk-warm: var(--text);
+  --mk-sky-bg: var(--active);
+  --mk-warm-bg: var(--active);
+  --primary: #515158;
   --ground: #f3f3f3;
   --raised: #f4f4f5;
   --active: #e8e8ea;
@@ -196,6 +243,7 @@
   --kind-write-tint: #ededef;
 }
 :root[data-theme="dark"][data-palette="mono"] {
+  --primary: #63636e;
   --ground: #18181a;
   --surface: #101010;
   --raised: #27272a;
@@ -251,13 +299,13 @@
 
   --radius-chip: 5px;
   --radius-control: 7px;
-  --radius-card: 10px;
-  --radius-float: 12px;
-  --radius-composer: 20px;
+  --radius-card: 0.5625rem;
+  --radius-float: 0.9375rem;
+  --radius-composer: 1.0625rem;
   --radius-sheet: 14px;
 
-  --container-column: 47.5rem;
-  --container-sidebar: 16rem;
+  --container-column: 48.75rem;
+  --container-sidebar: 17rem;
   --container-side: 20.5rem;
 
   --animate-blink: blink 1.3s ease-in-out infinite;
@@ -322,7 +370,7 @@
   --color-warning-edge: var(--pill-warning-edge);
   --color-neutral-tint: var(--pill-neutral-bg);
   --color-neutral-ink: var(--pill-neutral-ink);
-  --color-scrim: rgb(0 0 0 / 42%);
+  --color-scrim: rgb(0 0 0 / 52%);
   --color-background: var(--surface);
   --color-foreground: var(--text);
   --color-card: var(--surface);
@@ -405,7 +453,8 @@
   body {
     background: var(--ground);
     color: var(--text);
-    font: 400 14px / 20px var(--font-sans);
+    font: 400 0.875rem / 1.25rem var(--font-sans);
+    letter-spacing: -0.009em;
     font-variant-ligatures: none;
     font-feature-settings:
       "calt" 0,
@@ -425,7 +474,7 @@
     height: 100%;
   }
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--mk-focus);
     outline-offset: 2px;
   }
   button:not(:disabled),
@@ -490,13 +539,14 @@
      declares. */
   .prose {
     overflow-wrap: anywhere;
+    color: var(--mk-ink);
     font-size: 1rem;
     line-height: 1.5625;
     & :is(p, ul, ol, pre, blockquote, .table-scroll) {
       margin: 0 0 0.75rem;
     }
     & :is(h1, h2, h3, h4, h5, h6) {
-      @apply mt-6 mb-2 font-semibold tracking-[-0.015em];
+      @apply mt-5 mb-1.5 font-[570] tracking-[-0.013em] text-ink;
     }
     & h1 {
       @apply text-[1.3125rem] leading-[1.8125rem];
@@ -543,10 +593,10 @@
       @apply font-mono text-code decoration-dotted;
     }
     & pre {
-      @apply overflow-x-auto rounded-2xl bg-raised px-4 py-3.5 text-code leading-5;
+      @apply overflow-x-auto rounded-card bg-composer px-4 py-3.5 text-code leading-5;
     }
     & .code-header {
-      @apply flex flex-wrap items-center justify-between gap-1 rounded-t-2xl bg-raised py-1 pr-2 pl-4 text-small font-medium text-muted select-none;
+      @apply flex flex-wrap items-center justify-between gap-1 rounded-t-card bg-composer py-1 pr-2 pl-4 text-small font-medium text-muted select-none;
     }
     & .code-header + pre {
       @apply rounded-t-none pt-1;

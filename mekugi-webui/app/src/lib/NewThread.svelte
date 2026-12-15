@@ -236,81 +236,35 @@
       !!workspace.trim() &&
       (!!text.trim() || !!activeItems.length),
   );
-  // On phones the workspace picker takes its own row and the others share
-  // the next one with the menu and Start.
 </script>
 
 <section
-  class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-center overflow-y-auto pt-6 pb-[14dvh] max-sm:content-end max-sm:pt-4 max-sm:pb-safe-2"
+  class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-center overflow-y-auto py-4 pb-[9dvh] max-sm:grid-rows-[1fr_auto] max-sm:content-stretch max-sm:pb-safe-2"
   aria-labelledby="new-heading"
 >
-  <div class="mx-auto w-full max-w-column px-6 max-sm:px-4">
-    <div class="mb-6 flex flex-col items-center text-center max-sm:mb-auto max-sm:pb-6">
+  <div class="mx-auto w-full max-w-column px-6 max-sm:contents">
+    <div
+      class="mb-7 grid justify-items-center gap-2 text-center max-sm:mb-0 max-sm:max-w-80 max-sm:place-self-center max-sm:py-6"
+    >
+      <img src="/icon-64.png" alt="" class="mb-1 size-9 rounded-card" />
       <h1
         id="new-heading"
-        class="text-heading font-medium tracking-[-0.025em] text-ink focus:outline-none"
+        class="text-[2.38rem] leading-[1.16] font-[515] tracking-[-0.053em] text-ink focus:outline-none max-sm:text-[1.95rem]"
         tabindex="-1"
       >
         What should main work on?
       </h1>
+      <p class="text-[0.95rem] text-muted max-sm:max-w-64">
+        Start a new thread in a workspace on your machine.
+      </p>
     </div>
-    <ComposerCard
-      accepts={!busy}
-      onfiles={(files) => tray?.add(files)}
-      onsubmit={() => void start()}
-    >
-      <Attachments
-        bind:this={tray}
-        bind:items
-        bind:text
-        bind:pathing
-        machine={machine.label}
-        previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
-        disabled={busy}
-      />
-      <DraftField
-        id="new-text"
-        label="First message"
-        class="{composerText} min-h-20 pt-3.5 pb-1.5 text-base"
-        bind:value={text}
-        {items}
-        {onkeydown}
-        onpaste={(event) => {
-          const files = event.clipboardData?.files;
-          if (!files?.length || busy) return;
-          if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
-          tray?.add(files);
-        }}
-        disabled={busy}
-        placeholder={`Message main on ${machine.label}`}
-      />
-      <InputGroup.Addon
-        align="block-end"
-        class="{composerTools} cursor-default flex-wrap gap-1 text-body font-normal select-auto"
-      >
-        <Menu label="More ways to start" icon="plus" disabled={busy}>
-          {#snippet children(close)}
-            <MenuItem
-              icon="attach"
-              onclick={() => {
-                close();
-                tray?.pick();
-              }}>Attach files</MenuItem
-            >
-            <MenuItem
-              icon="folder"
-              onclick={() => {
-                close();
-                pathing = true;
-              }}>Attach path on {machine.label}</MenuItem
-            >
-          {/snippet}
-        </Menu>
+    <div class="min-w-0 max-sm:px-4">
+      <div class="mb-1 flex min-w-0 items-center justify-between gap-2 text-muted">
         <Picker
-          class="max-sm:flex-1"
+          class="min-w-0 shrink"
           label="Machine"
           title="Execution machine"
-          icon="server"
+          icon="monitor"
           value={machine.id}
           groups={[
             {
@@ -330,7 +284,7 @@
         {#if models}
           <!-- A path shows its folder name; the list and title show it whole. -->
           <Picker
-            class="max-sm:order-first max-sm:basis-full"
+            class="min-w-0 shrink"
             label="Workspace on {machine.label}"
             title={workspace}
             icon="folder"
@@ -349,48 +303,104 @@
             ]}
             disabled={busy}
           />
-          <div class="min-w-0 sm:ml-auto max-sm:flex-1">
-            <ModelControl
-              {models}
-              {model}
-              {effort}
-              automatic
-              disabled={busy}
-              onmodel={(value) => {
-                model = value;
-                effort = "";
-              }}
-              oneffort={(value) => (effort = value)}
-            />
-          </div>
-        {:else if connected && !loadError}
-          <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
         {/if}
-        {#if !models}<span class="flex-1 max-sm:hidden"></span>{/if}
-        {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
-        <Button
-          type="submit"
-          variant="primary"
-          shape="round"
-          icon="send"
-          label="Start thread"
-          size="lg"
-          disabled={!ready}
+      </div>
+      <ComposerCard
+        accepts={!busy}
+        onfiles={(files) => tray?.add(files)}
+        onsubmit={() => void start()}
+      >
+        <Attachments
+          bind:this={tray}
+          bind:items
+          bind:text
+          bind:pathing
+          machine={machine.label}
+          previewTarget={{ machine, workspace, deferUnadmitted: !workspaceAdmitted }}
+          disabled={busy}
         />
-      </InputGroup.Addon>
-    </ComposerCard>
-    <div class="min-h-8 px-1 pt-2.5 text-small" aria-live="polite">
-      {#if error}<Alert>{error}</Alert>
-      {:else if progress}<p class="text-muted">{progress}</p>
-      {:else if !connected}<p
-          class={machine.state.tone === "alert" ? "text-negative" : "text-muted"}
+        <DraftField
+          id="new-text"
+          label="First message"
+          class="{composerText} min-h-[3.65rem] pt-3.5 pb-1.5 text-base"
+          bind:value={text}
+          {items}
+          {onkeydown}
+          onpaste={(event) => {
+            const files = event.clipboardData?.files;
+            if (!files?.length || busy) return;
+            if (!event.clipboardData?.types.includes("text/plain")) event.preventDefault();
+            tray?.add(files);
+          }}
+          disabled={busy}
+          placeholder="Message main…"
+        />
+        <InputGroup.Addon
+          align="block-end"
+          class="{composerTools} cursor-default flex-wrap gap-1 text-body font-normal select-auto"
         >
-          {machine.label}: {machine.state.text}. {machine.error ?? ""}
-        </p>
-      {:else if loadError}<p class="text-negative">
-          {loadError}
-          <button type="button" class="underline" onclick={() => load(machine)}>Retry</button>
-        </p>{/if}
+          <Menu label="More ways to start" icon="plus" disabled={busy}>
+            {#snippet children(close)}
+              <MenuItem
+                icon="attach"
+                onclick={() => {
+                  close();
+                  tray?.pick();
+                }}>Attach files</MenuItem
+              >
+              <MenuItem
+                icon="folder"
+                onclick={() => {
+                  close();
+                  pathing = true;
+                }}>Attach path on {machine.label}</MenuItem
+              >
+            {/snippet}
+          </Menu>
+          {#if models}
+            <div class="ml-auto min-w-0">
+              <ModelControl
+                {models}
+                {model}
+                {effort}
+                automatic
+                disabled={busy}
+                onmodel={(value) => {
+                  model = value;
+                  effort = "";
+                }}
+                oneffort={(value) => (effort = value)}
+              />
+            </div>
+          {:else if connected && !loadError}
+            <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
+          {/if}
+          {#if !models}<span class="flex-1 max-sm:hidden"></span>{/if}
+          {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
+          <Button
+            type="submit"
+            variant="primary"
+            shape="round"
+            icon="send"
+            label="Start thread"
+            size="lg"
+            disabled={!ready}
+          />
+        </InputGroup.Addon>
+      </ComposerCard>
+      <div class="px-1 text-small has-[>*]:pt-2.5" aria-live="polite">
+        {#if error}<Alert>{error}</Alert>
+        {:else if progress}<p class="text-muted">{progress}</p>
+        {:else if !connected}<p
+            class={machine.state.tone === "alert" ? "text-negative" : "text-muted"}
+          >
+            {machine.label}: {machine.state.text}. {machine.error ?? ""}
+          </p>
+        {:else if loadError}<p class="text-negative">
+            {loadError}
+            <button type="button" class="underline" onclick={() => load(machine)}>Retry</button>
+          </p>{/if}
+      </div>
     </div>
   </div>
 </section>

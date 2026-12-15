@@ -418,7 +418,8 @@ async (page) => {
         "composer and transcript share a column": transcript.aligned,
         "context reset label fits": resetFits,
         "code block scrolls locally": transcript.codeScrolls,
-        "code block has its own action": await reply.getByRole("button", { name: "Copy code" }).isVisible(),
+        "code block has its own action": await reply.getByRole("button", { name: "Copy code" })
+          .evaluate((button) => !!button.offsetWidth && !button.innerText.trim() && !!button.querySelector("svg")),
         "long paths stay inside the popover": pathsFit,
         "popover and Features table contained": layout.contained,
         "Features labels and counts fit their cells": layout.cellsFit,
@@ -464,27 +465,44 @@ async (page) => {
   }
   // Desktop scaling increases glyphs and control dimensions without widening
   // the reading measure in characters or misaligning it with the draft.
-  for (const [width, height, minFont] of [
-    [1920, 1080, 17],
-    [2560, 1440, 19],
-    [3840, 2160, 23],
+  for (const [width, height, expectedFont] of [
+    [1920, 1080, 16],
+    [2560, 1440, 18],
+    [3840, 2160, 20],
     [2560, 720, 16],
   ]) {
     await page.setViewportSize({ width, height });
     await reply.scrollIntoViewIfNeeded();
-    const fit = await reply.evaluate((prose, minimum) => {
+    const fit = await reply.evaluate((prose, expected) => {
       const font = parseFloat(getComputedStyle(prose).fontSize);
       const text = prose.getBoundingClientRect();
       const composer = document.getElementById("composer-text")
         .closest('[data-slot="prompt-input"]').getBoundingClientRect();
-      return font >= minimum && font < minimum + 2 &&
+      return font === expected &&
         text.width / font >= 40 && text.width / font <= 47 &&
         Math.abs(text.left - composer.left) < 2 &&
         Math.abs(text.width - composer.width) < 2 &&
         document.documentElement.scrollWidth <= innerWidth;
-    }, minFont);
+    }, expectedFont);
     if (!fit) throw new Error("Unbalanced reading and draft sizing at " + width + "×" + height);
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A narrow header offers the same inspector via Session details. Once
+  // docked, switching tabs should preserve a selected source.
+  await trigger.click();
+  await panel.getByRole("button", { name: "Changes", exact: true }).click();
+  const tabs = page.getByRole("tablist", { name: "Inspector" });
+  await tabs.getByRole("tab", { name: "Changes", selected: true }).waitFor();
+  await tabs.getByRole("tab", { name: "Changes" }).press("ArrowLeft");
+  await page.keyboard.press("Enter");
+  await tabs.getByRole("tab", { name: "Agents", selected: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await tabs.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.locator("[data-entry]").filter({ has: reply }).getByRole("button", { name: "Details", exact: true }).click();
+  await tabs.getByRole("tab", { name: "Changes" }).click();
+  await tabs.getByRole("tab", { name: "Details" }).click();
+  await page.locator("#activity-details").getByRole("button", { name: "Close details" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   // Stream two fences in distinct paints. Per-block actions belong to settled text;
   // whole-response actions and code remain usable throughout.
