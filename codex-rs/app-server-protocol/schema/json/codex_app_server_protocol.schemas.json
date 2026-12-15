@@ -14061,6 +14061,17 @@
           },
           "path": {
             "type": "string"
+          },
+          "uiSpec": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/UiSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supplemental inline presentation; path and diff remain authoritative."
           }
         },
         "required": [
@@ -24797,6 +24808,17 @@
           "status": {
             "type": "string"
           },
+          "uiSpec": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/UiSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supplemental inline presentation; path and diff remain authoritative."
+          },
           "unifiedDiff": {
             "type": "string"
           }
@@ -30807,6 +30829,634 @@
           "data"
         ],
         "type": "object"
+      },
+      "UiBadgeProps": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/UiTone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "UiCalloutProps": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tone": {
+            "$ref": "#/definitions/v2/UiCalloutTone"
+          }
+        },
+        "required": [
+          "body",
+          "tone"
+        ],
+        "type": "object"
+      },
+      "UiCalloutTone": {
+        "enum": [
+          "info",
+          "warn",
+          "error"
+        ],
+        "type": "string"
+      },
+      "UiCardProps": {
+        "additionalProperties": false,
+        "properties": {
+          "badge": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/UiStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/UiTone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "UiCheckItemProps": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "index": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/definitions/v2/UiStatus"
+          }
+        },
+        "required": [
+          "label",
+          "status"
+        ],
+        "type": "object"
+      },
+      "UiChecklistProps": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "UiCollapsibleProps": {
+        "additionalProperties": false,
+        "properties": {
+          "defaultOpen": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
+      "UiDirection": {
+        "enum": [
+          "vertical",
+          "horizontal"
+        ],
+        "type": "string"
+      },
+      "UiElement": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiCardProps"
+              },
+              "type": {
+                "enum": [
+                  "Card"
+                ],
+                "title": "CardUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "CardUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiStackProps"
+              },
+              "type": {
+                "enum": [
+                  "Stack"
+                ],
+                "title": "StackUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "StackUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiCollapsibleProps"
+              },
+              "type": {
+                "enum": [
+                  "Collapsible"
+                ],
+                "title": "CollapsibleUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "CollapsibleUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiChecklistProps"
+              },
+              "type": {
+                "enum": [
+                  "Checklist"
+                ],
+                "title": "ChecklistUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "ChecklistUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiCheckItemProps"
+              },
+              "type": {
+                "enum": [
+                  "CheckItem"
+                ],
+                "title": "CheckItemUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "CheckItemUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiTextProps"
+              },
+              "type": {
+                "enum": [
+                  "Text"
+                ],
+                "title": "TextUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "TextUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiBadgeProps"
+              },
+              "type": {
+                "enum": [
+                  "Badge"
+                ],
+                "title": "BadgeUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "BadgeUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiCalloutProps"
+              },
+              "type": {
+                "enum": [
+                  "Callout"
+                ],
+                "title": "CalloutUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "CalloutUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiKeyValueProps"
+              },
+              "type": {
+                "enum": [
+                  "KeyValue"
+                ],
+                "title": "KeyValueUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "KeyValueUiElement",
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "children": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "props": {
+                "$ref": "#/definitions/v2/UiTableProps"
+              },
+              "type": {
+                "enum": [
+                  "Table"
+                ],
+                "title": "TableUiElementType",
+                "type": "string"
+              }
+            },
+            "required": [
+              "props",
+              "type"
+            ],
+            "title": "TableUiElement",
+            "type": "object"
+          }
+        ]
+      },
+      "UiKeyValueProps": {
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/definitions/v2/UiKeyValueRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "type": "object"
+      },
+      "UiKeyValueRow": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "type": "object"
+      },
+      "UiSpec": {
+        "additionalProperties": false,
+        "description": "Flat json-render spec. Children reference keys in `elements`, not nested nodes. State is opaque data; a client that cannot render falls back to text.",
+        "properties": {
+          "elements": {
+            "additionalProperties": {
+              "$ref": "#/definitions/v2/UiElement"
+            },
+            "type": "object"
+          },
+          "fallbackText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root": {
+            "type": "string"
+          },
+          "state": {
+            "additionalProperties": true,
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "uint32",
+            "maximum": 1.0,
+            "minimum": 1.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "elements",
+          "root",
+          "version"
+        ],
+        "type": "object"
+      },
+      "UiStackProps": {
+        "additionalProperties": false,
+        "properties": {
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/UiDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gap": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UiStatus": {
+        "enum": [
+          "pending",
+          "active",
+          "blocked",
+          "done"
+        ],
+        "type": "string"
+      },
+      "UiTableProps": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "UiTextProps": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "mono": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "muted": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "UiTone": {
+        "enum": [
+          "neutral",
+          "info",
+          "success",
+          "warn",
+          "error"
+        ],
+        "type": "string"
       },
       "UserInput": {
         "oneOf": [
