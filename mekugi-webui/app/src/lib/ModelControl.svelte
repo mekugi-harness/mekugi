@@ -43,7 +43,7 @@
   const activeEffort = $derived(effort || defaultEffort || "");
   const speedLabel = $derived(fast ? ", Fast on" : onfast ? ", Fast off" : "");
   const choice =
-    "inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-start text-body text-muted hover:bg-ui-muted hover:text-ink aria-pressed:border-line aria-pressed:bg-ui-muted aria-pressed:text-ink disabled:opacity-60 max-sm:min-h-11 pointer-coarse:min-h-11";
+    "inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2.5 text-start text-body text-muted hover:bg-ui-muted hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent aria-pressed:border-line aria-pressed:bg-ui-accent aria-pressed:text-ink disabled:opacity-60 max-sm:min-h-11 pointer-coarse:min-h-11";
 </script>
 
 <Popover.Root>
@@ -51,7 +51,7 @@
     type="button"
     title="Model settings"
     aria-label={`Model settings: ${name}${levels.length && activeEffort ? ", " + activeEffort : ""}${speedLabel}${profile ? ", " + profile : ""}`}
-    class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-body font-medium text-ink hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1 pointer-coarse:min-h-11"
+    class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-body font-medium text-ink hover:bg-ui-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent aria-expanded:bg-ui-accent max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1 pointer-coarse:min-h-11"
   >
     {#if compact}
       <span class:text-warning-ink={fast}><Icon name={fast ? "flash" : "sliders"} /></span>
@@ -77,7 +77,7 @@
     sideOffset={8}
     collisionPadding={12}
     aria-label="Model settings"
-    class="max-h-(--bits-popover-content-available-height) w-[min(28.5rem,calc(100vw-24px))] gap-0 overflow-y-auto rounded-xl p-0"
+    class="max-h-(--bits-popover-content-available-height) w-[min(28.5rem,calc(100vw-24px))] gap-0 overflow-y-auto rounded-xl p-0 shadow-float"
   >
     <div
       class={["grid", (levels.length || onfast) && "sm:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]"]}
@@ -105,7 +105,7 @@
         </div>
       </div>
       {#if levels.length || onfast}
-        <div class="space-y-3 border-t border-line px-3 py-3 sm:border-t-0 sm:border-l">
+        <div class="space-y-3 border-t border-rule px-3 py-3 sm:border-t-0 sm:border-l">
           {#if levels.length}
             <div class="space-y-1.5" role="group" aria-label="Reasoning effort">
               <h2 class="px-1 text-small font-medium text-muted">Reasoning</h2>
@@ -158,7 +158,7 @@
       {/if}
     </div>
     {#if extra}
-      <div class="flex items-center justify-between gap-2 border-t border-line px-4 py-2">
+      <div class="flex items-center justify-between gap-2 border-t border-rule px-4 py-2">
         <span class="text-small text-muted">Permissions</span>
         {@render extra()}
       </div>

@@ -11,10 +11,12 @@
   font-size: clamp(100%, calc(75% + min(0.3125vw, 0.555556vh)), 150%);
   /* Washi Light (default light palette): neutral shell, crisp sheet,
      disciplined semantic chroma with >= 4.5:1 text contrast. */
-  --ground: #f5f5f4;
-  --surface: #fdfdfc;
-  --raised: #f4f4f2;
+  --ground: #f8f8f7;
+  --surface: #fefefd;
+  --raised: #f5f5f4;
   --composer: #ffffff;
+  --composer-edge: #d3d3d1;
+  --prompt: #efefee;
   --popover: #ffffff;
   --active: #e6e6e3;
   --border: #e3e3e0;
@@ -79,21 +81,23 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
-    --ground: #17171a;
+    --ground: #101012;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
   /* Ink reading plane, graphite navigation, then raised artifacts and overlays. */
-  --ground: #17171a;
-  --surface: #0c0c0e;
-  --raised: #1c1c20;
-  --composer: var(--raised);
-  --popover: #232328;
-  --active: #303034;
-  --border: #343438;
-  --rule: #28282c;
+  --ground: #101012;
+  --surface: #08080a;
+  --raised: #19191b;
+  --composer: #141416;
+  --composer-edge: #38383d;
+  --prompt: #222224;
+  --popover: #161619;
+  --active: #2a2a2e;
+  --border: #2b2b30;
+  --rule: #232326;
   --control: #46464b;
   --text: #ececee;
   --muted: #acacb3;
@@ -158,6 +162,9 @@
   --ground: #18171e;
   --surface: #110f17;
   --raised: #272531;
+  --composer: #1c1925;
+  --composer-edge: #413b53;
+  --prompt: #2b2739;
   --popover: #2b2937;
   --active: #312e3f;
   --border: #343144;
@@ -192,6 +199,9 @@
   --ground: #18181a;
   --surface: #101010;
   --raised: #27272a;
+  --composer: #19191b;
+  --composer-edge: #3b3b40;
+  --prompt: #262629;
   --popover: #2a2a2c;
   --active: #323236;
   --border: #343439;
@@ -318,6 +328,8 @@
   --color-card: var(--surface);
   --color-card-foreground: var(--text);
   --color-composer: var(--composer);
+  --color-composer-edge: var(--composer-edge);
+  --color-prompt: var(--prompt);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--text);
   --color-primary-foreground: var(--on-primary);
@@ -596,13 +608,13 @@
       @apply border-0 px-4 py-2;
     }
     & th {
-      @apply bg-raised text-sm;
+      @apply bg-raised/70 text-sm;
     }
     & tbody tr + tr {
       @apply border-t border-rule;
     }
     & .code-header {
-      @apply rounded-t-xl border-b border-control/50 bg-raised py-1.5;
+      @apply rounded-t-xl border-b border-rule bg-raised py-1.5;
     }
     & .code-header + pre {
       @apply rounded-b-xl pt-3;
