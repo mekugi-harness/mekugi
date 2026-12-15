@@ -3101,3 +3101,245 @@ func TestDirectNativeSlashCommandAttachments(t *testing.T) {
 		t.Fatalf("/oneoff replacement selections part = %+v", replaceCall.Input[2])
 	}
 }
+
+func TestDirectNativeStatusSkipsAccountAndRateLimitPollingWithoutOpenAIAuth(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "status-custom-auth.sock")
+	srv := startMockNativeAppServer(t, socket)
+	auxRateLimitsDone := make(chan string, 8)
+	srv.mu.Lock()
+	srv.overrides["account/read"] = func(jsontext.Value) any {
+		return map[string]any{
+			"account":            nil,
+			"requiresOpenaiAuth": false,
+		}
+	}
+	srv.overrides["account/rateLimits/read"] = func(params jsontext.Value) any {
+		var req struct {
+			ThreadID string `json:"threadId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		auxRateLimitsDone <- req.ThreadID
+		return map[string]any{"rateLimits": map[string]any{}}
+	}
+	srv.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// Wait for initial bootstrap and scheduleThreadAuxiliary rate-limit read to settle.
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Main.ID == "thr-main"
+	})
+	select {
+	case got := <-auxRateLimitsDone:
+		if got != "thr-main" {
+			t.Fatalf("unexpected auxiliary rateLimits threadId %q, want thr-main", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for initial auxiliary rateLimits read")
+	}
+	srv.mu.Lock()
+	initialRateLimitCalls := len(srv.params["account/rateLimits/read"])
+	srv.mu.Unlock()
+
+	// 1. Opening /status sends threadId and skips account/rateLimits/read when requiresOpenaiAuth is false.
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/status")}); err != nil {
+		t.Fatalf("/status: %v", err)
+	}
+	statusEv := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		if ev.Frame.View.Panel == nil {
+			return false
+		}
+		for _, field := range ev.Frame.View.Panel.Fields {
+			if field.Group == "Account" && strings.Contains(field.Value, "Loading") {
+				return false
+			}
+		}
+		return true
+	})
+	for _, field := range statusEv.Frame.View.Panel.Fields {
+		if field.Group == "Account" || (field.Group == "Usage" && strings.Contains(field.Label, "limit")) {
+			t.Fatalf("unexpected account or quota field for requiresOpenaiAuth=false: %+v", field)
+		}
+	}
+
+	srv.mu.Lock()
+	accountReads := slices.Clone(srv.params["account/read"])
+	rateLimitCallsAfterFirstStatus := len(srv.params["account/rateLimits/read"])
+	srv.mu.Unlock()
+	if len(accountReads) != 1 || string(accountReads[0]) != `{"refreshToken":false,"threadId":"thr-main"}` {
+		t.Fatalf("expected one thread-scoped account/read, got %v", accountReads)
+	}
+	if rateLimitCallsAfterFirstStatus != initialRateLimitCalls {
+		t.Fatalf("expected /status not to poll account/rateLimits/read, calls went from %d to %d", initialRateLimitCalls, rateLimitCallsAfterFirstStatus)
+	}
+
+	// 2. Closing and reopening /status on the same thread reuses the cached false result without re-polling.
+	panelID := statusEv.Frame.View.Panel.ID
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{
+		Panel: &sessionpresentation.PanelAction{Panel: panelID, Kind: sessionpresentation.PanelClose},
+	}); err != nil {
+		t.Fatalf("close status: %v", err)
+	}
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/status")}); err != nil {
+		t.Fatalf("reopen /status: %v", err)
+	}
+	reopened := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Panel != nil && ev.Frame.View.Panel.ID != panelID
+	})
+	for _, field := range reopened.Frame.View.Panel.Fields {
+		if field.Group == "Account" || (field.Group == "Usage" && strings.Contains(field.Label, "limit")) {
+			t.Fatalf("unexpected account or quota field on reopened /status: %+v", field)
+		}
+	}
+	srv.mu.Lock()
+	accountReadCountAfterReopen := len(srv.params["account/read"])
+	rateLimitCallsAfterReopen := len(srv.params["account/rateLimits/read"])
+	srv.mu.Unlock()
+	if accountReadCountAfterReopen != 1 {
+		t.Fatalf("reopening /status re-polled account/read (%d calls)", accountReadCountAfterReopen)
+	}
+	if rateLimitCallsAfterReopen != initialRateLimitCalls {
+		t.Fatalf("reopening /status polled account/rateLimits/read (%d -> %d)", initialRateLimitCalls, rateLimitCallsAfterReopen)
+	}
+}
+
+func TestDirectNativeStatusClearsCachedAccountOnThreadSwitch(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "status-thread-switch.sock")
+	srv := startMockNativeAppServer(t, socket)
+	const customThreadID = "6caf6016-5bc6-4f9d-a1bb-cd473ca588ef"
+	auxRateLimitsDone := make(chan string, 8)
+	srv.mu.Lock()
+	srv.overrides["account/read"] = func(params jsontext.Value) any {
+		var req struct {
+			ThreadID string `json:"threadId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		if req.ThreadID == customThreadID {
+			return map[string]any{
+				"account":            nil,
+				"requiresOpenaiAuth": false,
+			}
+		}
+		return map[string]any{
+			"account": map[string]any{
+				"type":     "chatgpt",
+				"email":    "dev@example.com",
+				"planType": "pro",
+			},
+			"requiresOpenaiAuth": true,
+		}
+	}
+	srv.overrides["account/rateLimits/read"] = func(params jsontext.Value) any {
+		var req struct {
+			ThreadID string `json:"threadId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		auxRateLimitsDone <- req.ThreadID
+		if req.ThreadID == customThreadID {
+			return map[string]any{"rateLimits": map[string]any{}}
+		}
+		return map[string]any{
+			"rateLimits": map[string]any{
+				"limitId":   "codex",
+				"primary":   map[string]any{"usedPercent": 12.0, "windowDurationMins": 300},
+				"secondary": map[string]any{"usedPercent": 21.0, "windowDurationMins": 10080},
+			},
+		}
+	}
+	srv.overrides["thread/resume"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"thread":{"id":"` + customThreadID + `","cwd":"/tmp/ws"},
+			"model":"custom/vendor-model","modelProvider":"custom"}`)
+	}
+	srv.overrides["thread/subtree/list"] = func(jsontext.Value) any {
+		return jsontext.Value(`{"data":[{"id":"` + customThreadID + `","agentRole":"root","status":{"type":"idle"}}]}`)
+	}
+	srv.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := openDirectNativeConnection(ctx, socket, "/tmp/ws", nil, nil, "", "")
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	awaitRateLimitsFor := func(targetThread string) {
+		for {
+			select {
+			case got := <-auxRateLimitsDone:
+				if got == targetThread {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatalf("timed out waiting for auxiliary rateLimits read for %s", targetThread)
+			}
+		}
+	}
+
+	// Open /status on the initial ChatGPT thread so cachedAccount is populated.
+	awaitRateLimitsFor("thr-main")
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/status")}); err != nil {
+		t.Fatalf("/status on main thread: %v", err)
+	}
+	firstStatus := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		p := ev.Frame.View.Panel
+		return p != nil && slices.ContainsFunc(p.Fields, func(field sessionpresentation.StatusField) bool {
+			return field.Group == "Account" && field.Label == "Email" && field.Value == "dev@example.com"
+		})
+	})
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{
+		Panel: &sessionpresentation.PanelAction{Panel: firstStatus.Frame.View.Panel.ID, Kind: sessionpresentation.PanelClose},
+	}); err != nil {
+		t.Fatalf("close first status: %v", err)
+	}
+
+	// Switch to customThreadID via /resume and wait for its auxiliary rate-limit check to complete.
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/resume " + customThreadID)}); err != nil {
+		t.Fatalf("/resume: %v", err)
+	}
+	awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		return ev.Frame.View.Main.ID == customThreadID
+	})
+	awaitRateLimitsFor(customThreadID)
+
+	srv.mu.Lock()
+	rateLimitsBeforeCustomStatus := len(srv.params["account/rateLimits/read"])
+	srv.mu.Unlock()
+
+	if _, err := conn.Send(ctx, sessionapi.NativeTarget{}, sessionapi.NativeOperation{Command: new("/status")}); err != nil {
+		t.Fatalf("/status on custom thread: %v", err)
+	}
+	customStatus := awaitDirectEvent(t, conn, func(ev sessionapi.NativeEvent) bool {
+		if ev.Frame.View.Panel == nil {
+			return false
+		}
+		for _, field := range ev.Frame.View.Panel.Fields {
+			if field.Group == "Account" && strings.Contains(field.Value, "Loading") {
+				return false
+			}
+		}
+		return true
+	})
+	for _, field := range customStatus.Frame.View.Panel.Fields {
+		if field.Group == "Account" || (field.Group == "Usage" && strings.Contains(field.Label, "limit")) {
+			t.Fatalf("custom thread leaked prior account or quota field: %+v", field)
+		}
+	}
+
+	srv.mu.Lock()
+	accountReads := slices.Clone(srv.params["account/read"])
+	rateLimitsAfterCustomStatus := len(srv.params["account/rateLimits/read"])
+	srv.mu.Unlock()
+	if len(accountReads) != 2 || string(accountReads[1]) != `{"refreshToken":false,"threadId":"`+customThreadID+`"}` {
+		t.Fatalf("expected second account/read for customThreadID, got %v", accountReads)
+	}
+	if rateLimitsAfterCustomStatus != rateLimitsBeforeCustomStatus {
+		t.Fatalf("custom thread /status polled account/rateLimits/read (%d -> %d)", rateLimitsBeforeCustomStatus, rateLimitsAfterCustomStatus)
+	}
+}

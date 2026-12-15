@@ -812,6 +812,11 @@ type directStatusAccount struct {
 	Plan  string `json:"planType"`
 }
 
+type directAccountReadResponse struct {
+	Account            *directStatusAccount `json:"account"`
+	RequiresOpenaiAuth *bool                `json:"requiresOpenaiAuth"`
+}
+
 func (c *directNativeConnection) openStatusPanel(ctx context.Context) error {
 	c.mu.Lock()
 	c.panelSeq++
@@ -822,11 +827,11 @@ func (c *directNativeConnection) openStatusPanel(ctx context.Context) error {
 		Fields:    c.buildStatusFieldsLocked(),
 		Workspace: c.workspace,
 	}
-	wire := c.wire
+	shouldRefresh := c.wire != nil && (!c.cachedAccountReady || c.cachedRequiresOpenaiAuth || c.cachedAccountErr != "")
 	c.publishLocked()
 	c.mu.Unlock()
 
-	if wire != nil {
+	if shouldRefresh {
 		go c.refreshStatusPanel(c.ctx, panelID)
 	}
 	return nil
@@ -839,10 +844,12 @@ func (c *directNativeConnection) refreshStatusPanel(ctx context.Context, panelID
 	c.mu.Lock()
 	threadID := c.mainThread
 	c.mu.Unlock()
-	var accountResp struct {
-		Account *directStatusAccount `json:"account"`
+	params := map[string]any{"refreshToken": false}
+	if threadID != "" {
+		params["threadId"] = threadID
 	}
-	accountErr := c.wire.Call(ctx, "account/read", map[string]any{"refreshToken": false}, &accountResp)
+	var accountResp directAccountReadResponse
+	accountErr := c.wire.Call(ctx, "account/read", params, &accountResp)
 
 	c.mu.Lock()
 	if c.mainThread != threadID {
@@ -850,18 +857,29 @@ func (c *directNativeConnection) refreshStatusPanel(ctx context.Context, panelID
 		return
 	}
 	c.cachedAccountReady = true
+	requiresOpenaiAuth := false
 	if accountErr == nil {
-		if accountResp.Account != nil {
+		if accountResp.RequiresOpenaiAuth != nil {
+			requiresOpenaiAuth = *accountResp.RequiresOpenaiAuth
+		} else {
+			requiresOpenaiAuth = accountResp.Account != nil
+		}
+		c.cachedRequiresOpenaiAuth = requiresOpenaiAuth
+		if requiresOpenaiAuth && accountResp.Account != nil {
 			cp := *accountResp.Account
 			c.cachedAccount = &cp
 		} else {
 			c.cachedAccount = nil
 		}
+		if !requiresOpenaiAuth {
+			c.cachedRateLimits = nil
+			c.cachedLimitsErr = ""
+		}
 		c.cachedAccountErr = ""
 	} else {
 		c.cachedAccountErr = "account/read: " + accountErr.Error()
 	}
-	shouldRefreshLimits := accountErr == nil && (accountResp.Account == nil || accountResp.Account.Type == "chatgpt")
+	shouldRefreshLimits := accountErr == nil && requiresOpenaiAuth && accountResp.Account != nil && accountResp.Account.Type == "chatgpt"
 	c.updateOpenStatusPanelLocked(panelID)
 	c.mu.Unlock()
 

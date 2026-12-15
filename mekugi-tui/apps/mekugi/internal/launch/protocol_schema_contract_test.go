@@ -488,6 +488,7 @@ func TestLaunchWireStructsMatchRustJSONSchema(t *testing.T) {
 		{name: "directRateLimitWindow", typ: reflect.TypeFor[directRateLimitWindow](), schemas: []string{"RateLimitWindow"}},
 		{name: "directRateLimitSnapshot", typ: reflect.TypeFor[directRateLimitSnapshot](), schemas: []string{"RateLimitSnapshot"}},
 		{name: "directRateLimitsResponse", typ: reflect.TypeFor[directRateLimitsResponse](), schemas: []string{"GetAccountRateLimitsResponse"}},
+		{name: "directAccountReadResponse", typ: reflect.TypeFor[directAccountReadResponse](), schemas: []string{"GetAccountResponse"}},
 		{name: "directResumePage", typ: reflect.TypeFor[directResumePage](), schemas: []string{"ThreadListResponse"}},
 		{name: "directQueueSubmission", typ: reflect.TypeFor[directQueueSubmission](), schemas: []string{"QueuedSubmission"}},
 		{name: "directRewindTarget", typ: reflect.TypeFor[directRewindTarget](), schemas: []string{"ThreadRevertParams"}},

@@ -637,6 +637,7 @@ func (c *directNativeConnection) handleNotification(msg appserver.Message) {
 		c.mu.Lock()
 		c.cachedAccount = nil
 		c.cachedAccountReady = false
+		c.cachedRequiresOpenaiAuth = false
 		c.cachedAccountErr = ""
 		c.resetPredictionLocked(c.prediction.turn)
 		c.publishLocked()
