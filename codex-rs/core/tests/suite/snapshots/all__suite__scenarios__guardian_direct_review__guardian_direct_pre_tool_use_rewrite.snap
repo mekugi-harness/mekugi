@@ -1,14 +1,13 @@
 ---
 source: core/tests/suite/scenarios_guardian_direct_review.rs
-assertion_line: 697
 expression: snapshot
 ---
 Scenario: Direct Guardian review applies the PreToolUse rewrite before checking approval policy.
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=e50d39834ffaf31a):
-        - namespace/functions; hash=5ff1b7ca0a328ea0
+00:additional_tools/developer (1; hash=775320ed9cd51ec9):
+        - namespace/functions; hash=7a6f314077bb8ddf
           - custom/exec
           - function/wait
 01:message/developer:

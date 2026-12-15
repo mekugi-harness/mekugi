@@ -7,41 +7,45 @@ Scenario: Resolved local MXC selection preserves workspace-write permissions in 
 ## Window 1
 -- request 1 (turn) --
 00:message/developer:
-    You are Codex, a coding agent based on GPT-5. You and the user share one workspace, and your job is to c...rate with them until their goal is genuinely handled. [hash=2a3efec66e7f8963]
+    You are a coding agent running in Mekugi, sharing a workspace with the user.
 
-    # General
-    - Use completion notifications or interruptible waits; do not shorten waits solely to record progress.
-    You bring a senior engineer’s judgment to the work, but you let it arrive through attention rather than ...e shape of the existing system teach you how to move. [hash=b95a459c87840fc0]
+    # AGENTS.md
 
-    - When you search for text or files, you reach first for `rg` or `rg --files`; they are much faster than...unavailable, you use the next best tool without fuss. [hash=b1bf57bb56f7c45a]
+    - `AGENTS.md` files apply to the directory tree rooted at their containing folder. Deeper files override...eveloper, and user instructions override `AGENTS.md`. [hash=75e9c680dffe5cfa]
+    - Files from the workspace root to CWD are preloaded in developer context. Check subdirectories outside ...s for an applicable `AGENTS.md` before editing there. [hash=3f480adb0e1b7495]
 
-    <OMITTED 107 LINES; ~4118 TOKENS; hash=be21db42c7fdfa47>
-    - If the user asks for a code explanation, you include code references as appropriate.
-    - If you weren't able to do something, for example run tests, you tell the user.
-    - Never overwhelm the user with answers that are over 50-70 lines long; provide the highest-signal context instead of describing everything exhaustively.
-    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
+    # Session interaction
+    <OMITTED 12 LINES; ~608 TOKENS; hash=235e82490d744307>
+    - User instructions take precedence over skills and external files.
+    - Explain the exact source of any permission or policy block (such as `AGENTS.md` or an auto-review reje...pe if the skill does not explicitly require approval. [hash=3de3e23596cdbb29]
 
-    - Never praise your plan by contrasting it with an implied worse alternative. For example, never use pla...this obviously bad thing>", "I will do <X>, not <Y>". [hash=d2344b8dc7ef2fb9]
-    - Never talk about goblins, gremlins, raccoons, trolls, ogres, pigeons, or other animals or creatures un...utely and unambiguously relevant to the user's query. [hash=c638556ac82c203c]
+    # Output formatting
 
-01:message/developer:
-    <permissions instructions>
-    Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ries requires approval. Network access is restricted. [hash=99963de5837f6638]
-    # Escalation Requests
+    - Responses render as GitHub-flavored Markdown. Do not emit ANSI escape codes or `【F:...】` citations, and include a blank line after headings and before lists.
+    - Link local files with clickable Markdown links using absolute targets and optional `#L` lines or range...//`, `vscode://`, or `https://` URIs for local files. [hash=169bd04cd8e68d43]
 
-    Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
+01:message/developer[2]:
+    [01] <permissions instructions>
+        Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `workspace-write`: T...ries requires approval. Network access is restricted. [hash=99963de5837f6638]
+        # Escalation Requests
 
-    - Pipes: |
-    - Logical operators: &&, ||
-    <OMITTED 45 LINES; ~808 TOKENS; hash=587bea404c7facc4>
+        Commands are run outside the sandbox if they are approved by the user, or match an existing rule that al...hell control operators, including but not limited to: [hash=d24ebf5fa4e4b9bb]
 
-    ### Examples
-    Good examples of prefixes:
-    - ["npm", "run", "dev"]
-    - ["gh", "pr", "check"]
-    - ["cargo", "test"]
-     The writable root is `<WORKSPACE_ROOT 1>`.
-    </permissions instructions>
+        - Pipes: |
+        - Logical operators: &&, ||
+        <OMITTED 45 LINES; ~808 TOKENS; hash=587bea404c7facc4>
+
+        ### Examples
+        Good examples of prefixes:
+        - ["npm", "run", "dev"]
+        - ["gh", "pr", "check"]
+        - ["cargo", "test"]
+         The writable root is `<WORKSPACE_ROOT 1>`.
+        </permissions instructions>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]

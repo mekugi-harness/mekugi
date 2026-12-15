@@ -6,25 +6,38 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
 
 ## Window 1
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=ebe8da72443f764e):
-        - namespace/functions; hash=21ab6fa72d590f2c
+00:additional_tools/developer (1; hash=07029f31bae361ed):
+        - namespace/functions; hash=04b2edf29fc7d30b
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/user:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
     <ENVIRONMENT_CONTEXT>
-04:message/user:
+07:message/user:
     Initial eager catalog: echo.
 -- request 2 (turn) --
-05:message/developer:
+08:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -35,45 +48,45 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
     ```
-06:message/user:
+09:message/user:
     Nested tool addition: cwd.
 -- request 3 (turn) --
-07:message/developer:
+10:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
     ## mcp__echo_service
     Echo service instructions. Durations are milliseconds.
-08:message/user:
+11:message/user:
     Namespace instructions redefinition: durations.
 -- request 4 (turn) --
-09:message/developer:
-    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
-    - Tool: tools.mcp__echo_service__cwd
-10:message/user:
-    Nested tool removal: cwd.
--- request 5 (turn) --
-11:message/user:
-    Unchanged catalog: emit no update.
--- request 6 (turn) --
 12:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
-    - Namespace instructions: mcp__echo_service
+    - Tool: tools.mcp__echo_service__cwd
 13:message/user:
+    Nested tool removal: cwd.
+-- request 5 (turn) --
+14:message/user:
+    Unchanged catalog: emit no update.
+-- request 6 (turn) --
+15:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Namespace instructions: mcp__echo_service
+16:message/user:
     Namespace instructions removal: keep echo.
 -- request 7 (turn) --
-14:message/developer:
+17:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.mcp__echo_service__echo
-15:message/developer:
+18:message/developer:
     <tools>
     Added deferred tool namespaces:
     - mcp__echo_service
     </tools>
-16:message/user:
+19:message/user:
     Eager to deferred: echo.
 -- request 8 (turn) --
-17:message/developer:
+20:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -87,35 +100,34 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-18:message/developer:
+21:message/developer:
     <tools>
     Removed deferred tool namespaces:
     - mcp__echo_service
     </tools>
-19:message/user:
+22:message/user:
     Deferred to eager: echo.
 -- request 9 (turn) --
-20:message/developer:
+23:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Namespace instructions: mcp__echo_service
+    - Tool: tools.list_mcp_resource_templates
+    - Tool: tools.list_mcp_resources
     - Tool: tools.mcp__echo_service__echo
-21:message/user:
+    - Tool: tools.read_mcp_resource
+24:message/user:
     Remove all echo service entries.
 -- request 10 (turn) --
-22:message/developer:
+25:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
-    ## mcp__echo_service
-    Echo service instructions. Durations are milliseconds.
-
-    ### `mcp__echo_service__cwd`
-    Return the current working directory of this test server process.
+    ### `list_mcp_resource_templates`
+    Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to shar...fer resource templates over web search when possible. [hash=b456c83e8ca15933]
 
     exec tool declaration:
     ```ts
-    declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
-    ```
+    <OMITTED 44 LINES; ~406 TOKENS; hash=19a83246157e4883>
 
     ### `mcp__echo_service__echo`
     Echo back the provided message and include environment data.
@@ -124,29 +136,42 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-23:message/user:
+26:message/user:
     Re-enable echo service entries: echo and cwd.
 
 ## Window 2 (after request 10: settings changed (model))
 -- request 11 (turn) --
-00:additional_tools/developer (1; hash=ebe8da72443f764e):
-        - namespace/functions; hash=21ab6fa72d590f2c
+00:additional_tools/developer (1; hash=07029f31bae361ed):
+        - namespace/functions; hash=04b2edf29fc7d30b
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
-04:message/user:
-    Initial eager catalog: echo.
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <MULTI_AGENT_ROLE>
 05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
+    <ENVIRONMENT_CONTEXT>
+07:message/user:
+    Initial eager catalog: echo.
+08:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -157,39 +182,39 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
     ```
-06:message/user:
+09:message/user:
     Nested tool addition: cwd.
-07:message/developer:
+10:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
     ## mcp__echo_service
     Echo service instructions. Durations are milliseconds.
-08:message/user:
-    Namespace instructions redefinition: durations.
-09:message/developer:
-    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
-    - Tool: tools.mcp__echo_service__cwd
-10:message/user:
-    Nested tool removal: cwd.
 11:message/user:
-    Unchanged catalog: emit no update.
+    Namespace instructions redefinition: durations.
 12:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
-    - Namespace instructions: mcp__echo_service
+    - Tool: tools.mcp__echo_service__cwd
 13:message/user:
+    Nested tool removal: cwd.
+14:message/user:
+    Unchanged catalog: emit no update.
+15:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Namespace instructions: mcp__echo_service
+16:message/user:
     Namespace instructions removal: keep echo.
-14:message/developer:
+17:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.mcp__echo_service__echo
-15:message/developer:
+18:message/developer:
     <tools>
     Added deferred tool namespaces:
     - mcp__echo_service
     </tools>
-16:message/user:
+19:message/user:
     Eager to deferred: echo.
-17:message/developer:
+20:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -203,33 +228,32 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-18:message/developer:
+21:message/developer:
     <tools>
     Removed deferred tool namespaces:
     - mcp__echo_service
     </tools>
-19:message/user:
+22:message/user:
     Deferred to eager: echo.
-20:message/developer:
+23:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Namespace instructions: mcp__echo_service
+    - Tool: tools.list_mcp_resource_templates
+    - Tool: tools.list_mcp_resources
     - Tool: tools.mcp__echo_service__echo
-21:message/user:
+    - Tool: tools.read_mcp_resource
+24:message/user:
     Remove all echo service entries.
-22:message/developer:
+25:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
-    ## mcp__echo_service
-    Echo service instructions. Durations are milliseconds.
-
-    ### `mcp__echo_service__cwd`
-    Return the current working directory of this test server process.
+    ### `list_mcp_resource_templates`
+    Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to shar...fer resource templates over web search when possible. [hash=b456c83e8ca15933]
 
     exec tool declaration:
     ```ts
-    declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
-    ```
+    <OMITTED 44 LINES; ~406 TOKENS; hash=19a83246157e4883>
 
     ### `mcp__echo_service__echo`
     Echo back the provided message and include environment data.
@@ -238,9 +262,9 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-23:message/user:
+26:message/user:
     Re-enable echo service entries: echo and cwd.
-24:message/developer:
+27:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -251,33 +275,46 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { read_mcp_resource(args: { revision?: number; server: string; uri: string; }): Promise<unknown>; };
     ```
-25:message/developer:
+28:message/developer:
     <model_instructions>
     The current model is catalog-updated.
     </model_instructions>
-26:message/user:
+29:message/user:
     Combined redefinition: resource revision, common instructions, and shared types.
 
 ## Window 3 (after request 11: settings changed (model))
 -- request 12 (turn) --
-00:additional_tools/developer (1; hash=ebe8da72443f764e):
-        - namespace/functions; hash=21ab6fa72d590f2c
+00:additional_tools/developer (1; hash=07029f31bae361ed):
+        - namespace/functions; hash=04b2edf29fc7d30b
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
 02:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-03:message/user:
-    <ENVIRONMENT_CONTEXT>
-04:message/user:
-    Initial eager catalog: echo.
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <MULTI_AGENT_ROLE>
 05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
+    <ENVIRONMENT_CONTEXT>
+07:message/user:
+    Initial eager catalog: echo.
+08:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -288,39 +325,39 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
     ```
-06:message/user:
+09:message/user:
     Nested tool addition: cwd.
-07:message/developer:
+10:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
     ## mcp__echo_service
     Echo service instructions. Durations are milliseconds.
-08:message/user:
-    Namespace instructions redefinition: durations.
-09:message/developer:
-    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
-    - Tool: tools.mcp__echo_service__cwd
-10:message/user:
-    Nested tool removal: cwd.
 11:message/user:
-    Unchanged catalog: emit no update.
+    Namespace instructions redefinition: durations.
 12:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
-    - Namespace instructions: mcp__echo_service
+    - Tool: tools.mcp__echo_service__cwd
 13:message/user:
+    Nested tool removal: cwd.
+14:message/user:
+    Unchanged catalog: emit no update.
+15:message/developer:
+    Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
+    - Namespace instructions: mcp__echo_service
+16:message/user:
     Namespace instructions removal: keep echo.
-14:message/developer:
+17:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Tool: tools.mcp__echo_service__echo
-15:message/developer:
+18:message/developer:
     <tools>
     Added deferred tool namespaces:
     - mcp__echo_service
     </tools>
-16:message/user:
+19:message/user:
     Eager to deferred: echo.
-17:message/developer:
+20:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -334,33 +371,32 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-18:message/developer:
+21:message/developer:
     <tools>
     Removed deferred tool namespaces:
     - mcp__echo_service
     </tools>
-19:message/user:
+22:message/user:
     Deferred to eager: echo.
-20:message/developer:
+23:message/developer:
     Listed `Tool:` entries are unavailable until redefined or rediscovered. `Namespace instructions:` removes guidance only. Unlisted entries are unchanged.
     - Namespace instructions: mcp__echo_service
+    - Tool: tools.list_mcp_resource_templates
+    - Tool: tools.list_mcp_resources
     - Tool: tools.mcp__echo_service__echo
-21:message/user:
+    - Tool: tools.read_mcp_resource
+24:message/user:
     Remove all echo service entries.
-22:message/developer:
+25:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
-    ## mcp__echo_service
-    Echo service instructions. Durations are milliseconds.
-
-    ### `mcp__echo_service__cwd`
-    Return the current working directory of this test server process.
+    ### `list_mcp_resource_templates`
+    Lists resource templates provided by MCP servers. Parameterized resource templates allow servers to shar...fer resource templates over web search when possible. [hash=b456c83e8ca15933]
 
     exec tool declaration:
     ```ts
-    declare const tools: { mcp__echo_service__cwd(args: {}): Promise<CallToolResult<{ cwd: string; }>>; };
-    ```
+    <OMITTED 44 LINES; ~406 TOKENS; hash=19a83246157e4883>
 
     ### `mcp__echo_service__echo`
     Echo back the provided message and include environment data.
@@ -369,9 +405,9 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { mcp__echo_service__echo(args: { env_var?: string; message: string; }): Promise<CallToolResult<{ echo: string; env: string | null; }>>; };
     ```
-23:message/user:
+26:message/user:
     Re-enable echo service entries: echo and cwd.
-24:message/developer:
+27:message/developer:
     Use these definitions and namespace instructions with `functions.exec`. Each replaces its earlier versio...ls keep their latest definitions and `tools` methods. [hash=4d13008df632810d]
 
     ## Namespace: functions
@@ -382,62 +418,67 @@ Scenario: Code Mode appends complete changed tool entries and namespace instruct
     ```ts
     declare const tools: { read_mcp_resource(args: { revision?: number; server: string; uri: string; }): Promise<unknown>; };
     ```
-25:message/developer:
+28:message/developer:
     <model_instructions>
     The current model is catalog-updated.
     </model_instructions>
-26:message/user:
+29:message/user:
     Combined redefinition: resource revision, common instructions, and shared types.
-27:message/developer:
+30:message/developer:
     <model_instructions>
     The current model is catalog-compacted.
     </model_instructions>
-28:message/user:
+31:message/user:
     Only common instructions and shared types change: wait for compaction.
--- request 13 (compaction) --
-29:compaction_trigger
 
-## Window 4 (after request 13: input diverged at item 00)
--- request 14 (turn) --
-00:additional_tools/developer (1; hash=20c3cb0b60f0cef5):
-        - namespace/functions; hash=9eca0b2ac343e1bb
+## Window 4 (after request 12: input diverged at item 00)
+-- request 13 (turn) --
+00:additional_tools/developer (1; hash=b8e62559060cd561):
+        - namespace/functions; hash=12990dd7192bc5e5
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
+          - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/user:
-    Initial eager catalog: echo.
-03:message/user:
-    Nested tool addition: cwd.
-04:message/user:
-    Namespace instructions redefinition: durations.
-05:message/user:
-    Nested tool removal: cwd.
-06:message/user:
-    Unchanged catalog: emit no update.
-07:message/user:
-    Namespace instructions removal: keep echo.
-08:message/user:
-    Eager to deferred: echo.
-09:message/user:
-    Deferred to eager: echo.
-10:message/user:
-    Remove all echo service entries.
-11:message/user:
-    Re-enable echo service entries: echo and cwd.
-12:message/user:
-    Combined redefinition: resource revision, common instructions, and shared types.
-13:message/developer[2]:
+02:message/developer[2]:
     [01] <PERMISSIONS_INSTRUCTIONS>
     [02] <tools>
         Deferred tool namespaces:
-        - multi_agent_v1: Tools for spawning and managing sub-agents.
+        - collaboration: Tools for spawning and managing sub-agents.
         </tools>
-14:message/user:
+03:message/developer[3]:
+    [01] <context_window>
+    [02]
+        Agent name: /root
+        First context window id: <UUID 1>
+        Current context window id: <UUID 2>
+        Previous context window id: <UUID 1>
+
+    [03] </context_window>
+04:message/developer:
+    <MULTI_AGENT_ROLE>
+05:message/developer:
+    <MULTI_AGENT_MODE>
+06:message/user:
     <ENVIRONMENT_CONTEXT>
-15:message/user:
+07:message/user:
+    <prior_user_turns>
+    Earlier user messages (verbatim; some earlier, oversized, or non-text content omitted):
+
+    Prior user message:
+    Unchanged catalog: emit no update.
+
+    Prior user message:
+    Namespace instructions removal: keep echo.
+    <OMITTED 11 LINES; ~41 TOKENS; hash=b5fa4b7b2c780c24>
+    Re-enable echo service entries: echo and cwd.
+
+    Prior user message:
+    Combined redefinition: resource revision, common instructions, and shared types.
+
+    Prior user message:
     Only common instructions and shared types change: wait for compaction.
-16:compaction:encrypted=true; chars=18; hash=1049063b3b4d3e47
-17:message/user:
+    </prior_user_turns>
+08:message/user:
     After compaction: restore the full current catalog.

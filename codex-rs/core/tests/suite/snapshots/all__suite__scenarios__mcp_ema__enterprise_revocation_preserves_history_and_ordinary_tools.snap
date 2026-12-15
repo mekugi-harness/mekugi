@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_mcp_ema.rs
-assertion_line: 744
 expression: "context_snapshot::format_request_history_snapshot(\"Enterprise access disappears after revocation. Prior calls remain in history and ordinary tools still work.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Enterprise access disappears after revocation. Prior calls remain in history and ordinary tools still work.
@@ -16,18 +15,21 @@ Settings:
   stream: true
   text: {"verbosity":"low"}
   tool_choice: "auto"
-  tools (6; hash=4945bf7981742921):
-    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=70064ad8237f1b35
-    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=da4b384febad5d7a
-    - function/request_user_input: Ask questions and wait for answers. Available in Plan mode. Mark recommendations with recommended...; args=[questions]; hash=8a3214c426c2294d
+  tools (5; hash=afb6c7e54e4b0c0b):
+    - custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=3b4b833401703baa
+    - function/wait: Waits on a yielded `exec` cell and returns new output or completion. - Use `wait` only after `exe...; args=[cell_id, max_tokens, terminate, yield_time_ms]; hash=3fde36895a6728ad
     - function/request_user_input_async: Ask the user questions without waiting or ending the turn. Returns runtime IDs. Replies arrive as...; args=[questions]; hash=681a9fef83de2b49
-    - function/new_context: Start a summary-free context window and continue unfinished work. Use at a safe checkpoint when d...; args=[reload]; hash=7c8084c9b712f30b
+    - function/new_context: Start a summary-free context window and continue unfinished work. Update durable state and reset ...; args=[reload]; hash=8f2d31350ede680b
     - web_search; hash=f103e327c6870a46
 -- request 1 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]
@@ -53,13 +55,17 @@ Settings:
 
 ## Window 2 (after request 2)
 Settings: relative to window 1
-  tools (6; hash=36dc327543b0aec8):
-    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=d6ed5dbb14a2857c
+  tools (5; hash=8b6da50a46066d50):
+    ~ custom/exec: Run JavaScript code to orchestrate/compose tool calls - Submit raw JavaScript, not JSON, quoted s...; hash=4450ed39e4831839
 -- request 3 (turn) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]

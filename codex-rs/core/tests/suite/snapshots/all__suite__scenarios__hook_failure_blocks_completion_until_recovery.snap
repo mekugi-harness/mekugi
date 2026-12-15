@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios.rs
-assertion_line: 805
 expression: "context_snapshot::format_context_snapshot(\"A Stop hook fails once with onFailure:block; completion resumes only after a subsequent hook run succeeds.\",\n&entries, &ContextSnapshotOptions::default().rewrite_known_segments(),)"
 ---
 Scenario: A Stop hook fails once with onFailure:block; completion resumes only after a subsequent hook run succeeds.
@@ -9,8 +8,12 @@ Scenario: A Stop hook fails once with onFailure:block; completion resumes only a
 -- request 1 (request) --
 00:message/developer:
     <MODEL_INSTRUCTIONS>
-01:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+01:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 02:message/developer[3]:
     [01] <context_window>
     [02]

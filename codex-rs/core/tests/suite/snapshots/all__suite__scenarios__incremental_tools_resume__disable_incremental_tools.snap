@@ -1,6 +1,5 @@
 ---
 source: core/tests/suite/scenarios_incremental_tools_resume.rs
-assertion_line: 212
 expression: "context_snapshot::format_request_history_snapshot(\"Disabling incremental tools preserves updates in the existing window; after compaction the generated catalog survives resume.\",\n&requests,\n&ContextSnapshotOptions::default().rewrite_known_segments().include_request_settings(),)"
 ---
 Scenario: Disabling incremental tools preserves updates in the existing window; after compaction the generated catalog survives resume.
@@ -17,16 +16,20 @@ Settings:
   text: {"verbosity":"low"}
   tool_choice: "auto"
 -- request 1 (turn) --
-00:additional_tools/developer (1; hash=a40abd4606be6a75):
-        - namespace/functions; hash=6fee6085b040ce43
+00:additional_tools/developer (1; hash=365b584b954ec8db):
+        - namespace/functions; hash=7ca44f98ee59e181
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -46,8 +49,8 @@ Settings:
 -- request 2 (turn) --
 08:message/developer:
     This is an incremental tools update. Previously declared tools remain available for direct calls unless ...here, its latest definition replaces the earlier one. [hash=bceb65fad1afdf9c]
-09:additional_tools/developer (1; hash=8ef166f98e6dd1b7):
-        - namespace/functions; hash=1cfc718b859dc3df
+09:additional_tools/developer (1; hash=c1b5d7e34fb746f1):
+        - namespace/functions; hash=0a3864eddce2eb87
           - custom/exec
 10:message/user:
     <ENVIRONMENT_CONTEXT>
@@ -57,16 +60,20 @@ Settings:
 ## Window 2 (after request 2: input diverged at item 00)
 Settings: same as window 1
 -- request 3 (turn) --
-00:additional_tools/developer (1; hash=4b45228b7413bb7c):
-        - namespace/functions; hash=828fe2754ec85dd2
+00:additional_tools/developer (1; hash=dbd7cea892b948b9):
+        - namespace/functions; hash=a31fbcf80bc5332f
           - custom/exec
           - function/wait
-          - function/request_user_input
+          - function/request_user_input_async
           - function/new_context
 01:message/developer:
     <MODEL_INSTRUCTIONS>
-02:message/developer:
-    <PERMISSIONS_INSTRUCTIONS>
+02:message/developer[2]:
+    [01] <PERMISSIONS_INSTRUCTIONS>
+    [02] <tools>
+        Deferred tool namespaces:
+        - collaboration: Tools for spawning and managing sub-agents.
+        </tools>
 03:message/developer[3]:
     [01] <context_window>
     [02]
@@ -83,9 +90,18 @@ Settings: same as window 1
 06:message/user:
     <ENVIRONMENT_CONTEXT>
 07:message/user:
+    <prior_user_turns>
+    Earlier user messages (verbatim):
+
+    Prior user message:
+    Begin with all tools.
+
+    Prior user message:
+    Disable incremental tools, enable planning, and remove shell tools in the existing window.
+    </prior_user_turns>
+08:message/user:
     Continue in the new window.
 -- request 4 (turn) --
-08:compaction:encrypted=true; chars=17; hash=6c10f5e81c1f8e16
 09:message/user:
     <ENVIRONMENT_CONTEXT>
 10:message/user:
