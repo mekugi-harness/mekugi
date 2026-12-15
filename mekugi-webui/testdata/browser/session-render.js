@@ -157,7 +157,7 @@ async (page) => {
     ],
   };
   const family = [thread, ...descendants];
-  const startupModels = [];
+  const startupOptions = [];
   let control;
   await page.routeWebSocket("**/api/control", (socket) => {
     socket.onMessage((raw) => {
@@ -178,10 +178,16 @@ async (page) => {
         case "model/list":
           send({ data: params.threadId === thread.id
             ? [{ id: "custom/vendor-model", displayName: "Vendor model" }]
-            : [{ id: "gpt-test", displayName: "GPT fixture", isDefault: false }] });
+            : [{
+              id: "gpt-test",
+              displayName: "GPT fixture",
+              isDefault: false,
+              defaultReasoningEffort: "none",
+              supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }],
+            }] });
           break;
         case "thread/start":
-          startupModels.push(params.model);
+          startupOptions.push({ model: params.model, config: params.config });
           socket.send(JSON.stringify({
             jsonrpc: "2.0", id,
             error: { code: -32600, message: "No default model is available." },
@@ -222,13 +228,31 @@ async (page) => {
   const noDefault = page.getByText("No default model is available.", { exact: true });
   await start.click();
   await noDefault.waitFor();
-  await page.getByTitle("Model settings", { exact: true }).click();
+  const settings = page.getByTitle("Model settings", { exact: true });
+  await settings.click();
   await page.getByRole("button", { name: "GPT fixture", exact: true }).click();
+  const reasoning = page.getByRole("group", { name: "Reasoning effort" });
+  await reasoning.getByRole("button", { name: "medium", exact: true }).click();
   await page.keyboard.press("Escape");
   await start.click();
   await noDefault.waitFor();
-  if (JSON.stringify(startupModels) !== JSON.stringify([null, "gpt-test"])) {
-    throw new Error(`Unexpected models selected at startup: ${JSON.stringify(startupModels)}`);
+
+  await settings.click();
+  const defaultEffort = reasoning.getByRole("button", { name: "Default", exact: true });
+  await defaultEffort.click();
+  if (await defaultEffort.getAttribute("aria-pressed") !== "true") {
+    throw new Error("Reset reasoning was not selected");
+  }
+  await page.keyboard.press("Escape");
+  await start.click();
+  await noDefault.waitFor();
+  const expected = [
+    { model: null },
+    { model: "gpt-test", config: { model_reasoning_effort: "medium" } },
+    { model: "gpt-test" },
+  ];
+  if (JSON.stringify(startupOptions) !== JSON.stringify(expected)) {
+    throw new Error(`Unexpected model or reasoning sent at startup: ${JSON.stringify(startupOptions)}`);
   }
   await sidebar.getByRole("link", { name: thread.name }).click();
   await page.getByTitle("Model settings", { exact: true }).click();

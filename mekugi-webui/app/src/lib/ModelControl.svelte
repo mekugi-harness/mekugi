@@ -110,7 +110,7 @@
             <div class="space-y-1.5" role="group" aria-label="Reasoning effort">
               <h2 class="px-1 text-small font-medium text-muted">Reasoning</h2>
               <div class="flex flex-wrap gap-0.5">
-                {#if automatic && !defaultEffort}
+                {#if automatic && (!defaultEffort || !levels.includes(defaultEffort))}
                   <button
                     type="button"
                     class={choice}
