@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Laptop from "@lucide/svelte/icons/laptop";
   import { hub } from "./hub.svelte";
   import { activityCounts } from "./listings";
   import { select } from "./view.svelte";
@@ -19,15 +20,17 @@
       machine.connection === "open" && !machine.listError && machine.sessions
         ? activityCounts(machine.sessions)
         : undefined}
+    {@const health = counts?.working ? `${state.text} · ${counts.working} working` : state.text}
     {@const current = machine === hub.selected}
     <li class="min-w-0">
       <button
         type="button"
         class={[
-          "flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left transition-colors hover:bg-active max-sm:min-h-11 pointer-coarse:min-h-11",
+          "flex min-h-9 w-full items-center rounded-control text-left transition-colors max-sm:min-h-11 pointer-coarse:min-h-11",
           details
-            ? "py-2.5 aria-[current=location]:bg-active"
-            : "py-2 aria-[current=location]:bg-composer aria-[current=location]:shadow-sm",
+            ? "gap-2.5 px-2.5 py-2.5 hover:bg-active aria-[current=location]:bg-active"
+            : "navigation-row gap-2 px-1.5 py-1.5 text-ink text-[.8125rem]",
+          !details && hub.machines.length > 1 && "aria-[current=location]:bg-active",
           !current && "text-muted hover:text-ink",
         ]}
         aria-current={current ? "location" : undefined}
@@ -39,7 +42,11 @@
         }}
       >
         <span class="relative flex w-4 flex-none justify-center">
-          <Icon name="monitor" />
+          {#if details}<Icon name="monitor" />{:else}<Laptop
+              aria-hidden="true"
+              size="1rem"
+              strokeWidth={1.65}
+            />{/if}
           <span class="absolute -right-0.5 -bottom-0.5 flex rounded-full bg-ground p-px">
             <Dot tone={state.tone || "idle"} size={6} />
           </span>
@@ -49,21 +56,17 @@
           {#if details || hub.ambiguous(machine)}
             <span class="truncate font-mono text-small text-muted">{machine.endpoint}</span>
           {/if}
+          {#if !details}
+            <span class="truncate text-small text-muted">
+              {health}
+            </span>
+          {/if}
         </span>
-        <span
-          class={[
-            "min-w-0 truncate text-small text-muted",
-            !details && machine.connection === "open" && !counts?.working && "sr-only",
-          ]}
-        >
-          <span class={!details && machine.connection === "open" ? "sr-only" : undefined}
-            >{state.text}</span
-          >
-          {#if counts?.working}{#if details}
-              ·
-            {/if}{counts.working} working{/if}
-        </span>
-        {#if current && !details}
+        {#if details}
+          <span class="min-w-0 truncate text-small text-muted">
+            {health}
+          </span>
+        {:else if current && hub.machines.length > 1}
           <Icon name="check" size={14} />
         {/if}
         {#if counts?.attention}

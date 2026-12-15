@@ -104,12 +104,23 @@ function listedActivity(status: ThreadStatus): Pick<Listed, "status" | "waiting"
   return { status: threadStatusToStatus(status), waiting };
 }
 
+// List pages and live notifications can arrive in either order. A partial
+// update must not erase the last timestamp supplied for this thread.
+function mergeListing(listed: Listed, change: NonNullable<ListingChange>): Listed {
+  if (!("id" in change)) return { ...listed, ...change };
+  return change.updated || !listed.updated ? change : { ...change, updated: listed.updated };
+}
+
 function threadToListed(thread: Thread): Listed {
   return {
     id: thread.id,
     title: thread.name || thread.preview || undefined,
     workspace: thread.cwd || undefined,
     started: thread.createdAt ? thread.createdAt * 1000 : undefined,
+    updated:
+      thread.updatedAt > 0 && Number.isFinite(thread.updatedAt)
+        ? thread.updatedAt * 1000
+        : undefined,
     ...listedActivity(thread.status),
   };
 }
@@ -236,14 +247,18 @@ export class Machine {
         const next: Listed[] = [];
         const stale: Listed[] = [];
         for (const listed of this.sessions ?? []) {
-          if (all.has(listed.id)) continue;
+          const incoming = all.get(listed.id);
+          if (incoming) {
+            incoming.updated ??= listed.updated;
+            continue;
+          }
           const change = changes.get(listed.id);
           if (change && "id" in change) next.push(listed);
           else if (cursor) stale.push(listed);
         }
         for (const [id, listed] of all) {
           const change = changes.get(id);
-          if (change !== null) next.push(change ? { ...listed, ...change } : listed);
+          if (change !== null) next.push(change ? mergeListing(listed, change) : listed);
         }
         if (!cursor || next.length || stale.length) {
           this.sessions = stale.length ? next.concat(stale) : next;
@@ -400,14 +415,16 @@ export class Machine {
         if (change === null) continue;
         if (removed.has(session.id) && change === undefined) continue;
         existingIds.add(session.id);
-        const updated = upserts.get(session.id) ?? session;
-        next.push(change ? ("id" in change ? change : { ...updated, ...change }) : updated);
+        const incoming = upserts.get(session.id);
+        if (incoming) incoming.updated ??= session.updated;
+        const updated = incoming ?? session;
+        next.push(change ? mergeListing(updated, change) : updated);
       }
       for (const [id, listed] of upserts) {
         if (existingIds.has(id)) continue;
         const change = changes.get(id);
         if (change === null) continue;
-        const entry = change ? ("id" in change ? change : { ...listed, ...change }) : listed;
+        const entry = change ? mergeListing(listed, change) : listed;
         next = insertListingInOrder(next, entry);
       }
       this.sessions = next;
@@ -500,7 +517,7 @@ export class Machine {
     }
     const next = current.slice();
     if (!change) next.splice(index, 1);
-    else next[index] = "id" in change ? change : { ...next[index], ...change };
+    else next[index] = mergeListing(current[index], change);
     this.sessions = next;
   }
 

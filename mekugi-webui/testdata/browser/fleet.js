@@ -6,7 +6,8 @@ async (page) => {
   const failures = [];
   const threads = [
     [
-      { id: "shared", name: "Review keyboard controls", cwd: "/src/design", status: { type: "idle" } },
+      { id: "shared", name: "Review keyboard controls", cwd: "/src/design",
+        updatedAt: Math.floor(Date.now() / 1000) - 7200, status: { type: "idle" } },
       { id: "wait", name: "Check migration order", cwd: "/src/data",
         status: { type: "active", activeFlags: ["waitingOnUserInput"] } },
     ],
@@ -209,6 +210,14 @@ async (page) => {
   await thread("Review keyboard").click();
   await title("Review keyboard controls").waitFor();
   await page.locator("#composer-text").fill("Studio draft");
+  const current = nav.getByRole("link", { name: /Review keyboard controls.*design.*Studio.*Updated/ });
+  await current.waitFor();
+  check(await current.getAttribute("aria-current") === "page", "Active thread not marked");
+  const card = await current.innerText();
+  check(["design", "2h", "Review keyboard controls", "Studio"].every((text) => card.includes(text)),
+    "Thread card missing project, age, title or machine: " + card);
+  check(!(await nav.getByRole("link", { name: /Check migration/ }).innerText()).includes("2h"),
+    "Thread without a timestamp inherited a neighbor's age");
   const settings = page.getByRole("dialog", { name: "Settings", exact: true });
   const sessionURL = page.url();
   const note = page.getByText("Review note 10", { exact: true });
