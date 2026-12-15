@@ -810,7 +810,7 @@
             class={[
               composerText,
               shellText,
-              "pointer-events-none absolute inset-0 min-h-14 overflow-hidden pt-3.5 pb-1.5 text-[15px] forced-colors:hidden",
+              "pointer-events-none absolute inset-0 min-h-14 overflow-hidden pt-3.5 pb-1.5 text-base forced-colors:hidden",
               selectedText && "invisible",
             ]}
             aria-hidden="true"
@@ -822,13 +822,13 @@
         {#if bareShell}
           <span
             id="composer-shell-target"
-            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-[15px] font-mono leading-[22px] text-muted max-sm:px-3.5 max-sm:text-base"
+            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-base font-mono leading-[22px] text-muted max-sm:px-3.5"
             ><span class="invisible" aria-hidden="true">! </span>Shell command on {machine.label}</span
           >
         {:else if prediction}
           <span
             id="composer-prediction"
-            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-[15px] leading-[22px] text-muted max-sm:px-3.5 max-sm:text-base"
+            class="pointer-events-none absolute inset-x-0 top-3.5 truncate px-4 text-base leading-[22px] text-muted max-sm:px-3.5"
             >{prediction}</span
           >
         {/if}
@@ -838,7 +838,7 @@
           bind:this={field}
           class={[
             composerText,
-            "relative min-h-14 pt-3.5 pb-1.5 text-[15px]",
+            "relative min-h-14 pt-3.5 pb-1.5 text-base",
             shell && shellText,
             highlightShell && "shell-highlighted",
             shell && "overflow-x-hidden overflow-y-auto",
@@ -894,7 +894,7 @@
       align="block-end"
       class="{composerTools} cursor-default gap-1 text-body font-normal select-auto max-sm:gap-0 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
     >
-      <div class="flex shrink-0 items-center gap-0.5 text-muted max-sm:gap-0">
+      <div class="flex shrink-0 items-center gap-1 text-muted max-sm:gap-0">
         <Menu label="Attach" icon="plus" disabled={disabled || shell}>
           {#snippet children(close)}
             <MenuItem
@@ -948,7 +948,7 @@
       />
       {#if stoppable}
         <Button
-          variant="quiet"
+          variant="danger"
           icon="stop"
           label="Interrupt turn"
           shape="round"

@@ -71,6 +71,7 @@
   const currentModel = $derived(session?.model ?? "");
   const currentEffort = $derived(session?.effort ?? "");
   const currentTier = $derived(session?.serviceTier ?? "");
+  const inlinePermissions = $derived(profiles.length > 0 && available >= 360);
   const currentProfile = $derived(session?.permissionProfile ?? "");
   $effect(() => onerror(session ? (updateError ?? profileError) : undefined));
   const selectedModel = $derived(
@@ -100,9 +101,31 @@
   }
 </script>
 
-{#snippet settings(compact: boolean)}
+{#snippet permissions()}
+  <Picker
+    label="Permissions"
+    class="max-w-36"
+    confirmed
+    value={currentProfile}
+    text={currentProfile || "Permissions"}
+    groups={[
+      {
+        choices: profiles.map((profile) => ({
+          value: profile.id,
+          label: profile.id,
+          detail: profile.description ?? undefined,
+          disabled: !profile.allowed,
+        })),
+      },
+    ]}
+    disabled={disabled || busy}
+    onchange={(permissions) => void update({ permissions })}
+  />
+{/snippet}
+
+{#snippet model(inPanel: boolean)}
   {#if threadModels.length}
-    {#if compact}<span>Model</span>{/if}
+    {#if inPanel}<span>Model</span>{/if}
     <Picker
       label="Model"
       class="max-w-36"
@@ -120,11 +143,15 @@
       onchange={(value) => void update({ model: value })}
     />
   {:else if currentModel}
-    {#if compact}<span>Model</span>{/if}
+    {#if inPanel}<span>Model</span>{/if}
     <span class="min-w-0 max-w-36 truncate px-1.5 text-small text-muted">{currentModel}</span>
   {/if}
+{/snippet}
+
+{#snippet settings()}
+  {@render model(true)}
   {#if efforts.length}
-    {#if compact}<span>Effort</span>{/if}
+    <span>Effort</span>
     <Picker
       label="Reasoning effort"
       class="flex-none"
@@ -140,30 +167,12 @@
       onchange={(value) => void update({ effort: value as ReasoningEffort })}
     />
   {/if}
-  {#if profiles.length}
-    {#if compact}<span>Permissions</span>{/if}
-    <Picker
-      label="Permissions"
-      class="max-w-36"
-      confirmed
-      value={currentProfile}
-      text={currentProfile || "Permissions"}
-      groups={[
-        {
-          choices: profiles.map((profile) => ({
-            value: profile.id,
-            label: profile.id,
-            detail: profile.description ?? undefined,
-            disabled: !profile.allowed,
-          })),
-        },
-      ]}
-      disabled={disabled || busy}
-      onchange={(permissions) => void update({ permissions })}
-    />
+  {#if !inlinePermissions && profiles.length}
+    <span>Permissions</span>
+    {@render permissions()}
   {/if}
   {#if fastTier}
-    {#if compact}<span>Service tier</span>{/if}
+    <span>Service tier</span>
     <button
       type="button"
       class={settingToggle}
@@ -186,13 +195,16 @@
       >
     </span>
   {:else if session}
-    {#if available < 432 && (profiles.length || efforts.length || fastTier)}
+    {#if inlinePermissions}
+      {@render permissions()}
+    {/if}
+    {#if efforts.length || fastTier || (!inlinePermissions && profiles.length)}
       <Popover.Root>
         <Popover.Trigger
           type="button"
-          aria-label={`Model settings: ${modelName}${efforts.length ? ", " + effort : ""}${fast ? ", Fast" : ""}`}
+          aria-label={`Model settings: ${modelName}${efforts.length ? ", " + effort : ""}${fast ? ", Fast" : ""}${!inlinePermissions && currentProfile ? ", " + currentProfile : ""}`}
           title="Model settings"
-          class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1 rounded-control px-2 text-small font-medium hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11"
+          class="inline-flex min-h-8 min-w-0 max-w-full items-center justify-center gap-1.5 rounded-control px-2.5 text-body font-medium text-ink hover:bg-ui-muted aria-expanded:bg-ui-muted max-sm:min-h-11 max-sm:min-w-11 max-sm:gap-1 max-sm:px-1"
         >
           {#if available < 88}
             <Icon name={fast ? "flash" : "sliders"} />
@@ -200,9 +212,9 @@
             {#if fast}
               <span class="shrink-0 text-warning-ink"><Icon name="flash" size={14} /></span>
             {/if}
-            <span class="truncate">{modelName}</span>
+            <span class="max-w-56 truncate">{modelName}</span>
             {#if efforts.length && available >= 170}
-              <span class="shrink-0 text-muted">{effort}</span>
+              <span class="shrink-0 font-normal text-muted capitalize">{effort}</span>
             {/if}
             <span class="shrink-0 text-muted"><Icon name="chevron" /></span>
           {/if}
@@ -213,13 +225,13 @@
           sideOffset={8}
           collisionPadding={12}
           aria-label="Model settings"
-          class="grid max-h-(--bits-popover-content-available-height) w-[min(304px,calc(100vw-24px))] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 overflow-y-auto px-4 text-small text-muted [&>button]:justify-self-end"
+          class="grid max-h-(--bits-popover-content-available-height) w-[min(304px,calc(100vw-24px))] grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 overflow-y-auto px-4 py-3 text-body text-muted [&>button]:justify-self-end touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
         >
-          {@render settings(true)}
+          {@render settings()}
         </Popover.Content>
       </Popover.Root>
     {:else}
-      {@render settings(false)}
+      {@render model(false)}
     {/if}
   {/if}
 </div>

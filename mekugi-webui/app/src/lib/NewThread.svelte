@@ -275,7 +275,7 @@
       <DraftField
         id="new-text"
         label="First message"
-        class="{composerText} min-h-20 pt-3.5 pb-1.5 text-[15px]"
+        class="{composerText} min-h-20 pt-3.5 pb-1.5 text-base"
         bind:value={text}
         {items}
         {onkeydown}
@@ -354,7 +354,7 @@
             disabled={busy}
           />
           <Picker
-            class="max-sm:flex-1"
+            class="sm:ml-auto max-sm:flex-1"
             label="Model"
             text={model ? undefined : "Model"}
             bind:value={model}
@@ -398,7 +398,7 @@
         {:else if connected && !loadError}
           <span class="{chip} border-dashed" role="status">Loading workspaces and models…</span>
         {/if}
-        <span class="flex-1 max-sm:hidden"></span>
+        {#if !models}<span class="flex-1 max-sm:hidden"></span>{/if}
         {#if busy}<Button variant="quiet" onclick={() => controller?.abort()}>Cancel</Button>{/if}
         <Button
           type="submit"
