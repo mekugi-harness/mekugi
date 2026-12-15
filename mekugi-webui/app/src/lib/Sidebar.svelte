@@ -14,6 +14,7 @@
   import Icon from "./ui/Icon.svelte";
   import { Skeleton } from "./ui/skeleton";
   import { compose, select, view } from "./view.svelte";
+  import "./ui/rail.css";
 
   let {
     onhide,
@@ -47,7 +48,7 @@
   const row =
     "flex w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left transition-colors max-sm:min-h-11 pointer-coarse:min-h-11";
   const listRow =
-    "min-h-8 text-body text-muted hover:bg-active/55 hover:text-ink aria-[current=page]:bg-active aria-[current=page]:font-semibold aria-[current=page]:text-ink aria-pressed:bg-active aria-pressed:font-semibold aria-pressed:text-ink";
+    "navigation-row min-h-8 text-body text-muted hover:text-ink aria-[current=page]:font-semibold aria-[current=page]:text-ink aria-pressed:font-semibold aria-pressed:text-ink";
   const heading = "px-2.5 text-small text-muted";
   const section = "text-tiny font-semibold tracking-wide text-muted uppercase";
   const shortcut =
@@ -55,10 +56,10 @@
 </script>
 
 <nav
-  class="flex h-full min-h-0 flex-col px-2 pb-safe touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
+  class="navigation-rail flex h-full min-h-0 flex-col px-2 pb-safe touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   aria-label="Threads"
 >
-  <div class="shrink-0 border-b border-rule px-1 pt-safe pb-2">
+  <div class="navigation-crown shrink-0 border-b px-1 pt-safe pb-2">
     <div class="flex min-h-12 items-center justify-between gap-2 px-1">
       <span
         class="flex min-w-0 items-center gap-2 pl-1 text-base font-semibold text-ink [&_img]:size-5"
@@ -87,7 +88,7 @@
     {#if machine?.connection === "open"}
       <button
         type="button"
-        class="{row} mt-1 min-h-9 bg-raised text-body font-medium text-ink hover:bg-active aria-[current=page]:bg-active"
+        class="{row} navigation-row mt-1 min-h-9 text-body font-medium text-ink"
         aria-current={view.newThread ? "page" : undefined}
         title="New thread on {machine.label}"
         onclick={() => {
@@ -104,7 +105,7 @@
       {#if view.session || view.newThread}
         <button
           type="button"
-          class="{row} {section} mb-1 min-h-8 hover:bg-active/55 hover:text-ink"
+          class="{row} {section} navigation-row mb-1 min-h-8 hover:text-ink"
           aria-label="Threads on {machine.label}"
           title="View all threads on {machine.label}"
           onclick={() => {
@@ -142,7 +143,7 @@
               <a
                 class={[
                   row,
-                  "py-1 no-underline",
+                  "navigation-thread py-1 no-underline",
                   machine.connection === "open" ? listRow : "min-h-8 text-body text-muted",
                 ]}
                 href={machine.connection === "open"
@@ -211,7 +212,7 @@
     {/if}
   </div>
   <div
-    class="mt-2 relative max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-t border-border pt-2"
+    class="navigation-divider mt-2 relative max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-t pt-2"
   >
     {#if hub.machines.length}
       <MachineList {onnavigate} />
@@ -223,7 +224,7 @@
     <div class="flex items-center gap-1 text-muted">
       <button
         type="button"
-        class="{row} min-h-9 flex-1 text-body font-medium hover:bg-active hover:text-ink"
+        class="{row} navigation-row min-h-9 flex-1 text-body font-medium hover:text-ink"
         aria-label="Settings"
         aria-haspopup="dialog"
         onclick={(event) => openSettings(undefined, undefined, event.currentTarget)}

@@ -22,6 +22,7 @@
   import Button from "./ui/Button.svelte";
   import * as Dialog from "./ui/dialog";
   import Icon from "./ui/Icon.svelte";
+  import "./ui/rail.css";
 
   let {
     initial,
@@ -90,18 +91,18 @@
     onOpenAutoFocus={initialFocus}
     onCloseAutoFocus={(e) => e.preventDefault()}
     onInteractOutside={(e) => e.preventDefault()}
-    class="flex h-[min(41rem,86dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-sheet bg-surface p-0 text-body text-ink max-md:w-[min(560px,calc(100vw-24px))] max-sm:h-auto max-sm:max-h-[92dvh] max-sm:w-screen max-sm:pb-safe-2"
+    class="settings-sheet flex h-[min(41rem,86dvh)] w-[min(62.5rem,calc(100vw-4rem))] overflow-hidden rounded-sheet bg-surface p-0 text-body text-ink max-md:w-[min(560px,calc(100vw-24px))] max-sm:h-auto max-sm:max-h-[92dvh] max-sm:w-screen max-sm:pb-safe-2"
   >
     <Dialog.Title class="sr-only">Settings</Dialog.Title>
     <nav
       aria-label="Settings categories"
       class={[
-        "w-full min-w-0 shrink-0 overflow-y-auto overscroll-contain bg-ground pb-4 md:w-52 md:border-r md:border-rule",
+        "navigation-rail navigation-divider w-full min-w-0 shrink-0 overflow-y-auto overscroll-contain pb-4 md:w-52 md:border-r",
         page && "max-md:hidden",
       ]}
     >
       <div
-        class="sticky top-0 z-10 flex min-h-14 items-center justify-between border-b border-rule bg-ground px-5 max-md:pr-3"
+        class="navigation-crown sticky top-0 z-10 flex min-h-14 items-center justify-between border-b bg-inherit px-5 max-md:pr-3"
       >
         <span aria-hidden="true" class="text-base font-semibold tracking-tight">Settings</span>
         {#if !desktop.current}<Button
@@ -127,7 +128,7 @@
             type="button"
             data-page={section.name}
             aria-current={active ? "page" : undefined}
-            class="group flex min-h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-ink transition-colors hover:bg-raised aria-[current=page]:bg-active aria-[current=page]:font-semibold max-md:min-h-11 pointer-coarse:min-h-11"
+            class="navigation-row group flex min-h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-ink transition-colors aria-[current=page]:font-semibold max-md:min-h-11 pointer-coarse:min-h-11"
             onclick={() => navigate(section.name)}
           >
             <span
