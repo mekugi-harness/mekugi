@@ -168,7 +168,7 @@ Desktop, dark, 1280×900
   Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(32, 32, 34) / rgb(236, 236, 238)
+  Popover background / ink: rgb(35, 35, 40) / rgb(236, 236, 238)
 
 Tablet, light, 820×900
   Sidebar: closed drawer
@@ -184,7 +184,7 @@ Tablet, dark, 820×900
   Prompts: 6px apart; progress to inspection: 8px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(32, 32, 34) / rgb(236, 236, 238)
+  Popover background / ink: rgb(35, 35, 40) / rgb(236, 236, 238)
 
 Phone, light, 390×844
   Sidebar: closed drawer
@@ -200,4 +200,4 @@ Phone, dark, 390×844
   Prompts: 6px apart; progress to inspection: 12px
   Popover: 360px; long paths elided; footer reachable
   Features columns: 162 / 65 / 97px
-  Popover background / ink: rgb(32, 32, 34) / rgb(236, 236, 238)
+  Popover background / ink: rgb(35, 35, 40) / rgb(236, 236, 238)
