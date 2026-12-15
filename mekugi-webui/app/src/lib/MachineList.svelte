@@ -24,8 +24,9 @@
       <button
         type="button"
         class={[
-          "flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left transition-colors hover:bg-active aria-[current=location]:bg-active max-sm:min-h-11 pointer-coarse:min-h-11",
-          details ? "py-2.5" : "py-1.5",
+          "flex min-h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-left transition-colors hover:bg-active max-sm:min-h-11 pointer-coarse:min-h-11",
+          details ? "py-2.5 aria-[current=location]:bg-active" : "py-1.5",
+          !current && "text-muted hover:text-ink",
         ]}
         aria-current={current ? "location" : undefined}
         {@attach current && !details ? revealSelection : undefined}
@@ -35,8 +36,11 @@
           onnavigate();
         }}
       >
-        <span class="flex w-4 flex-none justify-center">
-          <Dot tone={state.tone || "idle"} />
+        <span class="relative flex w-4 flex-none justify-center">
+          <Icon name="monitor" />
+          <span class="absolute -right-0.5 -bottom-0.5 flex rounded-full bg-ground p-px">
+            <Dot tone={state.tone || "idle"} size={6} />
+          </span>
         </span>
         <span class="grid min-w-0 flex-1">
           <span class={["truncate", current && "font-medium"]}>{machine.label}</span>
@@ -57,6 +61,9 @@
               ·
             {/if}{counts.working} working{/if}
         </span>
+        {#if current && !details}
+          <Icon name="check" size={14} />
+        {/if}
         {#if counts?.attention}
           <span
             class="inline-flex shrink-0 items-center gap-1 text-small font-medium text-working-ink tabular-nums"

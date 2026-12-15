@@ -60,7 +60,7 @@
   class="min-h-0 flex-1 scroll-pt-28 overflow-y-auto overscroll-contain pt-safe pb-safe"
   aria-labelledby="machine-heading"
 >
-  <div class="mx-auto max-w-[1080px] px-10 pt-5 pb-10 max-lg:px-6 max-sm:px-4 max-sm:pt-0">
+  <div class="mx-auto max-w-[1040px] px-10 pt-5 pb-10 max-lg:px-6 max-sm:px-4 max-sm:pt-0">
     <header
       class="sticky top-0 z-10 -mb-3 flex flex-wrap items-center gap-3 bg-surface py-3 max-sm:gap-x-1 max-sm:gap-y-2"
     >
@@ -76,12 +76,18 @@
           >
             {machine.label}
           </h1>
-          <Badge
-            size="chrome"
-            variant={online ? "live" : connection.tone === "alert" ? "destructive" : "working"}
+          <span
+            class={[
+              "inline-flex items-center gap-1.5 text-small font-medium",
+              online
+                ? "text-muted"
+                : connection.tone === "alert"
+                  ? "text-negative"
+                  : "text-working-ink",
+            ]}
           >
             <Dot tone={connection.tone || "idle"} size={6} />{connection.text}
-          </Badge>
+          </span>
         </div>
         <p class="mt-0.5 truncate text-small text-muted max-sm:hidden" title={machine.endpoint}>
           {machine.endpoint}
@@ -189,9 +195,7 @@
               <span
                 class={[
                   "rounded-chip px-1.5 py-px text-small tabular-nums",
-                  id === "attention" && count
-                    ? "bg-working-tint text-working-ink"
-                    : "bg-raised text-muted",
+                  id === "attention" && count ? "bg-working-tint text-working-ink" : "text-muted",
                 ]}>{count}</span
               >
             </button>
@@ -222,9 +226,9 @@
           {@const status = statusText(thread.status)}
           {@const state = activity(thread)}
           {@const name = threadName(thread)}
-          <li class="border-t border-rule/70 first:max-sm:border-none">
+          <li>
             <a
-              class="{columns} min-h-13 rounded-control px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
+              class="{columns} min-h-12 rounded-card px-3 py-2.5 no-underline [&[href]]:hover:bg-raised max-sm:px-1"
               href={online ? selectionHash({ machine: machine.id, session: thread.id }) : undefined}
               title={[name, thread.workspace, status].filter(Boolean).join("\n")}
             >

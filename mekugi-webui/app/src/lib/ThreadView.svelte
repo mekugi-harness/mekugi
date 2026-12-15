@@ -64,7 +64,9 @@
   let forkError = $state<string>();
   let forking = $state(false);
   let wall = $state(Date.now());
-  let narrow = $state(false);
+  // Measure before the dock consumes space so toggling it cannot change its own breakpoint.
+  let paneWidth = $state(0);
+  const narrow = $derived(paneWidth < 928);
   let composer = $state<ReturnType<typeof Composer>>();
 
   type OneOff = { thread: string; initial?: InitialInput; firstTurn?: string };
@@ -77,15 +79,6 @@
   const displayed = $derived(selectedSide?.main === id ? selectedSide.thread : id);
   const showingSide = $derived(displayed !== id);
   const stream = $derived(streams.current);
-
-  $effect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(max-width: 68.74rem)");
-    const sync = () => (narrow = mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  });
 
   $effect(() => {
     const timer = setInterval(() => (wall = Date.now()), 1000);
@@ -327,6 +320,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === "h") {
@@ -468,29 +462,26 @@
 
 <div class="flex min-h-0 flex-1 flex-col">
   <header
-    class="@container/chrome flex h-bar flex-none items-center gap-2 px-4 pt-safe max-sm:gap-0 max-sm:px-1"
+    class="@container/chrome flex h-bar flex-none items-center gap-2 px-4 pt-safe max-sm:gap-0 max-sm:px-1 touch:[&_button]:min-h-11 touch:[&_button]:min-w-11"
   >
     {#if !sidebar}
       <Button variant="quiet" icon="sidebar" label="Show sidebar" onclick={onsidebar} />
     {/if}
-    <div class="flex min-w-0 flex-1 items-center gap-1.5">
-      <h1
-        class="min-w-0 truncate text-body font-semibold tracking-[-0.01em] max-sm:sr-only"
-        {title}
-      >
-        {title}
-      </h1>
-      <span class="text-control max-sm:hidden" aria-hidden="true">/</span>
+    <div class="flex min-w-0 flex-1 items-center gap-2">
       <div class="min-w-0 max-w-[40%] shrink-0 max-sm:max-w-full">
         <MachineTarget {machine} threadTitle={title} />
       </div>
       {#if session?.workspace && session.title}
         <span
-          class="hidden min-w-0 max-w-[20%] truncate text-small text-muted @min-[820px]/chrome:inline"
+          class="hidden min-w-0 max-w-[22%] truncate border-l border-control pl-3 text-body text-muted @min-[820px]/chrome:inline"
         >
           <Path path={basename(session.workspace)} title={session.workspace} />
         </span>
       {/if}
+      <span class="text-control max-sm:hidden" aria-hidden="true">/</span>
+      <h1 class="min-w-0 truncate text-body font-medium text-ink max-sm:sr-only" {title}>
+        {title}
+      </h1>
     </div>
     <div class="flex flex-none items-center gap-0.5 text-muted max-sm:gap-0">
       {#if machine.connection !== "open" || (session && (stream.status.alert || stream.status.running))}
@@ -521,10 +512,11 @@
         aria-pressed={panel === "agents"}
         onclick={() => (panel = panel === "agents" ? undefined : "agents")}
       >
-        <span class="hidden text-small font-medium @min-[820px]/chrome:inline">Agents</span>
-        <span class="text-small font-medium tabular-nums max-sm:hidden"
-          >{stream.roster.agents.length}</span
-        >
+        {#if stream.roster.agents.length > 1}
+          <span class="text-small font-medium tabular-nums max-sm:hidden"
+            >{stream.roster.agents.length}</span
+          >
+        {/if}
       </Button>
       <Button
         variant="quiet"
@@ -539,7 +531,6 @@
           if (opening) stream.refreshChanges();
         }}
       >
-        <span class="hidden text-small font-medium @min-[820px]/chrome:inline">Changes</span>
         {#if net && (net.Added || net.Removed)}
           <span class="font-mono text-small font-medium tabular-nums @max-[720px]/chrome:hidden">
             <span class="text-positive">+{net.Added}</span>
@@ -559,15 +550,26 @@
           title="Details"
           tooltip
           aria-pressed={panel === "details"}
+          class="max-sm:hidden"
           onclick={() => (panel = panel === "details" ? undefined : "details")}
-        >
-          <span class="hidden text-small font-medium @min-[820px]/chrome:inline">Details</span>
-        </Button>
+        />
       {/if}
       {#if session}
         <DisplayPopover {hiddenHooks} predictionsAvailable={!showingSide} />
         <Popover label="Session details" icon="info" tooltip>
           {#snippet children(close, visible)}
+            {#if selectedEntry || selectedLink}
+              <div class="border-b border-rule px-2 py-1 sm:hidden">
+                <Button
+                  variant="quiet"
+                  icon="history"
+                  onclick={() => {
+                    close();
+                    panel = "details";
+                  }}>Details</Button
+                >
+              </div>
+            {/if}
             <SessionInfo {session} {root} {status} {machine} {visible} alert={stream.status.alert}>
               {#if visible}
                 <SessionFeatures {machine} thread={session.thread} />
@@ -659,6 +661,7 @@
     </div>
   {:else}
     <div
+      bind:clientWidth={paneWidth}
       class="flex min-h-0 flex-1"
       role={oneOff ? "tabpanel" : undefined}
       aria-labelledby={oneOff ? tabId + (showingSide ? "-oneoff" : "-main") : undefined}
@@ -833,7 +836,7 @@
         {:else}
           <aside
             class={[
-              "flex-none border-l border-rule bg-surface",
+              "flex-none max-w-[calc(100%-528px)] rounded-tl-sheet bg-ground",
               panel === "agents"
                 ? "w-side"
                 : panel === "details"

@@ -8,7 +8,7 @@
 
 <button
   type="button"
-  class="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-control px-1.5 text-left text-small font-medium text-muted hover:bg-raised hover:text-ink max-sm:min-h-11 max-sm:px-0.5"
+  class="inline-flex min-h-8 min-w-0 max-w-full items-center gap-2 rounded-control px-1.5 text-left text-body text-muted hover:bg-raised hover:text-ink max-sm:min-h-11 max-sm:gap-1.5 max-sm:px-0.5 max-sm:text-small"
   title={[threadTitle, machine.label, machine.endpoint, machine.state.text]
     .filter(Boolean)
     .join("\n")}

@@ -11,6 +11,9 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 - Give the conversation one flat reading surface. Use IBM Plex Sans for UI and prose,
   JetBrains Mono for commands and code. Reserve color for state, links, and actions, not
   heading levels. Keep one floating composer, quiet neutral surfaces, and 44px phone targets.
+  The reading canvas is ink-dark or near-white. Set navigation and the open inspector
+  apart with a graphite or paper ground. Lift the composer and opaque menus above the
+  canvas, not whole messages or lists. Apply the same hierarchy to alternate palettes.
   Place hairlines at structural divisions and inside inputs, code, and diff wells, not around
   every group. Overlays can use elevation; selected navigation rows use a tonal change.
 - Support keyboard-first desktop navigation: `Cmd/Ctrl+K` opens the Quick Switcher across machines,
@@ -27,12 +30,16 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
 
 ## Layout, space, and alignment
 
-- Keep the 256px desktop rail stable: New thread (when connected) and Quick switcher
-  above independent machine and session lists, settings below. Keep the selected machine
-  unmistakable, even in a long fleet. Let the narrow drawer return focus on dismissal.
-- The single session header prioritizes the thread title and machine, including while the
-  sidebar is hidden. Keep Agents, Changes and contextual Details accessible without
-  mounting an inspector by default. On narrow screens the inspector is a separate sheet.
+- Keep the 256px desktop rail stable: Quick switcher and New thread (when connected)
+  above independent machine and session lists, Settings below. Keep the selected machine
+  unmistakable, even in a long fleet. Give ordinary thread titles one line; show
+  workspace context for duplicate names rather than repeating it down the rail.
+  Let the narrow drawer return focus on dismissal.
+- The single session header pairs a quiet machine target with a stronger thread title,
+  including while the sidebar is hidden. Keep Agents and Changes directly accessible.
+  Reopen selected Details from the header or, on phones, Session details. Don't mount
+  an inspector by default. Budget the dock against the available pane *before* it
+  opens: leave at least 528px for reading and 400px for file inspection or use a sheet.
 - Reserve no space for hidden content; conditional padding applies only when rendered.
 - **Svelte `:empty` gotcha**: `:empty` fails on Svelte whitespace/comment nodes; hide empty rows
   with `not-has-[>:first-child>*]:hidden` or `{#if}`.
@@ -48,11 +55,14 @@ Visual and interaction rules for the browser UI (`mekugi-webui/app`).
   (16px on phones). Do not reserve empty timestamp or action columns. Clock visibility
   follows the display preference; preserve keyboard and touch access to row actions.
 - Keep assistant replies unboxed and user prompts distinguishable. Set prose at
-  15px/24px; use weight and spacing for headings. Disclose routine completed work without
+  16px/25px; use weight and spacing for headings. Disclose routine completed work without
   obscuring running tasks, failures, file edits or requests for input. Preserve reading
   position while inspecting details.
 - Put drafting first and actions beneath. Attachments, model and effort should be easy
   to reach; Stop and Send stay separate, and shell mode identifies the execution machine.
+- Use one global Settings destination for appearance, conversation defaults and machine
+  management. Keep thread-specific commands in the session and operational controls
+  by their target; opening preferences must not change the active connection or draft.
 
 ## Type, focus, dialogs, and content
 
