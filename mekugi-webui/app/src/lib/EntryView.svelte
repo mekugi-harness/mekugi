@@ -27,6 +27,7 @@
   // consecutive reasoning entries, likewise.
   let {
     entry,
+    activeTurn = false,
     expandThoughts = false,
     owner,
     views,
@@ -40,6 +41,7 @@
     hasSavedChange,
   }: {
     entry: Entry;
+    activeTurn?: boolean;
     expandThoughts?: boolean;
     owner: string;
     views?: Entry[];
@@ -386,7 +388,10 @@
       {:else if prose}
         <Message.Root>
           <Message.Content class="text-base leading-[25px]"
-            ><Markdown text={entry.text ?? ""} codeHeaders /></Message.Content
+            ><Markdown
+              text={entry.text ?? ""}
+              codeHeaders={!activeTurn && !entry.running}
+            /></Message.Content
           >
         </Message.Root>
       {:else if entry.kind === "reasoning"}

@@ -360,8 +360,10 @@
     data-entry={entry.seq}
     data-entry-id={row.id}
   >
+    <!-- Resuming an active turn restores its ID but not its live item IDs. -->
     <EntryView
       {entry}
+      activeTurn={!!entry.turnId && entry.turnId === transcript?.activeTurnId}
       expandThoughts={preferences.thoughts === "expanded"}
       {views}
       {thoughts}

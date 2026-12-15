@@ -303,6 +303,7 @@ export function itemToEntry(
         ...base,
         kind: "assistant",
         text: item.text,
+        running: live || undefined,
       };
     case "functionCallOutput": {
       if (

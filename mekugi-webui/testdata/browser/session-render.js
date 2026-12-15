@@ -158,6 +158,7 @@ async (page) => {
   };
   const family = [thread, ...descendants];
   const startupModels = [];
+  let control;
   await page.routeWebSocket("**/api/control", (socket) => {
     socket.onMessage((raw) => {
       const { id, method, params } = JSON.parse(raw);
@@ -171,6 +172,7 @@ async (page) => {
           send({ data: params.archived || params.parentThreadId ? [] : [thread] });
           break;
         case "thread/resume":
+          control = socket;
           send({ thread, model: "custom/vendor-model", initialTurnsPage: { data: [turn] } });
           break;
         case "model/list":
@@ -419,6 +421,29 @@ async (page) => {
       await details.waitFor({ state: "hidden" });
     }
   }
+  // Stream two fences in distinct paints. Per-block actions belong to settled text;
+  // whole-response actions and code remain usable throughout.
+  const live = { id: "followup", status: "inProgress", items: [] };
+  const item = { id: "samples", type: "agentMessage", text: "Example snippets" };
+  const emit = (method, params) => control.send(JSON.stringify({
+    jsonrpc: "2.0", method, params: { threadId: thread.id, turnId: live.id, ...params },
+  }));
+  emit("turn/started", { turn: live });
+  emit("item/started", { item });
+  const samples = page.locator("[data-entry]").filter({ hasText: "Example snippets" });
+  const copyCode = samples.getByRole("button", { name: "Copy code" });
+  for (const word of ["alpha", "beta"]) {
+    const delta = "\n\n```text\n" + word + "\n```";
+    item.text += delta;
+    emit("item/agentMessage/delta", { itemId: item.id, delta });
+    await samples.locator("pre code").filter({ hasText: word }).waitFor();
+    if (await copyCode.count() || !await samples.getByRole("button", { name: "Copy response" }).isVisible())
+      throw new Error("Streaming code should keep response copy without a per-fence toolbar");
+  }
+  emit("item/completed", { item });
+  emit("turn/completed", { turn: { ...live, status: "completed", items: [item] } });
+  await copyCode.nth(1).waitFor();
+  if (await copyCode.count() !== 2) throw new Error("Expected one action per settled code block");
   return [
     `Session metrics\n${metricsBaseline}`,
     `Features table\n${featuresBaseline}`,
