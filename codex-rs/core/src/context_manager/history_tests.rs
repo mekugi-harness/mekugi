@@ -1760,6 +1760,13 @@ async fn for_prompt_strips_media_when_model_does_not_support_it() {
         },
     ];
     assert_eq!(stripped, expected);
+    // A second projection must not duplicate omission text or annotations.
+    assert_eq!(
+        create_history_with_items(stripped)
+            .for_prompt(&text_only_modalities, &InlineAttachmentStore)
+            .await,
+        expected
+    );
     assert_eq!(
         create_history_with_items(fully_supported_items.clone())
             .for_prompt(
