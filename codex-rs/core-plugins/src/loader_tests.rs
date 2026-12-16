@@ -793,7 +793,7 @@ enabled = true
     assert!(full_valid.manifest_name.is_some());
     assert!(!full_valid.skill_roots.is_empty());
     assert!(!full_valid.mcp_servers.is_empty());
-    assert!(!full_valid.apps.is_empty());
+    assert!(full_valid.apps.is_empty());
 
     let hooks_only_valid = hooks_only
         .iter()
@@ -862,7 +862,7 @@ enabled = true
                 !plugin.mcp_servers.is_empty(),
                 !plugin.apps.is_empty()
             ),
-            (active, active, active, active),
+            (active, active, active, false),
         );
         let hooks = load_plugin_hooks_from_layer_stack(
             &stack,

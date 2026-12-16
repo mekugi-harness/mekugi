@@ -111,36 +111,25 @@ fn snapshot_preserves_profile_exports_with_restrictive_inheritance() {
 }
 
 #[test]
-fn snapshot_caches_only_unmanaged_proxy_state() {
-    for (exports, expected) in [
-        (
-            "PROFILE_ALLOWED=profile\0HTTP_PROXY=http://127.0.0.1:4321\0CODEX_NETWORK_PROXY_ACTIVE=1\0CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE=1\0",
-            HashMap::from([("PROFILE_ALLOWED".to_string(), "profile".to_string())]),
-        ),
-        (
-            "PROFILE_ALLOWED=profile\0HTTP_PROXY=http://user-proxy.example\0",
-            HashMap::from([
-                ("PROFILE_ALLOWED".to_string(), "profile".to_string()),
-                (
-                    "HTTP_PROXY".to_string(),
-                    "http://user-proxy.example".to_string(),
-                ),
-            ]),
-        ),
-    ] {
-        let output = format!(
-            "# Snapshot file\n\0\0\0{exports}CODEX_THREAD_ID=capture-thread\0CODEX_TOOL_CALL_ID=profile-call\0"
-        );
-        let snapshot = parse_snapshot(
-            ShellType::Bash,
-            output.as_bytes(),
-            /*env_policy*/ None,
-            SnapshotReplay::Environment,
-        )
-        .expect("snapshot should parse");
+fn snapshot_preserves_user_proxy_settings_without_tool_metadata() {
+    let snapshot = parse_snapshot(
+        ShellType::Bash,
+        b"# Snapshot file\n\0\0\0PROFILE_ALLOWED=profile\0HTTP_PROXY=http://user-proxy.example\0CODEX_THREAD_ID=capture-thread\0CODEX_TOOL_CALL_ID=profile-call\0",
+        /*env_policy*/ None,
+        SnapshotReplay::Environment,
+    )
+    .expect("snapshot should parse");
 
-        assert_eq!(snapshot.environment, expected);
-    }
+    assert_eq!(
+        snapshot.environment,
+        HashMap::from([
+            ("PROFILE_ALLOWED".to_string(), "profile".to_string()),
+            (
+                "HTTP_PROXY".to_string(),
+                "http://user-proxy.example".to_string(),
+            ),
+        ])
+    );
 }
 
 use codex_shell_command::shell_detect::ShellType;

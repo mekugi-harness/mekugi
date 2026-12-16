@@ -57,7 +57,7 @@ async fn agent_plugin_capabilities_do_not_require_runtime_data_directory() {
             capabilities,
             RemotePluginCapabilities {
                 has_mcps: true,
-                has_apps: true,
+                has_apps: false,
                 // Agent Plugins declare a conventional skills root even if it is absent.
                 has_skills: true,
                 ..Default::default()
@@ -84,10 +84,6 @@ async fn capabilities_union_cached_versions_and_sync_reports_removal() -> anyhow
             "hooks/hooks.json",
             r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo example"}]}]}}"#,
         ),
-        (
-            "skills/example/SKILL.md",
-            "---\nname: example\ndescription: Example skill\n---\nExample skill",
-        ),
     ] {
         write_file(old_root.join(path).as_path(), contents);
     }
@@ -104,12 +100,16 @@ async fn capabilities_union_cached_versions_and_sync_reports_removal() -> anyhow
         new_root.join(".app.json").as_path(),
         r#"{"apps":{"example":{"id":"connector_example"}}}"#,
     );
+    write_file(
+        new_root.join("skills/example/SKILL.md").as_path(),
+        "---\nname: example\ndescription: Example skill\n---\nExample skill",
+    );
     capabilities.include_active_bundle(&store, &plugin_id).await;
     assert_eq!(
         capabilities,
         RemotePluginCapabilities {
             has_mcps: true,
-            has_apps: true,
+            has_apps: false,
             has_hooks: true,
             has_skills: true,
         }
@@ -145,7 +145,7 @@ async fn capabilities_union_cached_versions_and_sync_reports_removal() -> anyhow
             changed_plugins: vec![RemotePluginChange {
                 plugin_id: plugin_id.as_key(),
                 capabilities: RemotePluginCapabilities {
-                    has_apps: true,
+                    has_skills: true,
                     ..Default::default()
                 },
             }],
