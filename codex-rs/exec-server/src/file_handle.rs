@@ -1,5 +1,6 @@
 //! Connection-scoped file handles with bounded positional reads and writes.
-//! Semaphore permits bound open handles and in-flight opens; table locks never cross an await.
+//! Close frees an ID immediately, but a started open keeps its slot until I/O finishes.
+//! Table locks never cross an await.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -9,6 +10,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
+use std::sync::Weak;
 
 use codex_file_system::FILE_READ_CHUNK_SIZE;
 use codex_file_system::FILE_WRITE_CHUNK_SIZE;
@@ -39,20 +41,13 @@ impl Default for FileHandleManager {
 }
 
 impl FileHandleManager {
-    pub(crate) async fn open(
-        &self,
-        handle_id: String,
-        open_file: impl Future<Output = io::Result<tokio::fs::File>>,
-    ) -> io::Result<String> {
-        let permit = self.reserve(&handle_id)?;
-        let file = Arc::new(open_file.await?.into_std().await);
-        self.insert(handle_id.clone(), Handle::File(file), permit)?;
-        Ok(handle_id)
-    }
-
     #[tracing::instrument(skip_all)]
     pub(crate) async fn open_journal(&self, handle_id: String) -> io::Result<()> {
-        let permit = self.reserve(&handle_id)?;
+        let registration = self.reserve(handle_id)?;
+        let slot = registration
+            .slot
+            .upgrade()
+            .ok_or_else(|| registration.closed_error())?;
         let journal = tokio::task::spawn_blocking(|| {
             let dir = tempfile::tempdir()?;
             let store = codex_change_history::ChangeHistoryStore::open(dir.path())
@@ -65,7 +60,9 @@ impl FileHandleManager {
         })
         .await
         .map_err(io::Error::other)??;
-        self.insert(handle_id, Handle::Journal(Arc::new(journal)), permit)
+        registration
+            .install(Handle::Journal(Arc::new(journal)), slot)
+            .map(drop)
     }
 
     fn journal(&self, id: &str) -> io::Result<Arc<Journal>> {
@@ -96,7 +93,11 @@ impl FileHandleManager {
         journal: Option<(String, String)>,
         start: impl Future<Output = io::Result<crate::agent_fs_dispatch::AgentPipe>>,
     ) -> io::Result<()> {
-        let permit = self.reserve(&handle_id)?;
+        let registration = self.reserve(handle_id)?;
+        let slot = registration
+            .slot
+            .upgrade()
+            .ok_or_else(|| registration.closed_error())?;
         let journal = match journal {
             Some((id, key)) => {
                 let journal = self.journal(&id)?;
@@ -110,15 +111,16 @@ impl FileHandleManager {
             journal,
         };
         let cancellation = tokio_util::sync::CancellationToken::new();
-        self.insert(
-            handle_id,
-            Handle::Agent {
-                pipe: Arc::new(tokio::sync::Mutex::new(pipe)),
-                _cancel_on_close: cancellation.clone().drop_guard(),
-                cancellation,
-            },
-            permit,
-        )
+        registration
+            .install(
+                Handle::Agent {
+                    pipe: Arc::new(tokio::sync::Mutex::new(pipe)),
+                    _cancel_on_close: cancellation.clone().drop_guard(),
+                    cancellation,
+                },
+                slot,
+            )
+            .map(drop)
     }
 
     #[expect(
@@ -159,40 +161,29 @@ impl FileHandleManager {
         result
     }
 
-    fn reserve(&self, handle_id: &str) -> io::Result<OwnedSemaphorePermit> {
-        if self.lock_handles().contains_key(handle_id) {
+    pub(crate) fn reserve(&self, handle_id: String) -> io::Result<FileOpenRegistration> {
+        let mut handles = self.lock_handles();
+        let Entry::Vacant(entry) = handles.entry(handle_id.clone()) else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("file handle `{handle_id}` already exists"),
             ));
-        }
-        Arc::clone(&self.slots).try_acquire_owned().map_err(|_| {
+        };
+        let permit = Arc::clone(&self.slots).try_acquire_owned().map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("at most {MAX_OPEN_FILES} file handles may be open per connection"),
             )
+        })?;
+        let entry = entry.insert(FileHandleEntry {
+            slot: Arc::new(permit),
+            handle: Handle::Opening,
+        });
+        Ok(FileOpenRegistration {
+            manager: self.clone(),
+            handle_id,
+            slot: Arc::downgrade(&entry.slot),
         })
-    }
-
-    fn insert(
-        &self,
-        handle_id: String,
-        handle: Handle,
-        permit: OwnedSemaphorePermit,
-    ) -> io::Result<()> {
-        match self.lock_handles().entry(handle_id) {
-            Entry::Vacant(entry) => {
-                entry.insert(FileHandleEntry {
-                    handle,
-                    _permit: permit,
-                });
-                Ok(())
-            }
-            Entry::Occupied(entry) => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("file handle `{}` already exists", entry.key()),
-            )),
-        }
     }
 
     pub(crate) async fn read_block(
@@ -280,17 +271,17 @@ impl FileHandleManager {
             .get(handle_id)
             .and_then(|entry| match &entry.handle {
                 Handle::File(file) => Some(Arc::clone(file)),
-                Handle::Agent { .. } | Handle::Journal(_) => None,
+                Handle::Opening | Handle::Agent { .. } | Handle::Journal(_) => None,
             })
             .ok_or_else(|| unknown_handle_error(handle_id))
     }
 
     pub(crate) fn close(&self, handle_id: &str) {
-        self.lock_handles().remove(handle_id);
+        let _entry = self.lock_handles().remove(handle_id);
     }
 
     pub(crate) fn close_all(&self) {
-        self.lock_handles().clear();
+        let _entries = std::mem::take(&mut *self.lock_handles());
     }
 
     fn lock_handles(&self) -> MutexGuard<'_, HashMap<String, FileHandleEntry>> {
@@ -343,6 +334,7 @@ impl AgentHandle {
 }
 
 enum Handle {
+    Opening,
     File(Arc<File>),
     Journal(Arc<Journal>),
     Agent {
@@ -352,10 +344,62 @@ enum Handle {
     },
 }
 
+pub(crate) struct FileOpenRegistration {
+    manager: FileHandleManager,
+    handle_id: String,
+    // While queued, only the table owns the slot, so close can release it before admission.
+    slot: Weak<OwnedSemaphorePermit>,
+}
+
+impl FileOpenRegistration {
+    pub(crate) async fn open(
+        self,
+        open_file: impl Future<Output = io::Result<tokio::fs::File>>,
+    ) -> io::Result<String> {
+        let slot = self.slot.upgrade().ok_or_else(|| self.closed_error())?;
+        // Dropping this future would leave blocking I/O free to truncate a subsequent retry.
+        let file = open_file.await?.into_std().await;
+        self.install(Handle::File(Arc::new(file)), slot)
+    }
+
+    fn install(mut self, handle: Handle, slot: Arc<OwnedSemaphorePermit>) -> io::Result<String> {
+        let mut handles = self.manager.lock_handles();
+        let entry = handles
+            .get_mut(&self.handle_id)
+            .filter(|entry| Arc::ptr_eq(&entry.slot, &slot))
+            .ok_or_else(|| self.closed_error())?;
+        entry.handle = handle;
+        // The table now owns the open file. Disarm cleanup before returning its ID.
+        self.slot = Weak::new();
+        Ok(std::mem::take(&mut self.handle_id))
+    }
+
+    fn closed_error(&self) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("file handle `{}` was closed while opening", self.handle_id),
+        )
+    }
+}
+
+impl Drop for FileOpenRegistration {
+    fn drop(&mut self) {
+        if self.slot.strong_count() == 0 {
+            return;
+        }
+        let mut handles = self.manager.lock_handles();
+        if let Some(entry) = handles.get(&self.handle_id)
+            && matches!(entry.handle, Handle::Opening)
+            && self.slot.ptr_eq(&Arc::downgrade(&entry.slot))
+        {
+            handles.remove(&self.handle_id);
+        }
+    }
+}
+
 struct FileHandleEntry {
+    slot: Arc<OwnedSemaphorePermit>,
     handle: Handle,
-    // Closing an entry releases capacity even if a read or write still holds the file.
-    _permit: OwnedSemaphorePermit,
 }
 
 fn read_block_at(file: &File, offset: u64, len: usize) -> io::Result<FileReadBlock> {
