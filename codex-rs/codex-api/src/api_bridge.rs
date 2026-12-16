@@ -230,6 +230,25 @@ fn map_api_error_details(err: ApiError) -> CodexErr {
                 } else if status == http::StatusCode::TOO_MANY_REQUESTS {
                     if let Some(error) = provider_error {
                         if let Some(usage_limit) = parse_usage_limit(error, headers.as_ref()) {
+                            if error.get("code").and_then(Value::as_str)
+                                == Some("spend_limit_reached")
+                            {
+                                let message = error
+                                    .get("message")
+                                    .and_then(Value::as_str)
+                                    .filter(|message| !message.trim().is_empty())
+                                    .unwrap_or("You've reached your spend limit. Contact your administrator for more access.")
+                                    .to_owned();
+                                let rate_limits = usage_limit.rate_limits.filter(|snapshot| {
+                                    crate::rate_limits::has_rate_limit_data(snapshot)
+                                        || snapshot.rate_limit_reached_type.is_some()
+                                });
+                                return CodexErrorDetails::GatewaySpendLimitExceeded {
+                                    message,
+                                    rate_limits,
+                                }
+                                .into();
+                            }
                             return CodexErr::UsageLimitReached(usage_limit);
                         }
                         let error_type = error.get("type").and_then(Value::as_str);

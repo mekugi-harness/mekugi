@@ -5434,6 +5434,10 @@ fn core_error_info_converts_to_camel_case() {
             json!("organizationSpendLimitExceeded"),
         ),
         (
+            CoreCodexErrorInfo::GatewaySpendLimitExceeded,
+            json!("gatewaySpendLimitExceeded"),
+        ),
+        (
             CoreCodexErrorInfo::UsageLimitExceeded,
             json!("usageLimitExceeded"),
         ),

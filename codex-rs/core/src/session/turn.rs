@@ -1825,6 +1825,14 @@ async fn run_sampling_request(
                     sess.set_total_tokens_full(&turn_context).await;
                     return Err(err);
                 }
+                CodexErrorDetails::GatewaySpendLimitExceeded {
+                    rate_limits: Some(snapshot),
+                    ..
+                } => {
+                    sess.update_rate_limits(&turn_context, snapshot.as_ref().clone())
+                        .await;
+                    return Err(err);
+                }
                 CodexErrorDetails::Fatal(_) => return Err(err),
                 _ if is_terminal_sampling_outcome(&err) => return Err(err),
                 _ => err,
